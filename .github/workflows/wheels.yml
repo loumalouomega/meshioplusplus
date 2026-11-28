@@ -474,6 +474,94 @@ jobs:
           name: mmg-wheels-${{ matrix.os }}
           path: ./wheelhouse/*.whl
 
+  build_manifold_addon:
+    name: meshioplusplus-manifold on ${{ matrix.os }}
+    needs: [build_wheels]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-${{ matrix.os }}
+          path: base-wheelhouse
+
+      - name: Cache Manifold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/manifold-prefix
+          key: manifold-prefix-${{ matrix.os }}-${{ hashFiles('build/build-manifold.sh', 'build/deps-pins.sh') }}
+
+      - name: Build Manifold (static) (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project \
+            "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
+            "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ git cmake &&
+             git config --global --add safe.directory '*' &&
+             CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
+             sh build/build-manifold.sh build/manifold-prefix --jobs \$(nproc)"
+
+      - name: Build Manifold (static) (macOS)
+        if: runner.os == 'macOS'
+        run: sh build/build-manifold.sh build/manifold-prefix --jobs "$(sysctl -n hw.ncpu)"
+
+      - name: Build Manifold (static) (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: sh build/build-manifold.sh build/manifold-prefix
+
+      - name: Locate the prefixes
+        shell: bash
+        run: |
+          # Forward-slash paths, as for the base wheel: cibuildwheel evaluates
+          # CIBW_ENVIRONMENT like a shell.
+          here="$( (pwd -W 2>/dev/null || pwd) )"
+          echo "ADDON_PREFIX=$here/build/manifold-prefix" >> "$GITHUB_ENV"
+          echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
+
+      - name: Build the add-on wheels
+        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        with:
+          package-dir: packages/python/meshioplusplus-manifold
+        env:
+          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-*"
+          CIBW_SKIP: "*-musllinux* *_i686 *-win32"
+          CIBW_ARCHS_MACOS: "x86_64 arm64"
+          CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
+          CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
+          CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
+          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_ENVIRONMENT_LINUX: >-
+            CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
+            CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_STATIC_RUNTIME=ON"
+            CMAKE_PREFIX_PATH="/project/build/manifold-prefix"
+            MANIFOLD_ROOT="/project/build/manifold-prefix"
+            PIP_FIND_LINKS="/project/base-wheelhouse"
+          CIBW_ENVIRONMENT_MACOS: >-
+            MANIFOLD_ROOT="${{ env.ADDON_PREFIX }}"
+            PIP_FIND_LINKS="${{ env.BASE_WHEELHOUSE }}"
+            MACOSX_DEPLOYMENT_TARGET="13.3"
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            MANIFOLD_ROOT="${{ env.ADDON_PREFIX }}"
+            PIP_FIND_LINKS="${{ env.BASE_WHEELHOUSE }}"
+          # The core stays in the base wheel; Manifold is linked statically.
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: "env LD_LIBRARY_PATH=/project/build/manifold-prefix/lib:/project/build/manifold-prefix/lib64 auditwheel -v repair --exclude 'libmeshioplusplus_core_meshio.so*' -w {dest_dir} {wheel}"
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: "env DYLD_LIBRARY_PATH=${{ env.ADDON_PREFIX }}/lib delocate-wheel --ignore-missing-dependencies --require-archs {delocate_archs} --exclude libmeshioplusplus_core_meshio -w {dest_dir} -v {wheel}"
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "delvewheel repair --no-dll meshioplusplus_core_meshio.dll --add-path ${{ env.ADDON_PREFIX }}/bin -w {dest_dir} {wheel}"
+          CIBW_TEST_REQUIRES: "pytest"
+          CIBW_TEST_COMMAND: "python {project}/tests/wheel_manifold_smoke.py"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifold-wheels-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
   build_sdist:
     name: Source distribution
     runs-on: ubuntu-24.04
@@ -549,7 +637,7 @@ jobs:
   # ---------------------------------------------------------------------------
   paraview_bundle:
     name: ParaView bundle (${{ matrix.platform }}, cp${{ matrix.python }})
-    needs: [build_wheels, build_occt_addon, build_netgen_addon, build_mmg_addon]
+    needs: [build_wheels, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
@@ -572,7 +660,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: wheelhouse
-          pattern: "{wheels,occt-wheels,netgen-wheels,mmg-wheels}-*"
+          pattern: "{wheels,occt-wheels,netgen-wheels,mmg-wheels,manifold-wheels}-*"
           merge-multiple: true
       - name: Build the bundle
         run: |
@@ -591,7 +679,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build_wheels, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon]
+    needs: [build_wheels, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon]
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     environment:
@@ -660,5 +748,23 @@ jobs:
         with:
           path: dist
           pattern: mmg-wheels-*
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+
+  publish_manifold:
+    name: Publish meshioplusplus-manifold to PyPI
+    needs: [build_manifold_addon, publish]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment:
+      name: pypi-manifold
+      url: https://pypi.org/p/meshioplusplus-manifold
+    permissions:
+      id-token: write # OIDC trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: manifold-wheels-*
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

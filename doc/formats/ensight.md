@@ -93,6 +93,10 @@ Since v15.5.0 (roadmap §1.1), `write` emits a `VARIABLE` section and one variab
 - `measured:` geometry and EnSight 5/6 files are not supported. A transient write is the [series writer](#writing-a-series); a single `write` never writes a `TIME` section.
 - The `.geo` extension is also used by Gmsh *script* files — those are not meshes and not claimed by meshio++'s gmsh reader, but a stray Gmsh `.geo` passed to `ensight` will simply fail to parse.
 
+## Units {#units}
+
+EnSight Gold's case file has no unit per variable, so `meshio:unit:<array>` ([units](/units)) is not mapped; a unit travels with the mesh only through formats that keep field data or have a unit slot.
+
 ## Notes
 
 The native reader uses `TextStream` for case/time/id records over bounded source buffers, retaining classic-locale extraction. This is a small allocation cleanup, not a claimed bulk-read speedup; see the [stream-batch evidence](../benchmarks.md#ensight-vtk-ansys-patran-and-tecplot-stream-batch). Writer bytes are unchanged.

@@ -3989,7 +3989,7 @@ TEST(CApi, PartitionErrorsAreGuardedNotThrown) {
     // Bad method name, bad nparts, negative ghost layers: NULL + last_error,
     // no throw. (A POSITIVE ghost_layers is a supported request since v9.0.0
     // and is exercised in PartitionGhostLayers below.)
-    EXPECT_EQ(mio_partition(m, 2, "metis", 0.03, "eco", 0, 0, 0, ""), nullptr);
+    EXPECT_EQ(mio_partition(m, 2, "no-such-partitioner", 0.03, "eco", 0, 0, 0, ""), nullptr);
     EXPECT_NE(std::string(mio_last_error()), "");
     EXPECT_EQ(mio_partition(m, 0, "sfc", 0.03, "eco", 0, 0, 0, ""), nullptr);
     EXPECT_EQ(mio_partition(m, 2, "sfc", 0.03, "eco", 0, 0, /*ghost_layers=*/-1, ""), nullptr);

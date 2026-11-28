@@ -32,6 +32,10 @@ meshioplusplus.write("fort.14", mesh)
 
 The grid only: a triangle mesh, `depth` point data (0 when absent), and the `open_boundary_*`/`land_boundary_*` point regions as boundaries, in their number's order and each in its kept order. A land boundary whose type needs barrier columns is refused by name, since they are not kept; other cells are refused too. Both engines write the same bytes (`%.17g`).
 
+## Georeferencing {#crs}
+
+`fort.14` has no CRS field, so `meshio:crs` ([units and CRS](/units)) is not written or read; it travels only through formats that keep field data or have a CRS slot.
+
 ## Verification
 
 The layouts are built in `tests/python/test_adcirc.py` and `tests/cpp/test_coastal_formats.cpp` from the ADCIRC manual's description; no ADCIRC-written case (the quarter-annulus example) has been read yet.

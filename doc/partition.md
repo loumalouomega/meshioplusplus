@@ -75,6 +75,14 @@ Cells whose block has no facet table (ragged polygons, polyhedra, cells of lower
 
 `method="auto"` (the default) resolves to KaHIP when a backend is available, else SFC. Requesting `method="kahip"` without one **raises an error naming the option** — never a silent downgrade.
 
+### METIS and Scotch (optional, by name)
+
+`method` also names any registered graph partitioner (roadmap 9.7): a build with `-DMESHIOPLUSPLUS_WITH_METIS=ON` (Apache-2.0) or `-DMESHIOPLUSPLUS_WITH_SCOTCH=ON` (CeCILL-C), found from the system packages (`libmetis-dev`, `libscotch-dev`) or `METIS_ROOT`/`SCOTCH_ROOT` (`build/configure.sh --with-metis --with-scotch`), compiles in `"metis"` (`METIS_PartGraphKway`) and `"scotch"` (`SCOTCH_graphPart`) partitioners over the same dual graph KaHIP gets, with the cell weights and the seed; `imbalance` is METIS's `ufactor`. `graph_partitioner_names()` (C `mio_graph_partitioner_names`, Julia/R/Octave `graph_partitioner_names`, WASM `graphPartitionerNames`) lists them, and a program can add its own with `add_graph_partitioner`. A name nothing registers raises naming it.
+
+### Connected parts
+
+Any method can leave a part in several facet-disconnected fragments. `connected_parts=True` (C `mio_partition_ex`, CLI `--connected-parts`, pipeline `ConnectedParts`) runs a method-independent post-pass: every fragment but the largest of each part moves to the neighbouring part it shares the most facets with, so every non-empty part is one facet-connected piece, at the cost of the balance the method reached.
+
 ## Getting KaHIP
 
 KaHIP is **MIT-licensed, like meshio++ itself**, so unlike GPL-licensed partitioners enabling it has no licensing implication whatsoever. It is a **bring-your-own** dependency: meshio++ never vendors or downloads it (the same policy the Kratos reviewers required of the original integration).
@@ -138,7 +146,7 @@ The [pure-Python KaHIP route](#kahip-optional-the-quality-path) (the `kahip` PyP
   pieces = mp.partition(mesh, 4, ghost_layers=1)
   owned = pieces[0].cell_data["partition:ghost"][0] == 0
   ```
-- v3.25's `--connected_blocks` (force each part to be a connected subgraph) is not reachable through the `kaffpa` C interface, so it is not exposed — a documented TODO should a later KaHIP add it to the API.
+- v3.25's `--connected_blocks` (force each part to be a connected subgraph) is not reachable through the `kaffpa` C interface; `connected_parts=True` gives connected parts for every method instead (above).
 
 ## Other language surfaces
 

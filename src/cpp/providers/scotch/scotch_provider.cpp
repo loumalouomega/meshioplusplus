@@ -69,12 +69,12 @@ GraphPartitionerProvider make_scotch_provider() {
             SCOTCH_graphExit(&graph);
             throw std::runtime_error("SCOTCH_graphBuild failed");
         }
-        SCOTCH_Strat strat;
-        SCOTCH_stratInit(&strat);
+        SCOTCH_Strat strategy;
+        SCOTCH_stratInit(&strategy);
         std::vector<SCOTCH_Num> part(rReq.mNumVertices, 0);
         const int rc =
-            SCOTCH_graphPart(&graph, static_cast<SCOTCH_Num>(rReq.mNParts), &strat, part.data());
-        SCOTCH_stratExit(&strat);
+            SCOTCH_graphPart(&graph, static_cast<SCOTCH_Num>(rReq.mNParts), &strategy, part.data());
+        SCOTCH_stratExit(&strategy);
         SCOTCH_graphExit(&graph);
         if (rc != 0)
             throw std::runtime_error("SCOTCH_graphPart failed with code " + std::to_string(rc));

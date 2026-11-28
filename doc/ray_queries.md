@@ -51,6 +51,30 @@ A ray whose origin is on the surface does not hit it at `t = 0`. A ray through a
 
 Volume meshes (tetrahedra after simplexification) and **planar** triangle meshes are located. A triangle's containment test is made in the xy-plane, but the grid lookup that precedes it is three-dimensional, so a point must lie in the mesh's plane, within a grid cell. The lookup also means `tolerance` widens the barycentric test only: a point outside the mesh by more than the rounding that keeps it in the same grid cell as a simplex is reported outside, whatever the tolerance. A surface in space is not located by containment: [`distance_to_surface`](/sdf) projects onto it and `cast_rays` intersects it.
 
+## SurfaceQuery: one surface, many batches {#surface-query}
+
+`cast_rays` builds the surface's triangle soup and its bounding-volume hierarchy on every call. A caller that casts many batches at one surface (a sensor sweep, a visibility loop, a solver coupling step) builds them once with `SurfaceQuery(mesh, region=None)` (roadmap 9.3.2) and then calls `query.cast_rays(origins, directions, max_distance=0, all_hits=False)` and `query.closest_points(points)` as often as it likes. `cast_rays(mesh, ...)` itself runs through a `SurfaceQuery`, so the handle's answers are bit-identical to the one-shot call's. `closest_points` returns the nearest surface point, its unsigned distance and its input cell, by the nearest-triangle search `distance_to_surface` uses. The handle copies the surface (the mesh may change or go away afterwards) and is read-only, so several threads may query it at once.
+
+```python
+q = mp.SurfaceQuery(scan)
+for origins, directions in batches:
+    hits = q.cast_rays(origins, directions)
+nearest = q.closest_points(probe_points)
+```
+
+| Binding | Handle |
+| --- | --- |
+| C++ | `meshioplusplus::SurfaceQuery` (`operations/surface_query.hpp`, move-only) |
+| Python | `meshioplusplus.SurfaceQuery` |
+| C | `mio_surface_query_create`, `_num_triangles`, `_cast_rays`, `_closest_points`, `_free` |
+| Fortran | `type(mio_surface_query)` with `create`, `cast_rays`, `closest_points`, `num_triangles`, `free` |
+| Julia | `SurfaceQuery(mesh; region)` (finalizer, `close`), `cast_rays(q, ...)`, `closest_points(q, ...)`, `num_triangles(q)` |
+| R | `mio_surface_query`, `mio_surface_query_cast_rays`, `mio_surface_query_closest_points`, `mio_surface_query_num_triangles`, `mio_surface_query_free` (an external pointer with a finalizer) |
+| Octave / MATLAB | `mio.surface_query` (a `mio.SurfaceQueryHandle`), `mio.surface_query_cast_rays`, `mio.surface_query_closest_points`, `mio.surface_query_free` |
+| WebAssembly | `createSurfaceQuery(mesh, region)` returning `{numTriangles, castRays, closestPoints, free}` |
+
+It is an in-memory handle, so the CLIs and the MCP server keep the one-shot `cast-rays` / `cast_rays`.
+
 ## Surfaces
 
 The operations are in C++ (`operations/cast_rays.hpp`, `operations/locate_points.hpp`), Python (core only, no numpy fallback), both CLIs (`cast-rays` and `locate`, which write the hit and located points as a vertex mesh), the [MCP server](/mcp) (`cast_rays`, `locate_points`), the [C API](/c_api) (`mio_cast_rays`, `mio_locate_points`, caller-allocated output arrays), [Fortran](/fortran) (`mesh%cast_rays`, `mesh%locate_points`), [Julia](/julia), [R](/r) (`mio_cast_rays`, `mio_locate_points`), [Octave / MATLAB](/octave) (`mio.cast_rays`, `mio.locate_points`) and [WebAssembly](/wasm) (`castRays`, `locatePoints`).

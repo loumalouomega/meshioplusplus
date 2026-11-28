@@ -43747,6 +43747,68 @@ MESHIOPLUSPLUS_API Mesh surface_extract(const Mesh& rMesh, bool forceFaceMode, b
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/surface.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/surface_query.hpp =====
+/**
+ * @file operations/surface_query.hpp
+ * @brief A reusable surface query handle (roadmap 9.3.2): builds a surface's
+ * triangle soup and its bounding-volume hierarchies once, then answers many
+ * batches of ray casts and closest-point queries against them.
+ *
+ * `cast_rays(mesh, ...)` is `SurfaceQuery(mesh, region).CastRays(...)`, so a
+ * batch answered through the handle is bit-identical to the one-shot call.
+ * The handle owns copies of everything it needs: the mesh may change or go
+ * away after construction. It is safe to query from several threads at once.
+ */
+
+// System includes
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The nearest point on the surface to each query point.
+struct SurfaceClosestResult {
+    std::vector<double> mPoint;       ///< Three per query point.
+    std::vector<double> mDistance;    ///< Unsigned distance, one per query point.
+    std::vector<std::int64_t> mCell;  ///< Global input cell of the nearest point.
+};
+
+/// A surface's triangle soup and hierarchies, built once (roadmap 9.3.2).
+class MESHIOPLUSPLUS_API SurfaceQuery {
+public:
+    /// The triangle, quad and polygon cells of @p rMesh, or only those of the
+    /// cell region @p rRegion. Throws `std::invalid_argument` on an unknown
+    /// region or a mesh with no surface cell.
+    explicit SurfaceQuery(const Mesh& rMesh, const std::string& rRegion = "");
+    ~SurfaceQuery();
+    SurfaceQuery(SurfaceQuery&& rOther) noexcept;
+    SurfaceQuery& operator=(SurfaceQuery&& rOther) noexcept;
+    SurfaceQuery(const SurfaceQuery&) = delete;
+    SurfaceQuery& operator=(const SurfaceQuery&) = delete;
+
+    /// The surface's triangles (quads and polygons fanned).
+    std::size_t NumTriangles() const noexcept;
+
+    /// `cast_rays` against this surface; `rOptions.mRegion` must be empty (the
+    /// region was chosen at construction).
+    CastRaysResult CastRays(const std::vector<double>& rOrigins,
+                            const std::vector<double>& rDirections,
+                            const CastRaysOptions& rOptions = {}) const;
+
+    /// The nearest surface point to each point of @p rPoints (three numbers each).
+    SurfaceClosestResult ClosestPoints(const std::vector<double>& rPoints) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/surface_query.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/tensor_invariants.hpp =====
 /**
  * @file operations/tensor_invariants.hpp
@@ -44682,6 +44744,16 @@ struct FieldUnit {
 /// Parse a common unit name (`"m"`, `"mm"`, `"Pa"`, `"MPa"`, `"GPa"`, `"N"`,
 /// `"m/s"`, `"kg/m^3"`, `"t/mm^3"`, `"1"`, ...) into its SI scale and exponents.
 MESHIOPLUSPLUS_API FieldUnit field_unit_from_name(const std::string& rName);
+
+/// A unit as a file states it: `field_unit_from_name` after trimming blanks and
+/// NULs, reading a digit after a letter as an exponent (`"kg/m3"`) and ignoring
+/// case (`"M/S"`). Returns false, leaving @p rOut untouched, when the text names
+/// no known unit -- for the format readers that carry a unit string per field.
+MESHIOPLUSPLUS_API bool field_unit_from_text(const std::string& rText, FieldUnit& rOut);
+
+/// The name `field_unit_from_name` maps to @p rUnit, or empty when it knows none
+/// -- for the format writers that state a unit string per field.
+MESHIOPLUSPLUS_API std::string field_unit_name(const FieldUnit& rUnit);
 
 /// Attach `field_data["meshio:unit:" + rArrayName]` as Float64(8).
 MESHIOPLUSPLUS_API void set_field_unit(Mesh& rMesh, const std::string& rArrayName,
@@ -45779,6 +45851,31 @@ MESHIOPLUSPLUS_API void unregister_boolean_provider() noexcept;
 /// The registered surface boolean backend, or null.
 MESHIOPLUSPLUS_API std::shared_ptr<const BooleanProvider> boolean_provider() noexcept;
 
+/// Input to a coordinate reference system provider (roadmap 9.10.2): the
+/// points, in the source CRS's axis order normalised for visualisation
+/// (easting/longitude first), moved in place.
+struct CrsRequest {
+    std::string mSourceCrs;  ///< `EPSG:<code>`, WKT2 or a PROJ string.
+    std::string mTargetCrs;  ///< Same forms as `mSourceCrs`.
+    std::vector<std::array<double, 3>> mPoints;
+};
+
+/// A coordinate reference system provider (e.g. PROJ, MIT; roadmap 9.10.2).
+/// `mTransform` returns the transformed points, in the order given; it throws
+/// on a CRS it cannot resolve or a point it cannot transform.
+struct CrsProvider {
+    std::string mName;
+    std::string mVersion;
+    std::function<std::vector<std::array<double, 3>>(const CrsRequest&)> mTransform;
+};
+
+/// Registers `Provider` as the CRS backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_crs_provider(CrsProvider Provider);
+/// Removes the registered CRS backend (the builtin is not re-registered).
+MESHIOPLUSPLUS_API void unregister_crs_provider() noexcept;
+/// The registered CRS backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const CrsProvider> crs_provider() noexcept;
+
 /// Registers `Provider` as the remesher, replacing any earlier one.
 MESHIOPLUSPLUS_API void register_remesher(RemesherProvider Provider);
 /// Removes the registered remesher (the builtin is not re-registered).
@@ -45825,7 +45922,8 @@ MESHIOPLUSPLUS_API bool load_plugin(const std::string& rPath,
 MESHIOPLUSPLUS_API int load_plugins(const std::string& rPaths) noexcept;
 
 /// Registers the providers this build compiled in (`-DMESHIOPLUSPLUS_WITH_OCCT`,
-/// `_WITH_NETGEN`, `_WITH_MMG`).
+/// `_WITH_NETGEN`, `_WITH_MMG`, `_WITH_METIS`, `_WITH_SCOTCH`, `_WITH_MANIFOLD`,
+/// `_WITH_PROJ`).
 /// Idempotent, cheap after the first call, and called by every capability
 /// query; it never overrides a provider that is already registered.
 MESHIOPLUSPLUS_API void register_builtin_providers() noexcept;
@@ -49033,6 +49131,112 @@ inline std::vector<std::uint8_t> cell_region_mask(const Mesh& rMesh, const std::
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cell_region_mask.hpp =====
+// ===== begin src/cpp/src/detail/cgns_units.hpp =====
+/**
+ * @file detail/cgns_units.hpp
+ * @brief SIDS physical units of a CGNS `DataArray_t` and `meshio:unit:<array>`
+ * (roadmap 9.10.1), shared by the raw HDF5 path (formats/cgns.cpp) and the
+ * cgnslib one (formats/cgns_mll.cpp).
+ *
+ * A field unit is written as the array's own `DimensionalUnits_t` (always SI:
+ * Kilogram, Meter, Second, Kelvin, Radian), `DimensionalExponents_t` (Mass,
+ * Length, Time, Temperature, Angle), `AdditionalExponents_t` (ElectricCurrent,
+ * Substance, LuminousIntensity) when any is nonzero, and `DataConversion_t`
+ * (ConversionScale, ConversionOffset = 0) when the scale is not 1: SIDS reads
+ * `raw * ConversionScale + ConversionOffset` in the DimensionalUnits.
+ */
+
+// System includes
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The SI unit names a written `DimensionalUnits_t` carries, in SIDS order.
+inline const std::array<const char*, 5>& cgns_si_unit_names() {
+    static const std::array<const char*, 5> kNames = {"Kilogram", "Meter", "Second", "Kelvin",
+                                                      "Radian"};
+    return kNames;
+}
+
+/// SI per unit of a SIDS unit name of slot @p Slot (0 Mass .. 4 Angle); 0 for
+/// `Null`/`UserDefined`/an offset temperature scale, which have no factor.
+inline double cgns_unit_factor(std::size_t Slot, const std::string& rName) {
+    static const std::pair<const char*, double> kMass[] = {
+        {"Kilogram", 1.0}, {"Gram", 1e-3}, {"Slug", 14.593902937206364}, {"PoundMass", 0.45359237}};
+    static const std::pair<const char*, double> kLength[] = {{"Meter", 1.0},
+                                                             {"Centimeter", 0.01},
+                                                             {"Millimeter", 0.001},
+                                                             {"Foot", 0.3048},
+                                                             {"Inch", 0.0254}};
+    static const std::pair<const char*, double> kTime[] = {{"Second", 1.0}};
+    static const std::pair<const char*, double> kTemp[] = {{"Kelvin", 1.0}, {"Rankine", 5.0 / 9.0}};
+    static const std::pair<const char*, double> kAngle[] = {
+        {"Radian", 1.0}, {"Degree", 3.14159265358979323846 / 180.0}};
+    const auto find = [&](const auto& rTable) {
+        for (const auto& [n, v] : rTable)
+            if (rName == n)
+                return v;
+        return 0.0;
+    };
+    switch (Slot) {
+        case 0:
+            return find(kMass);
+        case 1:
+            return find(kLength);
+        case 2:
+            return find(kTime);
+        case 3:
+            return find(kTemp);
+        default:
+            return find(kAngle);
+    }
+}
+
+/// The field unit SIDS nodes state: @p rExponents (Mass, Length, Time,
+/// Temperature, Angle), @p rAdditional (ElectricCurrent, Substance,
+/// LuminousIntensity), the conversion scale, and the array's DimensionalUnits
+/// names (empty strings for SI). False when a slot with a nonzero exponent
+/// names a unit without a factor.
+inline bool cgns_unit_from_sids(const std::array<double, 5>& rExponents,
+                                const std::array<double, 3>& rAdditional, double Scale,
+                                const std::array<std::string, 5>& rUnits, FieldUnit& rOut) {
+    if (!(Scale > 0.0) || !std::isfinite(Scale))
+        return false;
+    double factor = Scale;
+    for (std::size_t s = 0; s < 5; ++s) {
+        if (rExponents[s] == 0.0)
+            continue;
+        const double f = rUnits[s].empty() ? 1.0 : cgns_unit_factor(s, rUnits[s]);
+        if (!(f > 0.0))
+            return false;
+        factor *= std::pow(f, rExponents[s]);
+    }
+    rOut.mScale = factor;
+    rOut.mExponents = {rExponents[1],  rExponents[0],  rExponents[2], rExponents[3],
+                       rAdditional[0], rAdditional[1], rAdditional[2]};
+    return true;
+}
+
+/// The SIDS exponents (Mass, Length, Time, Temperature, Angle) of @p rUnit.
+inline std::array<double, 5> cgns_sids_exponents(const FieldUnit& rUnit) {
+    return {rUnit.mExponents[1], rUnit.mExponents[0], rUnit.mExponents[2], rUnit.mExponents[3],
+            0.0};
+}
+
+/// The SIDS additional exponents (ElectricCurrent, Substance, LuminousIntensity) of @p rUnit.
+inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
+    return {rUnit.mExponents[4], rUnit.mExponents[5], rUnit.mExponents[6]};
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/cgns_units.hpp =====
 // ===== begin src/cpp/src/detail/parallel_workers.hpp =====
 /**
  * @file detail/parallel_workers.hpp
@@ -70309,14 +70513,15 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
           "GuardInversion"}},
         {"Refine",
          {"Levels", "Cells", "Region", "Array", "Compare", "Value", "Closure", "RecordLevels",
-          "RecordHierarchy"}},
+          "RecordHierarchy", "UndoGreenFirst"}},
         {"Decimate",
          {"Ratio", "TargetFaces", "MaxError", "Placement", "PreserveBoundary", "PreserveFeatures",
           "FeatureAngle", "MaxDeviation", "Coverage", "MaxFaces"}},
         {"DecimateVolume",
          {"Ratio", "TargetCells", "MaxError", "Placement", "PreserveBoundary", "PreserveFeatures",
           "FeatureAngle"}},
-        {"Partition", {"Nparts", "Method", "Imbalance", "Mode", "Seed", "WeightsKey"}},
+        {"Partition",
+         {"Nparts", "Method", "Imbalance", "Mode", "Seed", "WeightsKey", "ConnectedParts"}},
         {"Slice", {"Point", "Normal", "RecordParentIds", "Chain", "MinLength"}},
         // The outline of a part along a direction (roadmap 7.6.3).
         {"Silhouette",
@@ -70453,7 +70658,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         // Pose a scan on its largest flat face, or a cylinder on its axis (roadmap 7.3.5).
         {"AutoAlign", {"AngleTolerance", "Subdivisions", "Region", "RotateData"}},
         {"ConvertCoordinates",
-         {"System", "Axis", "Origin", "Reference", "Arrays", "Inverse", "RecordCoordinates"}},
+         {"System", "Axis", "Origin", "Reference", "Arrays", "Inverse", "RecordCoordinates",
+          "TargetCrs"}},
         {"GeodesicDistance",
          {"Sources", "SourceRegion", "TimeFactor", "Tolerance", "MaxIterations"}},
         {"Parameterize", {"Padding", "MaxDepth", "MaxStretch"}},
@@ -70521,7 +70727,11 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Transform",
          {"Translate", "Scale", "RotateAxis", "RotateDegrees", "Matrix", "ScaleUnits",
           "RotateData"}},
-        {"ConvertCells", {"Mode", "RecordParentIds"}},
+        {"ConvertCells", {"Mode", "RecordParentIds", "Order", "Full"}},
+        {"SubdivideSurface",
+         {"Scheme", "Levels", "CreaseAngle", "PreserveBoundary", "InterpolatePointData",
+          "RecordParentIds"}},
+        {"ConvertUnits", {"System", "Strict"}},
         {"Subdivide", {"RecordParentIds"}},
         {"Tessellate", {"Levels", "Curved", "Fields", "RecordStencil"}},
         {"Agglomerate",
@@ -70597,6 +70807,7 @@ inline const std::vector<PipeOpSpec>& pipe_v2_steps() {
         {"Interpolate",
          {"Inputs", "Method", "Arrays", "Extrapolate", "DefaultValue", "OnConflict"}},
         {"UndoGreen", {"Inputs"}},
+        {"MeshBoolean", {"Inputs", "Operation", "Backend"}},
         {"Split", {"By", "Tag"}},
     };
     // clang-format on
@@ -147986,8 +148197,93 @@ std::string cgns_component_name(const std::string& rBase, std::size_t k, std::si
 }
 
 /// Write one `DataArray_t` holding component `i` of `rArr` (stride `k`).
+/// The width of one `DimensionalUnits_t` name (C1 [5][32]).
+constexpr std::size_t kCgnsArrayUnitWidth = 32;
+
+/// The SIDS unit children (detail/cgns_units.hpp) of a solution array, for a
+/// declared `meshio:unit:<array>`.
+void cgns_write_array_units(hid_t g, const FieldUnit& rUnit) {
+    const auto r8 = [&](const char* pName, const char* pLabel, const double* pValues,
+                        std::size_t n) {
+        NDArray a(DType::Float64, {n});
+        std::copy(pValues, pValues + n, a.As<double>());
+        h5::Hid node = cgns_create_group(g, pName);
+        cgns_write_node_attrs(node, pName, pLabel, "R8");
+        h5::write_dataset(node, " data", a);
+    };
+    h5::Hid dc = cgns_create_group(g, "DataClass");
+    cgns_write_node_attrs(dc, "DataClass", "DataClass_t", "C1");
+    const std::string dimensional = "Dimensional";
+    h5::write_dataset(dc, " data", cgns_padded_int8(dimensional, dimensional.size()));
+    NDArray units(DType::Int8, {std::size_t{5}, kCgnsArrayUnitWidth});
+    std::int8_t* p = units.As<std::int8_t>();
+    std::memset(p, ' ', 5 * kCgnsArrayUnitWidth);
+    for (std::size_t r = 0; r < 5; ++r) {
+        const std::string name = detail::cgns_si_unit_names()[r];
+        std::memcpy(p + r * kCgnsArrayUnitWidth, name.data(), name.size());
+    }
+    h5::Hid du = cgns_create_group(g, "DimensionalUnits");
+    cgns_write_node_attrs(du, "DimensionalUnits", "DimensionalUnits_t", "C1");
+    h5::write_dataset(du, " data", units);
+    const std::array<double, 5> exps = detail::cgns_sids_exponents(rUnit);
+    r8("DimensionalExponents", "DimensionalExponents_t", exps.data(), 5);
+    const std::array<double, 3> extra = detail::cgns_sids_additional(rUnit);
+    if (extra[0] != 0.0 || extra[1] != 0.0 || extra[2] != 0.0)
+        r8("AdditionalExponents", "AdditionalExponents_t", extra.data(), 3);
+    if (rUnit.mScale != 1.0) {
+        const double conv[2] = {rUnit.mScale, 0.0};
+        r8("DataConversion", "DataConversion_t", conv, 2);
+    }
+}
+
+/// The unit a solution array's SIDS children state, when they state one.
+bool cgns_read_array_units(hid_t g, FieldUnit& rOut) {
+    if (!h5::exists(g, "DimensionalExponents"))
+        return false;
+    const auto r8 = [&](const char* pName, double* pOut, std::size_t n) {
+        if (!h5::exists(g, pName))
+            return false;
+        h5::Hid node = h5::open_group(g, pName);
+        if (!h5::exists(node, " data"))
+            return false;
+        const NDArray raw = h5::read_dataset(node, " data");
+        if (raw.Size() < n)
+            return false;
+        for (std::size_t i = 0; i < n; ++i)
+            pOut[i] = detail::read_double(raw, i);
+        return true;
+    };
+    std::array<double, 5> exps{};
+    std::array<double, 3> extra{};
+    double conv[2] = {1.0, 0.0};
+    if (!r8("DimensionalExponents", exps.data(), 5))
+        return false;
+    r8("AdditionalExponents", extra.data(), 3);
+    r8("DataConversion", conv, 2);
+    if (conv[1] != 0.0)
+        return false;  // an offset scale (Celsius) is no meshio:unit
+    std::array<std::string, 5> names;
+    if (h5::exists(g, "DimensionalUnits")) {
+        h5::Hid du = h5::open_group(g, "DimensionalUnits");
+        if (h5::exists(du, " data")) {
+            const NDArray raw = h5::read_dataset(du, " data");
+            for (std::size_t r = 0; r < 5 && (r + 1) * kCgnsArrayUnitWidth <= raw.Size(); ++r) {
+                std::string text(kCgnsArrayUnitWidth, '\0');
+                for (std::size_t i = 0; i < kCgnsArrayUnitWidth; ++i)
+                    text[i] = static_cast<char>(detail::read_int(raw, r * kCgnsArrayUnitWidth + i));
+                const std::size_t end = text.find_last_not_of(std::string("\0 ", 2));
+                names[r] = end == std::string::npos ? std::string() : text.substr(0, end + 1);
+                if (names[r] == "Null")
+                    names[r].clear();
+            }
+        }
+    }
+    return detail::cgns_unit_from_sids(exps, extra, conv[0], names, rOut);
+}
+
 void cgns_write_solution_array(hid_t sol, const std::string& rName, const NDArray& rArr,
-                               std::size_t rows, std::size_t k, std::size_t i, int gzip_level) {
+                               std::size_t rows, std::size_t k, std::size_t i, int gzip_level,
+                               const FieldUnit* pUnit = nullptr) {
     NDArray col(DType::Float64, {rows});
     double* dst = col.As<double>();
     const detail::DoubleView values(rArr);
@@ -147996,6 +148292,8 @@ void cgns_write_solution_array(hid_t sol, const std::string& rName, const NDArra
     h5::Hid g = cgns_create_group(sol, rName);
     cgns_write_node_attrs(g, rName, "DataArray_t", "R8");
     h5::write_dataset(g, " data", col, gzip_level);
+    if (pUnit)
+        cgns_write_array_units(g, *pUnit);
 }
 
 /// The `FlowSolution_t` node plus its `GridLocation_t` child, or an invalid
@@ -148160,9 +148458,9 @@ NDArray cgns_strip_rind(const NDArray& rA, const std::vector<std::int64_t>& rRin
     return out;
 }
 
-std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
-                                                                const std::string& rSolName,
-                                                                std::size_t expected_rows) {
+std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
+    hid_t sol, const std::string& rSolName, std::size_t expected_rows,
+    std::map<std::string, FieldUnit>* pUnits = nullptr) {
     std::vector<std::int64_t> rind;
     if (h5::exists(sol, "Rind")) {
         h5::Hid rn = h5::open_group(sol, "Rind");
@@ -148226,6 +148524,9 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
                         "CGNS: '{}/{}' has {} values but the zone has {} entities at this "
                         "GridLocation",
                         rSolName, kv.second, a.Size(), expected_rows));
+                FieldUnit unit;
+                if (pUnits && cgns_read_array_units(g, unit))
+                    (*pUnits)[kv.second] = unit;
                 out.emplace_back(kv.second, std::move(a));
             }
             continue;
@@ -148250,6 +148551,12 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
             const detail::DoubleView column(cols[i]);
             for (std::size_t r = 0; r < expected_rows; ++r)
                 dst[r * k + i] = column[r];
+        }
+        if (pUnits) {
+            h5::Hid g = h5::open_group(sol, parts.begin()->second);
+            FieldUnit unit;
+            if (cgns_read_array_units(g, unit))
+                (*pUnits)[base] = unit;
         }
         out.emplace_back(base, std::move(joined));
     }
@@ -148350,9 +148657,16 @@ double cgns_read_dimensional_units(hid_t loc) {
 /// shape and are stored as I4/I8/R4/R8. `pSkip`, when set, names an array left out.
 void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nullptr) {
     std::vector<std::pair<std::string, NDArray>> arrays;
+    const std::string unit_prefix = kFieldUnitPrefix;
     for (const std::string& name : rMesh.FieldDataNames()) {
         if (pSkip && name == pSkip)
             continue;
+        // A solution array's unit travels as its SIDS DimensionalExponents.
+        if (name.rfind(unit_prefix, 0) == 0) {
+            const std::string array = name.substr(unit_prefix.size());
+            if (rMesh.HasPointData(array) || rMesh.HasCellData(array))
+                continue;
+        }
         const NDArray& a = rMesh.FieldData(name);
         DType target;
         switch (a.Dtype()) {
@@ -149181,9 +149495,11 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                         name, rows, n_points);
                     continue;
                 }
+                FieldUnit unit;
+                const bool has_unit = get_field_unit(rMesh, name, unit);
                 for (std::size_t i = 0; i < k; ++i)
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), a, rows, k, i,
-                                              gzip_level);
+                                              gzip_level, has_unit ? &unit : nullptr);
             }
         }
     }
@@ -149251,9 +149567,11 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                             dst[(row + r) * k + i] = values[r * k + i];
                     row += nb;
                 }
+                FieldUnit unit;
+                const bool has_unit = get_field_unit(rMesh, name, unit);
                 for (std::size_t i = 0; i < k; ++i)
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), merged, rows, k,
-                                              i, gzip_level);
+                                              i, gzip_level, has_unit ? &unit : nullptr);
             }
         }
     }
@@ -149393,6 +149711,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     // the zones happen to be listed in, and a solution present on only some
     // zones has no defensible filler. Our own writer emits one zone.
     std::vector<CgnsZoneFields> zone_fields;
+    std::map<std::string, FieldUnit> solution_units;
     std::vector<Region> all_regions;
     std::size_t n_zones = 0;
     for (const std::string& zname : h5::group_links(base)) {
@@ -149845,7 +150164,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 }
 
                 if (location == "Vertex") {
-                    for (auto& [name, arr] : cgns_read_solution(sol, child, n_zone_points)) {
+                    for (auto& [name, arr] :
+                         cgns_read_solution(sol, child, n_zone_points, &solution_units)) {
                         auto [it, inserted] = point_array_origin.emplace(name, child);
                         if (!inserted && it->second != child)
                             log::warn(
@@ -149856,7 +150176,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         zone_fields_here.AddPoint(name, std::move(arr));
                     }
                 } else if (location == "CellCenter") {
-                    for (auto& [name, arr] : cgns_read_solution(sol, child, zone_total_cells)) {
+                    for (auto& [name, arr] :
+                         cgns_read_solution(sol, child, zone_total_cells, &solution_units)) {
                         auto [it, inserted] = cell_array_origin.emplace(name, child);
                         if (!inserted && it->second != child)
                             log::warn(
@@ -149905,6 +150226,14 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     }
 
     cgns_add_zone_fields(mesh, zone_fields);
+    // The SIDS units of the solution arrays (roadmap 9.10.1), unless the file's
+    // FieldData already carries the meshio:unit:<array> entry.
+    for (const auto& [name, unit] : solution_units) {
+        FieldUnit existing;
+        if ((mesh.HasPointData(name) || mesh.HasCellData(name)) &&
+            !get_field_unit(mesh, name, existing))
+            set_field_unit(mesh, name, unit);
+    }
     cgns_add_regions(mesh, all_regions);
     if (point_chunks.empty())
         throw ReadError(
@@ -150254,6 +150583,7 @@ void CgnsSeriesWriter::Finalize() {
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -150558,6 +150888,58 @@ double cgns_mll_length_unit() {
     }
 }
 
+/// The SIDS unit (detail/cgns_units.hpp) of the `DataArray_t` `cg_goto` last
+/// selected, when its DimensionalExponents state one (roadmap 9.10.1).
+bool cgns_mll_array_unit(FieldUnit& rOut) {
+    int nexp = 0;
+    CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
+    if (cg_exponents_info(&dt) != CG_OK || cg_nexponents(&nexp) != CG_OK || nexp < 5)
+        return false;
+    std::array<double, 8> all{};
+    if (dt == CGNS_ENUMV(RealSingle)) {
+        std::array<float, 8> f{};
+        if (cg_exponents_read(f.data()) != CG_OK)
+            return false;
+        for (int i = 0; i < nexp && i < 8; ++i)
+            all[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i)];
+    } else if (cg_exponents_read(all.data()) != CG_OK) {
+        return false;
+    }
+    const std::array<double, 5> exps{all[0], all[1], all[2], all[3], all[4]};
+    const std::array<double, 3> extra{nexp >= 8 ? all[5] : 0.0, nexp >= 8 ? all[6] : 0.0,
+                                      nexp >= 8 ? all[7] : 0.0};
+    double conv[2] = {1.0, 0.0};
+    if (cg_conversion_info(&dt) == CG_OK) {
+        if (dt == CGNS_ENUMV(RealSingle)) {
+            float f[2] = {1.0f, 0.0f};
+            if (cg_conversion_read(f) == CG_OK) {
+                conv[0] = f[0];
+                conv[1] = f[1];
+            }
+        } else {
+            cg_conversion_read(conv);
+        }
+    }
+    if (conv[1] != 0.0)
+        return false;
+    std::array<std::string, 5> names;
+    CGNS_ENUMT(MassUnits_t) mass;
+    CGNS_ENUMT(LengthUnits_t) length;
+    CGNS_ENUMT(TimeUnits_t) time;
+    CGNS_ENUMT(TemperatureUnits_t) temperature;
+    CGNS_ENUMT(AngleUnits_t) angle;
+    if (cg_units_read(&mass, &length, &time, &temperature, &angle) == CG_OK) {
+        const auto name = [](const char* pText) {
+            const std::string s = pText ? pText : "";
+            return s == "Null" || s == "UserDefined" ? std::string() : s;
+        };
+        names = {name(cg_MassUnitsName(mass)), name(cg_LengthUnitsName(length)),
+                 name(cg_TimeUnitsName(time)), name(cg_TemperatureUnitsName(temperature)),
+                 name(cg_AngleUnitsName(angle))};
+    }
+    return detail::cgns_unit_from_sids(exps, extra, conv[0], names, rOut);
+}
+
 /// Read one named `DataArray_t` under whatever node `cg_goto` last selected,
 /// as `RealDouble` -- used for `TimeValues`, whose file dtype is always real.
 bool cgns_mll_read_double_array(const std::string& rWantedName, std::vector<double>& rOut) {
@@ -150708,6 +151090,12 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                 for (std::size_t r = 0; r < rows; ++r)
                     dst[r * ncomp + k] = buf[r];
             }
+            // The first component's SIDS unit, as the raw reader takes it.
+            FieldUnit unit;
+            const int field_index = static_cast<int>(groups[g][0]) + 1;
+            const bool has_unit = cg_goto(fn, B, "Zone_t", Z, "FlowSolution_t", S, "DataArray_t",
+                                          field_index, "end") == CG_OK &&
+                                  cgns_mll_array_unit(unit);
             if (vertex) {
                 auto [it, inserted] = point_array_origin.emplace(bases[g], sol_name);
                 if (!inserted && it->second != sol_name)
@@ -150717,6 +151105,9 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                         bases[g], it->second, sol_name);
                 it->second = sol_name;
                 rMesh.AddPointData(bases[g], std::move(arr));
+                FieldUnit existing;
+                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
+                    set_field_unit(rMesh, bases[g], unit);
             } else {
                 auto [it, inserted] = cell_array_origin.emplace(bases[g], sol_name);
                 if (!inserted && it->second != sol_name)
@@ -150736,6 +151127,9 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                     at += n;
                 }
                 rMesh.AddCellData(bases[g], std::move(blocks));
+                FieldUnit existing;
+                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
+                    set_field_unit(rMesh, bases[g], unit);
             }
         }
         if (pTarget != nullptr)
@@ -150762,6 +151156,13 @@ void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
             if (std::find(cell_names.begin(), cell_names.end(), n) == cell_names.end())
                 cell_names.push_back(n);
     }
+    // A zone's SIDS unit of an array, the first zone that states one.
+    for (const Mesh& z : rZones)
+        for (const auto& n : z.FieldDataNames()) {
+            const std::string prefix = kFieldUnitPrefix;
+            if (n.rfind(prefix, 0) == 0 && !rMesh.HasFieldData(n))
+                rMesh.AddFieldData(n, z.FieldData(n));
+        }
     auto nan_like = [](const NDArray& rTmpl, std::size_t Rows) {
         std::vector<std::size_t> shape = rTmpl.Shape();
         shape[0] = Rows;
@@ -173996,6 +174397,87 @@ void las_put(std::string& rOut, T Value) {
     rOut.append(reinterpret_cast<const char*>(b.data()), sizeof(T));
 }
 
+// The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds
+// OGC WKT, 34735 the GeoTIFF key directory of LAS <= 1.3.
+constexpr std::string_view kLasProjectionUser = "LASF_Projection";
+
+bool las_is_projection(std::string_view Vlrs, std::size_t At) {
+    const std::string_view user = Vlrs.substr(At + 2, 16);
+    return user.substr(0, std::min(user.find('\0'), user.size())) == kLasProjectionUser;
+}
+
+// The CRS the VLRs state: the WKT text of a 2112 record, else "EPSG:<code>"
+// from a GeoTIFF ProjectedCSType (3072) or GeographicType (2048) key, else "".
+std::string las_crs_from_vlrs(std::string_view Vlrs) {
+    std::string epsg;
+    for (std::size_t at = 0; at + 54 <= Vlrs.size();) {
+        const std::size_t len = las_get<std::uint16_t>(Vlrs, at + 20);
+        if (at + 54 + len > Vlrs.size())
+            break;
+        if (las_is_projection(Vlrs, at)) {
+            const std::uint16_t id = las_get<std::uint16_t>(Vlrs, at + 18);
+            const std::string_view body = Vlrs.substr(at + 54, len);
+            if (id == 2112) {
+                std::string wkt(body.substr(0, std::min(body.find('\0'), body.size())));
+                if (!wkt.empty())
+                    return wkt;
+            } else if (id == 34735 && len >= 8) {
+                const std::size_t nkeys = las_get<std::uint16_t>(body, 6);
+                for (std::size_t k = 0; k < nkeys && 8 + 8 * k + 8 <= len; ++k) {
+                    const std::size_t o = 8 + 8 * k;
+                    const std::uint16_t key = las_get<std::uint16_t>(body, o);
+                    const std::uint16_t where = las_get<std::uint16_t>(body, o + 2);
+                    const std::uint16_t value = las_get<std::uint16_t>(body, o + 6);
+                    if (where != 0 || value == 0 || value == 32767)
+                        continue;
+                    if (key == 3072 || (key == 2048 && epsg.empty()))
+                        epsg = "EPSG:" + std::to_string(value);
+                }
+            }
+        }
+        at += 54 + len;
+    }
+    return epsg;
+}
+
+// The VLRs to write for a mesh whose CRS is @p rCrs: verbatim when they
+// already state it, else without their projection records and, for a WKT
+// CRS, with a 2112 record of it (an `EPSG:<code>` CRS is warned about: LAS 1.4
+// point formats 6 to 10 take WKT only).
+std::string las_vlrs_for_crs(const std::string& rVlrs, const std::string& rCrs) {
+    if (rCrs.empty() || las_crs_from_vlrs(rVlrs) == rCrs)
+        return rVlrs;
+    std::string out;
+    for (std::size_t at = 0; at + 54 <= rVlrs.size();) {
+        const std::size_t len = las_get<std::uint16_t>(rVlrs, at + 20);
+        if (!las_is_projection(rVlrs, at))
+            out.append(rVlrs, at, 54 + len);
+        at += 54 + len;
+    }
+    if (rCrs.find('[') == std::string::npos) {
+        log::warn(
+            "las: meshio:crs '{}' is not WKT, which LAS 1.4 point formats 6 to 10 "
+            "require; it is not written (convert it to WKT first)",
+            rCrs);
+        return out;
+    }
+    std::string body = rCrs;
+    body += '\0';
+    if (body.size() > 65535)
+        throw WriteError("meshio++: las: meshio:crs is longer than a VLR can hold");
+    las_put<std::uint16_t>(out, 0);  // reserved
+    std::string user(kLasProjectionUser);
+    user.resize(16, '\0');
+    out += user;
+    las_put<std::uint16_t>(out, 2112);
+    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
+    std::string desc = "OGC WKT";
+    desc.resize(32, '\0');
+    out += desc;
+    out += body;
+    return out;
+}
+
 /// The standard record length of each point format.
 constexpr std::array<std::size_t, 11> kLasRecord = {20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67};
 
@@ -174204,6 +174686,9 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     mesh.AddFieldData("las:point_format", std::move(f));
     if (!vlrs.empty())
         mesh.AddFieldData("las:vlrs", las_bytes(vlrs));
+    const std::string crs = las_crs_from_vlrs(vlrs);
+    if (!crs.empty())
+        detail::set_mesh_crs(mesh, crs);
     if (minor >= 4 && header >= 375 && las_get<std::uint32_t>(d, 243) > 0)
         log::warn("las: '{}' has extended VLRs, which are not kept", rPath);
     return mesh;
@@ -174249,6 +174734,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         const NDArray& v = rMesh.FieldData("las:vlrs");
         vlrs.assign(reinterpret_cast<const char*>(v.Data()), v.Size());
     }
+    vlrs = las_vlrs_for_crs(vlrs, detail::mesh_crs(rMesh));
     std::size_t nvlr = 0;
     for (std::size_t at = 0; at + 54 <= vlrs.size(); ++nvlr)
         at += 54 + las_get<std::uint16_t>(vlrs, at + 20);
@@ -187326,12 +187812,19 @@ void write_cha_bitmask(hid_t field, hid_t ts, int entity_bit, const std::string&
 // caller BEFORE this call so the bitmask can be written up front.
 h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const std::string& rName,
                                DType dt, std::size_t ncomponents, bool IsNodal,
-                               const std::vector<std::string>& rMedCellTypes) {
+                               const std::vector<std::string>& rMedCellTypes,
+                               const std::string& rUnit = "") {
     h5::Hid field = h5::create_group_crt(cha, rName);
     write_attr_bytes(field, "MAI", rMeshName);
     h5::write_attr_int(field, "TYP", med_field_type_code(dt));
     h5::write_attr_int(field, "NCO", static_cast<std::int64_t>(ncomponents));
-    write_attr_bytes(field, "UNI", "");
+    // The field's declared meshio:unit:<array>, by name, 16 characters per
+    // component (roadmap 9.10.1); blank when it declares none.
+    std::string uni;
+    if (!rUnit.empty())
+        for (std::size_t i = 0; i < std::max<std::size_t>(ncomponents, 1); ++i)
+            uni += rUnit + std::string(16 - std::min<std::size_t>(rUnit.size(), 16), ' ');
+    write_attr_bytes(field, "UNI", uni);
     write_attr_bytes(field, "UNT", "");
     // MED's NOM is 16 characters PER COMPONENT, not a fixed 16. With no
     // component names to carry (the C++ Mesh has no `med:nom` channel -- see
@@ -187395,10 +187888,19 @@ void write_cha_support(hid_t ts, const std::string& rSupportName, const NDArray&
     h5::write_dataset(profile, "CO", flat);
 }
 
+// The name of @p rName's declared meshio:unit:<array>, or empty.
+std::string med_declared_unit(const Mesh& rMesh, const std::string& rName) {
+    FieldUnit unit;
+    if (!get_field_unit(rMesh, rName, unit))
+        return {};
+    const std::string name = field_unit_name(unit);
+    return name.size() <= 16 ? name : std::string();
+}
+
 void write_cha_nodal_field(hid_t cha, const std::string& rMeshName, const std::string& rName,
-                           const NDArray& rData) {
+                           const NDArray& rData, const std::string& rUnit) {
     h5::Hid ts = write_cha_field_header(cha, rMeshName, rName, rData.Dtype(), detail::cols(rData),
-                                        /*IsNodal=*/true, {});
+                                        /*IsNodal=*/true, {}, rUnit);
     write_cha_support(ts, "NOE", rData);
 }
 
@@ -187454,8 +187956,9 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
             contributing.push_back(med_type);
     }
 
-    h5::Hid ts = write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
-                                        /*IsNodal=*/false, contributing);
+    h5::Hid ts =
+        write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
+                               /*IsNodal=*/false, contributing, med_declared_unit(rMesh, rName));
 
     for (const std::string& med_type : contributing)
         write_cha_support(ts, "MAI." + med_type,
@@ -189062,7 +189565,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             if (name != "point_tags" && name != "med:num")
                 write_cha_nodal_field(cha, mesh_name,
                                       rCollisions.count(name) ? name + "@" + mesh_name : name,
-                                      rMesh.PointData(name));
+                                      rMesh.PointData(name), med_declared_unit(rMesh, name));
         for (const auto& name : rMesh.CellDataNames())
             if (name != "cell_tags" && name != "med:num")
                 write_cha_cell_field(cha, mesh_name, name, rMesh,
@@ -222007,6 +222510,11 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
             continue;
         mesh.AddPointData(h.mNames[v], std::move(values[v]));
         mesh.AddFieldData(kSlfUnitPrefix + h.mNames[v], slf_bytes(h.mUnits[v]));
+        // The unit, when it names one, as the shared meshio:unit:<array> too
+        // (roadmap 9.10.1), so convert_units sees it.
+        FieldUnit unit;
+        if (field_unit_from_text(h.mUnits[v], unit))
+            set_field_unit(mesh, h.mNames[v], unit);
     }
     if (rOptions.WantsArray("selafin:ipobo")) {
         NDArray ipobo(DType::Int32, {h.mNpoin});
@@ -222069,9 +222577,13 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     for (const std::string& name : names) {
         std::string unit;
         const std::string key = kSlfUnitPrefix + name;
+        FieldUnit declared;
         if (rMesh.HasFieldData(key)) {
             const NDArray& u = rMesh.FieldData(key);
             unit.assign(reinterpret_cast<const char*>(u.Data()), u.Size());
+        } else if (get_field_unit(rMesh, name, declared)) {
+            // No Selafin unit of its own: the shared meshio:unit:<array>, by name.
+            unit = field_unit_name(declared);
         }
         rec = slf_padded(name, 16) + slf_padded(unit, 16);
         flush();
@@ -230790,6 +231302,29 @@ int ug_varid(int Ncid, const std::string& rName) {
     return id;
 }
 
+// The CRS a CF `grid_mapping` variable states (roadmap 9.10.2): its `crs_wkt`
+// or `spatial_ref` WKT, else `EPSG:<code>` from `epsg_code`/`EPSG_code` text or
+// an `epsg` integer, else "".
+std::string ug_grid_mapping_crs(int Ncid, int CoordVar) {
+    const std::string name = ug_att(Ncid, CoordVar, "grid_mapping");
+    int gm = -1;
+    if (name.empty() || nc_inq_varid(Ncid, name.c_str(), &gm) != NC_NOERR)
+        return {};
+    for (const char* key : {"crs_wkt", "spatial_ref"}) {
+        const std::string wkt = ug_att(Ncid, gm, key);
+        if (!wkt.empty())
+            return wkt;
+    }
+    for (const char* key : {"epsg_code", "EPSG_code"}) {
+        const std::string code = ug_att(Ncid, gm, key);
+        if (!code.empty())
+            return code;
+    }
+    if (const auto code = ug_att_int(Ncid, gm, "epsg"); code && *code > 0)
+        return "EPSG:" + std::to_string(*code);
+    return {};
+}
+
 std::vector<int> ug_dimids(int Ncid, int Varid) {
     // Every read below is preceded by this lookup: a variable on a netCDF-invented dimension
     // is refused here, before the library can dereference its missing dimension (fuzz).
@@ -230997,6 +231532,11 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     }
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
+    if (!coords.empty()) {
+        const std::string crs = ug_grid_mapping_crs(ncid, ug_varid(ncid, coords[0]));
+        if (!crs.empty())
+            detail::set_mesh_crs(mesh, crs);
+    }
 
     // Faces grouped by node count: triangle, quad, then each larger count.
     std::vector<std::vector<std::int64_t>> faces;
@@ -231250,6 +231790,25 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
                  "def_var", true);
         text(v, "standard_name", std::string("projection_") + axis + "_coordinate");
         coord_vars.push_back(v);
+    }
+    // The mesh's CRS as a CF grid_mapping variable the coordinates name.
+    if (const std::string crs = detail::mesh_crs(rMesh); !crs.empty()) {
+        int gm = -1;
+        ug_check(nc_def_var(ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
+        if (crs.find('[') != std::string::npos) {
+            text(gm, "crs_wkt", crs);
+        } else {
+            text(gm, "epsg_code", crs);
+            if (crs.rfind("EPSG:", 0) == 0) {
+                try {
+                    const int code = std::stoi(crs.substr(5));
+                    ug_check(nc_put_att_int(ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
+                } catch (const std::exception&) {
+                }
+            }
+        }
+        for (const int v : coord_vars)
+            text(v, "grid_mapping", "mesh_crs");
     }
     int face_var = -1, edge_var = -1;
     const int fill = -1, zero = 0;
@@ -250605,9 +251164,14 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
 
 namespace meshioplusplus {
 
-CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
-                         const std::vector<double>& rDirections, const CastRaysOptions& rOptions) {
-    static const char* const kPrefix = "meshio++: cast_rays: ";
+namespace {
+
+const char* const kCastRaysPrefix = "meshio++: cast_rays: ";
+
+// The unit directions of a batch, validated (with the origins) before any work.
+std::vector<detail::Vec3> cast_rays_unit_directions(const std::vector<double>& rOrigins,
+                                                    const std::vector<double>& rDirections) {
+    const char* const kPrefix = kCastRaysPrefix;
     if (rOrigins.size() % 3 != 0)
         throw std::invalid_argument(std::string(kPrefix) +
                                     "origins must hold three numbers per ray");
@@ -250621,8 +251185,6 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
                                     "directions must be one direction or one per ray (" +
                                     std::to_string(n) + " rays, " +
                                     std::to_string(rDirections.size() / 3) + " directions)");
-
-    // Unit directions, validated before any work.
     std::vector<detail::Vec3> dirs(common ? 1 : n);
     for (std::size_t i = 0; i < dirs.size(); ++i) {
         const detail::Vec3 d{rDirections[3 * i], rDirections[3 * i + 1], rDirections[3 * i + 2]};
@@ -250636,11 +251198,74 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
         if (!std::isfinite(rOrigins[k]))
             throw std::invalid_argument(std::string(kPrefix) + "origin " + std::to_string(k / 3) +
                                         " is not finite");
+    return dirs;
+}
 
-    const detail::TriangleSoup soup = detail::build_triangle_soup(rMesh, rOptions.mRegion);
-    if (soup.NumTriangles() == 0)
-        throw std::invalid_argument(std::string(kPrefix) + "the mesh has no surface cell to hit");
-    const detail::TriBvh tree = detail::build_tri_bvh(soup);
+}  // namespace
+
+struct SurfaceQuery::Impl {
+    detail::TriangleSoup mSoup;
+    detail::TriBvh mTree;  // points into mSoup, which never moves (Impl is heap-held)
+    detail::DistanceQuery mDistance;
+};
+
+SurfaceQuery::SurfaceQuery(const Mesh& rMesh, const std::string& rRegion)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mSoup = detail::build_triangle_soup(rMesh, rRegion);
+    if (mpImpl->mSoup.NumTriangles() == 0)
+        throw std::invalid_argument(std::string(kCastRaysPrefix) +
+                                    "the mesh has no surface cell to hit");
+    mpImpl->mTree = detail::build_tri_bvh(mpImpl->mSoup);
+    mpImpl->mDistance = detail::build_distance_query(mpImpl->mSoup, SurfaceDistanceOptions{});
+}
+
+SurfaceQuery::~SurfaceQuery() = default;
+SurfaceQuery::SurfaceQuery(SurfaceQuery&& rOther) noexcept = default;
+SurfaceQuery& SurfaceQuery::operator=(SurfaceQuery&& rOther) noexcept = default;
+
+std::size_t SurfaceQuery::NumTriangles() const noexcept {
+    return mpImpl ? mpImpl->mSoup.NumTriangles() : 0;
+}
+
+SurfaceClosestResult SurfaceQuery::ClosestPoints(const std::vector<double>& rPoints) const {
+    if (rPoints.size() % 3 != 0)
+        throw std::invalid_argument(
+            "meshio++: SurfaceQuery: points must hold three numbers per point");
+    const std::size_t n = rPoints.size() / 3;
+    std::vector<detail::Vec3> pts(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        pts[i] = {rPoints[3 * i], rPoints[3 * i + 1], rPoints[3 * i + 2]};
+        for (const double v : pts[i])
+            if (!std::isfinite(v))
+                throw std::invalid_argument("meshio++: SurfaceQuery: point " + std::to_string(i) +
+                                            " is not finite");
+    }
+    const std::vector<detail::ClosestPointHit> hits =
+        detail::query_closest_points(mpImpl->mDistance, pts);
+    SurfaceClosestResult out;
+    out.mPoint.resize(3 * n);
+    out.mDistance.resize(n);
+    out.mCell.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t k = 0; k < 3; ++k)
+            out.mPoint[3 * i + k] = hits[i].mPoint[k];
+        out.mDistance[i] = hits[i].mDistance;
+        out.mCell[i] = hits[i].mSourceCell;
+    }
+    return out;
+}
+
+CastRaysResult SurfaceQuery::CastRays(const std::vector<double>& rOrigins,
+                                      const std::vector<double>& rDirections,
+                                      const CastRaysOptions& rOptions) const {
+    if (!rOptions.mRegion.empty())
+        throw std::invalid_argument(std::string(kCastRaysPrefix) +
+                                    "a SurfaceQuery's region is chosen at construction");
+    const std::vector<detail::Vec3> dirs = cast_rays_unit_directions(rOrigins, rDirections);
+    const std::size_t n = rOrigins.size() / 3;
+    const bool common = rDirections.size() == 3;
+    const detail::TriangleSoup& soup = mpImpl->mSoup;
+    const detail::TriBvh& tree = mpImpl->mTree;
     const double t_max = rOptions.mMaxDistance > 0.0 ? rOptions.mMaxDistance
                                                      : std::numeric_limits<double>::infinity();
     const double nan = std::nan("");
@@ -250710,6 +251335,16 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
     for (std::size_t i = 0; i < n; ++i)
         out.mNumHits += out.mHit[i];
     return out;
+}
+
+CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
+                         const std::vector<double>& rDirections, const CastRaysOptions& rOptions) {
+    // The rays are validated before the surface is built, as they always were.
+    cast_rays_unit_directions(rOrigins, rDirections);
+    const SurfaceQuery query(rMesh, rOptions.mRegion);
+    CastRaysOptions options = rOptions;
+    options.mRegion.clear();
+    return query.CastRays(rOrigins, rDirections, options);
 }
 
 }  // namespace meshioplusplus
@@ -255144,14 +255779,40 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
         res.mMesh = detail::clone_mesh(rMesh);
         if (src_crs == rOptions.mTargetCrs)
             return res;
-#ifdef MESHIOPLUSPLUS_HAS_PROJ
-        // Optional PROJ build path (roadmap 9.10.2)
-        throw Unsupported("convert_coordinates: PROJ reprojection requires proj_create_crs_to_crs");
-#else
-        throw Unsupported("convert_coordinates: CRS reprojection from '" + src_crs + "' to '" +
-                          rOptions.mTargetCrs +
-                          "' requires PROJ (-DMESHIOPLUSPLUS_WITH_PROJ=ON) or pyproj in Python");
-#endif
+        // Reprojection goes through the registered CRS provider (PROJ when the
+        // build compiled it in); without one the Python twin falls back to pyproj.
+        const auto p_crs = crs_provider();
+        if (!p_crs || !p_crs->mTransform)
+            throw Unsupported("convert_coordinates: CRS reprojection from '" + src_crs + "' to '" +
+                              rOptions.mTargetCrs +
+                              "' requires a CRS provider (-DMESHIOPLUSPLUS_WITH_PROJ=ON) or "
+                              "pyproj in Python");
+        const std::size_t n = rMesh.NumPoints();
+        const std::size_t dim = rMesh.PointDim();
+        if (dim < 2)
+            throw std::invalid_argument(
+                "convert_coordinates: CRS reprojection needs 2-D or 3-D points");
+        CrsRequest req;
+        req.mSourceCrs = src_crs;
+        req.mTargetCrs = rOptions.mTargetCrs;
+        req.mPoints.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                req.mPoints[i][k] =
+                    k < dim ? detail::read_double(rMesh.Points(), i * dim + k) : 0.0;
+        const std::vector<std::array<double, 3>> moved = p_crs->mTransform(req);
+        if (moved.size() != n)
+            throw std::runtime_error("convert_coordinates: the CRS provider returned " +
+                                     std::to_string(moved.size()) + " points for " +
+                                     std::to_string(n));
+        NDArray pts = NDArray::Uninit(DType::Float64, {n, dim});
+        double* p_out = pts.As<double>();
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < dim; ++k)
+                p_out[i * dim + k] = moved[i][k];
+        res.mMesh.AssignPoints(std::move(pts));
+        detail::set_mesh_crs(res.mMesh, rOptions.mTargetCrs);
+        return res;
     }
 
     CoordFrame frame;
@@ -296394,6 +297055,9 @@ const char* pipe_excluded_hint(const std::string& rOp) {
     if (rOp == "UndoGreen")
         return "'UndoGreen' needs a second (coarse) mesh and is not a pipeline "
                "step; use the `undo-green` CLI verb";
+    if (rOp == "MeshBoolean")
+        return "'MeshBoolean' needs a second mesh and is not a pipeline "
+               "step; use the `mesh-boolean` CLI verb";
     if (rOp == "ConservativeInterpolate")
         return "'ConservativeInterpolate' needs a second (source) mesh and is not "
                "a pipeline step; use the `conservative-interpolate` CLI verb";
@@ -297397,6 +298061,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         opts.mLevels = static_cast<int>(pipe_number(rStep, "Levels", 1));
         opts.mRecordLevels = pipe_flag(rStep, "RecordLevels", false);
         opts.mRecordHierarchy = pipe_flag(rStep, "RecordHierarchy", false);
+        opts.mUndoGreenFirst = pipe_flag(rStep, "UndoGreenFirst", false);
         opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", ""));
         opts.mCells = pipe_ivec(rStep, "Cells");
         opts.mRegion = pipe_text(rStep, "Region", "");
@@ -297470,11 +298135,13 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
     if (op == "Partition") {
         PartitionOptions opts;
         opts.mNParts = static_cast<int>(pipe_number(rStep, "Nparts", 2));
-        opts.mMethod = partition_method_from_name(pipe_text(rStep, "Method", "auto"));
+        // By name: a registered graph partitioner ("metis", "scotch") resolves too.
+        opts.mMethodName = pipe_text(rStep, "Method", "auto");
         opts.mImbalance = pipe_number(rStep, "Imbalance", 0.03);
         opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", ""));
         opts.mSeed = static_cast<int>(pipe_number(rStep, "Seed", 0));
         opts.mWeightsKey = pipe_text(rStep, "WeightsKey", "");
+        opts.mConnectedParts = pipe_flag(rStep, "ConnectedParts", false);
         // Attach the assignment as cell data rather than splitting into
         // pieces: a pipeline chains one mesh, and colour-by-part is what the
         // browser viewer's partition chip always meant.
@@ -298881,6 +299548,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         opts.mArrays = pipe_svec(rStep, "Arrays");
         opts.mInverse = pipe_flag(rStep, "Inverse", false);
         opts.mRecordCoordinates = pipe_flag(rStep, "RecordCoordinates", true);
+        opts.mTargetCrs = pipe_text(rStep, "TargetCrs", "");
         CoordinateResult cr = convert_coordinates(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumArrays", static_cast<double>(cr.mNumArrays)},
@@ -299569,9 +300237,39 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         ConvertCellsOptions opts;
         opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", ""));
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        const int order = static_cast<int>(pipe_number(rStep, "Order", 0));
+        opts.mOrder = order > 0 ? order : (opts.mMode == ConvertCellsMode::Reduce ? 1 : 2);
+        opts.mFull = pipe_flag(rStep, "Full", false);
         auto result = convert_cells(mesh, opts);
         pipe_push_step(rReport, rStep);
         return std::move(result.mMesh);
+    }
+    if (op == "SubdivideSurface") {
+        SubdivideSurfaceOptions opts;
+        opts.mScheme = subdivision_scheme_from_name(pipe_text(rStep, "Scheme", "loop"));
+        opts.mLevels = static_cast<int>(pipe_number(rStep, "Levels", 1));
+        opts.mCreaseAngle = pipe_number(rStep, "CreaseAngle", 60.0);
+        opts.mPreserveBoundary = pipe_flag(rStep, "PreserveBoundary", true);
+        opts.mInterpolatePointData = pipe_flag(rStep, "InterpolatePointData", true);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        SubdivideSurfaceResult sr = subdivide_surface(mesh, opts);
+        for (const std::string& r_w : sr.mWarnings)
+            rReport.mWarnings.push_back("subdivide_surface: " + r_w);
+        pipe_push_step(rReport, rStep,
+                       {{"NumCreaseEdges", static_cast<double>(sr.mNumCreaseEdges)},
+                        {"NumBoundaryEdges", static_cast<double>(sr.mNumBoundaryEdges)}});
+        return std::move(sr.mMesh);
+    }
+    if (op == "ConvertUnits") {
+        ConvertUnitsOptions opts;
+        opts.mSystem = pipe_text(rStep, "System", "SI");
+        opts.mStrict = pipe_flag(rStep, "Strict", true);
+        ConvertUnitsResult ur = convert_units(mesh, opts);
+        for (const std::string& r_w : ur.mWarnings)
+            rReport.mWarnings.push_back("convert_units: " + r_w);
+        pipe_push_step(rReport, rStep,
+                       {{"NumArraysConverted", static_cast<double>(ur.mNumArraysConverted)}});
+        return std::move(ur.mMesh);
     }
     if (op == "Subdivide") {
         SubdivideOptions opts;
@@ -299816,7 +300514,8 @@ void pipe_validate_v2(const PipelineStep& rStep) {
         if (std::find(found->second.begin(), found->second.end(), key) == found->second.end())
             throw std::invalid_argument(pipe_err(rStep, "unknown key '" + key + "'"));
     }
-    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen") {
+    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen" ||
+        rStep.mOp == "MeshBoolean") {
         const auto inputs = pipe_svec(rStep, "Inputs");
         if (inputs.empty() || (rStep.mOp != "Merge" && inputs.size() != 1))
             throw std::invalid_argument(pipe_err(
@@ -299864,6 +300563,17 @@ Mesh pipe_apply_v2(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport
             policy == "fill" ? MergeDataPolicy::Fill : MergeDataPolicy::Intersection;
         auto result = merge(inputs, options);
         pipe_push_step(rReport, rStep, {{"NumInputs", static_cast<double>(inputs.size())}});
+        return std::move(result.mMesh);
+    }
+    if (op == "MeshBoolean") {
+        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
+        // `Operation`, not `Op`: `Op` is the step's own discriminant.
+        MeshBooleanOptions options;
+        options.mOp = boolean_op_from_name(pipe_text(rStep, "Operation", "union"));
+        options.mBackend = pipe_text(rStep, "Backend", "");
+        auto result = mesh_boolean(mesh, extra, options);
+        pipe_push_step(rReport, rStep,
+                       {{"NumTriangles", static_cast<double>(result.mNumTriangles)}});
         return std::move(result.mMesh);
     }
     if (op == "Interpolate" || op == "UndoGreen") {
@@ -299919,7 +300629,8 @@ void pipe_write_pieces(const Pipeline& rPipeline,
     std::vector<std::string> paths;
     std::unordered_set<std::string> unique, inputs{pipe_normal_path(rPipeline.mInput.mPath)};
     for (const auto& step : rPipeline.mSteps)
-        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen")
+        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen" ||
+            step.mOp == "MeshBoolean")
             for (const auto& path : pipe_svec(step, "Inputs"))
                 inputs.insert(pipe_normal_path(path));
     for (const auto& [key, mesh] : rPieces) {
@@ -306359,6 +307070,8 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/reconstruct_surface.cpp =====
 // ===== begin src/cpp/src/operations/refine.cpp =====
+#include <set>
+#include <map>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -307831,6 +308544,214 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                         out_tris.size() * sizeof(std::int64_t));
             out.AddCellBlock("triangle", std::move(tc));
         }
+        for (const std::string& name : rMesh.FieldDataNames())
+            out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+        RefineResult res;
+        res.mMesh = std::move(out);
+        res.mPointMap = refine_identity_map(npts_in);
+        return res;
+    }
+
+    if (rOptions.mClosure == RefineClosure::MixedGreen && selective && rOptions.mLevels > 0 &&
+        rMesh.NumCellBlocks() == 1 && rMesh.Cells(0).Type() == "hexahedron" &&
+        !rMesh.Cells(0).IsRagged()) {
+        // Local mixed-type green closure for hexahedra (roadmap 9.6): selected hexahedra split
+        // 1->8; a neighbour hexahedron with split edges closes locally around its centroid,
+        // without propagating: a face no split edge touches becomes one pyramid, a face of a
+        // split hexahedron its four sub-quads' pyramids, and any other face with a split edge a
+        // fan of triangles about the face centre (shared with the hexahedron across it) whose
+        // tetrahedra reach the centroid. Pyramids and tetrahedra are appended as their own
+        // blocks; the output is conforming.
+        const auto cb = rMesh.Cells(0);
+        const std::size_t ncells = cb.NumCells();
+        const NDArray& sconn = cb.Conn();
+        const std::size_t npts_in = rMesh.NumPoints();
+        const std::size_t pdim = rMesh.PointDim();
+
+        std::vector<double> pts(npts_in * pdim, 0.0);
+        for (std::size_t i = 0; i < npts_in * pdim; ++i)
+            pts[i] = detail::read_double(rMesh.Points(), i);
+        const auto add_mean = [&](const std::int64_t* pIds, std::size_t n) {
+            const std::int64_t nid = static_cast<std::int64_t>(pts.size() / pdim);
+            for (std::size_t d = 0; d < pdim; ++d) {
+                double s = 0.0;
+                for (std::size_t k = 0; k < n; ++k)
+                    s += pts[static_cast<std::size_t>(pIds[k]) * pdim + d];
+                pts.push_back(s / static_cast<double>(n));
+            }
+            return nid;
+        };
+        const auto ekey = [](std::int64_t a, std::int64_t b) {
+            return std::make_pair(std::min(a, b), std::max(a, b));
+        };
+        const auto fkey = [](const std::array<std::int64_t, 4>& rF) {
+            std::array<std::int64_t, 4> k = rF;
+            std::sort(k.begin(), k.end());
+            return k;
+        };
+        std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> edge_mid;
+        std::map<std::array<std::int64_t, 4>, std::int64_t> face_mid;
+        std::set<std::array<std::int64_t, 4>> split_faces;  // faces of a split hexahedron
+        const auto get_edge = [&](std::int64_t a, std::int64_t b) {
+            const auto k = ekey(a, b);
+            auto it = edge_mid.find(k);
+            if (it != edge_mid.end())
+                return it->second;
+            const std::int64_t ids[2] = {a, b};
+            const std::int64_t nid = add_mean(ids, 2);
+            edge_mid.emplace(k, nid);
+            return nid;
+        };
+        const auto get_face = [&](const std::array<std::int64_t, 4>& rF) {
+            const auto k = fkey(rF);
+            auto it = face_mid.find(k);
+            if (it != face_mid.end())
+                return it->second;
+            const std::int64_t nid = add_mean(rF.data(), 4);
+            face_mid.emplace(k, nid);
+            return nid;
+        };
+        static constexpr int kHexEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                                 {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        // Outward faces, VTK order.
+        static constexpr int kHexFaces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                                                {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+        const auto hex_of = [&](std::size_t c) {
+            std::array<std::int64_t, 8> h{};
+            for (std::size_t k = 0; k < 8; ++k)
+                h[k] = detail::read_int(sconn, c * 8 + k);
+            return h;
+        };
+
+        // Pass 1: the split hexahedra's edge midpoints and face centres.
+        for (std::size_t c = 0; c < ncells; ++c) {
+            if (!seed[c])
+                continue;
+            const auto h = hex_of(c);
+            for (const auto& e : kHexEdges)
+                get_edge(h[static_cast<std::size_t>(e[0])], h[static_cast<std::size_t>(e[1])]);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                get_face(face);
+                split_faces.insert(fkey(face));
+            }
+        }
+
+        // Pass 2: split, transition or keep each hexahedron.
+        std::vector<std::int64_t> out_hex, out_pyr, out_tet;
+        // A base quad (outward from the cell) and the centroid as a pyramid: the
+        // VTK pyramid's base winds so that its normal points at the apex, i.e. inward.
+        const auto pyramid = [&](std::int64_t a, std::int64_t b, std::int64_t c, std::int64_t d,
+                                 std::int64_t apex) {
+            for (const std::int64_t v : {a, d, c, b, apex})
+                out_pyr.push_back(v);
+        };
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const auto h = hex_of(c);
+            if (seed[c]) {
+                // The 3x3x3 lattice: corners, edge midpoints, face centres, centroid.
+                const auto lattice = [&](int i, int j, int k) -> std::int64_t {
+                    const auto corner = [&](int a, int b, int cc) {
+                        static constexpr int kIndex[2][2][2] = {{{0, 4}, {3, 7}}, {{1, 5}, {2, 6}}};
+                        return h[static_cast<std::size_t>(kIndex[a][b][cc])];
+                    };
+                    std::vector<std::int64_t> ids;
+                    for (int a : (i == 1 ? std::vector<int>{0, 1} : std::vector<int>{i / 2}))
+                        for (int b : (j == 1 ? std::vector<int>{0, 1} : std::vector<int>{j / 2}))
+                            for (int cc :
+                                 (k == 1 ? std::vector<int>{0, 1} : std::vector<int>{k / 2}))
+                                ids.push_back(corner(a, b, cc));
+                    if (ids.size() == 1)
+                        return ids[0];
+                    if (ids.size() == 2)
+                        return get_edge(ids[0], ids[1]);
+                    if (ids.size() == 4)
+                        return get_face({ids[0], ids[1], ids[3], ids[2]});
+                    return add_mean(ids.data(), 8);
+                };
+                const std::int64_t centre = lattice(1, 1, 1);
+                const auto node = [&](int i, int j, int k) {
+                    return (i == 1 && j == 1 && k == 1) ? centre : lattice(i, j, k);
+                };
+                static constexpr int kOff[8][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                                                   {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+                for (int a = 0; a < 2; ++a)
+                    for (int b = 0; b < 2; ++b)
+                        for (int cc = 0; cc < 2; ++cc)
+                            for (const auto& o : kOff)
+                                out_hex.push_back(node(a + o[0], b + o[1], cc + o[2]));
+                continue;
+            }
+            bool any = false;
+            for (const auto& e : kHexEdges)
+                any = any || edge_mid.count(ekey(h[static_cast<std::size_t>(e[0])],
+                                                 h[static_cast<std::size_t>(e[1])]));
+            if (!any) {
+                for (const std::int64_t v : h)
+                    out_hex.push_back(v);
+                continue;
+            }
+            const std::int64_t centre = add_mean(h.data(), 8);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                std::array<std::int64_t, 4> mid{-1, -1, -1, -1};
+                bool split = false;
+                for (std::size_t e = 0; e < 4; ++e) {
+                    auto it = edge_mid.find(ekey(face[e], face[(e + 1) % 4]));
+                    if (it != edge_mid.end()) {
+                        mid[e] = it->second;
+                        split = true;
+                    }
+                }
+                if (!split) {
+                    pyramid(face[0], face[1], face[2], face[3], centre);
+                } else if (split_faces.count(fkey(face))) {
+                    // The face of a split hexahedron: its four sub-quads.
+                    const std::int64_t fc = get_face(face);
+                    for (std::size_t e = 0; e < 4; ++e)
+                        pyramid(face[e], mid[e], fc, mid[(e + 3) % 4], centre);
+                } else {
+                    // A fan of triangles about the shared face centre, each a
+                    // tetrahedron with the centroid; outward (a, b) -> (a, fc, b, centre).
+                    const std::int64_t fc = get_face(face);
+                    const auto tet = [&](std::int64_t a, std::int64_t b) {
+                        for (const std::int64_t v : {a, fc, b, centre})
+                            out_tet.push_back(v);
+                    };
+                    for (std::size_t e = 0; e < 4; ++e) {
+                        const std::int64_t a = face[e], b = face[(e + 1) % 4];
+                        if (mid[e] >= 0) {
+                            tet(a, mid[e]);
+                            tet(mid[e], b);
+                        } else {
+                            tet(a, b);
+                        }
+                    }
+                }
+            }
+        }
+
+        const std::size_t npts_out = pts.size() / pdim;
+        Mesh out;
+        NDArray pa = NDArray::Uninit(DType::Float64, {npts_out, pdim});
+        std::memcpy(pa.As<double>(), pts.data(), pts.size() * sizeof(double));
+        out.AssignPoints(std::move(pa));
+        const auto add_block = [&](const char* pType, const std::vector<std::int64_t>& rConn,
+                                   std::size_t Width) {
+            if (rConn.empty())
+                return;
+            NDArray conn = NDArray::Uninit(DType::Int64, {rConn.size() / Width, Width});
+            std::memcpy(conn.As<std::int64_t>(), rConn.data(), rConn.size() * sizeof(std::int64_t));
+            out.AddCellBlock(pType, std::move(conn));
+        };
+        add_block("hexahedron", out_hex, 8);
+        add_block("pyramid", out_pyr, 5);
+        add_block("tetra", out_tet, 4);
         for (const std::string& name : rMesh.FieldDataNames())
             out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
 
@@ -333374,6 +334295,7 @@ UndoGreenResult undo_green(const Mesh& rFine) {
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/undo_green.cpp =====
 // ===== begin src/cpp/src/operations/units.cpp =====
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -333433,9 +334355,13 @@ NDArray units_scale_array(const NDArray& rArr, double Factor) {
 
 }  // namespace
 
-FieldUnit field_unit_from_name(const std::string& rName) {
-    // Exponents: {m, kg, s, K, A, mol, cd}
-    static const std::pair<const char*, FieldUnit> kTable[] = {
+namespace {
+
+// The unit names `field_unit_from_name` knows, in the order a reverse lookup
+// prefers them (the Python twin's `_units._UNIT_TABLE` mirrors it).
+// Exponents: {m, kg, s, K, A, mol, cd}
+const std::vector<std::pair<std::string, FieldUnit>>& units_name_table() {
+    static const std::vector<std::pair<std::string, FieldUnit>> kTable = {
         {"1", {1.0, {0, 0, 0, 0, 0, 0, 0}}},
         {"dimensionless", {1.0, {0, 0, 0, 0, 0, 0, 0}}},
         {"m", {1.0, {1, 0, 0, 0, 0, 0, 0}}},
@@ -333468,11 +334394,75 @@ FieldUnit field_unit_from_name(const std::string& rName) {
         {"J", {1.0, {2, 1, -2, 0, 0, 0, 0}}},
         {"W", {1.0, {2, 1, -3, 0, 0, 0, 0}}},
     };
-    for (const auto& [name, unit] : kTable) {
+    return kTable;
+}
+
+bool units_same(const FieldUnit& rA, const FieldUnit& rB) {
+    if (std::abs(rA.mScale - rB.mScale) > 1e-12 * std::max(rA.mScale, rB.mScale))
+        return false;
+    for (std::size_t k = 0; k < 7; ++k)
+        if (rA.mExponents[k] != rB.mExponents[k])
+            return false;
+    return true;
+}
+
+std::string units_lower(std::string Text) {
+    for (char& r_c : Text)
+        if (r_c >= 'A' && r_c <= 'Z')
+            r_c = static_cast<char>(r_c - 'A' + 'a');
+    return Text;
+}
+
+}  // namespace
+
+FieldUnit field_unit_from_name(const std::string& rName) {
+    for (const auto& [name, unit] : units_name_table()) {
         if (rName == name)
             return unit;
     }
     throw std::invalid_argument(std::string(kUnitsPrefix) + "unknown unit name '" + rName + "'");
+}
+
+bool field_unit_from_text(const std::string& rText, FieldUnit& rOut) {
+    // Trim blanks and NULs (fixed-width format fields pad with either).
+    std::size_t b = 0, e = rText.size();
+    while (b < e && (rText[b] == ' ' || rText[b] == '\0' || rText[b] == '\t'))
+        ++b;
+    while (e > b && (rText[e - 1] == ' ' || rText[e - 1] == '\0' || rText[e - 1] == '\t'))
+        --e;
+    if (b == e)
+        return false;
+    // A digit right after a letter is an exponent: "kg/m3" -> "kg/m^3".
+    std::string text;
+    for (std::size_t i = b; i < e; ++i) {
+        const char c = rText[i];
+        if (c >= '0' && c <= '9' && !text.empty() &&
+            ((text.back() >= 'a' && text.back() <= 'z') ||
+             (text.back() >= 'A' && text.back() <= 'Z')))
+            text += '^';
+        text += c;
+    }
+    for (const auto& [name, unit] : units_name_table())
+        if (text == name) {
+            rOut = unit;
+            return true;
+        }
+    // The table's names are distinct ignoring case, so an upper-case field
+    // ("M/S", "KG/M^3", Telemac's convention) resolves unambiguously.
+    const std::string lower = units_lower(text);
+    for (const auto& [name, unit] : units_name_table())
+        if (lower == units_lower(name)) {
+            rOut = unit;
+            return true;
+        }
+    return false;
+}
+
+std::string field_unit_name(const FieldUnit& rUnit) {
+    for (const auto& [name, unit] : units_name_table())
+        if (units_same(unit, rUnit))
+            return name;
+    return {};
 }
 
 void set_field_unit(Mesh& rMesh, const std::string& rArrayName, const FieldUnit& rUnit) {
@@ -335149,6 +336139,22 @@ TetMesherProvider make_netgen_provider();
 /// The MMG provider this build compiled in (providers/mmg/).
 RemesherProvider make_mmg_provider();
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+/// The METIS graph partitioner this build compiled in (providers/metis/).
+GraphPartitionerProvider make_metis_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+/// The Scotch graph partitioner this build compiled in (providers/scotch/).
+GraphPartitionerProvider make_scotch_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+/// The Manifold surface boolean provider this build compiled in (providers/manifold/).
+BooleanProvider make_manifold_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+/// The PROJ coordinate reference system provider this build compiled in (providers/proj/).
+CrsProvider make_proj_provider();
+#endif
 
 /// The external tetrahedral meshers found installed (`tetgen`, `gmsh`), run as
 /// separate processes (detail/external_mesher.cpp); none in WebAssembly.
@@ -335199,6 +336205,8 @@ struct ProvidersState {
     std::vector<std::shared_ptr<const GraphPartitionerProvider>> mPartitionersRetained
         MIO_GUARDED_BY(mMutex);
     ProviderSlot<BooleanProvider> mBoolean MIO_GUARDED_BY(mMutex);
+    ProviderSlot<CrsProvider> mCrs MIO_GUARDED_BY(mMutex);
+    bool mPartitionersBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mProfileBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mExternalDone MIO_GUARDED_BY(mMutex) = false;
 };
@@ -335406,6 +336414,16 @@ std::shared_ptr<const BooleanProvider> boolean_provider() noexcept {
     return slot_get(&ProvidersState::mBoolean);
 }
 
+void register_crs_provider(CrsProvider Provider) {
+    slot_register(&ProvidersState::mCrs, std::move(Provider));
+}
+void unregister_crs_provider() noexcept {
+    slot_unregister(&ProvidersState::mCrs);
+}
+std::shared_ptr<const CrsProvider> crs_provider() noexcept {
+    return slot_get(&ProvidersState::mCrs);
+}
+
 std::vector<std::string> tet_mesher_names() {
     register_builtin_providers();
     ProvidersState& r_state = providers_state();
@@ -335584,6 +336602,37 @@ static void register_compiled_in_providers() noexcept {
 #else
     r_state.mRemesher.mBuiltinDone = true;
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+    install(r_state.mBoolean, [] { return providers::make_manifold_provider(); });
+#else
+    r_state.mBoolean.mBuiltinDone = true;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+    install(r_state.mCrs, [] { return providers::make_proj_provider(); });
+#else
+    r_state.mCrs.mBuiltinDone = true;
+#endif
+    // The compiled-in graph partitioners, by name; never over one of that name.
+    if (!r_state.mPartitionersBuiltinDone) {
+        r_state.mPartitionersBuiltinDone = true;
+        const auto add_named = [&r_state](auto&& Make) {
+            try {
+                auto p_new = std::make_shared<const GraphPartitionerProvider>(Make());
+                if (r_state.mPartitioners.count(p_new->mName))
+                    return;
+                r_state.mPartitionersRetained.push_back(p_new);
+                r_state.mPartitioners[p_new->mName] = std::move(p_new);
+            } catch (...) {
+            }
+        };
+        (void)add_named;
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+        add_named([] { return providers::make_metis_provider(); });
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+        add_named([] { return providers::make_scotch_provider(); });
+#endif
+    }
     // The installed external meshers, by name only: they never become the
     // default, so `backend=auto` keeps meaning Netgen, else the octree.
     if (!r_state.mExternalDone) {
@@ -345142,6 +346191,98 @@ ProfileSolidProvider make_occt_profile_provider() {
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
 // ===== end src/cpp/providers/occt/profile_solid_occt.cpp =====
+// ===== begin src/cpp/providers/proj/proj_provider.cpp =====
+/**
+ * @file providers/proj/proj_provider.cpp
+ * @brief Optional PROJ coordinate reference system provider (MIT; roadmap
+ * 9.10.2). Built only when MESHIOPLUSPLUS_WITH_PROJ=ON or as a plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+
+// System includes
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// External includes
+#include <proj.h>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace providers {
+
+namespace {
+
+struct ProjCtxDeleter {
+    void operator()(PJ_CONTEXT* pCtx) const noexcept { proj_context_destroy(pCtx); }
+};
+struct ProjDeleter {
+    void operator()(PJ* pPj) const noexcept { proj_destroy(pPj); }
+};
+
+std::string proj_error_text(PJ_CONTEXT* pCtx) {
+    const int code = proj_context_errno(pCtx);
+    const char* p_text = proj_context_errno_string(pCtx, code);
+    return p_text ? std::string(p_text) : ("PROJ error " + std::to_string(code));
+}
+
+}  // namespace
+
+CrsProvider make_proj_provider() {
+    CrsProvider p;
+    p.mName = "proj";
+    p.mVersion = std::to_string(PROJ_VERSION_MAJOR) + "." + std::to_string(PROJ_VERSION_MINOR) +
+                 "." + std::to_string(PROJ_VERSION_PATCH);
+    p.mTransform = [](const CrsRequest& rReq) -> std::vector<std::array<double, 3>> {
+        // One context per call: PROJ contexts are not thread-safe.
+        std::unique_ptr<PJ_CONTEXT, ProjCtxDeleter> ctx(proj_context_create());
+        if (!ctx)
+            throw std::runtime_error("PROJ: proj_context_create failed");
+        std::unique_ptr<PJ, ProjDeleter> raw(proj_create_crs_to_crs(
+            ctx.get(), rReq.mSourceCrs.c_str(), rReq.mTargetCrs.c_str(), nullptr));
+        if (!raw)
+            throw std::invalid_argument("PROJ: cannot build a transformation from '" +
+                                        rReq.mSourceCrs + "' to '" + rReq.mTargetCrs +
+                                        "': " + proj_error_text(ctx.get()));
+        // Easting/longitude first, as pyproj's always_xy=True.
+        std::unique_ptr<PJ, ProjDeleter> pj(proj_normalize_for_visualization(ctx.get(), raw.get()));
+        if (!pj)
+            throw std::invalid_argument("PROJ: cannot normalise the axis order: " +
+                                        proj_error_text(ctx.get()));
+        std::vector<std::array<double, 3>> out = rReq.mPoints;
+        if (out.empty())
+            return out;
+        constexpr std::size_t stride = sizeof(std::array<double, 3>);
+        const std::size_t n = out.size();
+        const std::size_t done =
+            proj_trans_generic(pj.get(), PJ_FWD, &out[0][0], stride, n, &out[0][1], stride, n,
+                               &out[0][2], stride, n, nullptr, 0, 0);
+        if (done != n || proj_errno(pj.get()) != 0)
+            throw std::invalid_argument("PROJ: transformation failed: " +
+                                        proj_error_text(ctx.get()));
+        return out;
+    };
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_PROJ_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::register_crs_provider(meshioplusplus::providers::make_proj_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_PROJ
+// ===== end src/cpp/providers/proj/proj_provider.cpp =====
 // ===== begin src/cpp/providers/scotch/scotch_provider.cpp =====
 /**
  * @file providers/scotch/scotch_provider.cpp
@@ -345194,12 +346335,12 @@ GraphPartitionerProvider make_scotch_provider() {
             SCOTCH_graphExit(&graph);
             throw std::runtime_error("SCOTCH_graphBuild failed");
         }
-        SCOTCH_Strat strat;
-        SCOTCH_stratInit(&strat);
+        SCOTCH_Strat strategy;
+        SCOTCH_stratInit(&strategy);
         std::vector<SCOTCH_Num> part(rReq.mNumVertices, 0);
         const int rc =
-            SCOTCH_graphPart(&graph, static_cast<SCOTCH_Num>(rReq.mNParts), &strat, part.data());
-        SCOTCH_stratExit(&strat);
+            SCOTCH_graphPart(&graph, static_cast<SCOTCH_Num>(rReq.mNParts), &strategy, part.data());
+        SCOTCH_stratExit(&strategy);
         SCOTCH_graphExit(&graph);
         if (rc != 0)
             throw std::runtime_error("SCOTCH_graphPart failed with code " + std::to_string(rc));

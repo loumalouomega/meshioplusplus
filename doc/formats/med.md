@@ -195,6 +195,10 @@ Since v11.3.0 `meshioplusplus.med.read(path, time_step=...)` reaches this too �
 - **A cell block with no `FAM` array reads as family 0** (v9.9.0), instead of failing the whole file. MED spells "belongs to no family" as id **0**, so this is the file's own meaning rather than a guess, and a cell_data array must cover every block for the uniform mesh API to hold it at all. The Python reference was **also** wrong here, differently: it appended nothing for such a block, leaving `cell_tags` *shorter* than `mesh.cells`. Both now zero-fill identically.
 - Ragged `polygon`/`polygon2` blocks (mixed vertex counts) round-trip through the C++ core as `POG`/`POG2` (CSR `NOD` + `INN` offset arrays); they cross the C++↔Python boundary as a copied list of arrays (ragged data cannot be zero-copy). `polyhedron*` blocks round-trip as `MED_POLYHEDRON` (`POE`) since v9.19.0, which needs **three** 1-based arrays where a polygon needs two: `NOD` (every face's nodes, flat), `INN` (face → start in `NOD`) and `IND` (cell → start in the face list). MED holds one section per type inside a `MAI` group, so every `polyhedron<N>` block is canonicalised to a single `POE` on write and regrouped by unique node count on read — the same bucketing the OpenFOAM, EnSight and CGNS readers use. (Before v9.19.0 this line claimed polyhedra were "Python-only for MED"; that was simply wrong — **neither** path had a `POE` entry.)
 
+## Units {#units}
+
+A field whose `UNI` names the same known unit for every component also reads as `field_data["meshio:unit:<field>"]` ([units](/units)); the Python reader does this, since the core declines a field with units. A write of a field without `med:field_units` states its declared `meshio:unit:<field>` in `UNI`, 16 characters per component, in both engines.
+
 ## Notes
 
 - `tests/python/meshes/med/box.med` (Code_Aster 13.6) — single hexahedron, 8 points (sum 12), point_data `resu____DEPL` (displacement, shape `(8,3)`), cell_data `resu____EPSI_ELNO`/`resu____SIEF_ELNO` (ELNO strain/stress, shape `(1,8,6)`), `resu____ENEL_ELNO`/`resu____ENEL_ELEM` (energy, both supports).

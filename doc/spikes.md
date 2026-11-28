@@ -259,6 +259,17 @@ In all, 624 runs: 609 succeeded and 310 of those were watertight and free of sel
 
 **Follow-up (roadmap 9.1, optional backend provider).** Following the decision above to leave mesh booleans to dedicated libraries, the core now exposes a `BooleanProvider` registry (`providers.hpp`), `mesh_boolean(a, b, options)` (`operations/mesh_boolean.hpp`, Python `mesh_boolean`/`has_boolean_provider`, MCP `mesh_boolean`), and an optional Apache-2.0 [Manifold](https://github.com/elalish/manifold) provider (`src/cpp/providers/manifold/manifold_provider.cpp`, `MESHIOPLUSPLUS_WITH_MANIFOLD`, OFF by default). When no provider is registered, `mesh_boolean` refuses by name (`Unsupported`). Running the Thingi10K/synthetic corpus benchmark against a compiled Manifold build remains open under roadmap 9.1.
 
+### Surface booleans through Manifold {#surface-booleans-through-manifold}
+
+Roadmap 9.1.1 and 9.1.2, November 2026: the spike's synthetic corpus (`tools/boolean_corpus.py synthetic`, seed 78, 200 seeded pairs plus the eight fixed degenerate contacts, three operations each, 624 runs) through `mesh_boolean` with the Manifold 3.5.5 provider (`--backend provider`), beside the spike prototype on the same machine (4 cores, release build):
+
+| backend | runs | ok | watertight | watertight and self-intersection free | worst identity error | median seconds (spheres offset / tori crossing) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| spike prototype | 624 | 609 | 586 | 310 | 9.6e-15 | 0.029 / 0.040 |
+| Manifold | 624 | 624 | 624 | 624 | 9.1e-15 | 0.003 / 0.005 |
+
+Manifold passes every case the spike failed: the coplanar contacts (boxes sharing or overlapping a face, identical spheres, spheres touching at a vertex) and the box vertex on a face, and every curved result is free of self-intersections, where rounding left the spike's sphere–box, rotated-box and crossing-tori results intersecting in 34 to 78 per cent of runs; it is also about ten times faster. The volume identities hold to the same 1e-14. This meets the spike's criteria, so the backend landed as the `BooleanProvider` (`-DMESHIOPLUSPLUS_WITH_MANIFOLD=ON`, the `meshioplusplus-manifold` add-on); CI's `providers` job reruns 40 seeded pairs on every pull request and `boolean_corpus.yml` the Thingi10K sample weekly (`--backend provider`). See [surface booleans](./mesh_boolean.md).
+
 ## Discrete exterior calculus (formerly roadmap 15.2.3)
 
 **The question.** `mesh_operator` exposes vertex-indexed sparse matrices (cotangent Laplacian, lumped and consistent mass, graph Laplacian, and cell-gradient) on triangle surfaces and now tetrahedra. Roadmap 15.2.3 asked whether exposing the underlying discrete exterior calculus (DEC) factorization — coboundary operators $d_0$ (vertex-to-edge) and $d_1$ (edge-to-face) together with diagonal Hodge stars $\star_0$, $\star_1$, $\star_2$ — is worth adding to the public API and flat bindings.

@@ -42,6 +42,10 @@ A vector `v` becomes `R v` and a tensor `T` becomes `R T Rᵀ`; with `inverse=Tr
 
 Both engines, the C++ core and the numpy twin used when it declines, give the same values to rounding (tested to 1e-13).
 
+## Georeferenced reprojection (`system="crs"`)
+
+`convert_coordinates(mesh, "crs", target_crs="EPSG:3857")` is a different operation under the same name: it **moves the points** from the CRS the mesh records (`field_data["meshio:crs"]`) to `target_crs` and records `target_crs`, easting or longitude first (pyproj's `always_xy`). It goes through the core's CRS provider, PROJ (`-DMESHIOPLUSPLUS_WITH_PROJ=ON`, `has_crs_provider()`), and in Python falls back to the optional `pyproj`; a 2-D mesh keeps two columns. The flat bindings call it `mio_convert_coordinates_crs` (C), `convert_coordinates_crs` (Julia, R, Octave, Fortran's `mesh%convert_coordinates_crs`) and `convertCoordinates({system: "crs", targetCrs})` (WASM); the CLIs take `--system crs --target-crs`. See [units and CRS](/units).
+
 ## Report
 
 `num_arrays` (the arrays converted, a point and a cell array of one name counting twice) and `num_singular` (the points on the axis or at the centre; 0 with `record_coordinates=False`).

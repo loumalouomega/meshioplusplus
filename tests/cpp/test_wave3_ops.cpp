@@ -178,14 +178,23 @@ TEST(Wave3Ops, GeoreferencingCrs) {
     auto same = convert_coordinates(m, opts);
     EXPECT_EQ(detail::mesh_crs(same.mMesh), "EPSG:4326");
 
+    // Without a CRS provider the reprojection declines; a build with PROJ has
+    // one compiled in, so set it aside for the check and put it back.
+    const auto builtin_crs = crs_provider();
+    unregister_crs_provider();
     opts.mTargetCrs = "EPSG:3857";
     EXPECT_THROW(convert_coordinates(m, opts), Unsupported);
+    if (builtin_crs)
+        register_crs_provider(*builtin_crs);
 }
 
 TEST(Wave3Ops, MeshBooleanProviderDispatch) {
     Mesh a = make_closed_tet_surface();
     Mesh b = make_closed_tet_surface();
 
+    // A build with Manifold has it compiled in: set it aside and put it back.
+    const auto builtin = boolean_provider();
+    unregister_boolean_provider();
     EXPECT_FALSE(has_boolean_provider());
     EXPECT_THROW(mesh_boolean(a, b), Unsupported);
 
@@ -201,6 +210,8 @@ TEST(Wave3Ops, MeshBooleanProviderDispatch) {
 
     unregister_boolean_provider();
     EXPECT_FALSE(has_boolean_provider());
+    if (builtin)
+        register_boolean_provider(*builtin);
 }
 
 TEST(Wave3Ops, RefineMixedGreenQuad) {

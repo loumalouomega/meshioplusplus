@@ -16,10 +16,10 @@ project(
 # A split-build add-on (packages/python/meshioplusplus-<name>) builds only its
 # provider against the installed base wheel's shared core: see
 # cmake/addon_occt.cmake and doc/python_packages_plan.md.
-set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg)")
+set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg, manifold)")
 if(MESHIOPLUSPLUS_ADDON)
-  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg)$")
-    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg)")
+  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg|manifold)$")
+    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg, manifold)")
   endif()
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/addon_${MESHIOPLUSPLUS_ADDON}.cmake)
   return()

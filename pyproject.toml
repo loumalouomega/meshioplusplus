@@ -128,7 +128,9 @@ occt = ["meshioplusplus-occt==20.2.0"]
 # (without ELAS, so `move` raises), each pinned to this release.
 netgen = ["meshioplusplus-netgen==20.2.0"]
 mmg = ["meshioplusplus-mmg==20.2.0"]
-# All three add-ons at once. Deliberately NOT part of `all`: they are pinned to this
+# mesh_boolean's Manifold provider (Apache-2.0, linked statically), pinned to this release.
+manifold = ["meshioplusplus-manifold==20.2.0"]
+# All four add-ons at once. Deliberately NOT part of `all`: they are pinned to this
 # exact release, so installing `.[all]` from a source checkout (every contributor,
 # and CI) could not resolve until the add-ons are on PyPI at the same version, and
 # `all` would then pull LGPL code into an everything-install that was MIT before.
@@ -136,6 +138,7 @@ addons = [
     "meshioplusplus-occt==20.2.0",
     "meshioplusplus-netgen==20.2.0",
     "meshioplusplus-mmg==20.2.0",
+    "meshioplusplus-manifold==20.2.0",
 ]
 all = [
     "netCDF4",

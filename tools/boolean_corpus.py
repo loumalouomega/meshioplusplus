@@ -132,7 +132,8 @@ def place(points, rot, shift, unit):
 def synthetic(args):
     with open(args.out, "w", encoding="utf-8") as out:
         subprocess.run(
-            [args.harness, "--synthetic", str(args.seed), str(args.count)],
+            [args.harness, "--synthetic", str(args.seed), str(args.count)]
+            + ["--backend", args.backend],
             stdout=out,
             check=True,
         )
@@ -172,7 +173,8 @@ def run(args):
             mio.write(fb, mio.Mesh(pb, [("triangle", tri_b)]))
             try:
                 res = subprocess.run(
-                    [args.harness, str(fa), str(fb), "--case", pair["case"]],
+                    [args.harness, str(fa), str(fb), "--case", pair["case"]]
+                    + ["--backend", args.backend],
                     capture_output=True,
                     text=True,
                     timeout=args.timeout,
@@ -267,6 +269,7 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=78)
     p.add_argument("--count", type=int, default=200)
     p.add_argument("--out", required=True)
+    p.add_argument("--backend", choices=("spike", "provider"), default="spike")
     p.set_defaults(func=synthetic)
     p = sub.add_parser("fetch", help="draw the Thingi10K sample and extract it")
     p.add_argument("--manifest", default=str(MANIFEST))
@@ -283,6 +286,12 @@ def main(argv=None):
     p.add_argument("--timeout", type=float, default=300.0)
     p.add_argument("--models", default="")
     p.add_argument("--strict", action="store_true", help="exit 1 when a pair crashed")
+    p.add_argument(
+        "--backend",
+        choices=("spike", "provider"),
+        default="spike",
+        help="the spike prototype, or the registered provider (Manifold; roadmap 9.1)",
+    )
     p.set_defaults(func=run)
     p = sub.add_parser("summary", help="a Markdown summary of a run")
     p.add_argument("runs")

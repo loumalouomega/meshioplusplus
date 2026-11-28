@@ -31,6 +31,10 @@ meshioplusplus.write("out.las", cloud)
 
 LAS 1.4 with point format 6, or 7 when the mesh has `red`, `green` and `blue`, or 8 with `nir` too. Every point of the mesh is written (its cells are not). The scale and offset come from `las:scale` and `las:offset`, else 0.001 and the floored minimum; a coordinate that does not fit the int32 grid is refused by name. The kept VLRs are written back, and the fields the mesh carries fill the record (`return_number` and `number_of_returns` default to 1, `scan_angle_rank` is converted to `scan_angle`). The creation date and GUID are zero, so the bytes depend on the cloud alone.
 
+## Georeferencing {#crs}
+
+The CRS the VLRs state is also read as `field_data["meshio:crs"]` ([units and CRS](/units)): the WKT of a `LASF_Projection` 2112 record, else `EPSG:<code>` from the ProjectedCSType (3072) or GeographicType (2048) key of a GeoTIFF 34735 record. A write keeps `las:vlrs` verbatim when they state the mesh's CRS; otherwise their projection records are dropped and a 2112 record of `meshio:crs` added. An `EPSG:<code>` CRS is warned about and not written, because the point formats 6 to 10 this writer uses take WKT only; reproject or convert it to WKT first. Both engines.
+
 ## Verification
 
 laspy 2.7 writes the files the tests read (point formats 0, 1, 2, 3, 6, 7 and 8; versions 1.2 to 1.4), and reads what meshio++ writes (`tests/python/test_las.py`).
