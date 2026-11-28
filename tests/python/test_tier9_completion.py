@@ -76,6 +76,8 @@ def test_cgns_states_the_unit_as_sids_exponents(tmp_path, writer, reader):
     h5py = pytest.importorskip("h5py")
     from meshioplusplus.cgns import _cgns
 
+    if "core" in (writer, reader) and not hasattr(_core, "cgns_write"):
+        pytest.skip("needs the C++ HDF5-enabled core")
     mesh = _tri_mesh()
     mio.set_field_unit(mesh, "p", "mm/s")
     path = str(tmp_path / "u.cgns")

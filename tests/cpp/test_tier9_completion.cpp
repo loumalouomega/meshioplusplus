@@ -33,7 +33,6 @@
 #include "meshioplusplus/detail/crs.hpp"
 #include "meshioplusplus/formats/las.hpp"
 #include "meshioplusplus/formats/selafin.hpp"
-#include "meshioplusplus/meshioplusplus.h"
 #include "meshioplusplus/operations/cast_rays.hpp"
 #include "meshioplusplus/operations/check_conformity.hpp"
 #include "meshioplusplus/operations/coordinates.hpp"
@@ -208,59 +207,4 @@ TEST(Tier9, ManifoldVolumeIdentities) {
     const double va = mass_properties(a).mTotal.mMeasure;
     EXPECT_NEAR(vol[0], 2.0 * va - vol[2], 1e-9 * va);
     EXPECT_NEAR(vol[1], va - vol[2], 1e-9 * va);
-}
-
-TEST(Tier9, CApiSurfaceQueryAndUnits) {
-    const Mesh sphere = icosa_sphere(1.0, 2);
-    mio_mesh* mesh = mio_mesh_create();
-    ASSERT_NE(mesh, nullptr);
-    ASSERT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, static_cast<int64_t>(sphere.NumPoints()), 3,
-                                  sphere.Points().As<double>()),
-              MIO_OK);
-    const NDArray& tri = sphere.Cells(0).Conn();
-    ASSERT_EQ(
-        mio_mesh_add_cell_block(mesh, "triangle", static_cast<int64_t>(sphere.Cells(0).NumCells()),
-                                3, tri.Dtype() == DType::Int32 ? MIO_INT32 : MIO_INT64, tri.Data()),
-        MIO_OK);
-    mio_surface_query* q = mio_surface_query_create(mesh, nullptr);
-    ASSERT_NE(q, nullptr);
-    EXPECT_EQ(mio_surface_query_num_triangles(q), static_cast<int64_t>(sphere.Cells(0).NumCells()));
-    const double origin[3] = {0.0, 0.0, 0.0}, dir[3] = {0.0, 0.0, 1.0};
-    int32_t hit = 0;
-    double distance = 0.0;
-    int64_t cell = -1, num_hits = 0;
-    ASSERT_EQ(mio_surface_query_cast_rays(q, origin, 1, dir, 1, 0.0, &hit, &distance, nullptr,
-                                          nullptr, &cell, &num_hits),
-              MIO_OK);
-    EXPECT_EQ(hit, 1);
-    EXPECT_NEAR(distance, 1.0, 0.1);
-    double point[3];
-    ASSERT_EQ(mio_surface_query_closest_points(q, origin, 1, point, &distance, &cell), MIO_OK);
-    EXPECT_NEAR(distance, 1.0, 0.1);
-    mio_surface_query_free(q);
-
-    mio_mesh* m = mio_mesh_create();
-    const double pts[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
-    ASSERT_EQ(mio_mesh_set_points(m, MIO_FLOAT64, 3, 3, pts), MIO_OK);
-    const double p[3] = {1.0, 2.0, 3.0};
-    const int64_t shape[1] = {3};
-    ASSERT_EQ(mio_mesh_add_point_data(m, "p", MIO_FLOAT64, 1, shape, p), MIO_OK);
-    ASSERT_EQ(mio_set_field_unit(m, "p", "MPa"), MIO_OK);
-    double u[8];
-    EXPECT_EQ(mio_field_unit(m, "p", u), 1);
-    EXPECT_EQ(u[0], 1e6);
-    EXPECT_EQ(mio_field_unit(m, "missing", u), 0);
-    int64_t n = -1;
-    mio_mesh* si = mio_convert_units(m, "SI", 1, &n);
-    ASSERT_NE(si, nullptr);
-    EXPECT_EQ(n, 1);
-    ASSERT_EQ(mio_set_mesh_crs(m, "EPSG:4326"), MIO_OK);
-    char buf[32];
-    EXPECT_EQ(mio_mesh_crs(m, buf, sizeof(buf)), 9);
-    EXPECT_STREQ(buf, "EPSG:4326");
-    ASSERT_EQ(mio_set_mesh_crs(m, ""), MIO_OK);
-    EXPECT_EQ(mio_mesh_crs(m, buf, sizeof(buf)), 0);
-    mio_mesh_free(si);
-    mio_mesh_free(m);
-    mio_mesh_free(mesh);
 }

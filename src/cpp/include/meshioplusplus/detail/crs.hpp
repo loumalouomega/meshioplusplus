@@ -30,6 +30,7 @@
 
 // Project includes
 #include "meshioplusplus/mesh.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
 namespace meshioplusplus {
@@ -43,13 +44,17 @@ inline std::string mesh_crs(const Mesh& rMesh) {
     if (!rMesh.HasFieldData(kCrsName))
         return {};
     const NDArray& a = rMesh.FieldData(kCrsName);
-    if (a.Dtype() != DType::UInt8 || a.Size() == 0)
+    if (is_float_dtype(a.Dtype()) || a.Size() == 0)
         return {};
-    const auto* p = a.As<std::uint8_t>();
-    std::size_t n = a.Size();
-    while (n > 0 && p[n - 1] == 0)
-        --n;
-    return std::string(reinterpret_cast<const char*>(p), n);
+    // The bytes are UInt8 as written, but a backend may widen integer field
+    // data (NATIVE keeps every integer array as Int64), so read any integer
+    // dtype element by element.
+    std::string out(a.Size(), '\0');
+    for (std::size_t i = 0; i < a.Size(); ++i)
+        out[i] = static_cast<char>(static_cast<unsigned char>(read_int(a, i)));
+    while (!out.empty() && out.back() == '\0')
+        out.pop_back();
+    return out;
 }
 
 /// Record @p rCrs (WKT2 or `EPSG:<code>`) on @p rMesh under `field_data["meshio:crs"]`.
