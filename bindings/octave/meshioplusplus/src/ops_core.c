@@ -1666,8 +1666,9 @@ static mxArray* O_mio_subsample_points(const mxArray** a) {
     else if (strcmp(m, "random") == 0)
         opts.method = MIO_SUBSAMPLE_RANDOM;
     else
-        mexErrMsgIdAndTxt("meshioplusplus:invalid_arg",
-                          "meshio++: subsample_points: method must be 'farthest', 'grid', or 'random'");
+        mexErrMsgIdAndTxt(
+            "meshioplusplus:invalid_arg",
+            "meshio++: subsample_points: method must be 'farthest', 'grid', or 'random'");
     opts.seed = (int64_t)mio_o_double(a[3], "seed");
     if (a[4] != NULL && !mxIsEmpty(a[4])) {
         int64_t s = (int64_t)mio_o_double(a[4], "start");
@@ -1939,8 +1940,7 @@ static mxArray* O_mio_cast_rays(const mxArray** a) {
 
     if (do_all) {
         opts.all_hits = 1;
-        mio_cast_rays_result* res =
-            mio_cast_rays_all(mio_o_mesh(a[0]), o, n, d, nd, &opts);
+        mio_cast_rays_result* res = mio_cast_rays_all(mio_o_mesh(a[0]), o, n, d, nd, &opts);
         mxFree(o);
         mxFree(d);
         if (!res)

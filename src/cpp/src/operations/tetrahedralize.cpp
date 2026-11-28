@@ -548,8 +548,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         if (!fitted_mesher)
             points.assign(x.begin(), x.end());
         for (std::size_t s = 0; s < ns; ++s) {
-            progress_checkpoint(static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
-                                "tetrahedralize:region");
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             // The region's triangles; the points they use, ascending.
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::vector<std::int64_t> used;
@@ -645,8 +646,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         const double mean_edge = edge_sum / (3.0 * static_cast<double>(nt));
         const double skin_size = maxh > 0.0 ? std::min(maxh, mean_edge) : mean_edge;
         for (std::size_t s = 0; s < ns; ++s) {
-            progress_checkpoint(static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
-                                "tetrahedralize:region");
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::map<std::int64_t, std::int64_t> local;
             std::vector<std::int64_t> used;

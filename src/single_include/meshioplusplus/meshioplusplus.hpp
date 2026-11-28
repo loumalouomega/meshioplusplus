@@ -255421,9 +255421,8 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
         const NDArray& sconn = cb.Conn();
         CcellsLagrangeMeta meta;
         const bool known = ccells_parse_lagrange_meta(btype, src_nn, meta);
-        const bool should_convert =
-            known && ((Elevate && meta.mOrder < TargetOrder) ||
-                      (!Elevate && meta.mOrder > TargetOrder));
+        const bool should_convert = known && ((Elevate && meta.mOrder < TargetOrder) ||
+                                              (!Elevate && meta.mOrder > TargetOrder));
 
         if (!should_convert) {
             NDArray conn = NDArray::Uninit(DType::Int64, {ncells, src_nn});
@@ -255497,10 +255496,9 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
                         for (std::size_t d = 0; d < pd.mWidth; ++d) {
                             double v = 0.0;
                             for (std::size_t s = 0; s < src_nn; ++s)
-                                v += mrow[s] *
-                                     pd.mInFloat[static_cast<std::size_t>(cell_nodes[s]) *
-                                                     pd.mWidth +
-                                                 d];
+                                v += mrow[s] * pd.mInFloat[static_cast<std::size_t>(cell_nodes[s]) *
+                                                               pd.mWidth +
+                                                           d];
                             pd.mOutFloat.push_back(v);
                         }
                     } else if (pd.mRowBytes > 0) {
@@ -255547,8 +255545,7 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
 
     NDArray pmap_arr = NDArray::Uninit(DType::Int64, {n_pts_in});
     if (n_pts_in > 0)
-        std::memcpy(pmap_arr.As<std::int64_t>(), point_map.data(),
-                    n_pts_in * sizeof(std::int64_t));
+        std::memcpy(pmap_arr.As<std::int64_t>(), point_map.data(), n_pts_in * sizeof(std::int64_t));
     return ccells_finish_identity(rMesh, std::move(out), RecordParentIds, nblocks,
                                   std::move(pmap_arr));
 }
@@ -274405,8 +274402,8 @@ NurbsInfo iga_remove_knots(const NurbsInfo& rInfo, std::size_t Patch, std::int32
             int agreed = asked[i];
             for (const SharedDir& sd : shared) {
                 detail::IgaNet probe = sd.mNet;
-                const int done = detail::iga_net_remove_knot(probe, sd.mDir, values[i], agreed,
-                                                             sd.mTol);
+                const int done =
+                    detail::iga_net_remove_knot(probe, sd.mDir, values[i], agreed, sd.mTol);
                 agreed = std::min(agreed, done);
                 if (agreed == 0)
                     break;
@@ -274959,8 +274956,8 @@ IgaBezierExtraction iga_bezier_extract_operators(const NurbsInfo& rInfo, std::si
                                 for (std::size_t kv = 0; kv < nv; ++kv)
                                     for (std::size_t ku = 0; ku < nu; ++ku) {
                                         const std::size_t col = ku + nu * (kv + nv * kw);
-                                        po[row * nn + col] = cu[ru * nu + ku] * cv[rv * nv + kv] *
-                                                             cw[rw * nw + kw];
+                                        po[row * nn + col] =
+                                            cu[ru * nu + ku] * cv[rv * nv + kv] * cw[rw * nw + kw];
                                     }
                         }
                 NDArray cp = NDArray::Uninit(DType::Int64, {nn});
@@ -296286,7 +296283,8 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
         const double scale = max_w > 0.0 ? (1.0e6 / max_w) : 1.0;
         scaled_w.resize(total);
         for (std::size_t i = 0; i < total; ++i)
-            scaled_w[i] = std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
+            scaled_w[i] =
+                std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
     }
     GraphPartitionerRequest req;
     req.mpXadj = graph.mXadj.data();
@@ -296294,7 +296292,7 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
     req.mNumVertices = total;
     req.mNParts = rOptions.mNParts;
     req.mImbalance = rOptions.mImbalance;
-    req.mMode = rOptions.mMode == PartitionMode::Fast ? 0
+    req.mMode = rOptions.mMode == PartitionMode::Fast     ? 0
                 : rOptions.mMode == PartitionMode::Strong ? 2
                                                           : 1;
     req.mSeed = rOptions.mSeed;
@@ -296349,7 +296347,8 @@ void partition_connected_postpass(const Mesh& rMesh, std::vector<int>& rParts, i
             }
             if (comps.size() <= 1)
                 continue;
-            // Keep the largest component (ties broken by smallest lowest cell id, i.e., earliest index).
+            // Keep the largest component (ties broken by smallest lowest cell id, i.e., earliest
+            // index).
             std::size_t best = 0;
             for (std::size_t k = 1; k < comps.size(); ++k) {
                 if (comps[k].size() > comps[best].size())
@@ -321644,10 +321643,9 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
         SeqReadAhead ahead(entries, rPipeline.mInput.mFormat, rPipeline.mInput.mOptions,
                            rPipeline.mPrefetch);
         auto step = [&](std::size_t i, double& rTime) {
-            progress_checkpoint(
-                static_cast<double>(i) /
-                    static_cast<double>(std::max<std::size_t>(1, entries.size())),
-                "sequence:pipeline");
+            progress_checkpoint(static_cast<double>(i) /
+                                    static_cast<double>(std::max<std::size_t>(1, entries.size())),
+                                "sequence:pipeline");
             Mesh mesh = ahead.Read(i);
             rTime = entries[i].mTime;
             if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -321694,8 +321692,7 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
                        rPipeline.mPrefetch);
     for (std::size_t i = 0; i < entries.size(); ++i) {
         progress_checkpoint(
-            static_cast<double>(i) /
-                static_cast<double>(std::max<std::size_t>(1, entries.size())),
+            static_cast<double>(i) / static_cast<double>(std::max<std::size_t>(1, entries.size())),
             "sequence:pipeline");
         Mesh mesh = ahead.Read(i);
         double time = entries[i].mTime;
@@ -332265,8 +332262,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         if (!fitted_mesher)
             points.assign(x.begin(), x.end());
         for (std::size_t s = 0; s < ns; ++s) {
-            progress_checkpoint(static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
-                                "tetrahedralize:region");
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             // The region's triangles; the points they use, ascending.
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::vector<std::int64_t> used;
@@ -332362,8 +332360,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         const double mean_edge = edge_sum / (3.0 * static_cast<double>(nt));
         const double skin_size = maxh > 0.0 ? std::min(maxh, mean_edge) : mean_edge;
         for (std::size_t s = 0; s < ns; ++s) {
-            progress_checkpoint(static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
-                                "tetrahedralize:region");
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::map<std::int64_t, std::int64_t> local;
             std::vector<std::int64_t> used;
@@ -334127,10 +334126,9 @@ UndoGreenResult undo_green(const Mesh& rFine) {
                 if (n0[0] * np[0] + n0[1] * np[1] + n0[2] * np[2] < 0.0)
                     std::swap(corners[1], corners[2]);
             } else if (cb.Type() == "tetra") {
-                std::vector<std::int64_t> c0 = {detail::read_int(sconn, r0 * nc + 0),
-                                                detail::read_int(sconn, r0 * nc + 1),
-                                                detail::read_int(sconn, r0 * nc + 2),
-                                                detail::read_int(sconn, r0 * nc + 3)};
+                std::vector<std::int64_t> c0 = {
+                    detail::read_int(sconn, r0 * nc + 0), detail::read_int(sconn, r0 * nc + 1),
+                    detail::read_int(sconn, r0 * nc + 2), detail::read_int(sconn, r0 * nc + 3)};
                 const double v0 = ug_tet_signed_vol(pts, pdim, c0);
                 const double vp = ug_tet_signed_vol(pts, pdim, corners);
                 if (v0 * vp < 0.0)

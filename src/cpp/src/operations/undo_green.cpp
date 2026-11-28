@@ -657,10 +657,9 @@ UndoGreenResult undo_green(const Mesh& rFine) {
                 if (n0[0] * np[0] + n0[1] * np[1] + n0[2] * np[2] < 0.0)
                     std::swap(corners[1], corners[2]);
             } else if (cb.Type() == "tetra") {
-                std::vector<std::int64_t> c0 = {detail::read_int(sconn, r0 * nc + 0),
-                                                detail::read_int(sconn, r0 * nc + 1),
-                                                detail::read_int(sconn, r0 * nc + 2),
-                                                detail::read_int(sconn, r0 * nc + 3)};
+                std::vector<std::int64_t> c0 = {
+                    detail::read_int(sconn, r0 * nc + 0), detail::read_int(sconn, r0 * nc + 1),
+                    detail::read_int(sconn, r0 * nc + 2), detail::read_int(sconn, r0 * nc + 3)};
                 const double v0 = ug_tet_signed_vol(pts, pdim, c0);
                 const double vp = ug_tet_signed_vol(pts, pdim, corners);
                 if (v0 * vp < 0.0)

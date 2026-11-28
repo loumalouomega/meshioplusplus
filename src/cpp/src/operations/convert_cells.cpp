@@ -1262,9 +1262,8 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
         const NDArray& sconn = cb.Conn();
         CcellsLagrangeMeta meta;
         const bool known = ccells_parse_lagrange_meta(btype, src_nn, meta);
-        const bool should_convert =
-            known && ((Elevate && meta.mOrder < TargetOrder) ||
-                      (!Elevate && meta.mOrder > TargetOrder));
+        const bool should_convert = known && ((Elevate && meta.mOrder < TargetOrder) ||
+                                              (!Elevate && meta.mOrder > TargetOrder));
 
         if (!should_convert) {
             NDArray conn = NDArray::Uninit(DType::Int64, {ncells, src_nn});
@@ -1338,10 +1337,9 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
                         for (std::size_t d = 0; d < pd.mWidth; ++d) {
                             double v = 0.0;
                             for (std::size_t s = 0; s < src_nn; ++s)
-                                v += mrow[s] *
-                                     pd.mInFloat[static_cast<std::size_t>(cell_nodes[s]) *
-                                                     pd.mWidth +
-                                                 d];
+                                v += mrow[s] * pd.mInFloat[static_cast<std::size_t>(cell_nodes[s]) *
+                                                               pd.mWidth +
+                                                           d];
                             pd.mOutFloat.push_back(v);
                         }
                     } else if (pd.mRowBytes > 0) {
@@ -1388,8 +1386,7 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
 
     NDArray pmap_arr = NDArray::Uninit(DType::Int64, {n_pts_in});
     if (n_pts_in > 0)
-        std::memcpy(pmap_arr.As<std::int64_t>(), point_map.data(),
-                    n_pts_in * sizeof(std::int64_t));
+        std::memcpy(pmap_arr.As<std::int64_t>(), point_map.data(), n_pts_in * sizeof(std::int64_t));
     return ccells_finish_identity(rMesh, std::move(out), RecordParentIds, nblocks,
                                   std::move(pmap_arr));
 }

@@ -805,8 +805,8 @@ NurbsInfo iga_remove_knots(const NurbsInfo& rInfo, std::size_t Patch, std::int32
             int agreed = asked[i];
             for (const SharedDir& sd : shared) {
                 detail::IgaNet probe = sd.mNet;
-                const int done = detail::iga_net_remove_knot(probe, sd.mDir, values[i], agreed,
-                                                             sd.mTol);
+                const int done =
+                    detail::iga_net_remove_knot(probe, sd.mDir, values[i], agreed, sd.mTol);
                 agreed = std::min(agreed, done);
                 if (agreed == 0)
                     break;
@@ -1359,8 +1359,8 @@ IgaBezierExtraction iga_bezier_extract_operators(const NurbsInfo& rInfo, std::si
                                 for (std::size_t kv = 0; kv < nv; ++kv)
                                     for (std::size_t ku = 0; ku < nu; ++ku) {
                                         const std::size_t col = ku + nu * (kv + nv * kw);
-                                        po[row * nn + col] = cu[ru * nu + ku] * cv[rv * nv + kv] *
-                                                             cw[rw * nw + kw];
+                                        po[row * nn + col] =
+                                            cu[ru * nu + ku] * cv[rv * nv + kv] * cw[rw * nw + kw];
                                     }
                         }
                 NDArray cp = NDArray::Uninit(DType::Int64, {nn});

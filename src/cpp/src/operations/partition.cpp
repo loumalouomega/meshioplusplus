@@ -318,7 +318,8 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
         const double scale = max_w > 0.0 ? (1.0e6 / max_w) : 1.0;
         scaled_w.resize(total);
         for (std::size_t i = 0; i < total; ++i)
-            scaled_w[i] = std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
+            scaled_w[i] =
+                std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
     }
     GraphPartitionerRequest req;
     req.mpXadj = graph.mXadj.data();
@@ -326,7 +327,7 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
     req.mNumVertices = total;
     req.mNParts = rOptions.mNParts;
     req.mImbalance = rOptions.mImbalance;
-    req.mMode = rOptions.mMode == PartitionMode::Fast ? 0
+    req.mMode = rOptions.mMode == PartitionMode::Fast     ? 0
                 : rOptions.mMode == PartitionMode::Strong ? 2
                                                           : 1;
     req.mSeed = rOptions.mSeed;
@@ -381,7 +382,8 @@ void partition_connected_postpass(const Mesh& rMesh, std::vector<int>& rParts, i
             }
             if (comps.size() <= 1)
                 continue;
-            // Keep the largest component (ties broken by smallest lowest cell id, i.e., earliest index).
+            // Keep the largest component (ties broken by smallest lowest cell id, i.e., earliest
+            // index).
             std::size_t best = 0;
             for (std::size_t k = 1; k < comps.size(); ++k) {
                 if (comps[k].size() > comps[best].size())

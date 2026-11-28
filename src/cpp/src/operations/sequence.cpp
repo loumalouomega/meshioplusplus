@@ -1320,10 +1320,9 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
         SeqReadAhead ahead(entries, rPipeline.mInput.mFormat, rPipeline.mInput.mOptions,
                            rPipeline.mPrefetch);
         auto step = [&](std::size_t i, double& rTime) {
-            progress_checkpoint(
-                static_cast<double>(i) /
-                    static_cast<double>(std::max<std::size_t>(1, entries.size())),
-                "sequence:pipeline");
+            progress_checkpoint(static_cast<double>(i) /
+                                    static_cast<double>(std::max<std::size_t>(1, entries.size())),
+                                "sequence:pipeline");
             Mesh mesh = ahead.Read(i);
             rTime = entries[i].mTime;
             if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -1370,8 +1369,7 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
                        rPipeline.mPrefetch);
     for (std::size_t i = 0; i < entries.size(); ++i) {
         progress_checkpoint(
-            static_cast<double>(i) /
-                static_cast<double>(std::max<std::size_t>(1, entries.size())),
+            static_cast<double>(i) / static_cast<double>(std::max<std::size_t>(1, entries.size())),
             "sequence:pipeline");
         Mesh mesh = ahead.Read(i);
         double time = entries[i].mTime;

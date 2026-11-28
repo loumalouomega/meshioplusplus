@@ -9122,9 +9122,9 @@ val subsample_points_js(const val& rMeshObj, const val& rOptions) {
         meshioplusplus::SubsamplePointsOptions options;
         if (rOptions.isUndefined() || rOptions.isNull())
             throw std::invalid_argument("meshio++: subsamplePoints: options with count required");
-        check_settings_keys(rOptions, "subsamplePoints options",
-                            {"count", "method", "seed", "start", "bounds", "maxCells",
-                             "recordIds"});
+        check_settings_keys(
+            rOptions, "subsamplePoints options",
+            {"count", "method", "seed", "start", "bounds", "maxCells", "recordIds"});
         if (!rOptions.hasOwnProperty("count"))
             throw std::invalid_argument("meshio++: subsamplePoints: count is required");
         options.mCount = static_cast<std::int64_t>(rOptions["count"].as<double>());

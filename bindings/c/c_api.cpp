@@ -9924,17 +9924,17 @@ mio_mesh* mio_iga_remove_knots(const mio_format_info* info, const mio_iga_remove
         meshioplusplus::IgaRemoveKnotsReport report;
         std::unique_ptr<mio_mesh> mesh;
         if (p_nurbs) {
-            const meshioplusplus::NurbsInfo r = meshioplusplus::iga_remove_knots(
-                *p_nurbs, static_cast<std::size_t>(o.patch), o.direction, knots, o.tolerance,
-                &report);
+            const meshioplusplus::NurbsInfo r =
+                meshioplusplus::iga_remove_knots(*p_nurbs, static_cast<std::size_t>(o.patch),
+                                                 o.direction, knots, o.tolerance, &report);
             meshioplusplus::NurbsInfo mapped;
             mesh = std::make_unique<mio_mesh>(mio_mesh{meshioplusplus::iga_sample(r, so, &mapped)});
             if (reduced)
                 *reduced = capi_iga_handle(info->mFormat, std::move(mapped));
         } else {
-            meshioplusplus::BrepInfo r = meshioplusplus::iga_remove_knots(
-                *p_brep, static_cast<std::size_t>(o.patch), o.direction, knots, o.tolerance,
-                &report);
+            meshioplusplus::BrepInfo r =
+                meshioplusplus::iga_remove_knots(*p_brep, static_cast<std::size_t>(o.patch),
+                                                 o.direction, knots, o.tolerance, &report);
             mesh = std::make_unique<mio_mesh>(mio_mesh{meshioplusplus::iga_sample(r, so)});
             if (reduced)
                 *reduced = capi_iga_handle(info->mFormat, std::move(r));
@@ -13199,7 +13199,9 @@ const int64_t* mio_cast_rays_result_cell(const mio_cast_rays_result* res) {
     return res ? res->mResult.mCell.data() : nullptr;
 }
 
-void mio_cast_rays_result_free(mio_cast_rays_result* res) { delete res; }
+void mio_cast_rays_result_free(mio_cast_rays_result* res) {
+    delete res;
+}
 
 mio_status mio_locate_points(const mio_mesh* mesh, const double* points, int64_t num_points,
                              const mio_locate_points_opts* opts, int64_t* cell, int64_t* nodes,
@@ -14091,7 +14093,9 @@ int mio_cancel_token_is_cancelled(const mio_cancel_token* token) {
     return token && token->mCancelled.load(std::memory_order_relaxed) ? 1 : 0;
 }
 
-void mio_cancel_token_free(mio_cancel_token* token) { delete token; }
+void mio_cancel_token_free(mio_cancel_token* token) {
+    delete token;
+}
 
 void mio_set_progress_callback(mio_progress_cb cb, void* user_data, mio_cancel_token* token) {
     if (!cb && !token) {
