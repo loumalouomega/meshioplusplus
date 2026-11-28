@@ -255788,7 +255788,7 @@ namespace {
 // convert_coordinates past the size where GCC still inlines the frame
 // conversion's detail::read_double calls (about 3% on the instruction gate).
 MIO_NOINLINE CoordinateResult coord_convert_crs(const Mesh& rMesh,
-                                               const CoordinateOptions& rOptions) {
+                                                const CoordinateOptions& rOptions) {
     if (rOptions.mTargetCrs.empty())
         throw std::invalid_argument(
             "convert_coordinates: target_crs must be non-empty for system='crs'");
@@ -255826,8 +255826,7 @@ MIO_NOINLINE CoordinateResult coord_convert_crs(const Mesh& rMesh,
     const std::vector<std::array<double, 3>> moved = p_crs->mTransform(req);
     if (moved.size() != n)
         throw std::runtime_error("convert_coordinates: the CRS provider returned " +
-                                 std::to_string(moved.size()) + " points for " +
-                                 std::to_string(n));
+                                 std::to_string(moved.size()) + " points for " + std::to_string(n));
     NDArray pts = NDArray::Uninit(DType::Float64, {n, dim});
     double* p_out = pts.As<double>();
     for (std::size_t i = 0; i < n; ++i)
