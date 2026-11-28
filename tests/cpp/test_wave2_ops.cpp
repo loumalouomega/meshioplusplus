@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/mesh_api.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
@@ -146,7 +147,7 @@ TEST(RefineUndoGreen, SingleMeshUndoAndRepeatedSelectivePasses) {
     EXPECT_LT(ug.mMesh.Cells(0).NumCells(), pass1.mMesh.Cells(0).NumCells());
 
     // 5 repeated selective passes with mUndoGreenFirst=true keep quality bounded
-    Mesh cur = pass1.mMesh;
+    Mesh cur = detail::clone_mesh(pass1.mMesh);
     for (int iter = 0; iter < 4; ++iter) {
         RefineOptions ro;
         ro.mLevels = 1;
