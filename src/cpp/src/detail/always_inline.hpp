@@ -53,3 +53,18 @@
 #define MIO_ALWAYS_INLINE_LAMBDA
 #endif
 #endif
+
+/**
+ * `MIO_NOINLINE`: the opposite, for a cold branch whose body, inlined into its
+ * caller, grows the caller past the size where the compiler still inlines the
+ * hot path's helpers (`convert_coordinates`' CRS reprojection records a case).
+ */
+#ifndef MIO_NOINLINE
+#if defined(_MSC_VER)
+#define MIO_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MIO_NOINLINE __attribute__((noinline))
+#else
+#define MIO_NOINLINE
+#endif
+#endif

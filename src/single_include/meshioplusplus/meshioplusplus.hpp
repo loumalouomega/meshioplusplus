@@ -46615,6 +46615,21 @@ void register_occt();
 #define MIO_ALWAYS_INLINE_LAMBDA
 #endif
 #endif
+
+/**
+ * `MIO_NOINLINE`: the opposite, for a cold branch whose body, inlined into its
+ * caller, grows the caller past the size where the compiler still inlines the
+ * hot path's helpers (`convert_coordinates`' CRS reprojection records a case).
+ */
+#ifndef MIO_NOINLINE
+#if defined(_MSC_VER)
+#define MIO_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MIO_NOINLINE __attribute__((noinline))
+#else
+#define MIO_NOINLINE
+#endif
+#endif
 // ===== end src/cpp/src/detail/always_inline.hpp =====
 // ===== begin src/cpp/src/detail/append_series.hpp =====
 /**
@@ -255767,54 +255782,67 @@ CoordinateSystem coordinate_system_from_name(const std::string& rName) {
                                 "' (expected 'cylindrical', 'spherical', or 'crs')");
 }
 
-CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions& rOptions) {
-    if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty()) {
-        if (rOptions.mTargetCrs.empty())
-            throw std::invalid_argument(
-                "convert_coordinates: target_crs must be non-empty for system='crs'");
-        const std::string src_crs = detail::mesh_crs(rMesh);
-        if (src_crs.empty())
-            throw std::invalid_argument(
-                "convert_coordinates: mesh has no 'meshio:crs' field_data entry");
-        CoordinateResult res;
-        res.mMesh = detail::clone_mesh(rMesh);
-        if (src_crs == rOptions.mTargetCrs)
-            return res;
-        // Reprojection goes through the registered CRS provider (PROJ when the
-        // build compiled it in); without one the Python twin falls back to pyproj.
-        const auto p_crs = crs_provider();
-        if (!p_crs || !p_crs->mTransform)
-            throw Unsupported("convert_coordinates: CRS reprojection from '" + src_crs + "' to '" +
-                              rOptions.mTargetCrs +
-                              "' requires a CRS provider (-DMESHIOPLUSPLUS_WITH_PROJ=ON) or "
-                              "pyproj in Python");
-        const std::size_t n = rMesh.NumPoints();
-        const std::size_t dim = rMesh.PointDim();
-        if (dim < 2)
-            throw std::invalid_argument(
-                "convert_coordinates: CRS reprojection needs 2-D or 3-D points");
-        CrsRequest req;
-        req.mSourceCrs = src_crs;
-        req.mTargetCrs = rOptions.mTargetCrs;
-        req.mPoints.resize(n);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < 3; ++k)
-                req.mPoints[i][k] =
-                    k < dim ? detail::read_double(rMesh.Points(), i * dim + k) : 0.0;
-        const std::vector<std::array<double, 3>> moved = p_crs->mTransform(req);
-        if (moved.size() != n)
-            throw std::runtime_error("convert_coordinates: the CRS provider returned " +
-                                     std::to_string(moved.size()) + " points for " +
-                                     std::to_string(n));
-        NDArray pts = NDArray::Uninit(DType::Float64, {n, dim});
-        double* p_out = pts.As<double>();
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < dim; ++k)
-                p_out[i * dim + k] = moved[i][k];
-        res.mMesh.AssignPoints(std::move(pts));
-        detail::set_mesh_crs(res.mMesh, rOptions.mTargetCrs);
+namespace {
+
+// The CRS reprojection, kept out of line: inlined, its body grows
+// convert_coordinates past the size where GCC still inlines the frame
+// conversion's detail::read_double calls (about 3% on the instruction gate).
+MIO_NOINLINE CoordinateResult coord_convert_crs(const Mesh& rMesh,
+                                               const CoordinateOptions& rOptions) {
+    if (rOptions.mTargetCrs.empty())
+        throw std::invalid_argument(
+            "convert_coordinates: target_crs must be non-empty for system='crs'");
+    const std::string src_crs = detail::mesh_crs(rMesh);
+    if (src_crs.empty())
+        throw std::invalid_argument(
+            "convert_coordinates: mesh has no 'meshio:crs' field_data entry");
+    CoordinateResult res;
+    res.mMesh = detail::clone_mesh(rMesh);
+    if (src_crs == rOptions.mTargetCrs)
         return res;
-    }
+    // Reprojection goes through the registered CRS provider (PROJ when the
+    // build compiled it in); without one the Python twin falls back to pyproj.
+    const auto p_crs = crs_provider();
+    if (!p_crs || !p_crs->mTransform)
+        throw Unsupported("convert_coordinates: CRS reprojection from '" + src_crs + "' to '" +
+                          rOptions.mTargetCrs +
+                          "' requires a CRS provider (-DMESHIOPLUSPLUS_WITH_PROJ=ON) or "
+                          "pyproj in Python");
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t dim = rMesh.PointDim();
+    if (dim < 2)
+        throw std::invalid_argument(
+            "convert_coordinates: CRS reprojection needs 2-D or 3-D points");
+    CrsRequest req;
+    req.mSourceCrs = src_crs;
+    req.mTargetCrs = rOptions.mTargetCrs;
+    req.mPoints.assign(n, {0.0, 0.0, 0.0});
+    detail::dispatch_dtype(rMesh.Points().Dtype(), [&]<class T>() {
+        const T* p_in = rMesh.Points().As<T>();
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < dim && k < 3; ++k)
+                req.mPoints[i][k] = static_cast<double>(p_in[i * dim + k]);
+    });
+    const std::vector<std::array<double, 3>> moved = p_crs->mTransform(req);
+    if (moved.size() != n)
+        throw std::runtime_error("convert_coordinates: the CRS provider returned " +
+                                 std::to_string(moved.size()) + " points for " +
+                                 std::to_string(n));
+    NDArray pts = NDArray::Uninit(DType::Float64, {n, dim});
+    double* p_out = pts.As<double>();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t k = 0; k < dim; ++k)
+            p_out[i * dim + k] = moved[i][k];
+    res.mMesh.AssignPoints(std::move(pts));
+    detail::set_mesh_crs(res.mMesh, rOptions.mTargetCrs);
+    return res;
+}
+
+}  // namespace
+
+CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions& rOptions) {
+    if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
+        return coord_convert_crs(rMesh, rOptions);
 
     CoordFrame frame;
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
