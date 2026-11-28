@@ -506,6 +506,21 @@ TEST(Partition, AutoResolvesToSfcWithoutKahip) {
 
 // --- KaHIP -------------------------------------------------------------------
 
+// The named-method route (what Python and the flat bindings use) checks the imbalance of
+// "kahip" and "auto" like the enum route does, with or without a KaHIP build.
+TEST(Partition, NamedKahipRejectsAnOutOfRangeImbalance) {
+    const Mesh m = mt::tet_mesh();
+    PartitionOptions o = opts(2);
+    o.mMethodName = "kahip";
+    o.mImbalance = 1.5;
+    try {
+        partition_labels(m, o);
+        FAIL() << "expected std::invalid_argument";
+    } catch (const std::invalid_argument& e) {
+        EXPECT_NE(std::string(e.what()).find("imbalance"), std::string::npos) << e.what();
+    }
+}
+
 #ifdef MESHIOPLUSPLUS_HAS_KAHIP
 
 TEST(PartitionKahip, CoverageAndBalance) {

@@ -296294,6 +296294,13 @@ std::vector<int> partition_kahip_parts(const Mesh& rMesh, const PartitionOptions
 // vanished, leaving halos silently too small; the shared helper reads through
 // `detail::read_int` instead.
 
+// KaHIP and the graph-partitioner providers take the allowed imbalance as a fraction.
+void partition_check_imbalance(const PartitionOptions& rOptions) {
+    if (!(rOptions.mImbalance > 0.0 && rOptions.mImbalance < 1.0))
+        throw std::invalid_argument("partition: imbalance must be in (0, 1), got " +
+                                    std::to_string(rOptions.mImbalance));
+}
+
 // Run a registered GraphPartitionerProvider on the mesh's facet dual graph.
 std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOptions& rOptions,
                                           const GraphPartitionerProvider& rProvider,
@@ -296302,9 +296309,7 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
         return {};
     if (rOptions.mNParts == 1)
         return std::vector<int>(total, 0);
-    if (!(rOptions.mImbalance > 0.0 && rOptions.mImbalance < 1.0))
-        throw std::invalid_argument("partition: imbalance must be in (0, 1), got " +
-                                    std::to_string(rOptions.mImbalance));
+    partition_check_imbalance(rOptions);
     const detail::DualGraphCsr graph = detail::build_facet_dual_graph(rMesh, total);
     std::vector<std::int64_t> scaled_w;
     if (!rWeights.empty()) {
@@ -296427,10 +296432,8 @@ PartitionMethod partition_resolve_method(const PartitionOptions& rOptions) {
     PartitionMethod method = rOptions.mMethod;
     if (method == PartitionMethod::Auto)
         method = partition_has_kahip() ? PartitionMethod::KaHIP : PartitionMethod::SFC;
-    if (method == PartitionMethod::KaHIP &&
-        !(rOptions.mImbalance > 0.0 && rOptions.mImbalance < 1.0))
-        throw std::invalid_argument("partition: imbalance must be in (0, 1), got " +
-                                    std::to_string(rOptions.mImbalance));
+    if (method == PartitionMethod::KaHIP)
+        partition_check_imbalance(rOptions);
     return method;
 }
 
@@ -296455,13 +296458,15 @@ std::vector<int> partition_compute_parts(const Mesh& rMesh, const PartitionOptio
         } else if (name == "auto") {
             if (auto prov = graph_partitioner("kahip"))
                 parts = partition_provider_parts(rMesh, rOptions, *prov, weights, total);
-            else if (partition_has_kahip())
+            else if (partition_has_kahip()) {
+                partition_check_imbalance(rOptions);
                 parts = partition_kahip_parts(rMesh, rOptions, weights, total);
-            else
+            } else
                 parts = partition_sfc_parts(rMesh, rOptions, weights, total);
         } else if (auto prov = graph_partitioner(name)) {
             parts = partition_provider_parts(rMesh, rOptions, *prov, weights, total);
         } else if (name == "kahip") {
+            partition_check_imbalance(rOptions);
             parts = partition_kahip_parts(rMesh, rOptions, weights, total);
         } else {
             throw std::invalid_argument("partition: unknown or unavailable method '" + name +
