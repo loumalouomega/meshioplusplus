@@ -32,10 +32,8 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/tikz.hpp"
-#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
-#include "../detail/typed_view.hpp"
 #include "../detail/drawing.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/text_cursor.hpp"
@@ -44,14 +42,6 @@
 namespace meshioplusplus {
 
 namespace {
-
-// Format a single double with a printf-style spec (spec without leading '%',
-// e.g. ".6f").
-std::string tikz_fmt_num(double value, const std::string& rSpec) {
-    char buf[64];
-    detail::snprintf_c(buf, sizeof(buf), ("%" + rSpec).c_str(), value);
-    return buf;
-}
 
 // The marker comment that opens the file: the provenance tag, the
 // `Drawing: ...` line, then whatever else the provenance block carries, each as a
@@ -106,54 +96,57 @@ void tikz_append_colorbar(std::vector<std::string>& rLines, const detail::FaceCo
         const detail::Rgb c = detail::colormap_lookup(
             rColors.mpTable,
             static_cast<double>(i) / static_cast<double>(kTikzColorbarSegments - 1));
-        rLines.push_back("  \\fill[" + tikz_color_rgb(c) + "] (" + tikz_fmt_num(x0, rFloatFmt) +
-                         "," + tikz_fmt_num(y0, rFloatFmt) + ") rectangle (" +
-                         tikz_fmt_num(x1, rFloatFmt) + "," + tikz_fmt_num(y1, rFloatFmt) + ");");
+        rLines.push_back("  \\fill[" + tikz_color_rgb(c) + "] (" +
+                         detail::drawing_fmt_num(x0, rFloatFmt) + "," +
+                         detail::drawing_fmt_num(y0, rFloatFmt) + ") rectangle (" +
+                         detail::drawing_fmt_num(x1, rFloatFmt) + "," +
+                         detail::drawing_fmt_num(y1, rFloatFmt) + ");");
     }
-    rLines.push_back("  \\node[anchor=west, font=\\tiny] at (" + tikz_fmt_num(x1, rFloatFmt) + "," +
-                     tikz_fmt_num(MinY, rFloatFmt) + ") {" +
-                     tikz_fmt_num(rColors.mVMin, rFloatFmt) + "};");
-    rLines.push_back("  \\node[anchor=west, font=\\tiny] at (" + tikz_fmt_num(x1, rFloatFmt) + "," +
-                     tikz_fmt_num(MaxY, rFloatFmt) + ") {" +
-                     tikz_fmt_num(rColors.mVMax, rFloatFmt) + "};");
+    rLines.push_back("  \\node[anchor=west, font=\\tiny] at (" +
+                     detail::drawing_fmt_num(x1, rFloatFmt) + "," +
+                     detail::drawing_fmt_num(MinY, rFloatFmt) + ") {" +
+                     detail::drawing_fmt_num(rColors.mVMin, rFloatFmt) + "};");
+    rLines.push_back("  \\node[anchor=west, font=\\tiny] at (" +
+                     detail::drawing_fmt_num(x1, rFloatFmt) + "," +
+                     detail::drawing_fmt_num(MaxY, rFloatFmt) + ") {" +
+                     detail::drawing_fmt_num(rColors.mVMax, rFloatFmt) + "};");
 }
 
-// 3D rendering path: project the (already skin-extracted) surface mesh with
-// the orthographic camera and emit its faces back-to-front as \draw commands.
-// Mirrors the flat path's emission; no y-flip (TikZ is y-up).
-void tikz_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Mesh& rDrawMesh,
-                     const std::string& rFloatFmt, bool Standalone,
-                     const std::optional<std::string>& rLineWidth, const std::string& rFill,
-                     const std::string& rDraw, const std::optional<double>& rScale, double azimuth,
-                     double elevation, double roll, const detail::ColorSpec& rColorSpec,
-                     const std::string& rNanColor) {
-    const detail::ProjectedSurface ps =
-        detail::project_surface(rDrawMesh, azimuth, elevation, roll);
+// The drawing, whichever path drew it (the surface comes from
+// detail::drawing_write: projected or flat), as \draw commands in the
+// surface's order. No y-flip: TikZ/PGF uses the math convention (y-up).
+void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptions,
+                        const detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors,
+                        bool Projected) {
+    const std::string& rFloatFmt = rOptions.mFloatFmt;
+    const std::optional<std::string>& rLineWidth = rOptions.mLineWidth;
+    const std::string& rDraw = rOptions.mDraw;
+    const std::vector<double>& x = rSurface.mX;
+    const std::vector<double>& y = rSurface.mY;
 
-    const detail::FaceColors colors = detail::resolve_face_colors(
-        rColorSpec, rSourceMesh, rDrawMesh, detail::color_faces_from_projection(ps.mFaces));
-
-    const std::string fill_style = tikz_fill_style(rFill, rDraw, rLineWidth);
+    // Per-path style option lists.
+    const std::string fill_style = tikz_fill_style(rOptions.mFill, rDraw, rLineWidth);
     std::string line_style = "draw=" + rDraw;
     if (rLineWidth.has_value())
         line_style += ", line width=" + *rLineWidth;
 
     std::vector<std::string> lines;
-    for (std::size_t f = 0; f < ps.mFaces.size(); ++f) {
-        const detail::ProjectedFace& face = ps.mFaces[f];
+    for (std::size_t f = 0; f < rSurface.mFaces.size(); ++f) {
+        const detail::ProjectedFace& face = rSurface.mFaces[f];
         std::string path;
         for (std::uint8_t k = 0; k < face.mNumNodes; ++k) {
             if (k)
                 path += " -- ";
             const std::size_t p = static_cast<std::size_t>(face.mNodes[k]);
-            path += "(" + tikz_fmt_num(ps.mX[p], rFloatFmt) + "," +
-                    tikz_fmt_num(ps.mY[p], rFloatFmt) + ")";
+            path += "(" + detail::drawing_fmt_num(x[p], rFloatFmt) + "," +
+                    detail::drawing_fmt_num(y[p], rFloatFmt) + ")";
         }
         if (face.mIsLine) {
             lines.push_back("  \\draw[" + line_style + "] " + path + ";");
-        } else if (colors.mActive) {
-            const std::optional<detail::Rgb> c = colors.Color(f);
-            const std::string fill_color = c.has_value() ? tikz_color_rgb(*c) : rNanColor;
+        } else if (rColors.mActive) {
+            const std::optional<detail::Rgb> c = rColors.Color(f);
+            const std::string fill_color =
+                c.has_value() ? tikz_color_rgb(*c) : rOptions.mColoring.mNanColor;
             lines.push_back("  \\draw[" + tikz_fill_style(fill_color, rDraw, rLineWidth) + "] " +
                             path + " -- cycle;");
         } else {
@@ -161,21 +154,22 @@ void tikz_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Me
         }
     }
 
-    if (colors.mActive && rColorSpec.mColorbar && !ps.mX.empty()) {
-        double min_x = ps.mX[0], max_x = ps.mX[0], min_y = ps.mY[0], max_y = ps.mY[0];
-        for (std::size_t i = 1; i < ps.mX.size(); ++i) {
-            min_x = std::min(min_x, ps.mX[i]);
-            max_x = std::max(max_x, ps.mX[i]);
-            min_y = std::min(min_y, ps.mY[i]);
-            max_y = std::max(max_y, ps.mY[i]);
+    if (rColors.mActive && rOptions.mColoring.mColorbar && !x.empty()) {
+        double min_x = x[0], max_x = x[0], min_y = y[0], max_y = y[0];
+        for (std::size_t i = 1; i < x.size(); ++i) {
+            min_x = std::min(min_x, x[i]);
+            max_x = std::max(max_x, x[i]);
+            min_y = std::min(min_y, y[i]);
+            max_y = std::max(max_y, y[i]);
         }
-        tikz_append_colorbar(lines, colors, min_x, max_x, min_y, max_y, rFloatFmt);
+        tikz_append_colorbar(lines, rColors, min_x, max_x, min_y, max_y, rFloatFmt);
     }
 
+    // tikzpicture options (scale / line width) -- emitted only when set.
     std::string pic_opts;
-    if (rScale.has_value()) {
+    if (rOptions.mScale.has_value()) {
         char buf[64];
-        detail::snprintf_c(buf, sizeof(buf), "scale=%g", *rScale);
+        detail::snprintf_c(buf, sizeof(buf), "scale=%g", *rOptions.mScale);
         pic_opts = buf;
     }
     if (rLineWidth.has_value()) {
@@ -185,8 +179,11 @@ void tikz_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Me
     }
     const std::string pic_opt_str = pic_opts.empty() ? "" : ("[" + pic_opts + "]");
 
-    std::vector<std::string> out = tikz_marker_lines(true, azimuth, elevation, roll);
-    if (Standalone) {
+    std::vector<std::string> out =
+        Projected ? tikz_marker_lines(true, rOptions.mView.mAzimuth, rOptions.mView.mElevation,
+                                      rOptions.mView.mRoll)
+                  : tikz_marker_lines(false, 0.0, 0.0, 0.0);
+    if (rOptions.mStandalone) {
         out.push_back("\\documentclass{standalone}");
         out.push_back("\\usepackage{tikz}");
         out.push_back("\\begin{document}");
@@ -195,7 +192,7 @@ void tikz_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Me
     for (const auto& l : lines)
         out.push_back(l);
     out.push_back("\\end{tikzpicture}");
-    if (Standalone)
+    if (rOptions.mStandalone)
         out.push_back("\\end{document}");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
@@ -240,7 +237,8 @@ std::vector<std::string_view> tikzr_split_options(std::string_view Text) {
 }
 
 std::string_view tikzr_trim(std::string_view Text) {
-    return meshioplusplus::detail::TextUtils::TrimView(Text, meshioplusplus::detail::TextUtils::kClassicSpace);
+    return meshioplusplus::detail::TextUtils::TrimView(
+        Text, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 
 // `{rgb,255:red,R;green,G;blue,B}` -> {R, G, B}; anything else (gray!30, ...) -> nullopt.
@@ -533,143 +531,14 @@ private:
 }  // namespace
 
 void write_tikz(const std::string& rPath, const Mesh& rMesh, const TikzWriteOptions& rOptions) {
-    const std::string& rFloatFmt = rOptions.mFloatFmt;
-    const bool Standalone = rOptions.mStandalone;
-    const std::optional<std::string>& rLineWidth = rOptions.mLineWidth;
-    const std::string& rFill = rOptions.mFill;
-    const std::string& rDraw = rOptions.mDraw;
-    const std::optional<double>& rScale = rOptions.mScale;
-    const double azimuth = rOptions.mView.mAzimuth;
-    const double elevation = rOptions.mView.mElevation;
-    const double roll = rOptions.mView.mRoll;
-    const std::string& rNanColor = rOptions.mColoring.mNanColor;
-    const NDArray& points = rMesh.Points();
-    const std::size_t num_points = rMesh.NumPoints();
-    const std::size_t dim = rMesh.PointDim();
-
-    const detail::ColorSpec spec = detail::drawing_color_spec(rOptions.mColoring);
-
     // A genuinely non-flat 3D mesh takes the projected-rendering path (skin
     // extraction for volume cells + orthographic camera); a flat one (every
-    // z ~ 0) keeps the classic 2D path below, byte-identical to before.
-    const detail::DoubleView point_values(points);
-    if (detail::drawing_write_projected(rMesh, point_values, spec, [&](const Mesh& rProjected) {
-            tikz_proj_write(rPath, rMesh, rProjected, rFloatFmt, Standalone, rLineWidth, rFill,
-                            rDraw, rScale, azimuth, elevation, roll, spec, rNanColor);
-        }))
-        return;
-
-    // TikZ/PGF uses the math convention (y-up), so — unlike SVG — no y-flip.
-    auto coord = [&](std::int64_t p) {
-        const std::size_t idx = static_cast<std::size_t>(p);
-        const double px = (0 < dim) ? point_values[idx * dim + 0] : 0.0;
-        const double py = (1 < dim) ? point_values[idx * dim + 1] : 0.0;
-        return "(" + tikz_fmt_num(px, rFloatFmt) + "," + tikz_fmt_num(py, rFloatFmt) + ")";
-    };
-
-    // Per-path style option lists.
-    const std::string fill_style = tikz_fill_style(rFill, rDraw, rLineWidth);
-    std::string line_style = "draw=" + rDraw;
-    if (rLineWidth.has_value())
-        line_style += ", line width=" + *rLineWidth;
-
-    // On the flat path the drawn mesh IS the source mesh, so a face's cell
-    // index needs no provenance indirection.
-    const detail::FaceColors colors =
-        detail::resolve_face_colors(spec, rMesh, rMesh, detail::color_faces_flat(rMesh));
-
-    std::vector<std::string> lines;
-    std::size_t face_index = 0;
-    std::vector<std::string> skipped_types;
-    for (const auto cb : rMesh.CellRange()) {
-        const std::string& type = cb.Type();
-        if (detail::drawing_skip_type(type, skipped_types))
-            continue;
-
-        const NDArray& conn_array = cb.Conn();
-        const std::size_t ncols = detail::cols(conn_array);
-        const std::size_t n = cb.NumCells();
-        const detail::Int64View conn(conn_array);
-        for (std::size_t r = 0; r < n; ++r) {
-            std::string path;
-            for (std::size_t k = 0; k < ncols; ++k) {
-                if (k)
-                    path += " -- ";
-                path += coord(conn[r * ncols + k]);
-            }
-            const std::size_t f = face_index++;
-            if (type == "line") {
-                lines.push_back("  \\draw[" + line_style + "] " + path + ";");
-            } else if (colors.mActive) {
-                const std::optional<detail::Rgb> c = colors.Color(f);
-                const std::string fill_color = c.has_value() ? tikz_color_rgb(*c) : rNanColor;
-                lines.push_back("  \\draw[" + tikz_fill_style(fill_color, rDraw, rLineWidth) +
-                                "] " + path + " -- cycle;");
-            } else {
-                lines.push_back("  \\draw[" + fill_style + "] " + path + " -- cycle;");
-            }
-        }
-    }
-
-    if (!skipped_types.empty()) {
-        const std::string joined = detail::drawing_join_types(skipped_types);
-        log::warn(
-            "TikZ: cell type(s) '{}' are not representable (only line/triangle/quad); "
-            "skipping.",
-            joined);
-    }
-
-    if (colors.mActive && spec.mColorbar && num_points > 0) {
-        double min_x = 0.0, max_x = 0.0, min_y = 0.0, max_y = 0.0;
-        for (std::size_t i = 0; i < num_points; ++i) {
-            const double cx = (0 < dim) ? point_values[i * dim + 0] : 0.0;
-            const double cy = (1 < dim) ? point_values[i * dim + 1] : 0.0;
-            if (i == 0) {
-                min_x = max_x = cx;
-                min_y = max_y = cy;
-            } else {
-                min_x = std::min(min_x, cx);
-                max_x = std::max(max_x, cx);
-                min_y = std::min(min_y, cy);
-                max_y = std::max(max_y, cy);
-            }
-        }
-        tikz_append_colorbar(lines, colors, min_x, max_x, min_y, max_y, rFloatFmt);
-    }
-
-    // tikzpicture options (scale / line width) — emitted only when set.
-    std::string pic_opts;
-    if (rScale.has_value()) {
-        char buf[64];
-        detail::snprintf_c(buf, sizeof(buf), "scale=%g", *rScale);
-        pic_opts = buf;
-    }
-    if (rLineWidth.has_value()) {
-        if (!pic_opts.empty())
-            pic_opts += ", ";
-        pic_opts += "line width=" + *rLineWidth;
-    }
-    const std::string pic_opt_str = pic_opts.empty() ? "" : ("[" + pic_opts + "]");
-
-    std::vector<std::string> out = tikz_marker_lines(false, 0.0, 0.0, 0.0);
-    if (Standalone) {
-        out.push_back("\\documentclass{standalone}");
-        out.push_back("\\usepackage{tikz}");
-        out.push_back("\\begin{document}");
-    }
-    out.push_back("\\begin{tikzpicture}" + pic_opt_str);
-    for (const auto& l : lines)
-        out.push_back(l);
-    out.push_back("\\end{tikzpicture}");
-    if (Standalone)
-        out.push_back("\\end{document}");
-
-    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
-    if (!os)
-        throw WriteError("Could not open file for writing: " + rPath);
-
-    for (std::size_t i = 0; i < out.size(); ++i)
-        os << out[i] << '\n';
+    // z ~ 0) keeps the classic 2D path, byte-identical to before.
+    detail::drawing_write(
+        rMesh, rOptions.mView, detail::drawing_color_spec(rOptions.mColoring), "TikZ",
+        [&](detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors, bool Projected) {
+            tikz_write_surface(rPath, rOptions, rSurface, rColors, Projected);
+        });
 }
 
 Mesh read_tikz(const std::string& rPath, const ReadOptions& rOptions) {

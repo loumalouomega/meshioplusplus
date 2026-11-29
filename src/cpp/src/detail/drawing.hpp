@@ -20,8 +20,10 @@
 /**
  * @file detail/drawing.hpp
  * @brief What the `svg` and `tikz` drawings share: the marker comment their
- * writers emit and their readers require, and the builder that turns the
- * drawing's paths back into a planar mesh.
+ * writers emit and their readers require, the builder that turns the
+ * drawing's paths back into a planar mesh, and the writers' surface
+ * (`drawing_write`: projected or flat, with its face colours), so each writer
+ * keeps only its emitter.
  *
  * A **core-private** header (the `slot_runs.hpp` precedent): no installed header
  * names it, and it adds nothing to the API or the ABI. Its Python twin is
@@ -65,6 +67,7 @@
 // Project includes
 #include "meshioplusplus/detail/face_color.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
+#include "meshioplusplus/detail/projection.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/drawing_options.hpp"
@@ -542,6 +545,97 @@ inline std::string drawing_join_types(const std::vector<std::string>& rSkipped) 
     for (std::size_t i = 0; i < rSkipped.size(); ++i)
         joined += (i ? ", " : "") + rSkipped[i];
     return joined;
+}
+
+/// One number in a drawing writer's printf-style spec without the leading
+/// `%` (`".3f"`), the twin of Python's `format(x, float_fmt)`.
+inline std::string drawing_fmt_num(double Value, const std::string& rSpec) {
+    char buf[64];
+    snprintf_c(buf, sizeof(buf), ("%" + rSpec).c_str(), Value);
+    return buf;
+}
+
+/**
+ * @brief The flat path's surface: the first two coordinate columns of every
+ * point, and the line, triangle and quad cells in block-major then cell-major
+ * order, each face's `mSourceCell` counted over every block (skipped ones too,
+ * the `"surface:parent_cell"` convention) so `color_faces_from_projection`
+ * gives what `color_faces_flat` does. A skipped type is recorded once in
+ * @p rSkipped, in first-seen order.
+ */
+inline ProjectedSurface drawing_flat_surface(const Mesh& rMesh, const DoubleView& rPointValues,
+                                             std::vector<std::string>& rSkipped) {
+    ProjectedSurface out;
+    const std::size_t num_points = rMesh.NumPoints();
+    const std::size_t dim = rMesh.PointDim();
+    out.mX.resize(num_points);
+    out.mY.resize(num_points);
+    for (std::size_t i = 0; i < num_points; ++i) {
+        out.mX[i] = (0 < dim) ? rPointValues[i * dim + 0] : 0.0;
+        out.mY[i] = (1 < dim) ? rPointValues[i * dim + 1] : 0.0;
+    }
+    std::int64_t global_cell_base = 0;
+    for (const auto cb : rMesh.CellRange()) {
+        const std::int64_t block_base = global_cell_base;
+        const std::size_t n = cb.NumCells();
+        global_cell_base += static_cast<std::int64_t>(n);
+        const std::string& type = cb.Type();
+        if (drawing_skip_type(type, rSkipped))
+            continue;
+        const NDArray& conn_array = cb.Conn();
+        const std::size_t ncols = cols(conn_array);
+        const std::uint8_t num_nodes = static_cast<std::uint8_t>(ncols < 4 ? ncols : 4);
+        const Int64View conn(conn_array);
+        for (std::size_t r = 0; r < n; ++r) {
+            ProjectedFace face{};
+            face.mNodes = {-1, -1, -1, -1};
+            face.mNumNodes = num_nodes;
+            face.mIsLine = type == "line";
+            for (std::size_t k = 0; k < num_nodes; ++k)
+                face.mNodes[k] = conn[r * ncols + k];
+            face.mSourceCell = block_base + static_cast<std::int64_t>(r);
+            out.mFaces.push_back(face);
+        }
+    }
+    return out;
+}
+
+/**
+ * @brief A drawing writer's surface, whichever path it takes: a genuinely
+ * non-flat 3D mesh is projected through @p rView (its skin when it has volume
+ * cells, painted back-to-front), a flat one keeps its first two coordinate
+ * columns (`drawing_flat_surface`). The faces' colours are resolved against
+ * the input mesh, then @p Emit is called once as
+ * `Emit(ProjectedSurface&, const FaceColors&, bool Projected)`; the flat path
+ * warns afterwards about the cell types it skipped, as `"<pFormat>: cell
+ * type(s) ..."`. The writer keeps only its emitter. The Python twin is
+ * `_drawing.surface`.
+ */
+template <class Emit>
+void drawing_write(const Mesh& rMesh, const DrawingView& rView, const ColorSpec& rSpec,
+                   const char* pFormat, Emit&& rEmit) {
+    const DoubleView point_values(rMesh.Points());
+    if (drawing_write_projected(rMesh, point_values, rSpec, [&](const Mesh& rProjected) {
+            ProjectedSurface ps =
+                project_surface(rProjected, rView.mAzimuth, rView.mElevation, rView.mRoll);
+            const FaceColors colors = resolve_face_colors(rSpec, rMesh, rProjected,
+                                                          color_faces_from_projection(ps.mFaces));
+            rEmit(ps, colors, true);
+        }))
+        return;
+
+    // On the flat path the drawn mesh IS the source mesh, so a face's cell
+    // index needs no provenance indirection.
+    std::vector<std::string> skipped;
+    ProjectedSurface ps = drawing_flat_surface(rMesh, point_values, skipped);
+    const FaceColors colors =
+        resolve_face_colors(rSpec, rMesh, rMesh, color_faces_from_projection(ps.mFaces));
+    rEmit(ps, colors, false);
+    if (!skipped.empty())
+        log::warn(
+            "{}: cell type(s) '{}' are not representable (only line/triangle/quad); "
+            "skipping.",
+            pFormat, drawing_join_types(skipped));
 }
 
 }  // namespace detail

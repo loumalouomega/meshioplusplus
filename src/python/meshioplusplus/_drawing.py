@@ -100,6 +100,104 @@ def xml_comment_text(lines) -> str:
     return out
 
 
+#: The cell types a drawing writer draws; every other block is skipped.
+DRAWN_TYPES = ("line", "triangle", "quad")
+
+
+class Surface:
+    """What a drawing writer draws, whichever path it took (the twin of
+    ``drawing_write``'s ``ProjectedSurface`` and ``FaceColors``).
+
+    ``x``/``y`` are the 2-D coordinates per point, ``faces`` the drawn faces in
+    emission order as ``(nodes, is_line, source_cell)`` (the shape
+    ``project_surface`` returns), ``colors`` their resolved colours,
+    ``projected`` whether a genuinely 3-D mesh was projected, and ``skipped``
+    the cell types the flat path could not draw, in first-seen order.
+    """
+
+    __slots__ = ("x", "y", "faces", "colors", "projected", "skipped")
+
+    def __init__(self, x, y, faces, colors, projected, skipped):
+        self.x = x
+        self.y = y
+        self.faces = faces
+        self.colors = colors
+        self.projected = projected
+        self.skipped = skipped
+
+
+def _flat_faces(mesh):
+    """The faces of the drawable blocks, block-major then cell-major, with the
+    global cell counter advancing over skipped blocks too (the
+    ``"surface:parent_cell"`` convention), and the skipped types."""
+    faces = []
+    skipped = []
+    base = 0
+    for block in mesh.cells:
+        block_base = base
+        base += len(block.data)
+        if block.type not in DRAWN_TYPES:
+            if block.type not in skipped:
+                skipped.append(block.type)
+            continue
+        is_line = block.type == "line"
+        conn = np.asarray(block.data, dtype=np.int64)
+        for r in range(len(conn)):
+            faces.append((conn[r][:4], is_line, block_base + r))
+    return faces, skipped
+
+
+def surface(mesh, spec, azimuth, elevation, roll) -> Surface:
+    """The surface a drawing writer draws for ``mesh``.
+
+    A genuinely non-flat 3-D mesh (some ``|z| > 1e-14``) is projected through
+    the orthographic camera: its skin when it has volume cells, else itself,
+    painted back-to-front. A flat one keeps its first two coordinate columns
+    and draws its line, triangle and quad cells in order. The twin of
+    ``detail::drawing_write``.
+    """
+    from ._facecolor import faces_from_projection, resolve_face_colors
+    from ._projection import project_surface
+    from ._skin import _extract_skin_py, _has_skinnable_cells
+
+    points = mesh.points
+    if points.shape[1] == 3 and not np.allclose(
+        points[:, 2], 0.0, rtol=0.0, atol=1.0e-14
+    ):
+        if _has_skinnable_cells(mesh):
+            # Colouring by cell data needs to know which input cell each skin
+            # facet came from; only ask for it when it will actually be read.
+            need_parents = spec.active and spec.color_by in mesh.cell_data
+            draw_mesh = _extract_skin_py(
+                mesh, linearize=True, record_parent_ids=need_parents
+            )
+        else:
+            draw_mesh = mesh
+        x, y, faces = project_surface(draw_mesh, azimuth, elevation, roll)
+        skipped = []
+        projected = True
+    else:
+        # On the flat path the drawn mesh IS the source mesh, so a face's cell
+        # index needs no provenance indirection.
+        draw_mesh = mesh
+        x = points[:, 0]
+        y = points[:, 1]
+        faces, skipped = _flat_faces(mesh)
+        projected = False
+    colors = resolve_face_colors(spec, mesh, draw_mesh, faces_from_projection(faces))
+    return Surface(x, y, faces, colors, projected, skipped)
+
+
+def warn_skipped(fmt: str, skipped) -> None:
+    """The flat path's warning about the cell types it could not draw."""
+    if skipped:
+        warn(
+            f"{fmt}: cell type(s) "
+            + ", ".join(skipped)
+            + " are not representable (only line/triangle/quad); skipping."
+        )
+
+
 class Marker:
     """What a drawing's marker said (the twin of ``DrawingMarker``)."""
 
