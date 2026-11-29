@@ -38,7 +38,7 @@
 // Project includes (private, not installed)
 #include "../detail/brep_trim.hpp"
 #include "../detail/iga_kernels.hpp"
-#include "../formats/lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
 #include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {

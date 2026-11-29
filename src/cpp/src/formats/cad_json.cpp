@@ -46,7 +46,7 @@
 #include "../detail/brep_trim.hpp"
 #include "../detail/json_value.hpp"
 #include "../detail/nurbs_eval.hpp"
-#include "lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
 
 namespace meshioplusplus {
 namespace {

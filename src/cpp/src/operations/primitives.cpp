@@ -42,7 +42,7 @@
 #include "meshioplusplus/region.hpp"
 
 #include "../detail/splitmix.hpp"
-#include "../formats/lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
 
 namespace meshioplusplus {
 

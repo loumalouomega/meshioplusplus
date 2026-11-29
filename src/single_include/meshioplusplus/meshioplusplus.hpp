@@ -47709,12 +47709,6 @@ double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, d
 double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, double& rV,
                        double U0, double U1, double V0, double V1, int MaxIterations = 20);
 
-/**
- * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` (Newton on the
- * Legendre polynomial), exact for polynomials of degree `2N - 1`.
- */
-void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights);
-
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/bspline_lsq.hpp =====
@@ -57163,6 +57157,40 @@ struct QuadratureRule {
     std::vector<std::array<double, 3>> mPoints;
     std::vector<double> mWeights;
 };
+
+/**
+ * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
+ * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
+ * fit's own Newton iteration (a 100-iteration cap, the nodes found
+ * independently), kept apart from `gauss_legendre_1d` because the two can
+ * differ by an ulp and the fit's output is pinned.
+ */
+inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    const auto n = static_cast<std::size_t>(std::max(N, 1));
+    rNodes.assign(n, 0.0);
+    rWeights.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
+                            (static_cast<double>(n) + 0.5));
+        double dp = 1.0;
+        for (int it = 0; it < 100; ++it) {
+            double p0 = 1.0, p1 = x;
+            for (std::size_t k = 2; k <= n; ++k) {
+                const double kk = static_cast<double>(k);
+                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
+                p0 = p1;
+                p1 = p2;
+            }
+            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
+            const double dx = p1 / dp;
+            x -= dx;
+            if (std::abs(dx) < 1e-16)
+                break;
+        }
+        rNodes[n - 1 - i] = x;
+        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
+    }
+}
 
 /**
  * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
@@ -66632,13 +66660,6 @@ inline void vtk_hex_swap_stream(std::int64_t* pConn, const std::vector<std::int6
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/vtk_hex_order.hpp =====
-// ===== begin src/cpp/src/formats/lagrange_common.hpp =====
-/**
- * @file formats/lagrange_common.hpp
- * @brief Forwarding header to `detail/reference_element.hpp` (roadmap 3.4.3).
- */
-
-// ===== end src/cpp/src/formats/lagrange_common.hpp =====
 // ===== begin src/cpp/src/detail/vtk_write_cell.hpp =====
 /**
  * @file detail/vtk_write_cell.hpp
@@ -88152,8 +88173,6 @@ namespace detail {
 
 namespace {
 
-constexpr double kBslPi = 3.14159265358979323846;
-
 double bsl_clamp(double X, double Lo, double Hi) {
     return std::min(std::max(X, Lo), Hi);
 }
@@ -88307,33 +88326,6 @@ SkylineMatrix bspline_normal_envelope(const BsplineSurface& rS) {
         for (std::size_t i = 0; i < rS.mNu; ++i)
             first[i + rS.mNu * j] = (i > p ? i - p : 0) + rS.mNu * (j > q ? j - q : 0);
     return skyline_zero(first);
-}
-
-void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    const auto n = static_cast<std::size_t>(std::max(N, 1));
-    rNodes.assign(n, 0.0);
-    rWeights.assign(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        double x =
-            std::cos(kBslPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(n) + 0.5));
-        double dp = 1.0;
-        for (int it = 0; it < 100; ++it) {
-            double p0 = 1.0, p1 = x;
-            for (std::size_t k = 2; k <= n; ++k) {
-                const double kk = static_cast<double>(k);
-                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
-                p0 = p1;
-                p1 = p2;
-            }
-            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
-            const double dx = p1 / dp;
-            x -= dx;
-            if (std::abs(dx) < 1e-16)
-                break;
-        }
-        rNodes[n - 1 - i] = x;
-        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
-    }
 }
 
 void bspline_add_thin_plate_spans(const BsplineSurface& rS, const std::vector<double>& rSpanWeight,
@@ -88514,7 +88506,8 @@ bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut)
     for (double& x : n)
         x /= ln;
     const double E = MathUtils::Dot(su, su), F = MathUtils::Dot(su, sv), G = MathUtils::Dot(sv, sv);
-    const double L = MathUtils::Dot(rE.mSuu, n), M = MathUtils::Dot(rE.mSuv, n), N = MathUtils::Dot(rE.mSvv, n);
+    const double L = MathUtils::Dot(rE.mSuu, n), M = MathUtils::Dot(rE.mSuv, n),
+                 N = MathUtils::Dot(rE.mSvv, n);
     const double det = E * G - F * F;
     if (!(det > 0.0))
         return false;

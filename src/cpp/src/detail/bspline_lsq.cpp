@@ -26,6 +26,7 @@
 // Project includes (private, not installed)
 #include "bspline_lsq.hpp"
 #include "bspline_ndu.hpp"
+#include "quadrature.hpp"
 #include "math_utils.hpp"
 #include "nurbs_eval.hpp"
 
@@ -33,8 +34,6 @@ namespace meshioplusplus {
 namespace detail {
 
 namespace {
-
-constexpr double kBslPi = 3.14159265358979323846;
 
 double bsl_clamp(double X, double Lo, double Hi) {
     return std::min(std::max(X, Lo), Hi);
@@ -189,33 +188,6 @@ SkylineMatrix bspline_normal_envelope(const BsplineSurface& rS) {
         for (std::size_t i = 0; i < rS.mNu; ++i)
             first[i + rS.mNu * j] = (i > p ? i - p : 0) + rS.mNu * (j > q ? j - q : 0);
     return skyline_zero(first);
-}
-
-void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    const auto n = static_cast<std::size_t>(std::max(N, 1));
-    rNodes.assign(n, 0.0);
-    rWeights.assign(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        double x =
-            std::cos(kBslPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(n) + 0.5));
-        double dp = 1.0;
-        for (int it = 0; it < 100; ++it) {
-            double p0 = 1.0, p1 = x;
-            for (std::size_t k = 2; k <= n; ++k) {
-                const double kk = static_cast<double>(k);
-                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
-                p0 = p1;
-                p1 = p2;
-            }
-            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
-            const double dx = p1 / dp;
-            x -= dx;
-            if (std::abs(dx) < 1e-16)
-                break;
-        }
-        rNodes[n - 1 - i] = x;
-        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
-    }
 }
 
 void bspline_add_thin_plate_spans(const BsplineSurface& rS, const std::vector<double>& rSpanWeight,
@@ -396,7 +368,8 @@ bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut)
     for (double& x : n)
         x /= ln;
     const double E = MathUtils::Dot(su, su), F = MathUtils::Dot(su, sv), G = MathUtils::Dot(sv, sv);
-    const double L = MathUtils::Dot(rE.mSuu, n), M = MathUtils::Dot(rE.mSuv, n), N = MathUtils::Dot(rE.mSvv, n);
+    const double L = MathUtils::Dot(rE.mSuu, n), M = MathUtils::Dot(rE.mSuv, n),
+                 N = MathUtils::Dot(rE.mSvv, n);
     const double det = E * G - F * F;
     if (!(det > 0.0))
         return false;

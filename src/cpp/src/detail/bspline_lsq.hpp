@@ -189,11 +189,5 @@ double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, d
 double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, double& rV,
                        double U0, double U1, double V0, double V1, int MaxIterations = 20);
 
-/**
- * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` (Newton on the
- * Legendre polynomial), exact for polynomials of degree `2N - 1`.
- */
-void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights);
-
 }  // namespace detail
 }  // namespace meshioplusplus

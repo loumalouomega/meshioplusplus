@@ -27,6 +27,7 @@
 
 #include "../../src/cpp/src/detail/bspline_lsq.hpp"
 #include "../../src/cpp/src/detail/nurbs_eval.hpp"
+#include "../../src/cpp/src/detail/quadrature.hpp"
 
 using namespace meshioplusplus::detail;
 
