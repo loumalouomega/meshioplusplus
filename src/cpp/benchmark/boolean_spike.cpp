@@ -39,6 +39,7 @@
 #include <vector>
 
 // Project includes
+#include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/mesh.hpp"
@@ -56,7 +57,7 @@ namespace mio = meshioplusplus;
 
 namespace {
 
-using BsVec = std::array<double, 3>;
+using BsVec = meshioplusplus::detail::Vec3;
 
 /// A portable generator: splitmix64, so a seed gives the same corpus everywhere.
 struct BsRng {
