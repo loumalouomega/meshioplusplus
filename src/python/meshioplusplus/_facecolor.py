@@ -19,9 +19,6 @@ import numpy as np
 
 from ._colormap import colormap_lookup, colormap_table
 
-# Cell types the flat 2D path draws, in the writers' own enumeration order.
-_FLAT_TYPES = ("line", "triangle", "quad")
-
 
 class ColorSpec(NamedTuple):
     """What the writer was asked to color by."""
@@ -147,28 +144,9 @@ def _flatten_parent_ids(mesh) -> list:
 
 
 def faces_from_projection(faces) -> list:
-    """The faces a projected surface draws, in emission order."""
+    """The faces a drawing writer draws, in emission order: a projected
+    surface's, or the flat path's from ``_drawing.surface``."""
     return [ColorFace(nodes, source) for nodes, _, source in faces]
-
-
-def faces_flat(mesh) -> list:
-    """The faces the flat 2D path draws, in its emission order.
-
-    Enumerates ``line``/``triangle``/``quad`` blocks block-major then
-    cell-major -- the same rule, and the same order, both flat writers loop
-    over -- with the global cell counter advancing over skipped blocks too.
-    """
-    out = []
-    base = 0
-    for block in mesh.cells:
-        block_base = base
-        base += len(block.data)
-        if block.type not in _FLAT_TYPES:
-            continue
-        conn = np.asarray(block.data, dtype=np.int64)
-        for r in range(len(conn)):
-            out.append(ColorFace(conn[r][:4], block_base + r))
-    return out
 
 
 def resolve_face_colors(spec: ColorSpec, source, draw, faces) -> FaceColors:

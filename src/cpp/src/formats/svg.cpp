@@ -32,10 +32,8 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/svg.hpp"
-#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
-#include "../detail/typed_view.hpp"
 #include "../detail/drawing.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/text_cursor.hpp"
@@ -46,14 +44,6 @@
 namespace meshioplusplus {
 
 namespace {
-
-// Format a single double with a printf-style spec (spec without leading '%',
-// e.g. ".3f"), mirroring the Python reference's `format(x, float_fmt)`.
-std::string svg_fmt_num(double value, const std::string& rSpec) {
-    char buf[64];
-    detail::snprintf_c(buf, sizeof(buf), ("%" + rSpec).c_str(), value);
-    return buf;
-}
 
 // SVG's colour vocabulary. Lowercase hex, as Python's "%02x" also produces.
 std::string svg_color_hex(detail::Rgb c) {
@@ -106,20 +96,22 @@ void svg_append_colorbar(std::ostream& rOs, const detail::FaceColors& rColors, d
         const detail::Rgb c = detail::colormap_lookup(
             rColors.mpTable, static_cast<double>(kSvgColorbarSegments - 1 - i) /
                                  static_cast<double>(kSvgColorbarSegments - 1));
-        rOs << "<rect x=\"" << svg_fmt_num(x0, rFloatFmt) << "\" y=\"" << svg_fmt_num(y0, rFloatFmt)
-            << "\" width=\"" << svg_fmt_num(bar_w, rFloatFmt) << "\" height=\""
-            << svg_fmt_num(seg_h, rFloatFmt) << "\" fill=\"" << svg_color_hex(c) << "\" />";
+        rOs << "<rect x=\"" << detail::drawing_fmt_num(x0, rFloatFmt) << "\" y=\""
+            << detail::drawing_fmt_num(y0, rFloatFmt) << "\" width=\""
+            << detail::drawing_fmt_num(bar_w, rFloatFmt) << "\" height=\""
+            << detail::drawing_fmt_num(seg_h, rFloatFmt) << "\" fill=\"" << svg_color_hex(c)
+            << "\" />";
     }
     const double label_x = x0 + bar_w + Width * 0.02;
     const double font_size = Width * 0.04;
-    rOs << "<text x=\"" << svg_fmt_num(label_x, rFloatFmt) << "\" y=\""
-        << svg_fmt_num(MinY + font_size, rFloatFmt) << "\" font-size=\""
-        << svg_fmt_num(font_size, rFloatFmt) << "\">" << svg_fmt_num(rColors.mVMax, rFloatFmt)
-        << "</text>";
-    rOs << "<text x=\"" << svg_fmt_num(label_x, rFloatFmt) << "\" y=\""
-        << svg_fmt_num(MinY + Height, rFloatFmt) << "\" font-size=\""
-        << svg_fmt_num(font_size, rFloatFmt) << "\">" << svg_fmt_num(rColors.mVMin, rFloatFmt)
-        << "</text>";
+    rOs << "<text x=\"" << detail::drawing_fmt_num(label_x, rFloatFmt) << "\" y=\""
+        << detail::drawing_fmt_num(MinY + font_size, rFloatFmt) << "\" font-size=\""
+        << detail::drawing_fmt_num(font_size, rFloatFmt) << "\">"
+        << detail::drawing_fmt_num(rColors.mVMax, rFloatFmt) << "</text>";
+    rOs << "<text x=\"" << detail::drawing_fmt_num(label_x, rFloatFmt) << "\" y=\""
+        << detail::drawing_fmt_num(MinY + Height, rFloatFmt) << "\" font-size=\""
+        << detail::drawing_fmt_num(font_size, rFloatFmt) << "\">"
+        << detail::drawing_fmt_num(rColors.mVMin, rFloatFmt) << "</text>";
 }
 
 /// The drawing's frame: the bounding box of the 2-D points, the y-flip into
@@ -186,53 +178,59 @@ SvgFrame svg_fit_frame(std::vector<double>& x, std::vector<double>& y,
     return {min_x, min_y, width, height, y_flip, applied_scale, stroke_width};
 }
 
-// 3D rendering path: project the (already skin-extracted) surface mesh with
-// the orthographic camera and emit its faces back-to-front. Replicates the
-// flat path's bbox -> y-flip -> image_width scaling -> <path> emission, but
-// over the sorted projected faces.
-void svg_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Mesh& rDrawMesh,
-                    const std::string& rFloatFmt, const std::optional<std::string>& rStrokeWidth,
-                    const std::optional<double>& rImageWidth, const std::string& rFill,
-                    const std::string& rStroke, double azimuth, double elevation, double roll,
-                    const detail::ColorSpec& rColorSpec, const std::string& rNanColor) {
-    detail::ProjectedSurface ps = detail::project_surface(rDrawMesh, azimuth, elevation, roll);
-    const detail::FaceColors colors = detail::resolve_face_colors(
-        rColorSpec, rSourceMesh, rDrawMesh, detail::color_faces_from_projection(ps.mFaces));
-    std::vector<double>& x = ps.mX;
-    std::vector<double>& y = ps.mY;
-    const SvgFrame frame = svg_fit_frame(x, y, rImageWidth, rStrokeWidth);
+// The drawing, whichever path drew it (the surface comes from
+// detail::drawing_write: projected or flat): bbox -> y-flip -> image_width
+// scaling -> <path> emission, painting the faces in the surface's order.
+void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions,
+                       detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors,
+                       bool Projected) {
+    const std::string& rFloatFmt = rOptions.mFloatFmt;
+    const std::string& rNanColor = rOptions.mColoring.mNanColor;
+    std::vector<double>& x = rSurface.mX;
+    std::vector<double>& y = rSurface.mY;
+    const SvgFrame frame = svg_fit_frame(x, y, rOptions.mImageWidth, rOptions.mStrokeWidth);
     const double min_x = frame.mMinX, min_y = frame.mMinY;
     const double width = frame.mWidth, height = frame.mHeight;
-    const double y_flip = frame.mYFlip, applied_scale = frame.mScale;
-    const std::string& stroke_width = frame.mStrokeWidth;
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("Could not open file for writing: " + rPath);
 
-    const bool colorbar = colors.mActive && rColorSpec.mColorbar;
+    const bool colorbar = rColors.mActive && rOptions.mColoring.mColorbar;
     const double view_width =
         colorbar ? width * (1.0 + kSvgColorbarGap + kSvgColorbarWidth + kSvgColorbarLabels) : width;
 
+    // viewBox: "min_x min_y width height", each float_fmt-formatted.
     os << "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" viewBox=\""
-       << svg_fmt_num(min_x, rFloatFmt) << ' ' << svg_fmt_num(min_y, rFloatFmt) << ' '
-       << svg_fmt_num(view_width, rFloatFmt) << ' ' << svg_fmt_num(height, rFloatFmt) << "\">";
+       << detail::drawing_fmt_num(min_x, rFloatFmt) << ' '
+       << detail::drawing_fmt_num(min_y, rFloatFmt) << ' '
+       << detail::drawing_fmt_num(view_width, rFloatFmt) << ' '
+       << detail::drawing_fmt_num(height, rFloatFmt) << "\">";
 
-    os << svg_marker_comment(true, azimuth, elevation, roll, applied_scale, 0.0, y_flip);
+    if (Projected)
+        os << svg_marker_comment(true, rOptions.mView.mAzimuth, rOptions.mView.mElevation,
+                                 rOptions.mView.mRoll, frame.mScale, 0.0, frame.mYFlip);
+    else
+        os << svg_marker_comment(false, 0.0, 0.0, 0.0, frame.mScale, 0.0, frame.mYFlip);
 
-    os << "<style>path {fill: " << rFill << "; stroke: " << rStroke
-       << "; stroke-width: " << stroke_width << "; stroke-linejoin:bevel}</style>";
+    // Use path (not polygon): svgo rewrites polygons to paths but drops style.
+    os << "<style>path {fill: " << rOptions.mFill << "; stroke: " << rOptions.mStroke
+       << "; stroke-width: " << frame.mStrokeWidth << "; stroke-linejoin:bevel}</style>";
 
-    for (std::size_t f = 0; f < ps.mFaces.size(); ++f) {
-        const detail::ProjectedFace& face = ps.mFaces[f];
+    for (std::size_t f = 0; f < rSurface.mFaces.size(); ++f) {
+        const detail::ProjectedFace& face = rSurface.mFaces[f];
         std::string d;
         for (std::uint8_t k = 0; k < face.mNumNodes; ++k) {
             const std::int64_t p = face.mNodes[k];
+            // "M x y" for the first vertex, "L x y" for the rest -- no
+            // separating space before the command letter (matches the Python
+            // reference's concatenated format strings).
             d += (k == 0) ? "M " : "L ";
-            d += svg_fmt_num(x[static_cast<std::size_t>(p)], rFloatFmt);
+            d += detail::drawing_fmt_num(x[static_cast<std::size_t>(p)], rFloatFmt);
             d += ' ';
-            d += svg_fmt_num(y[static_cast<std::size_t>(p)], rFloatFmt);
+            d += detail::drawing_fmt_num(y[static_cast<std::size_t>(p)], rFloatFmt);
         }
+        // triangle/quad are closed; line stays open.
         if (!face.mIsLine)
             d += "Z";
         // A per-path fill attribute ALONE does not override the document-
@@ -242,8 +240,8 @@ void svg_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Mes
         // cairosvg) paints every face in the flat fallback colour despite
         // this attribute. The redundant inline style wins the cascade and
         // actually colours the face; fill stays for inspection/tests.
-        if (colors.mActive && !face.mIsLine) {
-            const std::optional<detail::Rgb> c = colors.Color(f);
+        if (rColors.mActive && !face.mIsLine) {
+            const std::optional<detail::Rgb> c = rColors.Color(f);
             const std::string hex_color = c.has_value() ? svg_color_hex(*c) : rNanColor;
             os << "<path d=\"" << d << "\" fill=\"" << hex_color << "\" style=\"fill:" << hex_color
                << "\" />";
@@ -253,7 +251,7 @@ void svg_proj_write(const std::string& rPath, const Mesh& rSourceMesh, const Mes
     }
 
     if (colorbar)
-        svg_append_colorbar(os, colors, min_x, min_y, width, height, rFloatFmt);
+        svg_append_colorbar(os, rColors, min_x, min_y, width, height, rFloatFmt);
 
     os << "</svg>";
 }
@@ -386,120 +384,14 @@ std::vector<std::string> svgr_split_lines(std::string_view Text) {
 }  // namespace
 
 void write_svg(const std::string& rPath, const Mesh& rMesh, const SvgWriteOptions& rOptions) {
-    const std::string& rFloatFmt = rOptions.mFloatFmt;
-    const std::optional<std::string>& rStrokeWidth = rOptions.mStrokeWidth;
-    const std::optional<double>& rImageWidth = rOptions.mImageWidth;
-    const std::string& rFill = rOptions.mFill;
-    const std::string& rStroke = rOptions.mStroke;
-    const double azimuth = rOptions.mView.mAzimuth;
-    const double elevation = rOptions.mView.mElevation;
-    const double roll = rOptions.mView.mRoll;
-    const std::string& rNanColor = rOptions.mColoring.mNanColor;
-    const NDArray& points = rMesh.Points();
-    const std::size_t num_points = rMesh.NumPoints();
-    const std::size_t dim = rMesh.PointDim();
-
     // A genuinely non-flat 3D mesh takes the projected-rendering path (skin
     // extraction for volume cells + orthographic camera); a flat one (every
-    // z ~ 0) keeps the classic 2D path below, byte-identical to before.
-    const detail::ColorSpec spec = detail::drawing_color_spec(rOptions.mColoring);
-
-    const detail::DoubleView point_values(points);
-    if (detail::drawing_write_projected(rMesh, point_values, spec, [&](const Mesh& rProjected) {
-            svg_proj_write(rPath, rMesh, rProjected, rFloatFmt, rStrokeWidth, rImageWidth, rFill,
-                           rStroke, azimuth, elevation, roll, spec, rNanColor);
-        }))
-        return;
-
-    // Copy the first two coordinate columns.
-    std::vector<double> x(num_points), y(num_points);
-    for (std::size_t i = 0; i < num_points; ++i) {
-        x[i] = (0 < dim) ? point_values[i * dim + 0] : 0.0;
-        y[i] = (1 < dim) ? point_values[i * dim + 1] : 0.0;
-    }
-
-    const SvgFrame frame = svg_fit_frame(x, y, rImageWidth, rStrokeWidth);
-    const double min_x = frame.mMinX, min_y = frame.mMinY;
-    const double width = frame.mWidth, height = frame.mHeight;
-    const double y_flip = frame.mYFlip, applied_scale = frame.mScale;
-    const std::string& stroke_width = frame.mStrokeWidth;
-
-    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
-    if (!os)
-        throw WriteError("Could not open file for writing: " + rPath);
-
-    // On the flat path the drawn mesh IS the source mesh, so a face's cell
-    // index needs no provenance indirection.
-    const detail::FaceColors colors =
-        detail::resolve_face_colors(spec, rMesh, rMesh, detail::color_faces_flat(rMesh));
-    const bool colorbar = colors.mActive && spec.mColorbar;
-    const double view_width =
-        colorbar ? width * (1.0 + kSvgColorbarGap + kSvgColorbarWidth + kSvgColorbarLabels) : width;
-
-    // viewBox: "min_x min_y width height", each float_fmt-formatted.
-    os << "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" viewBox=\""
-       << svg_fmt_num(min_x, rFloatFmt) << ' ' << svg_fmt_num(min_y, rFloatFmt) << ' '
-       << svg_fmt_num(view_width, rFloatFmt) << ' ' << svg_fmt_num(height, rFloatFmt) << "\">";
-
-    os << svg_marker_comment(false, 0.0, 0.0, 0.0, applied_scale, 0.0, y_flip);
-
-    // Use path (not polygon): svgo rewrites polygons to paths but drops style.
-    os << "<style>path {fill: " << rFill << "; stroke: " << rStroke
-       << "; stroke-width: " << stroke_width << "; stroke-linejoin:bevel}</style>";
-
-    std::size_t face_index = 0;
-    std::vector<std::string> skipped_types;
-    for (const auto cb : rMesh.CellRange()) {
-        const std::string& type = cb.Type();
-        if (detail::drawing_skip_type(type, skipped_types))
-            continue;
-
-        const NDArray& conn_array = cb.Conn();
-        const std::size_t ncols = detail::cols(conn_array);
-        const std::size_t n = cb.NumCells();
-        const detail::Int64View conn(conn_array);
-        for (std::size_t r = 0; r < n; ++r) {
-            std::string d;
-            for (std::size_t k = 0; k < ncols; ++k) {
-                const std::int64_t p = conn[r * ncols + k];
-                // "M x y" for the first vertex, "L x y" for the rest — no
-                // separating space before the command letter (matches the
-                // Python reference's concatenated format strings).
-                d += (k == 0) ? "M " : "L ";
-                d += svg_fmt_num(x[static_cast<std::size_t>(p)], rFloatFmt);
-                d += ' ';
-                d += svg_fmt_num(y[static_cast<std::size_t>(p)], rFloatFmt);
-            }
-            // triangle/quad are closed; line stays open.
-            if (type != "line")
-                d += "Z";
-            const std::size_t f = face_index++;
-            if (colors.mActive && type != "line") {
-                const std::optional<detail::Rgb> c = colors.Color(f);
-                const std::string hex_color = c.has_value() ? svg_color_hex(*c) : rNanColor;
-                // See the twin comment in svg_proj_write(): the inline style
-                // is what actually wins the CSS cascade; fill stays for
-                // inspection/tests.
-                os << "<path d=\"" << d << "\" fill=\"" << hex_color
-                   << "\" style=\"fill:" << hex_color << "\" />";
-            } else {
-                os << "<path d=\"" << d << "\" />";
-            }
-        }
-    }
-
-    if (colorbar)
-        svg_append_colorbar(os, colors, min_x, min_y, width, height, rFloatFmt);
-
-    os << "</svg>";
-
-    if (!skipped_types.empty()) {
-        const std::string joined = detail::drawing_join_types(skipped_types);
-        log::warn(
-            "SVG: cell type(s) '{}' are not representable (only line/triangle/quad); "
-            "skipping.",
-            joined);
-    }
+    // z ~ 0) keeps the classic 2D path, byte-identical to before.
+    detail::drawing_write(
+        rMesh, rOptions.mView, detail::drawing_color_spec(rOptions.mColoring), "SVG",
+        [&](detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors, bool Projected) {
+            svg_write_surface(rPath, rOptions, rSurface, rColors, Projected);
+        });
 }
 
 Mesh read_svg(const std::string& rPath, const ReadOptions& rOptions) {
