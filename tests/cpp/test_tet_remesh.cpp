@@ -32,6 +32,7 @@
 
 // Project includes
 #include "../../src/cpp/src/detail/fem_kernels.hpp"
+#include <meshioplusplus/detail/cell_subdivision.hpp>
 #include "../../src/cpp/src/detail/tet_remesh.hpp"
 
 namespace {
@@ -207,3 +208,17 @@ TEST(TetRemeshStore, ChainEvaluatesByArcLength) {
 }
 
 }  // namespace
+
+TEST(TetEdgeTables, LexicographicOrderIsSortedAndDiffersFromTheRefinementOrder) {
+    using meshioplusplus::detail::kTetEdgesLexicographic;
+    for (int e = 1; e < 6; ++e)
+        EXPECT_TRUE(kTetEdgesLexicographic[e - 1][0] < kTetEdgesLexicographic[e][0] ||
+                    (kTetEdgesLexicographic[e - 1][0] == kTetEdgesLexicographic[e][0] &&
+                     kTetEdgesLexicographic[e - 1][1] < kTetEdgesLexicographic[e][1]));
+    for (const auto& edge : kTetEdgesLexicographic)
+        EXPECT_LT(edge[0], edge[1]);
+    // The refinement order (tetra10's) puts 12 before 02, so the two differ.
+    const auto& refine = meshioplusplus::detail::cell_refine_edges(meshioplusplus::CellType::Tetra);
+    EXPECT_EQ(refine[1][0], 1);
+    EXPECT_EQ(refine[1][1], 2);
+}

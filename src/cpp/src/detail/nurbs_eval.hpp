@@ -70,11 +70,22 @@ inline std::size_t nurbs_find_span(int P, const std::vector<double>& rKnots, std
     return mid;
 }
 
-/// The `p + 1` nonzero basis functions of span `Span` at `U` into `pN`.
+/// The `p + 1` nonzero basis functions of span `Span` at `U` into `pN`. The
+/// scratch lives on the stack up to degree `kNurbsStackDegree`, on the heap above.
+inline constexpr std::size_t kNurbsStackDegree = 16;
+
 inline void nurbs_basis(std::size_t Span, double U, int P, const std::vector<double>& rKnots,
                         double* pN) {
     const auto p = static_cast<std::size_t>(P);
-    std::vector<double> left(p + 1), right(p + 1);
+    double stack_left[kNurbsStackDegree + 1], stack_right[kNurbsStackDegree + 1];
+    std::vector<double> heap;
+    double* left = stack_left;
+    double* right = stack_right;
+    if (p > kNurbsStackDegree) {
+        heap.resize(2 * (p + 1));
+        left = heap.data();
+        right = heap.data() + (p + 1);
+    }
     pN[0] = 1.0;
     for (std::size_t j = 1; j <= p; ++j) {
         left[j] = U - rKnots[Span + 1 - j];
@@ -102,9 +113,9 @@ inline std::vector<std::size_t> nurbs_spans(int P, const std::vector<double>& rK
 
 /// A curve point at `U` in span `Span` (from `nurbs_find_span` or a cell's
 /// own span): `pOut[0 .. Dim)`.
-inline void nurbs_curve_point_in_span(int P, const std::vector<double>& rKnots,
-                                      const double* pCps, const double* pW, std::size_t Dim,
-                                      std::size_t Span, double U, double* pOut) {
+inline void nurbs_curve_point_in_span(int P, const std::vector<double>& rKnots, const double* pCps,
+                                      const double* pW, std::size_t Dim, std::size_t Span, double U,
+                                      double* pOut) {
     const auto p = static_cast<std::size_t>(P);
     std::vector<double> nb(p + 1);
     nurbs_basis(Span, U, P, rKnots, nb.data());

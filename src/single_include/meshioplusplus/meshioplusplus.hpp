@@ -47933,11 +47933,22 @@ inline std::size_t nurbs_find_span(int P, const std::vector<double>& rKnots, std
     return mid;
 }
 
-/// The `p + 1` nonzero basis functions of span `Span` at `U` into `pN`.
+/// The `p + 1` nonzero basis functions of span `Span` at `U` into `pN`. The
+/// scratch lives on the stack up to degree `kNurbsStackDegree`, on the heap above.
+inline constexpr std::size_t kNurbsStackDegree = 16;
+
 inline void nurbs_basis(std::size_t Span, double U, int P, const std::vector<double>& rKnots,
                         double* pN) {
     const auto p = static_cast<std::size_t>(P);
-    std::vector<double> left(p + 1), right(p + 1);
+    double stack_left[kNurbsStackDegree + 1], stack_right[kNurbsStackDegree + 1];
+    std::vector<double> heap;
+    double* left = stack_left;
+    double* right = stack_right;
+    if (p > kNurbsStackDegree) {
+        heap.resize(2 * (p + 1));
+        left = heap.data();
+        right = heap.data() + (p + 1);
+    }
     pN[0] = 1.0;
     for (std::size_t j = 1; j <= p; ++j) {
         left[j] = U - rKnots[Span + 1 - j];
@@ -47965,9 +47976,9 @@ inline std::vector<std::size_t> nurbs_spans(int P, const std::vector<double>& rK
 
 /// A curve point at `U` in span `Span` (from `nurbs_find_span` or a cell's
 /// own span): `pOut[0 .. Dim)`.
-inline void nurbs_curve_point_in_span(int P, const std::vector<double>& rKnots,
-                                      const double* pCps, const double* pW, std::size_t Dim,
-                                      std::size_t Span, double U, double* pOut) {
+inline void nurbs_curve_point_in_span(int P, const std::vector<double>& rKnots, const double* pCps,
+                                      const double* pW, std::size_t Dim, std::size_t Span, double U,
+                                      double* pOut) {
     const auto p = static_cast<std::size_t>(P);
     std::vector<double> nb(p + 1);
     nurbs_basis(Span, U, P, rKnots, nb.data());
@@ -54913,6 +54924,16 @@ inline constexpr int kTetOutwardFaces[4][3] = {{0, 1, 3}, {1, 2, 3}, {2, 0, 3}, 
 inline constexpr int kWedgeCornerEdges[6][3] = {{1, 2, 3}, {2, 0, 4}, {0, 1, 5},
                                                 {5, 4, 0}, {3, 5, 1}, {4, 3, 2}};
 
+/**
+ * @brief The six edges of a tetrahedron in lexicographic corner order,
+ * `01 02 03 12 13 23`, the order the marching, volume-decimation and flip
+ * kernels walk them in. It is not `cell_refine_edges(Tetra)` (VTK's
+ * `tetra10` order, `01 12 02 03 13 23`), which the tie-breaks of those kernels
+ * must not see.
+ */
+inline constexpr int kTetEdgesLexicographic[6][2] = {{0, 1}, {0, 2}, {0, 3},
+                                                     {1, 2}, {1, 3}, {2, 3}};
+
 /// Degrees per radian, as `optimize_volume` has always spelled it.
 inline constexpr double kTetRadToDeg = 57.295779513082320876798;
 
@@ -54974,7 +54995,8 @@ inline void tet_dihedral_range(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
             rMin = rMax = 0.0;
             return;
         }
-        const double angle = std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kTetRadToDeg;
+        const double angle =
+            std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kTetRadToDeg;
         rMin = std::min(rMin, angle);
         rMax = std::max(rMax, angle);
     }
@@ -86055,40 +86077,16 @@ namespace {
 constexpr double kBnPi = 3.14159265358979323846;
 constexpr double kBnTwoPi = 2.0 * kBnPi;
 
-// The knot span of `T` (clamped to the domain) of `N` poles of degree `P`.
+// The knot span of `T` (clamped to the domain) of `N` poles of degree `P`, and
+// its non-zero basis functions (The NURBS Book, A2.1 and A2.2): `nurbs_eval.hpp`'s.
+// On an end knot of multiplicity above `P + 1` the span skips the repeats and
+// is never of zero length, so the basis needs no zero-denominator guard.
 std::size_t bn_span(int P, const std::vector<double>& rK, std::size_t N, double T) {
-    const std::size_t p = static_cast<std::size_t>(P);
-    if (T >= rK[N])
-        return N - 1;
-    if (T <= rK[p])
-        return p;
-    std::size_t lo = p, hi = N;
-    while (hi - lo > 1) {
-        const std::size_t mid = (lo + hi) / 2;
-        if (T < rK[mid])
-            hi = mid;
-        else
-            lo = mid;
-    }
-    return lo;
+    return nurbs_find_span(P, rK, N, T);
 }
 
-// The non-zero basis functions at `T` on `Span` (The NURBS Book, A2.2).
 void bn_basis(std::size_t Span, double T, int P, const std::vector<double>& rK, double* pN) {
-    double left[kBsplineMaxDegree + 2], right[kBsplineMaxDegree + 2];
-    pN[0] = 1.0;
-    for (int j = 1; j <= P; ++j) {
-        left[j] = T - rK[Span + 1 - static_cast<std::size_t>(j)];
-        right[j] = rK[Span + static_cast<std::size_t>(j)] - T;
-        double saved = 0.0;
-        for (int r = 0; r < j; ++r) {
-            const double den = right[r + 1] + left[j - r];
-            const double tmp = den != 0.0 ? pN[r] / den : 0.0;
-            pN[r] = saved + right[r + 1] * tmp;
-            saved = left[j - r] * tmp;
-        }
-        pN[j] = saved;
-    }
+    nurbs_basis(Span, T, P, rK, pN);
 }
 
 // `x` moved by whole turns to within half a turn of `Near`.
@@ -131086,7 +131084,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // tet order -- what the former hash map's per-edge vector held -- and the
     // runs come in ascending key order, the order that map's keys were
     // sorted into for a deterministic sweep.
-    static const int kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto& kEdges = kTetEdgesLexicographic;
     struct EdgeRec {
         std::array<std::int64_t, 2> mKey;
         std::size_t mTet;
@@ -131327,7 +131325,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
                                         double SkipAbove, std::int64_t& rNum32) {
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
-    static const int kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto& kEdges = kTetEdgesLexicographic;
     struct EdgeRec {
         std::array<std::int64_t, 2> mKey;
         std::size_t mTet;
@@ -261694,7 +261692,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
     // --- phase 6: unique tet edges (6 per tet, dedup by first occurrence) ----
     using DvEdgeKey = std::array<std::int64_t, 2>;
     using DvEdgeKeyHash = detail::ArrayHash<2>;
-    static constexpr int kTetEdgeCorners[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto& kTetEdgeCorners = detail::kTetEdgesLexicographic;
     std::vector<DvEdgeKey> edges;
     {
         std::unordered_map<DvEdgeKey, char, DvEdgeKeyHash> seen;
