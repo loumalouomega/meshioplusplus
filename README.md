@@ -546,6 +546,10 @@ tess = meshioplusplus.tessellate(mesh, levels=2)
 mp.write("curved_bracket_tessellated.vtu", tess.mesh)
 ```
 
+#### Smooth subdivision, surface booleans, units and surface queries
+
+**`meshioplusplus.subdivide_surface`** applies Loop (triangles) or Catmull-Clark (polygons to quads) subdivision with Hoppe crease and boundary rules, interpolating the point data through the same weights (see `doc/subdivide_surface.md`). **`meshioplusplus.mesh_boolean`** unions, subtracts or intersects two closed triangle surfaces through a registered provider, Manifold (`pip install "meshioplusplus[manifold]"` or `-DMESHIOPLUSPLUS_WITH_MANIFOLD=ON`; see `doc/mesh_boolean.md`). **`set_field_unit`** and **`convert_units`** declare the physical units of the data and convert a mesh to a consistent unit system, and **`set_mesh_crs`** with `convert_coordinates(system="crs")` reprojects georeferenced points through PROJ or pyproj; Selafin, MED and CGNS carry the units and LAS and UGRID netCDF the CRS in their own fields (see `doc/units.md`). **`meshioplusplus.SurfaceQuery`** builds a surface's ray and nearest-point hierarchies once for many batches of `cast_rays` and `closest_points` (see `doc/ray_queries.md`). Every one is on every surface: C++, Python, C, Fortran, Julia, R, Octave/MATLAB, WASM, both CLIs, MCP and the pipeline (SurfaceQuery as an in-memory handle).
+
 #### Polyhedral refinement (subdivide)
 
 **`meshioplusplus.subdivide`** splits every eligible 3D cell into one polyhedral child per face, connected to a new interior point. `refine` and `decimate` both raise by name on a polyhedron, pointing at `convert_cells(mode="simplexify")` — both are built on fixed same-type subdivision templates, and an arbitrary polyhedron has none. `subdivide` needs no per-type table at all: tabulated types (reduced to corners for a quadratic variant) and existing polyhedron blocks are handled uniformly, so the same code covers every 3D cell type the mesh already supports. Automatically conforming (no closure, no hanging nodes), unlike `refine`. See `doc/subdivide.md`.

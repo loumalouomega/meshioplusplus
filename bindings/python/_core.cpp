@@ -47,6 +47,8 @@
 #include "../../src/cpp/cli/tui/series.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
+#include <chrono>
+#include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/formats/iges.hpp"
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/lsdyna.hpp"
@@ -191,6 +193,13 @@
 #include "meshioplusplus/operations/hull.hpp"
 #include "meshioplusplus/operations/cast_rays.hpp"
 #include "meshioplusplus/operations/filter_points.hpp"
+#include "meshioplusplus/operations/subdivide_surface.hpp"
+#include "meshioplusplus/operations/subsample_points.hpp"
+#include "meshioplusplus/operations/units.hpp"
+#include "meshioplusplus/operations/mesh_boolean.hpp"
+#include "meshioplusplus/operations/surface_query.hpp"
+#include "meshioplusplus/providers.hpp"
+#include "meshioplusplus/detail/crs.hpp"
 #include "meshioplusplus/operations/locate_points.hpp"
 #include "meshioplusplus/operations/mass_properties.hpp"
 #include "meshioplusplus/operations/point_normals.hpp"
@@ -383,8 +392,61 @@ auto guard_read(const char* pFormat, TFn fn) {
  * two from deadlocking; the one path back into Python from under it
  * (`gid_write_series`' callback) re-acquires the GIL itself.
  */
+struct CoreCancelToken {
+    std::atomic<bool> mCancelled{false};
+};
+
+struct CorePyProgressSlot {
+    PyObject* mCallback = nullptr;
+    std::shared_ptr<CoreCancelToken> mToken;
+};
+
+thread_local CorePyProgressSlot gCorePyProgress;
+
+struct CoreNogilProgress {
+    PyObject* mCallback = nullptr;
+    std::chrono::steady_clock::time_point mLastSignalCheck;
+    meshioplusplus::ProgressContext mCtx{};
+};
+
+inline bool core_nogil_progress_cb(double Fraction, const char* pStage, void* pUserData) {
+    auto* pState = static_cast<CoreNogilProgress*>(pUserData);
+    if (pState->mCallback != nullptr) {
+        py::gil_scoped_acquire gil;
+        if (PyErr_CheckSignals() != 0)
+            return false;
+        try {
+            py::object res = py::reinterpret_borrow<py::object>(pState->mCallback)(
+                Fraction, pStage ? pStage : "");
+            if (py::isinstance<py::bool_>(res) && !res.cast<bool>())
+                return false;
+        } catch (py::error_already_set& e) {
+            e.restore();
+            return false;
+        }
+        return true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - pState->mLastSignalCheck >= std::chrono::milliseconds(100)) {
+        pState->mLastSignalCheck = now;
+        py::gil_scoped_acquire gil;
+        if (PyErr_CheckSignals() != 0)
+            return false;
+    }
+    return true;
+}
+
 template <class TFn>
 decltype(auto) core_nogil(TFn&& fn) {
+    CoreNogilProgress prog;
+    prog.mCallback = gCorePyProgress.mCallback;
+    prog.mLastSignalCheck = std::chrono::steady_clock::now();
+    prog.mCtx.mCancel = gCorePyProgress.mToken ? &gCorePyProgress.mToken->mCancelled : nullptr;
+    prog.mCtx.mCallback = &core_nogil_progress_cb;
+    prog.mCtx.mUserData = &prog;
+    const bool already_set = meshioplusplus::current_progress_context() != nullptr;
+    meshioplusplus::ScopedProgressContext guard(
+        already_set ? meshioplusplus::current_progress_context() : &prog.mCtx);
     py::gil_scoped_release release;
     return std::forward<TFn>(fn)();
 }
@@ -2119,6 +2181,46 @@ py::dict core_deviation_dict(meshioplusplus::DeviationResult&& rR) {
 
 }  // namespace
 
+namespace {
+
+// A CastRaysResult as the dict `cast_rays` and `SurfaceQuery.cast_rays` return.
+py::dict core_cast_rays_dict(const meshioplusplus::CastRaysResult& r, bool all_hits) {
+    const auto n = static_cast<py::ssize_t>(r.mHit.size());
+    const auto m = static_cast<py::ssize_t>(r.mDistance.size());
+    py::array_t<bool> hit(n);
+    for (py::ssize_t i = 0; i < n; ++i)
+        hit.mutable_data()[i] = r.mHit[static_cast<std::size_t>(i)] != 0;
+    py::array_t<double> point({m, py::ssize_t{3}}, r.mPoint.data());
+    py::array_t<double> normal({m, py::ssize_t{3}}, r.mNormal.data());
+    py::dict out;
+    out["hit"] = hit;
+    out["distance"] = py::array_t<double>(m, r.mDistance.data());
+    out["point"] = point;
+    out["normal"] = normal;
+    out["cell"] = py::array_t<std::int64_t>(m, r.mCell.data());
+    out["num_hits"] = r.mNumHits;
+    if (all_hits) {
+        const auto ro_n = static_cast<py::ssize_t>(r.mRayOffset.size());
+        out["ray_offset"] = py::array_t<std::int64_t>(ro_n, r.mRayOffset.data());
+    }
+    return out;
+}
+
+// The (N, 3) ray origins and the (3,) or (N, 3) directions, flattened.
+std::pair<std::vector<double>, std::vector<double>> core_ray_arrays(
+    const py::array_t<double, py::array::c_style | py::array::forcecast>& origins,
+    const py::array_t<double, py::array::c_style | py::array::forcecast>& directions) {
+    if (origins.ndim() != 2 || origins.shape(1) != 3)
+        throw std::invalid_argument("meshio++: cast_rays: origins must be (N, 3)");
+    if (!(directions.ndim() == 1 && directions.shape(0) == 3) &&
+        (directions.ndim() != 2 || directions.shape(1) != 3))
+        throw std::invalid_argument("meshio++: cast_rays: directions must be (3,) or (N, 3)");
+    return {std::vector<double>(origins.data(), origins.data() + origins.size()),
+            std::vector<double>(directions.data(), directions.data() + directions.size())};
+}
+
+}  // namespace
+
 PYBIND11_MODULE(_core, m) {
     m.doc() = "meshio++ C++ core (pybind11)";
     m.attr("__cpp_core__") = true;
@@ -2373,7 +2475,46 @@ PYBIND11_MODULE(_core, m) {
         } catch (const meshioplusplus::Unsupported& e) {
             // An operation's recognised decline: core_op_declined's signal.
             PyErr_SetString(PyExc_NotImplementedError, e.what());
+        } catch (const meshioplusplus::CancelledError& e) {
+            if (!PyErr_Occurred()) {
+                py::object exc = py::module_::import("meshioplusplus").attr("CancelledError");
+                PyErr_SetString(exc.ptr(), e.what());
+            }
         }
+    });
+
+    py::class_<CoreCancelToken, std::shared_ptr<CoreCancelToken>>(m, "CancelToken")
+        .def(py::init<>())
+        .def(
+            "cancel",
+            [](CoreCancelToken& rSelf) { rSelf.mCancelled.store(true, std::memory_order_relaxed); })
+        .def("reset",
+             [](CoreCancelToken& rSelf) {
+                 rSelf.mCancelled.store(false, std::memory_order_relaxed);
+             })
+        .def_property_readonly("is_cancelled", [](const CoreCancelToken& rSelf) {
+            return rSelf.mCancelled.load(std::memory_order_relaxed);
+        });
+
+    m.def("_push_progress_context", [](py::object cb, std::shared_ptr<CoreCancelToken> token) {
+        py::object prev_cb = gCorePyProgress.mCallback
+                                 ? py::reinterpret_steal<py::object>(gCorePyProgress.mCallback)
+                                 : py::none();
+        std::shared_ptr<CoreCancelToken> prev_tok = std::move(gCorePyProgress.mToken);
+        gCorePyProgress.mCallback = cb.is_none() ? nullptr : cb.inc_ref().ptr();
+        gCorePyProgress.mToken = std::move(token);
+        return py::make_tuple(prev_cb, prev_tok);
+    });
+
+    m.def("_pop_progress_context", [](py::tuple prev) {
+        if (gCorePyProgress.mCallback != nullptr) {
+            Py_DECREF(gCorePyProgress.mCallback);
+            gCorePyProgress.mCallback = nullptr;
+        }
+        py::object prev_cb = prev[0];
+        gCorePyProgress.mCallback = prev_cb.is_none() ? nullptr : prev_cb.inc_ref().ptr();
+        gCorePyProgress.mToken =
+            prev[1].is_none() ? nullptr : prev[1].cast<std::shared_ptr<CoreCancelToken>>();
     });
 
     // Shared cell-type metadata (single source of truth with Python).
@@ -2868,18 +3009,48 @@ PYBIND11_MODULE(_core, m) {
     // Returns a dict {mesh, point_map, cell_maps}. See operations/convert_cells.hpp.
     m.def(
         "convert_cells",
-        [](py::object pymesh, const std::string& mode, bool record_parent_ids) {
+        [](py::object pymesh, const std::string& mode, bool record_parent_ids, int order,
+           bool full) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::ConvertCellsOptions options;
             options.mMode = meshioplusplus::convert_cells_mode_from_name(mode);
             options.mRecordParentIds = record_parent_ids;
+            options.mOrder = order;
+            options.mFull = full;
             meshioplusplus::ConvertCellsResult r =
                 core_nogil([&] { return meshioplusplus::convert_cells(cpp, options); });
             return core_mesh_maps_dict(r);
         },
-        py::arg("mesh"), py::arg("mode") = "linearize", py::arg("record_parent_ids") = false);
+        py::arg("mesh"), py::arg("mode") = "linearize", py::arg("record_parent_ids") = false,
+        py::arg("order") = 2, py::arg("full") = false);
+
+    m.def(
+        "subdivide_surface",
+        [](py::object pymesh, const std::string& scheme, int levels, double crease_angle,
+           bool preserve_boundary, bool interpolate_point_data, bool record_parent_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::SubdivideSurfaceOptions opts;
+            opts.mScheme = meshioplusplus::subdivision_scheme_from_name(scheme);
+            opts.mLevels = levels;
+            opts.mCreaseAngle = crease_angle;
+            opts.mPreserveBoundary = preserve_boundary;
+            opts.mInterpolatePointData = interpolate_point_data;
+            opts.mRecordParentIds = record_parent_ids;
+            meshioplusplus::SubdivideSurfaceResult r =
+                core_nogil([&] { return meshioplusplus::subdivide_surface(cpp, opts); });
+            py::dict rep;
+            rep["num_crease_edges"] = r.mNumCreaseEdges;
+            rep["num_boundary_edges"] = r.mNumBoundaryEdges;
+            rep["warnings"] = r.mWarnings;
+            return py::make_tuple(meshioplusplus_py::mesh_to_py(std::move(r.mMesh)), rep);
+        },
+        py::arg("mesh"), py::arg("scheme") = "loop", py::arg("levels") = 1,
+        py::arg("crease_angle") = 60.0, py::arg("preserve_boundary") = true,
+        py::arg("interpolate_point_data") = true, py::arg("record_parent_ids") = false);
 
     // Polyhedral coarsening: merge groups of cells into single larger
     // polyhedral cells. Returns a dict {mesh, cell_map} -- a single FLAT
@@ -3026,14 +3197,18 @@ PYBIND11_MODULE(_core, m) {
     m.def(
         "undo_green",
         [](py::object pycoarse, py::object pyfine) {
-            auto coarse_in = core_mesh_in(pycoarse, /*allow_ragged=*/true);
-            [[maybe_unused]] auto& refs_coarse = coarse_in.mRefs;
-            auto& coarse = coarse_in.mMesh;
             auto fine_in = core_mesh_in(pyfine, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs_fine = fine_in.mRefs;
             auto& fine = fine_in.mMesh;
-            meshioplusplus::UndoGreenResult r =
-                core_nogil([&] { return meshioplusplus::undo_green(coarse, fine); });
+            meshioplusplus::UndoGreenResult r;
+            if (pycoarse.is_none()) {
+                r = core_nogil([&] { return meshioplusplus::undo_green(fine); });
+            } else {
+                auto coarse_in = core_mesh_in(pycoarse, /*allow_ragged=*/true);
+                [[maybe_unused]] auto& refs_coarse = coarse_in.mRefs;
+                auto& coarse = coarse_in.mMesh;
+                r = core_nogil([&] { return meshioplusplus::undo_green(coarse, fine); });
+            }
             py::dict out;
             out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
             py::list cell_maps;
@@ -3054,7 +3229,7 @@ PYBIND11_MODULE(_core, m) {
         [](py::object pymesh, int levels, bool record_parent_ids, py::object cells,
            const std::string& region, const std::string& predicate_array,
            const std::string& predicate_op, double predicate_value, const std::string& closure,
-           bool record_levels, bool record_hierarchy) {
+           bool record_levels, bool record_hierarchy, bool undo_green_first) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -3073,6 +3248,7 @@ PYBIND11_MODULE(_core, m) {
             options.mClosure = meshioplusplus::refine_closure_from_name(closure);
             options.mRecordLevels = record_levels;
             options.mRecordHierarchy = record_hierarchy;
+            options.mUndoGreenFirst = undo_green_first;
             meshioplusplus::RefineResult r =
                 core_nogil([&] { return meshioplusplus::refine(cpp, options); });
             return core_mesh_maps_dict(r);
@@ -3081,7 +3257,7 @@ PYBIND11_MODULE(_core, m) {
         py::arg("cells") = py::none(), py::arg("region") = "", py::arg("predicate_array") = "",
         py::arg("predicate_op") = "<", py::arg("predicate_value") = 0.0,
         py::arg("closure") = "redgreen", py::arg("record_levels") = false,
-        py::arg("record_hierarchy") = false);
+        py::arg("record_hierarchy") = false, py::arg("undo_green_first") = false);
 
     // The selective-refinement subdivision table for one cell type, as
     // {mask: [[child node ids], ...]} plus the tie-break metadata. Exported so
@@ -7090,7 +7266,8 @@ PYBIND11_MODULE(_core, m) {
         "convert_coordinates",
         [](py::object pymesh, const std::string& system, std::array<double, 3> axis,
            std::array<double, 3> origin, std::array<double, 3> reference,
-           std::vector<std::string> arrays, bool inverse, bool record_coordinates) {
+           std::vector<std::string> arrays, bool inverse, bool record_coordinates,
+           const std::string& target_crs) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -7102,6 +7279,7 @@ PYBIND11_MODULE(_core, m) {
             options.mArrays = std::move(arrays);
             options.mInverse = inverse;
             options.mRecordCoordinates = record_coordinates;
+            options.mTargetCrs = target_crs;
             meshioplusplus::CoordinateResult r =
                 core_nogil([&] { return meshioplusplus::convert_coordinates(cpp, options); });
             py::dict out;
@@ -7115,7 +7293,94 @@ PYBIND11_MODULE(_core, m) {
         py::arg("origin") = std::array<double, 3>{0.0, 0.0, 0.0},
         py::arg("reference") = std::array<double, 3>{1.0, 0.0, 0.0},
         py::arg("arrays") = std::vector<std::string>{}, py::arg("inverse") = false,
-        py::arg("record_coordinates") = true);
+        py::arg("record_coordinates") = true, py::arg("target_crs") = "");
+
+    // Consistent physical unit-system conversion. See operations/units.hpp.
+    m.def(
+        "convert_units",
+        [](py::object pymesh, const std::string& system, bool strict) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::ConvertUnitsOptions options;
+            options.mSystem = system;
+            options.mStrict = strict;
+            meshioplusplus::ConvertUnitsResult r =
+                core_nogil([&] { return meshioplusplus::convert_units(cpp, options); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_arrays_converted"] = r.mNumArraysConverted;
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("system") = "SI", py::arg("strict") = true);
+
+    m.def(
+        "field_unit_from_name",
+        [](const std::string& name) {
+            auto u = meshioplusplus::field_unit_from_name(name);
+            return std::array<double, 8>{
+                u.mScale,        u.mExponents[0], u.mExponents[1], u.mExponents[2],
+                u.mExponents[3], u.mExponents[4], u.mExponents[5], u.mExponents[6],
+            };
+        },
+        py::arg("name"));
+
+    // A file's unit string (lenient) and the reverse lookup; see units.hpp.
+    m.def(
+        "field_unit_from_text",
+        [](const std::string& text) -> py::object {
+            meshioplusplus::FieldUnit u;
+            if (!meshioplusplus::field_unit_from_text(text, u))
+                return py::none();
+            return py::cast(std::array<double, 8>{
+                u.mScale,
+                u.mExponents[0],
+                u.mExponents[1],
+                u.mExponents[2],
+                u.mExponents[3],
+                u.mExponents[4],
+                u.mExponents[5],
+                u.mExponents[6],
+            });
+        },
+        py::arg("text"));
+    m.def(
+        "field_unit_name",
+        [](const std::array<double, 8>& unit) {
+            meshioplusplus::FieldUnit u;
+            u.mScale = unit[0];
+            for (std::size_t k = 0; k < 7; ++k)
+                u.mExponents[k] = unit[k + 1];
+            return meshioplusplus::field_unit_name(u);
+        },
+        py::arg("unit"));
+    m.def("has_crs_provider", [] { return static_cast<bool>(meshioplusplus::crs_provider()); });
+    m.def("graph_partitioner_names", [] { return meshioplusplus::graph_partitioner_names(); });
+
+    // Surface mesh booleans via BooleanProvider. See operations/mesh_boolean.hpp.
+    m.def(
+        "mesh_boolean",
+        [](py::object pymesh_a, py::object pymesh_b, const std::string& op,
+           const std::string& backend) {
+            auto cpp_a = core_mesh_in(pymesh_a, /*allow_ragged=*/false);
+            auto cpp_b = core_mesh_in(pymesh_b, /*allow_ragged=*/false);
+            [[maybe_unused]] auto& refs_a = cpp_a.mRefs;
+            [[maybe_unused]] auto& refs_b = cpp_b.mRefs;
+            meshioplusplus::MeshBooleanOptions options;
+            options.mOp = meshioplusplus::boolean_op_from_name(op);
+            options.mBackend = backend;
+            meshioplusplus::MeshBooleanResult r = core_nogil(
+                [&] { return meshioplusplus::mesh_boolean(cpp_a.mMesh, cpp_b.mMesh, options); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["backend"] = r.mBackend;
+            out["num_triangles"] = r.mNumTriangles;
+            return out;
+        },
+        py::arg("a"), py::arg("b"), py::arg("op") = "union", py::arg("backend") = "");
+
+    m.def("has_boolean_provider", &meshioplusplus::has_boolean_provider);
 
     // The metric toolbox: intersect, normalise, clamp, grade. {mesh, counters}.
     // See operations/metric.hpp.
@@ -7380,7 +7645,8 @@ PYBIND11_MODULE(_core, m) {
     m.def(
         "filter_points",
         [](py::object pymesh, std::int64_t statistical_k, double std_ratio, double radius,
-           std::int64_t min_neighbors, double voxel_size, double min_distance) {
+           std::int64_t min_neighbors, double voxel_size, double min_distance,
+           const std::string& voxel_mode) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -7391,6 +7657,13 @@ PYBIND11_MODULE(_core, m) {
             options.mMinNeighbors = min_neighbors;
             options.mVoxelSize = voxel_size;
             options.mMinDistance = min_distance;
+            if (voxel_mode == "nearest")
+                options.mVoxelMode = meshioplusplus::VoxelMode::Nearest;
+            else if (voxel_mode == "average")
+                options.mVoxelMode = meshioplusplus::VoxelMode::Average;
+            else
+                throw std::invalid_argument(
+                    "meshio++: filter_points: voxel_mode must be 'nearest' or 'average'");
             meshioplusplus::PointFilterResult r =
                 core_nogil([&] { return meshioplusplus::filter_points(cpp, options); });
             py::dict out;
@@ -7407,7 +7680,51 @@ PYBIND11_MODULE(_core, m) {
         },
         py::arg("mesh"), py::arg("statistical_k") = 0, py::arg("std_ratio") = 1.0,
         py::arg("radius") = 0.0, py::arg("min_neighbors") = 4, py::arg("voxel_size") = 0.0,
-        py::arg("min_distance") = 0.0);
+        py::arg("min_distance") = 0.0, py::arg("voxel_mode") = std::string("nearest"));
+
+    m.def(
+        "subsample_points",
+        [](py::object pymesh, std::int64_t count, const std::string& method, std::int64_t seed,
+           py::object start, py::object bounds, std::int64_t max_cells, bool record_ids) {
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+            [[maybe_unused]] auto& refs = cpp_in.mRefs;
+            auto& cpp = cpp_in.mMesh;
+            meshioplusplus::SubsamplePointsOptions options;
+            options.mCount = count;
+            if (method == "farthest")
+                options.mMethod = meshioplusplus::SubsampleMethod::Farthest;
+            else if (method == "grid")
+                options.mMethod = meshioplusplus::SubsampleMethod::Grid;
+            else if (method == "random")
+                options.mMethod = meshioplusplus::SubsampleMethod::Random;
+            else
+                throw std::invalid_argument("meshio++: subsample_points: unknown method '" +
+                                            method + "' (expected farthest, grid or random)");
+            options.mSeed = seed;
+            options.mStart = start.is_none() ? -1 : start.cast<std::int64_t>();
+            if (!bounds.is_none()) {
+                auto seq = bounds.cast<std::vector<double>>();
+                if (seq.size() != 6)
+                    throw std::invalid_argument(
+                        "meshio++: subsample_points: bounds must be six numbers");
+                options.mHasBounds = true;
+                for (std::size_t k = 0; k < 6; ++k)
+                    options.mBounds[k] = seq[k];
+            }
+            options.mMaxCells = max_cells;
+            options.mRecordIds = record_ids;
+            meshioplusplus::SubsamplePointsResult r =
+                core_nogil([&] { return meshioplusplus::subsample_points(cpp, options); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["point_map"] = py::array_t<std::int64_t>(
+                static_cast<py::ssize_t>(r.mPointMap.size()), r.mPointMap.data());
+            out["warnings"] = r.mWarnings;
+            return out;
+        },
+        py::arg("mesh"), py::arg("count"), py::arg("method") = std::string("farthest"),
+        py::arg("seed") = 0, py::arg("start") = 0, py::arg("bounds") = py::none(),
+        py::arg("max_cells") = 16000000, py::arg("record_ids") = false);
 
     // Rays against a surface and point location in a mesh: arrays in, arrays
     // out. See operations/cast_rays.hpp and operations/locate_points.hpp.
@@ -7416,42 +7733,66 @@ PYBIND11_MODULE(_core, m) {
         [](py::object pymesh,
            py::array_t<double, py::array::c_style | py::array::forcecast> origins,
            py::array_t<double, py::array::c_style | py::array::forcecast> directions,
-           double max_distance, const std::string& region) {
+           double max_distance, const std::string& region, bool all_hits) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
-            if (origins.ndim() != 2 || origins.shape(1) != 3)
-                throw std::invalid_argument("meshio++: cast_rays: origins must be (N, 3)");
-            if (directions.ndim() == 1 && directions.shape(0) == 3) {
-                // one direction for every ray
-            } else if (directions.ndim() != 2 || directions.shape(1) != 3) {
-                throw std::invalid_argument(
-                    "meshio++: cast_rays: directions must be (3,) or (N, 3)");
-            }
-            const std::vector<double> o(origins.data(), origins.data() + origins.size());
-            const std::vector<double> d(directions.data(), directions.data() + directions.size());
+            const auto [o, d] = core_ray_arrays(origins, directions);
             meshioplusplus::CastRaysOptions options;
             options.mMaxDistance = max_distance;
             options.mRegion = region;
+            options.mAllHits = all_hits;
             const meshioplusplus::CastRaysResult r =
                 core_nogil([&] { return meshioplusplus::cast_rays(cpp, o, d, options); });
-            const auto n = static_cast<py::ssize_t>(r.mHit.size());
-            py::array_t<bool> hit(n);
-            for (py::ssize_t i = 0; i < n; ++i)
-                hit.mutable_data()[i] = r.mHit[static_cast<std::size_t>(i)] != 0;
-            py::array_t<double> point({n, py::ssize_t{3}}, r.mPoint.data());
-            py::array_t<double> normal({n, py::ssize_t{3}}, r.mNormal.data());
-            py::dict out;
-            out["hit"] = hit;
-            out["distance"] = py::array_t<double>(n, r.mDistance.data());
-            out["point"] = point;
-            out["normal"] = normal;
-            out["cell"] = py::array_t<std::int64_t>(n, r.mCell.data());
-            out["num_hits"] = r.mNumHits;
-            return out;
+            return core_cast_rays_dict(r, all_hits);
         },
         py::arg("mesh"), py::arg("origins"), py::arg("directions"), py::arg("max_distance") = 0.0,
-        py::arg("region") = std::string());
+        py::arg("region") = std::string(), py::arg("all_hits") = false);
+    // A reusable surface query handle (roadmap 9.3.2): the soup and its
+    // hierarchies built once, queried many times. See operations/surface_query.hpp.
+    py::class_<meshioplusplus::SurfaceQuery>(m, "SurfaceQuery")
+        .def(py::init([](py::object pymesh, const std::string& region) {
+                 auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
+                 [[maybe_unused]] auto& refs = cpp_in.mRefs;
+                 auto& cpp = cpp_in.mMesh;
+                 return core_nogil([&] { return meshioplusplus::SurfaceQuery(cpp, region); });
+             }),
+             py::arg("mesh"), py::arg("region") = std::string())
+        .def_property_readonly("num_triangles", &meshioplusplus::SurfaceQuery::NumTriangles)
+        .def(
+            "cast_rays",
+            [](const meshioplusplus::SurfaceQuery& self,
+               py::array_t<double, py::array::c_style | py::array::forcecast> origins,
+               py::array_t<double, py::array::c_style | py::array::forcecast> directions,
+               double max_distance, bool all_hits) {
+                const auto [o, d] = core_ray_arrays(origins, directions);
+                meshioplusplus::CastRaysOptions options;
+                options.mMaxDistance = max_distance;
+                options.mAllHits = all_hits;
+                const meshioplusplus::CastRaysResult r =
+                    core_nogil([&] { return self.CastRays(o, d, options); });
+                return core_cast_rays_dict(r, all_hits);
+            },
+            py::arg("origins"), py::arg("directions"), py::arg("max_distance") = 0.0,
+            py::arg("all_hits") = false)
+        .def(
+            "closest_points",
+            [](const meshioplusplus::SurfaceQuery& self,
+               py::array_t<double, py::array::c_style | py::array::forcecast> points) {
+                if (points.ndim() != 2 || points.shape(1) != 3)
+                    throw std::invalid_argument(
+                        "meshio++: SurfaceQuery.closest_points: points must be (N, 3)");
+                const std::vector<double> p(points.data(), points.data() + points.size());
+                const meshioplusplus::SurfaceClosestResult r =
+                    core_nogil([&] { return self.ClosestPoints(p); });
+                const auto n = static_cast<py::ssize_t>(r.mDistance.size());
+                py::dict out;
+                out["point"] = py::array_t<double>({n, py::ssize_t{3}}, r.mPoint.data());
+                out["distance"] = py::array_t<double>(n, r.mDistance.data());
+                out["cell"] = py::array_t<std::int64_t>(n, r.mCell.data());
+                return out;
+            },
+            py::arg("points"));
     m.def(
         "locate_points",
         [](py::object pymesh, py::array_t<double, py::array::c_style | py::array::forcecast> points,
@@ -8444,19 +8785,20 @@ PYBIND11_MODULE(_core, m) {
         "partition",
         [](py::object pymesh, int nparts, const std::string& method, double imbalance,
            const std::string& mode, int seed, bool record_ids, int ghost_layers,
-           const std::string& weights_key) {
+           const std::string& weights_key, bool connected_parts) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::PartitionOptions options;
             options.mNParts = nparts;
-            options.mMethod = meshioplusplus::partition_method_from_name(method);
+            options.mMethodName = method;
             options.mImbalance = imbalance;
             options.mMode = meshioplusplus::partition_mode_from_name(mode);
             options.mSeed = seed;
             options.mRecordIds = record_ids;
             options.mGhostLayers = ghost_layers;
             options.mWeightsKey = weights_key;
+            options.mConnectedParts = connected_parts;
             meshioplusplus::PartitionResult r =
                 core_nogil([&] { return meshioplusplus::partition(cpp, options); });
             py::list pieces;
@@ -8475,24 +8817,27 @@ PYBIND11_MODULE(_core, m) {
         },
         py::arg("mesh"), py::arg("nparts"), py::arg("method") = "auto", py::arg("imbalance") = 0.03,
         py::arg("mode") = "eco", py::arg("seed") = 0, py::arg("record_ids") = false,
-        py::arg("ghost_layers") = 0, py::arg("weights_key") = "");
+        py::arg("ghost_layers") = 0, py::arg("weights_key") = "",
+        py::arg("connected_parts") = false);
 
     // The per-cell part assignment only (block-aligned Int64 arrays). See
     // operations/partition.hpp.
     m.def(
         "partition_labels",
         [](py::object pymesh, int nparts, const std::string& method, double imbalance,
-           const std::string& mode, int seed, const std::string& weights_key) {
+           const std::string& mode, int seed, const std::string& weights_key,
+           bool connected_parts) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             meshioplusplus::PartitionOptions options;
             options.mNParts = nparts;
-            options.mMethod = meshioplusplus::partition_method_from_name(method);
+            options.mMethodName = method;
             options.mImbalance = imbalance;
             options.mMode = meshioplusplus::partition_mode_from_name(mode);
             options.mSeed = seed;
             options.mWeightsKey = weights_key;
+            options.mConnectedParts = connected_parts;
             std::vector<meshioplusplus::NDArray> labels =
                 core_nogil([&] { return meshioplusplus::partition_labels(cpp, options); });
             py::list out;
@@ -8501,7 +8846,8 @@ PYBIND11_MODULE(_core, m) {
             return out;
         },
         py::arg("mesh"), py::arg("nparts"), py::arg("method") = "auto", py::arg("imbalance") = 0.03,
-        py::arg("mode") = "eco", py::arg("seed") = 0, py::arg("weights_key") = "");
+        py::arg("mode") = "eco", py::arg("seed") = 0, py::arg("weights_key") = "",
+        py::arg("connected_parts") = false);
 
     // Geometric statistics (read-only). Returns a dict of the StatsReport fields.
     // See operations/stats.hpp.
@@ -9675,6 +10021,82 @@ PYBIND11_MODULE(_core, m) {
                     core_nogil([&] { return meshioplusplus::iga_bezier_extract(in, patch); }));
             },
             py::arg("nurbs"), py::arg("patch") = 0);
+        m.def(
+            "iga_bezier_extract_brep",
+            [=](py::object brep, std::size_t face) {
+                const meshioplusplus::BrepInfo in = core_brep_from_py(brep);
+                return meshioplusplus_py::mesh_to_py(
+                    core_nogil([&] { return meshioplusplus::iga_bezier_extract(in, face); }));
+            },
+            py::arg("brep"), py::arg("face") = 0);
+        auto extraction_to_py = [](meshioplusplus::IgaBezierExtraction ex) {
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(ex.mMesh));
+            py::list ops, cps;
+            for (auto& op : ex.mOperators)
+                ops.append(meshioplusplus_py::numpy_from_ndarray(std::move(op)));
+            for (auto& cp : ex.mElementControlPoints)
+                cps.append(meshioplusplus_py::numpy_from_ndarray(std::move(cp)));
+            out["operators"] = std::move(ops);
+            out["element_control_points"] = std::move(cps);
+            return out;
+        };
+        m.def(
+            "iga_bezier_extract_operators_nurbs",
+            [=](py::object nurbs, std::size_t patch) {
+                const meshioplusplus::NurbsInfo in = nurbs_info_from_py(nurbs);
+                return extraction_to_py(core_nogil(
+                    [&] { return meshioplusplus::iga_bezier_extract_operators(in, patch); }));
+            },
+            py::arg("nurbs"), py::arg("patch") = 0);
+        m.def(
+            "iga_bezier_extract_operators_brep",
+            [=](py::object brep, std::size_t face) {
+                const meshioplusplus::BrepInfo in = core_brep_from_py(brep);
+                return extraction_to_py(core_nogil(
+                    [&] { return meshioplusplus::iga_bezier_extract_operators(in, face); }));
+            },
+            py::arg("brep"), py::arg("face") = 0);
+        m.def(
+            "iga_remove_knots_brep",
+            [=](py::object brep, std::size_t face, std::int32_t direction,
+                std::vector<double> knots, double tolerance, int sample_subdivisions) {
+                const meshioplusplus::BrepInfo in = core_brep_from_py(brep);
+                meshioplusplus::IgaSampleOptions so;
+                so.mSubdivisions = sample_subdivisions;
+                meshioplusplus::IgaRemoveKnotsReport report;
+                meshioplusplus::BrepInfo reduced;
+                meshioplusplus::Mesh mesh = core_nogil([&] {
+                    reduced = meshioplusplus::iga_remove_knots(in, face, direction, knots,
+                                                               tolerance, &report);
+                    return meshioplusplus::iga_sample(reduced, so);
+                });
+                py::object pymesh = meshioplusplus_py::mesh_to_py(std::move(mesh));
+                attach(pymesh, "brep", core_brep_to_py(std::move(reduced)));
+                py::dict rep;
+                rep["knots"] = report.mKnots;
+                rep["requested"] = report.mRequested;
+                rep["removed"] = report.mRemoved;
+                rep["num_removed"] = report.mNumRemoved;
+                return py::make_tuple(std::move(pymesh), std::move(rep));
+            },
+            py::arg("brep"), py::arg("face") = 0, py::arg("direction") = 0,
+            py::arg("knots") = std::vector<double>{}, py::arg("tolerance") = 0.0,
+            py::arg("sample_subdivisions") = 0);
+        m.def(
+            "iga_closest_point_brep",
+            [=](py::object brep, std::size_t face, py::object points) {
+                const meshioplusplus::BrepInfo in = core_brep_from_py(brep);
+                const meshioplusplus::NDArray q = params_view(points);
+                meshioplusplus::IgaClosestPoint r =
+                    core_nogil([&] { return meshioplusplus::iga_closest_point(in, face, q); });
+                py::dict out;
+                out["params"] = meshioplusplus_py::numpy_from_ndarray(std::move(r.mParams));
+                out["points"] = meshioplusplus_py::numpy_from_ndarray(std::move(r.mPoints));
+                out["distances"] = meshioplusplus_py::numpy_from_ndarray(std::move(r.mDistances));
+                return out;
+            },
+            py::arg("brep"), py::arg("face"), py::arg("points"));
         m.def(
             "iga_evaluate_nurbs",
             [=](py::object nurbs, std::size_t patch, py::object params, int derivatives) {

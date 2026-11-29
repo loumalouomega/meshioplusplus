@@ -3461,19 +3461,20 @@ def _register_operations(server: FastMCP) -> None:
         arrays: Optional[List[str]] = None,
         inverse: bool = False,
         record_coordinates: bool = True,
+        target_crs: Optional[str] = None,
         input_format: Optional[str] = None,
         output_format: Optional[str] = None,
     ) -> dict:
         """Cylindrical or spherical components about an axis, for rotating
-        machinery and pressure vessels. The points stay put;
-        record_coordinates attaches coords:cylindrical (r, theta, z) or
-        coords:spherical (r, theta polar from the axis, phi) point data, and
-        each array in `arrays` -- point or cell data, a vector (n, 3) or a
-        tensor (n, 9)/(n, 3, 3) -- is rewritten in the local basis of its point
-        (a cell's at its centroid); inverse=true converts local components back
-        to Cartesian. The axis (default +z) passes through origin; angles are
-        measured from reference projected off the axis. Reports num_arrays and
-        num_singular (points on the axis)."""
+        machinery and pressure vessels, or CRS reprojection when system='crs'.
+        The points stay put for cylindrical/spherical; record_coordinates
+        attaches coords:cylindrical (r, theta, z) or coords:spherical (r, theta
+        polar from the axis, phi) point data, and each array in `arrays` --
+        point or cell data, a vector (n, 3) or a tensor (n, 9)/(n, 3, 3) -- is
+        rewritten in the local basis of its point (a cell's at its centroid);
+        inverse=true converts local components back to Cartesian. The axis
+        (default +z) passes through origin; angles are measured from reference
+        projected off the axis. Reports num_arrays and num_singular."""
         return _guard(
             _tools.tool_convert_coordinates,
             input_path=input_path,
@@ -3485,6 +3486,7 @@ def _register_operations(server: FastMCP) -> None:
             arrays=arrays,
             inverse=inverse,
             record_coordinates=record_coordinates,
+            target_crs=target_crs,
             input_format=input_format,
             output_format=output_format,
         )
@@ -4053,10 +4055,59 @@ def _register_operations(server: FastMCP) -> None:
         output_format: Optional[str] = None,
         mode: str = "linearize",
         record_parent_ids: bool = False,
+        order: int = 2,
+        full: bool = False,
     ) -> dict:
         """Convert the element representation: linearize (drop higher-order
-        nodes), simplexify (split into triangles/tets) or elevate (linear ->
-        quadratic)."""
+        nodes), simplexify (split into triangles/tets), elevate (promote to
+        target polynomial order, serendipity or full-Lagrange), or reduce."""
+
+    @server.tool()
+    @_forward(_tools.tool_subdivide_surface)
+    def subdivide_surface(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        scheme: str = "loop",
+        levels: int = 1,
+        crease_angle: float = 60.0,
+        preserve_boundary: bool = True,
+        interpolate_point_data: bool = True,
+        record_parent_ids: bool = False,
+    ) -> dict:
+        """Apply smooth Loop (triangles) or Catmull-Clark (polygonal -> quads)
+        subdivision to a surface mesh with Hoppe crease/boundary preservation."""
+
+    @server.tool()
+    @_forward(_tools.tool_convert_units)
+    def convert_units(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        system: str = "SI",
+        strict: bool = True,
+    ) -> dict:
+        """Convert mesh coordinates and declared physical fields
+        (field_data['meshio:unit:<array>']) to a consistent unit system
+        (SI, mm-t-s, mm-kg-ms, cm-g-s, mm-g-ms)."""
+
+    @server.tool()
+    @_forward(_tools.tool_mesh_boolean)
+    def mesh_boolean(
+        input_path_a: str,
+        input_path_b: str,
+        output_path: str,
+        op: str = "union",
+        backend: str = "",
+        input_format_a: Optional[str] = None,
+        input_format_b: Optional[str] = None,
+        output_format: Optional[str] = None,
+    ) -> dict:
+        """Compute a watertight surface boolean (union, difference, or
+        intersection) on two closed triangle meshes through a registered
+        BooleanProvider."""
 
     @server.tool()
     @_forward(_tools.tool_tessellate)
@@ -4173,6 +4224,7 @@ def _register_operations(server: FastMCP) -> None:
         closure: str = "redgreen",
         record_levels: bool = False,
         record_hierarchy: bool = False,
+        undo_green_first: bool = False,
     ) -> dict:
         """Refine: subdivide cells into congruent same-type children, `levels`
         times. With no selector every cell is refined; give at most one of
@@ -4181,13 +4233,17 @@ def _register_operations(server: FastMCP) -> None:
         a scalar cell_data array, e.g. "quality:scaled_jacobian < 0.3") and only
         those are, with the resulting hanging nodes resolved by `closure` —
         "redgreen" keeps that local, "propagate" reaches the whole connected
-        component, and "balanced" keeps the hanging nodes and only enforces 2:1
+        component, "balanced" keeps the hanging nodes and only enforces 2:1
         balance (the output is then NOT conforming; the constrained nodes are
-        reported in refine:hanging). `record_levels` attaches refine:level.
+        reported in refine:hanging), and "mixed_green" closes quads locally into
+        triangles and hexahedra into pyramids and tetrahedra (one block of a
+        single type, one level). `record_levels` attaches refine:level.
         `record_hierarchy` attaches refine:cell_id/refine:parent_id -- the
         persistent parent/child hierarchy a multigrid caller resolves across
         the sequence of meshes it keeps; also forces refine:entity to be
-        attached even when the closure leaves no hanging node."""
+        attached even when the closure leaves no hanging node.
+        `undo_green_first` undoes the input's green closures first, from its own
+        hierarchy, so an adaptive loop re-refines from their parents."""
 
     @server.tool()
     @_forward(_tools.tool_boundary_layer)
@@ -4494,16 +4550,17 @@ def _register_operations(server: FastMCP) -> None:
     @server.tool()
     @_forward(_tools.tool_undo_green)
     def undo_green(
-        coarse_path: str,
         fine_path: str,
         output_path: str,
+        coarse_path: Optional[str] = None,
         coarse_format: Optional[str] = None,
         fine_format: Optional[str] = None,
         output_format: Optional[str] = None,
     ) -> dict:
         """Restore fine's transitional (green) cells to their original
         parent, read verbatim from coarse (the mesh a prior refine() call
-        with record_hierarchy=True, record_levels=True was run on) --
+        with record_hierarchy=True, record_levels=True was run on), or with no
+        coarse_path from fine's own refine:cell_id/parent_id hierarchy --
         undoes refine's known quality-degradation issue with repeated
         selective passes over the same region. Reports
         num_groups_undone/num_cells_removed."""
@@ -4968,9 +5025,12 @@ def _register_operations(server: FastMCP) -> None:
         weights: Optional[str] = None,
         output_dir: Optional[str] = None,
         name_template: str = "{stem}_part{part}.vtu",
+        connected_parts: bool = False,
     ) -> dict:
         """Partition into exactly nparts balanced pieces (method: auto | sfc |
-        kahip). Writes one file per part and returns their paths; a
+        kahip, or a registered graph partitioner such as metis | scotch;
+        connected_parts makes every non-empty part one facet-connected piece).
+        Writes one file per part and returns their paths; a
         name_template ending in .pvtu/.pvtp with no {part} writes one
         parallel index over every part instead (halo layers kept as
         vtkGhostType) and also returns its path as `index`."""
@@ -5007,13 +5067,14 @@ def _register_operations(server: FastMCP) -> None:
         min_neighbors: int = 4,
         voxel_size: float = 0.0,
         min_distance: float = 0.0,
+        voxel_mode: str = "nearest",
     ) -> dict:
         """Remove outliers from and thin a point cloud; steps run in order and
         are off at 0: statistical outlier removal (statistical_k neighbours,
         std_ratio), radius outlier removal (radius, min_neighbors), voxel
-        thinning (voxel_size: one real point per cube) and Poisson-disk thinning
-        (min_distance). Writes the surviving points; the report counts what
-        each step removed."""
+        thinning (voxel_size; voxel_mode 'nearest' or 'average') and
+        Poisson-disk thinning (min_distance). Writes the surviving points; the
+        report counts what each step removed."""
 
     @server.tool()
     @_forward(_tools.tool_cast_rays)
@@ -5027,12 +5088,13 @@ def _register_operations(server: FastMCP) -> None:
         direction: Optional[List[float]] = None,
         max_distance: float = 0.0,
         region: Optional[str] = None,
+        all_hits: bool = False,
     ) -> dict:
         """Shoot rays at a surface (triangle, quad or polygon cells) and write
         a vertex mesh of the hit points with ray:index, ray:distance, ray:cell
         and ray:normal. rays_path holds the origins as points; direction is
         [x, y, z] for every ray, else its point array 'directions'.
-        max_distance 0 means no limit."""
+        max_distance 0 means no limit; all_hits=True returns every crossing."""
 
     @server.tool()
     @_forward(_tools.tool_locate_points)

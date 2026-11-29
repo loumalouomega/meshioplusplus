@@ -141,7 +141,8 @@ typedef enum mio_status {
     MIO_ERR_INVALID_ARG = 3, /**< NULL handle/pointer, bad dtype, bad shape, ... */
     MIO_ERR_NOT_FOUND = 4,   /**< unknown format/data name/block index */
     MIO_ERR_UNSUPPORTED = 5, /**< valid but unsupported (e.g. ragged connectivity) */
-    MIO_ERR_INTERNAL = 6     /**< unexpected failure; see mio_last_error() */
+    MIO_ERR_INTERNAL = 6,    /**< unexpected failure; see mio_last_error() */
+    MIO_ERR_CANCELLED = 7    /**< operation cancelled via cancel token or progress callback */
 } mio_status;
 
 /** Overall outcome of comparing two meshes (see mio_diff()), in increasing
@@ -1247,6 +1248,15 @@ MIO_API mio_mesh* mio_undo_green(const mio_mesh* coarse, const mio_mesh* fine,
                                  int64_t* num_groups_undone, int64_t* num_cells_removed);
 
 /**
+ * The single-mesh form of mio_undo_green (roadmap 9.6.1): the green closure
+ * groups are found from the `refine:cell_id` / `refine:parent_id` hierarchy the
+ * fine mesh carries (a `record_hierarchy` refine), so the coarse mesh is not
+ * needed. Same outputs as mio_undo_green.
+ */
+MIO_API mio_mesh* mio_undo_green_fine(const mio_mesh* fine, int64_t* num_groups_undone,
+                                      int64_t* num_cells_removed);
+
+/**
  * Sample data arrays from a source mesh onto a target mesh (cross-mesh field
  * transfer). Returns a copy of the target — geometry, connectivity and its own
  * data preserved exactly — with the requested source arrays sampled onto it:
@@ -2242,6 +2252,16 @@ MIO_API mio_convert_cells_result* mio_convert_cells(const mio_mesh* mesh, const 
                                                     int record_parent_ids);
 
 /**
+ * mio_convert_cells with the element order and family (roadmap 9.5):
+ * `order` is the target order of "elevate" (>= 2) or "reduce" (>= 1), 0 or
+ * less for the mode's default (2 and 1); nonzero `full` elevates to the
+ * full-Lagrange family (quad9, hexahedron27, the VTK Lagrange orders) rather
+ * than serendipity. mio_convert_cells is this call with order 2, full 0.
+ */
+MIO_API mio_convert_cells_result* mio_convert_cells_ex(const mio_mesh* mesh, const char* mode,
+                                                       int record_parent_ids, int order, int full);
+
+/**
  * Borrow the converted mesh. Owned by the result: valid until
  * mio_convert_cells_result_free(result); do NOT pass it to mio_mesh_free().
  * @return the converted mesh, or NULL on error.
@@ -2518,7 +2538,14 @@ typedef enum mio_refine_closure {
      * The output is 1-irregular and NOT conforming; the constrained nodes are
      * reported in the refine:hanging point_data array.
      */
-    MIO_REFINE_CLOSURE_BALANCED = 2
+    MIO_REFINE_CLOSURE_BALANCED = 2,
+    /**
+     * Mixed-type green closure (roadmap 9.6.2): close a quadrilateral with
+     * marked edges locally into conforming triangles, and a hexahedron with
+     * marked edges on one face into a conforming pyramid/tetrahedron transition
+     * (roadmap 9.6), without propagating refinement.
+     */
+    MIO_REFINE_CLOSURE_MIXED_GREEN = 3
 } mio_refine_closure;
 
 /** The comparison a mio_refine_opts predicate selector applies. */
@@ -2586,7 +2613,13 @@ typedef struct mio_refine_opts {
      * `lenient` precedent.
      */
     int64_t record_hierarchy;
-    int64_t reserved[5]; /**< must be zero; room for additive growth */
+    /**
+     * Nonzero to run the single-mesh mio_undo_green_fine() on the input first,
+     * so an adaptive loop re-refines from the parents of its green closures
+     * (roadmap 9.6.1). Takes one of the former `reserved` slots.
+     */
+    int64_t undo_green_first;
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
 } mio_refine_opts;
 
 /** Zero-initialize refine options (every field its default). */
@@ -3093,6 +3126,25 @@ MIO_API mio_partition_result* mio_partition(const mio_mesh* mesh, int nparts, co
                                             double imbalance, const char* mode, int seed,
                                             int record_ids, int ghost_layers,
                                             const char* weights_key);
+
+/**
+ * mio_partition with the method-independent connectivity post-pass (roadmap
+ * 9.7.3): nonzero `connected_parts` reassigns every facet-disconnected
+ * fragment but the largest of each part to its best-connected neighbour, so
+ * each non-empty part is one facet-connected piece. `method` also names any
+ * registered graph partitioner ("metis", "scotch" when built in;
+ * mio_graph_partitioner_names()).
+ */
+MIO_API mio_partition_result* mio_partition_ex(const mio_mesh* mesh, int nparts, const char* method,
+                                               double imbalance, const char* mode, int seed,
+                                               int record_ids, int ghost_layers,
+                                               const char* weights_key, int connected_parts);
+
+/**
+ * The names of every registered graph partitioner, sorted and separated by
+ * '\n', under the string-getter protocol (header rule 5); -1 on error.
+ */
+MIO_API int64_t mio_graph_partitioner_names(char* buf, int64_t buflen);
 
 /** Number of pieces in a partition result (== nparts), or -1 on error. */
 MIO_API int64_t mio_partition_result_num_pieces(const mio_partition_result* result);
@@ -4646,6 +4698,19 @@ MIO_API void mio_coordinate_opts_init(mio_coordinate_opts* opts);
  */
 MIO_API mio_mesh* mio_convert_coordinates(const mio_mesh* mesh, const mio_coordinate_opts* opts,
                                           int64_t* num_arrays, int64_t* num_singular);
+
+/**
+ * Reproject the points from the CRS the mesh records (`field_data["meshio:crs"]`,
+ * mio_mesh_crs) to `target_crs` (`"EPSG:<code>"`, WKT2 or a PROJ string),
+ * easting/longitude first, and record `target_crs` on the result (roadmap
+ * 9.10.2). Needs a CRS provider (PROJ, -DMESHIOPLUSPLUS_WITH_PROJ=ON;
+ * mio_has_crs_provider()); fails with MIO_ERR_UNSUPPORTED without one.
+ * @return the new mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_convert_coordinates_crs(const mio_mesh* mesh, const char* target_crs);
+
+/** 1 when a CRS provider (PROJ) is registered, else 0. */
+MIO_API int mio_has_crs_provider(void);
 
 /**
  * Options for mio_prepare_metric. Initialize through mio_metric_opts_init():
@@ -9576,7 +9641,8 @@ MIO_API void mio_mass_report_free(mio_mass_report* report);
 typedef struct mio_cast_rays_opts {
     double max_distance; /**< ignore hits farther than this; 0 for no limit */
     const char* region;  /**< restrict the surface to this cell region; NULL or "" for all */
-    int64_t reserved[6]; /**< must be zero; room for additive growth */
+    int64_t all_hits;    /**< non-zero: every crossing (used by mio_cast_rays_all) */
+    int64_t reserved[5]; /**< must be zero; room for additive growth */
 } mio_cast_rays_opts;
 
 /** Initialize ray-casting options: no distance limit, every surface cell. */
@@ -9599,6 +9665,53 @@ MIO_API mio_status mio_cast_rays(const mio_mesh* mesh, const double* origins, in
                                  const double* directions, int64_t num_directions,
                                  const mio_cast_rays_opts* opts, int32_t* hit, double* distance,
                                  double* point, double* normal, int64_t* cell, int64_t* num_hits);
+
+/** Opaque all-hits ray-casting result in CSR layout (roadmap 9.3.1). */
+typedef struct mio_cast_rays_result mio_cast_rays_result;
+
+/** Cast rays and return every crossing along each ray in CSR layout. */
+MIO_API mio_cast_rays_result* mio_cast_rays_all(const mio_mesh* mesh, const double* origins,
+                                                int64_t num_rays, const double* directions,
+                                                int64_t num_directions,
+                                                const mio_cast_rays_opts* opts);
+MIO_API int64_t mio_cast_rays_result_num_rays(const mio_cast_rays_result* res);
+MIO_API int64_t mio_cast_rays_result_num_hits(const mio_cast_rays_result* res);
+MIO_API const int64_t* mio_cast_rays_result_ray_offset(const mio_cast_rays_result* res);
+MIO_API const double* mio_cast_rays_result_distance(const mio_cast_rays_result* res);
+MIO_API const double* mio_cast_rays_result_point(const mio_cast_rays_result* res);
+MIO_API const double* mio_cast_rays_result_normal(const mio_cast_rays_result* res);
+MIO_API const int64_t* mio_cast_rays_result_cell(const mio_cast_rays_result* res);
+MIO_API void mio_cast_rays_result_free(mio_cast_rays_result* res);
+
+/**
+ * A reusable surface query handle (roadmap 9.3.2; operations/surface_query.hpp):
+ * the triangle soup of `mesh`'s triangle, quad and polygon cells (or of cell
+ * region `region`, NULL or "" for all) and its hierarchies, built once and
+ * queried many times. The handle copies the surface; `mesh` may change or be
+ * freed afterwards. Queries are read-only and may run on several threads.
+ * @return a handle (free with mio_surface_query_free), or NULL on failure (an
+ *         unknown region, a mesh with no surface cell).
+ */
+typedef struct mio_surface_query mio_surface_query;
+MIO_API mio_surface_query* mio_surface_query_create(const mio_mesh* mesh, const char* region);
+MIO_API void mio_surface_query_free(mio_surface_query* query);
+/** The surface's triangles (quads and polygons fanned), or -1 on error. */
+MIO_API int64_t mio_surface_query_num_triangles(const mio_surface_query* query);
+/** mio_cast_rays against the handle's surface; the same outputs, bit-identical. */
+MIO_API mio_status mio_surface_query_cast_rays(const mio_surface_query* query,
+                                               const double* origins, int64_t num_rays,
+                                               const double* directions, int64_t num_directions,
+                                               double max_distance, int32_t* hit, double* distance,
+                                               double* point, double* normal, int64_t* cell,
+                                               int64_t* num_hits);
+/**
+ * The nearest surface point of each of `num_points` points (three doubles
+ * each). Every output is optional: `point` 3 * num_points, `distance`
+ * num_points (unsigned), `cell` num_points (the global input cell).
+ */
+MIO_API mio_status mio_surface_query_closest_points(const mio_surface_query* query,
+                                                    const double* points, int64_t num_points,
+                                                    double* point, double* distance, int64_t* cell);
 
 /**
  * Options for mio_locate_points (roadmap 9.3). Size: 64 bytes.
@@ -9632,6 +9745,9 @@ MIO_API mio_status mio_locate_points(const mio_mesh* mesh, const double* points,
  * initialize through mio_filter_points_opts_init(). Size: 80 bytes. A step is
  * off at 0; at least one must be on.
  */
+#define MIO_VOXEL_NEAREST 0
+#define MIO_VOXEL_AVERAGE 1
+
 typedef struct mio_filter_points_opts {
     int64_t statistical_k; /**< statistical outlier removal: neighbours per mean distance */
     double std_ratio;      /**< ... standard deviations above the mean (default 1) */
@@ -9639,7 +9755,8 @@ typedef struct mio_filter_points_opts {
     int64_t min_neighbors; /**< ... other points needed within `radius` (default 4) */
     double voxel_size;     /**< voxel thinning: the cube side */
     double min_distance;   /**< Poisson-disk thinning: minimum distance between kept points */
-    int64_t reserved[4];   /**< must be zero; room for additive growth */
+    int64_t voxel_mode;    /**< MIO_VOXEL_NEAREST (0) or MIO_VOXEL_AVERAGE (1) */
+    int64_t reserved[3];   /**< must be zero; room for additive growth */
 } mio_filter_points_opts;
 
 /** Initialize point-filter options: every step off, std_ratio 1, min_neighbors 4. */
@@ -9666,6 +9783,107 @@ MIO_API mio_mesh* mio_filter_points(const mio_mesh* mesh, const mio_filter_point
 /** The warnings of the calling thread's last mio_filter_points, joined by '\n'
  *  (string-getter rule 5); -1 on error. */
 MIO_API int64_t mio_filter_points_warnings(char* buf, int64_t buflen);
+
+#define MIO_SUBSAMPLE_FARTHEST 0
+#define MIO_SUBSAMPLE_GRID 1
+#define MIO_SUBSAMPLE_RANDOM 2
+
+/** Options for mio_subsample_points (roadmap 9.9.2). Size: 120 bytes. */
+typedef struct mio_subsample_points_opts {
+    int64_t count;       /**< number of points to select (>= 1) */
+    int32_t method;      /**< MIO_SUBSAMPLE_FARTHEST / GRID / RANDOM */
+    int32_t has_bounds;  /**< non-zero to filter candidates to `bounds` */
+    int64_t seed;        /**< RNG seed for RANDOM or start < 0 */
+    int64_t start;       /**< starting point index (0-based), or -1 for seeded draw */
+    double bounds[6];    /**< [xlo, ylo, zlo, xhi, yhi, zhi] when has_bounds != 0 */
+    int64_t max_cells;   /**< lattice ceiling for GRID (default 16000000) */
+    int64_t record_ids;  /**< non-zero to attach budget:original_point_id */
+    int64_t reserved[3]; /**< must be zero; room for additive growth */
+} mio_subsample_points_opts;
+
+MIO_API void mio_subsample_points_opts_init(mio_subsample_points_opts* opts);
+MIO_API mio_mesh* mio_subsample_points(const mio_mesh* mesh, const mio_subsample_points_opts* opts,
+                                       int64_t* point_map);
+MIO_API int64_t mio_subsample_points_warnings(char* buf, int64_t buflen);
+
+/* ------------------------------------------------------------------------
+ * Smooth subdivision surfaces, physical units, CRS metadata and surface
+ * booleans (roadmap 9.1, 9.2, 9.10). See doc/subdivide_surface.md,
+ * doc/units.md and doc/mesh_boolean.md.
+ * ------------------------------------------------------------------------ */
+
+#define MIO_SUBDIVIDE_LOOP 0
+#define MIO_SUBDIVIDE_CATMULL_CLARK 1
+
+/** Options for mio_subdivide_surface (roadmap 9.2). Size: 64 bytes. */
+typedef struct mio_subdivide_surface_opts {
+    int32_t scheme;                 /**< MIO_SUBDIVIDE_LOOP or MIO_SUBDIVIDE_CATMULL_CLARK */
+    int32_t levels;                 /**< subdivision levels (>= 0; 0 returns a copy) */
+    double crease_angle;            /**< dihedral crease threshold in degrees (<= 0 disables) */
+    int32_t preserve_boundary;      /**< nonzero applies the boundary crease rules */
+    int32_t interpolate_point_data; /**< nonzero interpolates float point_data */
+    int32_t record_parent_ids;      /**< nonzero attaches subdivide:parent_cell */
+    int32_t reserved_pad;           /**< must be zero */
+    int64_t reserved[4];            /**< must be zero; room for additive growth */
+} mio_subdivide_surface_opts;
+
+/** Defaults: Loop, one level, 60 degree creases, boundary preserved, data interpolated. */
+MIO_API void mio_subdivide_surface_opts_init(mio_subdivide_surface_opts* opts);
+/**
+ * Loop or Catmull-Clark subdivision of a surface with Hoppe crease and boundary
+ * rules. Either count may be NULL.
+ * @return the subdivided mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_subdivide_surface(const mio_mesh* mesh,
+                                        const mio_subdivide_surface_opts* opts,
+                                        int64_t* num_crease_edges, int64_t* num_boundary_edges);
+/** The last mio_subdivide_surface call's warnings on this thread, '\n'-separated
+ *  (string-getter rule 5); -1 on error. */
+MIO_API int64_t mio_subdivide_surface_warnings(char* buf, int64_t buflen);
+
+/**
+ * Declare the physical unit of the point or cell data array `array`
+ * (`field_data["meshio:unit:<array>"]`, roadmap 9.10.1) from a unit name
+ * ("m", "mm", "Pa", "MPa", "N", "kg/m^3", "m/s", "K", ...).
+ */
+MIO_API mio_status mio_set_field_unit(mio_mesh* mesh, const char* array, const char* unit);
+/**
+ * The declared unit of `array` as `[scale_to_SI, m, kg, s, K, A, mol, cd]` in
+ * `out8`: 1 when declared, 0 when not (out8 untouched), -1 on error.
+ */
+MIO_API int mio_field_unit(const mio_mesh* mesh, const char* array, double* out8);
+/**
+ * Convert every declared field and the points to the consistent unit system
+ * `system` ("SI", "mm-t-s", "mm-kg-ms", "cm-g-s", "mm-g-ms"). Nonzero `strict`
+ * fails on an undeclared point/cell data array; zero leaves it with a warning.
+ * @return the converted mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_convert_units(const mio_mesh* mesh, const char* system, int strict,
+                                    int64_t* num_arrays_converted);
+/** The last mio_convert_units call's warnings on this thread (string-getter rule 5). */
+MIO_API int64_t mio_convert_units_warnings(char* buf, int64_t buflen);
+
+/** The CRS the mesh records (`field_data["meshio:crs"]`), "" when none
+ *  (string-getter rule 5); -1 on error. */
+MIO_API int64_t mio_mesh_crs(const mio_mesh* mesh, char* buf, int64_t buflen);
+/** Record `crs` (`"EPSG:<code>"` or WKT2) as the mesh's CRS; "" clears it. */
+MIO_API mio_status mio_set_mesh_crs(mio_mesh* mesh, const char* crs);
+
+#define MIO_BOOLEAN_UNION 0
+#define MIO_BOOLEAN_DIFFERENCE 1
+#define MIO_BOOLEAN_INTERSECTION 2
+
+/**
+ * A watertight surface boolean of two closed, oriented triangle meshes through
+ * the registered boolean provider (Manifold, -DMESHIOPLUSPLUS_WITH_MANIFOLD=ON;
+ * roadmap 9.1). `backend` NULL or "" takes the registered provider; another
+ * name must match it. Fails with MIO_ERR_UNSUPPORTED when none is registered.
+ * @return the result surface (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_mesh_boolean(const mio_mesh* a, const mio_mesh* b, int op,
+                                   const char* backend, int64_t* num_triangles);
+/** 1 when a surface boolean provider is registered, else 0. */
+MIO_API int mio_has_boolean_provider(void);
 
 /* ------------------------------------------------------------------------
  * Discrete operators, streamlines, transfer operators, spectral descriptors,
@@ -9900,6 +10118,31 @@ MIO_API void mio_critical_points_opts_init(mio_critical_points_opts* opts);
 MIO_API mio_mesh* mio_critical_points(const mio_mesh* mesh, const mio_critical_points_opts* opts,
                                       int64_t* num_minima, int64_t* num_maxima,
                                       int64_t* num_saddles);
+
+/* --------------------------------------------------------------------------
+ * Cooperative cancellation and progress reporting (roadmap 9.16)
+ * -------------------------------------------------------------------------- */
+
+/** Opaque thread-safe cancellation token. Destroy with mio_cancel_token_free(). */
+typedef struct mio_cancel_token mio_cancel_token;
+
+/** Progress callback returning non-zero to continue, 0 to cancel. */
+typedef int (*mio_progress_cb)(double fraction, const char* stage, void* user_data);
+
+MIO_API mio_cancel_token* mio_cancel_token_create(void);
+MIO_API void mio_cancel_token_cancel(mio_cancel_token* token);
+MIO_API void mio_cancel_token_reset(mio_cancel_token* token);
+MIO_API int mio_cancel_token_is_cancelled(const mio_cancel_token* token);
+MIO_API void mio_cancel_token_free(mio_cancel_token* token);
+
+/** Install a thread-local progress callback and/or cancel token for subsequent
+ *  operations on the calling thread. Either argument may be NULL; passing both
+ *  NULL clears the thread-local context. */
+MIO_API void mio_set_progress_callback(mio_progress_cb cb, void* user_data,
+                                       mio_cancel_token* token);
+
+/** Clear any thread-local progress callback and cancel token on the calling thread. */
+MIO_API void mio_clear_progress_callback(void);
 
 #ifdef __cplusplus
 }

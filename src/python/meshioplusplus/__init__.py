@@ -4,7 +4,7 @@ import sys as _sys
 from typing import TYPE_CHECKING
 
 from .__about__ import __version__
-from ._exceptions import ReadError, WriteError
+from ._exceptions import CancelledError, ReadError, WriteError
 from ._helpers import (
     deregister_format,
     extension_to_filetypes,
@@ -127,7 +127,7 @@ if TYPE_CHECKING:
     from ._bake_texture import bake_texture
     from ._blender import from_blender, has_blender, to_blender
     from ._boundary_layer import boundary_layer
-    from ._cast_rays import cast_rays, locate_points
+    from ._cast_rays import SurfaceQuery, cast_rays, locate_points
     from ._check_conformity import check_conformity
     from ._check_tetrahedra import check_tetrahedra
     from ._clean import clean
@@ -137,7 +137,7 @@ if TYPE_CHECKING:
     from ._conduit import from_conduit, has_conduit, to_conduit
     from ._conservative_interpolate import conservative_interpolate
     from ._convert_cells import convert_cells
-    from ._coordinates import convert_coordinates
+    from ._coordinates import convert_coordinates, has_crs_provider
     from ._crop import crop
     from ._curvature import compute_curvature
     from ._cut import cut_has_cutcells, cut_level_set, cut_quadrature
@@ -240,6 +240,7 @@ if TYPE_CHECKING:
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
+    from ._mesh_boolean import has_boolean_provider, mesh_boolean
     from ._mesh_cad import mesh_cad_surface, triangulate_polygon_2d
     from ._mesh_operator import mesh_operator
     from ._metric import prepare_metric
@@ -261,7 +262,7 @@ if TYPE_CHECKING:
     from ._offset_surface import hollow, offset_surface, thicken
     from ._optimize_volume import optimize_volume
     from ._parameterize import parameterize
-    from ._partition import partition, partition_labels
+    from ._partition import graph_partitioner_names, partition, partition_labels
     from ._periodic import match_periodic_nodes
     from ._pipeline import apply_operations, run_pipeline
     from ._point_budget import PointBudget, select_points, subsample_points
@@ -368,6 +369,7 @@ if TYPE_CHECKING:
     from ._step_elements import write_step_elements
     from ._streamlines import streamlines
     from ._subdivide import subdivide
+    from ._subdivide_surface import subdivide_surface
     from ._surface import extract_surface
     from ._tensor_invariants import tensor_invariants
     from ._tessellation import Tessellation, tessellate
@@ -378,6 +380,13 @@ if TYPE_CHECKING:
     from ._transform import transform
     from ._tui import tui
     from ._undo_green import undo_green
+    from ._units import (
+        convert_units,
+        field_unit,
+        mesh_crs,
+        set_field_unit,
+        set_mesh_crs,
+    )
     from ._untangle import untangle
     from ._viewer import has_viewer, screenshot, view
     from ._voxelize import voxelize
@@ -450,6 +459,9 @@ _LAZY_ATTRS = {
     "cast_rays": "_cast_rays",
     "filter_points": "_filter_points",
     "locate_points": "_cast_rays",
+    "SurfaceQuery": "_cast_rays",
+    "graph_partitioner_names": "_partition",
+    "has_crs_provider": "_coordinates",
     "reconstruct_surface": "_reconstruct_surface",
     "morph": "_morph",
     "prepare_metric": "_metric",
@@ -615,6 +627,16 @@ _LAZY_ATTRS = {
     "PointBudget": "_point_budget",
     "select_points": "_point_budget",
     "subsample_points": "_point_budget",
+    "subdivide_surface": "_subdivide_surface",
+    "mesh_boolean": "_mesh_boolean",
+    "has_boolean_provider": "_mesh_boolean",
+    "convert_units": "_units",
+    "field_unit": "_units",
+    "set_field_unit": "_units",
+    "mesh_crs": "_units",
+    "set_mesh_crs": "_units",
+    "CancelToken": "_progress",
+    "progress_context": "_progress",
     "BistrideHierarchy": "_proximity",
     "bistride_hierarchy": "_proximity",
     "edge_vectors": "_proximity",
@@ -933,6 +955,9 @@ __all__ = [
     "cast_rays",
     "filter_points",
     "locate_points",
+    "SurfaceQuery",
+    "graph_partitioner_names",
+    "has_crs_provider",
     "reconstruct_surface",
     "morph",
     "prepare_metric",
@@ -1099,6 +1124,14 @@ __all__ = [
     "PointBudget",
     "select_points",
     "subsample_points",
+    "subdivide_surface",
+    "mesh_boolean",
+    "has_boolean_provider",
+    "convert_units",
+    "field_unit",
+    "set_field_unit",
+    "mesh_crs",
+    "set_mesh_crs",
     "GeometryGuard",
     "geometry_descriptors",
     "BistrideHierarchy",
@@ -1121,6 +1154,9 @@ __all__ = [
     "Region",
     "ReadError",
     "WriteError",
+    "CancelledError",
+    "CancelToken",
+    "progress_context",
     "topological_dimension",
     "__version__",
 ]

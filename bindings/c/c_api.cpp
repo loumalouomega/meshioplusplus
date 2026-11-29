@@ -65,6 +65,7 @@
 
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/formats/mdpa.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/formats/mfem.hpp"
@@ -120,6 +121,12 @@
 #include "meshioplusplus/operations/data_manage.hpp"
 #include "meshioplusplus/operations/cast_rays.hpp"
 #include "meshioplusplus/operations/filter_points.hpp"
+#include "meshioplusplus/operations/subsample_points.hpp"
+#include "meshioplusplus/operations/subdivide_surface.hpp"
+#include "meshioplusplus/operations/units.hpp"
+#include "meshioplusplus/operations/mesh_boolean.hpp"
+#include "meshioplusplus/operations/surface_query.hpp"
+#include "meshioplusplus/detail/crs.hpp"
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/deform.hpp"
 #include "meshioplusplus/operations/denoise_surface.hpp"
@@ -470,6 +477,8 @@ mio_status guarded(F&& f) {
         return fail(MIO_ERR_WRITE, e.what());
     } catch (const meshioplusplus::Unsupported& e) {
         return fail(MIO_ERR_UNSUPPORTED, e.what());
+    } catch (const meshioplusplus::CancelledError& e) {
+        return fail(MIO_ERR_CANCELLED, e.what());
     } catch (const std::bad_alloc&) {
         return fail(MIO_ERR_INTERNAL, "meshio++: out of memory");
     } catch (const std::exception& e) {
@@ -2827,6 +2836,19 @@ mio_mesh* mio_undo_green(const mio_mesh* coarse, const mio_mesh* fine, int64_t* 
     });
 }
 
+mio_mesh* mio_undo_green_fine(const mio_mesh* fine, int64_t* num_groups_undone,
+                              int64_t* num_cells_removed) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(fine, "meshio++: fine mesh is NULL");
+        meshioplusplus::UndoGreenResult r = meshioplusplus::undo_green(fine->mMesh);
+        if (num_groups_undone)
+            *num_groups_undone = r.mNumGroupsUndone;
+        if (num_cells_removed)
+            *num_cells_removed = r.mNumCellsRemoved;
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
 mio_mesh* mio_interpolate(const mio_mesh* source, const mio_mesh* target, const char* method,
                           const char* const* arrays, int64_t arrays_count, int extrapolate,
                           double default_value, const char* on_conflict) {
@@ -4026,6 +4048,26 @@ mio_convert_cells_result* mio_convert_cells(const mio_mesh* mesh, const char* mo
     });
 }
 
+mio_convert_cells_result* mio_convert_cells_ex(const mio_mesh* mesh, const char* mode,
+                                               int record_parent_ids, int order, int full) {
+    return capi_guarded_null<mio_convert_cells_result>([&]() -> mio_convert_cells_result* {
+        if (!mesh || !mode)
+            throw meshioplusplus::ReadError("meshio++: mesh/mode is NULL");
+        meshioplusplus::ConvertCellsOptions options;
+        options.mMode = meshioplusplus::convert_cells_mode_from_name(mode);
+        options.mRecordParentIds = record_parent_ids != 0;
+        if (order > 0)
+            options.mOrder = order;
+        else if (options.mMode == meshioplusplus::ConvertCellsMode::Reduce)
+            options.mOrder = 1;
+        options.mFull = full != 0;
+        meshioplusplus::ConvertCellsResult r = meshioplusplus::convert_cells(mesh->mMesh, options);
+        auto* out = new mio_convert_cells_result{};
+        capi_take_mesh_maps(*out, r);
+        return out;
+    });
+}
+
 const mio_mesh* mio_convert_cells_result_mesh(const mio_convert_cells_result* result) {
     return capi_result_mesh(result);
 }
@@ -4288,6 +4330,7 @@ meshioplusplus::RefineOptions capi_refine_options(const mio_refine_opts& rOpts) 
     options.mRecordParentIds = rOpts.record_parent_ids != 0;
     options.mRecordLevels = rOpts.record_levels != 0;
     options.mRecordHierarchy = rOpts.record_hierarchy != 0;
+    options.mUndoGreenFirst = rOpts.undo_green_first != 0;
     if (rOpts.cells != nullptr && rOpts.num_cells > 0)
         options.mCells.assign(rOpts.cells, rOpts.cells + rOpts.num_cells);
     if (rOpts.region != nullptr)
@@ -4296,7 +4339,7 @@ meshioplusplus::RefineOptions capi_refine_options(const mio_refine_opts& rOpts) 
         options.mPredicateArray = rOpts.predicate_array;
     options.mPredicateValue = rOpts.predicate_value;
     options.mClosure = capi_checked_enum<meshioplusplus::RefineClosure>(
-        rOpts.closure, MIO_REFINE_CLOSURE_BALANCED, "refine", "closure");
+        rOpts.closure, MIO_REFINE_CLOSURE_MIXED_GREEN, "refine", "closure");
     options.mPredicateOp = capi_checked_enum<meshioplusplus::RefineCompare>(
         rOpts.predicate_op, MIO_REFINE_NE, "refine", "comparison");
     return options;
@@ -4682,7 +4725,9 @@ meshioplusplus::PartitionOptions partition_options_from_c(int nparts, const char
                                                           const char* weights_key) {
     meshioplusplus::PartitionOptions options;
     options.mNParts = nparts;
-    options.mMethod = meshioplusplus::partition_method_from_name(method ? method : "");
+    // By name, as Python does: a registered graph partitioner ("metis",
+    // "scotch") resolves as well as the builtin "sfc", "kahip" and "auto".
+    options.mMethodName = (method && *method) ? method : "auto";
     options.mImbalance = imbalance;
     options.mMode = meshioplusplus::partition_mode_from_name(mode ? mode : "");
     options.mSeed = seed;
@@ -4710,6 +4755,38 @@ mio_partition_result* mio_partition(const mio_mesh* mesh, int nparts, const char
             out->mPieces.push_back(std::move(piece));
         }
         return out;
+    });
+}
+
+mio_partition_result* mio_partition_ex(const mio_mesh* mesh, int nparts, const char* method,
+                                       double imbalance, const char* mode, int seed, int record_ids,
+                                       int ghost_layers, const char* weights_key,
+                                       int connected_parts) {
+    return capi_guarded_null<mio_partition_result>([&]() -> mio_partition_result* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::PartitionOptions options = partition_options_from_c(
+            nparts, method, imbalance, mode, seed, record_ids, ghost_layers, weights_key);
+        options.mConnectedParts = connected_parts != 0;
+        meshioplusplus::PartitionResult r = meshioplusplus::partition(mesh->mMesh, options);
+        auto* out = new mio_partition_result{};
+        out->mPieces.reserve(r.mPieces.size());
+        for (meshioplusplus::PartitionPiece& p : r.mPieces) {
+            mio_partition_result::Piece piece;
+            capi_take_mesh_maps(piece, p);
+            out->mPieces.push_back(std::move(piece));
+        }
+        return out;
+    });
+}
+
+int64_t mio_graph_partitioner_names(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() -> int64_t {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative buffer length");
+        std::string joined;
+        for (const std::string& r_name : meshioplusplus::graph_partitioner_names())
+            joined += (joined.empty() ? "" : "\n") + r_name;
+        return copy_string(joined, buf, buflen);
     });
 }
 
@@ -9757,22 +9834,37 @@ mio_status mio_iga_closest_point(const mio_format_info* info, int64_t patch, con
                         "meshio++: iga_closest_point: info/points is NULL, or the patch or the "
                         "point count is negative");
         const auto* p_nurbs = std::get_if<meshioplusplus::NurbsInfo>(&info->mInfo);
-        if (!p_nurbs)
+        const auto* p_brep = std::get_if<meshioplusplus::BrepInfo>(&info->mInfo);
+        if (!p_nurbs && !p_brep)
             return fail(MIO_ERR_INVALID_ARG, kCapiIgaNotNurbs);
         const auto pi = static_cast<std::size_t>(patch);
-        if (pi >= p_nurbs->mPatches.size())
-            return fail(MIO_ERR_INVALID_ARG,
-                        "meshio++: iga: patch " + std::to_string(patch) + " is out of range");
-        const std::size_t sdim = p_nurbs->mPatches[pi].mControlPoints.Shape().size() == 2
-                                     ? p_nurbs->mPatches[pi].mControlPoints.Shape()[1]
-                                     : 0;
+        std::size_t sdim = 0;
+        if (p_nurbs) {
+            if (pi >= p_nurbs->mPatches.size())
+                return fail(MIO_ERR_INVALID_ARG,
+                            "meshio++: iga: patch " + std::to_string(patch) + " is out of range");
+            sdim = p_nurbs->mPatches[pi].mControlPoints.Shape().size() == 2
+                       ? p_nurbs->mPatches[pi].mControlPoints.Shape()[1]
+                       : 0;
+        } else {
+            if (pi >= p_brep->mFaces.size())
+                return fail(MIO_ERR_INVALID_ARG,
+                            "meshio++: iga: face " + std::to_string(patch) + " is out of range");
+            const std::int64_t pid = p_brep->mFaces[pi].mPatch;
+            if (pid < 0 || static_cast<std::size_t>(pid) >= p_brep->mPatches.size())
+                return fail(MIO_ERR_INVALID_ARG,
+                            "meshio++: iga: face " + std::to_string(patch) + " names no patch");
+            const auto& p = p_brep->mPatches[static_cast<std::size_t>(pid)];
+            sdim = p.mControlPoints.Shape().size() == 2 ? p.mControlPoints.Shape()[1] : 0;
+        }
         meshioplusplus::NDArray q(meshioplusplus::DType::Float64,
                                   {static_cast<std::size_t>(num_points), sdim});
         if (sdim > 0 && num_points > 0)
             std::copy(points, points + static_cast<std::size_t>(num_points) * sdim, q.As<double>());
         try {
             const meshioplusplus::IgaClosestPoint r =
-                meshioplusplus::iga_closest_point(*p_nurbs, pi, q);
+                p_nurbs ? meshioplusplus::iga_closest_point(*p_nurbs, pi, q)
+                        : meshioplusplus::iga_closest_point(*p_brep, pi, q);
             const auto n = static_cast<std::size_t>(num_points);
             const std::size_t dim = r.mParams.Shape()[1];
             if (param_dim)
@@ -9811,7 +9903,8 @@ mio_mesh* mio_iga_remove_knots(const mio_format_info* info, const mio_iga_remove
         if (!info)
             throw std::invalid_argument("meshio++: format info handle is NULL");
         const auto* p_nurbs = std::get_if<meshioplusplus::NurbsInfo>(&info->mInfo);
-        if (!p_nurbs)
+        const auto* p_brep = std::get_if<meshioplusplus::BrepInfo>(&info->mInfo);
+        if (!p_nurbs && !p_brep)
             throw std::invalid_argument(kCapiIgaNotNurbs);
         mio_iga_remove_opts o;
         mio_iga_remove_opts_init(&o);
@@ -9829,11 +9922,23 @@ mio_mesh* mio_iga_remove_knots(const mio_format_info* info, const mio_iga_remove
         meshioplusplus::IgaSampleOptions so;
         so.mSubdivisions = o.sample_subdivisions;
         meshioplusplus::IgaRemoveKnotsReport report;
-        const meshioplusplus::NurbsInfo r = meshioplusplus::iga_remove_knots(
-            *p_nurbs, static_cast<std::size_t>(o.patch), o.direction, knots, o.tolerance, &report);
-        meshioplusplus::NurbsInfo mapped;
-        auto mesh =
-            std::make_unique<mio_mesh>(mio_mesh{meshioplusplus::iga_sample(r, so, &mapped)});
+        std::unique_ptr<mio_mesh> mesh;
+        if (p_nurbs) {
+            const meshioplusplus::NurbsInfo r =
+                meshioplusplus::iga_remove_knots(*p_nurbs, static_cast<std::size_t>(o.patch),
+                                                 o.direction, knots, o.tolerance, &report);
+            meshioplusplus::NurbsInfo mapped;
+            mesh = std::make_unique<mio_mesh>(mio_mesh{meshioplusplus::iga_sample(r, so, &mapped)});
+            if (reduced)
+                *reduced = capi_iga_handle(info->mFormat, std::move(mapped));
+        } else {
+            meshioplusplus::BrepInfo r =
+                meshioplusplus::iga_remove_knots(*p_brep, static_cast<std::size_t>(o.patch),
+                                                 o.direction, knots, o.tolerance, &report);
+            mesh = std::make_unique<mio_mesh>(mio_mesh{meshioplusplus::iga_sample(r, so)});
+            if (reduced)
+                *reduced = capi_iga_handle(info->mFormat, std::move(r));
+        }
         const auto n = static_cast<int64_t>(report.mKnots.size());
         for (int64_t i = 0; i < std::min(n, capacity); ++i) {
             const auto k = static_cast<std::size_t>(i);
@@ -9846,8 +9951,6 @@ mio_mesh* mio_iga_remove_knots(const mio_format_info* info, const mio_iga_remove
         }
         if (num_report)
             *num_report = n;
-        if (reduced)
-            *reduced = capi_iga_handle(info->mFormat, std::move(mapped));
         return mesh.release();
     });
 }
@@ -9857,12 +9960,16 @@ mio_mesh* mio_iga_bezier_extract(const mio_format_info* info, int64_t patch) {
         if (!info)
             throw std::invalid_argument("meshio++: format info handle is NULL");
         const auto* p_nurbs = std::get_if<meshioplusplus::NurbsInfo>(&info->mInfo);
-        if (!p_nurbs)
+        const auto* p_brep = std::get_if<meshioplusplus::BrepInfo>(&info->mInfo);
+        if (!p_nurbs && !p_brep)
             throw std::invalid_argument(kCapiIgaNotNurbs);
         if (patch < 0)
             throw std::invalid_argument("meshio++: iga: the patch index is negative");
+        if (p_nurbs)
+            return new mio_mesh{
+                meshioplusplus::iga_bezier_extract(*p_nurbs, static_cast<std::size_t>(patch))};
         return new mio_mesh{
-            meshioplusplus::iga_bezier_extract(*p_nurbs, static_cast<std::size_t>(patch))};
+            meshioplusplus::iga_bezier_extract(*p_brep, static_cast<std::size_t>(patch))};
     });
 }
 
@@ -12898,7 +13005,7 @@ void mio_mass_report_free(mio_mass_report* report) {
 
 static_assert(sizeof(mio_cast_rays_opts) == 64,
               "mio_cast_rays_opts layout changed: update the size in meshioplusplus.h");
-static_assert(offsetof(mio_cast_rays_opts, reserved) == 16,
+static_assert(offsetof(mio_cast_rays_opts, reserved) == 24,
               "mio_cast_rays_opts: the reserved tail moved");
 static_assert(sizeof(mio_locate_points_opts) == 64,
               "mio_locate_points_opts layout changed: update the size in meshioplusplus.h");
@@ -12916,6 +13023,30 @@ void mio_locate_points_opts_init(mio_locate_points_opts* opts) {
     *opts = mio_locate_points_opts{};
     opts->tolerance = 1e-12;
 }
+
+namespace {
+
+// A nearest-hit CastRaysResult into the optional flat outputs of mio_cast_rays.
+void capi_cast_rays_out(const meshioplusplus::CastRaysResult& rR, int32_t* hit, double* distance,
+                        double* point, double* normal, int64_t* cell, int64_t* num_hits) {
+    const std::size_t n = rR.mHit.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        if (hit)
+            hit[i] = rR.mHit[i];
+        if (distance)
+            distance[i] = rR.mDistance[i];
+        if (cell)
+            cell[i] = rR.mCell[i];
+    }
+    if (point)
+        std::copy(rR.mPoint.begin(), rR.mPoint.end(), point);
+    if (normal)
+        std::copy(rR.mNormal.begin(), rR.mNormal.end(), normal);
+    if (num_hits)
+        *num_hits = rR.mNumHits;
+}
+
+}  // namespace
 
 mio_status mio_cast_rays(const mio_mesh* mesh, const double* origins, int64_t num_rays,
                          const double* directions, int64_t num_directions,
@@ -12940,23 +13071,136 @@ mio_status mio_cast_rays(const mio_mesh* mesh, const double* origins, int64_t nu
                                     directions + 3 * static_cast<std::size_t>(num_directions));
         const meshioplusplus::CastRaysResult r =
             meshioplusplus::cast_rays(mesh->mMesh, o, d, options);
-        const std::size_t n = r.mHit.size();
-        for (std::size_t i = 0; i < n; ++i) {
-            if (hit)
-                hit[i] = r.mHit[i];
-            if (distance)
-                distance[i] = r.mDistance[i];
-            if (cell)
-                cell[i] = r.mCell[i];
-        }
-        if (point)
-            std::copy(r.mPoint.begin(), r.mPoint.end(), point);
-        if (normal)
-            std::copy(r.mNormal.begin(), r.mNormal.end(), normal);
-        if (num_hits)
-            *num_hits = r.mNumHits;
+        capi_cast_rays_out(r, hit, distance, point, normal, cell, num_hits);
         return MIO_OK;
     });
+}
+
+struct mio_surface_query {
+    meshioplusplus::SurfaceQuery mQuery;
+};
+
+mio_surface_query* mio_surface_query_create(const mio_mesh* mesh, const char* region) {
+    return capi_guarded_null<mio_surface_query>([&]() -> mio_surface_query* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        return new mio_surface_query{
+            meshioplusplus::SurfaceQuery(mesh->mMesh, region ? region : "")};
+    });
+}
+
+void mio_surface_query_free(mio_surface_query* query) {
+    delete query;
+}
+
+int64_t mio_surface_query_num_triangles(const mio_surface_query* query) {
+    return capi_guarded_count([&]() -> int64_t {
+        capi_require(query, "meshio++: query is NULL");
+        return static_cast<int64_t>(query->mQuery.NumTriangles());
+    });
+}
+
+mio_status mio_surface_query_cast_rays(const mio_surface_query* query, const double* origins,
+                                       int64_t num_rays, const double* directions,
+                                       int64_t num_directions, double max_distance, int32_t* hit,
+                                       double* distance, double* point, double* normal,
+                                       int64_t* cell, int64_t* num_hits) {
+    return guarded([&]() -> mio_status {
+        if (!query || num_rays < 0 || (num_rays > 0 && !origins) || !directions)
+            return fail(MIO_ERR_INVALID_ARG,
+                        "meshio++: surface_query_cast_rays: query/origins/directions is NULL "
+                        "or num_rays is negative");
+        if (num_directions != 1 && num_directions != num_rays)
+            return fail(MIO_ERR_INVALID_ARG,
+                        "meshio++: surface_query_cast_rays: num_directions must be 1 or num_rays");
+        meshioplusplus::CastRaysOptions options;
+        options.mMaxDistance = max_distance;
+        const std::vector<double> o(origins, origins + 3 * static_cast<std::size_t>(num_rays));
+        const std::vector<double> d(directions,
+                                    directions + 3 * static_cast<std::size_t>(num_directions));
+        capi_cast_rays_out(query->mQuery.CastRays(o, d, options), hit, distance, point, normal,
+                           cell, num_hits);
+        return MIO_OK;
+    });
+}
+
+mio_status mio_surface_query_closest_points(const mio_surface_query* query, const double* points,
+                                            int64_t num_points, double* point, double* distance,
+                                            int64_t* cell) {
+    return guarded([&]() -> mio_status {
+        if (!query || num_points < 0 || (num_points > 0 && !points))
+            return fail(MIO_ERR_INVALID_ARG,
+                        "meshio++: surface_query_closest_points: query/points is NULL or "
+                        "num_points is negative");
+        const std::vector<double> p(points, points + 3 * static_cast<std::size_t>(num_points));
+        const meshioplusplus::SurfaceClosestResult r = query->mQuery.ClosestPoints(p);
+        if (point)
+            std::copy(r.mPoint.begin(), r.mPoint.end(), point);
+        if (distance)
+            std::copy(r.mDistance.begin(), r.mDistance.end(), distance);
+        if (cell)
+            std::copy(r.mCell.begin(), r.mCell.end(), cell);
+        return MIO_OK;
+    });
+}
+
+struct mio_cast_rays_result {
+    meshioplusplus::CastRaysResult mResult;
+};
+
+mio_cast_rays_result* mio_cast_rays_all(const mio_mesh* mesh, const double* origins,
+                                        int64_t num_rays, const double* directions,
+                                        int64_t num_directions, const mio_cast_rays_opts* opts) {
+    return guarded_ptr<mio_cast_rays_result*>(nullptr, [&]() -> mio_cast_rays_result* {
+        if (!mesh || num_rays < 0 || (num_rays > 0 && !origins) || !directions)
+            throw std::invalid_argument(
+                "meshio++: cast_rays: mesh/origins/directions is NULL or num_rays is negative");
+        if (num_directions != 1 && num_directions != num_rays)
+            throw std::invalid_argument(
+                "meshio++: cast_rays: num_directions must be 1 or num_rays");
+        meshioplusplus::CastRaysOptions options;
+        if (opts) {
+            options.mMaxDistance = opts->max_distance;
+            if (opts->region)
+                options.mRegion = opts->region;
+        }
+        options.mAllHits = true;
+        const std::vector<double> o(origins, origins + 3 * static_cast<std::size_t>(num_rays));
+        const std::vector<double> d(directions,
+                                    directions + 3 * static_cast<std::size_t>(num_directions));
+        return new mio_cast_rays_result{meshioplusplus::cast_rays(mesh->mMesh, o, d, options)};
+    });
+}
+
+int64_t mio_cast_rays_result_num_rays(const mio_cast_rays_result* res) {
+    return res ? static_cast<int64_t>(res->mResult.mHit.size()) : 0;
+}
+
+int64_t mio_cast_rays_result_num_hits(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mNumHits : 0;
+}
+
+const int64_t* mio_cast_rays_result_ray_offset(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mRayOffset.data() : nullptr;
+}
+
+const double* mio_cast_rays_result_distance(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mDistance.data() : nullptr;
+}
+
+const double* mio_cast_rays_result_point(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mPoint.data() : nullptr;
+}
+
+const double* mio_cast_rays_result_normal(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mNormal.data() : nullptr;
+}
+
+const int64_t* mio_cast_rays_result_cell(const mio_cast_rays_result* res) {
+    return res ? res->mResult.mCell.data() : nullptr;
+}
+
+void mio_cast_rays_result_free(mio_cast_rays_result* res) {
+    delete res;
 }
 
 mio_status mio_locate_points(const mio_mesh* mesh, const double* points, int64_t num_points,
@@ -12990,7 +13234,7 @@ mio_status mio_locate_points(const mio_mesh* mesh, const double* points, int64_t
 
 static_assert(sizeof(mio_filter_points_opts) == 80,
               "mio_filter_points_opts layout changed: update the size in meshioplusplus.h");
-static_assert(offsetof(mio_filter_points_opts, reserved) == 48,
+static_assert(offsetof(mio_filter_points_opts, reserved) == 56,
               "mio_filter_points_opts: the reserved tail moved");
 
 namespace {
@@ -13023,6 +13267,7 @@ mio_mesh* mio_filter_points(const mio_mesh* mesh, const mio_filter_points_opts* 
         options.mMinNeighbors = o.min_neighbors;
         options.mVoxelSize = o.voxel_size;
         options.mMinDistance = o.min_distance;
+        options.mVoxelMode = static_cast<meshioplusplus::VoxelMode>(o.voxel_mode);
         meshioplusplus::PointFilterResult r = meshioplusplus::filter_points(mesh->mMesh, options);
         if (point_map)
             std::copy(r.mPointMap.begin(), r.mPointMap.end(), point_map);
@@ -13046,6 +13291,244 @@ int64_t mio_filter_points_warnings(char* buf, int64_t buflen) {
             throw std::invalid_argument("meshio++: negative warnings buffer length");
         return copy_string(capi_filter_points_warnings(), buf, buflen);
     });
+}
+
+static_assert(sizeof(mio_subsample_points_opts) == 120,
+              "mio_subsample_points_opts layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_subsample_points_opts, reserved) == 96,
+              "mio_subsample_points_opts: the reserved tail moved");
+
+namespace {
+std::string& capi_subsample_points_warnings() {
+    thread_local std::string warnings;
+    return warnings;
+}
+}  // namespace
+
+void mio_subsample_points_opts_init(mio_subsample_points_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_subsample_points_opts{};
+    opts->max_cells = 16000000;
+}
+
+mio_mesh* mio_subsample_points(const mio_mesh* mesh, const mio_subsample_points_opts* opts,
+                               int64_t* point_map) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        capi_require(opts, "meshio++: opts is NULL");
+        meshioplusplus::SubsamplePointsOptions options;
+        options.mCount = opts->count;
+        options.mMethod = static_cast<meshioplusplus::SubsampleMethod>(opts->method);
+        options.mSeed = opts->seed;
+        options.mStart = opts->start;
+        options.mHasBounds = opts->has_bounds != 0;
+        for (std::size_t k = 0; k < 6; ++k)
+            options.mBounds[k] = opts->bounds[k];
+        options.mMaxCells = opts->max_cells > 0 ? opts->max_cells : 16000000;
+        options.mRecordIds = opts->record_ids != 0;
+        meshioplusplus::SubsamplePointsResult r =
+            meshioplusplus::subsample_points(mesh->mMesh, options);
+        if (point_map)
+            std::copy(r.mPointMap.begin(), r.mPointMap.end(), point_map);
+        std::string& w = capi_subsample_points_warnings();
+        w.clear();
+        for (const std::string& s : r.mWarnings)
+            w += (w.empty() ? "" : "\n") + s;
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+int64_t mio_subsample_points_warnings(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(capi_subsample_points_warnings(), buf, buflen);
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Roadmap 9.1, 9.2 and 9.10: subdivision, units, CRS and surface booleans
+// ---------------------------------------------------------------------------
+
+static_assert(sizeof(mio_subdivide_surface_opts) == 64,
+              "mio_subdivide_surface_opts layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_subdivide_surface_opts, reserved) == 32,
+              "mio_subdivide_surface_opts: the reserved tail moved");
+
+namespace {
+std::string& capi_subdivide_surface_warnings() {
+    thread_local std::string warnings;
+    return warnings;
+}
+std::string& capi_convert_units_warnings() {
+    thread_local std::string warnings;
+    return warnings;
+}
+void capi_join_warnings(std::string& rOut, const std::vector<std::string>& rWarnings) {
+    rOut.clear();
+    for (const std::string& r_w : rWarnings)
+        rOut += (rOut.empty() ? "" : "\n") + r_w;
+}
+}  // namespace
+
+void mio_subdivide_surface_opts_init(mio_subdivide_surface_opts* opts) {
+    if (!opts)
+        return;
+    *opts = mio_subdivide_surface_opts{};
+    const meshioplusplus::SubdivideSurfaceOptions d;
+    opts->scheme = static_cast<int32_t>(d.mScheme);
+    opts->levels = d.mLevels;
+    opts->crease_angle = d.mCreaseAngle;
+    opts->preserve_boundary = d.mPreserveBoundary ? 1 : 0;
+    opts->interpolate_point_data = d.mInterpolatePointData ? 1 : 0;
+    opts->record_parent_ids = d.mRecordParentIds ? 1 : 0;
+}
+
+mio_mesh* mio_subdivide_surface(const mio_mesh* mesh, const mio_subdivide_surface_opts* opts,
+                                int64_t* num_crease_edges, int64_t* num_boundary_edges) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::SubdivideSurfaceOptions options;
+        if (opts) {
+            options.mScheme = capi_checked_enum<meshioplusplus::SubdivisionScheme>(
+                opts->scheme, MIO_SUBDIVIDE_CATMULL_CLARK, "subdivide_surface", "scheme");
+            options.mLevels = opts->levels;
+            options.mCreaseAngle = opts->crease_angle;
+            options.mPreserveBoundary = opts->preserve_boundary != 0;
+            options.mInterpolatePointData = opts->interpolate_point_data != 0;
+            options.mRecordParentIds = opts->record_parent_ids != 0;
+        }
+        meshioplusplus::SubdivideSurfaceResult r =
+            meshioplusplus::subdivide_surface(mesh->mMesh, options);
+        if (num_crease_edges)
+            *num_crease_edges = r.mNumCreaseEdges;
+        if (num_boundary_edges)
+            *num_boundary_edges = r.mNumBoundaryEdges;
+        capi_join_warnings(capi_subdivide_surface_warnings(), r.mWarnings);
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+int64_t mio_subdivide_surface_warnings(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(capi_subdivide_surface_warnings(), buf, buflen);
+    });
+}
+
+mio_status mio_set_field_unit(mio_mesh* mesh, const char* array, const char* unit) {
+    return guarded([&]() -> mio_status {
+        capi_require_arg(mesh, "mesh");
+        capi_require_arg(array, "array");
+        capi_require_arg(unit, "unit");
+        meshioplusplus::set_field_unit(mesh->mMesh, array,
+                                       meshioplusplus::field_unit_from_name(unit));
+        return MIO_OK;
+    });
+}
+
+int mio_field_unit(const mio_mesh* mesh, const char* array, double* out8) {
+    return guarded_ptr(-1, [&]() -> int {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        capi_require(array, "meshio++: array is NULL");
+        capi_require(out8, "meshio++: out8 is NULL");
+        meshioplusplus::FieldUnit unit;
+        if (!meshioplusplus::get_field_unit(mesh->mMesh, array, unit))
+            return 0;
+        out8[0] = unit.mScale;
+        for (std::size_t k = 0; k < 7; ++k)
+            out8[k + 1] = unit.mExponents[k];
+        return 1;
+    });
+}
+
+mio_mesh* mio_convert_units(const mio_mesh* mesh, const char* system, int strict,
+                            int64_t* num_arrays_converted) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        meshioplusplus::ConvertUnitsOptions options;
+        if (system && *system)
+            options.mSystem = system;
+        options.mStrict = strict != 0;
+        meshioplusplus::ConvertUnitsResult r = meshioplusplus::convert_units(mesh->mMesh, options);
+        if (num_arrays_converted)
+            *num_arrays_converted = r.mNumArraysConverted;
+        capi_join_warnings(capi_convert_units_warnings(), r.mWarnings);
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+int64_t mio_convert_units_warnings(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(capi_convert_units_warnings(), buf, buflen);
+    });
+}
+
+int64_t mio_mesh_crs(const mio_mesh* mesh, char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() -> int64_t {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative buffer length");
+        return copy_string(meshioplusplus::detail::mesh_crs(mesh->mMesh), buf, buflen);
+    });
+}
+
+mio_status mio_set_mesh_crs(mio_mesh* mesh, const char* crs) {
+    return guarded([&]() -> mio_status {
+        capi_require_arg(mesh, "mesh");
+        if (!crs || !*crs) {
+            if (mesh->mMesh.HasFieldData(meshioplusplus::detail::kCrsName))
+                mesh->mMesh =
+                    meshioplusplus::data_drop(mesh->mMesh, meshioplusplus::DataLocation::Field,
+                                              {meshioplusplus::detail::kCrsName});
+            return MIO_OK;
+        }
+        meshioplusplus::detail::set_mesh_crs(mesh->mMesh, crs);
+        return MIO_OK;
+    });
+}
+
+mio_mesh* mio_convert_coordinates_crs(const mio_mesh* mesh, const char* target_crs) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(mesh, "meshio++: mesh is NULL");
+        capi_require(target_crs, "meshio++: target_crs is NULL");
+        meshioplusplus::CoordinateOptions options;
+        options.mSystem = meshioplusplus::CoordinateSystem::Crs;
+        options.mTargetCrs = target_crs;
+        meshioplusplus::CoordinateResult r =
+            meshioplusplus::convert_coordinates(mesh->mMesh, options);
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+int mio_has_crs_provider(void) {
+    return meshioplusplus::crs_provider() ? 1 : 0;
+}
+
+mio_mesh* mio_mesh_boolean(const mio_mesh* a, const mio_mesh* b, int op, const char* backend,
+                           int64_t* num_triangles) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        capi_require(a, "meshio++: mesh a is NULL");
+        capi_require(b, "meshio++: mesh b is NULL");
+        meshioplusplus::MeshBooleanOptions options;
+        options.mOp = capi_checked_enum<meshioplusplus::BooleanOp>(op, MIO_BOOLEAN_INTERSECTION,
+                                                                   "mesh_boolean", "op");
+        if (backend)
+            options.mBackend = backend;
+        meshioplusplus::MeshBooleanResult r =
+            meshioplusplus::mesh_boolean(a->mMesh, b->mMesh, options);
+        if (num_triangles)
+            *num_triangles = r.mNumTriangles;
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+int mio_has_boolean_provider(void) {
+    return meshioplusplus::has_boolean_provider() ? 1 : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -13565,6 +14048,73 @@ mio_mesh* mio_critical_points(const mio_mesh* mesh, const mio_critical_points_op
             *num_saddles = r.mNumSaddles;
         return new mio_mesh{std::move(r.mMesh)};
     });
+}
+
+}  // extern "C"
+
+struct mio_cancel_token {
+    std::atomic<bool> mCancelled{false};
+};
+
+namespace {
+
+struct CapiProgressSlot {
+    mio_progress_cb mCb = nullptr;
+    void* mUserData = nullptr;
+    meshioplusplus::ProgressContext mCtx{};
+};
+
+thread_local CapiProgressSlot gCapiProgressSlot;
+
+bool capi_progress_trampoline(double Fraction, const char* pStage, void* pUserData) {
+    auto* pSlot = static_cast<CapiProgressSlot*>(pUserData);
+    return pSlot->mCb == nullptr || pSlot->mCb(Fraction, pStage, pSlot->mUserData) != 0;
+}
+
+}  // namespace
+
+extern "C" {
+
+mio_cancel_token* mio_cancel_token_create(void) {
+    return guarded_ptr<mio_cancel_token*>(nullptr, []() { return new mio_cancel_token(); });
+}
+
+void mio_cancel_token_cancel(mio_cancel_token* token) {
+    if (token)
+        token->mCancelled.store(true, std::memory_order_relaxed);
+}
+
+void mio_cancel_token_reset(mio_cancel_token* token) {
+    if (token)
+        token->mCancelled.store(false, std::memory_order_relaxed);
+}
+
+int mio_cancel_token_is_cancelled(const mio_cancel_token* token) {
+    return token && token->mCancelled.load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+void mio_cancel_token_free(mio_cancel_token* token) {
+    delete token;
+}
+
+void mio_set_progress_callback(mio_progress_cb cb, void* user_data, mio_cancel_token* token) {
+    if (!cb && !token) {
+        mio_clear_progress_callback();
+        return;
+    }
+    gCapiProgressSlot.mCb = cb;
+    gCapiProgressSlot.mUserData = user_data;
+    gCapiProgressSlot.mCtx.mCancel = token ? &token->mCancelled : nullptr;
+    gCapiProgressSlot.mCtx.mCallback = cb ? &capi_progress_trampoline : nullptr;
+    gCapiProgressSlot.mCtx.mUserData = cb ? &gCapiProgressSlot : nullptr;
+    meshioplusplus::set_progress_context(&gCapiProgressSlot.mCtx);
+}
+
+void mio_clear_progress_callback(void) {
+    gCapiProgressSlot.mCb = nullptr;
+    gCapiProgressSlot.mUserData = nullptr;
+    gCapiProgressSlot.mCtx = meshioplusplus::ProgressContext{};
+    meshioplusplus::set_progress_context(nullptr);
 }
 
 }  // extern "C"

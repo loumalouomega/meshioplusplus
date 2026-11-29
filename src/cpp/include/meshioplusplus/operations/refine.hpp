@@ -306,6 +306,10 @@ enum class RefineClosure {
     /// meaning of "propagate", and the only mode whose cost is bounded by the
     /// selection rather than by the mesh.
     Balanced = 2,
+    /// Mixed-type green closure (roadmap 9.6.2): closes a quadrilateral with
+    /// 1, 2-adjacent, or 3 split edges locally into conforming triangles (appended
+    /// as a `"triangle"` block) without propagating refinement across the mesh.
+    MixedGreen = 3,
 };
 
 /// The comparison in `RefineOptions`' `cell_data` predicate selector.
@@ -408,6 +412,12 @@ struct RefineOptions {
     /// the prolongation operator's weights, which `redgreen`/`propagate` would
     /// otherwise never expose.
     bool mRecordHierarchy = false;
+    /// Before a selective pass, merge transitional (green) sibling groups back
+    /// to their parents using the mesh's own hierarchy arrays (`refine:cell_id`,
+    /// `refine:parent_id`, `refine:level`, `refine:entity`), marking any
+    /// restored parent whose child was selected (roadmap 9.6.1). Requires
+    /// `mRecordHierarchy` (and `mRecordLevels`); throws by name otherwise.
+    bool mUndoGreenFirst = false;
 };
 
 /// The result of `refine`: the refined mesh plus the index maps.

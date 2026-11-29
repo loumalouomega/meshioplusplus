@@ -49,6 +49,55 @@
     ]
    }
   },
+  "CancelToken": {
+   "kind": "class",
+   "members": {
+    "__init__": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       }
+      ]
+     }
+    },
+    "cancel": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       }
+      ]
+     }
+    },
+    "is_cancelled": {
+     "kind": "property"
+    },
+    "reset": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       }
+      ]
+     }
+    }
+   },
+   "signature": {
+    "parameters": []
+   }
+  },
+  "CancelledError": {
+   "kind": "class",
+   "members": {},
+   "signature": null
+  },
   "CellBlock": {
    "kind": "class",
    "members": {
@@ -1888,6 +1937,91 @@
     ]
    }
   },
+  "SurfaceQuery": {
+   "kind": "class",
+   "members": {
+    "__init__": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "mesh"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "region"
+       }
+      ]
+     }
+    },
+    "cast_rays": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "origins"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "directions"
+       },
+       {
+        "default": "0.0",
+        "kind": "KEYWORD_ONLY",
+        "name": "max_distance"
+       },
+       {
+        "default": "False",
+        "kind": "KEYWORD_ONLY",
+        "name": "all_hits"
+       }
+      ]
+     }
+    },
+    "closest_points": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "points"
+       }
+      ]
+     }
+    },
+    "num_triangles": {
+     "kind": "property"
+    }
+   },
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "region"
+     }
+    ]
+   }
+  },
   "Tessellation": {
    "kind": "class",
    "members": {
@@ -3045,6 +3179,11 @@
       "default": "None",
       "kind": "KEYWORD_ONLY",
       "name": "region"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "all_hits"
      }
     ]
    }
@@ -3845,6 +3984,16 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "record_parent_ids"
+     },
+     {
+      "default": "2",
+      "kind": "KEYWORD_ONLY",
+      "name": "order"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "full"
      }
     ]
    }
@@ -3891,6 +4040,37 @@
       "default": "True",
       "kind": "KEYWORD_ONLY",
       "name": "record_coordinates"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "target_crs"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
+  "convert_units": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'SI'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "system"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "strict"
      },
      {
       "default": "False",
@@ -5663,6 +5843,21 @@
     ]
    }
   },
+  "field_unit": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "name"
+     }
+    ]
+   }
+  },
   "filter_points": {
    "kind": "function",
    "signature": {
@@ -5700,6 +5895,11 @@
       "default": "0.0",
       "kind": "KEYWORD_ONLY",
       "name": "min_distance"
+     },
+     {
+      "default": "'nearest'",
+      "kind": "KEYWORD_ONLY",
+      "name": "voxel_mode"
      },
      {
       "default": "False",
@@ -6659,6 +6859,12 @@
     ]
    }
   },
+  "graph_partitioner_names": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "grid": {
    "kind": "function",
    "signature": {
@@ -6700,7 +6906,19 @@
     "parameters": []
    }
   },
+  "has_boolean_provider": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_conduit": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_crs_provider": {
    "kind": "function",
    "signature": {
     "parameters": []
@@ -7027,6 +7245,11 @@
       "default": "'auto'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "model"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "return_operators"
      }
     ]
    }
@@ -7677,6 +7900,36 @@
     ]
    }
   },
+  "mesh_boolean": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "a"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "b"
+     },
+     {
+      "default": "'union'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "op"
+     },
+     {
+      "default": "''",
+      "kind": "KEYWORD_ONLY",
+      "name": "backend"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "mesh_cad_surface": {
    "kind": "function",
    "signature": {
@@ -7853,6 +8106,17 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
+     }
+    ]
+   }
+  },
+  "mesh_crs": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
      }
     ]
    }
@@ -8842,6 +9106,11 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "weights"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "connected_parts"
      }
     ]
    }
@@ -8882,6 +9151,11 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "weights"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "connected_parts"
      }
     ]
    }
@@ -9263,6 +9537,23 @@
    "kind": "function",
    "signature": {
     "parameters": []
+   }
+  },
+  "progress_context": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "callback"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cancel_token"
+     }
+    ]
    }
   },
   "project_to_cad": {
@@ -9685,6 +9976,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "record_hierarchy"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "undo_green_first"
      }
     ]
    }
@@ -10991,6 +11287,40 @@
     ]
    }
   },
+  "set_field_unit": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "name"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "unit"
+     }
+    ]
+   }
+  },
+  "set_mesh_crs": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "crs"
+     }
+    ]
+   }
+  },
   "shortest_path": {
    "kind": "function",
    "signature": {
@@ -11754,6 +12084,52 @@
       "default": "False",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "record_parent_ids"
+     }
+    ]
+   }
+  },
+  "subdivide_surface": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'loop'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "scheme"
+     },
+     {
+      "default": "1",
+      "kind": "KEYWORD_ONLY",
+      "name": "levels"
+     },
+     {
+      "default": "60.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "crease_angle"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "preserve_boundary"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "interpolate_point_data"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "record_parent_ids"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
      }
     ]
    }
@@ -12785,6 +13161,7 @@
       "name": "coarse"
      },
      {
+      "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "fine"
      },

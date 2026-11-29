@@ -264,3 +264,7 @@ Indices are 1-based, like every other Fortran accessor, and handles are freed ex
 `seq%resample(out_path, times [, method, clamp, blend_points, out_format, stat, errmsg])` resamples onto new times (`method` `'linear'`, `'nearest'` or `'previous'`), and the module function `mio_blend_steps(a, b, w [, blend_points, stat, errmsg])` blends two steps of one topology into a new mesh. See [Resampling onto new times](sequences.md#resampling-onto-new-times).
 
 See [sequences](sequences.md) for the ordering rule, the time-value precedence and the streaming guarantee.
+
+## Subdivision, units, CRS, booleans and the surface query
+
+`mesh%subdivide_surface(scheme=MIO_SUBDIVIDE_LOOP, levels=, crease_angle=, ...)`, `mesh%set_field_unit(array, unit)`, `mesh%field_unit(array, unit8)` (a logical), `mesh%convert_units(system=, strict=)`, `mesh%crs()`, `mesh%set_crs(crs)`, `mesh%convert_coordinates_crs(target)`, `mio_has_crs_provider()`, `mio_mesh_boolean(a, b, op=MIO_BOOLEAN_UNION, backend=)`, `mio_has_boolean_provider()`, `mio_undo_green_fine(fine)`, and `type(mio_surface_query)` (`create(mesh, region=)`, `cast_rays`, `closest_points`, `num_triangles`, `free`; indices 1-based). `mesh%refine` gains `undo_green_first` and the `"mixed_green"` closure, `mesh%partition` `connected_parts`, and `mesh%convert_cells` `order` and `full`. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).

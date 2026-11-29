@@ -143,6 +143,7 @@ export default defineConfig({
               { text: "Affine transform", link: "/transform" },
               { text: "Rigid registration (ICP)", link: "/registration" },
               { text: "Cylindrical and spherical coordinates", link: "/coordinates" },
+              { text: "Physical units and CRS", link: "/units" },
               { text: "Convex hull and planar Delaunay", link: "/hull" },
               { text: "Reflection (mirror)", link: "/mirror" },
               { text: "Flipping normals", link: "/flip_normals" },
@@ -160,6 +161,7 @@ export default defineConfig({
             items: [
               { text: "Refinement (uniform and adaptive)", link: "/refine" },
               { text: "Green-element undo", link: "/undo_green" },
+              { text: "Smooth subdivision surfaces", link: "/subdivide_surface" },
               { text: "Polyhedral refinement (subdivide)", link: "/subdivide" },
               { text: "Polyhedral coarsening (agglomerate)", link: "/agglomerate" },
               { text: "Tetrahedral ⇄ polyhedral (tet_to_poly)", link: "/tet_poly" },
@@ -285,6 +287,7 @@ export default defineConfig({
           { text: "Point-cloud normals", link: "/point_normals" },
           { text: "Mass properties", link: "/mass_properties" },
           { text: "Ray casting and point location", link: "/ray_queries" },
+          { text: "Surface booleans", link: "/mesh_boolean" },
           { text: "Point-cloud conditioning", link: "/filter_points" },
           { text: "Surface reconstruction", link: "/reconstruct_surface" },
           { text: "Surface repair", link: "/repair" },

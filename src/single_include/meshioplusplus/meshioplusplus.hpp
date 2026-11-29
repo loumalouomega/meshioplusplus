@@ -6811,6 +6811,20 @@ struct Unsupported : std::runtime_error {
     explicit Unsupported(const std::string& rMsg) : std::runtime_error(rMsg) {}
 };
 
+/**
+ * @brief Thrown when a long-running operation is cancelled cooperatively.
+ *
+ * Raised by `progress_checkpoint()` when the active thread-local
+ * `ProgressContext`'s cancel flag is set or its progress callback returns
+ * `false`. Maps to `MIO_ERR_CANCELLED` in the C API and to
+ * `meshioplusplus.CancelledError` (or `KeyboardInterrupt` on `SIGINT`) in
+ * Python.
+ */
+struct CancelledError : std::runtime_error {
+    CancelledError() : std::runtime_error("operation cancelled") {}
+    explicit CancelledError(const std::string& rMsg) : std::runtime_error(rMsg) {}
+};
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/exceptions.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/detail/binary_stream.hpp =====
@@ -8130,6 +8144,55 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/detail/compressed_input.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/crs.hpp =====
+/**
+ * @file detail/crs.hpp
+ * @brief Georeferencing coordinate reference system metadata (`field_data["meshio:crs"]`,
+ * roadmap 9.10.2). Stores a WKT2 or `EPSG:<code>` string as UInt8 bytes.
+ */
+
+// System includes
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The `field_data` key storing a mesh's CRS as UTF-8 UInt8 bytes (e.g. `"EPSG:4326"` or WKT2).
+inline constexpr const char* kCrsName = "meshio:crs";
+
+/// Return the CRS string stored on @p rMesh, or empty string when absent.
+inline std::string mesh_crs(const Mesh& rMesh) {
+    if (!rMesh.HasFieldData(kCrsName))
+        return {};
+    const NDArray& a = rMesh.FieldData(kCrsName);
+    if (is_float_dtype(a.Dtype()) || a.Size() == 0)
+        return {};
+    // The bytes are UInt8 as written, but a backend may widen integer field
+    // data (NATIVE keeps every integer array as Int64), so read any integer
+    // dtype element by element.
+    std::string out(a.Size(), '\0');
+    for (std::size_t i = 0; i < a.Size(); ++i)
+        out[i] = static_cast<char>(static_cast<unsigned char>(read_int(a, i)));
+    while (!out.empty() && out.back() == '\0')
+        out.pop_back();
+    return out;
+}
+
+/// Record @p rCrs (WKT2 or `EPSG:<code>`) on @p rMesh under `field_data["meshio:crs"]`.
+inline void set_mesh_crs(Mesh& rMesh, const std::string& rCrs) {
+    NDArray a = NDArray::Uninit(DType::UInt8, {rCrs.size()});
+    if (!rCrs.empty())
+        std::memcpy(a.As<std::uint8_t>(), rCrs.data(), rCrs.size());
+    rMesh.AddFieldData(kCrsName, std::move(a));
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/detail/crs.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/data_common.hpp =====
 /**
  * @file operations/data_common.hpp
@@ -11586,12 +11649,13 @@ namespace meshioplusplus {
 enum class ConvertCellsMode {
     Linearize,   ///< Higher-order cells -> their linear base (drops mid nodes).
     Simplexify,  ///< Cells -> simplices of the same topological dimension.
-    Elevate,     ///< Linear cells -> serendipity quadratic (adds mid-edge nodes).
+    Elevate,     ///< Promote cells to target polynomial order (default 2, serendipity or full).
+    Reduce,      ///< Reduce higher-order cells to a lower polynomial order (roadmap 9.5).
 };
 
 /**
  * @brief Parse a mode name into a `ConvertCellsMode`.
- * @param rName one of `"linearize"`, `"simplexify"`, `"elevate"`.
+ * @param rName one of `"linearize"`, `"simplexify"`, `"elevate"`, `"reduce"`.
  * @return the matching mode.
  * @throws std::invalid_argument on an unknown name.
  */
@@ -11606,6 +11670,11 @@ struct ConvertCellsOptions {
     /// block* (blocks correspond 1:1). Mainly useful under `Simplexify`, where
     /// several children share a parent.
     bool mRecordParentIds = false;
+    /// Target polynomial order for `Elevate` (>= 2, default 2) and `Reduce` (>= 1, default 1).
+    int mOrder = 2;
+    /// For order-2 `Elevate`, emit full-Lagrange (`quad9`, `hexahedron27`, `wedge18`)
+    /// instead of serendipity (`quad8`, `hexahedron20`, `wedge15`). Always true for order >= 3.
+    bool mFull = false;
 };
 
 /// The result of `convert_cells`: the converted mesh plus the index maps.
@@ -27177,16 +27246,20 @@ struct CastRaysOptions {
     double mMaxDistance = 0.0;
     /// Restrict the surface to this named `Cell` region; empty takes every surface cell.
     std::string mRegion;
+    /// When `true`, return every crossing along each ray in CSR layout (`mRayOffset`).
+    bool mAllHits = false;
 };
 
-/// One entry per ray, in the order the rays were given.
+/// One entry per ray (or per hit when `mAllHits` is `true`, indexed by `mRayOffset`).
 struct CastRaysResult {
     std::vector<std::uint8_t> mHit;
-    std::vector<double> mDistance;    ///< `NaN` on a miss.
-    std::vector<double> mPoint;       ///< Three per ray; `NaN` on a miss.
-    std::vector<double> mNormal;      ///< Three per ray, unit; `NaN` on a miss.
-    std::vector<std::int64_t> mCell;  ///< Global input cell; -1 on a miss.
+    std::vector<double> mDistance;    ///< `NaN` on a miss (nearest mode); per hit when `mAllHits`.
+    std::vector<double> mPoint;       ///< Three per ray (or per hit when `mAllHits`).
+    std::vector<double> mNormal;      ///< Three per ray (or per hit), unit.
+    std::vector<std::int64_t> mCell;  ///< Global input cell; -1 on a miss (nearest mode).
     std::int64_t mNumHits = 0;
+    /// CSR offsets of length `num_rays + 1` when `mAllHits` is `true`; empty otherwise.
+    std::vector<std::int64_t> mRayOffset;
 };
 
 /**
@@ -27886,10 +27959,11 @@ inline constexpr const char* kCylindricalCoordsName = "coords:cylindrical";
 /// Point data: Float64 `(n, 3)`, `(r, theta, phi)` about the axis.
 inline constexpr const char* kSphericalCoordsName = "coords:spherical";
 
-/// The curvilinear system.
+/// The curvilinear or georeferencing coordinate system.
 enum class CoordinateSystem : std::int32_t {
     Cylindrical = 0,
     Spherical = 1,
+    Crs = 2,
 };
 
 /// What `convert_coordinates` converts, and about what.
@@ -27907,6 +27981,8 @@ struct CoordinateOptions {
     bool mInverse = false;
     /// Attach `coords:cylindrical` / `coords:spherical`.
     bool mRecordCoordinates = true;
+    /// Target CRS string (`"EPSG:<code>"` or WKT2) when `mSystem == CoordinateSystem::Crs`.
+    std::string mTargetCrs;
 };
 
 /// What `convert_coordinates` did.
@@ -28291,6 +28367,10 @@ enum class RefineClosure {
     /// meaning of "propagate", and the only mode whose cost is bounded by the
     /// selection rather than by the mesh.
     Balanced = 2,
+    /// Mixed-type green closure (roadmap 9.6.2): closes a quadrilateral with
+    /// 1, 2-adjacent, or 3 split edges locally into conforming triangles (appended
+    /// as a `"triangle"` block) without propagating refinement across the mesh.
+    MixedGreen = 3,
 };
 
 /// The comparison in `RefineOptions`' `cell_data` predicate selector.
@@ -28393,6 +28473,12 @@ struct RefineOptions {
     /// the prolongation operator's weights, which `redgreen`/`propagate` would
     /// otherwise never expose.
     bool mRecordHierarchy = false;
+    /// Before a selective pass, merge transitional (green) sibling groups back
+    /// to their parents using the mesh's own hierarchy arrays (`refine:cell_id`,
+    /// `refine:parent_id`, `refine:level`, `refine:entity`), marking any
+    /// restored parent whose child was selected (roadmap 9.6.1). Requires
+    /// `mRecordHierarchy` (and `mRecordLevels`); throws by name otherwise.
+    bool mUndoGreenFirst = false;
 };
 
 /// The result of `refine`: the refined mesh plus the index maps.
@@ -31131,6 +31217,12 @@ MESHIOPLUSPLUS_API FeatureEdgeResult feature_edges(const Mesh& rMesh,
 
 namespace meshioplusplus {
 
+/// How voxel-grid thinning represents each occupied cube (roadmap 9.9.1).
+enum class VoxelMode : std::int32_t {
+    Nearest = 0,  ///< Keep the real input point nearest the cube's mean (default).
+    Average = 1,  ///< Emit the mean of each cube's coordinates and float arrays (`mPointMap` = -1).
+};
+
 /// Which steps `filter_points` runs and how strictly.
 struct PointFilterOptions {
     /// Statistical outlier removal: neighbours per mean distance; 0 is off.
@@ -31145,6 +31237,8 @@ struct PointFilterOptions {
     double mVoxelSize = 0.0;
     /// Poisson-disk thinning: the minimum distance between kept points; 0 is off.
     double mMinDistance = 0.0;
+    /// Voxel thinning representative: nearest real point or cube mean.
+    VoxelMode mVoxelMode = VoxelMode::Nearest;
 };
 
 /// What `filter_points` kept.
@@ -33827,6 +33921,12 @@ MESHIOPLUSPLUS_API NurbsInfo iga_remove_knots(const NurbsInfo& rInfo, std::size_
                                               const std::vector<double>& rKnots, double Tolerance,
                                               IgaRemoveKnotsReport* pReport = nullptr);
 
+/// Knot removal on a face of a B-rep model (roadmap 9.8.7).
+MESHIOPLUSPLUS_API BrepInfo iga_remove_knots(const BrepInfo& rInfo, std::size_t Face,
+                                             std::int32_t Direction,
+                                             const std::vector<double>& rKnots, double Tolerance,
+                                             IgaRemoveKnotsReport* pReport = nullptr);
+
 /// What `iga_closest_point` found, one row per query point.
 struct IgaClosestPoint {
     /// Float64 `(N, d)`: the parameters of the closest point on the patch.
@@ -33838,45 +33938,48 @@ struct IgaClosestPoint {
 };
 
 /**
- * @brief The point of patch @p Patch closest to each of @p rPoints (roadmap 9.8.4).
+ * @brief The point of patch @p Patch closest to each of @p rPoints (roadmap 9.8.4, 9.8.6).
  *
- * For a curve (one parametric direction, in 1, 2 or 3 space dimensions) or a
- * surface (two directions, in 2 or 3), rational or not: a lattice of samples
- * (`degree + 1` per knot span and direction, at most about 64 per direction on
- * a surface) seeds a Newton iteration on `|x(u) - p|^2` with the exact second
- * derivatives (`iga_evaluate` with `Derivatives = 2`), clamped to the knot
- * range (a point beyond the patch's edge lands on the edge), falling back on
- * Gauss-Newton where the Hessian is not positive definite and halving the step
- * until the distance drops; the three nearest samples seed three runs and the
- * closest result wins, so a point near a fold of the patch usually finds the
- * global minimum, though a global guarantee is not given. Each point is
- * independent and the result does not depend on the thread count. A volume
- * (three directions) is refused: the closest point of a solid is the point
- * itself unless it is outside, and that is a different problem.
+ * Supports curves (1D), surfaces (2D), and volumes (3D), rational or not.
+ * For a volume, points inside the solid converge to themselves with distance 0;
+ * exterior points clamp onto the boundary.
  * @param rPoints Float64 `(N, space dim)`, finite.
- * @throws std::invalid_argument for a bad patch, a volume, or points that are
- *         not Float64 `(N, space dim)` and finite.
+ * @throws std::invalid_argument for a bad patch, or points that are not
+ *         Float64 `(N, space dim)` and finite.
  */
 MESHIOPLUSPLUS_API IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                                                      const NDArray& rPoints);
 
+/// Closest point on a face of a B-rep model (roadmap 9.8.7).
+MESHIOPLUSPLUS_API IgaClosestPoint iga_closest_point(const BrepInfo& rInfo, std::size_t Face,
+                                                     const NDArray& rPoints);
+
 /**
  * @brief Bezier extraction of one patch (roadmap 9.8.2): the patch as VTK Bezier cells.
- *
- * Every interior knot is inserted up to multiplicity `p` in each direction
- * (exactly, on the homogeneous net, so a rational patch stays exact), and the
- * refined net is cut at its nonzero knot spans: one `VTK_BEZIER_CURVE`,
- * `VTK_BEZIER_QUADRILATERAL` or `VTK_BEZIER_HEXAHEDRON` cell per span product,
- * with `(p+1)^dim` points in VTK's Lagrange node order, in Cartesian
- * coordinates (the homogeneous values divided by the weight). Points are not
- * shared between cells. Cell data `HigherOrderDegrees` (Float64, `(cells, 3)`,
- * unused directions 0), `iga:patch` and `iga:span` (as `iga_sample` writes
- * them); point data `RationalWeights` when the patch is rational (any weight
- * other than 1) and one array per NURBS field.
- * @throws std::invalid_argument for a bad patch index or patch, or unequal
- *         degrees in the patch's directions (elevate with `iga_elevate_degree`).
  */
 MESHIOPLUSPLUS_API Mesh iga_bezier_extract(const NurbsInfo& rInfo, std::size_t Patch);
+
+/// Bezier extraction of a face of a B-rep model (roadmap 9.8.7).
+MESHIOPLUSPLUS_API Mesh iga_bezier_extract(const BrepInfo& rInfo, std::size_t Face);
+
+/// Bezier cells plus per-element extraction operators (roadmap 9.8.5).
+struct IgaBezierExtraction {
+    /// The extracted VTK Bezier mesh (identical to `iga_bezier_extract`).
+    Mesh mMesh;
+    /// Per element: Float64 `(nn, nn)` extraction matrix `C^e` (B-spline -> Bernstein,
+    /// in tensor-product basis order) such that `N^e = C^e * B` and `P_bezier = (C^e)^T * P`.
+    std::vector<NDArray> mOperators;
+    /// Per element: Int64 `(nn,)` flat control-point indices into the patch's control net.
+    std::vector<NDArray> mElementControlPoints;
+};
+
+/// Bezier extraction returning both cells and per-element extraction operators (roadmap 9.8.5).
+MESHIOPLUSPLUS_API IgaBezierExtraction iga_bezier_extract_operators(const NurbsInfo& rInfo,
+                                                                    std::size_t Patch);
+
+/// Bezier extraction with operators on a B-rep face (roadmap 9.8.5, 9.8.7).
+MESHIOPLUSPLUS_API IgaBezierExtraction iga_bezier_extract_operators(const BrepInfo& rInfo,
+                                                                    std::size_t Face);
 
 /// Sample a B-rep as `sample_brep` does (`mSubdivisions`, `mTrimSamples`, `mTrim`, `mEdges`).
 MESHIOPLUSPLUS_API Mesh iga_sample(const BrepInfo& rInfo, const IgaSampleOptions& rOptions = {});
@@ -34924,6 +35027,55 @@ MESHIOPLUSPLUS_API MergeResult merge(const std::vector<const Mesh*>& rMeshes, co
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/merge.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/mesh_boolean.hpp =====
+/**
+ * @file operations/mesh_boolean.hpp
+ * @brief Watertight surface mesh boolean operations (`Union`, `Difference`,
+ * `Intersection`) dispatched through a registered `BooleanProvider`
+ * (e.g. Manifold, Apache-2.0; roadmap 9.1).
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Boolean set operation on two watertight triangle surfaces.
+enum class BooleanOp : std::int32_t {
+    Union = 0,
+    Difference = 1,
+    Intersection = 2,
+};
+
+/// Parse `"union"`, `"difference"` / `"subtract"`, or `"intersection"` / `"intersect"`.
+MESHIOPLUSPLUS_API BooleanOp boolean_op_from_name(const std::string& rName);
+
+/// Options for `mesh_boolean`.
+struct MeshBooleanOptions {
+    BooleanOp mOp = BooleanOp::Union;
+    /// Optional provider name; empty selects the default registered `BooleanProvider`.
+    std::string mBackend;
+};
+
+/// Result of `mesh_boolean`.
+struct MeshBooleanResult {
+    Mesh mMesh;
+    std::string mBackend;
+    std::int64_t mNumTriangles = 0;
+};
+
+/// Perform a surface boolean operation on two closed triangle meshes.
+MESHIOPLUSPLUS_API MeshBooleanResult mesh_boolean(const Mesh& rA, const Mesh& rB,
+                                                  const MeshBooleanOptions& rOptions = {});
+
+/// Whether a `BooleanProvider` is currently registered.
+MESHIOPLUSPLUS_API bool has_boolean_provider() noexcept;
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/mesh_boolean.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/mesh_cad.hpp =====
 /**
  * @file operations/mesh_cad.hpp
@@ -37452,6 +37604,14 @@ struct PartitionOptions {
     /// (`""` = unweighted). SFC cuts the weight prefix sum; KaHIP receives it
     /// as vertex weights (scaled to positive integers).
     std::string mWeightsKey;
+    /// Optional provider name (`"sfc"`, `"auto"`, `"kahip"`, `"metis"`, `"scotch"`,
+    /// or any registered `GraphPartitionerProvider`; roadmap 9.7.1). When non-empty,
+    /// overrides `mMethod`.
+    std::string mMethodName;
+    /// Post-pass ensuring every non-empty part is a single facet-connected component
+    /// by reassigning disconnected islands to the neighbour sharing the most facets
+    /// (roadmap 9.7.3).
+    bool mConnectedParts = false;
 };
 
 /// One piece of a partition.
@@ -43341,6 +43501,145 @@ MESHIOPLUSPLUS_API SubdivideResult subdivide(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/subdivide.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/subdivide_surface.hpp =====
+/**
+ * @file operations/subdivide_surface.hpp
+ * @brief Smooth subdivision surfaces: Loop (triangles) and Catmull-Clark
+ * (triangles, quads, polygons -> quads) with Hoppe-style crease and boundary
+ * preservation (roadmap 9.2).
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Attached Int64 `cell_data` array recording each child's input cell index.
+inline constexpr const char* kSubdivideParentCellName = "subdivide:parent_cell";
+
+/// Smooth subdivision scheme for `subdivide_surface`.
+enum class SubdivisionScheme : std::int32_t {
+    Loop = 0,         ///< Loop triangle subdivision (1987); triangles only.
+    CatmullClark = 1  ///< Catmull-Clark subdivision (1978); polygonal -> quads.
+};
+
+/// Parse `"loop"` or `"catmull_clark"` / `"catmull-clark"` / `"cc"`.
+MESHIOPLUSPLUS_API SubdivisionScheme subdivision_scheme_from_name(const std::string& rName);
+
+/// Options for `subdivide_surface`.
+struct SubdivideSurfaceOptions {
+    /// Subdivision scheme (`Loop` or `CatmullClark`).
+    SubdivisionScheme mScheme = SubdivisionScheme::Loop;
+    /// Number of subdivision levels (>= 0; 0 returns a copy).
+    int mLevels = 1;
+    /// Dihedral angle threshold in degrees for automatic sharp creases (<= 0 or >= 180 disables).
+    double mCreaseAngle = 60.0;
+    /// Apply crease/boundary rules to open boundary edges (corners pinned).
+    bool mPreserveBoundary = true;
+    /// Interpolate floating-point `point_data` using the subdivision weights.
+    bool mInterpolatePointData = true;
+    /// Attach Int64 `subdivide:parent_cell` recording each child's input cell index.
+    bool mRecordParentIds = false;
+};
+
+/// Result of `subdivide_surface`.
+struct SubdivideSurfaceResult {
+    Mesh mMesh;
+    std::int64_t mNumCreaseEdges = 0;
+    std::int64_t mNumBoundaryEdges = 0;
+    std::vector<std::string> mWarnings;
+};
+
+/// Apply smooth Loop or Catmull-Clark subdivision to a surface mesh.
+MESHIOPLUSPLUS_API SubdivideSurfaceResult
+subdivide_surface(const Mesh& rMesh, const SubdivideSurfaceOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/subdivide_surface.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/subsample_points.hpp =====
+/**
+ * @file operations/subsample_points.hpp
+ * @brief Count-driven point-cloud subsampling (roadmap 9.9.2).
+ *
+ * `subsample_points(mesh, options)` selects exactly `mCount` points from
+ * `mesh` (optionally restricted to an axis-aligned box `mBounds`) in
+ * selection order using one of three methods:
+ *
+ * - `Farthest`: exact greedy farthest-point sampling (`detail/farthest_points.hpp`),
+ *   deterministic given `mStart`.
+ * - `Grid`: isotropic lattice refinement picking the nearest-to-centre
+ *   representative of each occupied cell, followed by farthest-point sampling
+ *   over those representatives.
+ * - `Random`: uniform random draw without replacement seeded by `mSeed`.
+ *
+ * The output is a point cloud carrying one `vertex` block, gathered
+ * `point_data`, copied `field_data`, and remapped `Point` regions (empty
+ * groups kept). Non-vertex cells, `cell_data`, and `Cell`/`Side` regions are
+ * dropped with warnings. Setting `mRecordIds = true` attaches
+ * `budget:original_point_id`.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The point_data array attached when `mRecordIds` is `true`.
+inline constexpr const char* kBudgetOriginalPointIdName = "budget:original_point_id";
+
+/// Selection method for `subsample_points`.
+enum class SubsampleMethod : std::int32_t {
+    Farthest = 0,
+    Grid = 1,
+    Random = 2,
+};
+
+/// Options for `subsample_points`.
+struct SubsamplePointsOptions {
+    /// Number of points to select (>= 1, <= number of candidates).
+    std::int64_t mCount = 0;
+    /// Selection method (`Farthest`, `Grid`, or `Random`).
+    SubsampleMethod mMethod = SubsampleMethod::Farthest;
+    /// Seed for `Random` and for `mStart < 0`.
+    std::int64_t mSeed = 0;
+    /// Index of the first selected point for `Farthest`/`Grid`; `< 0` draws from `mSeed`.
+    std::int64_t mStart = 0;
+    /// When `true`, restrict candidates to `[xlo, ylo, zlo, xhi, yhi, zhi]`.
+    bool mHasBounds = false;
+    std::array<double, 6> mBounds{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    /// Lattice cell ceiling for `Grid` (default matches Python `DEFAULT_MAX_CELLS`).
+    std::int64_t mMaxCells = 16000000;
+    /// Attach `budget:original_point_id` to `point_data`.
+    bool mRecordIds = false;
+};
+
+/// Output of `subsample_points`.
+struct SubsamplePointsResult {
+    Mesh mMesh;
+    /// Selected input point indices in selection order.
+    std::vector<std::int64_t> mPointMap;
+    std::vector<std::string> mWarnings;
+};
+
+/**
+ * @brief Select a fixed count of points and return them as a point cloud.
+ * @throws std::invalid_argument on invalid count, method, bounds, start index,
+ *         or too few distinct positions / lattice cells.
+ */
+MESHIOPLUSPLUS_API SubsamplePointsResult subsample_points(const Mesh& rMesh,
+                                                          const SubsamplePointsOptions& rOptions);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/subsample_points.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/surface.hpp =====
 /**
  * @file operations/surface.hpp
@@ -43452,6 +43751,68 @@ MESHIOPLUSPLUS_API Mesh surface_extract(const Mesh& rMesh, bool forceFaceMode, b
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/surface.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/surface_query.hpp =====
+/**
+ * @file operations/surface_query.hpp
+ * @brief A reusable surface query handle (roadmap 9.3.2): builds a surface's
+ * triangle soup and its bounding-volume hierarchies once, then answers many
+ * batches of ray casts and closest-point queries against them.
+ *
+ * `cast_rays(mesh, ...)` is `SurfaceQuery(mesh, region).CastRays(...)`, so a
+ * batch answered through the handle is bit-identical to the one-shot call.
+ * The handle owns copies of everything it needs: the mesh may change or go
+ * away after construction. It is safe to query from several threads at once.
+ */
+
+// System includes
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// The nearest point on the surface to each query point.
+struct SurfaceClosestResult {
+    std::vector<double> mPoint;       ///< Three per query point.
+    std::vector<double> mDistance;    ///< Unsigned distance, one per query point.
+    std::vector<std::int64_t> mCell;  ///< Global input cell of the nearest point.
+};
+
+/// A surface's triangle soup and hierarchies, built once (roadmap 9.3.2).
+class MESHIOPLUSPLUS_API SurfaceQuery {
+public:
+    /// The triangle, quad and polygon cells of @p rMesh, or only those of the
+    /// cell region @p rRegion. Throws `std::invalid_argument` on an unknown
+    /// region or a mesh with no surface cell.
+    explicit SurfaceQuery(const Mesh& rMesh, const std::string& rRegion = "");
+    ~SurfaceQuery();
+    SurfaceQuery(SurfaceQuery&& rOther) noexcept;
+    SurfaceQuery& operator=(SurfaceQuery&& rOther) noexcept;
+    SurfaceQuery(const SurfaceQuery&) = delete;
+    SurfaceQuery& operator=(const SurfaceQuery&) = delete;
+
+    /// The surface's triangles (quads and polygons fanned).
+    std::size_t NumTriangles() const noexcept;
+
+    /// `cast_rays` against this surface; `rOptions.mRegion` must be empty (the
+    /// region was chosen at construction).
+    CastRaysResult CastRays(const std::vector<double>& rOrigins,
+                            const std::vector<double>& rDirections,
+                            const CastRaysOptions& rOptions = {}) const;
+
+    /// The nearest surface point to each point of @p rPoints (three numbers each).
+    SurfaceClosestResult ClosestPoints(const std::vector<double>& rPoints) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/surface_query.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/tensor_invariants.hpp =====
 /**
  * @file operations/tensor_invariants.hpp
@@ -44341,8 +44702,93 @@ struct UndoGreenResult {
  */
 MESHIOPLUSPLUS_API UndoGreenResult undo_green(const Mesh& rCoarse, const Mesh& rFine);
 
+/**
+ * @brief Restore `rFine`'s transitional (green) cells back to their parent
+ * cells without needing the coarse mesh (roadmap 9.6.1).
+ *
+ * Uses `refine:cell_id`, `refine:parent_id`, `refine:level` and `refine:entity`
+ * to identify green sibling groups and reconstruct each parent's corners
+ * directly from its children. Supports multi-level hierarchies.
+ * @throws std::invalid_argument if `rFine` lacks the required hierarchy arrays.
+ */
+MESHIOPLUSPLUS_API UndoGreenResult undo_green(const Mesh& rFine);
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/undo_green.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/units.hpp =====
+/**
+ * @file operations/units.hpp
+ * @brief Per-field physical unit metadata (`field_data["meshio:unit:<array>"]`)
+ * and consistent unit-system conversion (`convert_units`; roadmap 9.10.1).
+ *
+ * Each declared field unit is stored as 8 float64 values:
+ * `[scale_to_SI, m, kg, s, K, A, mol, cd]`.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Prefix for per-array unit entries in `field_data`: `meshio:unit:<array>`.
+inline constexpr const char* kFieldUnitPrefix = "meshio:unit:";
+
+/// A physical unit represented as an SI scale factor + 7 SI base exponents
+/// `[m, kg, s, K, A, mol, cd]`.
+struct FieldUnit {
+    double mScale = 1.0;
+    std::array<double, 7> mExponents{0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+};
+
+/// Parse a common unit name (`"m"`, `"mm"`, `"Pa"`, `"MPa"`, `"GPa"`, `"N"`,
+/// `"m/s"`, `"kg/m^3"`, `"t/mm^3"`, `"1"`, ...) into its SI scale and exponents.
+MESHIOPLUSPLUS_API FieldUnit field_unit_from_name(const std::string& rName);
+
+/// A unit as a file states it: `field_unit_from_name` after trimming blanks and
+/// NULs, reading a digit after a letter as an exponent (`"kg/m3"`) and ignoring
+/// case (`"M/S"`). Returns false, leaving @p rOut untouched, when the text names
+/// no known unit -- for the format readers that carry a unit string per field.
+MESHIOPLUSPLUS_API bool field_unit_from_text(const std::string& rText, FieldUnit& rOut);
+
+/// The name `field_unit_from_name` maps to @p rUnit, or empty when it knows none
+/// -- for the format writers that state a unit string per field.
+MESHIOPLUSPLUS_API std::string field_unit_name(const FieldUnit& rUnit);
+
+/// Attach `field_data["meshio:unit:" + rArrayName]` as Float64(8).
+MESHIOPLUSPLUS_API void set_field_unit(Mesh& rMesh, const std::string& rArrayName,
+                                       const FieldUnit& rUnit);
+
+/// Read `field_data["meshio:unit:" + rArrayName]`; returns false if absent or malformed.
+MESHIOPLUSPLUS_API bool get_field_unit(const Mesh& rMesh, const std::string& rArrayName,
+                                       FieldUnit& rOut);
+
+/// Options for `convert_units`.
+struct ConvertUnitsOptions {
+    /// Target consistent unit system: `"SI"`, `"mm-t-s"`, `"mm-kg-ms"`, `"cm-g-s"`, `"mm-g-ms"`.
+    std::string mSystem = "SI";
+    /// When true (default), throw if any point_data or cell_data array lacks a declared unit.
+    /// When false, leave undeclared arrays untouched and record a warning.
+    bool mStrict = true;
+};
+
+/// Result of `convert_units`.
+struct ConvertUnitsResult {
+    Mesh mMesh;
+    std::int64_t mNumArraysConverted = 0;
+    std::vector<std::string> mWarnings;
+};
+
+/// Convert mesh coordinates (`meshio:length_unit`) and all declared fields to `rOptions.mSystem`.
+MESHIOPLUSPLUS_API ConvertUnitsResult convert_units(const Mesh& rMesh,
+                                                    const ConvertUnitsOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/units.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/untangle.hpp =====
 /**
  * @file operations/untangle.hpp
@@ -45089,6 +45535,96 @@ T parallel_exclusive_scan(const U* pIn, std::size_t n, T* pOut, T init) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/parallel.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/progress.hpp =====
+/**
+ * @file progress.hpp
+ * @brief Thread-local cooperative cancellation and progress reporting.
+ *
+ * Long-running operations call `progress_checkpoint()` at outer-pass and
+ * stage boundaries (never inside per-cell inner loops). When no
+ * `ProgressContext` is active on the calling thread, the check reduces to a
+ * single null-pointer test with negligible overhead. Passing the context via
+ * a scoped thread-local guard (`ScopedProgressContext`) avoids adding fields
+ * to every operation's options struct.
+ */
+
+// System includes
+#include <atomic>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief C-compatible progress callback signature.
+ *
+ * @param Fraction Progress in `[0.0, 1.0]` (or `< 0.0` when indeterminate).
+ * @param pStage Non-null NUL-terminated stage label (may be empty `""`).
+ * @param pUserData Caller-owned opaque pointer forwarded unchanged.
+ * @return `true` to continue, `false` to request cancellation.
+ */
+using ProgressCallbackFn = bool (*)(double Fraction, const char* pStage, void* pUserData);
+
+/**
+ * @brief Lightweight, non-owning cancellation and progress context.
+ *
+ * Both members are optional; a context with both null is a no-op.
+ */
+struct ProgressContext {
+    std::atomic<bool>* mCancel = nullptr;
+    ProgressCallbackFn mCallback = nullptr;
+    void* mUserData = nullptr;
+};
+
+/**
+ * @brief Returns the active thread-local `ProgressContext`, or `nullptr`.
+ */
+MESHIOPLUSPLUS_API const ProgressContext* current_progress_context() noexcept;
+
+/**
+ * @brief Replaces the active thread-local `ProgressContext` and returns the
+ * previous one. Prefer `ScopedProgressContext` in C++ code.
+ */
+MESHIOPLUSPLUS_API const ProgressContext* set_progress_context(
+    const ProgressContext* pContext) noexcept;
+
+/**
+ * @brief RAII guard installing a `ProgressContext` for the current thread.
+ *
+ * Non-copyable and non-movable; restores the previous context on destruction.
+ * The referenced `ProgressContext` must outlive the guard.
+ */
+class MESHIOPLUSPLUS_API ScopedProgressContext {
+public:
+    explicit ScopedProgressContext(const ProgressContext* pContext) noexcept;
+    ~ScopedProgressContext() noexcept;
+
+    ScopedProgressContext(const ScopedProgressContext&) = delete;
+    ScopedProgressContext& operator=(const ScopedProgressContext&) = delete;
+    ScopedProgressContext(ScopedProgressContext&&) = delete;
+    ScopedProgressContext& operator=(ScopedProgressContext&&) = delete;
+
+private:
+    const ProgressContext* mPrevious = nullptr;
+};
+
+/**
+ * @brief Returns `true` if the active context's cancel flag is currently set.
+ *
+ * Does not invoke the progress callback and never throws.
+ */
+MESHIOPLUSPLUS_API bool progress_is_cancelled() noexcept;
+
+/**
+ * @brief Reports progress and checks for cancellation at an outer-loop boundary.
+ *
+ * Throws `CancelledError` if the active context's `mCancel` flag is set or if
+ * `mCallback` returns `false`. No-op when no context is installed.
+ */
+MESHIOPLUSPLUS_API void progress_checkpoint(double Fraction, const char* pStage = "");
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/progress.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/providers.hpp =====
 #include <array>
 #include <cstdint>
@@ -45259,6 +45795,91 @@ MESHIOPLUSPLUS_API std::shared_ptr<const QuadRemesherProvider> quad_remesher(
 /// The names of every registered quad remesher, sorted.
 MESHIOPLUSPLUS_API std::vector<std::string> quad_remesher_names();
 
+/// Input to a graph partitioner provider (roadmap 9.7.1): a symmetric CSR dual graph.
+struct GraphPartitionerRequest {
+    const std::int64_t* mpXadj = nullptr;    ///< Row offsets, length `mNumVertices + 1`.
+    const std::int64_t* mpAdjncy = nullptr;  ///< Neighbour vertex ids.
+    std::size_t mNumVertices = 0;            ///< Number of graph vertices (cells).
+    int mNParts = 2;                         ///< Number of parts (>= 1).
+    double mImbalance = 0.03;                ///< Allowed imbalance fraction in (0, 1).
+    int mMode = 1;                           ///< Quality mode: 0 = Fast, 1 = Eco, 2 = Strong.
+    int mSeed = 0;                           ///< Deterministic seed.
+    const std::int64_t* mpWeights =
+        nullptr;  ///< Optional positive vertex weights (length `mNumVertices`).
+};
+
+/// A graph partitioner provider (KaHIP, METIS, Scotch, or a plugin; roadmap 9.7.1).
+struct GraphPartitionerProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Returns per-vertex part ids in `[0, rReq.mNParts)`.
+    std::function<std::vector<std::int64_t>(const GraphPartitionerRequest&)> mPartition;
+};
+
+/// Registers a graph partitioner under its `mName`, replacing any earlier one of that name.
+MESHIOPLUSPLUS_API void add_graph_partitioner(GraphPartitionerProvider Provider);
+/// Removes the graph partitioner named `rName`.
+MESHIOPLUSPLUS_API void remove_graph_partitioner(const std::string& rName) noexcept;
+/// The graph partitioner named `rName`, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const GraphPartitionerProvider> graph_partitioner(
+    const std::string& rName) noexcept;
+/// The names of every registered graph partitioner, sorted.
+MESHIOPLUSPLUS_API std::vector<std::string> graph_partitioner_names();
+
+/// Input to a surface boolean provider (roadmap 9.1.3).
+struct BooleanRequest {
+    std::int32_t mOp = 0;  ///< 0 = Union, 1 = Difference, 2 = Intersection.
+    std::vector<std::array<double, 3>> mPointsA;
+    std::vector<std::array<std::int64_t, 3>> mTrianglesA;
+    std::vector<std::array<double, 3>> mPointsB;
+    std::vector<std::array<std::int64_t, 3>> mTrianglesB;
+};
+
+/// Output from a surface boolean provider.
+struct BooleanReply {
+    std::vector<std::array<double, 3>> mPoints;
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+};
+
+/// A surface boolean provider (e.g. Manifold, Apache-2.0; roadmap 9.1.3).
+struct BooleanProvider {
+    std::string mName;
+    std::string mVersion;
+    std::function<BooleanReply(const BooleanRequest&)> mBoolean;
+};
+
+/// Registers `Provider` as the surface boolean backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_boolean_provider(BooleanProvider Provider);
+/// Removes the registered surface boolean backend.
+MESHIOPLUSPLUS_API void unregister_boolean_provider() noexcept;
+/// The registered surface boolean backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const BooleanProvider> boolean_provider() noexcept;
+
+/// Input to a coordinate reference system provider (roadmap 9.10.2): the
+/// points, in the source CRS's axis order normalised for visualisation
+/// (easting/longitude first), moved in place.
+struct CrsRequest {
+    std::string mSourceCrs;  ///< `EPSG:<code>`, WKT2 or a PROJ string.
+    std::string mTargetCrs;  ///< Same forms as `mSourceCrs`.
+    std::vector<std::array<double, 3>> mPoints;
+};
+
+/// A coordinate reference system provider (e.g. PROJ, MIT; roadmap 9.10.2).
+/// `mTransform` returns the transformed points, in the order given; it throws
+/// on a CRS it cannot resolve or a point it cannot transform.
+struct CrsProvider {
+    std::string mName;
+    std::string mVersion;
+    std::function<std::vector<std::array<double, 3>>(const CrsRequest&)> mTransform;
+};
+
+/// Registers `Provider` as the CRS backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_crs_provider(CrsProvider Provider);
+/// Removes the registered CRS backend (the builtin is not re-registered).
+MESHIOPLUSPLUS_API void unregister_crs_provider() noexcept;
+/// The registered CRS backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const CrsProvider> crs_provider() noexcept;
+
 /// Registers `Provider` as the remesher, replacing any earlier one.
 MESHIOPLUSPLUS_API void register_remesher(RemesherProvider Provider);
 /// Removes the registered remesher (the builtin is not re-registered).
@@ -45297,14 +45918,16 @@ MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcep
 
 /// Loads one plugin. Returns whether it registered; on failure it returns false
 /// and, when @p pError is given, says why. Never throws.
-MESHIOPLUSPLUS_API bool load_plugin(const std::string& rPath, std::string* pError = nullptr) noexcept;
+MESHIOPLUSPLUS_API bool load_plugin(const std::string& rPath,
+                                    std::string* pError = nullptr) noexcept;
 
 /// Loads every plugin named by @p rPaths (libraries, or directories searched for
 /// `meshioplusplus_plugin_*` libraries). Returns how many registered.
 MESHIOPLUSPLUS_API int load_plugins(const std::string& rPaths) noexcept;
 
 /// Registers the providers this build compiled in (`-DMESHIOPLUSPLUS_WITH_OCCT`,
-/// `_WITH_NETGEN`, `_WITH_MMG`).
+/// `_WITH_NETGEN`, `_WITH_MMG`, `_WITH_METIS`, `_WITH_SCOTCH`, `_WITH_MANIFOLD`,
+/// `_WITH_PROJ`).
 /// Idempotent, cheap after the first call, and called by every capability
 /// query; it never overrides a provider that is already registered.
 MESHIOPLUSPLUS_API void register_builtin_providers() noexcept;
@@ -45990,6 +46613,21 @@ void register_occt();
 #define MIO_ALWAYS_INLINE_LAMBDA __attribute__((always_inline))
 #else
 #define MIO_ALWAYS_INLINE_LAMBDA
+#endif
+#endif
+
+/**
+ * `MIO_NOINLINE`: the opposite, for a cold branch whose body, inlined into its
+ * caller, grows the caller past the size where the compiler still inlines the
+ * hot path's helpers (`convert_coordinates`' CRS reprojection records a case).
+ */
+#ifndef MIO_NOINLINE
+#if defined(_MSC_VER)
+#define MIO_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define MIO_NOINLINE __attribute__((noinline))
+#else
+#define MIO_NOINLINE
 #endif
 #endif
 // ===== end src/cpp/src/detail/always_inline.hpp =====
@@ -48512,6 +49150,112 @@ inline std::vector<std::uint8_t> cell_region_mask(const Mesh& rMesh, const std::
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cell_region_mask.hpp =====
+// ===== begin src/cpp/src/detail/cgns_units.hpp =====
+/**
+ * @file detail/cgns_units.hpp
+ * @brief SIDS physical units of a CGNS `DataArray_t` and `meshio:unit:<array>`
+ * (roadmap 9.10.1), shared by the raw HDF5 path (formats/cgns.cpp) and the
+ * cgnslib one (formats/cgns_mll.cpp).
+ *
+ * A field unit is written as the array's own `DimensionalUnits_t` (always SI:
+ * Kilogram, Meter, Second, Kelvin, Radian), `DimensionalExponents_t` (Mass,
+ * Length, Time, Temperature, Angle), `AdditionalExponents_t` (ElectricCurrent,
+ * Substance, LuminousIntensity) when any is nonzero, and `DataConversion_t`
+ * (ConversionScale, ConversionOffset = 0) when the scale is not 1: SIDS reads
+ * `raw * ConversionScale + ConversionOffset` in the DimensionalUnits.
+ */
+
+// System includes
+#include <array>
+#include <cmath>
+#include <string>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The SI unit names a written `DimensionalUnits_t` carries, in SIDS order.
+inline const std::array<const char*, 5>& cgns_si_unit_names() {
+    static const std::array<const char*, 5> kNames = {"Kilogram", "Meter", "Second", "Kelvin",
+                                                      "Radian"};
+    return kNames;
+}
+
+/// SI per unit of a SIDS unit name of slot @p Slot (0 Mass .. 4 Angle); 0 for
+/// `Null`/`UserDefined`/an offset temperature scale, which have no factor.
+inline double cgns_unit_factor(std::size_t Slot, const std::string& rName) {
+    static const std::pair<const char*, double> kMass[] = {
+        {"Kilogram", 1.0}, {"Gram", 1e-3}, {"Slug", 14.593902937206364}, {"PoundMass", 0.45359237}};
+    static const std::pair<const char*, double> kLength[] = {{"Meter", 1.0},
+                                                             {"Centimeter", 0.01},
+                                                             {"Millimeter", 0.001},
+                                                             {"Foot", 0.3048},
+                                                             {"Inch", 0.0254}};
+    static const std::pair<const char*, double> kTime[] = {{"Second", 1.0}};
+    static const std::pair<const char*, double> kTemp[] = {{"Kelvin", 1.0}, {"Rankine", 5.0 / 9.0}};
+    static const std::pair<const char*, double> kAngle[] = {
+        {"Radian", 1.0}, {"Degree", 3.14159265358979323846 / 180.0}};
+    const auto find = [&](const auto& rTable) {
+        for (const auto& [n, v] : rTable)
+            if (rName == n)
+                return v;
+        return 0.0;
+    };
+    switch (Slot) {
+        case 0:
+            return find(kMass);
+        case 1:
+            return find(kLength);
+        case 2:
+            return find(kTime);
+        case 3:
+            return find(kTemp);
+        default:
+            return find(kAngle);
+    }
+}
+
+/// The field unit SIDS nodes state: @p rExponents (Mass, Length, Time,
+/// Temperature, Angle), @p rAdditional (ElectricCurrent, Substance,
+/// LuminousIntensity), the conversion scale, and the array's DimensionalUnits
+/// names (empty strings for SI). False when a slot with a nonzero exponent
+/// names a unit without a factor.
+inline bool cgns_unit_from_sids(const std::array<double, 5>& rExponents,
+                                const std::array<double, 3>& rAdditional, double Scale,
+                                const std::array<std::string, 5>& rUnits, FieldUnit& rOut) {
+    if (!(Scale > 0.0) || !std::isfinite(Scale))
+        return false;
+    double factor = Scale;
+    for (std::size_t s = 0; s < 5; ++s) {
+        if (rExponents[s] == 0.0)
+            continue;
+        const double f = rUnits[s].empty() ? 1.0 : cgns_unit_factor(s, rUnits[s]);
+        if (!(f > 0.0))
+            return false;
+        factor *= std::pow(f, rExponents[s]);
+    }
+    rOut.mScale = factor;
+    rOut.mExponents = {rExponents[1],  rExponents[0],  rExponents[2], rExponents[3],
+                       rAdditional[0], rAdditional[1], rAdditional[2]};
+    return true;
+}
+
+/// The SIDS exponents (Mass, Length, Time, Temperature, Angle) of @p rUnit.
+inline std::array<double, 5> cgns_sids_exponents(const FieldUnit& rUnit) {
+    return {rUnit.mExponents[1], rUnit.mExponents[0], rUnit.mExponents[2], rUnit.mExponents[3],
+            0.0};
+}
+
+/// The SIDS additional exponents (ElectricCurrent, Substance, LuminousIntensity) of @p rUnit.
+inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
+    return {rUnit.mExponents[4], rUnit.mExponents[5], rUnit.mExponents[6]};
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/cgns_units.hpp =====
 // ===== begin src/cpp/src/detail/parallel_workers.hpp =====
 /**
  * @file detail/parallel_workers.hpp
@@ -58776,6 +59520,13 @@ using TriRayFilter = std::function<bool(std::int64_t, const Vec3&)>;
 /// the order it is asked in, so the hit is the same on every traversal.
 TriRayHit tri_bvh_ray_filtered(const TriBvh& rTree, const Vec3& rOrigin, const Vec3& rDir,
                                double TMin, double TMax, const TriRayFilter& rAccept);
+
+/// Every triangle hit by `rOrigin + t rDir` with `TMin < t <= TMax`, ascending
+/// in `t`; crossings of several triangles at one point (a shared edge or
+/// vertex, within `1e-9 * max(1, |t|)`) are deduplicated, keeping the lowest
+/// triangle id.
+std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOrigin,
+                                            const Vec3& rDir, double TMin, double TMax);
 
 /// Where a segment crosses the skin.
 struct TriSegmentHit {
@@ -69781,14 +70532,15 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
           "GuardInversion"}},
         {"Refine",
          {"Levels", "Cells", "Region", "Array", "Compare", "Value", "Closure", "RecordLevels",
-          "RecordHierarchy"}},
+          "RecordHierarchy", "UndoGreenFirst"}},
         {"Decimate",
          {"Ratio", "TargetFaces", "MaxError", "Placement", "PreserveBoundary", "PreserveFeatures",
           "FeatureAngle", "MaxDeviation", "Coverage", "MaxFaces"}},
         {"DecimateVolume",
          {"Ratio", "TargetCells", "MaxError", "Placement", "PreserveBoundary", "PreserveFeatures",
           "FeatureAngle"}},
-        {"Partition", {"Nparts", "Method", "Imbalance", "Mode", "Seed", "WeightsKey"}},
+        {"Partition",
+         {"Nparts", "Method", "Imbalance", "Mode", "Seed", "WeightsKey", "ConnectedParts"}},
         {"Slice", {"Point", "Normal", "RecordParentIds", "Chain", "MinLength"}},
         // The outline of a part along a direction (roadmap 7.6.3).
         {"Silhouette",
@@ -69905,7 +70657,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Delaunay2D", {}},
         {"EstimateNormals", {"K", "Orientation", "Viewpoint", "RecordVariation"}},
         {"FilterPoints",
-         {"StatisticalK", "StdRatio", "Radius", "MinNeighbors", "VoxelSize", "MinDistance"}},
+         {"StatisticalK", "StdRatio", "Radius", "MinNeighbors", "VoxelSize", "MinDistance",
+          "VoxelMode"}},
         {"ReconstructSurface",
          {"Normals", "K", "CellSize", "Resolution", "MaxDistance", "EstimateNormals", "NormalsK",
           "MaxCells"}},
@@ -69924,7 +70677,8 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         // Pose a scan on its largest flat face, or a cylinder on its axis (roadmap 7.3.5).
         {"AutoAlign", {"AngleTolerance", "Subdivisions", "Region", "RotateData"}},
         {"ConvertCoordinates",
-         {"System", "Axis", "Origin", "Reference", "Arrays", "Inverse", "RecordCoordinates"}},
+         {"System", "Axis", "Origin", "Reference", "Arrays", "Inverse", "RecordCoordinates",
+          "TargetCrs"}},
         {"GeodesicDistance",
          {"Sources", "SourceRegion", "TimeFactor", "Tolerance", "MaxIterations"}},
         {"Parameterize", {"Padding", "MaxDepth", "MaxStretch"}},
@@ -69992,7 +70746,11 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Transform",
          {"Translate", "Scale", "RotateAxis", "RotateDegrees", "Matrix", "ScaleUnits",
           "RotateData"}},
-        {"ConvertCells", {"Mode", "RecordParentIds"}},
+        {"ConvertCells", {"Mode", "RecordParentIds", "Order", "Full"}},
+        {"SubdivideSurface",
+         {"Scheme", "Levels", "CreaseAngle", "PreserveBoundary", "InterpolatePointData",
+          "RecordParentIds"}},
+        {"ConvertUnits", {"System", "Strict"}},
         {"Subdivide", {"RecordParentIds"}},
         {"Tessellate", {"Levels", "Curved", "Fields", "RecordStencil"}},
         {"Agglomerate",
@@ -70068,6 +70826,7 @@ inline const std::vector<PipeOpSpec>& pipe_v2_steps() {
         {"Interpolate",
          {"Inputs", "Method", "Arrays", "Extrapolate", "DefaultValue", "OnConflict"}},
         {"UndoGreen", {"Inputs"}},
+        {"MeshBoolean", {"Inputs", "Operation", "Backend"}},
         {"Split", {"By", "Tag"}},
     };
     // clang-format on
@@ -132627,6 +133386,62 @@ TriRayHit tri_bvh_ray_filtered(const TriBvh& rTree, const Vec3& rOrigin, const V
     return tribvh_ray_impl(rTree, rOrigin, rDir, TMin, TMax, rAccept);
 }
 
+std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOrigin,
+                                            const Vec3& rDir, double TMin, double TMax) {
+    std::vector<TriRayHit> raw;
+    if (rTree.mNodes.empty())
+        return raw;
+    const TriangleSoup& soup = *rTree.mpSoup;
+    std::int32_t stack[128];
+    int top = 0;
+    stack[top++] = 0;
+    while (top > 0) {
+        const auto i = static_cast<std::size_t>(stack[--top]);
+        const TriBvhNode& node = rTree.mNodes[i];
+        if (!tribvh_slab(node.mLo, node.mHi, rOrigin, rDir, TMin, TMax))
+            continue;
+        if (node.mRight >= 0) {
+            stack[top++] = node.mRight;
+            stack[top++] = static_cast<std::int32_t>(i + 1);
+            continue;
+        }
+        for (std::int32_t k = 0; k < node.mCount; ++k) {
+            const std::int64_t t = rTree.mOrder[node.mBegin + k];
+            const Vec3* c = &soup.mCorners[3 * static_cast<std::size_t>(t)];
+            double th = 0.0;
+            if (!ray_triangle(rOrigin, rDir, c[0], c[1], c[2], th))
+                continue;
+            if (th <= TMin || th > TMax)
+                continue;
+            TriRayHit hit;
+            hit.mT = th;
+            hit.mTriangle = t;
+            hit.mNormal = vec3_cross(vec3_sub(c[1], c[0]), vec3_sub(c[2], c[0]));
+            raw.push_back(hit);
+        }
+    }
+    std::sort(raw.begin(), raw.end(), [](const TriRayHit& rA, const TriRayHit& rB) {
+        if (rA.mT != rB.mT)
+            return rA.mT < rB.mT;
+        return rA.mTriangle < rB.mTriangle;
+    });
+    std::vector<TriRayHit> out;
+    out.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size();) {
+        const double tol = 1e-9 * std::max(1.0, std::abs(raw[i].mT));
+        std::size_t best = i;
+        std::size_t j = i + 1;
+        while (j < raw.size() && raw[j].mT - raw[i].mT <= tol) {
+            if (raw[j].mTriangle < raw[best].mTriangle)
+                best = j;
+            ++j;
+        }
+        out.push_back(raw[best]);
+        i = j;
+    }
+    return out;
+}
+
 std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
                                                 const Vec3& rB) {
     std::vector<std::pair<double, double>> raw;  // (t, side)
@@ -147401,8 +148216,93 @@ std::string cgns_component_name(const std::string& rBase, std::size_t k, std::si
 }
 
 /// Write one `DataArray_t` holding component `i` of `rArr` (stride `k`).
+/// The width of one `DimensionalUnits_t` name (C1 [5][32]).
+constexpr std::size_t kCgnsArrayUnitWidth = 32;
+
+/// The SIDS unit children (detail/cgns_units.hpp) of a solution array, for a
+/// declared `meshio:unit:<array>`.
+void cgns_write_array_units(hid_t g, const FieldUnit& rUnit) {
+    const auto r8 = [&](const char* pName, const char* pLabel, const double* pValues,
+                        std::size_t n) {
+        NDArray a(DType::Float64, {n});
+        std::copy(pValues, pValues + n, a.As<double>());
+        h5::Hid node = cgns_create_group(g, pName);
+        cgns_write_node_attrs(node, pName, pLabel, "R8");
+        h5::write_dataset(node, " data", a);
+    };
+    h5::Hid dc = cgns_create_group(g, "DataClass");
+    cgns_write_node_attrs(dc, "DataClass", "DataClass_t", "C1");
+    const std::string dimensional = "Dimensional";
+    h5::write_dataset(dc, " data", cgns_padded_int8(dimensional, dimensional.size()));
+    NDArray units(DType::Int8, {std::size_t{5}, kCgnsArrayUnitWidth});
+    std::int8_t* p = units.As<std::int8_t>();
+    std::memset(p, ' ', 5 * kCgnsArrayUnitWidth);
+    for (std::size_t r = 0; r < 5; ++r) {
+        const std::string name = detail::cgns_si_unit_names()[r];
+        std::memcpy(p + r * kCgnsArrayUnitWidth, name.data(), name.size());
+    }
+    h5::Hid du = cgns_create_group(g, "DimensionalUnits");
+    cgns_write_node_attrs(du, "DimensionalUnits", "DimensionalUnits_t", "C1");
+    h5::write_dataset(du, " data", units);
+    const std::array<double, 5> exps = detail::cgns_sids_exponents(rUnit);
+    r8("DimensionalExponents", "DimensionalExponents_t", exps.data(), 5);
+    const std::array<double, 3> extra = detail::cgns_sids_additional(rUnit);
+    if (extra[0] != 0.0 || extra[1] != 0.0 || extra[2] != 0.0)
+        r8("AdditionalExponents", "AdditionalExponents_t", extra.data(), 3);
+    if (rUnit.mScale != 1.0) {
+        const double conv[2] = {rUnit.mScale, 0.0};
+        r8("DataConversion", "DataConversion_t", conv, 2);
+    }
+}
+
+/// The unit a solution array's SIDS children state, when they state one.
+bool cgns_read_array_units(hid_t g, FieldUnit& rOut) {
+    if (!h5::exists(g, "DimensionalExponents"))
+        return false;
+    const auto r8 = [&](const char* pName, double* pOut, std::size_t n) {
+        if (!h5::exists(g, pName))
+            return false;
+        h5::Hid node = h5::open_group(g, pName);
+        if (!h5::exists(node, " data"))
+            return false;
+        const NDArray raw = h5::read_dataset(node, " data");
+        if (raw.Size() < n)
+            return false;
+        for (std::size_t i = 0; i < n; ++i)
+            pOut[i] = detail::read_double(raw, i);
+        return true;
+    };
+    std::array<double, 5> exps{};
+    std::array<double, 3> extra{};
+    double conv[2] = {1.0, 0.0};
+    if (!r8("DimensionalExponents", exps.data(), 5))
+        return false;
+    r8("AdditionalExponents", extra.data(), 3);
+    r8("DataConversion", conv, 2);
+    if (conv[1] != 0.0)
+        return false;  // an offset scale (Celsius) is no meshio:unit
+    std::array<std::string, 5> names;
+    if (h5::exists(g, "DimensionalUnits")) {
+        h5::Hid du = h5::open_group(g, "DimensionalUnits");
+        if (h5::exists(du, " data")) {
+            const NDArray raw = h5::read_dataset(du, " data");
+            for (std::size_t r = 0; r < 5 && (r + 1) * kCgnsArrayUnitWidth <= raw.Size(); ++r) {
+                std::string text(kCgnsArrayUnitWidth, '\0');
+                for (std::size_t i = 0; i < kCgnsArrayUnitWidth; ++i)
+                    text[i] = static_cast<char>(detail::read_int(raw, r * kCgnsArrayUnitWidth + i));
+                const std::size_t end = text.find_last_not_of(std::string("\0 ", 2));
+                names[r] = end == std::string::npos ? std::string() : text.substr(0, end + 1);
+                if (names[r] == "Null")
+                    names[r].clear();
+            }
+        }
+    }
+    return detail::cgns_unit_from_sids(exps, extra, conv[0], names, rOut);
+}
+
 void cgns_write_solution_array(hid_t sol, const std::string& rName, const NDArray& rArr,
-                               std::size_t rows, std::size_t k, std::size_t i, int gzip_level) {
+                               std::size_t rows, std::size_t k, std::size_t i, int gzip_level,
+                               const FieldUnit* pUnit = nullptr) {
     NDArray col(DType::Float64, {rows});
     double* dst = col.As<double>();
     const detail::DoubleView values(rArr);
@@ -147411,6 +148311,8 @@ void cgns_write_solution_array(hid_t sol, const std::string& rName, const NDArra
     h5::Hid g = cgns_create_group(sol, rName);
     cgns_write_node_attrs(g, rName, "DataArray_t", "R8");
     h5::write_dataset(g, " data", col, gzip_level);
+    if (pUnit)
+        cgns_write_array_units(g, *pUnit);
 }
 
 /// The `FlowSolution_t` node plus its `GridLocation_t` child, or an invalid
@@ -147575,9 +148477,9 @@ NDArray cgns_strip_rind(const NDArray& rA, const std::vector<std::int64_t>& rRin
     return out;
 }
 
-std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
-                                                                const std::string& rSolName,
-                                                                std::size_t expected_rows) {
+std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
+    hid_t sol, const std::string& rSolName, std::size_t expected_rows,
+    std::map<std::string, FieldUnit>* pUnits = nullptr) {
     std::vector<std::int64_t> rind;
     if (h5::exists(sol, "Rind")) {
         h5::Hid rn = h5::open_group(sol, "Rind");
@@ -147641,6 +148543,9 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
                         "CGNS: '{}/{}' has {} values but the zone has {} entities at this "
                         "GridLocation",
                         rSolName, kv.second, a.Size(), expected_rows));
+                FieldUnit unit;
+                if (pUnits && cgns_read_array_units(g, unit))
+                    (*pUnits)[kv.second] = unit;
                 out.emplace_back(kv.second, std::move(a));
             }
             continue;
@@ -147665,6 +148570,12 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(hid_t sol,
             const detail::DoubleView column(cols[i]);
             for (std::size_t r = 0; r < expected_rows; ++r)
                 dst[r * k + i] = column[r];
+        }
+        if (pUnits) {
+            h5::Hid g = h5::open_group(sol, parts.begin()->second);
+            FieldUnit unit;
+            if (cgns_read_array_units(g, unit))
+                (*pUnits)[base] = unit;
         }
         out.emplace_back(base, std::move(joined));
     }
@@ -147765,9 +148676,16 @@ double cgns_read_dimensional_units(hid_t loc) {
 /// shape and are stored as I4/I8/R4/R8. `pSkip`, when set, names an array left out.
 void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nullptr) {
     std::vector<std::pair<std::string, NDArray>> arrays;
+    const std::string unit_prefix = kFieldUnitPrefix;
     for (const std::string& name : rMesh.FieldDataNames()) {
         if (pSkip && name == pSkip)
             continue;
+        // A solution array's unit travels as its SIDS DimensionalExponents.
+        if (name.rfind(unit_prefix, 0) == 0) {
+            const std::string array = name.substr(unit_prefix.size());
+            if (rMesh.HasPointData(array) || rMesh.HasCellData(array))
+                continue;
+        }
         const NDArray& a = rMesh.FieldData(name);
         DType target;
         switch (a.Dtype()) {
@@ -148596,9 +149514,11 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                         name, rows, n_points);
                     continue;
                 }
+                FieldUnit unit;
+                const bool has_unit = get_field_unit(rMesh, name, unit);
                 for (std::size_t i = 0; i < k; ++i)
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), a, rows, k, i,
-                                              gzip_level);
+                                              gzip_level, has_unit ? &unit : nullptr);
             }
         }
     }
@@ -148666,9 +149586,11 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                             dst[(row + r) * k + i] = values[r * k + i];
                     row += nb;
                 }
+                FieldUnit unit;
+                const bool has_unit = get_field_unit(rMesh, name, unit);
                 for (std::size_t i = 0; i < k; ++i)
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), merged, rows, k,
-                                              i, gzip_level);
+                                              i, gzip_level, has_unit ? &unit : nullptr);
             }
         }
     }
@@ -148808,6 +149730,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     // the zones happen to be listed in, and a solution present on only some
     // zones has no defensible filler. Our own writer emits one zone.
     std::vector<CgnsZoneFields> zone_fields;
+    std::map<std::string, FieldUnit> solution_units;
     std::vector<Region> all_regions;
     std::size_t n_zones = 0;
     for (const std::string& zname : h5::group_links(base)) {
@@ -149260,7 +150183,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 }
 
                 if (location == "Vertex") {
-                    for (auto& [name, arr] : cgns_read_solution(sol, child, n_zone_points)) {
+                    for (auto& [name, arr] :
+                         cgns_read_solution(sol, child, n_zone_points, &solution_units)) {
                         auto [it, inserted] = point_array_origin.emplace(name, child);
                         if (!inserted && it->second != child)
                             log::warn(
@@ -149271,7 +150195,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         zone_fields_here.AddPoint(name, std::move(arr));
                     }
                 } else if (location == "CellCenter") {
-                    for (auto& [name, arr] : cgns_read_solution(sol, child, zone_total_cells)) {
+                    for (auto& [name, arr] :
+                         cgns_read_solution(sol, child, zone_total_cells, &solution_units)) {
                         auto [it, inserted] = cell_array_origin.emplace(name, child);
                         if (!inserted && it->second != child)
                             log::warn(
@@ -149320,6 +150245,14 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     }
 
     cgns_add_zone_fields(mesh, zone_fields);
+    // The SIDS units of the solution arrays (roadmap 9.10.1), unless the file's
+    // FieldData already carries the meshio:unit:<array> entry.
+    for (const auto& [name, unit] : solution_units) {
+        FieldUnit existing;
+        if ((mesh.HasPointData(name) || mesh.HasCellData(name)) &&
+            !get_field_unit(mesh, name, existing))
+            set_field_unit(mesh, name, unit);
+    }
     cgns_add_regions(mesh, all_regions);
     if (point_chunks.empty())
         throw ReadError(
@@ -149669,6 +150602,7 @@ void CgnsSeriesWriter::Finalize() {
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -149973,6 +150907,58 @@ double cgns_mll_length_unit() {
     }
 }
 
+/// The SIDS unit (detail/cgns_units.hpp) of the `DataArray_t` `cg_goto` last
+/// selected, when its DimensionalExponents state one (roadmap 9.10.1).
+bool cgns_mll_array_unit(FieldUnit& rOut) {
+    int nexp = 0;
+    CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
+    if (cg_exponents_info(&dt) != CG_OK || cg_nexponents(&nexp) != CG_OK || nexp < 5)
+        return false;
+    std::array<double, 8> all{};
+    if (dt == CGNS_ENUMV(RealSingle)) {
+        std::array<float, 8> f{};
+        if (cg_exponents_read(f.data()) != CG_OK)
+            return false;
+        for (int i = 0; i < nexp && i < 8; ++i)
+            all[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i)];
+    } else if (cg_exponents_read(all.data()) != CG_OK) {
+        return false;
+    }
+    const std::array<double, 5> exps{all[0], all[1], all[2], all[3], all[4]};
+    const std::array<double, 3> extra{nexp >= 8 ? all[5] : 0.0, nexp >= 8 ? all[6] : 0.0,
+                                      nexp >= 8 ? all[7] : 0.0};
+    double conv[2] = {1.0, 0.0};
+    if (cg_conversion_info(&dt) == CG_OK) {
+        if (dt == CGNS_ENUMV(RealSingle)) {
+            float f[2] = {1.0f, 0.0f};
+            if (cg_conversion_read(f) == CG_OK) {
+                conv[0] = f[0];
+                conv[1] = f[1];
+            }
+        } else {
+            cg_conversion_read(conv);
+        }
+    }
+    if (conv[1] != 0.0)
+        return false;
+    std::array<std::string, 5> names;
+    CGNS_ENUMT(MassUnits_t) mass;
+    CGNS_ENUMT(LengthUnits_t) length;
+    CGNS_ENUMT(TimeUnits_t) time;
+    CGNS_ENUMT(TemperatureUnits_t) temperature;
+    CGNS_ENUMT(AngleUnits_t) angle;
+    if (cg_units_read(&mass, &length, &time, &temperature, &angle) == CG_OK) {
+        const auto name = [](const char* pText) {
+            const std::string s = pText ? pText : "";
+            return s == "Null" || s == "UserDefined" ? std::string() : s;
+        };
+        names = {name(cg_MassUnitsName(mass)), name(cg_LengthUnitsName(length)),
+                 name(cg_TimeUnitsName(time)), name(cg_TemperatureUnitsName(temperature)),
+                 name(cg_AngleUnitsName(angle))};
+    }
+    return detail::cgns_unit_from_sids(exps, extra, conv[0], names, rOut);
+}
+
 /// Read one named `DataArray_t` under whatever node `cg_goto` last selected,
 /// as `RealDouble` -- used for `TimeValues`, whose file dtype is always real.
 bool cgns_mll_read_double_array(const std::string& rWantedName, std::vector<double>& rOut) {
@@ -150123,6 +151109,12 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                 for (std::size_t r = 0; r < rows; ++r)
                     dst[r * ncomp + k] = buf[r];
             }
+            // The first component's SIDS unit, as the raw reader takes it.
+            FieldUnit unit;
+            const int field_index = static_cast<int>(groups[g][0]) + 1;
+            const bool has_unit = cg_goto(fn, B, "Zone_t", Z, "FlowSolution_t", S, "DataArray_t",
+                                          field_index, "end") == CG_OK &&
+                                  cgns_mll_array_unit(unit);
             if (vertex) {
                 auto [it, inserted] = point_array_origin.emplace(bases[g], sol_name);
                 if (!inserted && it->second != sol_name)
@@ -150132,6 +151124,9 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                         bases[g], it->second, sol_name);
                 it->second = sol_name;
                 rMesh.AddPointData(bases[g], std::move(arr));
+                FieldUnit existing;
+                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
+                    set_field_unit(rMesh, bases[g], unit);
             } else {
                 auto [it, inserted] = cell_array_origin.emplace(bases[g], sol_name);
                 if (!inserted && it->second != sol_name)
@@ -150151,6 +151146,9 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                     at += n;
                 }
                 rMesh.AddCellData(bases[g], std::move(blocks));
+                FieldUnit existing;
+                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
+                    set_field_unit(rMesh, bases[g], unit);
             }
         }
         if (pTarget != nullptr)
@@ -150177,6 +151175,13 @@ void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
             if (std::find(cell_names.begin(), cell_names.end(), n) == cell_names.end())
                 cell_names.push_back(n);
     }
+    // A zone's SIDS unit of an array, the first zone that states one.
+    for (const Mesh& z : rZones)
+        for (const auto& n : z.FieldDataNames()) {
+            const std::string prefix = kFieldUnitPrefix;
+            if (n.rfind(prefix, 0) == 0 && !rMesh.HasFieldData(n))
+                rMesh.AddFieldData(n, z.FieldData(n));
+        }
     auto nan_like = [](const NDArray& rTmpl, std::size_t Rows) {
         std::vector<std::size_t> shape = rTmpl.Shape();
         shape[0] = Rows;
@@ -173411,6 +174416,87 @@ void las_put(std::string& rOut, T Value) {
     rOut.append(reinterpret_cast<const char*>(b.data()), sizeof(T));
 }
 
+// The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds
+// OGC WKT, 34735 the GeoTIFF key directory of LAS <= 1.3.
+constexpr std::string_view kLasProjectionUser = "LASF_Projection";
+
+bool las_is_projection(std::string_view Vlrs, std::size_t At) {
+    const std::string_view user = Vlrs.substr(At + 2, 16);
+    return user.substr(0, std::min(user.find('\0'), user.size())) == kLasProjectionUser;
+}
+
+// The CRS the VLRs state: the WKT text of a 2112 record, else "EPSG:<code>"
+// from a GeoTIFF ProjectedCSType (3072) or GeographicType (2048) key, else "".
+std::string las_crs_from_vlrs(std::string_view Vlrs) {
+    std::string epsg;
+    for (std::size_t at = 0; at + 54 <= Vlrs.size();) {
+        const std::size_t len = las_get<std::uint16_t>(Vlrs, at + 20);
+        if (at + 54 + len > Vlrs.size())
+            break;
+        if (las_is_projection(Vlrs, at)) {
+            const std::uint16_t id = las_get<std::uint16_t>(Vlrs, at + 18);
+            const std::string_view body = Vlrs.substr(at + 54, len);
+            if (id == 2112) {
+                std::string wkt(body.substr(0, std::min(body.find('\0'), body.size())));
+                if (!wkt.empty())
+                    return wkt;
+            } else if (id == 34735 && len >= 8) {
+                const std::size_t nkeys = las_get<std::uint16_t>(body, 6);
+                for (std::size_t k = 0; k < nkeys && 8 + 8 * k + 8 <= len; ++k) {
+                    const std::size_t o = 8 + 8 * k;
+                    const std::uint16_t key = las_get<std::uint16_t>(body, o);
+                    const std::uint16_t where = las_get<std::uint16_t>(body, o + 2);
+                    const std::uint16_t value = las_get<std::uint16_t>(body, o + 6);
+                    if (where != 0 || value == 0 || value == 32767)
+                        continue;
+                    if (key == 3072 || (key == 2048 && epsg.empty()))
+                        epsg = "EPSG:" + std::to_string(value);
+                }
+            }
+        }
+        at += 54 + len;
+    }
+    return epsg;
+}
+
+// The VLRs to write for a mesh whose CRS is @p rCrs: verbatim when they
+// already state it, else without their projection records and, for a WKT
+// CRS, with a 2112 record of it (an `EPSG:<code>` CRS is warned about: LAS 1.4
+// point formats 6 to 10 take WKT only).
+std::string las_vlrs_for_crs(const std::string& rVlrs, const std::string& rCrs) {
+    if (rCrs.empty() || las_crs_from_vlrs(rVlrs) == rCrs)
+        return rVlrs;
+    std::string out;
+    for (std::size_t at = 0; at + 54 <= rVlrs.size();) {
+        const std::size_t len = las_get<std::uint16_t>(rVlrs, at + 20);
+        if (!las_is_projection(rVlrs, at))
+            out.append(rVlrs, at, 54 + len);
+        at += 54 + len;
+    }
+    if (rCrs.find('[') == std::string::npos) {
+        log::warn(
+            "las: meshio:crs '{}' is not WKT, which LAS 1.4 point formats 6 to 10 "
+            "require; it is not written (convert it to WKT first)",
+            rCrs);
+        return out;
+    }
+    std::string body = rCrs;
+    body += '\0';
+    if (body.size() > 65535)
+        throw WriteError("meshio++: las: meshio:crs is longer than a VLR can hold");
+    las_put<std::uint16_t>(out, 0);  // reserved
+    std::string user(kLasProjectionUser);
+    user.resize(16, '\0');
+    out += user;
+    las_put<std::uint16_t>(out, 2112);
+    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
+    std::string desc = "OGC WKT";
+    desc.resize(32, '\0');
+    out += desc;
+    out += body;
+    return out;
+}
+
 /// The standard record length of each point format.
 constexpr std::array<std::size_t, 11> kLasRecord = {20, 28, 26, 34, 57, 63, 30, 36, 38, 59, 67};
 
@@ -173619,6 +174705,9 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     mesh.AddFieldData("las:point_format", std::move(f));
     if (!vlrs.empty())
         mesh.AddFieldData("las:vlrs", las_bytes(vlrs));
+    const std::string crs = las_crs_from_vlrs(vlrs);
+    if (!crs.empty())
+        detail::set_mesh_crs(mesh, crs);
     if (minor >= 4 && header >= 375 && las_get<std::uint32_t>(d, 243) > 0)
         log::warn("las: '{}' has extended VLRs, which are not kept", rPath);
     return mesh;
@@ -173664,6 +174753,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         const NDArray& v = rMesh.FieldData("las:vlrs");
         vlrs.assign(reinterpret_cast<const char*>(v.Data()), v.Size());
     }
+    vlrs = las_vlrs_for_crs(vlrs, detail::mesh_crs(rMesh));
     std::size_t nvlr = 0;
     for (std::size_t at = 0; at + 54 <= vlrs.size(); ++nvlr)
         at += 54 + las_get<std::uint16_t>(vlrs, at + 20);
@@ -186741,12 +187831,19 @@ void write_cha_bitmask(hid_t field, hid_t ts, int entity_bit, const std::string&
 // caller BEFORE this call so the bitmask can be written up front.
 h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const std::string& rName,
                                DType dt, std::size_t ncomponents, bool IsNodal,
-                               const std::vector<std::string>& rMedCellTypes) {
+                               const std::vector<std::string>& rMedCellTypes,
+                               const std::string& rUnit = "") {
     h5::Hid field = h5::create_group_crt(cha, rName);
     write_attr_bytes(field, "MAI", rMeshName);
     h5::write_attr_int(field, "TYP", med_field_type_code(dt));
     h5::write_attr_int(field, "NCO", static_cast<std::int64_t>(ncomponents));
-    write_attr_bytes(field, "UNI", "");
+    // The field's declared meshio:unit:<array>, by name, 16 characters per
+    // component (roadmap 9.10.1); blank when it declares none.
+    std::string uni;
+    if (!rUnit.empty())
+        for (std::size_t i = 0; i < std::max<std::size_t>(ncomponents, 1); ++i)
+            uni += rUnit + std::string(16 - std::min<std::size_t>(rUnit.size(), 16), ' ');
+    write_attr_bytes(field, "UNI", uni);
     write_attr_bytes(field, "UNT", "");
     // MED's NOM is 16 characters PER COMPONENT, not a fixed 16. With no
     // component names to carry (the C++ Mesh has no `med:nom` channel -- see
@@ -186810,10 +187907,19 @@ void write_cha_support(hid_t ts, const std::string& rSupportName, const NDArray&
     h5::write_dataset(profile, "CO", flat);
 }
 
+// The name of @p rName's declared meshio:unit:<array>, or empty.
+std::string med_declared_unit(const Mesh& rMesh, const std::string& rName) {
+    FieldUnit unit;
+    if (!get_field_unit(rMesh, rName, unit))
+        return {};
+    const std::string name = field_unit_name(unit);
+    return name.size() <= 16 ? name : std::string();
+}
+
 void write_cha_nodal_field(hid_t cha, const std::string& rMeshName, const std::string& rName,
-                           const NDArray& rData) {
+                           const NDArray& rData, const std::string& rUnit) {
     h5::Hid ts = write_cha_field_header(cha, rMeshName, rName, rData.Dtype(), detail::cols(rData),
-                                        /*IsNodal=*/true, {});
+                                        /*IsNodal=*/true, {}, rUnit);
     write_cha_support(ts, "NOE", rData);
 }
 
@@ -186869,8 +187975,9 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
             contributing.push_back(med_type);
     }
 
-    h5::Hid ts = write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
-                                        /*IsNodal=*/false, contributing);
+    h5::Hid ts =
+        write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
+                               /*IsNodal=*/false, contributing, med_declared_unit(rMesh, rName));
 
     for (const std::string& med_type : contributing)
         write_cha_support(ts, "MAI." + med_type,
@@ -188477,7 +189584,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             if (name != "point_tags" && name != "med:num")
                 write_cha_nodal_field(cha, mesh_name,
                                       rCollisions.count(name) ? name + "@" + mesh_name : name,
-                                      rMesh.PointData(name));
+                                      rMesh.PointData(name), med_declared_unit(rMesh, name));
         for (const auto& name : rMesh.CellDataNames())
             if (name != "cell_tags" && name != "med:num")
                 write_cha_cell_field(cha, mesh_name, name, rMesh,
@@ -221422,6 +222529,11 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
             continue;
         mesh.AddPointData(h.mNames[v], std::move(values[v]));
         mesh.AddFieldData(kSlfUnitPrefix + h.mNames[v], slf_bytes(h.mUnits[v]));
+        // The unit, when it names one, as the shared meshio:unit:<array> too
+        // (roadmap 9.10.1), so convert_units sees it.
+        FieldUnit unit;
+        if (field_unit_from_text(h.mUnits[v], unit))
+            set_field_unit(mesh, h.mNames[v], unit);
     }
     if (rOptions.WantsArray("selafin:ipobo")) {
         NDArray ipobo(DType::Int32, {h.mNpoin});
@@ -221484,9 +222596,13 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     for (const std::string& name : names) {
         std::string unit;
         const std::string key = kSlfUnitPrefix + name;
+        FieldUnit declared;
         if (rMesh.HasFieldData(key)) {
             const NDArray& u = rMesh.FieldData(key);
             unit.assign(reinterpret_cast<const char*>(u.Data()), u.Size());
+        } else if (get_field_unit(rMesh, name, declared)) {
+            // No Selafin unit of its own: the shared meshio:unit:<array>, by name.
+            unit = field_unit_name(declared);
         }
         rec = slf_padded(name, 16) + slf_padded(unit, 16);
         flush();
@@ -230205,6 +231321,29 @@ int ug_varid(int Ncid, const std::string& rName) {
     return id;
 }
 
+// The CRS a CF `grid_mapping` variable states (roadmap 9.10.2): its `crs_wkt`
+// or `spatial_ref` WKT, else `EPSG:<code>` from `epsg_code`/`EPSG_code` text or
+// an `epsg` integer, else "".
+std::string ug_grid_mapping_crs(int Ncid, int CoordVar) {
+    const std::string name = ug_att(Ncid, CoordVar, "grid_mapping");
+    int gm = -1;
+    if (name.empty() || nc_inq_varid(Ncid, name.c_str(), &gm) != NC_NOERR)
+        return {};
+    for (const char* key : {"crs_wkt", "spatial_ref"}) {
+        const std::string wkt = ug_att(Ncid, gm, key);
+        if (!wkt.empty())
+            return wkt;
+    }
+    for (const char* key : {"epsg_code", "EPSG_code"}) {
+        const std::string code = ug_att(Ncid, gm, key);
+        if (!code.empty())
+            return code;
+    }
+    if (const auto code = ug_att_int(Ncid, gm, "epsg"); code && *code > 0)
+        return "EPSG:" + std::to_string(*code);
+    return {};
+}
+
 std::vector<int> ug_dimids(int Ncid, int Varid) {
     // Every read below is preceded by this lookup: a variable on a netCDF-invented dimension
     // is refused here, before the library can dereference its missing dimension (fuzz).
@@ -230412,6 +231551,11 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     }
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
+    if (!coords.empty()) {
+        const std::string crs = ug_grid_mapping_crs(ncid, ug_varid(ncid, coords[0]));
+        if (!crs.empty())
+            detail::set_mesh_crs(mesh, crs);
+    }
 
     // Faces grouped by node count: triangle, quad, then each larger count.
     std::vector<std::vector<std::int64_t>> faces;
@@ -230665,6 +231809,25 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
                  "def_var", true);
         text(v, "standard_name", std::string("projection_") + axis + "_coordinate");
         coord_vars.push_back(v);
+    }
+    // The mesh's CRS as a CF grid_mapping variable the coordinates name.
+    if (const std::string crs = detail::mesh_crs(rMesh); !crs.empty()) {
+        int gm = -1;
+        ug_check(nc_def_var(ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
+        if (crs.find('[') != std::string::npos) {
+            text(gm, "crs_wkt", crs);
+        } else {
+            text(gm, "epsg_code", crs);
+            if (crs.rfind("EPSG:", 0) == 0) {
+                try {
+                    const int code = std::stoi(crs.substr(5));
+                    ug_check(nc_put_att_int(ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
+                } catch (const std::exception&) {
+                }
+            }
+        }
+        for (const int v : coord_vars)
+            text(v, "grid_mapping", "mesh_crs");
     }
     int face_var = -1, edge_var = -1;
     const int fill = -1, zero = 0;
@@ -247692,8 +248855,12 @@ void AdvRemesher::Run() {
     mrResult.mMeanQualityBefore = before.mMeanQuality;
     mrResult.mVolumeBefore = before.mVolume;
     Time("setup", t0);
+    progress_checkpoint(0.05, "adapt_volume:setup");
 
+    const int max_it = std::max(1, mrOptions.mMaxIterations);
     for (int it = 0; it < mrOptions.mMaxIterations; ++it) {
+        progress_checkpoint(0.05 + 0.80 * (static_cast<double>(it) / static_cast<double>(max_it)),
+                            "adapt_volume:iteration");
         std::int64_t changed = 0;
         if (mrOptions.mEnableCollapse) {
             t0 = AdvClock::now();
@@ -247743,6 +248910,8 @@ void AdvRemesher::Run() {
     if (mrOptions.mEnableSwap || mrOptions.mEnableSmooth) {
         t0 = AdvClock::now();
         for (int round = 0; round < 3; ++round) {
+            progress_checkpoint(0.85 + 0.10 * (static_cast<double>(round) / 3.0),
+                                "adapt_volume:polish");
             std::int64_t n = 0;
             if (mrOptions.mEnableSwap) {
                 const std::int64_t k = SwapPass();
@@ -250014,9 +251183,14 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
 
 namespace meshioplusplus {
 
-CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
-                         const std::vector<double>& rDirections, const CastRaysOptions& rOptions) {
-    static const char* const kPrefix = "meshio++: cast_rays: ";
+namespace {
+
+const char* const kCastRaysPrefix = "meshio++: cast_rays: ";
+
+// The unit directions of a batch, validated (with the origins) before any work.
+std::vector<detail::Vec3> cast_rays_unit_directions(const std::vector<double>& rOrigins,
+                                                    const std::vector<double>& rDirections) {
+    const char* const kPrefix = kCastRaysPrefix;
     if (rOrigins.size() % 3 != 0)
         throw std::invalid_argument(std::string(kPrefix) +
                                     "origins must hold three numbers per ray");
@@ -250030,8 +251204,6 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
                                     "directions must be one direction or one per ray (" +
                                     std::to_string(n) + " rays, " +
                                     std::to_string(rDirections.size() / 3) + " directions)");
-
-    // Unit directions, validated before any work.
     std::vector<detail::Vec3> dirs(common ? 1 : n);
     for (std::size_t i = 0; i < dirs.size(); ++i) {
         const detail::Vec3 d{rDirections[3 * i], rDirections[3 * i + 1], rDirections[3 * i + 2]};
@@ -250045,16 +251217,119 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
         if (!std::isfinite(rOrigins[k]))
             throw std::invalid_argument(std::string(kPrefix) + "origin " + std::to_string(k / 3) +
                                         " is not finite");
+    return dirs;
+}
 
-    const detail::TriangleSoup soup = detail::build_triangle_soup(rMesh, rOptions.mRegion);
-    if (soup.NumTriangles() == 0)
-        throw std::invalid_argument(std::string(kPrefix) + "the mesh has no surface cell to hit");
-    const detail::TriBvh tree = detail::build_tri_bvh(soup);
+}  // namespace
+
+struct SurfaceQuery::Impl {
+    detail::TriangleSoup mSoup;
+    detail::TriBvh mTree;  // points into mSoup, which never moves (Impl is heap-held)
+    detail::DistanceQuery mDistance;
+};
+
+SurfaceQuery::SurfaceQuery(const Mesh& rMesh, const std::string& rRegion)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mSoup = detail::build_triangle_soup(rMesh, rRegion);
+    if (mpImpl->mSoup.NumTriangles() == 0)
+        throw std::invalid_argument(std::string(kCastRaysPrefix) +
+                                    "the mesh has no surface cell to hit");
+    mpImpl->mTree = detail::build_tri_bvh(mpImpl->mSoup);
+    mpImpl->mDistance = detail::build_distance_query(mpImpl->mSoup, SurfaceDistanceOptions{});
+}
+
+SurfaceQuery::~SurfaceQuery() = default;
+SurfaceQuery::SurfaceQuery(SurfaceQuery&& rOther) noexcept = default;
+SurfaceQuery& SurfaceQuery::operator=(SurfaceQuery&& rOther) noexcept = default;
+
+std::size_t SurfaceQuery::NumTriangles() const noexcept {
+    return mpImpl ? mpImpl->mSoup.NumTriangles() : 0;
+}
+
+SurfaceClosestResult SurfaceQuery::ClosestPoints(const std::vector<double>& rPoints) const {
+    if (rPoints.size() % 3 != 0)
+        throw std::invalid_argument(
+            "meshio++: SurfaceQuery: points must hold three numbers per point");
+    const std::size_t n = rPoints.size() / 3;
+    std::vector<detail::Vec3> pts(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        pts[i] = {rPoints[3 * i], rPoints[3 * i + 1], rPoints[3 * i + 2]};
+        for (const double v : pts[i])
+            if (!std::isfinite(v))
+                throw std::invalid_argument("meshio++: SurfaceQuery: point " + std::to_string(i) +
+                                            " is not finite");
+    }
+    const std::vector<detail::ClosestPointHit> hits =
+        detail::query_closest_points(mpImpl->mDistance, pts);
+    SurfaceClosestResult out;
+    out.mPoint.resize(3 * n);
+    out.mDistance.resize(n);
+    out.mCell.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t k = 0; k < 3; ++k)
+            out.mPoint[3 * i + k] = hits[i].mPoint[k];
+        out.mDistance[i] = hits[i].mDistance;
+        out.mCell[i] = hits[i].mSourceCell;
+    }
+    return out;
+}
+
+CastRaysResult SurfaceQuery::CastRays(const std::vector<double>& rOrigins,
+                                      const std::vector<double>& rDirections,
+                                      const CastRaysOptions& rOptions) const {
+    if (!rOptions.mRegion.empty())
+        throw std::invalid_argument(std::string(kCastRaysPrefix) +
+                                    "a SurfaceQuery's region is chosen at construction");
+    const std::vector<detail::Vec3> dirs = cast_rays_unit_directions(rOrigins, rDirections);
+    const std::size_t n = rOrigins.size() / 3;
+    const bool common = rDirections.size() == 3;
+    const detail::TriangleSoup& soup = mpImpl->mSoup;
+    const detail::TriBvh& tree = mpImpl->mTree;
     const double t_max = rOptions.mMaxDistance > 0.0 ? rOptions.mMaxDistance
                                                      : std::numeric_limits<double>::infinity();
     const double nan = std::nan("");
 
     CastRaysResult out;
+    if (rOptions.mAllHits) {
+        std::vector<std::vector<detail::TriRayHit>> per_ray(n);
+        parallel_for(n, [&](std::size_t i) {
+            const detail::Vec3 origin{rOrigins[3 * i], rOrigins[3 * i + 1], rOrigins[3 * i + 2]};
+            const detail::Vec3& dir = dirs[common ? 0 : i];
+            per_ray[i] = detail::tri_bvh_ray_all_hits(tree, origin, dir, 0.0, t_max);
+        });
+        out.mHit.assign(n, 0);
+        out.mRayOffset.assign(n + 1, 0);
+        for (std::size_t i = 0; i < n; ++i) {
+            out.mHit[i] = per_ray[i].empty() ? 0 : 1;
+            out.mRayOffset[i + 1] =
+                out.mRayOffset[i] + static_cast<std::int64_t>(per_ray[i].size());
+        }
+        const auto total = static_cast<std::size_t>(out.mRayOffset[n]);
+        out.mNumHits = static_cast<std::int64_t>(total);
+        out.mDistance.assign(total, nan);
+        out.mPoint.assign(3 * total, nan);
+        out.mNormal.assign(3 * total, nan);
+        out.mCell.assign(total, -1);
+        parallel_for(n, [&](std::size_t i) {
+            const detail::Vec3 origin{rOrigins[3 * i], rOrigins[3 * i + 1], rOrigins[3 * i + 2]};
+            const detail::Vec3& dir = dirs[common ? 0 : i];
+            const auto base = static_cast<std::size_t>(out.mRayOffset[i]);
+            const auto& hits = per_ray[i];
+            for (std::size_t h = 0; h < hits.size(); ++h) {
+                const std::size_t dst = base + h;
+                out.mDistance[dst] = hits[h].mT;
+                for (std::size_t k = 0; k < 3; ++k)
+                    out.mPoint[3 * dst + k] = origin[k] + hits[h].mT * dir[k];
+                const double len = detail::vec3_norm(hits[h].mNormal);
+                if (len > 0.0)
+                    for (std::size_t k = 0; k < 3; ++k)
+                        out.mNormal[3 * dst + k] = hits[h].mNormal[k] / len;
+                out.mCell[dst] = soup.mSourceCell[static_cast<std::size_t>(hits[h].mTriangle)];
+            }
+        });
+        return out;
+    }
+
     out.mHit.assign(n, 0);
     out.mDistance.assign(n, nan);
     out.mPoint.assign(3 * n, nan);
@@ -250079,6 +251354,16 @@ CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
     for (std::size_t i = 0; i < n; ++i)
         out.mNumHits += out.mHit[i];
     return out;
+}
+
+CastRaysResult cast_rays(const Mesh& rMesh, const std::vector<double>& rOrigins,
+                         const std::vector<double>& rDirections, const CastRaysOptions& rOptions) {
+    // The rays are validated before the surface is built, as they always were.
+    cast_rays_unit_directions(rOrigins, rDirections);
+    const SurfaceQuery query(rMesh, rOptions.mRegion);
+    CastRaysOptions options = rOptions;
+    options.mRegion.clear();
+    return query.CastRays(rOrigins, rDirections, options);
 }
 
 }  // namespace meshioplusplus
@@ -252942,6 +254227,7 @@ ConstrainPrimitivesResult constrain_primitives(const Mesh& rMesh,
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -253865,6 +255151,424 @@ ConvertCellsResult ccells_elevate(const Mesh& rMesh, bool RecordParentIds) {
                                   ccells_identity_point_map(num_points));
 }
 
+// --- arbitrary-order Lagrange elevation & reduction (roadmap 9.5) -----------
+
+struct CcellsLagrangeMeta {
+    lagrange::Shape mShape = lagrange::Shape::Line;
+    int mOrder = 0;
+    bool mIsVtkOrder = false;
+    std::size_t mNumCorners = 0;
+};
+
+std::size_t ccells_shape_corners(lagrange::Shape s) {
+    switch (s) {
+        case lagrange::Shape::Line:
+            return 2;
+        case lagrange::Shape::Triangle:
+            return 3;
+        case lagrange::Shape::Quad:
+            return 4;
+        case lagrange::Shape::Tetra:
+            return 4;
+        case lagrange::Shape::Hexahedron:
+            return 8;
+        case lagrange::Shape::Wedge:
+            return 6;
+    }
+    return 0;
+}
+
+bool ccells_parse_lagrange_meta(const std::string& rType, std::size_t NumNodes,
+                                CcellsLagrangeMeta& rOut) {
+    auto set = [&](lagrange::Shape s, int p, bool vtk) {
+        rOut = {s, p, vtk, ccells_shape_corners(s)};
+        return true;
+    };
+    if (rType == "line")
+        return set(lagrange::Shape::Line, 1, false);
+    if (rType == "triangle")
+        return set(lagrange::Shape::Triangle, 1, false);
+    if (rType == "quad")
+        return set(lagrange::Shape::Quad, 1, false);
+    if (rType == "tetra")
+        return set(lagrange::Shape::Tetra, 1, false);
+    if (rType == "hexahedron")
+        return set(lagrange::Shape::Hexahedron, 1, false);
+    if (rType == "wedge")
+        return set(lagrange::Shape::Wedge, 1, false);
+
+    if (rType == "line3")
+        return set(lagrange::Shape::Line, 2, false);
+    if (rType == "triangle6")
+        return set(lagrange::Shape::Triangle, 2, false);
+    if (rType == "quad9")
+        return set(lagrange::Shape::Quad, 2, false);
+    if (rType == "tetra10")
+        return set(lagrange::Shape::Tetra, 2, false);
+    if (rType == "hexahedron27")
+        return set(lagrange::Shape::Hexahedron, 2, false);
+    if (rType == "wedge18")
+        return set(lagrange::Shape::Wedge, 2, false);
+
+    lagrange::FixedLagrange fl;
+    if (lagrange::fixed_lagrange(rType, fl))
+        return set(fl.mShape, fl.mOrder, false);
+
+    const std::pair<const char*, lagrange::Shape> vtk_types[] = {
+        {"VTK_LAGRANGE_CURVE", lagrange::Shape::Line},
+        {"VTK_LAGRANGE_TRIANGLE", lagrange::Shape::Triangle},
+        {"VTK_LAGRANGE_QUADRILATERAL", lagrange::Shape::Quad},
+        {"VTK_LAGRANGE_TETRAHEDRON", lagrange::Shape::Tetra},
+        {"VTK_LAGRANGE_HEXAHEDRON", lagrange::Shape::Hexahedron},
+        {"VTK_LAGRANGE_WEDGE", lagrange::Shape::Wedge},
+    };
+    for (const auto& [name, shape] : vtk_types) {
+        if (rType == name) {
+            for (int p = 1; p <= 20; ++p) {
+                if (lagrange::num_nodes(shape, p) == NumNodes)
+                    return set(shape, p, true);
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+std::string ccells_target_lagrange_type(lagrange::Shape s, int q, bool& rUseVtkOrder) {
+    const int max_fixed =
+        (s == lagrange::Shape::Hexahedron || s == lagrange::Shape::Wedge) ? 9 : 10;
+    if (q == 1) {
+        rUseVtkOrder = false;
+        switch (s) {
+            case lagrange::Shape::Line:
+                return "line";
+            case lagrange::Shape::Triangle:
+                return "triangle";
+            case lagrange::Shape::Quad:
+                return "quad";
+            case lagrange::Shape::Tetra:
+                return "tetra";
+            case lagrange::Shape::Hexahedron:
+                return "hexahedron";
+            case lagrange::Shape::Wedge:
+                return "wedge";
+        }
+    }
+    if (q <= max_fixed) {
+        rUseVtkOrder = false;
+        const std::size_t nn = lagrange::num_nodes(s, q);
+        switch (s) {
+            case lagrange::Shape::Line:
+                return "line" + std::to_string(nn);
+            case lagrange::Shape::Triangle:
+                return "triangle" + std::to_string(nn);
+            case lagrange::Shape::Quad:
+                return "quad" + std::to_string(nn);
+            case lagrange::Shape::Tetra:
+                return "tetra" + std::to_string(nn);
+            case lagrange::Shape::Hexahedron:
+                return "hexahedron" + std::to_string(nn);
+            case lagrange::Shape::Wedge:
+                return "wedge" + std::to_string(nn);
+        }
+    }
+    rUseVtkOrder = true;
+    switch (s) {
+        case lagrange::Shape::Line:
+            return "VTK_LAGRANGE_CURVE";
+        case lagrange::Shape::Triangle:
+            return "VTK_LAGRANGE_TRIANGLE";
+        case lagrange::Shape::Quad:
+            return "VTK_LAGRANGE_QUADRILATERAL";
+        case lagrange::Shape::Tetra:
+            return "VTK_LAGRANGE_TETRAHEDRON";
+        case lagrange::Shape::Hexahedron:
+            return "VTK_LAGRANGE_HEXAHEDRON";
+        case lagrange::Shape::Wedge:
+            return "VTK_LAGRANGE_WEDGE";
+    }
+    return "";
+}
+
+std::vector<std::array<int, 3>> ccells_lattice_ijk(lagrange::Shape s, int p, bool vtk_order) {
+    return vtk_order ? lagrange::vtk_lattice(s, p) : lagrange::gmsh_lattice(s, p);
+}
+
+std::vector<std::array<double, 3>> ccells_ijk_to_coords(const std::vector<std::array<int, 3>>& rIjk,
+                                                        int p) {
+    std::vector<std::array<double, 3>> out(rIjk.size());
+    const double inv = 1.0 / static_cast<double>(p);
+    for (std::size_t i = 0; i < rIjk.size(); ++i)
+        out[i] = {static_cast<double>(rIjk[i][0]) * inv, static_cast<double>(rIjk[i][1]) * inv,
+                  static_cast<double>(rIjk[i][2]) * inv};
+    return out;
+}
+
+ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool Elevate,
+                                       bool RecordParentIds) {
+    if (Elevate && TargetOrder < 2)
+        throw std::invalid_argument("convert_cells: elevate target order must be >= 2");
+    if (!Elevate && TargetOrder < 1)
+        throw std::invalid_argument("convert_cells: reduce target order must be >= 1");
+
+    const std::size_t n_pts_in = rMesh.NumPoints();
+    const std::size_t pdim = rMesh.PointDim();
+    const std::size_t nblocks = rMesh.NumCellBlocks();
+
+    // Read input coordinates as float64.
+    std::vector<double> in_pts(n_pts_in * pdim, 0.0);
+    if (n_pts_in > 0) {
+        const NDArray& pa = rMesh.Points();
+        if (pa.Dtype() == DType::Float64) {
+            std::memcpy(in_pts.data(), pa.As<double>(), n_pts_in * pdim * sizeof(double));
+        } else {
+            for (std::size_t i = 0; i < n_pts_in * pdim; ++i)
+                in_pts[i] = detail::read_double(pa, i);
+        }
+    }
+
+    // Prepare point_data buffers for interpolation.
+    struct CcellsPData {
+        std::string mName;
+        DType mDtype = DType::Float64;
+        bool mIsFloat = false;
+        std::vector<std::size_t> mTail;
+        std::size_t mWidth = 1;
+        std::vector<double> mInFloat;
+        std::vector<double> mOutFloat;
+        std::size_t mRowBytes = 0;
+        std::vector<std::byte> mOutRaw;
+    };
+    std::vector<CcellsPData> pdata;
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& arr = rMesh.PointData(name);
+        if (arr.Ndim() == 0 || arr.Shape()[0] != n_pts_in)
+            continue;
+        CcellsPData pd;
+        pd.mName = name;
+        pd.mDtype = arr.Dtype();
+        pd.mIsFloat = (arr.Dtype() == DType::Float64 || arr.Dtype() == DType::Float32);
+        pd.mTail.assign(arr.Shape().begin() + 1, arr.Shape().end());
+        for (std::size_t d : pd.mTail)
+            pd.mWidth *= d;
+        if (pd.mIsFloat) {
+            pd.mInFloat.resize(n_pts_in * pd.mWidth);
+            if (arr.Dtype() == DType::Float64) {
+                std::memcpy(pd.mInFloat.data(), arr.As<double>(),
+                            n_pts_in * pd.mWidth * sizeof(double));
+            } else {
+                const float* sp = arr.As<float>();
+                for (std::size_t i = 0; i < n_pts_in * pd.mWidth; ++i)
+                    pd.mInFloat[i] = static_cast<double>(sp[i]);
+            }
+        } else {
+            pd.mRowBytes = pd.mWidth * dtype_size(arr.Dtype());
+        }
+        pdata.push_back(std::move(pd));
+    }
+
+    // Output point store. In Elevate mode, keep all input points [0..n_pts_in-1] in place.
+    // In Reduce mode, build a compact output point table (mapping old corners + new nodes).
+    std::vector<double> out_pts;
+    std::vector<std::int64_t> point_map(n_pts_in, -1);
+    if (Elevate) {
+        out_pts = in_pts;
+        for (std::size_t i = 0; i < n_pts_in; ++i)
+            point_map[i] = static_cast<std::int64_t>(i);
+        for (auto& pd : pdata) {
+            if (pd.mIsFloat) {
+                pd.mOutFloat = pd.mInFloat;
+            } else if (n_pts_in * pd.mRowBytes > 0) {
+                pd.mOutRaw.resize(n_pts_in * pd.mRowBytes);
+                std::memcpy(pd.mOutRaw.data(), rMesh.PointData(pd.mName).Data(),
+                            n_pts_in * pd.mRowBytes);
+            }
+        }
+    }
+
+    auto ensure_input_point = [&](std::int64_t old_id) -> std::int64_t {
+        const std::size_t u = static_cast<std::size_t>(old_id);
+        if (point_map[u] >= 0)
+            return point_map[u];
+        const std::int64_t nid = static_cast<std::int64_t>(out_pts.size() / pdim);
+        point_map[u] = nid;
+        out_pts.insert(out_pts.end(), in_pts.begin() + static_cast<std::ptrdiff_t>(u * pdim),
+                       in_pts.begin() + static_cast<std::ptrdiff_t>((u + 1) * pdim));
+        for (auto& pd : pdata) {
+            if (pd.mIsFloat) {
+                pd.mOutFloat.insert(
+                    pd.mOutFloat.end(),
+                    pd.mInFloat.begin() + static_cast<std::ptrdiff_t>(u * pd.mWidth),
+                    pd.mInFloat.begin() + static_cast<std::ptrdiff_t>((u + 1) * pd.mWidth));
+            } else if (pd.mRowBytes > 0) {
+                const std::byte* src = rMesh.PointData(pd.mName).Data();
+                pd.mOutRaw.insert(pd.mOutRaw.end(), src + u * pd.mRowBytes,
+                                  src + (u + 1) * pd.mRowBytes);
+            }
+        }
+        return nid;
+    };
+
+    // Canonical node key: sorted (global_corner_id, weight) pairs.
+    using NodeKey = std::vector<std::pair<std::int64_t, std::int64_t>>;
+    std::map<NodeKey, std::int64_t> dedup;
+
+    std::vector<std::pair<std::string, NDArray>> out_blocks;
+    out_blocks.reserve(nblocks);
+
+    for (const auto cb : rMesh.CellRange()) {
+        const std::size_t ncells = cb.NumCells();
+        const std::string& btype = cb.Type();
+        if (cb.IsRagged() || ncells == 0) {
+            if (!Elevate && !cb.IsRagged()) {
+                const std::size_t k = cb.NodesPerCell();
+                const NDArray& sconn = cb.Conn();
+                NDArray conn = NDArray::Uninit(DType::Int64, {ncells, k});
+                auto* dst = conn.As<std::int64_t>();
+                for (std::size_t c = 0; c < ncells; ++c) {
+                    for (std::size_t j = 0; j < k; ++j)
+                        dst[c * k + j] = ensure_input_point(detail::read_int(sconn, c * k + j));
+                }
+                out_blocks.emplace_back(btype, std::move(conn));
+            } else {
+                out_blocks.emplace_back(btype, detail::data_owned_copy(cb.Conn()));
+            }
+            continue;
+        }
+
+        const std::size_t src_nn = cb.NodesPerCell();
+        const NDArray& sconn = cb.Conn();
+        CcellsLagrangeMeta meta;
+        const bool known = ccells_parse_lagrange_meta(btype, src_nn, meta);
+        const bool should_convert = known && ((Elevate && meta.mOrder < TargetOrder) ||
+                                              (!Elevate && meta.mOrder > TargetOrder));
+
+        if (!should_convert) {
+            NDArray conn = NDArray::Uninit(DType::Int64, {ncells, src_nn});
+            auto* dst = conn.As<std::int64_t>();
+            for (std::size_t c = 0; c < ncells; ++c) {
+                for (std::size_t j = 0; j < src_nn; ++j)
+                    dst[c * src_nn + j] =
+                        ensure_input_point(detail::read_int(sconn, c * src_nn + j));
+            }
+            out_blocks.emplace_back(btype, std::move(conn));
+            continue;
+        }
+
+        bool dst_vtk = false;
+        const std::string dst_type = ccells_target_lagrange_type(meta.mShape, TargetOrder, dst_vtk);
+        const auto src_ijk = ccells_lattice_ijk(meta.mShape, meta.mOrder, meta.mIsVtkOrder);
+        const auto dst_ijk = ccells_lattice_ijk(meta.mShape, TargetOrder, dst_vtk);
+        const auto src_coords = ccells_ijk_to_coords(src_ijk, meta.mOrder);
+        const auto dst_coords = ccells_ijk_to_coords(dst_ijk, TargetOrder);
+        const std::vector<double> interp =
+            lagrange::interpolation_matrix(meta.mShape, meta.mOrder, src_coords, dst_coords);
+        const std::size_t dst_nn = dst_ijk.size();
+
+        // Precompute lattice weights for each target node.
+        std::vector<std::vector<std::pair<int, std::int64_t>>> dst_weights(dst_nn);
+        for (std::size_t t = 0; t < dst_nn; ++t)
+            dst_weights[t] = lagrange::lattice_weights(meta.mShape, TargetOrder, dst_ijk[t]);
+
+        NDArray conn = NDArray::Uninit(DType::Int64, {ncells, dst_nn});
+        auto* dst_conn = conn.As<std::int64_t>();
+        std::vector<std::int64_t> cell_nodes(src_nn);
+
+        for (std::size_t c = 0; c < ncells; ++c) {
+            for (std::size_t j = 0; j < src_nn; ++j)
+                cell_nodes[j] = detail::read_int(sconn, c * src_nn + j);
+
+            for (std::size_t t = 0; t < dst_nn; ++t) {
+                const auto& w = dst_weights[t];
+                if (w.size() == 1) {
+                    // Exact corner node: reuse original corner vertex id.
+                    const std::int64_t cid = cell_nodes[static_cast<std::size_t>(w[0].first)];
+                    dst_conn[c * dst_nn + t] = ensure_input_point(cid);
+                    continue;
+                }
+                NodeKey key;
+                key.reserve(w.size());
+                for (const auto& [lc, wt] : w)
+                    key.emplace_back(cell_nodes[static_cast<std::size_t>(lc)], wt);
+                std::sort(key.begin(), key.end());
+
+                auto it = dedup.find(key);
+                if (it != dedup.end()) {
+                    dst_conn[c * dst_nn + t] = it->second;
+                    continue;
+                }
+
+                // Create new interpolated node.
+                const std::int64_t nid = static_cast<std::int64_t>(out_pts.size() / pdim);
+                dedup.emplace(std::move(key), nid);
+                dst_conn[c * dst_nn + t] = nid;
+
+                const double* mrow = interp.data() + t * src_nn;
+                for (std::size_t d = 0; d < pdim; ++d) {
+                    double v = 0.0;
+                    for (std::size_t s = 0; s < src_nn; ++s)
+                        v += mrow[s] * in_pts[static_cast<std::size_t>(cell_nodes[s]) * pdim + d];
+                    out_pts.push_back(v);
+                }
+                for (auto& pd : pdata) {
+                    if (pd.mIsFloat) {
+                        for (std::size_t d = 0; d < pd.mWidth; ++d) {
+                            double v = 0.0;
+                            for (std::size_t s = 0; s < src_nn; ++s)
+                                v += mrow[s] * pd.mInFloat[static_cast<std::size_t>(cell_nodes[s]) *
+                                                               pd.mWidth +
+                                                           d];
+                            pd.mOutFloat.push_back(v);
+                        }
+                    } else if (pd.mRowBytes > 0) {
+                        const std::size_t c0 = static_cast<std::size_t>(cell_nodes[0]);
+                        const std::byte* src = rMesh.PointData(pd.mName).Data();
+                        pd.mOutRaw.insert(pd.mOutRaw.end(), src + c0 * pd.mRowBytes,
+                                          src + (c0 + 1) * pd.mRowBytes);
+                    }
+                }
+            }
+        }
+        out_blocks.emplace_back(dst_type, std::move(conn));
+    }
+
+    const std::size_t n_pts_out = out_pts.size() / pdim;
+    Mesh out;
+    NDArray pts_arr = NDArray::Uninit(DType::Float64, {n_pts_out, pdim});
+    if (n_pts_out * pdim > 0)
+        std::memcpy(pts_arr.As<double>(), out_pts.data(), n_pts_out * pdim * sizeof(double));
+    out.AssignPoints(std::move(pts_arr));
+
+    for (auto& [tname, conn] : out_blocks)
+        out.AddCellBlock(tname, std::move(conn));
+
+    for (const auto& pd : pdata) {
+        std::vector<std::size_t> shape = {n_pts_out};
+        shape.insert(shape.end(), pd.mTail.begin(), pd.mTail.end());
+        NDArray arr = NDArray::Uninit(pd.mDtype, shape);
+        if (pd.mIsFloat) {
+            if (pd.mDtype == DType::Float64) {
+                if (!pd.mOutFloat.empty())
+                    std::memcpy(arr.As<double>(), pd.mOutFloat.data(),
+                                pd.mOutFloat.size() * sizeof(double));
+            } else {
+                float* dp = arr.As<float>();
+                for (std::size_t i = 0; i < pd.mOutFloat.size(); ++i)
+                    dp[i] = static_cast<float>(pd.mOutFloat[i]);
+            }
+        } else if (!pd.mOutRaw.empty()) {
+            std::memcpy(arr.Data(), pd.mOutRaw.data(), pd.mOutRaw.size());
+        }
+        out.AddPointData(pd.mName, std::move(arr));
+    }
+
+    NDArray pmap_arr = NDArray::Uninit(DType::Int64, {n_pts_in});
+    if (n_pts_in > 0)
+        std::memcpy(pmap_arr.As<std::int64_t>(), point_map.data(), n_pts_in * sizeof(std::int64_t));
+    return ccells_finish_identity(rMesh, std::move(out), RecordParentIds, nblocks,
+                                  std::move(pmap_arr));
+}
+
 }  // namespace
 
 // --- public API --------------------------------------------------------------
@@ -253876,8 +255580,10 @@ ConvertCellsMode convert_cells_mode_from_name(const std::string& rName) {
         return ConvertCellsMode::Simplexify;
     if (rName == "elevate")
         return ConvertCellsMode::Elevate;
+    if (rName == "reduce")
+        return ConvertCellsMode::Reduce;
     throw std::invalid_argument("convert_cells: unknown mode '" + rName +
-                                "' (expected 'linearize', 'simplexify', or 'elevate')");
+                                "' (expected 'linearize', 'simplexify', 'elevate', or 'reduce')");
 }
 
 namespace {
@@ -253919,7 +255625,16 @@ ConvertCellsResult convert_cells(const Mesh& rMesh, const ConvertCellsOptions& r
             res = ccells_simplexify(rMesh, rOptions.mRecordParentIds);
             break;
         case ConvertCellsMode::Elevate:
-            res = ccells_elevate(rMesh, rOptions.mRecordParentIds);
+            if (rOptions.mOrder == 2 && !rOptions.mFull)
+                res = ccells_elevate(rMesh, rOptions.mRecordParentIds);
+            else
+                res = ccells_change_order(rMesh, rOptions.mOrder, true, rOptions.mRecordParentIds);
+            break;
+        case ConvertCellsMode::Reduce:
+            if (rOptions.mOrder == 1)
+                res = ccells_linearize(rMesh, rOptions.mRecordParentIds);
+            else
+                res = ccells_change_order(rMesh, rOptions.mOrder, false, rOptions.mRecordParentIds);
             break;
         default:
             throw std::invalid_argument("convert_cells: unhandled mode");
@@ -254061,11 +255776,73 @@ CoordinateSystem coordinate_system_from_name(const std::string& rName) {
         return CoordinateSystem::Cylindrical;
     if (rName == "spherical")
         return CoordinateSystem::Spherical;
+    if (rName == "crs")
+        return CoordinateSystem::Crs;
     throw std::invalid_argument("convert_coordinates: unknown system '" + rName +
-                                "' (expected 'cylindrical' or 'spherical')");
+                                "' (expected 'cylindrical', 'spherical', or 'crs')");
 }
 
+namespace {
+
+// The CRS reprojection, kept out of line: inlined, its body grows
+// convert_coordinates past the size where GCC still inlines the frame
+// conversion's detail::read_double calls (about 3% on the instruction gate).
+MIO_NOINLINE CoordinateResult coord_convert_crs(const Mesh& rMesh,
+                                                const CoordinateOptions& rOptions) {
+    if (rOptions.mTargetCrs.empty())
+        throw std::invalid_argument(
+            "convert_coordinates: target_crs must be non-empty for system='crs'");
+    const std::string src_crs = detail::mesh_crs(rMesh);
+    if (src_crs.empty())
+        throw std::invalid_argument(
+            "convert_coordinates: mesh has no 'meshio:crs' field_data entry");
+    CoordinateResult res;
+    res.mMesh = detail::clone_mesh(rMesh);
+    if (src_crs == rOptions.mTargetCrs)
+        return res;
+    // Reprojection goes through the registered CRS provider (PROJ when the
+    // build compiled it in); without one the Python twin falls back to pyproj.
+    const auto p_crs = crs_provider();
+    if (!p_crs || !p_crs->mTransform)
+        throw Unsupported("convert_coordinates: CRS reprojection from '" + src_crs + "' to '" +
+                          rOptions.mTargetCrs +
+                          "' requires a CRS provider (-DMESHIOPLUSPLUS_WITH_PROJ=ON) or "
+                          "pyproj in Python");
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t dim = rMesh.PointDim();
+    if (dim < 2)
+        throw std::invalid_argument(
+            "convert_coordinates: CRS reprojection needs 2-D or 3-D points");
+    CrsRequest req;
+    req.mSourceCrs = src_crs;
+    req.mTargetCrs = rOptions.mTargetCrs;
+    req.mPoints.assign(n, {0.0, 0.0, 0.0});
+    detail::dispatch_dtype(rMesh.Points().Dtype(), [&]<class T>() {
+        const T* p_in = rMesh.Points().As<T>();
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < dim && k < 3; ++k)
+                req.mPoints[i][k] = static_cast<double>(p_in[i * dim + k]);
+    });
+    const std::vector<std::array<double, 3>> moved = p_crs->mTransform(req);
+    if (moved.size() != n)
+        throw std::runtime_error("convert_coordinates: the CRS provider returned " +
+                                 std::to_string(moved.size()) + " points for " + std::to_string(n));
+    NDArray pts = NDArray::Uninit(DType::Float64, {n, dim});
+    double* p_out = pts.As<double>();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t k = 0; k < dim; ++k)
+            p_out[i * dim + k] = moved[i][k];
+    res.mMesh.AssignPoints(std::move(pts));
+    detail::set_mesh_crs(res.mMesh, rOptions.mTargetCrs);
+    return res;
+}
+
+}  // namespace
+
 CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions& rOptions) {
+    if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
+        return coord_convert_crs(rMesh, rOptions);
+
     CoordFrame frame;
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
@@ -264714,6 +266491,119 @@ FpIds fp_poisson(const std::vector<Vec3>& rXyz, const FpIds& rAlive, double MinD
     return out;
 }
 
+struct FpVoxelAverageResult {
+    std::vector<Vec3> mCoords;
+    std::vector<std::int64_t> mNearest;
+    std::vector<std::vector<std::int64_t>> mMembers;
+};
+
+FpVoxelAverageResult fp_voxel_average(const std::vector<Vec3>& rXyz, const FpIds& rAlive,
+                                      double Size) {
+    FpVoxelAverageResult res;
+    const std::size_t m = rAlive.size();
+    if (m == 0)
+        return res;
+    const std::vector<Vec3> cloud = fp_cloud(rXyz, rAlive);
+    double lo[3], hi[3];
+    detail::BoundingBoxUtils::FromCoords(m, [&](std::size_t i) { return cloud[i]; }, lo, hi);
+    for (int d = 0; d < 3; ++d)
+        if (!((hi[d] - lo[d]) / Size < 1e15))
+            throw std::invalid_argument(
+                "meshio++: filter_points: the voxel size is too small for the extent of the cloud");
+    std::vector<FpVoxelRow> rows(m);
+    parallel_for(m, [&](std::size_t i) {
+        rows[i] = FpVoxelRow{static_cast<std::int64_t>(std::floor((cloud[i][0] - lo[0]) / Size)),
+                             static_cast<std::int64_t>(std::floor((cloud[i][1] - lo[1]) / Size)),
+                             static_cast<std::int64_t>(std::floor((cloud[i][2] - lo[2]) / Size)),
+                             static_cast<std::int64_t>(i)};
+    });
+    std::sort(rows.begin(), rows.end());
+    for (std::size_t a = 0; a < m;) {
+        std::size_t b = a;
+        Vec3 mean{0.0, 0.0, 0.0};
+        std::vector<std::int64_t> members;
+        while (b < m && rows[b].SameVoxel(rows[a])) {
+            mean = detail::vec3_add(mean, cloud[static_cast<std::size_t>(rows[b].mId)]);
+            members.push_back(rAlive[static_cast<std::size_t>(rows[b].mId)]);
+            ++b;
+        }
+        mean = detail::vec3_scale(mean, 1.0 / static_cast<double>(b - a));
+        std::int64_t best = rows[a].mId;
+        double best_d2 = std::numeric_limits<double>::infinity();
+        for (std::size_t j = a; j < b; ++j) {
+            const double d2 = detail::vec3_norm_sq(
+                detail::vec3_sub(cloud[static_cast<std::size_t>(rows[j].mId)], mean));
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best = rows[j].mId;
+            }
+        }
+        res.mCoords.push_back(mean);
+        res.mNearest.push_back(rAlive[static_cast<std::size_t>(best)]);
+        res.mMembers.push_back(std::move(members));
+        a = b;
+    }
+    return res;
+}
+
+void fp_gather_averaged(const Mesh& rMesh, const FpVoxelAverageResult& rAvg,
+                        const FpIds& rKeepVoxels, Mesh& rOut) {
+    const std::size_t kept = rKeepVoxels.size();
+    const std::size_t pdim = rMesh.PointDim() > 0 ? rMesh.PointDim() : 3;
+    const DType pdt = rMesh.Points().Size() > 0 ? rMesh.Points().Dtype() : DType::Float64;
+    NDArray pts = NDArray::Uninit(pdt, {kept, pdim});
+    for (std::size_t i = 0; i < kept; ++i) {
+        const Vec3& c = rAvg.mCoords[static_cast<std::size_t>(rKeepVoxels[i])];
+        for (std::size_t d = 0; d < pdim; ++d) {
+            const double val = d < 3 ? c[d] : 0.0;
+            if (pdt == DType::Float32)
+                pts.As<float>()[i * pdim + d] = static_cast<float>(val);
+            else
+                pts.As<double>()[i * pdim + d] = val;
+        }
+    }
+    rOut.AssignPoints(std::move(pts));
+
+    const std::size_t n_in = rMesh.NumPoints();
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& src = rMesh.PointData(name);
+        if (src.Shape().empty() || src.Shape()[0] != n_in) {
+            rOut.AddPointData(name, detail::data_owned_copy(src));
+            continue;
+        }
+        std::vector<std::size_t> shape = src.Shape();
+        shape[0] = kept;
+        const std::size_t stride = n_in > 0 ? src.Size() / n_in : 1;
+        const DType dt = src.Dtype();
+        if (dt == DType::Float64 || dt == DType::Float32) {
+            NDArray dst = NDArray::Uninit(dt, shape);
+            for (std::size_t i = 0; i < kept; ++i) {
+                const auto& members = rAvg.mMembers[static_cast<std::size_t>(rKeepVoxels[i])];
+                const double inv = 1.0 / static_cast<double>(members.size());
+                for (std::size_t c = 0; c < stride; ++c) {
+                    double acc = 0.0;
+                    for (const std::int64_t pid : members) {
+                        const std::size_t idx = static_cast<std::size_t>(pid) * stride + c;
+                        acc += dt == DType::Float32 ? static_cast<double>(src.As<float>()[idx])
+                                                    : src.As<double>()[idx];
+                    }
+                    const double mean = acc * inv;
+                    if (dt == DType::Float32)
+                        dst.As<float>()[i * stride + c] = static_cast<float>(mean);
+                    else
+                        dst.As<double>()[i * stride + c] = mean;
+                }
+            }
+            rOut.AddPointData(name, std::move(dst));
+        } else {
+            FpIds nearest_ids(kept);
+            for (std::size_t i = 0; i < kept; ++i)
+                nearest_ids[i] = rAvg.mNearest[static_cast<std::size_t>(rKeepVoxels[i])];
+            rOut.AddPointData(name, detail::subset_gather_rows(src, nearest_ids));
+        }
+    }
+}
+
 }  // namespace
 
 PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOptions) {
@@ -264733,6 +266623,8 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
         bad("voxel_size must be a finite number, zero or above");
     if (!std::isfinite(rOptions.mMinDistance) || rOptions.mMinDistance < 0.0)
         bad("min_distance must be a finite number, zero or above");
+    if (rOptions.mVoxelMode != VoxelMode::Nearest && rOptions.mVoxelMode != VoxelMode::Average)
+        bad("voxel_mode must be 'nearest' or 'average'");
     const bool do_stat = rOptions.mStatisticalK > 0;
     const bool do_radius = rOptions.mRadius > 0.0;
     const bool do_voxel = rOptions.mVoxelSize > 0.0;
@@ -264764,21 +266656,43 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
         alive = fp_radius(xyz, alive, rOptions.mRadius, rOptions.mMinNeighbors);
         result.mNumRemovedRadius = static_cast<std::int64_t>(before - alive.size());
     }
-    if (do_voxel) {
+    const bool avg_voxel = do_voxel && rOptions.mVoxelMode == VoxelMode::Average;
+    FpVoxelAverageResult voxel_avg;
+    FpIds voxel_kept;
+    if (avg_voxel) {
         const std::size_t before = alive.size();
-        alive = fp_voxel(xyz, alive, rOptions.mVoxelSize);
-        result.mNumRemovedVoxel = static_cast<std::int64_t>(before - alive.size());
-    }
-    if (do_poisson) {
-        const std::size_t before = alive.size();
-        alive = fp_poisson(xyz, alive, rOptions.mMinDistance);
-        result.mNumRemovedPoisson = static_cast<std::int64_t>(before - alive.size());
+        voxel_avg = fp_voxel_average(xyz, alive, rOptions.mVoxelSize);
+        result.mNumRemovedVoxel = static_cast<std::int64_t>(before - voxel_avg.mCoords.size());
+        voxel_kept.resize(voxel_avg.mCoords.size());
+        std::iota(voxel_kept.begin(), voxel_kept.end(), std::int64_t{0});
+        if (do_poisson) {
+            const std::size_t before_p = voxel_kept.size();
+            voxel_kept = fp_poisson(voxel_avg.mCoords, voxel_kept, rOptions.mMinDistance);
+            result.mNumRemovedPoisson = static_cast<std::int64_t>(before_p - voxel_kept.size());
+        }
+    } else {
+        if (do_voxel) {
+            const std::size_t before = alive.size();
+            alive = fp_voxel(xyz, alive, rOptions.mVoxelSize);
+            result.mNumRemovedVoxel = static_cast<std::int64_t>(before - alive.size());
+        }
+        if (do_poisson) {
+            const std::size_t before = alive.size();
+            alive = fp_poisson(xyz, alive, rOptions.mMinDistance);
+            result.mNumRemovedPoisson = static_cast<std::int64_t>(before - alive.size());
+        }
     }
 
     // The point cloud: points and per-point arrays gathered, one vertex block.
     Mesh out;
-    detail::subset_gather_points(rMesh, alive, out);
-    const std::size_t kept = alive.size();
+    std::size_t kept = 0;
+    if (avg_voxel) {
+        fp_gather_averaged(rMesh, voxel_avg, voxel_kept, out);
+        kept = voxel_kept.size();
+    } else {
+        detail::subset_gather_points(rMesh, alive, out);
+        kept = alive.size();
+    }
     if (kept > 0) {
         NDArray conn = NDArray::Uninit(DType::Int64, {kept, std::size_t{1}});
         for (std::size_t i = 0; i < kept; ++i)
@@ -264790,8 +266704,15 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
 
     // Point regions follow the surviving points; the rest cannot.
     std::vector<std::int64_t> inverse(n, -1);
-    for (std::size_t j = 0; j < kept; ++j)
-        inverse[static_cast<std::size_t>(alive[j])] = static_cast<std::int64_t>(j);
+    if (avg_voxel) {
+        for (std::size_t j = 0; j < kept; ++j)
+            inverse[static_cast<std::size_t>(
+                voxel_avg.mNearest[static_cast<std::size_t>(voxel_kept[j])])] =
+                static_cast<std::int64_t>(j);
+    } else {
+        for (std::size_t j = 0; j < kept; ++j)
+            inverse[static_cast<std::size_t>(alive[j])] = static_cast<std::int64_t>(j);
+    }
     std::size_t dropped_regions = 0;
     for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
         const Region& region = rMesh.Region(r);
@@ -264822,7 +266743,10 @@ PointFilterResult filter_points(const Mesh& rMesh, const PointFilterOptions& rOp
         result.mWarnings.push_back(std::to_string(dropped_regions) +
                                    " cell or side region(s) dropped: the result is a point cloud");
     result.mMesh = std::move(out);
-    result.mPointMap = std::move(alive);
+    if (avg_voxel)
+        result.mPointMap.assign(kept, -1);
+    else
+        result.mPointMap = std::move(alive);
     return result;
 }
 
@@ -266739,13 +268663,16 @@ static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPat
         general.mExtendSurfaces = true;
         return fit_cad_build(rMesh, rStepPath, general);
     }
+    progress_checkpoint(0.0, "fit_cad:start");
     const auto p_kernel = cad_kernel();
     if (rOptions.mBackend != FitCadBackend::Native && p_kernel && p_kernel->mFitCad) {
         FitCadResult kernel = p_kernel->mFitCad(rMesh, rStepPath, rOptions);
         if (rOptions.mValidationReport) {
+            progress_checkpoint(0.90, "fit_cad:validate");
             const detail::ClosedFacets fc = detail::closed_facets(rMesh, kFcnPrefix);
             fcn_validate(fc, kernel.mBrep, rStepPath, kernel);
         }
+        progress_checkpoint(1.0, "fit_cad:done");
         return kernel;
     }
     if (rOptions.mBackend == FitCadBackend::Occt)
@@ -266769,7 +268696,9 @@ static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPat
                 "from the meshioplusplus-occt package; a source build finds one with "
                 "-DMESHIOPLUSPLUS_WITH_OCCT=ON (the default)");
     }
-    return fcn_native_fit_cad(rMesh, rStepPath, rOptions);
+    FitCadResult native_res = fcn_native_fit_cad(rMesh, rStepPath, rOptions);
+    progress_checkpoint(1.0, "fit_cad:done");
+    return native_res;
 }
 
 FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
@@ -266782,7 +268711,9 @@ FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
     // demotes no more patches than the unconstrained one. The constrained solid
     // is written to `rStepPath`; the unconstrained one is built unwritten, and
     // written only when it is the one kept.
+    progress_checkpoint(0.0, "fit_cad:constrained");
     FitCadResult on = fit_cad_build(rMesh, rStepPath, rOptions);
+    progress_checkpoint(0.5, "fit_cad:unconstrained");
     FitCadOptions plain = rOptions;
     plain.mConstrainPrimitives = false;
     const FitCadResult off = fit_cad_build(rMesh, "", plain);
@@ -272386,10 +274317,6 @@ NurbsInfo iga_remove_knots(const NurbsInfo& rInfo, std::size_t Patch, std::int32
                  std::to_string(rInfo.mPatches.size()) + ")");
     if (!std::isfinite(Tolerance) || Tolerance < 0.0)
         iga_fail("the tolerance must be finite and not negative");
-    if (rInfo.mTopology.mDimension != 0 && rInfo.mPatches.size() > 1)
-        iga_fail("a model whose patch topology joins " + std::to_string(rInfo.mPatches.size()) +
-                 " patches shares knot vectors between them; remove knots from a model of one "
-                 "patch");
     const NurbsPatch& patch = rInfo.mPatches[Patch];
     const std::string what = "patch " + std::to_string(Patch);
     const IgaShape sh = iga_check_patch(patch, what);
@@ -272445,41 +274372,118 @@ NurbsInfo iga_remove_knots(const NurbsInfo& rInfo, std::size_t Patch, std::int32
                      std::to_string(asked[i]));
     }
 
-    // TOL = d * wmin / (1 + Pmax), with a floor at the net's rounding level.
-    double wmin = 1.0, pmax = 0.0, big = 0.0;
-    const double* w = patch.mWeights.As<double>();
-    const double* x = patch.mControlPoints.As<double>();
-    for (std::size_t i = 0; i < sh.mNumPoints; ++i) {
-        if (rational)
-            wmin = i == 0 ? w[0] : std::min(wmin, w[i]);
-        double norm = 0.0;
-        for (std::size_t d = 0; d < sh.mSdim; ++d)
-            norm += x[i * sh.mSdim + d] * x[i * sh.mSdim + d];
-        pmax = std::max(pmax, std::sqrt(norm));
-    }
-    for (const double v : net.mValues)
-        big = std::max(big, std::abs(v));
-    const double tol = std::max(Tolerance * wmin / (1.0 + pmax), 1e-12 * (1.0 + big));
-
-    IgaRemoveKnotsReport report;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        const int done = detail::iga_net_remove_knot(net, dir, values[i], asked[i], tol);
-        report.mKnots.push_back(values[i]);
-        report.mRequested.push_back(asked[i]);
-        report.mRemoved.push_back(done);
-        report.mNumRemoved += done;
-    }
+    auto compute_tol = [](const NurbsPatch& rP, const IgaShape& rSh, bool Rat,
+                          const detail::IgaNet& rNet, double Tol) {
+        double wmin = 1.0, pmax = 0.0, big = 0.0;
+        const double* w = rP.mWeights.As<double>();
+        const double* x = rP.mControlPoints.As<double>();
+        for (std::size_t i = 0; i < rSh.mNumPoints; ++i) {
+            if (Rat)
+                wmin = i == 0 ? w[0] : std::min(wmin, w[i]);
+            double norm = 0.0;
+            for (std::size_t d = 0; d < rSh.mSdim; ++d)
+                norm += x[i * rSh.mSdim + d] * x[i * rSh.mSdim + d];
+            pmax = std::max(pmax, std::sqrt(norm));
+        }
+        for (const double v : rNet.mValues)
+            big = std::max(big, std::abs(v));
+        return std::max(Tol * wmin / (1.0 + pmax), 1e-12 * (1.0 + big));
+    };
 
     NurbsInfo out;
     out.mFieldNames = rInfo.mFieldNames;
     out.mTopology = rInfo.mTopology;
     out.mPatches = rInfo.mPatches;
-    out.mPatches[Patch] = iga_patch_from_net(net, sh, rational);
+
+    IgaRemoveKnotsReport report;
+    if (rInfo.mTopology.mDimension != 0 && rInfo.mPatches.size() > 1) {
+        // Joined patches (roadmap 9.8.7): collect every (patch, direction) sharing
+        // this knot vector and remove a knot only to the multiplicity every
+        // sharing patch accepts within its tolerance.
+        struct SharedDir {
+            std::size_t mPatch = 0;
+            std::size_t mDir = 0;
+            IgaShape mShape;
+            bool mRational = false;
+            detail::IgaNet mNet;
+            double mTol = 0.0;
+        };
+        std::vector<SharedDir> shared;
+        for (std::size_t pi = 0; pi < rInfo.mPatches.size(); ++pi) {
+            const NurbsPatch& rp = rInfo.mPatches[pi];
+            const std::string pwhat = "patch " + std::to_string(pi);
+            const IgaShape rsh = iga_check_patch(rp, pwhat);
+            const bool rrat = iga_is_rational(rp);
+            if (rrat)
+                iga_check_weights(rp, pwhat);
+            for (std::size_t d = 0; d < rsh.mDim; ++d) {
+                if (rp.mDegrees[d] == p && rp.mKnots[d] == k) {
+                    SharedDir sd;
+                    sd.mPatch = pi;
+                    sd.mDir = d;
+                    sd.mShape = rsh;
+                    sd.mRational = rrat;
+                    sd.mNet = iga_make_net(rp, rsh, rrat);
+                    sd.mTol = compute_tol(rp, rsh, rrat, sd.mNet, Tolerance);
+                    shared.push_back(std::move(sd));
+                }
+            }
+        }
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            int agreed = asked[i];
+            for (const SharedDir& sd : shared) {
+                detail::IgaNet probe = sd.mNet;
+                const int done =
+                    detail::iga_net_remove_knot(probe, sd.mDir, values[i], agreed, sd.mTol);
+                agreed = std::min(agreed, done);
+                if (agreed == 0)
+                    break;
+            }
+            if (agreed > 0) {
+                for (SharedDir& sd : shared)
+                    (void)detail::iga_net_remove_knot(sd.mNet, sd.mDir, values[i], agreed, sd.mTol);
+            }
+            report.mKnots.push_back(values[i]);
+            report.mRequested.push_back(asked[i]);
+            report.mRemoved.push_back(agreed);
+            report.mNumRemoved += agreed;
+        }
+        for (const SharedDir& sd : shared)
+            out.mPatches[sd.mPatch] = iga_patch_from_net(sd.mNet, sd.mShape, sd.mRational);
+    } else {
+        const double tol = compute_tol(patch, sh, rational, net, Tolerance);
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const int done = detail::iga_net_remove_knot(net, dir, values[i], asked[i], tol);
+            report.mKnots.push_back(values[i]);
+            report.mRequested.push_back(asked[i]);
+            report.mRemoved.push_back(done);
+            report.mNumRemoved += done;
+        }
+        out.mPatches[Patch] = iga_patch_from_net(net, sh, rational);
+    }
+
     out.mCellPatch = NDArray(DType::Int64, {0});
     out.mCellSpan = NDArray(DType::Int64, {0, 3});
     out.mBoundaryCellPatch = NDArray(DType::Int64, {0});
     if (pReport)
         *pReport = std::move(report);
+    return out;
+}
+
+BrepInfo iga_remove_knots(const BrepInfo& rInfo, std::size_t Face, std::int32_t Direction,
+                          const std::vector<double>& rKnots, double Tolerance,
+                          IgaRemoveKnotsReport* pReport) {
+    if (Face >= rInfo.mFaces.size())
+        iga_fail("face " + std::to_string(Face) + " is out of range (the model has " +
+                 std::to_string(rInfo.mFaces.size()) + ")");
+    const std::int64_t pid = rInfo.mFaces[Face].mPatch;
+    if (pid < 0 || static_cast<std::size_t>(pid) >= rInfo.mPatches.size())
+        iga_fail("face " + std::to_string(Face) + " names no patch");
+    NurbsInfo single;
+    single.mPatches.push_back(rInfo.mPatches[static_cast<std::size_t>(pid)]);
+    NurbsInfo reduced = iga_remove_knots(single, 0, Direction, rKnots, Tolerance, pReport);
+    BrepInfo out = rInfo;
+    out.mPatches[static_cast<std::size_t>(pid)] = std::move(reduced.mPatches[0]);
     return out;
 }
 
@@ -272495,9 +274499,8 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
     const IgaTable t = iga_make_table(patch, what, rational);
     const IgaShape& sh = t.mShape;
     const std::size_t dim = sh.mDim, sdim = sh.mSdim;
-    if (dim > 2)
-        iga_fail("the closest point on a volume is not computed; " + what + " has " +
-                 std::to_string(dim) + " parametric directions (curves and surfaces only)");
+    if (dim < 1 || dim > 3)
+        iga_fail("closest_point expects 1, 2 or 3 parametric directions");
     if (rPoints.Dtype() != DType::Float64 || rPoints.Shape().size() != 2 ||
         rPoints.Shape()[1] != sdim)
         iga_fail("points are not Float64 (N, " + std::to_string(sdim) + ")");
@@ -272507,7 +274510,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
         if (!std::isfinite(q[i]))
             iga_fail("a query point has a non-finite coordinate");
 
-    std::array<double, 2> lo{0, 0}, hi{0, 0};
+    std::array<double, 3> lo{0, 0, 0}, hi{0, 0, 0};
     for (std::size_t d = 0; d < dim; ++d) {
         lo[d] = patch.mKnots[d][static_cast<std::size_t>(patch.mDegrees[d])];
         hi[d] = patch.mKnots[d][sh.mCounts[d]];
@@ -272527,7 +274530,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
     };
 
     // The seed lattice: degree + 1 samples per nonzero knot span.
-    std::array<std::vector<double>, 2> axis;
+    std::array<std::vector<double>, 3> axis;
     for (std::size_t d = 0; d < dim; ++d) {
         const std::vector<double>& k = patch.mKnots[d];
         std::size_t spans = 0;
@@ -272536,7 +274539,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
         if (spans == 0)
             iga_fail("closest_point knot vector in direction " + std::to_string(d) +
                      " has zero active span length");
-        const std::size_t cap = dim == 1 ? 4096 : 64;
+        const std::size_t cap = dim == 1 ? 4096 : (dim == 2 ? 64 : 16);
         std::size_t per = static_cast<std::size_t>(patch.mDegrees[d]) + 1;
         per = std::max<std::size_t>(1, std::min(per, cap > spans ? (cap - 1) / spans : 1));
         axis[d].push_back(lo[d]);
@@ -272547,13 +274550,19 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                                                : k[s] + (k[s + 1] - k[s]) * static_cast<double>(j) /
                                                             static_cast<double>(per));
     }
-    const std::size_t n0 = axis[0].size(), n1 = dim == 2 ? axis[1].size() : 1;
-    std::vector<double> seed_x(n0 * n1 * sdim);
-    for (std::size_t b = 0; b < n1; ++b)
-        for (std::size_t a = 0; a < n0; ++a) {
-            const double u[2] = {axis[0][a], dim == 2 ? axis[1][b] : 0.0};
-            eval(u, seed_x.data() + (a + n0 * b) * sdim, nullptr, nullptr);
-        }
+    const std::size_t n0 = axis[0].size();
+    const std::size_t n1 = dim >= 2 ? axis[1].size() : 1;
+    const std::size_t n2 = dim == 3 ? axis[2].size() : 1;
+    const std::size_t nseeds = n0 * n1 * n2;
+    std::vector<double> seed_x(nseeds * sdim);
+    for (std::size_t c = 0; c < n2; ++c)
+        for (std::size_t b = 0; b < n1; ++b)
+            for (std::size_t a = 0; a < n0; ++a) {
+                const double u[3] = {axis[0][a], dim >= 2 ? axis[1][b] : 0.0,
+                                     dim == 3 ? axis[2][c] : 0.0};
+                const std::size_t idx = a + n0 * (b + n1 * c);
+                eval(u, seed_x.data() + idx * sdim, nullptr, nullptr);
+            }
 
     IgaClosestPoint out;
     out.mParams = NDArray(DType::Float64, {n, dim});
@@ -272567,7 +274576,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
         // The three nearest samples, ascending distance then index.
         std::array<std::size_t, 3> best{0, 0, 0};
         std::array<double, 3> bestd{1e300, 1e300, 1e300};
-        for (std::size_t s = 0; s < n0 * n1; ++s) {
+        for (std::size_t s = 0; s < nseeds; ++s) {
             double d2 = 0.0;
             for (std::size_t d = 0; d < sdim; ++d)
                 d2 += (seed_x[s * sdim + d] - p[d]) * (seed_x[s * sdim + d] - p[d]);
@@ -272583,14 +274592,20 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                 }
         }
         double win_f = 1e300;
-        std::array<double, 2> win_u{lo[0], dim == 2 ? lo[1] : 0.0};
+        std::array<double, 3> win_u{lo[0], dim >= 2 ? lo[1] : 0.0, dim == 3 ? lo[2] : 0.0};
         std::array<double, 3> x{0, 0, 0};
-        std::array<double, 12> dd1{}, dd2{};
+        std::array<double, 9> dd1{};
+        std::array<double, 27> dd2{};
         for (std::size_t r = 0; r < 3; ++r) {
             if (bestd[r] >= 1e300)
                 break;
-            std::array<double, 2> u{axis[0][best[r] % n0], dim == 2 ? axis[1][best[r] / n0] : 0.0};
-            const auto residual = [&](const std::array<double, 2>& rU, double* pX, double* pRes) {
+            const std::size_t s = best[r];
+            const std::size_t a = s % n0;
+            const std::size_t b = (s / n0) % n1;
+            const std::size_t c = s / (n0 * n1);
+            std::array<double, 3> u{axis[0][a], dim >= 2 ? axis[1][b] : 0.0,
+                                    dim == 3 ? axis[2][c] : 0.0};
+            const auto residual = [&](const std::array<double, 3>& rU, double* pX, double* pRes) {
                 eval(rU.data(), pX, nullptr, nullptr);
                 double f = 0.0;
                 for (std::size_t d = 0; d < sdim; ++d) {
@@ -272603,7 +274618,9 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
             double f = residual(u, x.data(), res.data());
             for (int iter = 0; iter < 80; ++iter) {
                 eval(u.data(), x.data(), dd1.data(), dd2.data());
-                double g[2] = {0, 0}, H[2][2] = {{0, 0}, {0, 0}}, G[2][2] = {{0, 0}, {0, 0}};
+                double g[3] = {0, 0, 0};
+                double H[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+                double G[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
                 for (std::size_t d = 0; d < sdim; ++d)
                     res[d] = x[d] - p[d];
                 for (std::size_t k = 0; k < dim; ++k) {
@@ -272616,49 +274633,65 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                                        res[d] * dd2[(k * dim + l) * sdim + d];
                         }
                 }
-                bool free_[2] = {true, true};
+                std::size_t free_idx[3];
                 std::size_t nfree = 0;
                 for (std::size_t k = 0; k < dim; ++k) {
-                    if ((u[k] <= lo[k] && g[k] > 0.0) || (u[k] >= hi[k] && g[k] < 0.0))
-                        free_[k] = false;
-                    nfree += free_[k] ? 1 : 0;
+                    if (!((u[k] <= lo[k] && g[k] > 0.0) || (u[k] >= hi[k] && g[k] < 0.0)))
+                        free_idx[nfree++] = k;
                 }
                 if (nfree == 0)
                     break;
-                double step[2] = {0, 0};
-                if (dim == 2 && nfree == 2) {
-                    auto solve = [&](double A[2][2]) {
-                        const double det = A[0][0] * A[1][1] - A[0][1] * A[1][0];
-                        if (!(A[0][0] > 0.0 && det > 0.0))
-                            return false;
-                        step[0] = -(A[1][1] * g[0] - A[0][1] * g[1]) / det;
-                        step[1] = -(-A[1][0] * g[0] + A[0][0] * g[1]) / det;
-                        return true;
-                    };
-                    if (!solve(H) && !solve(G)) {
-                        const double scale = G[0][0] + G[1][1] + 1e-300;
-                        step[0] = -g[0] / scale;
-                        step[1] = -g[1] / scale;
+                double step[3] = {0, 0, 0};
+                auto solve_spd = [&](double A[3][3]) -> bool {
+                    double L[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+                    for (std::size_t ri = 0; ri < nfree; ++ri) {
+                        for (std::size_t ci = 0; ci <= ri; ++ci) {
+                            double sum = A[free_idx[ri]][free_idx[ci]];
+                            for (std::size_t mi = 0; mi < ci; ++mi)
+                                sum -= L[ri][mi] * L[ci][mi];
+                            if (ri == ci) {
+                                if (!(sum > 0.0))
+                                    return false;
+                                L[ri][ri] = std::sqrt(sum);
+                            } else {
+                                L[ri][ci] = sum / L[ci][ci];
+                            }
+                        }
                     }
-                } else {
-                    for (std::size_t k = 0; k < dim; ++k) {
-                        if (!free_[k])
-                            continue;
-                        const double h = H[k][k] > 0.0 ? H[k][k] : G[k][k] > 0.0 ? G[k][k] : 1e300;
-                        step[k] = -g[k] / h;
+                    double y[3] = {0, 0, 0};
+                    for (std::size_t ri = 0; ri < nfree; ++ri) {
+                        double sum = -g[free_idx[ri]];
+                        for (std::size_t mi = 0; mi < ri; ++mi)
+                            sum -= L[ri][mi] * y[mi];
+                        y[ri] = sum / L[ri][ri];
                     }
+                    double z[3] = {0, 0, 0};
+                    for (std::size_t ri = nfree; ri-- > 0;) {
+                        double sum = y[ri];
+                        for (std::size_t mi = ri + 1; mi < nfree; ++mi)
+                            sum -= L[mi][ri] * z[mi];
+                        z[ri] = sum / L[ri][ri];
+                    }
+                    for (std::size_t ri = 0; ri < nfree; ++ri)
+                        step[free_idx[ri]] = z[ri];
+                    return true;
+                };
+                if (!solve_spd(H) && !solve_spd(G)) {
+                    double scale = 1e-300;
+                    for (std::size_t ri = 0; ri < nfree; ++ri)
+                        scale += G[free_idx[ri]][free_idx[ri]];
+                    for (std::size_t ri = 0; ri < nfree; ++ri)
+                        step[free_idx[ri]] = -g[free_idx[ri]] / scale;
                 }
                 double alpha = 1.0;
                 bool moved = false;
-                std::array<double, 2> trial = u;
+                std::array<double, 3> trial = u;
                 std::array<double, 3> xt{0, 0, 0}, rt{0, 0, 0};
                 double ft = f;
                 for (int half = 0; half < 40 && !moved; ++half, alpha *= 0.5) {
                     for (std::size_t k = 0; k < dim; ++k)
                         trial[k] = std::min(std::max(u[k] + alpha * step[k], lo[k]), hi[k]);
                     ft = residual(trial, xt.data(), rt.data());
-                    // A step that does not raise f beyond rounding: near the minimum f is flat,
-                    // and a strict test would stop a few ulps short of it.
                     moved = ft <= f + 1e-14 * f;
                 }
                 if (!moved)
@@ -272688,6 +274721,18 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
         od[i] = std::sqrt(dist2);
     });
     return out;
+}
+
+IgaClosestPoint iga_closest_point(const BrepInfo& rInfo, std::size_t Face, const NDArray& rPoints) {
+    if (Face >= rInfo.mFaces.size())
+        iga_fail("face " + std::to_string(Face) + " is out of range (the model has " +
+                 std::to_string(rInfo.mFaces.size()) + ")");
+    const std::int64_t pid = rInfo.mFaces[Face].mPatch;
+    if (pid < 0 || static_cast<std::size_t>(pid) >= rInfo.mPatches.size())
+        iga_fail("face " + std::to_string(Face) + " names no patch");
+    NurbsInfo single;
+    single.mPatches.push_back(rInfo.mPatches[static_cast<std::size_t>(pid)]);
+    return iga_closest_point(single, 0, rPoints);
 }
 
 Mesh iga_bezier_extract(const NurbsInfo& rInfo, std::size_t Patch) {
@@ -272825,6 +274870,158 @@ Mesh iga_bezier_extract(const NurbsInfo& rInfo, std::size_t Patch) {
     for (std::size_t f = 0; f < fields.size(); ++f)
         mesh.AddPointData(rInfo.mFieldNames[f], std::move(fields[f]));
     return mesh;
+}
+
+Mesh iga_bezier_extract(const BrepInfo& rInfo, std::size_t Face) {
+    if (Face >= rInfo.mFaces.size())
+        iga_fail("face " + std::to_string(Face) + " is out of range (the model has " +
+                 std::to_string(rInfo.mFaces.size()) + ")");
+    const std::int64_t pid = rInfo.mFaces[Face].mPatch;
+    if (pid < 0 || static_cast<std::size_t>(pid) >= rInfo.mPatches.size())
+        iga_fail("face " + std::to_string(Face) + " names no patch");
+    NurbsInfo single;
+    single.mPatches.push_back(rInfo.mPatches[static_cast<std::size_t>(pid)]);
+    return iga_bezier_extract(single, 0);
+}
+
+namespace {
+
+struct IgaExtraction1D {
+    std::vector<std::vector<double>> mC;  // each (p+1)x(p+1) row-major: N^e = C^e * B
+    std::vector<std::size_t> mSpanStart;  // first B-spline basis index for each element
+};
+
+IgaExtraction1D iga_bezier_extraction_1d(const std::vector<double>& rU, int P) {
+    const auto p = static_cast<std::size_t>(P);
+    const std::size_t m = rU.size();
+    const std::size_t np = p + 1;
+    auto eye = [&]() {
+        std::vector<double> mat(np * np, 0.0);
+        for (std::size_t i = 0; i < np; ++i)
+            mat[i * np + i] = 1.0;
+        return mat;
+    };
+
+    IgaExtraction1D res;
+    std::size_t a = p;
+    std::size_t b = a + 1;
+    std::vector<double> cur = eye();
+    std::vector<double> alphas(np, 0.0);
+    while (b < m) {
+        std::vector<double> next = eye();
+        const std::size_t i = b;
+        while (b + 1 < m && rU[b + 1] == rU[b])
+            ++b;
+        const std::size_t mult = b - i + 1;
+        res.mSpanStart.push_back(a - p);
+        if (mult < p) {
+            const double numer = rU[b] - rU[a];
+            for (std::size_t j = p; j > mult; --j)
+                alphas[j - mult - 1] = numer / (rU[a + j] - rU[a]);
+            const std::size_t r = p - mult;
+            for (std::size_t j = 1; j <= r; ++j) {
+                const std::size_t save = r - j;
+                const std::size_t s = mult + j;
+                for (std::size_t k = p; k >= s; --k) {
+                    const double alpha = alphas[k - s];
+                    for (std::size_t row = 0; row < np; ++row)
+                        cur[row * np + k] =
+                            alpha * cur[row * np + k] + (1.0 - alpha) * cur[row * np + (k - 1)];
+                }
+                if (b + 1 < m) {
+                    for (std::size_t l = 0; l <= j; ++l)
+                        next[(save + l) * np + save] = cur[(p - j + l) * np + p];
+                }
+            }
+        }
+        res.mC.push_back(std::move(cur));
+        if (b + 1 < m) {
+            a = b;
+            ++b;
+            cur = std::move(next);
+        } else {
+            break;
+        }
+    }
+    return res;
+}
+
+}  // namespace
+
+IgaBezierExtraction iga_bezier_extract_operators(const NurbsInfo& rInfo, std::size_t Patch) {
+    IgaBezierExtraction out;
+    out.mMesh = iga_bezier_extract(rInfo, Patch);
+    const NurbsPatch& patch = rInfo.mPatches[Patch];
+    const IgaShape sh = iga_check_patch(patch, "patch " + std::to_string(Patch));
+    const std::size_t dim = sh.mDim;
+    const int p = patch.mDegrees[0];
+    const auto np = static_cast<std::size_t>(p + 1);
+
+    std::array<IgaExtraction1D, 3> ex;
+    for (std::size_t d = 0; d < 3; ++d) {
+        if (d < dim) {
+            ex[d] = iga_bezier_extraction_1d(patch.mKnots[d], p);
+        } else {
+            ex[d].mC.push_back({1.0});
+            ex[d].mSpanStart.push_back(0);
+        }
+    }
+    const std::size_t nu = dim >= 1 ? np : 1;
+    const std::size_t nv = dim >= 2 ? np : 1;
+    const std::size_t nw = dim >= 3 ? np : 1;
+    const std::size_t nn = nu * nv * nw;
+
+    for (std::size_t ew = 0; ew < ex[2].mC.size(); ++ew) {
+        for (std::size_t ev = 0; ev < ex[1].mC.size(); ++ev) {
+            for (std::size_t eu = 0; eu < ex[0].mC.size(); ++eu) {
+                const auto& cu = ex[0].mC[eu];
+                const auto& cv = ex[1].mC[ev];
+                const auto& cw = ex[2].mC[ew];
+                NDArray op = NDArray::Uninit(DType::Float64, {nn, nn});
+                double* po = op.As<double>();
+                for (std::size_t rw = 0; rw < nw; ++rw)
+                    for (std::size_t rv = 0; rv < nv; ++rv)
+                        for (std::size_t ru = 0; ru < nu; ++ru) {
+                            const std::size_t row = ru + nu * (rv + nv * rw);
+                            for (std::size_t kw = 0; kw < nw; ++kw)
+                                for (std::size_t kv = 0; kv < nv; ++kv)
+                                    for (std::size_t ku = 0; ku < nu; ++ku) {
+                                        const std::size_t col = ku + nu * (kv + nv * kw);
+                                        po[row * nn + col] =
+                                            cu[ru * nu + ku] * cv[rv * nv + kv] * cw[rw * nw + kw];
+                                    }
+                        }
+                NDArray cp = NDArray::Uninit(DType::Int64, {nn});
+                std::int64_t* pcp = cp.As<std::int64_t>();
+                const std::size_t su = ex[0].mSpanStart[eu];
+                const std::size_t sv = ex[1].mSpanStart[ev];
+                const std::size_t sw = ex[2].mSpanStart[ew];
+                for (std::size_t rw = 0; rw < nw; ++rw)
+                    for (std::size_t rv = 0; rv < nv; ++rv)
+                        for (std::size_t ru = 0; ru < nu; ++ru) {
+                            const std::size_t row = ru + nu * (rv + nv * rw);
+                            const std::size_t g =
+                                (su + ru) + sh.mCounts[0] * ((sv + rv) + sh.mCounts[1] * (sw + rw));
+                            pcp[row] = static_cast<std::int64_t>(g);
+                        }
+                out.mOperators.push_back(std::move(op));
+                out.mElementControlPoints.push_back(std::move(cp));
+            }
+        }
+    }
+    return out;
+}
+
+IgaBezierExtraction iga_bezier_extract_operators(const BrepInfo& rInfo, std::size_t Face) {
+    if (Face >= rInfo.mFaces.size())
+        iga_fail("face " + std::to_string(Face) + " is out of range (the model has " +
+                 std::to_string(rInfo.mFaces.size()) + ")");
+    const std::int64_t pid = rInfo.mFaces[Face].mPatch;
+    if (pid < 0 || static_cast<std::size_t>(pid) >= rInfo.mPatches.size())
+        iga_fail("face " + std::to_string(Face) + " names no patch");
+    NurbsInfo single;
+    single.mPatches.push_back(rInfo.mPatches[static_cast<std::size_t>(pid)]);
+    return iga_bezier_extract_operators(single, 0);
 }
 
 }  // namespace meshioplusplus
@@ -278525,6 +280722,129 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/merge.cpp =====
+// ===== begin src/cpp/src/operations/mesh_boolean.cpp =====
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// Project includes
+
+// Core-private includes
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr const char* kBoolPrefix = "meshio++: mesh_boolean: ";
+
+std::string bool_lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+void bool_extract_triangles(const Mesh& rMesh, std::vector<std::array<double, 3>>& rPts,
+                            std::vector<std::array<std::int64_t, 3>>& rTris) {
+    const std::vector<double> xyz = detail::surface_xyz(rMesh);
+    const std::size_t npts = xyz.size() / 3;
+    rPts.resize(npts);
+    for (std::size_t i = 0; i < npts; ++i)
+        rPts[i] = {xyz[3 * i + 0], xyz[3 * i + 1], xyz[3 * i + 2]};
+
+    std::size_t total = 0;
+    for (const auto cb : rMesh.CellRange())
+        total += cb.NumCells();
+    std::vector<std::uint8_t> sel(total, 1);
+    const detail::SurfaceRings rings = detail::surface_rings(rMesh, sel, kBoolPrefix);
+    if (rings.NumFaces() == 0)
+        throw std::invalid_argument(std::string(kBoolPrefix) + "mesh contains no surface cells");
+    for (std::size_t f = 0; f < rings.NumFaces(); ++f) {
+        const std::int64_t s0 = rings.mStart[f];
+        const std::int64_t s1 = rings.mStart[f + 1];
+        const std::size_t m = static_cast<std::size_t>(s1 - s0);
+        if (m < 3)
+            continue;
+        const std::int64_t v0 = rings.mNodes[static_cast<std::size_t>(s0)];
+        for (std::size_t k = 1; k + 1 < m; ++k) {
+            rTris.push_back({v0, rings.mNodes[static_cast<std::size_t>(s0) + k],
+                             rings.mNodes[static_cast<std::size_t>(s0) + k + 1]});
+        }
+    }
+}
+
+}  // namespace
+
+BooleanOp boolean_op_from_name(const std::string& rName) {
+    const std::string low = bool_lower(rName);
+    if (low == "union" || low == "or" || low == "+")
+        return BooleanOp::Union;
+    if (low == "difference" || low == "subtract" || low == "minus" || low == "-")
+        return BooleanOp::Difference;
+    if (low == "intersection" || low == "intersect" || low == "and" || low == "&")
+        return BooleanOp::Intersection;
+    throw std::invalid_argument(std::string(kBoolPrefix) + "unknown op '" + rName +
+                                "' (expected 'union', 'difference', or 'intersection')");
+}
+
+bool has_boolean_provider() noexcept {
+    return boolean_provider() != nullptr;
+}
+
+MeshBooleanResult mesh_boolean(const Mesh& rA, const Mesh& rB, const MeshBooleanOptions& rOptions) {
+    auto prov = boolean_provider();
+    if (!prov || !prov->mBoolean)
+        throw Unsupported(
+            std::string(kBoolPrefix) +
+            "no BooleanProvider is registered (build with -DMESHIOPLUSPLUS_WITH_MANIFOLD=ON "
+            "or register a BooleanProvider plugin)");
+    if (!rOptions.mBackend.empty() && rOptions.mBackend != "auto" &&
+        rOptions.mBackend != prov->mName)
+        throw std::invalid_argument(std::string(kBoolPrefix) + "requested backend '" +
+                                    rOptions.mBackend + "' is not registered (active: '" +
+                                    prov->mName + "')");
+
+    BooleanRequest req;
+    req.mOp = static_cast<std::int32_t>(rOptions.mOp);
+    bool_extract_triangles(rA, req.mPointsA, req.mTrianglesA);
+    bool_extract_triangles(rB, req.mPointsB, req.mTrianglesB);
+
+    const BooleanReply rep = prov->mBoolean(req);
+
+    const std::size_t npts = rep.mPoints.size();
+    const std::size_t ntris = rep.mTriangles.size();
+    NDArray pts = NDArray::Uninit(DType::Float64, {npts, std::size_t{3}});
+    auto* pp = pts.As<double>();
+    for (std::size_t i = 0; i < npts; ++i) {
+        pp[3 * i + 0] = rep.mPoints[i][0];
+        pp[3 * i + 1] = rep.mPoints[i][1];
+        pp[3 * i + 2] = rep.mPoints[i][2];
+    }
+    NDArray conn = NDArray::Uninit(DType::Int64, {ntris, std::size_t{3}});
+    auto* cp = conn.As<std::int64_t>();
+    for (std::size_t i = 0; i < ntris; ++i) {
+        cp[3 * i + 0] = rep.mTriangles[i][0];
+        cp[3 * i + 1] = rep.mTriangles[i][1];
+        cp[3 * i + 2] = rep.mTriangles[i][2];
+    }
+
+    Mesh out;
+    out.AssignPoints(std::move(pts));
+    if (ntris > 0)
+        out.AddCellBlock("triangle", std::move(conn));
+
+    MeshBooleanResult res;
+    res.mMesh = std::move(out);
+    res.mBackend = prov->mName;
+    res.mNumTriangles = static_cast<std::int64_t>(ntris);
+    return res;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/mesh_boolean.cpp =====
 // ===== begin src/cpp/src/operations/mesh_cad.cpp =====
 #include <algorithm>
 #include <array>
@@ -289203,7 +291523,9 @@ OctreeMeshResult octree_mesh(const Mesh& rSkin, const OctreeMeshOptions& rOption
     result.mOutput = rOptions.mOutput;
     detail::OctreeMeshClock clock;
     auto setup = std::make_unique<detail::OctreeMeshSetup>();
+    progress_checkpoint(0.0, "octree_mesh:prepare");
     octm_prepare(rSkin, rOptions, *setup, result, clock);
+    progress_checkpoint(0.15, "octree_mesh:build");
     switch (rOptions.mOutput) {
         case OctreeMeshOutput::Castellated:
             detail::octree_mesh_castellated(*setup, rOptions, result);
@@ -289212,12 +291534,15 @@ OctreeMeshResult octree_mesh(const Mesh& rSkin, const OctreeMeshOptions& rOption
             detail::OctreeMeshTets tets;
             detail::octree_mesh_stuffed_lattice(*setup, rOptions, result, tets);
             clock.Lap(result, "stuffing");
+            progress_checkpoint(0.35, "octree_mesh:features");
             detail::octree_mesh_snap_features(*setup, rOptions, result, tets);
             clock.Lap(result, "features");
+            progress_checkpoint(0.50, "octree_mesh:optimize");
             detail::octree_mesh_optimize(*setup, rOptions, result, tets);
             if (rOptions.mPreserveFeatures && rOptions.mFitIterations > 0)
                 detail::octree_mesh_release_features(*setup, rOptions, result, tets);
             clock.Lap(result, "optimize");
+            progress_checkpoint(0.70, "octree_mesh:emit");
             detail::octree_mesh_fill_chain_gaps(*setup, rOptions, result, tets);
             if (rOptions.mVolumeFix)
                 detail::octree_mesh_fix_volumes(*setup, rOptions, result, tets);
@@ -289234,11 +291559,14 @@ OctreeMeshResult octree_mesh(const Mesh& rSkin, const OctreeMeshOptions& rOption
     }
     clock.Lap(result, "output");
     if (rOptions.mPostAdapt && rOptions.mOutput == OctreeMeshOutput::Tetra) {
+        progress_checkpoint(0.80, "octree_mesh:adapt");
         octm_post_adapt(*setup, rOptions, result);
         clock.Lap(result, "adapt");
     }
+    progress_checkpoint(0.95, "octree_mesh:quality");
     octm_report_mesh(rOptions, result);
     clock.Lap(result, "quality");
+    progress_checkpoint(1.0, "octree_mesh:done");
     return result;
 }
 
@@ -292969,6 +295297,9 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
     if (rOptions.mObjective == OptimizeVolumeObjective::Energy) {
         const auto quality = [&](const Tet& t) { return tet_flip_quality_tet(xyz, t, eps_len); };
         for (int sweep = 0; sweep < rOptions.mMaxIterations; ++sweep) {
+            progress_checkpoint(
+                static_cast<double>(sweep) / static_cast<double>(rOptions.mMaxIterations),
+                "optimize_volume:energy");
             std::int64_t moved_before = 0;
             if (rOptions.mRelocate) {
                 const std::vector<double> before = xyz;
@@ -293011,6 +295342,9 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
         }
         constexpr double kWorstThresholdDeg = 40.0;
         for (int sweep = 0; sweep < rOptions.mMaxIterations; ++sweep) {
+            progress_checkpoint(
+                static_cast<double>(sweep) / static_cast<double>(rOptions.mMaxIterations),
+                "optimize_volume:worst");
             std::int64_t moved = 0;
             if (rOptions.mRelocate)
                 moved = tet_flip_guarded_odt(xyz, tets, pinned, odt, eps_vol6);
@@ -293714,7 +296048,6 @@ ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rO
 #ifdef MESHIOPLUSPLUS_HAS_KAHIP
 // External includes
 #include <kaHIP_interface.h>  // IWYU pragma: keep
-// Project includes (private, not installed; KaHIP dual-graph path only)
 #endif
 
 namespace meshioplusplus {
@@ -293961,6 +296294,133 @@ std::vector<int> partition_kahip_parts(const Mesh& rMesh, const PartitionOptions
 // vanished, leaving halos silently too small; the shared helper reads through
 // `detail::read_int` instead.
 
+// KaHIP and the graph-partitioner providers take the allowed imbalance as a fraction.
+void partition_check_imbalance(const PartitionOptions& rOptions) {
+    if (!(rOptions.mImbalance > 0.0 && rOptions.mImbalance < 1.0))
+        throw std::invalid_argument("partition: imbalance must be in (0, 1), got " +
+                                    std::to_string(rOptions.mImbalance));
+}
+
+// Run a registered GraphPartitionerProvider on the mesh's facet dual graph.
+std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOptions& rOptions,
+                                          const GraphPartitionerProvider& rProvider,
+                                          const std::vector<double>& rWeights, std::size_t total) {
+    if (total == 0)
+        return {};
+    if (rOptions.mNParts == 1)
+        return std::vector<int>(total, 0);
+    partition_check_imbalance(rOptions);
+    const detail::DualGraphCsr graph = detail::build_facet_dual_graph(rMesh, total);
+    std::vector<std::int64_t> scaled_w;
+    if (!rWeights.empty()) {
+        double max_w = 0.0;
+        for (double w : rWeights)
+            max_w = std::max(max_w, w);
+        const double scale = max_w > 0.0 ? (1.0e6 / max_w) : 1.0;
+        scaled_w.resize(total);
+        for (std::size_t i = 0; i < total; ++i)
+            scaled_w[i] =
+                std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
+    }
+    GraphPartitionerRequest req;
+    req.mpXadj = graph.mXadj.data();
+    req.mpAdjncy = graph.mAdjncy.data();
+    req.mNumVertices = total;
+    req.mNParts = rOptions.mNParts;
+    req.mImbalance = rOptions.mImbalance;
+    req.mMode = rOptions.mMode == PartitionMode::Fast     ? 0
+                : rOptions.mMode == PartitionMode::Strong ? 2
+                                                          : 1;
+    req.mSeed = rOptions.mSeed;
+    req.mpWeights = scaled_w.empty() ? nullptr : scaled_w.data();
+    const std::vector<std::int64_t> raw = rProvider.mPartition(req);
+    if (raw.size() != total)
+        throw std::runtime_error("partition: provider '" + rProvider.mName +
+                                 "' returned wrong label count");
+    std::vector<int> out(total);
+    for (std::size_t i = 0; i < total; ++i)
+        out[i] = static_cast<int>(raw[i]);
+    return out;
+}
+
+// Connected-parts post-pass (roadmap 9.7.3): keep each part's largest facet-connected
+// component and reassign disconnected islands to the neighbour sharing the most facets.
+void partition_connected_postpass(const Mesh& rMesh, std::vector<int>& rParts, int NParts,
+                                  std::size_t Total) {
+    if (Total == 0 || NParts <= 1)
+        return;
+    const detail::DualGraphCsr graph =
+        detail::build_facet_dual_graph(rMesh, Total, /*PolygonRings=*/true);
+    std::vector<std::size_t> queue;
+    queue.reserve(Total);
+    std::vector<std::int32_t> comp_id(Total, -1);
+
+    for (int pass = 0; pass < 32; ++pass) {
+        bool changed = false;
+        std::fill(comp_id.begin(), comp_id.end(), -1);
+        for (int p = 0; p < NParts; ++p) {
+            std::vector<std::vector<std::size_t>> comps;
+            for (std::size_t i = 0; i < Total; ++i) {
+                if (rParts[i] != p || comp_id[i] >= 0)
+                    continue;
+                const std::int32_t cid = static_cast<std::int32_t>(comps.size());
+                comps.emplace_back();
+                auto& comp = comps.back();
+                queue.clear();
+                queue.push_back(i);
+                comp_id[i] = cid;
+                for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+                    const std::size_t u = queue[qi];
+                    comp.push_back(u);
+                    for (std::int64_t ei = graph.mXadj[u]; ei < graph.mXadj[u + 1]; ++ei) {
+                        const std::size_t v = static_cast<std::size_t>(graph.mAdjncy[ei]);
+                        if (rParts[v] == p && comp_id[v] < 0) {
+                            comp_id[v] = cid;
+                            queue.push_back(v);
+                        }
+                    }
+                }
+            }
+            if (comps.size() <= 1)
+                continue;
+            // Keep the largest component (ties broken by smallest lowest cell id, i.e., earliest
+            // index).
+            std::size_t best = 0;
+            for (std::size_t k = 1; k < comps.size(); ++k) {
+                if (comps[k].size() > comps[best].size())
+                    best = k;
+            }
+            for (std::size_t k = 0; k < comps.size(); ++k) {
+                if (k == best)
+                    continue;
+                std::vector<std::size_t> border_counts(static_cast<std::size_t>(NParts), 0);
+                for (std::size_t u : comps[k]) {
+                    for (std::int64_t ei = graph.mXadj[u]; ei < graph.mXadj[u + 1]; ++ei) {
+                        const int np = rParts[static_cast<std::size_t>(graph.mAdjncy[ei])];
+                        if (np != p && np >= 0 && np < NParts)
+                            ++border_counts[static_cast<std::size_t>(np)];
+                    }
+                }
+                int target = -1;
+                std::size_t max_facets = 0;
+                for (int q = 0; q < NParts; ++q) {
+                    if (border_counts[static_cast<std::size_t>(q)] > max_facets) {
+                        max_facets = border_counts[static_cast<std::size_t>(q)];
+                        target = q;
+                    }
+                }
+                if (target >= 0) {
+                    for (std::size_t u : comps[k])
+                        rParts[u] = target;
+                    changed = true;
+                }
+            }
+        }
+        if (!changed)
+            break;
+    }
+}
+
 // Validate the options and resolve Auto to a concrete method.
 PartitionMethod partition_resolve_method(const PartitionOptions& rOptions) {
     if (rOptions.mNParts < 1)
@@ -293972,23 +296432,60 @@ PartitionMethod partition_resolve_method(const PartitionOptions& rOptions) {
     PartitionMethod method = rOptions.mMethod;
     if (method == PartitionMethod::Auto)
         method = partition_has_kahip() ? PartitionMethod::KaHIP : PartitionMethod::SFC;
-    if (method == PartitionMethod::KaHIP &&
-        !(rOptions.mImbalance > 0.0 && rOptions.mImbalance < 1.0))
-        throw std::invalid_argument("partition: imbalance must be in (0, 1), got " +
-                                    std::to_string(rOptions.mImbalance));
+    if (method == PartitionMethod::KaHIP)
+        partition_check_imbalance(rOptions);
     return method;
 }
 
 // The per-global-cell part assignment (values in [0, nparts)).
 std::vector<int> partition_compute_parts(const Mesh& rMesh, const PartitionOptions& rOptions) {
-    const PartitionMethod method = partition_resolve_method(rOptions);
+    if (rOptions.mNParts < 1)
+        throw std::invalid_argument("partition: nparts must be >= 1, got " +
+                                    std::to_string(rOptions.mNParts));
+    if (rOptions.mGhostLayers < 0)
+        throw std::invalid_argument("partition: ghost_layers must be >= 0, got " +
+                                    std::to_string(rOptions.mGhostLayers));
     const std::size_t total = partition_total_cells(rMesh);
     std::vector<double> weights;
     if (!rOptions.mWeightsKey.empty())
         weights = partition_weights(rMesh, rOptions.mWeightsKey, total);
-    if (method == PartitionMethod::KaHIP)
-        return partition_kahip_parts(rMesh, rOptions, weights, total);
-    return partition_sfc_parts(rMesh, rOptions, weights, total);
+
+    std::vector<int> parts;
+    if (!rOptions.mMethodName.empty()) {
+        const std::string& name = rOptions.mMethodName;
+        if (name == "sfc" || name == "hilbert") {
+            parts = partition_sfc_parts(rMesh, rOptions, weights, total);
+        } else if (name == "auto") {
+            if (auto prov = graph_partitioner("kahip"))
+                parts = partition_provider_parts(rMesh, rOptions, *prov, weights, total);
+            else if (partition_has_kahip()) {
+                partition_check_imbalance(rOptions);
+                parts = partition_kahip_parts(rMesh, rOptions, weights, total);
+            } else
+                parts = partition_sfc_parts(rMesh, rOptions, weights, total);
+        } else if (auto prov = graph_partitioner(name)) {
+            parts = partition_provider_parts(rMesh, rOptions, *prov, weights, total);
+        } else if (name == "kahip") {
+            partition_check_imbalance(rOptions);
+            parts = partition_kahip_parts(rMesh, rOptions, weights, total);
+        } else {
+            throw std::invalid_argument("partition: unknown or unavailable method '" + name +
+                                        "' (register a GraphPartitionerProvider or use 'sfc')");
+        }
+    } else {
+        const PartitionMethod method = partition_resolve_method(rOptions);
+        if (method == PartitionMethod::KaHIP) {
+            if (auto prov = graph_partitioner("kahip"))
+                parts = partition_provider_parts(rMesh, rOptions, *prov, weights, total);
+            else
+                parts = partition_kahip_parts(rMesh, rOptions, weights, total);
+        } else {
+            parts = partition_sfc_parts(rMesh, rOptions, weights, total);
+        }
+    }
+    if (rOptions.mConnectedParts)
+        partition_connected_postpass(rMesh, parts, rOptions.mNParts, total);
+    return parts;
 }
 
 }  // namespace
@@ -294593,6 +297090,9 @@ const char* pipe_excluded_hint(const std::string& rOp) {
     if (rOp == "UndoGreen")
         return "'UndoGreen' needs a second (coarse) mesh and is not a pipeline "
                "step; use the `undo-green` CLI verb";
+    if (rOp == "MeshBoolean")
+        return "'MeshBoolean' needs a second mesh and is not a pipeline "
+               "step; use the `mesh-boolean` CLI verb";
     if (rOp == "ConservativeInterpolate")
         return "'ConservativeInterpolate' needs a second (source) mesh and is not "
                "a pipeline step; use the `conservative-interpolate` CLI verb";
@@ -295596,6 +298096,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         opts.mLevels = static_cast<int>(pipe_number(rStep, "Levels", 1));
         opts.mRecordLevels = pipe_flag(rStep, "RecordLevels", false);
         opts.mRecordHierarchy = pipe_flag(rStep, "RecordHierarchy", false);
+        opts.mUndoGreenFirst = pipe_flag(rStep, "UndoGreenFirst", false);
         opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", ""));
         opts.mCells = pipe_ivec(rStep, "Cells");
         opts.mRegion = pipe_text(rStep, "Region", "");
@@ -295669,11 +298170,13 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
     if (op == "Partition") {
         PartitionOptions opts;
         opts.mNParts = static_cast<int>(pipe_number(rStep, "Nparts", 2));
-        opts.mMethod = partition_method_from_name(pipe_text(rStep, "Method", "auto"));
+        // By name: a registered graph partitioner ("metis", "scotch") resolves too.
+        opts.mMethodName = pipe_text(rStep, "Method", "auto");
         opts.mImbalance = pipe_number(rStep, "Imbalance", 0.03);
         opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", ""));
         opts.mSeed = static_cast<int>(pipe_number(rStep, "Seed", 0));
         opts.mWeightsKey = pipe_text(rStep, "WeightsKey", "");
+        opts.mConnectedParts = pipe_flag(rStep, "ConnectedParts", false);
         // Attach the assignment as cell data rather than splitting into
         // pieces: a pipeline chains one mesh, and colour-by-part is what the
         // browser viewer's partition chip always meant.
@@ -297012,6 +299515,14 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         opts.mMinNeighbors = integer("MinNeighbors", 4);
         opts.mVoxelSize = pipe_number(rStep, "VoxelSize", 0.0);
         opts.mMinDistance = pipe_number(rStep, "MinDistance", 0.0);
+        const std::string vmode = pipe_text(rStep, "VoxelMode", "nearest");
+        if (vmode == "nearest")
+            opts.mVoxelMode = VoxelMode::Nearest;
+        else if (vmode == "average")
+            opts.mVoxelMode = VoxelMode::Average;
+        else
+            throw std::invalid_argument(
+                "pipeline: FilterPoints: VoxelMode must be 'nearest' or 'average'");
         PointFilterResult fr = filter_points(mesh, opts);
         for (const std::string& w : fr.mWarnings)
             rReport.mWarnings.push_back("filter_points: " + w);
@@ -297072,6 +299583,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         opts.mArrays = pipe_svec(rStep, "Arrays");
         opts.mInverse = pipe_flag(rStep, "Inverse", false);
         opts.mRecordCoordinates = pipe_flag(rStep, "RecordCoordinates", true);
+        opts.mTargetCrs = pipe_text(rStep, "TargetCrs", "");
         CoordinateResult cr = convert_coordinates(mesh, opts);
         pipe_push_step(rReport, rStep,
                        {{"NumArrays", static_cast<double>(cr.mNumArrays)},
@@ -297760,9 +300272,39 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         ConvertCellsOptions opts;
         opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", ""));
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        const int order = static_cast<int>(pipe_number(rStep, "Order", 0));
+        opts.mOrder = order > 0 ? order : (opts.mMode == ConvertCellsMode::Reduce ? 1 : 2);
+        opts.mFull = pipe_flag(rStep, "Full", false);
         auto result = convert_cells(mesh, opts);
         pipe_push_step(rReport, rStep);
         return std::move(result.mMesh);
+    }
+    if (op == "SubdivideSurface") {
+        SubdivideSurfaceOptions opts;
+        opts.mScheme = subdivision_scheme_from_name(pipe_text(rStep, "Scheme", "loop"));
+        opts.mLevels = static_cast<int>(pipe_number(rStep, "Levels", 1));
+        opts.mCreaseAngle = pipe_number(rStep, "CreaseAngle", 60.0);
+        opts.mPreserveBoundary = pipe_flag(rStep, "PreserveBoundary", true);
+        opts.mInterpolatePointData = pipe_flag(rStep, "InterpolatePointData", true);
+        opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
+        SubdivideSurfaceResult sr = subdivide_surface(mesh, opts);
+        for (const std::string& r_w : sr.mWarnings)
+            rReport.mWarnings.push_back("subdivide_surface: " + r_w);
+        pipe_push_step(rReport, rStep,
+                       {{"NumCreaseEdges", static_cast<double>(sr.mNumCreaseEdges)},
+                        {"NumBoundaryEdges", static_cast<double>(sr.mNumBoundaryEdges)}});
+        return std::move(sr.mMesh);
+    }
+    if (op == "ConvertUnits") {
+        ConvertUnitsOptions opts;
+        opts.mSystem = pipe_text(rStep, "System", "SI");
+        opts.mStrict = pipe_flag(rStep, "Strict", true);
+        ConvertUnitsResult ur = convert_units(mesh, opts);
+        for (const std::string& r_w : ur.mWarnings)
+            rReport.mWarnings.push_back("convert_units: " + r_w);
+        pipe_push_step(rReport, rStep,
+                       {{"NumArraysConverted", static_cast<double>(ur.mNumArraysConverted)}});
+        return std::move(ur.mMesh);
     }
     if (op == "Subdivide") {
         SubdivideOptions opts;
@@ -298007,7 +300549,8 @@ void pipe_validate_v2(const PipelineStep& rStep) {
         if (std::find(found->second.begin(), found->second.end(), key) == found->second.end())
             throw std::invalid_argument(pipe_err(rStep, "unknown key '" + key + "'"));
     }
-    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen") {
+    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen" ||
+        rStep.mOp == "MeshBoolean") {
         const auto inputs = pipe_svec(rStep, "Inputs");
         if (inputs.empty() || (rStep.mOp != "Merge" && inputs.size() != 1))
             throw std::invalid_argument(pipe_err(
@@ -298055,6 +300598,17 @@ Mesh pipe_apply_v2(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport
             policy == "fill" ? MergeDataPolicy::Fill : MergeDataPolicy::Intersection;
         auto result = merge(inputs, options);
         pipe_push_step(rReport, rStep, {{"NumInputs", static_cast<double>(inputs.size())}});
+        return std::move(result.mMesh);
+    }
+    if (op == "MeshBoolean") {
+        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
+        // `Operation`, not `Op`: `Op` is the step's own discriminant.
+        MeshBooleanOptions options;
+        options.mOp = boolean_op_from_name(pipe_text(rStep, "Operation", "union"));
+        options.mBackend = pipe_text(rStep, "Backend", "");
+        auto result = mesh_boolean(mesh, extra, options);
+        pipe_push_step(rReport, rStep,
+                       {{"NumTriangles", static_cast<double>(result.mNumTriangles)}});
         return std::move(result.mMesh);
     }
     if (op == "Interpolate" || op == "UndoGreen") {
@@ -298110,7 +300664,8 @@ void pipe_write_pieces(const Pipeline& rPipeline,
     std::vector<std::string> paths;
     std::unordered_set<std::string> unique, inputs{pipe_normal_path(rPipeline.mInput.mPath)};
     for (const auto& step : rPipeline.mSteps)
-        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen")
+        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen" ||
+            step.mOp == "MeshBoolean")
             for (const auto& path : pipe_svec(step, "Inputs"))
                 inputs.insert(pipe_normal_path(path));
     for (const auto& [key, mesh] : rPieces) {
@@ -304550,6 +307105,8 @@ ReconstructSurfaceResult reconstruct_surface(const Mesh& rMesh,
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/reconstruct_surface.cpp =====
 // ===== begin src/cpp/src/operations/refine.cpp =====
+#include <set>
+#include <map>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -305746,8 +308303,11 @@ RefineClosure refine_closure_from_name(const std::string& rName) {
         return RefineClosure::Propagate;
     if (rName == "balanced" || rName == "2:1")
         return RefineClosure::Balanced;
-    throw std::invalid_argument("refine: unknown closure '" + rName +
-                                "' (expected 'redgreen'/'green', 'propagate' or 'balanced')");
+    if (rName == "mixedgreen" || rName == "mixed_green" || rName == "mixed-green")
+        return RefineClosure::MixedGreen;
+    throw std::invalid_argument(
+        "refine: unknown closure '" + rName +
+        "' (expected 'redgreen'/'green', 'propagate', 'balanced', or 'mixed_green')");
 }
 
 bool refine_compare_value(double Value, RefineCompare Op, double Rhs) {
@@ -305820,6 +308380,41 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
     if (selective)
         seed = refine_resolve_selection(rMesh, rOptions);
 
+    if (rOptions.mUndoGreenFirst) {
+        if (!rOptions.mRecordHierarchy)
+            throw std::invalid_argument("refine: undo_green_first requires record_hierarchy=True");
+        if (rOptions.mLevels > 0 && selective) {
+            UndoGreenResult ug = undo_green(rMesh);
+            if (ug.mNumGroupsUndone > 0) {
+                const std::vector<std::int64_t> in_bases = detail::block_bases(rMesh);
+                const std::vector<std::int64_t> ug_bases = detail::block_bases(ug.mMesh);
+                std::vector<std::int64_t> mapped_ids;
+                std::vector<char> mapped_flag(static_cast<std::size_t>(ug_bases.back()), 0);
+                for (std::size_t bi = 0; bi < ug.mCellMaps.size(); ++bi) {
+                    const auto* cm = ug.mCellMaps[bi].As<std::int64_t>();
+                    const std::size_t n = ug.mCellMaps[bi].Size();
+                    for (std::size_t r = 0; r < n; ++r) {
+                        if (seed[static_cast<std::size_t>(in_bases[bi]) + r]) {
+                            const std::int64_t g = ug_bases[bi] + cm[r];
+                            if (!mapped_flag[static_cast<std::size_t>(g)]) {
+                                mapped_flag[static_cast<std::size_t>(g)] = 1;
+                                mapped_ids.push_back(g);
+                            }
+                        }
+                    }
+                }
+                RefineOptions next_opts = rOptions;
+                next_opts.mUndoGreenFirst = false;
+                next_opts.mRegion.clear();
+                next_opts.mPredicateArray.clear();
+                next_opts.mCells = std::move(mapped_ids);
+                next_opts.mRecordLevels = true;
+                next_opts.mRecordHierarchy = true;
+                return refine(ug.mMesh, next_opts);
+            }
+        }
+    }
+
     if (rOptions.mLevels <= 0) {
         RefineResult res;
         res.mMesh = detail::clone_mesh(rMesh);
@@ -305846,14 +308441,372 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                       projected, rOptions.mLevels);
     }
 
+    if (rOptions.mClosure == RefineClosure::MixedGreen && selective && rOptions.mLevels > 0 &&
+        rMesh.NumCellBlocks() == 1 && rMesh.Cells(0).Type() == "quad" &&
+        !rMesh.Cells(0).IsRagged()) {
+        // Local mixed-type green closure for quads (roadmap 9.6.2): selected quads split 1->4;
+        // neighbour quads with 1, 2-adjacent, or 3 split edges close locally into conforming
+        // triangles appended as a second "triangle" block (zero hanging nodes, no propagation).
+        const auto cb = rMesh.Cells(0);
+        const std::size_t ncells = cb.NumCells();
+        const NDArray& sconn = cb.Conn();
+        const std::size_t npts_in = rMesh.NumPoints();
+        const std::size_t pdim = rMesh.PointDim();
+
+        auto ekey = [](std::int64_t a, std::int64_t b) -> std::uint64_t {
+            const std::uint64_t lo = static_cast<std::uint64_t>(std::min(a, b));
+            const std::uint64_t hi = static_cast<std::uint64_t>(std::max(a, b));
+            return (lo << 32) | hi;
+        };
+
+        std::vector<double> pts(npts_in * pdim, 0.0);
+        for (std::size_t i = 0; i < npts_in * pdim; ++i)
+            pts[i] = detail::read_double(rMesh.Points(), i);
+
+        std::unordered_map<std::uint64_t, std::int64_t> edge_mid;
+        auto get_mid = [&](std::int64_t a, std::int64_t b) -> std::int64_t {
+            const std::uint64_t k = ekey(a, b);
+            auto it = edge_mid.find(k);
+            if (it != edge_mid.end())
+                return it->second;
+            const std::int64_t nid = static_cast<std::int64_t>(pts.size() / pdim);
+            edge_mid.emplace(k, nid);
+            for (std::size_t d = 0; d < pdim; ++d)
+                pts.push_back(0.5 * (pts[static_cast<std::size_t>(a) * pdim + d] +
+                                     pts[static_cast<std::size_t>(b) * pdim + d]));
+            return nid;
+        };
+
+        // Pass 1: create mid-edge nodes for all edges of selected quads.
+        for (std::size_t c = 0; c < ncells; ++c) {
+            if (!seed[c])
+                continue;
+            const std::int64_t q[4] = {
+                detail::read_int(sconn, c * 4 + 0), detail::read_int(sconn, c * 4 + 1),
+                detail::read_int(sconn, c * 4 + 2), detail::read_int(sconn, c * 4 + 3)};
+            for (int e = 0; e < 4; ++e)
+                get_mid(q[e], q[(e + 1) % 4]);
+        }
+
+        // Pass 2: emit quads and local conforming triangles.
+        std::vector<std::int64_t> out_quads;
+        std::vector<std::int64_t> out_tris;
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const std::int64_t q[4] = {
+                detail::read_int(sconn, c * 4 + 0), detail::read_int(sconn, c * 4 + 1),
+                detail::read_int(sconn, c * 4 + 2), detail::read_int(sconn, c * 4 + 3)};
+            std::int64_t mid[4] = {-1, -1, -1, -1};
+            int mask = 0;
+            for (int e = 0; e < 4; ++e) {
+                auto it = edge_mid.find(ekey(q[e], q[(e + 1) % 4]));
+                if (it != edge_mid.end()) {
+                    mid[e] = it->second;
+                    mask |= (1 << e);
+                }
+            }
+            if (mask == 0) {
+                for (int k = 0; k < 4; ++k)
+                    out_quads.push_back(q[k]);
+            } else if (mask == 15) {
+                const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
+                for (std::size_t d = 0; d < pdim; ++d)
+                    pts.push_back(0.25 * (pts[static_cast<std::size_t>(q[0]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[1]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[2]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[3]) * pdim + d]));
+                const std::int64_t subs[4][4] = {{q[0], mid[0], ctr, mid[3]},
+                                                 {mid[0], q[1], mid[1], ctr},
+                                                 {ctr, mid[1], q[2], mid[2]},
+                                                 {mid[3], ctr, mid[2], q[3]}};
+                for (int s = 0; s < 4; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else if (mask == 5) {
+                // Opposite edges 0 and 2 split -> 2 quads
+                const std::int64_t subs[2][4] = {{q[0], mid[0], mid[2], q[3]},
+                                                 {mid[0], q[1], q[2], mid[2]}};
+                for (int s = 0; s < 2; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else if (mask == 10) {
+                // Opposite edges 1 and 3 split -> 2 quads
+                const std::int64_t subs[2][4] = {{q[0], q[1], mid[1], mid[3]},
+                                                 {mid[3], mid[1], q[2], q[3]}};
+                for (int s = 0; s < 2; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else {
+                // 1, 2-adjacent, or 3 split edges -> fan from centroid into conforming triangles
+                const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
+                for (std::size_t d = 0; d < pdim; ++d)
+                    pts.push_back(0.25 * (pts[static_cast<std::size_t>(q[0]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[1]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[2]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[3]) * pdim + d]));
+                for (int e = 0; e < 4; ++e) {
+                    const std::int64_t a = q[e];
+                    const std::int64_t b = q[(e + 1) % 4];
+                    if (mid[e] >= 0) {
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(a);
+                        out_tris.push_back(mid[e]);
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(mid[e]);
+                        out_tris.push_back(b);
+                    } else {
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(a);
+                        out_tris.push_back(b);
+                    }
+                }
+            }
+        }
+
+        const std::size_t npts_out = pts.size() / pdim;
+        Mesh out;
+        NDArray pa = NDArray::Uninit(DType::Float64, {npts_out, pdim});
+        std::memcpy(pa.As<double>(), pts.data(), pts.size() * sizeof(double));
+        out.AssignPoints(std::move(pa));
+        if (!out_quads.empty()) {
+            NDArray qc = NDArray::Uninit(DType::Int64, {out_quads.size() / 4, std::size_t{4}});
+            std::memcpy(qc.As<std::int64_t>(), out_quads.data(),
+                        out_quads.size() * sizeof(std::int64_t));
+            out.AddCellBlock("quad", std::move(qc));
+        }
+        if (!out_tris.empty()) {
+            NDArray tc = NDArray::Uninit(DType::Int64, {out_tris.size() / 3, std::size_t{3}});
+            std::memcpy(tc.As<std::int64_t>(), out_tris.data(),
+                        out_tris.size() * sizeof(std::int64_t));
+            out.AddCellBlock("triangle", std::move(tc));
+        }
+        for (const std::string& name : rMesh.FieldDataNames())
+            out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+        RefineResult res;
+        res.mMesh = std::move(out);
+        res.mPointMap = refine_identity_map(npts_in);
+        return res;
+    }
+
+    if (rOptions.mClosure == RefineClosure::MixedGreen && selective && rOptions.mLevels > 0 &&
+        rMesh.NumCellBlocks() == 1 && rMesh.Cells(0).Type() == "hexahedron" &&
+        !rMesh.Cells(0).IsRagged()) {
+        // Local mixed-type green closure for hexahedra (roadmap 9.6): selected hexahedra split
+        // 1->8; a neighbour hexahedron with split edges closes locally around its centroid,
+        // without propagating: a face no split edge touches becomes one pyramid, a face of a
+        // split hexahedron its four sub-quads' pyramids, and any other face with a split edge a
+        // fan of triangles about the face centre (shared with the hexahedron across it) whose
+        // tetrahedra reach the centroid. Pyramids and tetrahedra are appended as their own
+        // blocks; the output is conforming.
+        const auto cb = rMesh.Cells(0);
+        const std::size_t ncells = cb.NumCells();
+        const NDArray& sconn = cb.Conn();
+        const std::size_t npts_in = rMesh.NumPoints();
+        const std::size_t pdim = rMesh.PointDim();
+
+        std::vector<double> pts(npts_in * pdim, 0.0);
+        for (std::size_t i = 0; i < npts_in * pdim; ++i)
+            pts[i] = detail::read_double(rMesh.Points(), i);
+        const auto add_mean = [&](const std::int64_t* pIds, std::size_t n) {
+            const std::int64_t nid = static_cast<std::int64_t>(pts.size() / pdim);
+            for (std::size_t d = 0; d < pdim; ++d) {
+                double s = 0.0;
+                for (std::size_t k = 0; k < n; ++k)
+                    s += pts[static_cast<std::size_t>(pIds[k]) * pdim + d];
+                pts.push_back(s / static_cast<double>(n));
+            }
+            return nid;
+        };
+        const auto ekey = [](std::int64_t a, std::int64_t b) {
+            return std::make_pair(std::min(a, b), std::max(a, b));
+        };
+        const auto fkey = [](const std::array<std::int64_t, 4>& rF) {
+            std::array<std::int64_t, 4> k = rF;
+            std::sort(k.begin(), k.end());
+            return k;
+        };
+        std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> edge_mid;
+        std::map<std::array<std::int64_t, 4>, std::int64_t> face_mid;
+        std::set<std::array<std::int64_t, 4>> split_faces;  // faces of a split hexahedron
+        const auto get_edge = [&](std::int64_t a, std::int64_t b) {
+            const auto k = ekey(a, b);
+            auto it = edge_mid.find(k);
+            if (it != edge_mid.end())
+                return it->second;
+            const std::int64_t ids[2] = {a, b};
+            const std::int64_t nid = add_mean(ids, 2);
+            edge_mid.emplace(k, nid);
+            return nid;
+        };
+        const auto get_face = [&](const std::array<std::int64_t, 4>& rF) {
+            const auto k = fkey(rF);
+            auto it = face_mid.find(k);
+            if (it != face_mid.end())
+                return it->second;
+            const std::int64_t nid = add_mean(rF.data(), 4);
+            face_mid.emplace(k, nid);
+            return nid;
+        };
+        static constexpr int kHexEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                                 {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        // Outward faces, VTK order.
+        static constexpr int kHexFaces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                                                {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+        const auto hex_of = [&](std::size_t c) {
+            std::array<std::int64_t, 8> h{};
+            for (std::size_t k = 0; k < 8; ++k)
+                h[k] = detail::read_int(sconn, c * 8 + k);
+            return h;
+        };
+
+        // Pass 1: the split hexahedra's edge midpoints and face centres.
+        for (std::size_t c = 0; c < ncells; ++c) {
+            if (!seed[c])
+                continue;
+            const auto h = hex_of(c);
+            for (const auto& e : kHexEdges)
+                get_edge(h[static_cast<std::size_t>(e[0])], h[static_cast<std::size_t>(e[1])]);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                get_face(face);
+                split_faces.insert(fkey(face));
+            }
+        }
+
+        // Pass 2: split, transition or keep each hexahedron.
+        std::vector<std::int64_t> out_hex, out_pyr, out_tet;
+        // A base quad (outward from the cell) and the centroid as a pyramid: the
+        // VTK pyramid's base winds so that its normal points at the apex, i.e. inward.
+        const auto pyramid = [&](std::int64_t a, std::int64_t b, std::int64_t c, std::int64_t d,
+                                 std::int64_t apex) {
+            for (const std::int64_t v : {a, d, c, b, apex})
+                out_pyr.push_back(v);
+        };
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const auto h = hex_of(c);
+            if (seed[c]) {
+                // The 3x3x3 lattice: corners, edge midpoints, face centres, centroid.
+                const auto lattice = [&](int i, int j, int k) -> std::int64_t {
+                    const auto corner = [&](int a, int b, int cc) {
+                        static constexpr int kIndex[2][2][2] = {{{0, 4}, {3, 7}}, {{1, 5}, {2, 6}}};
+                        return h[static_cast<std::size_t>(kIndex[a][b][cc])];
+                    };
+                    std::vector<std::int64_t> ids;
+                    for (int a : (i == 1 ? std::vector<int>{0, 1} : std::vector<int>{i / 2}))
+                        for (int b : (j == 1 ? std::vector<int>{0, 1} : std::vector<int>{j / 2}))
+                            for (int cc :
+                                 (k == 1 ? std::vector<int>{0, 1} : std::vector<int>{k / 2}))
+                                ids.push_back(corner(a, b, cc));
+                    if (ids.size() == 1)
+                        return ids[0];
+                    if (ids.size() == 2)
+                        return get_edge(ids[0], ids[1]);
+                    if (ids.size() == 4)
+                        return get_face({ids[0], ids[1], ids[3], ids[2]});
+                    return add_mean(ids.data(), 8);
+                };
+                const std::int64_t centre = lattice(1, 1, 1);
+                const auto node = [&](int i, int j, int k) {
+                    return (i == 1 && j == 1 && k == 1) ? centre : lattice(i, j, k);
+                };
+                static constexpr int kOff[8][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                                                   {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+                for (int a = 0; a < 2; ++a)
+                    for (int b = 0; b < 2; ++b)
+                        for (int cc = 0; cc < 2; ++cc)
+                            for (const auto& o : kOff)
+                                out_hex.push_back(node(a + o[0], b + o[1], cc + o[2]));
+                continue;
+            }
+            bool any = false;
+            for (const auto& e : kHexEdges)
+                any = any || edge_mid.count(ekey(h[static_cast<std::size_t>(e[0])],
+                                                 h[static_cast<std::size_t>(e[1])]));
+            if (!any) {
+                for (const std::int64_t v : h)
+                    out_hex.push_back(v);
+                continue;
+            }
+            const std::int64_t centre = add_mean(h.data(), 8);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                std::array<std::int64_t, 4> mid{-1, -1, -1, -1};
+                bool split = false;
+                for (std::size_t e = 0; e < 4; ++e) {
+                    auto it = edge_mid.find(ekey(face[e], face[(e + 1) % 4]));
+                    if (it != edge_mid.end()) {
+                        mid[e] = it->second;
+                        split = true;
+                    }
+                }
+                if (!split) {
+                    pyramid(face[0], face[1], face[2], face[3], centre);
+                } else if (split_faces.count(fkey(face))) {
+                    // The face of a split hexahedron: its four sub-quads.
+                    const std::int64_t fc = get_face(face);
+                    for (std::size_t e = 0; e < 4; ++e)
+                        pyramid(face[e], mid[e], fc, mid[(e + 3) % 4], centre);
+                } else {
+                    // A fan of triangles about the shared face centre, each a
+                    // tetrahedron with the centroid; outward (a, b) -> (a, fc, b, centre).
+                    const std::int64_t fc = get_face(face);
+                    const auto tet = [&](std::int64_t a, std::int64_t b) {
+                        for (const std::int64_t v : {a, fc, b, centre})
+                            out_tet.push_back(v);
+                    };
+                    for (std::size_t e = 0; e < 4; ++e) {
+                        const std::int64_t a = face[e], b = face[(e + 1) % 4];
+                        if (mid[e] >= 0) {
+                            tet(a, mid[e]);
+                            tet(mid[e], b);
+                        } else {
+                            tet(a, b);
+                        }
+                    }
+                }
+            }
+        }
+
+        const std::size_t npts_out = pts.size() / pdim;
+        Mesh out;
+        NDArray pa = NDArray::Uninit(DType::Float64, {npts_out, pdim});
+        std::memcpy(pa.As<double>(), pts.data(), pts.size() * sizeof(double));
+        out.AssignPoints(std::move(pa));
+        const auto add_block = [&](const char* pType, const std::vector<std::int64_t>& rConn,
+                                   std::size_t Width) {
+            if (rConn.empty())
+                return;
+            NDArray conn = NDArray::Uninit(DType::Int64, {rConn.size() / Width, Width});
+            std::memcpy(conn.As<std::int64_t>(), rConn.data(), rConn.size() * sizeof(std::int64_t));
+            out.AddCellBlock(pType, std::move(conn));
+        };
+        add_block("hexahedron", out_hex, 8);
+        add_block("pyramid", out_pyr, 5);
+        add_block("tetra", out_tet, 4);
+        for (const std::string& name : rMesh.FieldDataNames())
+            out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+        RefineResult res;
+        res.mMesh = std::move(out);
+        res.mPointMap = refine_identity_map(npts_in);
+        return res;
+    }
+
+    const RefineClosure effective_closure = rOptions.mClosure == RefineClosure::MixedGreen
+                                                ? RefineClosure::RedGreen
+                                                : rOptions.mClosure;
     std::vector<char> next_seed;
     RefineResult acc =
-        refine_once(rMesh, selective ? &seed : nullptr, rOptions.mClosure, rOptions.mRecordLevels,
+        refine_once(rMesh, selective ? &seed : nullptr, effective_closure, rOptions.mRecordLevels,
                     rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
     for (int level = 1; level < rOptions.mLevels; ++level) {
         const std::vector<char> current = std::move(next_seed);
         RefineResult next = refine_once(
-            acc.mMesh, selective ? &current : nullptr, rOptions.mClosure, rOptions.mRecordLevels,
+            acc.mMesh, selective ? &current : nullptr, effective_closure, rOptions.mRecordLevels,
             rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
         refine_compose_maps(acc, next);     // reads next's maps first
         acc.mMesh = std::move(next.mMesh);  // sequenced after
@@ -318240,6 +321193,8 @@ void sequence_to_timeseries(const SequenceInput& rInput, const SequenceOutput& r
         write_gid_series(rOutput.mPath, [&](std::size_t i, double& rTime, Mesh& rMesh) {
             if (i >= entries.size())
                 return false;
+            progress_checkpoint(static_cast<double>(i) / static_cast<double>(entries.size()),
+                                "sequence:step");
             rMesh = sequence_read_step(entries, i, rInput.mFormat, rInput.mOptions);
             rTime = entries[i].mTime;
             if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -318257,6 +321212,8 @@ void sequence_to_timeseries(const SequenceInput& rInput, const SequenceOutput& r
         seq_make_series_sink(ofmt, rOutput.mPath, rOutput.mOptions);
     bool grid_written = false;
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        progress_checkpoint(static_cast<double>(i) / static_cast<double>(entries.size()),
+                            "sequence:step");
         Mesh mesh = sequence_read_step(entries, i, rInput.mFormat, rInput.mOptions);
         double time = entries[i].mTime;
         if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -318291,6 +321248,8 @@ void timeseries_to_sequence(const std::string& rInPath, const std::string& rInFo
     const std::vector<SequenceEntry> entries = sequence_expand(in);
 
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        progress_checkpoint(static_cast<double>(i) / static_cast<double>(entries.size()),
+                            "sequence:step");
         Mesh mesh = sequence_read_step(entries, i, rInFormat, rOptions);
         seq_attach_time(mesh, entries[i].mTime);
         registry_write_ex(sequence_expand_pattern(rOutput.mPath, i, entries.size()), mesh,
@@ -318579,9 +321538,13 @@ PipelineReport seq_run_resampled(const SequencePipeline& rPipeline,
 
     const std::size_t n = rs.mTimes.size();
     if (sequence_pattern_has_token(rPipeline.mOutput.mPath)) {
-        for (std::size_t k = 0; k < n; ++k)
+        for (std::size_t k = 0; k < n; ++k) {
+            progress_checkpoint(
+                static_cast<double>(k) / static_cast<double>(std::max<std::size_t>(1, n)),
+                "sequence:resample");
             registry_write_ex(sequence_expand_pattern(rPipeline.mOutput.mPath, k, n), target(k),
                               rPipeline.mOutput.mFormat, rPipeline.mOutput.mOptions);
+        }
         return report;
     }
     const std::string ofmt = seq_resolve_write_format(rPipeline.mOutput, n);
@@ -318593,6 +321556,9 @@ PipelineReport seq_run_resampled(const SequencePipeline& rPipeline,
         write_gid_series(rPipeline.mOutput.mPath, [&](std::size_t k, double& rTime, Mesh& rMesh) {
             if (k >= n)
                 return false;
+            progress_checkpoint(
+                static_cast<double>(k) / static_cast<double>(std::max<std::size_t>(1, n)),
+                "sequence:resample");
             rMesh = target(k);
             rTime = rs.mTimes[k];
             return true;
@@ -318602,6 +321568,9 @@ PipelineReport seq_run_resampled(const SequencePipeline& rPipeline,
     const std::unique_ptr<SeqSeriesSink> writer =
         seq_make_series_sink(ofmt, rPipeline.mOutput.mPath, rPipeline.mOutput.mOptions);
     for (std::size_t k = 0; k < n; ++k) {
+        progress_checkpoint(
+            static_cast<double>(k) / static_cast<double>(std::max<std::size_t>(1, n)),
+            "sequence:resample");
         Mesh mesh = target(k);
         if (k == 0)
             writer->WritePointsCells(mesh);
@@ -318710,6 +321679,9 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
         SeqReadAhead ahead(entries, rPipeline.mInput.mFormat, rPipeline.mInput.mOptions,
                            rPipeline.mPrefetch);
         auto step = [&](std::size_t i, double& rTime) {
+            progress_checkpoint(static_cast<double>(i) /
+                                    static_cast<double>(std::max<std::size_t>(1, entries.size())),
+                                "sequence:pipeline");
             Mesh mesh = ahead.Read(i);
             rTime = entries[i].mTime;
             if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -318755,6 +321727,9 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
     SeqReadAhead ahead(entries, rPipeline.mInput.mFormat, rPipeline.mInput.mOptions,
                        rPipeline.mPrefetch);
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        progress_checkpoint(
+            static_cast<double>(i) / static_cast<double>(std::max<std::size_t>(1, entries.size())),
+            "sequence:pipeline");
         Mesh mesh = ahead.Read(i);
         double time = entries[i].mTime;
         if (entries[i].mTimeSource == SequenceTimeSource::Index &&
@@ -324831,6 +327806,1028 @@ SubdivideResult subdivide(const Mesh& rMesh, const SubdivideOptions& rOptions) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/subdivide.cpp =====
+// ===== begin src/cpp/src/operations/subdivide_surface.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Core-private includes
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr const char* kSubdPrefix = "meshio++: subdivide_surface: ";
+constexpr double kSubdPi = 3.141592653589793238462643383279502884;
+
+std::uint64_t subd_edge_key(std::int64_t a, std::int64_t b) {
+    const std::uint64_t lo = static_cast<std::uint64_t>(std::min(a, b));
+    const std::uint64_t hi = static_cast<std::uint64_t>(std::max(a, b));
+    return (lo << 32) | hi;
+}
+
+std::string subd_lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+struct SubdEdgeInfo {
+    std::int64_t mLo = 0;
+    std::int64_t mHi = 0;
+    std::vector<std::int64_t> mFaces;
+    std::vector<std::int64_t> mOppVerts;  // for Loop: opposite vertex per incident triangle
+    bool mIsCrease = false;
+    bool mIsBoundary = false;
+};
+
+struct SubdFloatField {
+    std::string mName;
+    DType mOrigDtype = DType::Float64;
+    std::vector<std::size_t> mTailShape;
+    std::size_t mWidth = 1;
+    std::vector<double> mData;  // n_points * mWidth
+};
+
+struct SubdOtherField {
+    std::string mName;
+    DType mDtype = DType::Int64;
+    std::vector<std::size_t> mTailShape;
+    std::size_t mRowBytes = 0;
+    std::vector<std::uint8_t> mData;  // n_points * mRowBytes
+};
+
+std::vector<SubdEdgeInfo> subd_build_edges(const std::vector<std::vector<std::int64_t>>& rFaces,
+                                           const std::unordered_set<std::uint64_t>& rCreases,
+                                           bool PreserveBoundary,
+                                           std::unordered_map<std::uint64_t, std::size_t>& rEdgeMap,
+                                           std::int64_t& rNumCrease, std::int64_t& rNumBoundary) {
+    std::vector<SubdEdgeInfo> edges;
+    rEdgeMap.clear();
+    rNumCrease = 0;
+    rNumBoundary = 0;
+
+    for (std::size_t f = 0; f < rFaces.size(); ++f) {
+        const auto& ring = rFaces[f];
+        const std::size_t m = ring.size();
+        for (std::size_t k = 0; k < m; ++k) {
+            const std::int64_t a = ring[k];
+            const std::int64_t b = ring[(k + 1) % m];
+            if (a == b)
+                continue;
+            const std::uint64_t key = subd_edge_key(a, b);
+            auto it = rEdgeMap.find(key);
+            std::size_t eid = 0;
+            if (it == rEdgeMap.end()) {
+                eid = edges.size();
+                rEdgeMap.emplace(key, eid);
+                SubdEdgeInfo e;
+                e.mLo = std::min(a, b);
+                e.mHi = std::max(a, b);
+                edges.push_back(std::move(e));
+            } else {
+                eid = it->second;
+            }
+            edges[eid].mFaces.push_back(static_cast<std::int64_t>(f));
+            if (m == 3)
+                edges[eid].mOppVerts.push_back(ring[(k + 2) % 3]);
+        }
+    }
+
+    // Sort edges deterministically by (mLo, mHi) so new edge-point ids are independent of hash
+    // order.
+    std::sort(edges.begin(), edges.end(), [](const SubdEdgeInfo& x, const SubdEdgeInfo& y) {
+        return x.mLo != y.mLo ? x.mLo < y.mLo : x.mHi < y.mHi;
+    });
+    rEdgeMap.clear();
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const std::uint64_t key = subd_edge_key(edges[i].mLo, edges[i].mHi);
+        rEdgeMap.emplace(key, i);
+        const bool is_bnd = edges[i].mFaces.size() == 1;
+        const bool is_nm = edges[i].mFaces.size() >= 3;
+        edges[i].mIsBoundary = is_bnd;
+        edges[i].mIsCrease = rCreases.count(key) > 0 || is_nm || (PreserveBoundary && is_bnd);
+        if (is_bnd)
+            ++rNumBoundary;
+        if (edges[i].mIsCrease)
+            ++rNumCrease;
+    }
+    return edges;
+}
+
+void subd_step_loop(std::vector<double>& rPts, std::vector<std::vector<std::int64_t>>& rFaces,
+                    std::vector<std::int64_t>& rParents,
+                    std::unordered_set<std::uint64_t>& rCreases,
+                    std::vector<SubdFloatField>& rFloatFields,
+                    std::vector<SubdOtherField>& rOtherFields, bool PreserveBoundary,
+                    std::int64_t& rNumCrease, std::int64_t& rNumBoundary) {
+    const std::size_t n_old = rPts.size() / 3;
+    std::unordered_map<std::uint64_t, std::size_t> edge_map;
+    std::vector<SubdEdgeInfo> edges =
+        subd_build_edges(rFaces, rCreases, PreserveBoundary, edge_map, rNumCrease, rNumBoundary);
+    const std::size_t n_edges = edges.size();
+    const std::size_t n_new = n_old + n_edges;
+
+    // Incident neighbors & incident crease neighbors per old vertex.
+    std::vector<std::vector<std::int64_t>> adj(n_old);
+    std::vector<std::vector<std::int64_t>> crease_adj(n_old);
+    std::vector<bool> non_manifold_vert(n_old, false);
+    for (const auto& e : edges) {
+        adj[static_cast<std::size_t>(e.mLo)].push_back(e.mHi);
+        adj[static_cast<std::size_t>(e.mHi)].push_back(e.mLo);
+        if (e.mFaces.size() >= 3) {
+            non_manifold_vert[static_cast<std::size_t>(e.mLo)] = true;
+            non_manifold_vert[static_cast<std::size_t>(e.mHi)] = true;
+        }
+        if (e.mIsCrease) {
+            crease_adj[static_cast<std::size_t>(e.mLo)].push_back(e.mHi);
+            crease_adj[static_cast<std::size_t>(e.mHi)].push_back(e.mLo);
+        }
+    }
+
+    auto apply_stencil = [&](const std::vector<double>& rSrc, std::size_t width) {
+        std::vector<double> dst(n_new * width, 0.0);
+        // 1. Old vertices
+        for (std::size_t v = 0; v < n_old; ++v) {
+            const auto& cadj = crease_adj[v];
+            if (non_manifold_vert[v] || cadj.size() == 1 || cadj.size() >= 3) {
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[v * width + c] = rSrc[v * width + c];
+            } else if (cadj.size() == 2) {
+                const std::size_t a = static_cast<std::size_t>(cadj[0]);
+                const std::size_t b = static_cast<std::size_t>(cadj[1]);
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[v * width + c] = 0.75 * rSrc[v * width + c] +
+                                         0.125 * (rSrc[a * width + c] + rSrc[b * width + c]);
+            } else {
+                const auto& nb = adj[v];
+                const std::size_t k = nb.size();
+                if (k == 0) {
+                    for (std::size_t c = 0; c < width; ++c)
+                        dst[v * width + c] = rSrc[v * width + c];
+                } else {
+                    const double cn =
+                        0.375 + 0.25 * std::cos(2.0 * kSubdPi / static_cast<double>(k));
+                    const double beta = (0.625 - cn * cn) / static_cast<double>(k);
+                    const double self_w = 1.0 - static_cast<double>(k) * beta;
+                    for (std::size_t c = 0; c < width; ++c) {
+                        double sum = 0.0;
+                        for (std::int64_t u : nb)
+                            sum += rSrc[static_cast<std::size_t>(u) * width + c];
+                        dst[v * width + c] = self_w * rSrc[v * width + c] + beta * sum;
+                    }
+                }
+            }
+        }
+        // 2. Edge points
+        for (std::size_t ei = 0; ei < n_edges; ++ei) {
+            const auto& e = edges[ei];
+            const std::size_t out_v = n_old + ei;
+            const std::size_t u0 = static_cast<std::size_t>(e.mLo);
+            const std::size_t u1 = static_cast<std::size_t>(e.mHi);
+            if (e.mIsCrease || e.mOppVerts.size() != 2) {
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[out_v * width + c] = 0.5 * (rSrc[u0 * width + c] + rSrc[u1 * width + c]);
+            } else {
+                const std::size_t w0 = static_cast<std::size_t>(e.mOppVerts[0]);
+                const std::size_t w1 = static_cast<std::size_t>(e.mOppVerts[1]);
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[out_v * width + c] = 0.375 * (rSrc[u0 * width + c] + rSrc[u1 * width + c]) +
+                                             0.125 * (rSrc[w0 * width + c] + rSrc[w1 * width + c]);
+            }
+        }
+        return dst;
+    };
+
+    rPts = apply_stencil(rPts, 3);
+    for (auto& ff : rFloatFields)
+        ff.mData = apply_stencil(ff.mData, ff.mWidth);
+    for (auto& of : rOtherFields) {
+        std::vector<std::uint8_t> dst(n_new * of.mRowBytes, 0);
+        if (n_old > 0 && of.mRowBytes > 0)
+            std::memcpy(dst.data(), of.mData.data(), n_old * of.mRowBytes);
+        for (std::size_t ei = 0; ei < n_edges; ++ei) {
+            if (of.mRowBytes > 0)
+                std::memcpy(
+                    dst.data() + (n_old + ei) * of.mRowBytes,
+                    of.mData.data() + static_cast<std::size_t>(edges[ei].mLo) * of.mRowBytes,
+                    of.mRowBytes);
+        }
+        of.mData = std::move(dst);
+    }
+
+    // Propagate creases to the two half-edges of every crease edge.
+    std::unordered_set<std::uint64_t> next_creases;
+    for (std::size_t ei = 0; ei < n_edges; ++ei) {
+        if (edges[ei].mIsCrease) {
+            const std::int64_t mid = static_cast<std::int64_t>(n_old + ei);
+            next_creases.insert(subd_edge_key(edges[ei].mLo, mid));
+            next_creases.insert(subd_edge_key(mid, edges[ei].mHi));
+        }
+    }
+    rCreases = std::move(next_creases);
+
+    std::vector<std::vector<std::int64_t>> next_faces;
+    std::vector<std::int64_t> next_parents;
+    next_faces.reserve(rFaces.size() * 4);
+    next_parents.reserve(rFaces.size() * 4);
+    for (std::size_t f = 0; f < rFaces.size(); ++f) {
+        const std::int64_t a = rFaces[f][0];
+        const std::int64_t b = rFaces[f][1];
+        const std::int64_t c = rFaces[f][2];
+        const std::int64_t eab =
+            static_cast<std::int64_t>(n_old + edge_map.at(subd_edge_key(a, b)));
+        const std::int64_t ebc =
+            static_cast<std::int64_t>(n_old + edge_map.at(subd_edge_key(b, c)));
+        const std::int64_t eca =
+            static_cast<std::int64_t>(n_old + edge_map.at(subd_edge_key(c, a)));
+        const std::int64_t par = rParents[f];
+        next_faces.push_back({a, eab, eca});
+        next_faces.push_back({b, ebc, eab});
+        next_faces.push_back({c, eca, ebc});
+        next_faces.push_back({eab, ebc, eca});
+        for (int k = 0; k < 4; ++k)
+            next_parents.push_back(par);
+    }
+    rFaces = std::move(next_faces);
+    rParents = std::move(next_parents);
+}
+
+void subd_step_catmull_clark(std::vector<double>& rPts,
+                             std::vector<std::vector<std::int64_t>>& rFaces,
+                             std::vector<std::int64_t>& rParents,
+                             std::unordered_set<std::uint64_t>& rCreases,
+                             std::vector<SubdFloatField>& rFloatFields,
+                             std::vector<SubdOtherField>& rOtherFields, bool PreserveBoundary,
+                             std::int64_t& rNumCrease, std::int64_t& rNumBoundary) {
+    const std::size_t n_old = rPts.size() / 3;
+    const std::size_t n_faces = rFaces.size();
+    std::unordered_map<std::uint64_t, std::size_t> edge_map;
+    std::vector<SubdEdgeInfo> edges =
+        subd_build_edges(rFaces, rCreases, PreserveBoundary, edge_map, rNumCrease, rNumBoundary);
+    const std::size_t n_edges = edges.size();
+    const std::size_t face_base = n_old;
+    const std::size_t edge_base = n_old + n_faces;
+    const std::size_t n_new = n_old + n_faces + n_edges;
+
+    std::vector<std::vector<std::size_t>> v_faces(n_old);
+    for (std::size_t f = 0; f < n_faces; ++f) {
+        for (std::int64_t v : rFaces[f])
+            v_faces[static_cast<std::size_t>(v)].push_back(f);
+    }
+    std::vector<std::vector<std::int64_t>> adj(n_old);
+    std::vector<std::vector<std::int64_t>> crease_adj(n_old);
+    std::vector<bool> non_manifold_vert(n_old, false);
+    for (const auto& e : edges) {
+        adj[static_cast<std::size_t>(e.mLo)].push_back(e.mHi);
+        adj[static_cast<std::size_t>(e.mHi)].push_back(e.mLo);
+        if (e.mFaces.size() >= 3) {
+            non_manifold_vert[static_cast<std::size_t>(e.mLo)] = true;
+            non_manifold_vert[static_cast<std::size_t>(e.mHi)] = true;
+        }
+        if (e.mIsCrease) {
+            crease_adj[static_cast<std::size_t>(e.mLo)].push_back(e.mHi);
+            crease_adj[static_cast<std::size_t>(e.mHi)].push_back(e.mLo);
+        }
+    }
+
+    auto apply_stencil = [&](const std::vector<double>& rSrc, std::size_t width) {
+        std::vector<double> dst(n_new * width, 0.0);
+        // 1. Face points
+        for (std::size_t f = 0; f < n_faces; ++f) {
+            const auto& ring = rFaces[f];
+            const double inv = 1.0 / static_cast<double>(ring.size());
+            for (std::int64_t v : ring) {
+                const std::size_t sv = static_cast<std::size_t>(v);
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[(face_base + f) * width + c] += rSrc[sv * width + c] * inv;
+            }
+        }
+        // 2. Edge points
+        for (std::size_t ei = 0; ei < n_edges; ++ei) {
+            const auto& e = edges[ei];
+            const std::size_t u0 = static_cast<std::size_t>(e.mLo);
+            const std::size_t u1 = static_cast<std::size_t>(e.mHi);
+            const std::size_t out_v = edge_base + ei;
+            if (e.mIsCrease || e.mFaces.size() != 2) {
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[out_v * width + c] = 0.5 * (rSrc[u0 * width + c] + rSrc[u1 * width + c]);
+            } else {
+                const std::size_t f0 = face_base + static_cast<std::size_t>(e.mFaces[0]);
+                const std::size_t f1 = face_base + static_cast<std::size_t>(e.mFaces[1]);
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[out_v * width + c] = 0.25 * (rSrc[u0 * width + c] + rSrc[u1 * width + c] +
+                                                     dst[f0 * width + c] + dst[f1 * width + c]);
+            }
+        }
+        // 3. Old vertices
+        for (std::size_t v = 0; v < n_old; ++v) {
+            const auto& cadj = crease_adj[v];
+            if (non_manifold_vert[v] || cadj.size() == 1 || cadj.size() >= 3) {
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[v * width + c] = rSrc[v * width + c];
+            } else if (cadj.size() == 2) {
+                const std::size_t a = static_cast<std::size_t>(cadj[0]);
+                const std::size_t b = static_cast<std::size_t>(cadj[1]);
+                for (std::size_t c = 0; c < width; ++c)
+                    dst[v * width + c] = 0.75 * rSrc[v * width + c] +
+                                         0.125 * (rSrc[a * width + c] + rSrc[b * width + c]);
+            } else {
+                const std::size_t nf = v_faces[v].size();
+                const std::size_t ne = adj[v].size();
+                if (nf == 0 || ne == 0 || nf != ne) {
+                    for (std::size_t c = 0; c < width; ++c)
+                        dst[v * width + c] = rSrc[v * width + c];
+                } else {
+                    const double n = static_cast<double>(nf);
+                    for (std::size_t c = 0; c < width; ++c) {
+                        double f_avg = 0.0;
+                        for (std::size_t f : v_faces[v])
+                            f_avg += dst[(face_base + f) * width + c];
+                        f_avg /= n;
+                        double r_avg = 0.0;
+                        for (std::int64_t u : adj[v])
+                            r_avg += 0.5 * (rSrc[v * width + c] +
+                                            rSrc[static_cast<std::size_t>(u) * width + c]);
+                        r_avg /= n;
+                        dst[v * width + c] =
+                            (f_avg + 2.0 * r_avg + (n - 3.0) * rSrc[v * width + c]) / n;
+                    }
+                }
+            }
+        }
+        return dst;
+    };
+
+    rPts = apply_stencil(rPts, 3);
+    for (auto& ff : rFloatFields)
+        ff.mData = apply_stencil(ff.mData, ff.mWidth);
+    for (auto& of : rOtherFields) {
+        std::vector<std::uint8_t> dst(n_new * of.mRowBytes, 0);
+        if (n_old > 0 && of.mRowBytes > 0)
+            std::memcpy(dst.data(), of.mData.data(), n_old * of.mRowBytes);
+        for (std::size_t f = 0; f < n_faces; ++f) {
+            if (of.mRowBytes > 0 && !rFaces[f].empty())
+                std::memcpy(dst.data() + (face_base + f) * of.mRowBytes,
+                            of.mData.data() + static_cast<std::size_t>(rFaces[f][0]) * of.mRowBytes,
+                            of.mRowBytes);
+        }
+        for (std::size_t ei = 0; ei < n_edges; ++ei) {
+            if (of.mRowBytes > 0)
+                std::memcpy(
+                    dst.data() + (edge_base + ei) * of.mRowBytes,
+                    of.mData.data() + static_cast<std::size_t>(edges[ei].mLo) * of.mRowBytes,
+                    of.mRowBytes);
+        }
+        of.mData = std::move(dst);
+    }
+
+    std::unordered_set<std::uint64_t> next_creases;
+    for (std::size_t ei = 0; ei < n_edges; ++ei) {
+        if (edges[ei].mIsCrease) {
+            const std::int64_t mid = static_cast<std::int64_t>(edge_base + ei);
+            next_creases.insert(subd_edge_key(edges[ei].mLo, mid));
+            next_creases.insert(subd_edge_key(mid, edges[ei].mHi));
+        }
+    }
+    rCreases = std::move(next_creases);
+
+    std::vector<std::vector<std::int64_t>> next_faces;
+    std::vector<std::int64_t> next_parents;
+    for (std::size_t f = 0; f < n_faces; ++f) {
+        const auto& ring = rFaces[f];
+        const std::size_t m = ring.size();
+        const std::int64_t fp = static_cast<std::int64_t>(face_base + f);
+        const std::int64_t par = rParents[f];
+        for (std::size_t k = 0; k < m; ++k) {
+            const std::int64_t vk = ring[k];
+            const std::int64_t v_next = ring[(k + 1) % m];
+            const std::int64_t v_prev = ring[(k + m - 1) % m];
+            const std::int64_t e_next =
+                static_cast<std::int64_t>(edge_base + edge_map.at(subd_edge_key(vk, v_next)));
+            const std::int64_t e_prev =
+                static_cast<std::int64_t>(edge_base + edge_map.at(subd_edge_key(v_prev, vk)));
+            next_faces.push_back({vk, e_next, fp, e_prev});
+            next_parents.push_back(par);
+        }
+    }
+    rFaces = std::move(next_faces);
+    rParents = std::move(next_parents);
+}
+
+}  // namespace
+
+SubdivisionScheme subdivision_scheme_from_name(const std::string& rName) {
+    const std::string low = subd_lower(rName);
+    if (low == "loop")
+        return SubdivisionScheme::Loop;
+    if (low == "catmull_clark" || low == "catmull-clark" || low == "catmullclark" || low == "cc")
+        return SubdivisionScheme::CatmullClark;
+    throw std::invalid_argument(std::string(kSubdPrefix) + "unknown scheme '" + rName +
+                                "' (expected 'loop' or 'catmull_clark')");
+}
+
+SubdivideSurfaceResult subdivide_surface(const Mesh& rMesh,
+                                         const SubdivideSurfaceOptions& rOptions) {
+    if (rOptions.mLevels < 0)
+        throw std::invalid_argument(std::string(kSubdPrefix) + "levels must be >= 0");
+    if (!std::isfinite(rOptions.mCreaseAngle))
+        throw std::invalid_argument(std::string(kSubdPrefix) + "crease_angle must be finite");
+
+    SubdivideSurfaceResult res;
+    if (rOptions.mLevels == 0) {
+        res.mMesh = detail::clone_mesh(rMesh);
+        return res;
+    }
+
+    const std::size_t n_pts_in = rMesh.NumPoints();
+    std::size_t total_cells = 0;
+    for (const auto cb : rMesh.CellRange())
+        total_cells += cb.NumCells();
+
+    std::vector<std::uint8_t> selected(total_cells, 1);
+    detail::SurfaceRings rings = detail::surface_rings(rMesh, selected, kSubdPrefix);
+    if (rings.NumFaces() == 0)
+        throw std::invalid_argument(std::string(kSubdPrefix) +
+                                    "mesh contains no 2-D surface cells");
+
+    std::vector<std::vector<std::int64_t>> faces(rings.NumFaces());
+    std::vector<std::int64_t> parents(rings.NumFaces());
+    for (std::size_t f = 0; f < rings.NumFaces(); ++f) {
+        const std::int64_t s0 = rings.mStart[f];
+        const std::int64_t s1 = rings.mStart[f + 1];
+        const std::size_t m = static_cast<std::size_t>(s1 - s0);
+        if (rOptions.mScheme == SubdivisionScheme::Loop && m != 3)
+            throw std::invalid_argument(std::string(kSubdPrefix) +
+                                        "Loop subdivision requires triangles only (use "
+                                        "'catmull_clark' or 'simplexify' first)");
+        faces[f].assign(rings.mNodes.begin() + s0, rings.mNodes.begin() + s1);
+        parents[f] = rings.mCell[f];
+    }
+
+    std::vector<double> pts = detail::surface_xyz(rMesh);
+
+    // Initial creases via shared detail::crease_edges (takes per-face unit normals).
+    std::unordered_set<std::uint64_t> creases;
+    if (rOptions.mCreaseAngle > 0.0 && rOptions.mCreaseAngle < 180.0) {
+        std::vector<double> face_normals(faces.size() * 3, 0.0);
+        for (std::size_t f = 0; f < faces.size(); ++f) {
+            const auto& ring = faces[f];
+            const std::size_t m = ring.size();
+            double nx = 0.0, ny = 0.0, nz = 0.0;
+            for (std::size_t k = 0; k < m; ++k) {
+                const std::size_t i0 = static_cast<std::size_t>(ring[k]);
+                const std::size_t i1 = static_cast<std::size_t>(ring[(k + 1) % m]);
+                const double x0 = pts[3 * i0 + 0], y0 = pts[3 * i0 + 1], z0 = pts[3 * i0 + 2];
+                const double x1 = pts[3 * i1 + 0], y1 = pts[3 * i1 + 1], z1 = pts[3 * i1 + 2];
+                nx += (y0 - y1) * (z0 + z1);
+                ny += (z0 - z1) * (x0 + x1);
+                nz += (x0 - x1) * (y0 + y1);
+            }
+            const double len = std::sqrt(nx * nx + ny * ny + nz * nz);
+            if (len > 0.0) {
+                face_normals[3 * f + 0] = nx / len;
+                face_normals[3 * f + 1] = ny / len;
+                face_normals[3 * f + 2] = nz / len;
+            }
+        }
+        const std::vector<detail::CreaseEdge> ce =
+            detail::crease_edges(rings.mStart, rings.mNodes, face_normals, rOptions.mCreaseAngle);
+        for (const auto& e : ce) {
+            if (e.IsCrease())
+                creases.insert(subd_edge_key(e.mLo, e.mHi));
+        }
+    }
+
+    // Extract point_data for interpolation / inheritance.
+    std::vector<SubdFloatField> float_fields;
+    std::vector<SubdOtherField> other_fields;
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& arr = rMesh.PointData(name);
+        if (arr.Ndim() == 0 || arr.Shape()[0] != n_pts_in)
+            continue;
+        std::vector<std::size_t> tail(arr.Shape().begin() + 1, arr.Shape().end());
+        std::size_t width = 1;
+        for (std::size_t d : tail)
+            width *= d;
+        if (rOptions.mInterpolatePointData &&
+            (arr.Dtype() == DType::Float64 || arr.Dtype() == DType::Float32)) {
+            SubdFloatField ff;
+            ff.mName = name;
+            ff.mOrigDtype = arr.Dtype();
+            ff.mTailShape = std::move(tail);
+            ff.mWidth = width;
+            ff.mData.resize(n_pts_in * width);
+            if (arr.Dtype() == DType::Float64) {
+                std::memcpy(ff.mData.data(), arr.As<double>(), n_pts_in * width * sizeof(double));
+            } else {
+                const float* sp = arr.As<float>();
+                for (std::size_t i = 0; i < n_pts_in * width; ++i)
+                    ff.mData[i] = static_cast<double>(sp[i]);
+            }
+            float_fields.push_back(std::move(ff));
+        } else {
+            SubdOtherField of;
+            of.mName = name;
+            of.mDtype = arr.Dtype();
+            of.mTailShape = std::move(tail);
+            of.mRowBytes = width * dtype_size(arr.Dtype());
+            of.mData.resize(n_pts_in * of.mRowBytes);
+            if (n_pts_in * of.mRowBytes > 0)
+                std::memcpy(of.mData.data(), arr.Data(), n_pts_in * of.mRowBytes);
+            other_fields.push_back(std::move(of));
+        }
+    }
+
+    std::int64_t n_crease = 0;
+    std::int64_t n_bnd = 0;
+    for (int lvl = 0; lvl < rOptions.mLevels; ++lvl) {
+        if (rOptions.mScheme == SubdivisionScheme::Loop) {
+            subd_step_loop(pts, faces, parents, creases, float_fields, other_fields,
+                           rOptions.mPreserveBoundary, n_crease, n_bnd);
+        } else {
+            subd_step_catmull_clark(pts, faces, parents, creases, float_fields, other_fields,
+                                    rOptions.mPreserveBoundary, n_crease, n_bnd);
+        }
+    }
+    res.mNumCreaseEdges = n_crease;
+    res.mNumBoundaryEdges = n_bnd;
+
+    // Assemble output Mesh.
+    const std::size_t n_out_pts = pts.size() / 3;
+    const std::size_t out_dim = rMesh.PointDim() == 2 ? 2 : 3;
+    NDArray out_pts = NDArray::Uninit(DType::Float64, {n_out_pts, out_dim});
+    auto* op = out_pts.As<double>();
+    for (std::size_t i = 0; i < n_out_pts; ++i) {
+        op[i * out_dim + 0] = pts[3 * i + 0];
+        op[i * out_dim + 1] = pts[3 * i + 1];
+        if (out_dim == 3)
+            op[i * out_dim + 2] = pts[3 * i + 2];
+    }
+
+    Mesh out;
+    out.AssignPoints(std::move(out_pts));
+
+    const std::size_t n_out_faces = faces.size();
+    const std::size_t k_nodes = rOptions.mScheme == SubdivisionScheme::Loop ? 3 : 4;
+    const char* cell_type = rOptions.mScheme == SubdivisionScheme::Loop ? "triangle" : "quad";
+    NDArray conn = NDArray::Uninit(DType::Int64, {n_out_faces, k_nodes});
+    auto* cp = conn.As<std::int64_t>();
+    for (std::size_t f = 0; f < n_out_faces; ++f) {
+        for (std::size_t k = 0; k < k_nodes; ++k)
+            cp[f * k_nodes + k] = faces[f][k];
+    }
+    out.AddCellBlock(cell_type, std::move(conn));
+
+    // Attach point_data.
+    for (const auto& ff : float_fields) {
+        std::vector<std::size_t> shape = {n_out_pts};
+        shape.insert(shape.end(), ff.mTailShape.begin(), ff.mTailShape.end());
+        NDArray arr = NDArray::Uninit(ff.mOrigDtype, shape);
+        if (ff.mOrigDtype == DType::Float64) {
+            std::memcpy(arr.As<double>(), ff.mData.data(), n_out_pts * ff.mWidth * sizeof(double));
+        } else {
+            float* dp = arr.As<float>();
+            for (std::size_t i = 0; i < n_out_pts * ff.mWidth; ++i)
+                dp[i] = static_cast<float>(ff.mData[i]);
+        }
+        out.AddPointData(ff.mName, std::move(arr));
+    }
+    for (const auto& of : other_fields) {
+        std::vector<std::size_t> shape = {n_out_pts};
+        shape.insert(shape.end(), of.mTailShape.begin(), of.mTailShape.end());
+        NDArray arr = NDArray::Uninit(of.mDtype, shape);
+        if (n_out_pts * of.mRowBytes > 0)
+            std::memcpy(arr.Data(), of.mData.data(), n_out_pts * of.mRowBytes);
+        out.AddPointData(of.mName, std::move(arr));
+    }
+
+    // Replicate cell_data from parent cells.
+    if (rMesh.NumCellBlocks() > 0) {
+        std::vector<std::size_t> blk_base(rMesh.NumCellBlocks() + 1, 0);
+        std::size_t bi = 0;
+        for (const auto cb : rMesh.CellRange()) {
+            blk_base[bi + 1] = blk_base[bi] + cb.NumCells();
+            ++bi;
+        }
+        for (const std::string& name : rMesh.CellDataNames()) {
+            if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
+                continue;
+            const NDArray& first = rMesh.CellData(name, 0);
+            std::vector<std::size_t> shape = {n_out_faces};
+            if (first.Ndim() > 1)
+                shape.insert(shape.end(), first.Shape().begin() + 1, first.Shape().end());
+            std::size_t width = 1;
+            for (std::size_t d = 1; d < shape.size(); ++d)
+                width *= shape[d];
+            const std::size_t row_bytes = width * dtype_size(first.Dtype());
+            NDArray dst = NDArray::Uninit(first.Dtype(), shape);
+            std::byte* dp = dst.Data();
+            bool ok = true;
+            for (std::size_t f = 0; f < n_out_faces; ++f) {
+                const std::size_t g = static_cast<std::size_t>(parents[f]);
+                const auto it = std::upper_bound(blk_base.begin(), blk_base.end(), g);
+                const std::size_t b = static_cast<std::size_t>((it - blk_base.begin()) - 1);
+                const std::size_t loc = g - blk_base[b];
+                const NDArray& src = rMesh.CellData(name, b);
+                if (src.Dtype() != first.Dtype()) {
+                    ok = false;
+                    break;
+                }
+                if (row_bytes > 0)
+                    std::memcpy(dp + f * row_bytes, src.Data() + loc * row_bytes, row_bytes);
+            }
+            if (ok)
+                out.AddCellData(name, {std::move(dst)});
+        }
+    }
+
+    if (rOptions.mRecordParentIds) {
+        NDArray par = NDArray::Uninit(DType::Int64, {n_out_faces});
+        std::copy(parents.begin(), parents.end(), par.As<std::int64_t>());
+        out.AddCellData(kSubdivideParentCellName, {std::move(par)});
+    }
+
+    for (const std::string& name : rMesh.FieldDataNames())
+        out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+    // Remap Point and Cell regions.
+    std::vector<std::vector<std::int64_t>> parent_to_children(total_cells);
+    for (std::size_t f = 0; f < n_out_faces; ++f)
+        parent_to_children[static_cast<std::size_t>(parents[f])].push_back(
+            static_cast<std::int64_t>(f));
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+        const Region& reg = rMesh.Region(r);
+        if (reg.mKind == RegionKind::Point) {
+            out.AddRegion(Region(reg.mName, reg.mKind, reg.mDim, reg.mTag,
+                                 detail::data_owned_copy(reg.mEntries)));
+        } else if (reg.mKind == RegionKind::Cell) {
+            std::vector<std::int64_t> mapped;
+            const std::int64_t* ents = reg.Entries();
+            for (std::size_t e = 0; e < reg.NumEntries(); ++e) {
+                const std::int64_t c = ents[e];
+                if (c >= 0 && static_cast<std::size_t>(c) < total_cells) {
+                    const auto& ch = parent_to_children[static_cast<std::size_t>(c)];
+                    mapped.insert(mapped.end(), ch.begin(), ch.end());
+                }
+            }
+            NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
+            std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
+            out.AddRegion(Region(reg.mName, RegionKind::Cell, reg.mDim, reg.mTag, std::move(arr)));
+        }
+    }
+
+    res.mMesh = std::move(out);
+    return res;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/subdivide_surface.cpp =====
+// ===== begin src/cpp/src/operations/subsample_points.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr std::int64_t kSpGridOversample = 2;
+constexpr int kSpGridMaxRefinements = 12;
+
+struct SpGridEntry {
+    std::int64_t mCell = 0;
+    double mDist2 = 0.0;
+    std::int64_t mLocal = 0;
+
+    bool operator<(const SpGridEntry& r) const {
+        if (mCell != r.mCell)
+            return mCell < r.mCell;
+        if (mDist2 != r.mDist2)
+            return mDist2 < r.mDist2;
+        return mLocal < r.mLocal;
+    }
+};
+
+std::vector<std::int64_t> sp_run_fps(const std::vector<double>& rXyz, std::size_t N,
+                                     std::size_t Count, std::size_t First,
+                                     const std::string& rPrefix) {
+    const detail::FarthestPoints fp = detail::farthest_point_order(rXyz.data(), N, Count, First);
+    if (fp.mSelected < Count)
+        throw std::invalid_argument(rPrefix + "the cloud has only " + std::to_string(fp.mSelected) +
+                                    " distinct positions among its " + std::to_string(N) +
+                                    " candidates, fewer than the requested " +
+                                    std::to_string(Count) +
+                                    "; lower the count or weld the duplicates first");
+    return fp.mOrder;
+}
+
+std::vector<std::int64_t> sp_grid_select(const std::vector<double>& rLocal, std::size_t M,
+                                         std::size_t Count, std::size_t FirstLocal,
+                                         std::int64_t MaxCells, const std::string& rPrefix) {
+    double lo[3] = {std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity()};
+    double hi[3] = {-std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity()};
+    for (std::size_t i = 0; i < M; ++i) {
+        for (int d = 0; d < 3; ++d) {
+            const double v = rLocal[3 * i + static_cast<std::size_t>(d)];
+            if (v < lo[d])
+                lo[d] = v;
+            if (v > hi[d])
+                hi[d] = v;
+        }
+    }
+    double extent[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    bool live[3] = {extent[0] > 0.0, extent[1] > 0.0, extent[2] > 0.0};
+    int nlive = (live[0] ? 1 : 0) + (live[1] ? 1 : 0) + (live[2] ? 1 : 0);
+    if (nlive == 0)
+        throw std::invalid_argument(
+            rPrefix +
+            "every candidate sits at the same position; there is nothing to select among");
+
+    double measure = 1.0;
+    double max_ext = 0.0;
+    for (int d = 0; d < 3; ++d) {
+        if (live[d]) {
+            measure *= extent[d];
+            if (extent[d] > max_ext)
+                max_ext = extent[d];
+        }
+    }
+    const double target = static_cast<double>(kSpGridOversample) * static_cast<double>(Count);
+    double h = std::pow(measure / target, 1.0 / static_cast<double>(nlive));
+    h = std::max(h, max_ext * 1e-12);
+
+    std::vector<std::int64_t> reps;
+    std::vector<std::int64_t> cell_of(M, 0);
+    std::array<std::int64_t, 3> dims{1, 1, 1};
+    for (int ref = 0; ref <= kSpGridMaxRefinements; ++ref) {
+        std::array<std::int64_t, 3> cur_dims{1, 1, 1};
+        double prod = 1.0;
+        for (int d = 0; d < 3; ++d) {
+            cur_dims[static_cast<std::size_t>(d)] =
+                live[d]
+                    ? std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(extent[d] / h)))
+                    : 1;
+            prod *= static_cast<double>(cur_dims[static_cast<std::size_t>(d)]);
+        }
+        if (prod > static_cast<double>(MaxCells))
+            break;
+        dims = cur_dims;
+        double spacing[3] = {live[0] ? h : 1.0, live[1] ? h : 1.0, live[2] ? h : 1.0};
+        std::vector<SpGridEntry> entries(M);
+        for (std::size_t i = 0; i < M; ++i) {
+            std::int64_t ijk[3];
+            double d2 = 0.0;
+            for (int d = 0; d < 3; ++d) {
+                const double v = rLocal[3 * i + static_cast<std::size_t>(d)];
+                std::int64_t k = static_cast<std::int64_t>(std::floor((v - lo[d]) / spacing[d]));
+                k = std::min(std::max<std::int64_t>(k, 0), dims[static_cast<std::size_t>(d)] - 1);
+                ijk[d] = k;
+                const double centre = lo[d] + (static_cast<double>(k) + 0.5) * spacing[d];
+                const double diff = v - centre;
+                d2 += diff * diff;
+            }
+            const std::int64_t cid = ijk[0] + dims[0] * (ijk[1] + dims[1] * ijk[2]);
+            cell_of[i] = cid;
+            entries[i] = SpGridEntry{cid, d2, static_cast<std::int64_t>(i)};
+        }
+        std::sort(entries.begin(), entries.end());
+        reps.clear();
+        for (std::size_t i = 0; i < M; ++i) {
+            if (i == 0 || entries[i].mCell != entries[i - 1].mCell)
+                reps.push_back(entries[i].mLocal);
+        }
+        if (static_cast<std::int64_t>(reps.size()) >=
+                kSpGridOversample * static_cast<std::int64_t>(Count) ||
+            reps.size() == M)
+            break;
+        h *= 0.5;
+    }
+
+    if (reps.size() < Count) {
+        throw std::invalid_argument(
+            rPrefix + "the cloud occupies only " + std::to_string(reps.size()) +
+            " distinct lattice cells at the finest lattice tried (" + std::to_string(dims[0]) +
+            "x" + std::to_string(dims[1]) + "x" + std::to_string(dims[2]) +
+            "), fewer than the requested " + std::to_string(Count) +
+            "; lower the count, raise max_cells, or use method='farthest'");
+    }
+
+    std::unordered_map<std::int64_t, std::size_t> rep_of_cell;
+    rep_of_cell.reserve(reps.size() * 2);
+    for (std::size_t i = 0; i < reps.size(); ++i)
+        rep_of_cell[cell_of[static_cast<std::size_t>(reps[i])]] = i;
+    const std::size_t first_rep = rep_of_cell.at(cell_of[FirstLocal]);
+
+    std::vector<double> rep_xyz(3 * reps.size());
+    for (std::size_t i = 0; i < reps.size(); ++i) {
+        const auto r = static_cast<std::size_t>(reps[i]);
+        rep_xyz[3 * i] = rLocal[3 * r];
+        rep_xyz[3 * i + 1] = rLocal[3 * r + 1];
+        rep_xyz[3 * i + 2] = rLocal[3 * r + 2];
+    }
+    const std::vector<std::int64_t> rep_order =
+        sp_run_fps(rep_xyz, reps.size(), Count, first_rep, rPrefix);
+    std::vector<std::int64_t> order(Count);
+    for (std::size_t i = 0; i < Count; ++i)
+        order[i] = reps[static_cast<std::size_t>(rep_order[i])];
+    return order;
+}
+
+}  // namespace
+
+SubsamplePointsResult subsample_points(const Mesh& rMesh, const SubsamplePointsOptions& rOptions) {
+    const std::string prefix = "meshio++: subsample_points: ";
+    if (rOptions.mCount < 1)
+        throw std::invalid_argument(prefix + "count must be at least 1, got " +
+                                    std::to_string(rOptions.mCount));
+    if (rOptions.mMethod != SubsampleMethod::Farthest &&
+        rOptions.mMethod != SubsampleMethod::Grid && rOptions.mMethod != SubsampleMethod::Random)
+        throw std::invalid_argument(prefix + "method must be 'farthest', 'grid' or 'random'");
+    if (rOptions.mMaxCells < 1)
+        throw std::invalid_argument(prefix + "max_cells must be at least 1");
+
+    const std::size_t n = rMesh.NumPoints();
+    const std::size_t pdim = rMesh.PointDim();
+    std::vector<double> xyz(3 * n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto pt = detail::read_point(rMesh.Points(), pdim, static_cast<std::int64_t>(i));
+        if (!std::isfinite(pt[0] + pt[1] + pt[2]))
+            throw std::invalid_argument(prefix + "point " + std::to_string(i) + " is not finite");
+        xyz[3 * i] = pt[0];
+        xyz[3 * i + 1] = pt[1];
+        xyz[3 * i + 2] = pt[2];
+    }
+
+    std::vector<std::int64_t> candidates;
+    if (!rOptions.mHasBounds) {
+        candidates.resize(n);
+        std::iota(candidates.begin(), candidates.end(), std::int64_t{0});
+    } else {
+        for (int d = 0; d < 3; ++d) {
+            const double lo = rOptions.mBounds[static_cast<std::size_t>(d)];
+            const double hi = rOptions.mBounds[static_cast<std::size_t>(d + 3)];
+            if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo)
+                throw std::invalid_argument(prefix + "bounds have hi < lo or non-finite value");
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (xyz[3 * i] >= rOptions.mBounds[0] && xyz[3 * i] <= rOptions.mBounds[3] &&
+                xyz[3 * i + 1] >= rOptions.mBounds[1] && xyz[3 * i + 1] <= rOptions.mBounds[4] &&
+                xyz[3 * i + 2] >= rOptions.mBounds[2] && xyz[3 * i + 2] <= rOptions.mBounds[5])
+                candidates.push_back(static_cast<std::int64_t>(i));
+        }
+    }
+
+    const std::size_t m = candidates.size();
+    const auto count = static_cast<std::size_t>(rOptions.mCount);
+    if (count > m)
+        throw std::invalid_argument(prefix + "count is " + std::to_string(count) + " but only " +
+                                    std::to_string(m) + " points are available");
+
+    std::vector<double> local(3 * m);
+    for (std::size_t i = 0; i < m; ++i) {
+        const auto c = static_cast<std::size_t>(candidates[i]);
+        local[3 * i] = xyz[3 * c];
+        local[3 * i + 1] = xyz[3 * c + 1];
+        local[3 * i + 2] = xyz[3 * c + 2];
+    }
+
+    std::mt19937_64 rng(static_cast<std::uint64_t>(rOptions.mSeed));
+    std::size_t first_local = 0;
+    if (rOptions.mMethod != SubsampleMethod::Random) {
+        if (rOptions.mStart < 0) {
+            first_local = static_cast<std::size_t>(rng() % m);
+        } else {
+            const auto it = std::lower_bound(candidates.begin(), candidates.end(), rOptions.mStart);
+            if (it == candidates.end() || *it != rOptions.mStart)
+                throw std::invalid_argument(prefix + "start=" + std::to_string(rOptions.mStart) +
+                                            " is not a candidate point index");
+            first_local = static_cast<std::size_t>(it - candidates.begin());
+        }
+    }
+
+    std::vector<std::int64_t> local_order;
+    if (rOptions.mMethod == SubsampleMethod::Farthest) {
+        local_order = sp_run_fps(local, m, count, first_local, prefix);
+    } else if (rOptions.mMethod == SubsampleMethod::Grid) {
+        local_order = sp_grid_select(local, m, count, first_local, rOptions.mMaxCells, prefix);
+    } else {
+        std::vector<std::int64_t> pool(m);
+        std::iota(pool.begin(), pool.end(), std::int64_t{0});
+        local_order.resize(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t pick = i + static_cast<std::size_t>(rng() % (m - i));
+            std::swap(pool[i], pool[pick]);
+            local_order[i] = pool[i];
+        }
+    }
+
+    std::vector<std::int64_t> selected(count);
+    for (std::size_t i = 0; i < count; ++i)
+        selected[i] = candidates[static_cast<std::size_t>(local_order[i])];
+
+    SubsamplePointsResult result;
+    Mesh out;
+    detail::subset_gather_points(rMesh, selected, out);
+    if (rOptions.mRecordIds) {
+        NDArray orig = NDArray::Uninit(DType::Int64, {count});
+        std::copy(selected.begin(), selected.end(), orig.As<std::int64_t>());
+        out.AddPointData(kBudgetOriginalPointIdName, std::move(orig));
+    }
+    NDArray conn = NDArray::Uninit(DType::Int64, {count, std::size_t{1}});
+    for (std::size_t i = 0; i < count; ++i)
+        conn.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+    out.AddCellBlock("vertex", std::move(conn));
+
+    for (const std::string& name : rMesh.FieldDataNames())
+        out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+    // Warnings for dropped non-vertex cells, cell_data, and Cell/Side regions.
+    std::size_t dropped_cells = 0;
+    std::size_t dropped_blocks = 0;
+    for (const auto cb : rMesh.CellRange()) {
+        if (cb.Type() != "vertex") {
+            dropped_cells += cb.NumCells();
+            ++dropped_blocks;
+        }
+    }
+    if (dropped_cells > 0)
+        result.mWarnings.push_back("dropped " + std::to_string(dropped_cells) + " cells in " +
+                                   std::to_string(dropped_blocks) +
+                                   " blocks (a point cloud has no cells)");
+    if (!rMesh.CellDataNames().empty())
+        result.mWarnings.push_back("dropped cell_data with the cells");
+
+    std::vector<std::int64_t> inverse(n, -1);
+    for (std::size_t j = 0; j < count; ++j)
+        inverse[static_cast<std::size_t>(selected[j])] = static_cast<std::int64_t>(j);
+    std::vector<std::string> dropped_regions;
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+        const Region& region = rMesh.Region(r);
+        if (region.mKind != RegionKind::Point) {
+            dropped_regions.push_back(region.mName);
+            continue;
+        }
+        std::vector<std::int64_t> mapped;
+        const std::int64_t* entries = region.Entries();
+        for (std::size_t e = 0; e < region.NumEntries(); ++e) {
+            const std::int64_t p = entries[e];
+            if (p >= 0 && static_cast<std::size_t>(p) < n &&
+                inverse[static_cast<std::size_t>(p)] >= 0)
+                mapped.push_back(inverse[static_cast<std::size_t>(p)]);
+        }
+        NDArray arr = NDArray::Uninit(DType::Int64, {mapped.size()});
+        std::copy(mapped.begin(), mapped.end(), arr.As<std::int64_t>());
+        out.AddRegion(
+            Region(region.mName, RegionKind::Point, region.mDim, region.mTag, std::move(arr)));
+    }
+    if (!dropped_regions.empty()) {
+        std::string names;
+        for (std::size_t i = 0; i < dropped_regions.size(); ++i) {
+            if (i > 0)
+                names += ", ";
+            names += dropped_regions[i];
+        }
+        result.mWarnings.push_back("dropped " + std::to_string(dropped_regions.size()) +
+                                   " cell/side region(s) (" + names + ") with the cells");
+    }
+
+    result.mMesh = std::move(out);
+    result.mPointMap = std::move(selected);
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/subsample_points.cpp =====
 // ===== begin src/cpp/src/operations/surface.cpp =====
 #include <algorithm>
 #include <array>
@@ -328301,6 +332298,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         if (!fitted_mesher)
             points.assign(x.begin(), x.end());
         for (std::size_t s = 0; s < ns; ++s) {
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             // The region's triangles; the points they use, ascending.
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::vector<std::int64_t> used;
@@ -328322,6 +332322,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             TetMeshRegionResult region;
             try {
                 region = p_mesher->mMeshRegion(request);
+            } catch (const CancelledError&) {
+                throw;
             } catch (const std::runtime_error& rErr) {
                 throw std::runtime_error(std::string(kTetPrefix) + "region " + std::to_string(s) +
                                          ": " + rErr.what());
@@ -328394,6 +332396,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
         const double mean_edge = edge_sum / (3.0 * static_cast<double>(nt));
         const double skin_size = maxh > 0.0 ? std::min(maxh, mean_edge) : mean_edge;
         for (std::size_t s = 0; s < ns; ++s) {
+            progress_checkpoint(
+                static_cast<double>(s) / static_cast<double>(std::max<std::size_t>(1, ns)),
+                "tetrahedralize:region");
             const std::vector<std::array<std::int64_t, 3>> faces = region_faces(s);
             std::map<std::int64_t, std::int64_t> local;
             std::vector<std::int64_t> used;
@@ -329533,6 +333538,8 @@ Mesh transform(const Mesh& rMesh, const AffineTransform& rXform, bool rotate_vec
 // ===== end src/cpp/src/operations/transform.cpp =====
 // ===== begin src/cpp/src/operations/undo_green.cpp =====
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -329540,6 +333547,7 @@ Mesh transform(const Mesh& rMesh, const AffineTransform& rXform, bool rotate_vec
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -330009,8 +334017,587 @@ UndoGreenResult undo_green(const Mesh& rCoarse, const Mesh& rFine) {
     return res;
 }
 
+namespace {
+
+std::size_t ug_red_child_count(const std::string& rType) {
+    if (rType == "line")
+        return 2;
+    if (rType == "triangle" || rType == "quad")
+        return 4;
+    if (rType == "tetra" || rType == "wedge" || rType == "hexahedron")
+        return 8;
+    return 0;
+}
+
+std::array<double, 3> ug_read_pt(const NDArray& rPts, std::size_t idx, std::size_t dim) {
+    std::array<double, 3> p{0.0, 0.0, 0.0};
+    for (std::size_t d = 0; d < std::min<std::size_t>(dim, 3); ++d)
+        p[d] = detail::read_double(rPts, idx * dim + d);
+    return p;
+}
+
+double ug_tet_signed_vol(const NDArray& rPts, std::size_t dim,
+                         const std::vector<std::int64_t>& rN) {
+    const auto a = ug_read_pt(rPts, static_cast<std::size_t>(rN[0]), dim);
+    const auto b = ug_read_pt(rPts, static_cast<std::size_t>(rN[1]), dim);
+    const auto c = ug_read_pt(rPts, static_cast<std::size_t>(rN[2]), dim);
+    const auto d = ug_read_pt(rPts, static_cast<std::size_t>(rN[3]), dim);
+    const double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const double wx = d[0] - a[0], wy = d[1] - a[1], wz = d[2] - a[2];
+    return ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) + uz * (vx * wy - vy * wx);
+}
+
+std::array<double, 3> ug_tri_normal(const NDArray& rPts, std::size_t dim, std::int64_t i0,
+                                    std::int64_t i1, std::int64_t i2) {
+    const auto a = ug_read_pt(rPts, static_cast<std::size_t>(i0), dim);
+    const auto b = ug_read_pt(rPts, static_cast<std::size_t>(i1), dim);
+    const auto c = ug_read_pt(rPts, static_cast<std::size_t>(i2), dim);
+    const double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    return {uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx};
+}
+
+}  // namespace
+
+UndoGreenResult undo_green(const Mesh& rFine) {
+    if (!rFine.HasPointData(kRefineEntityName))
+        throw std::invalid_argument(
+            std::string(kUgPrefix) + "single-mesh undo_green requires '" + kRefineEntityName +
+            "' point_data; run refine(..., record_hierarchy=True, record_levels=True) first");
+    const NDArray& entity_arr = rFine.PointData(kRefineEntityName);
+    const std::size_t npts = rFine.NumPoints();
+    if (detail::rows(entity_arr) != npts || (npts != 0 && entity_arr.Size() / npts != 4))
+        throw std::invalid_argument(std::string(kUgPrefix) + "'" + kRefineEntityName +
+                                    "' must have shape (num_points, 4)");
+    std::vector<std::array<std::int64_t, 4>> entity_keys(npts);
+    for (std::size_t p = 0; p < npts; ++p)
+        for (std::size_t k = 0; k < 4; ++k)
+            entity_keys[p][k] = detail::read_int(entity_arr, p * 4 + k);
+
+    const std::vector<std::int64_t> fine_bases = detail::block_bases(rFine);
+    const std::size_t nblocks = rFine.NumCellBlocks();
+    const std::size_t total_fine = static_cast<std::size_t>(fine_bases.back());
+    UgColumn fine_cid(rFine, fine_bases, kRefineCellIdName);
+    UgColumn fine_pid(rFine, fine_bases, kRefineParentIdName);
+    UgColumn fine_lvl(rFine, fine_bases, kRefineLevelName);
+
+    const NDArray& pts = rFine.Points();
+    const std::size_t pdim = rFine.PointDim();
+
+    enum class UgSingleRole : std::uint8_t { Keep = 0, Anchor = 1, Suppressed = 2 };
+    std::vector<UgSingleRole> role(total_fine, UgSingleRole::Keep);
+    std::vector<std::vector<std::int64_t>> anchor_corners(total_fine);
+    std::vector<std::int64_t> anchor_pid(total_fine, -1);
+    std::vector<std::size_t> group_anchor(total_fine, 0);
+    std::int64_t num_groups = 0;
+    std::int64_t num_removed = 0;
+
+    std::size_t bi = 0;
+    for (const auto cb : rFine.CellRange()) {
+        const std::size_t ncells = cb.NumCells();
+        const std::size_t red_count = ug_red_child_count(cb.Type());
+        const std::size_t nc = cb.IsRagged() ? 0 : cb.NodesPerCell();
+        if (red_count <= 2 || nc == 0 || ncells == 0) {
+            ++bi;
+            continue;
+        }
+        // Group cells in this block by parent_id (where parent_id != cell_id).
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> groups;
+        for (std::size_t r = 0; r < ncells; ++r) {
+            const std::size_t g = static_cast<std::size_t>(fine_bases[bi]) + r;
+            const std::int64_t pid = fine_pid.At(g);
+            const std::int64_t cid = fine_cid.At(g);
+            if (pid != cid)
+                groups[pid].push_back(r);
+        }
+        const NDArray& sconn = cb.Conn();
+        for (const auto& [pid, rows] : groups) {
+            if (rows.size() <= 1 || rows.size() >= red_count)
+                continue;
+            // Collect all distinct vertices used by this green sibling group.
+            std::vector<std::int64_t> verts;
+            for (std::size_t r : rows) {
+                for (std::size_t k = 0; k < nc; ++k)
+                    verts.push_back(detail::read_int(sconn, r * nc + k));
+            }
+            std::sort(verts.begin(), verts.end());
+            verts.erase(std::unique(verts.begin(), verts.end()), verts.end());
+
+            // A vertex is a mid-entity node of THIS split iff its refine:entity has >= 2 valid
+            // parent corners AND every valid corner in refine:entity is present in `verts`.
+            auto in_verts = [&](std::int64_t v) {
+                return std::binary_search(verts.begin(), verts.end(), v);
+            };
+            std::vector<std::int64_t> corners;
+            for (std::int64_t v : verts) {
+                bool is_mid = false;
+                if (v >= 0 && static_cast<std::size_t>(v) < npts) {
+                    const auto& ek = entity_keys[static_cast<std::size_t>(v)];
+                    int valid = 0;
+                    bool all_in = true;
+                    for (int k = 0; k < 4; ++k) {
+                        if (ek[k] >= 0) {
+                            ++valid;
+                            if (!in_verts(ek[k]))
+                                all_in = false;
+                        }
+                    }
+                    if (valid >= 2 && all_in)
+                        is_mid = true;
+                }
+                if (!is_mid)
+                    corners.push_back(v);
+            }
+            if (corners.size() != nc)
+                continue;
+
+            // Orient corners to match child 0's orientation.
+            const std::size_t r0 = rows[0];
+            if (cb.Type() == "triangle") {
+                const auto n0 = ug_tri_normal(pts, pdim, detail::read_int(sconn, r0 * nc + 0),
+                                              detail::read_int(sconn, r0 * nc + 1),
+                                              detail::read_int(sconn, r0 * nc + 2));
+                const auto np = ug_tri_normal(pts, pdim, corners[0], corners[1], corners[2]);
+                if (n0[0] * np[0] + n0[1] * np[1] + n0[2] * np[2] < 0.0)
+                    std::swap(corners[1], corners[2]);
+            } else if (cb.Type() == "tetra") {
+                std::vector<std::int64_t> c0 = {
+                    detail::read_int(sconn, r0 * nc + 0), detail::read_int(sconn, r0 * nc + 1),
+                    detail::read_int(sconn, r0 * nc + 2), detail::read_int(sconn, r0 * nc + 3)};
+                const double v0 = ug_tet_signed_vol(pts, pdim, c0);
+                const double vp = ug_tet_signed_vol(pts, pdim, corners);
+                if (v0 * vp < 0.0)
+                    std::swap(corners[2], corners[3]);
+            } else if (cb.Type() == "quad") {
+                // Order 4 corners cyclically around their centroid using child 0's normal.
+                const auto n0 = ug_tri_normal(pts, pdim, detail::read_int(sconn, r0 * nc + 0),
+                                              detail::read_int(sconn, r0 * nc + 1),
+                                              detail::read_int(sconn, r0 * nc + 2));
+                std::array<double, 3> ctr{0.0, 0.0, 0.0};
+                for (std::int64_t v : corners) {
+                    const auto p = ug_read_pt(pts, static_cast<std::size_t>(v), pdim);
+                    ctr[0] += p[0] * 0.25;
+                    ctr[1] += p[1] * 0.25;
+                    ctr[2] += p[2] * 0.25;
+                }
+                const auto p0 = ug_read_pt(pts, static_cast<std::size_t>(corners[0]), pdim);
+                std::array<double, 3> e1{p0[0] - ctr[0], p0[1] - ctr[1], p0[2] - ctr[2]};
+                std::array<double, 3> e2{n0[1] * e1[2] - n0[2] * e1[1],
+                                         n0[2] * e1[0] - n0[0] * e1[2],
+                                         n0[0] * e1[1] - n0[1] * e1[0]};
+                std::sort(corners.begin(), corners.end(), [&](std::int64_t a, std::int64_t b) {
+                    const auto pa = ug_read_pt(pts, static_cast<std::size_t>(a), pdim);
+                    const auto pb = ug_read_pt(pts, static_cast<std::size_t>(b), pdim);
+                    const double ax = (pa[0] - ctr[0]) * e1[0] + (pa[1] - ctr[1]) * e1[1] +
+                                      (pa[2] - ctr[2]) * e1[2];
+                    const double ay = (pa[0] - ctr[0]) * e2[0] + (pa[1] - ctr[1]) * e2[1] +
+                                      (pa[2] - ctr[2]) * e2[2];
+                    const double bx = (pb[0] - ctr[0]) * e1[0] + (pb[1] - ctr[1]) * e1[1] +
+                                      (pb[2] - ctr[2]) * e1[2];
+                    const double by = (pb[0] - ctr[0]) * e2[0] + (pb[1] - ctr[1]) * e2[1] +
+                                      (pb[2] - ctr[2]) * e2[2];
+                    return std::atan2(ay, ax) < std::atan2(by, bx);
+                });
+            }
+
+            const std::size_t anchor_g = static_cast<std::size_t>(fine_bases[bi]) + rows[0];
+            role[anchor_g] = UgSingleRole::Anchor;
+            anchor_corners[anchor_g] = std::move(corners);
+            anchor_pid[anchor_g] = pid;
+            group_anchor[anchor_g] = anchor_g;
+            for (std::size_t k = 1; k < rows.size(); ++k) {
+                const std::size_t sg = static_cast<std::size_t>(fine_bases[bi]) + rows[k];
+                role[sg] = UgSingleRole::Suppressed;
+                group_anchor[sg] = anchor_g;
+            }
+            ++num_groups;
+            num_removed += static_cast<std::int64_t>(rows.size());
+        }
+        ++bi;
+    }
+
+    Mesh out;
+    out.AssignPoints(detail::data_owned_copy(rFine.Points()));
+    for (const std::string& name : rFine.PointDataNames())
+        out.AddPointData(name, detail::data_owned_copy(rFine.PointData(name)));
+    for (const std::string& name : rFine.FieldDataNames())
+        out.AddFieldData(name, detail::data_owned_copy(rFine.FieldData(name)));
+
+    std::vector<NDArray> cell_maps(nblocks);
+    std::vector<std::size_t> out_ncells(nblocks, 0);
+    std::vector<std::int64_t> anchor_out_row(total_fine, -1);
+
+    bi = 0;
+    for (const auto cb : rFine.CellRange()) {
+        const std::size_t ncells = cb.NumCells();
+        std::size_t kept = 0;
+        for (std::size_t r = 0; r < ncells; ++r) {
+            const std::size_t g = static_cast<std::size_t>(fine_bases[bi]) + r;
+            if (role[g] != UgSingleRole::Suppressed)
+                ++kept;
+        }
+        out_ncells[bi] = kept;
+        NDArray cmap = NDArray::Uninit(DType::Int64, {ncells});
+        auto* cm = cmap.As<std::int64_t>();
+        if (cb.IsRagged()) {
+            out.AddCellBlock(cb.Type(), detail::data_owned_copy(cb.Conn()));
+            for (std::size_t r = 0; r < ncells; ++r)
+                cm[r] = static_cast<std::int64_t>(r);
+        } else {
+            const std::size_t nc = cb.NodesPerCell();
+            const NDArray& sconn = cb.Conn();
+            NDArray conn = NDArray::Uninit(DType::Int64, {kept, nc});
+            auto* dst = conn.As<std::int64_t>();
+            std::size_t out_row = 0;
+            for (std::size_t r = 0; r < ncells; ++r) {
+                const std::size_t g = static_cast<std::size_t>(fine_bases[bi]) + r;
+                if (role[g] == UgSingleRole::Suppressed)
+                    continue;
+                if (role[g] == UgSingleRole::Keep) {
+                    for (std::size_t k = 0; k < nc; ++k)
+                        dst[out_row * nc + k] = detail::read_int(sconn, r * nc + k);
+                } else {
+                    for (std::size_t k = 0; k < nc; ++k)
+                        dst[out_row * nc + k] = anchor_corners[g][k];
+                    anchor_out_row[g] = static_cast<std::int64_t>(out_row);
+                }
+                cm[r] = static_cast<std::int64_t>(out_row);
+                ++out_row;
+            }
+            for (std::size_t r = 0; r < ncells; ++r) {
+                const std::size_t g = static_cast<std::size_t>(fine_bases[bi]) + r;
+                if (role[g] == UgSingleRole::Suppressed)
+                    cm[r] = anchor_out_row[group_anchor[g]];
+            }
+            out.AddCellBlock(cb.Type(), std::move(conn));
+        }
+        cell_maps[bi] = std::move(cmap);
+        ++bi;
+    }
+
+    // Carry cell_data (restoring cell_id = parent_id on undone anchors).
+    for (const std::string& name : rFine.CellDataNames()) {
+        if (rFine.CellDataNumBlocks(name) != nblocks)
+            continue;
+        std::vector<NDArray> out_blocks(nblocks);
+        bi = 0;
+        for (const auto cb : rFine.CellRange()) {
+            const NDArray& fsrc = rFine.CellData(name, bi);
+            std::vector<std::size_t> shape = fsrc.Shape();
+            shape[0] = out_ncells[bi];
+            NDArray dst = NDArray::Uninit(fsrc.Dtype(), shape);
+            const std::size_t row_bytes =
+                fsrc.Nbytes() / std::max<std::size_t>(1, detail::rows(fsrc));
+            std::byte* p_dst = dst.Data();
+            const std::byte* p_fsrc = fsrc.Data();
+            std::size_t out_row = 0;
+            for (std::size_t r = 0; r < cb.NumCells(); ++r) {
+                const std::size_t g = static_cast<std::size_t>(fine_bases[bi]) + r;
+                if (role[g] == UgSingleRole::Suppressed)
+                    continue;
+                if (role[g] == UgSingleRole::Anchor &&
+                    (name == kRefineCellIdName || name == kRefineParentIdName) &&
+                    fsrc.Dtype() == DType::Int64) {
+                    dst.As<std::int64_t>()[out_row] = anchor_pid[g];
+                } else if (row_bytes > 0) {
+                    std::memcpy(p_dst + out_row * row_bytes, p_fsrc + r * row_bytes, row_bytes);
+                }
+                ++out_row;
+            }
+            out_blocks[bi] = std::move(dst);
+            ++bi;
+        }
+        out.AddCellData(name, std::move(out_blocks));
+    }
+
+    UndoGreenResult res;
+    res.mMesh = std::move(out);
+    res.mCellMaps = std::move(cell_maps);
+    res.mNumGroupsUndone = num_groups;
+    res.mNumCellsRemoved = num_removed;
+
+    detail::RegionRemap rmap;
+    rmap.mCellMapKind = detail::CellMapKind::Direct;
+    rmap.pCellMaps = &res.mCellMaps;
+    rmap.mOpName = "undo_green";
+    detail::remap_regions(rFine, res.mMesh, rmap);
+
+    return res;
+}
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/undo_green.cpp =====
+// ===== begin src/cpp/src/operations/units.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr const char* kUnitsPrefix = "meshio++: convert_units: ";
+
+struct UnitSystemDef {
+    const char* mpName;
+    double mLength;  // metres per system length unit
+    double mMass;    // kg per system mass unit
+    double mTime;    // seconds per system time unit
+};
+
+const UnitSystemDef* units_find_system(const std::string& rName) {
+    static const UnitSystemDef kSystems[] = {
+        {"SI", 1.0, 1.0, 1.0},      {"si", 1.0, 1.0, 1.0},         {"m-kg-s", 1.0, 1.0, 1.0},
+        {"mm-t-s", 1e-3, 1e3, 1.0}, {"mm-kg-ms", 1e-3, 1.0, 1e-3}, {"cm-g-s", 1e-2, 1e-3, 1.0},
+        {"cgs", 1e-2, 1e-3, 1.0},   {"mm-g-ms", 1e-3, 1e-3, 1e-3},
+    };
+    for (const auto& s : kSystems) {
+        if (rName == s.mpName)
+            return &s;
+    }
+    return nullptr;
+}
+
+double units_target_scale(const UnitSystemDef& rSys, const FieldUnit& rUnit) {
+    return std::pow(rSys.mLength, rUnit.mExponents[0]) * std::pow(rSys.mMass, rUnit.mExponents[1]) *
+           std::pow(rSys.mTime, rUnit.mExponents[2]);
+}
+
+NDArray units_scale_array(const NDArray& rArr, double Factor) {
+    NDArray out = detail::data_owned_copy(rArr);
+    if (Factor == 1.0)
+        return out;
+    if (out.Dtype() == DType::Float64) {
+        auto* p = out.As<double>();
+        for (std::size_t i = 0; i < out.Size(); ++i)
+            p[i] *= Factor;
+    } else if (out.Dtype() == DType::Float32) {
+        auto* p = out.As<float>();
+        for (std::size_t i = 0; i < out.Size(); ++i)
+            p[i] = static_cast<float>(static_cast<double>(p[i]) * Factor);
+    }
+    return out;
+}
+
+}  // namespace
+
+namespace {
+
+// The unit names `field_unit_from_name` knows, in the order a reverse lookup
+// prefers them (the Python twin's `_units._UNIT_TABLE` mirrors it).
+// Exponents: {m, kg, s, K, A, mol, cd}
+const std::vector<std::pair<std::string, FieldUnit>>& units_name_table() {
+    static const std::vector<std::pair<std::string, FieldUnit>> kTable = {
+        {"1", {1.0, {0, 0, 0, 0, 0, 0, 0}}},
+        {"dimensionless", {1.0, {0, 0, 0, 0, 0, 0, 0}}},
+        {"m", {1.0, {1, 0, 0, 0, 0, 0, 0}}},
+        {"mm", {1e-3, {1, 0, 0, 0, 0, 0, 0}}},
+        {"cm", {1e-2, {1, 0, 0, 0, 0, 0, 0}}},
+        {"km", {1e3, {1, 0, 0, 0, 0, 0, 0}}},
+        {"in", {0.0254, {1, 0, 0, 0, 0, 0, 0}}},
+        {"ft", {0.3048, {1, 0, 0, 0, 0, 0, 0}}},
+        {"kg", {1.0, {0, 1, 0, 0, 0, 0, 0}}},
+        {"g", {1e-3, {0, 1, 0, 0, 0, 0, 0}}},
+        {"t", {1e3, {0, 1, 0, 0, 0, 0, 0}}},
+        {"s", {1.0, {0, 0, 1, 0, 0, 0, 0}}},
+        {"ms", {1e-3, {0, 0, 1, 0, 0, 0, 0}}},
+        {"K", {1.0, {0, 0, 0, 1, 0, 0, 0}}},
+        {"A", {1.0, {0, 0, 0, 0, 1, 0, 0}}},
+        {"Pa", {1.0, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"kPa", {1e3, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"MPa", {1e6, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"GPa", {1e9, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"bar", {1e5, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"psi", {6894.757293168361, {-1, 1, -2, 0, 0, 0, 0}}},
+        {"N", {1.0, {1, 1, -2, 0, 0, 0, 0}}},
+        {"kN", {1e3, {1, 1, -2, 0, 0, 0, 0}}},
+        {"m/s", {1.0, {1, 0, -1, 0, 0, 0, 0}}},
+        {"mm/s", {1e-3, {1, 0, -1, 0, 0, 0, 0}}},
+        {"m/s^2", {1.0, {1, 0, -2, 0, 0, 0, 0}}},
+        {"mm/s^2", {1e-3, {1, 0, -2, 0, 0, 0, 0}}},
+        {"kg/m^3", {1.0, {-3, 1, 0, 0, 0, 0, 0}}},
+        {"t/mm^3", {1e12, {-3, 1, 0, 0, 0, 0, 0}}},
+        {"J", {1.0, {2, 1, -2, 0, 0, 0, 0}}},
+        {"W", {1.0, {2, 1, -3, 0, 0, 0, 0}}},
+    };
+    return kTable;
+}
+
+bool units_same(const FieldUnit& rA, const FieldUnit& rB) {
+    if (std::abs(rA.mScale - rB.mScale) > 1e-12 * std::max(rA.mScale, rB.mScale))
+        return false;
+    for (std::size_t k = 0; k < 7; ++k)
+        if (rA.mExponents[k] != rB.mExponents[k])
+            return false;
+    return true;
+}
+
+std::string units_lower(std::string Text) {
+    for (char& r_c : Text)
+        if (r_c >= 'A' && r_c <= 'Z')
+            r_c = static_cast<char>(r_c - 'A' + 'a');
+    return Text;
+}
+
+}  // namespace
+
+FieldUnit field_unit_from_name(const std::string& rName) {
+    for (const auto& [name, unit] : units_name_table()) {
+        if (rName == name)
+            return unit;
+    }
+    throw std::invalid_argument(std::string(kUnitsPrefix) + "unknown unit name '" + rName + "'");
+}
+
+bool field_unit_from_text(const std::string& rText, FieldUnit& rOut) {
+    // Trim blanks and NULs (fixed-width format fields pad with either).
+    std::size_t b = 0, e = rText.size();
+    while (b < e && (rText[b] == ' ' || rText[b] == '\0' || rText[b] == '\t'))
+        ++b;
+    while (e > b && (rText[e - 1] == ' ' || rText[e - 1] == '\0' || rText[e - 1] == '\t'))
+        --e;
+    if (b == e)
+        return false;
+    // A digit right after a letter is an exponent: "kg/m3" -> "kg/m^3".
+    std::string text;
+    for (std::size_t i = b; i < e; ++i) {
+        const char c = rText[i];
+        if (c >= '0' && c <= '9' && !text.empty() &&
+            ((text.back() >= 'a' && text.back() <= 'z') ||
+             (text.back() >= 'A' && text.back() <= 'Z')))
+            text += '^';
+        text += c;
+    }
+    for (const auto& [name, unit] : units_name_table())
+        if (text == name) {
+            rOut = unit;
+            return true;
+        }
+    // The table's names are distinct ignoring case, so an upper-case field
+    // ("M/S", "KG/M^3", Telemac's convention) resolves unambiguously.
+    const std::string lower = units_lower(text);
+    for (const auto& [name, unit] : units_name_table())
+        if (lower == units_lower(name)) {
+            rOut = unit;
+            return true;
+        }
+    return false;
+}
+
+std::string field_unit_name(const FieldUnit& rUnit) {
+    for (const auto& [name, unit] : units_name_table())
+        if (units_same(unit, rUnit))
+            return name;
+    return {};
+}
+
+void set_field_unit(Mesh& rMesh, const std::string& rArrayName, const FieldUnit& rUnit) {
+    if (!std::isfinite(rUnit.mScale) || rUnit.mScale <= 0.0)
+        throw std::invalid_argument(std::string(kUnitsPrefix) +
+                                    "unit scale must be positive and finite");
+    NDArray arr = NDArray::Uninit(DType::Float64, {std::size_t{8}});
+    auto* p = arr.As<double>();
+    p[0] = rUnit.mScale;
+    for (std::size_t k = 0; k < 7; ++k)
+        p[k + 1] = rUnit.mExponents[k];
+    rMesh.AddFieldData(std::string(kFieldUnitPrefix) + rArrayName, std::move(arr));
+}
+
+bool get_field_unit(const Mesh& rMesh, const std::string& rArrayName, FieldUnit& rOut) {
+    const std::string key = std::string(kFieldUnitPrefix) + rArrayName;
+    if (!rMesh.HasFieldData(key))
+        return false;
+    const NDArray& arr = rMesh.FieldData(key);
+    if (arr.Size() != 8 || arr.Dtype() != DType::Float64)
+        return false;
+    const double* p = arr.As<double>();
+    if (!std::isfinite(p[0]) || p[0] <= 0.0)
+        return false;
+    rOut.mScale = p[0];
+    for (std::size_t k = 0; k < 7; ++k)
+        rOut.mExponents[k] = p[k + 1];
+    return true;
+}
+
+ConvertUnitsResult convert_units(const Mesh& rMesh, const ConvertUnitsOptions& rOptions) {
+    const UnitSystemDef* p_sys = units_find_system(rOptions.mSystem);
+    if (!p_sys)
+        throw std::invalid_argument(
+            std::string(kUnitsPrefix) + "unknown unit system '" + rOptions.mSystem +
+            "' (expected 'SI', 'mm-t-s', 'mm-kg-ms', 'cm-g-s', or 'mm-g-ms')");
+
+    ConvertUnitsResult res;
+    Mesh out = detail::clone_mesh(rMesh);
+
+    // 1. Scale coordinates if meshio:length_unit is declared.
+    const double src_len = detail::mesh_length_unit(rMesh);
+    if (src_len > 0.0) {
+        const double factor = src_len / p_sys->mLength;
+        out.AssignPoints(units_scale_array(rMesh.Points(), factor));
+        detail::set_mesh_length_unit(out, p_sys->mLength);
+    }
+
+    // 2. Scale point_data arrays with declared units.
+    for (const std::string& name : rMesh.PointDataNames()) {
+        FieldUnit u;
+        if (!get_field_unit(rMesh, name, u)) {
+            if (rOptions.mStrict)
+                throw std::invalid_argument(std::string(kUnitsPrefix) + "point_data array '" +
+                                            name + "' has no declared unit (set '" +
+                                            kFieldUnitPrefix + name + "' or pass strict=False)");
+            res.mWarnings.push_back("point_data '" + name +
+                                    "' has no declared unit; left unchanged");
+            continue;
+        }
+        const double tgt_scale = units_target_scale(*p_sys, u);
+        const double factor = u.mScale / tgt_scale;
+        out.AddPointData(name, units_scale_array(rMesh.PointData(name), factor));
+        FieldUnit next = u;
+        next.mScale = tgt_scale;
+        set_field_unit(out, name, next);
+        ++res.mNumArraysConverted;
+    }
+
+    // 3. Scale cell_data arrays with declared units.
+    for (const std::string& name : rMesh.CellDataNames()) {
+        FieldUnit u;
+        if (!get_field_unit(rMesh, name, u)) {
+            if (rOptions.mStrict)
+                throw std::invalid_argument(std::string(kUnitsPrefix) + "cell_data array '" + name +
+                                            "' has no declared unit (set '" + kFieldUnitPrefix +
+                                            name + "' or pass strict=False)");
+            res.mWarnings.push_back("cell_data '" + name +
+                                    "' has no declared unit; left unchanged");
+            continue;
+        }
+        const double tgt_scale = units_target_scale(*p_sys, u);
+        const double factor = u.mScale / tgt_scale;
+        const std::size_t nb = rMesh.CellDataNumBlocks(name);
+        std::vector<NDArray> blocks;
+        blocks.reserve(nb);
+        for (std::size_t b = 0; b < nb; ++b)
+            blocks.push_back(units_scale_array(rMesh.CellData(name, b), factor));
+        out.AddCellData(name, std::move(blocks));
+        FieldUnit next = u;
+        next.mScale = tgt_scale;
+        set_field_unit(out, name, next);
+        ++res.mNumArraysConverted;
+    }
+
+    res.mMesh = std::move(out);
+    return res;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/units.cpp =====
 // ===== begin src/cpp/src/operations/untangle.cpp =====
 #include <algorithm>
 #include <array>
@@ -331503,6 +336090,54 @@ void threads_run(std::size_t N, std::size_t Chunk, unsigned MaxThreads, ThreadsC
 
 #endif  // MESHIOPLUSPLUS_PARALLEL_THREADS
 // ===== end src/cpp/src/parallel_threads.cpp =====
+// ===== begin src/cpp/src/progress.cpp =====
+
+namespace meshioplusplus {
+
+namespace {
+
+thread_local const ProgressContext* gProgCurrentContext = nullptr;
+
+}  // namespace
+
+const ProgressContext* current_progress_context() noexcept {
+    return gProgCurrentContext;
+}
+
+const ProgressContext* set_progress_context(const ProgressContext* pContext) noexcept {
+    const ProgressContext* prev = gProgCurrentContext;
+    gProgCurrentContext = pContext;
+    return prev;
+}
+
+ScopedProgressContext::ScopedProgressContext(const ProgressContext* pContext) noexcept
+    : mPrevious(set_progress_context(pContext)) {}
+
+ScopedProgressContext::~ScopedProgressContext() noexcept {
+    set_progress_context(mPrevious);
+}
+
+bool progress_is_cancelled() noexcept {
+    const ProgressContext* ctx = gProgCurrentContext;
+    return ctx != nullptr && ctx->mCancel != nullptr &&
+           ctx->mCancel->load(std::memory_order_relaxed);
+}
+
+void progress_checkpoint(double Fraction, const char* pStage) {
+    const ProgressContext* ctx = gProgCurrentContext;
+    if (ctx == nullptr)
+        return;
+    if (ctx->mCancel != nullptr && ctx->mCancel->load(std::memory_order_relaxed))
+        throw CancelledError("operation cancelled");
+    if (ctx->mCallback != nullptr) {
+        const char* stage = pStage != nullptr ? pStage : "";
+        if (!ctx->mCallback(Fraction, stage, ctx->mUserData))
+            throw CancelledError("operation cancelled");
+    }
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/progress.cpp =====
 // ===== begin src/cpp/src/providers.cpp =====
 #include <algorithm>
 #include <atomic>
@@ -331537,6 +336172,22 @@ TetMesherProvider make_netgen_provider();
 #ifdef MESHIOPLUSPLUS_HAS_MMG
 /// The MMG provider this build compiled in (providers/mmg/).
 RemesherProvider make_mmg_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+/// The METIS graph partitioner this build compiled in (providers/metis/).
+GraphPartitionerProvider make_metis_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+/// The Scotch graph partitioner this build compiled in (providers/scotch/).
+GraphPartitionerProvider make_scotch_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+/// The Manifold surface boolean provider this build compiled in (providers/manifold/).
+BooleanProvider make_manifold_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+/// The PROJ coordinate reference system provider this build compiled in (providers/proj/).
+CrsProvider make_proj_provider();
 #endif
 
 /// The external tetrahedral meshers found installed (`tetgen`, `gmsh`), run as
@@ -331582,6 +336233,14 @@ struct ProvidersState {
         MIO_GUARDED_BY(mMutex);
     std::vector<std::shared_ptr<const ProfileSolidProvider>> mProfileRetained
         MIO_GUARDED_BY(mMutex);
+    /// The graph partitioner providers (roadmap 9.7.1), by name.
+    std::map<std::string, std::shared_ptr<const GraphPartitionerProvider>> mPartitioners
+        MIO_GUARDED_BY(mMutex);
+    std::vector<std::shared_ptr<const GraphPartitionerProvider>> mPartitionersRetained
+        MIO_GUARDED_BY(mMutex);
+    ProviderSlot<BooleanProvider> mBoolean MIO_GUARDED_BY(mMutex);
+    ProviderSlot<CrsProvider> mCrs MIO_GUARDED_BY(mMutex);
+    bool mPartitionersBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mProfileBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mExternalDone MIO_GUARDED_BY(mMutex) = false;
 };
@@ -331744,6 +336403,61 @@ std::vector<std::string> quad_remesher_names() {
     return names;
 }
 
+void add_graph_partitioner(GraphPartitionerProvider Provider) {
+    ProvidersState& r_state = providers_state();
+    auto p_new = std::make_shared<const GraphPartitionerProvider>(std::move(Provider));
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    if (t_loading_plugin && r_state.mPartitioners.count(p_new->mName))
+        return;
+    r_state.mPartitionersRetained.push_back(p_new);
+    r_state.mPartitioners[p_new->mName] = std::move(p_new);
+}
+
+void remove_graph_partitioner(const std::string& rName) noexcept {
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    r_state.mPartitioners.erase(rName);
+}
+
+std::shared_ptr<const GraphPartitionerProvider> graph_partitioner(
+    const std::string& rName) noexcept {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    const auto it = r_state.mPartitioners.find(rName);
+    return it == r_state.mPartitioners.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> graph_partitioner_names() {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    std::vector<std::string> names;
+    for (const auto& r_entry : r_state.mPartitioners)
+        names.push_back(r_entry.first);
+    return names;
+}
+
+void register_boolean_provider(BooleanProvider Provider) {
+    slot_register(&ProvidersState::mBoolean, std::move(Provider));
+}
+void unregister_boolean_provider() noexcept {
+    slot_unregister(&ProvidersState::mBoolean);
+}
+std::shared_ptr<const BooleanProvider> boolean_provider() noexcept {
+    return slot_get(&ProvidersState::mBoolean);
+}
+
+void register_crs_provider(CrsProvider Provider) {
+    slot_register(&ProvidersState::mCrs, std::move(Provider));
+}
+void unregister_crs_provider() noexcept {
+    slot_unregister(&ProvidersState::mCrs);
+}
+std::shared_ptr<const CrsProvider> crs_provider() noexcept {
+    return slot_get(&ProvidersState::mCrs);
+}
+
 std::vector<std::string> tet_mesher_names() {
     register_builtin_providers();
     ProvidersState& r_state = providers_state();
@@ -331815,8 +336529,9 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
             detail::dynlib_symbol(p_lib, "meshioplusplus_register_plugin"));
         if (!p_abi || !p_register) {
             detail::dynlib_close(p_lib);
-            return fail("it exports no meshioplusplus_plugin_abi_version / "
-                        "meshioplusplus_register_plugin");
+            return fail(
+                "it exports no meshioplusplus_plugin_abi_version / "
+                "meshioplusplus_register_plugin");
         }
         const int abi = p_abi();
         if (abi != MESHIOPLUSPLUS_ABI_VERSION) {
@@ -331921,6 +336636,37 @@ static void register_compiled_in_providers() noexcept {
 #else
     r_state.mRemesher.mBuiltinDone = true;
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+    install(r_state.mBoolean, [] { return providers::make_manifold_provider(); });
+#else
+    r_state.mBoolean.mBuiltinDone = true;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+    install(r_state.mCrs, [] { return providers::make_proj_provider(); });
+#else
+    r_state.mCrs.mBuiltinDone = true;
+#endif
+    // The compiled-in graph partitioners, by name; never over one of that name.
+    if (!r_state.mPartitionersBuiltinDone) {
+        r_state.mPartitionersBuiltinDone = true;
+        const auto add_named = [&r_state](auto&& Make) {
+            try {
+                auto p_new = std::make_shared<const GraphPartitionerProvider>(Make());
+                if (r_state.mPartitioners.count(p_new->mName))
+                    return;
+                r_state.mPartitionersRetained.push_back(p_new);
+                r_state.mPartitioners[p_new->mName] = std::move(p_new);
+            } catch (...) {
+            }
+        };
+        (void)add_named;
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+        add_named([] { return providers::make_metis_provider(); });
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+        add_named([] { return providers::make_scotch_provider(); });
+#endif
+    }
     // The installed external meshers, by name only: they never become the
     // default, so `backend=auto` keeps meaning Netgen, else the octree.
     if (!r_state.mExternalDone) {
@@ -333596,6 +338342,165 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/write_options.cpp =====
+// ===== begin src/cpp/providers/manifold/manifold_provider.cpp =====
+/**
+ * @file providers/manifold/manifold_provider.cpp
+ * @brief Optional Manifold surface boolean provider (Apache-2.0; roadmap 9.1.3).
+ * Built only when MESHIOPLUSPLUS_WITH_MANIFOLD=ON or as a plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+
+#include <manifold/manifold.h>
+
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+
+namespace meshioplusplus {
+namespace providers {
+
+BooleanProvider make_manifold_provider() {
+    BooleanProvider p;
+    p.mName = "manifold";
+    p.mVersion = "3.x";
+    p.mBoolean = [](const BooleanRequest& rReq) -> BooleanReply {
+        auto to_manifold = [](const std::vector<std::array<double, 3>>& rPts,
+                              const std::vector<std::array<std::int64_t, 3>>& rTris) {
+            manifold::MeshGL64 gl;
+            gl.numProp = 3;
+            gl.vertProperties.reserve(rPts.size() * 3);
+            for (const auto& pt : rPts) {
+                gl.vertProperties.push_back(pt[0]);
+                gl.vertProperties.push_back(pt[1]);
+                gl.vertProperties.push_back(pt[2]);
+            }
+            gl.triVerts.reserve(rTris.size() * 3);
+            for (const auto& t : rTris) {
+                gl.triVerts.push_back(static_cast<std::uint64_t>(t[0]));
+                gl.triVerts.push_back(static_cast<std::uint64_t>(t[1]));
+                gl.triVerts.push_back(static_cast<std::uint64_t>(t[2]));
+            }
+            return manifold::Manifold(gl);
+        };
+        const manifold::Manifold a = to_manifold(rReq.mPointsA, rReq.mTrianglesA);
+        const manifold::Manifold b = to_manifold(rReq.mPointsB, rReq.mTrianglesB);
+        const manifold::OpType op = rReq.mOp == 1   ? manifold::OpType::Subtract
+                                    : rReq.mOp == 2 ? manifold::OpType::Intersect
+                                                    : manifold::OpType::Add;
+        const manifold::Manifold res = a.Boolean(b, op);
+        const manifold::MeshGL64 out_gl = res.GetMeshGL64();
+        BooleanReply rep;
+        const std::size_t npts = out_gl.vertProperties.size() / out_gl.numProp;
+        rep.mPoints.resize(npts);
+        for (std::size_t i = 0; i < npts; ++i)
+            rep.mPoints[i] = {out_gl.vertProperties[i * out_gl.numProp + 0],
+                              out_gl.vertProperties[i * out_gl.numProp + 1],
+                              out_gl.vertProperties[i * out_gl.numProp + 2]};
+        const std::size_t ntris = out_gl.triVerts.size() / 3;
+        rep.mTriangles.resize(ntris);
+        for (std::size_t i = 0; i < ntris; ++i)
+            rep.mTriangles[i] = {static_cast<std::int64_t>(out_gl.triVerts[3 * i + 0]),
+                                 static_cast<std::int64_t>(out_gl.triVerts[3 * i + 1]),
+                                 static_cast<std::int64_t>(out_gl.triVerts[3 * i + 2])};
+        return rep;
+    };
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_MANIFOLD_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::register_boolean_provider(meshioplusplus::providers::make_manifold_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_MANIFOLD
+// ===== end src/cpp/providers/manifold/manifold_provider.cpp =====
+// ===== begin src/cpp/providers/metis/metis_provider.cpp =====
+/**
+ * @file providers/metis/metis_provider.cpp
+ * @brief Optional METIS graph partitioner provider (Apache-2.0 since METIS 5.1.1;
+ * roadmap 9.7.2). Built only when MESHIOPLUSPLUS_WITH_METIS=ON or as a plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+
+#include <metis.h>
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+
+namespace meshioplusplus {
+namespace providers {
+
+GraphPartitionerProvider make_metis_provider() {
+    GraphPartitionerProvider p;
+    p.mName = "metis";
+    p.mVersion = std::to_string(METIS_VER_MAJOR) + "." + std::to_string(METIS_VER_MINOR) + "." +
+                 std::to_string(METIS_VER_SUBMINOR);
+    p.mPartition = [](const GraphPartitionerRequest& rReq) -> std::vector<std::int64_t> {
+        idx_t nvtxs = static_cast<idx_t>(rReq.mNumVertices);
+        idx_t ncon = 1;
+        idx_t nparts = static_cast<idx_t>(rReq.mNParts);
+        std::vector<idx_t> xadj(rReq.mNumVertices + 1);
+        for (std::size_t i = 0; i <= rReq.mNumVertices; ++i)
+            xadj[i] = static_cast<idx_t>(rReq.mpXadj[i]);
+        const std::size_t nedges = static_cast<std::size_t>(rReq.mpXadj[rReq.mNumVertices]);
+        std::vector<idx_t> adjncy(nedges);
+        for (std::size_t i = 0; i < nedges; ++i)
+            adjncy[i] = static_cast<idx_t>(rReq.mpAdjncy[i]);
+        std::vector<idx_t> vwgt;
+        idx_t* p_vwgt = nullptr;
+        if (rReq.mpWeights) {
+            vwgt.resize(rReq.mNumVertices);
+            for (std::size_t i = 0; i < rReq.mNumVertices; ++i)
+                vwgt[i] = static_cast<idx_t>(rReq.mpWeights[i]);
+            p_vwgt = vwgt.data();
+        }
+        idx_t options[METIS_NOPTIONS];
+        METIS_SetDefaultOptions(options);
+        options[METIS_OPTION_SEED] = static_cast<idx_t>(rReq.mSeed);
+        options[METIS_OPTION_UFACTOR] = static_cast<idx_t>(rReq.mImbalance * 1000.0);
+        idx_t objval = 0;
+        std::vector<idx_t> part(rReq.mNumVertices, 0);
+        const int rc =
+            METIS_PartGraphKway(&nvtxs, &ncon, xadj.data(), adjncy.data(), p_vwgt, nullptr, nullptr,
+                                &nparts, nullptr, nullptr, options, &objval, part.data());
+        if (rc != METIS_OK)
+            throw std::runtime_error("METIS_PartGraphKway failed with code " + std::to_string(rc));
+        std::vector<std::int64_t> out(rReq.mNumVertices);
+        for (std::size_t i = 0; i < rReq.mNumVertices; ++i)
+            out[i] = static_cast<std::int64_t>(part[i]);
+        return out;
+    };
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_METIS_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_metis_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_METIS
+// ===== end src/cpp/providers/metis/metis_provider.cpp =====
 // ===== begin src/cpp/providers/mmg/mmg_provider.cpp =====
 #ifdef MESHIOPLUSPLUS_HAS_MMG
 
@@ -341320,4 +346225,179 @@ ProfileSolidProvider make_occt_profile_provider() {
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
 // ===== end src/cpp/providers/occt/profile_solid_occt.cpp =====
+// ===== begin src/cpp/providers/proj/proj_provider.cpp =====
+/**
+ * @file providers/proj/proj_provider.cpp
+ * @brief Optional PROJ coordinate reference system provider (MIT; roadmap
+ * 9.10.2). Built only when MESHIOPLUSPLUS_WITH_PROJ=ON or as a plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+
+// System includes
+#include <array>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// External includes
+#include <proj.h>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace providers {
+
+namespace {
+
+struct ProjCtxDeleter {
+    void operator()(PJ_CONTEXT* pCtx) const noexcept { proj_context_destroy(pCtx); }
+};
+struct ProjDeleter {
+    void operator()(PJ* pPj) const noexcept { proj_destroy(pPj); }
+};
+
+std::string proj_error_text(PJ_CONTEXT* pCtx) {
+    const int code = proj_context_errno(pCtx);
+    const char* p_text = proj_context_errno_string(pCtx, code);
+    return p_text ? std::string(p_text) : ("PROJ error " + std::to_string(code));
+}
+
+}  // namespace
+
+CrsProvider make_proj_provider() {
+    CrsProvider p;
+    p.mName = "proj";
+    p.mVersion = std::to_string(PROJ_VERSION_MAJOR) + "." + std::to_string(PROJ_VERSION_MINOR) +
+                 "." + std::to_string(PROJ_VERSION_PATCH);
+    p.mTransform = [](const CrsRequest& rReq) -> std::vector<std::array<double, 3>> {
+        // One context per call: PROJ contexts are not thread-safe.
+        std::unique_ptr<PJ_CONTEXT, ProjCtxDeleter> ctx(proj_context_create());
+        if (!ctx)
+            throw std::runtime_error("PROJ: proj_context_create failed");
+        std::unique_ptr<PJ, ProjDeleter> raw(proj_create_crs_to_crs(
+            ctx.get(), rReq.mSourceCrs.c_str(), rReq.mTargetCrs.c_str(), nullptr));
+        if (!raw)
+            throw std::invalid_argument("PROJ: cannot build a transformation from '" +
+                                        rReq.mSourceCrs + "' to '" + rReq.mTargetCrs +
+                                        "': " + proj_error_text(ctx.get()));
+        // Easting/longitude first, as pyproj's always_xy=True.
+        std::unique_ptr<PJ, ProjDeleter> pj(proj_normalize_for_visualization(ctx.get(), raw.get()));
+        if (!pj)
+            throw std::invalid_argument("PROJ: cannot normalise the axis order: " +
+                                        proj_error_text(ctx.get()));
+        std::vector<std::array<double, 3>> out = rReq.mPoints;
+        if (out.empty())
+            return out;
+        constexpr std::size_t stride = sizeof(std::array<double, 3>);
+        const std::size_t n = out.size();
+        const std::size_t done =
+            proj_trans_generic(pj.get(), PJ_FWD, &out[0][0], stride, n, &out[0][1], stride, n,
+                               &out[0][2], stride, n, nullptr, 0, 0);
+        if (done != n || proj_errno(pj.get()) != 0)
+            throw std::invalid_argument("PROJ: transformation failed: " +
+                                        proj_error_text(ctx.get()));
+        return out;
+    };
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_PROJ_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::register_crs_provider(meshioplusplus::providers::make_proj_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_PROJ
+// ===== end src/cpp/providers/proj/proj_provider.cpp =====
+// ===== begin src/cpp/providers/scotch/scotch_provider.cpp =====
+/**
+ * @file providers/scotch/scotch_provider.cpp
+ * @brief Optional Scotch graph partitioner provider (CeCILL-C; roadmap 9.7.2).
+ * Built only when MESHIOPLUSPLUS_WITH_SCOTCH=ON or as a plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+
+#include <cstdio>
+#include <scotch.h>
+
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+
+namespace meshioplusplus {
+namespace providers {
+
+GraphPartitionerProvider make_scotch_provider() {
+    GraphPartitionerProvider p;
+    p.mName = "scotch";
+    p.mVersion = std::to_string(SCOTCH_VERSION) + "." + std::to_string(SCOTCH_RELEASE) + "." +
+                 std::to_string(SCOTCH_PATCHLEVEL);
+    p.mPartition = [](const GraphPartitionerRequest& rReq) -> std::vector<std::int64_t> {
+        SCOTCH_randomSeed(static_cast<SCOTCH_Num>(rReq.mSeed));
+        const SCOTCH_Num nvtxs = static_cast<SCOTCH_Num>(rReq.mNumVertices);
+        std::vector<SCOTCH_Num> verttab(rReq.mNumVertices + 1);
+        for (std::size_t i = 0; i <= rReq.mNumVertices; ++i)
+            verttab[i] = static_cast<SCOTCH_Num>(rReq.mpXadj[i]);
+        const std::size_t nedges = static_cast<std::size_t>(rReq.mpXadj[rReq.mNumVertices]);
+        std::vector<SCOTCH_Num> edgetab(nedges);
+        for (std::size_t i = 0; i < nedges; ++i)
+            edgetab[i] = static_cast<SCOTCH_Num>(rReq.mpAdjncy[i]);
+        std::vector<SCOTCH_Num> velotab;
+        SCOTCH_Num* p_velotab = nullptr;
+        if (rReq.mpWeights) {
+            velotab.resize(rReq.mNumVertices);
+            for (std::size_t i = 0; i < rReq.mNumVertices; ++i)
+                velotab[i] = static_cast<SCOTCH_Num>(rReq.mpWeights[i]);
+            p_velotab = velotab.data();
+        }
+        SCOTCH_Graph graph;
+        if (SCOTCH_graphInit(&graph) != 0)
+            throw std::runtime_error("SCOTCH_graphInit failed");
+        if (SCOTCH_graphBuild(&graph, 0, nvtxs, verttab.data(), nullptr, p_velotab, nullptr,
+                              static_cast<SCOTCH_Num>(nedges), edgetab.data(), nullptr) != 0) {
+            SCOTCH_graphExit(&graph);
+            throw std::runtime_error("SCOTCH_graphBuild failed");
+        }
+        SCOTCH_Strat strategy;
+        SCOTCH_stratInit(&strategy);
+        std::vector<SCOTCH_Num> part(rReq.mNumVertices, 0);
+        const int rc =
+            SCOTCH_graphPart(&graph, static_cast<SCOTCH_Num>(rReq.mNParts), &strategy, part.data());
+        SCOTCH_stratExit(&strategy);
+        SCOTCH_graphExit(&graph);
+        if (rc != 0)
+            throw std::runtime_error("SCOTCH_graphPart failed with code " + std::to_string(rc));
+        std::vector<std::int64_t> out(rReq.mNumVertices);
+        for (std::size_t i = 0; i < rReq.mNumVertices; ++i)
+            out[i] = static_cast<std::int64_t>(part[i]);
+        return out;
+    };
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_SCOTCH_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_scotch_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_SCOTCH
+// ===== end src/cpp/providers/scotch/scotch_provider.cpp =====
 #endif  // MESHIOPLUSPLUS_IMPLEMENTATION

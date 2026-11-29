@@ -39,6 +39,8 @@
 // therefore byte-identical across backends and thread counts.
 
 // System includes
+#include <set>
+#include <map>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,6 +57,7 @@
 
 // Project includes
 #include "meshioplusplus/operations/refine.hpp"
+#include "meshioplusplus/operations/undo_green.hpp"
 #include "meshioplusplus/detail/region_remap.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
@@ -1253,8 +1256,11 @@ RefineClosure refine_closure_from_name(const std::string& rName) {
         return RefineClosure::Propagate;
     if (rName == "balanced" || rName == "2:1")
         return RefineClosure::Balanced;
-    throw std::invalid_argument("refine: unknown closure '" + rName +
-                                "' (expected 'redgreen'/'green', 'propagate' or 'balanced')");
+    if (rName == "mixedgreen" || rName == "mixed_green" || rName == "mixed-green")
+        return RefineClosure::MixedGreen;
+    throw std::invalid_argument(
+        "refine: unknown closure '" + rName +
+        "' (expected 'redgreen'/'green', 'propagate', 'balanced', or 'mixed_green')");
 }
 
 bool refine_compare_value(double Value, RefineCompare Op, double Rhs) {
@@ -1327,6 +1333,41 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
     if (selective)
         seed = refine_resolve_selection(rMesh, rOptions);
 
+    if (rOptions.mUndoGreenFirst) {
+        if (!rOptions.mRecordHierarchy)
+            throw std::invalid_argument("refine: undo_green_first requires record_hierarchy=True");
+        if (rOptions.mLevels > 0 && selective) {
+            UndoGreenResult ug = undo_green(rMesh);
+            if (ug.mNumGroupsUndone > 0) {
+                const std::vector<std::int64_t> in_bases = detail::block_bases(rMesh);
+                const std::vector<std::int64_t> ug_bases = detail::block_bases(ug.mMesh);
+                std::vector<std::int64_t> mapped_ids;
+                std::vector<char> mapped_flag(static_cast<std::size_t>(ug_bases.back()), 0);
+                for (std::size_t bi = 0; bi < ug.mCellMaps.size(); ++bi) {
+                    const auto* cm = ug.mCellMaps[bi].As<std::int64_t>();
+                    const std::size_t n = ug.mCellMaps[bi].Size();
+                    for (std::size_t r = 0; r < n; ++r) {
+                        if (seed[static_cast<std::size_t>(in_bases[bi]) + r]) {
+                            const std::int64_t g = ug_bases[bi] + cm[r];
+                            if (!mapped_flag[static_cast<std::size_t>(g)]) {
+                                mapped_flag[static_cast<std::size_t>(g)] = 1;
+                                mapped_ids.push_back(g);
+                            }
+                        }
+                    }
+                }
+                RefineOptions next_opts = rOptions;
+                next_opts.mUndoGreenFirst = false;
+                next_opts.mRegion.clear();
+                next_opts.mPredicateArray.clear();
+                next_opts.mCells = std::move(mapped_ids);
+                next_opts.mRecordLevels = true;
+                next_opts.mRecordHierarchy = true;
+                return refine(ug.mMesh, next_opts);
+            }
+        }
+    }
+
     if (rOptions.mLevels <= 0) {
         RefineResult res;
         res.mMesh = detail::clone_mesh(rMesh);
@@ -1353,14 +1394,372 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                       projected, rOptions.mLevels);
     }
 
+    if (rOptions.mClosure == RefineClosure::MixedGreen && selective && rOptions.mLevels > 0 &&
+        rMesh.NumCellBlocks() == 1 && rMesh.Cells(0).Type() == "quad" &&
+        !rMesh.Cells(0).IsRagged()) {
+        // Local mixed-type green closure for quads (roadmap 9.6.2): selected quads split 1->4;
+        // neighbour quads with 1, 2-adjacent, or 3 split edges close locally into conforming
+        // triangles appended as a second "triangle" block (zero hanging nodes, no propagation).
+        const auto cb = rMesh.Cells(0);
+        const std::size_t ncells = cb.NumCells();
+        const NDArray& sconn = cb.Conn();
+        const std::size_t npts_in = rMesh.NumPoints();
+        const std::size_t pdim = rMesh.PointDim();
+
+        auto ekey = [](std::int64_t a, std::int64_t b) -> std::uint64_t {
+            const std::uint64_t lo = static_cast<std::uint64_t>(std::min(a, b));
+            const std::uint64_t hi = static_cast<std::uint64_t>(std::max(a, b));
+            return (lo << 32) | hi;
+        };
+
+        std::vector<double> pts(npts_in * pdim, 0.0);
+        for (std::size_t i = 0; i < npts_in * pdim; ++i)
+            pts[i] = detail::read_double(rMesh.Points(), i);
+
+        std::unordered_map<std::uint64_t, std::int64_t> edge_mid;
+        auto get_mid = [&](std::int64_t a, std::int64_t b) -> std::int64_t {
+            const std::uint64_t k = ekey(a, b);
+            auto it = edge_mid.find(k);
+            if (it != edge_mid.end())
+                return it->second;
+            const std::int64_t nid = static_cast<std::int64_t>(pts.size() / pdim);
+            edge_mid.emplace(k, nid);
+            for (std::size_t d = 0; d < pdim; ++d)
+                pts.push_back(0.5 * (pts[static_cast<std::size_t>(a) * pdim + d] +
+                                     pts[static_cast<std::size_t>(b) * pdim + d]));
+            return nid;
+        };
+
+        // Pass 1: create mid-edge nodes for all edges of selected quads.
+        for (std::size_t c = 0; c < ncells; ++c) {
+            if (!seed[c])
+                continue;
+            const std::int64_t q[4] = {
+                detail::read_int(sconn, c * 4 + 0), detail::read_int(sconn, c * 4 + 1),
+                detail::read_int(sconn, c * 4 + 2), detail::read_int(sconn, c * 4 + 3)};
+            for (int e = 0; e < 4; ++e)
+                get_mid(q[e], q[(e + 1) % 4]);
+        }
+
+        // Pass 2: emit quads and local conforming triangles.
+        std::vector<std::int64_t> out_quads;
+        std::vector<std::int64_t> out_tris;
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const std::int64_t q[4] = {
+                detail::read_int(sconn, c * 4 + 0), detail::read_int(sconn, c * 4 + 1),
+                detail::read_int(sconn, c * 4 + 2), detail::read_int(sconn, c * 4 + 3)};
+            std::int64_t mid[4] = {-1, -1, -1, -1};
+            int mask = 0;
+            for (int e = 0; e < 4; ++e) {
+                auto it = edge_mid.find(ekey(q[e], q[(e + 1) % 4]));
+                if (it != edge_mid.end()) {
+                    mid[e] = it->second;
+                    mask |= (1 << e);
+                }
+            }
+            if (mask == 0) {
+                for (int k = 0; k < 4; ++k)
+                    out_quads.push_back(q[k]);
+            } else if (mask == 15) {
+                const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
+                for (std::size_t d = 0; d < pdim; ++d)
+                    pts.push_back(0.25 * (pts[static_cast<std::size_t>(q[0]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[1]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[2]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[3]) * pdim + d]));
+                const std::int64_t subs[4][4] = {{q[0], mid[0], ctr, mid[3]},
+                                                 {mid[0], q[1], mid[1], ctr},
+                                                 {ctr, mid[1], q[2], mid[2]},
+                                                 {mid[3], ctr, mid[2], q[3]}};
+                for (int s = 0; s < 4; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else if (mask == 5) {
+                // Opposite edges 0 and 2 split -> 2 quads
+                const std::int64_t subs[2][4] = {{q[0], mid[0], mid[2], q[3]},
+                                                 {mid[0], q[1], q[2], mid[2]}};
+                for (int s = 0; s < 2; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else if (mask == 10) {
+                // Opposite edges 1 and 3 split -> 2 quads
+                const std::int64_t subs[2][4] = {{q[0], q[1], mid[1], mid[3]},
+                                                 {mid[3], mid[1], q[2], q[3]}};
+                for (int s = 0; s < 2; ++s)
+                    for (int k = 0; k < 4; ++k)
+                        out_quads.push_back(subs[s][k]);
+            } else {
+                // 1, 2-adjacent, or 3 split edges -> fan from centroid into conforming triangles
+                const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
+                for (std::size_t d = 0; d < pdim; ++d)
+                    pts.push_back(0.25 * (pts[static_cast<std::size_t>(q[0]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[1]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[2]) * pdim + d] +
+                                          pts[static_cast<std::size_t>(q[3]) * pdim + d]));
+                for (int e = 0; e < 4; ++e) {
+                    const std::int64_t a = q[e];
+                    const std::int64_t b = q[(e + 1) % 4];
+                    if (mid[e] >= 0) {
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(a);
+                        out_tris.push_back(mid[e]);
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(mid[e]);
+                        out_tris.push_back(b);
+                    } else {
+                        out_tris.push_back(ctr);
+                        out_tris.push_back(a);
+                        out_tris.push_back(b);
+                    }
+                }
+            }
+        }
+
+        const std::size_t npts_out = pts.size() / pdim;
+        Mesh out;
+        NDArray pa = NDArray::Uninit(DType::Float64, {npts_out, pdim});
+        std::memcpy(pa.As<double>(), pts.data(), pts.size() * sizeof(double));
+        out.AssignPoints(std::move(pa));
+        if (!out_quads.empty()) {
+            NDArray qc = NDArray::Uninit(DType::Int64, {out_quads.size() / 4, std::size_t{4}});
+            std::memcpy(qc.As<std::int64_t>(), out_quads.data(),
+                        out_quads.size() * sizeof(std::int64_t));
+            out.AddCellBlock("quad", std::move(qc));
+        }
+        if (!out_tris.empty()) {
+            NDArray tc = NDArray::Uninit(DType::Int64, {out_tris.size() / 3, std::size_t{3}});
+            std::memcpy(tc.As<std::int64_t>(), out_tris.data(),
+                        out_tris.size() * sizeof(std::int64_t));
+            out.AddCellBlock("triangle", std::move(tc));
+        }
+        for (const std::string& name : rMesh.FieldDataNames())
+            out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+        RefineResult res;
+        res.mMesh = std::move(out);
+        res.mPointMap = refine_identity_map(npts_in);
+        return res;
+    }
+
+    if (rOptions.mClosure == RefineClosure::MixedGreen && selective && rOptions.mLevels > 0 &&
+        rMesh.NumCellBlocks() == 1 && rMesh.Cells(0).Type() == "hexahedron" &&
+        !rMesh.Cells(0).IsRagged()) {
+        // Local mixed-type green closure for hexahedra (roadmap 9.6): selected hexahedra split
+        // 1->8; a neighbour hexahedron with split edges closes locally around its centroid,
+        // without propagating: a face no split edge touches becomes one pyramid, a face of a
+        // split hexahedron its four sub-quads' pyramids, and any other face with a split edge a
+        // fan of triangles about the face centre (shared with the hexahedron across it) whose
+        // tetrahedra reach the centroid. Pyramids and tetrahedra are appended as their own
+        // blocks; the output is conforming.
+        const auto cb = rMesh.Cells(0);
+        const std::size_t ncells = cb.NumCells();
+        const NDArray& sconn = cb.Conn();
+        const std::size_t npts_in = rMesh.NumPoints();
+        const std::size_t pdim = rMesh.PointDim();
+
+        std::vector<double> pts(npts_in * pdim, 0.0);
+        for (std::size_t i = 0; i < npts_in * pdim; ++i)
+            pts[i] = detail::read_double(rMesh.Points(), i);
+        const auto add_mean = [&](const std::int64_t* pIds, std::size_t n) {
+            const std::int64_t nid = static_cast<std::int64_t>(pts.size() / pdim);
+            for (std::size_t d = 0; d < pdim; ++d) {
+                double s = 0.0;
+                for (std::size_t k = 0; k < n; ++k)
+                    s += pts[static_cast<std::size_t>(pIds[k]) * pdim + d];
+                pts.push_back(s / static_cast<double>(n));
+            }
+            return nid;
+        };
+        const auto ekey = [](std::int64_t a, std::int64_t b) {
+            return std::make_pair(std::min(a, b), std::max(a, b));
+        };
+        const auto fkey = [](const std::array<std::int64_t, 4>& rF) {
+            std::array<std::int64_t, 4> k = rF;
+            std::sort(k.begin(), k.end());
+            return k;
+        };
+        std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> edge_mid;
+        std::map<std::array<std::int64_t, 4>, std::int64_t> face_mid;
+        std::set<std::array<std::int64_t, 4>> split_faces;  // faces of a split hexahedron
+        const auto get_edge = [&](std::int64_t a, std::int64_t b) {
+            const auto k = ekey(a, b);
+            auto it = edge_mid.find(k);
+            if (it != edge_mid.end())
+                return it->second;
+            const std::int64_t ids[2] = {a, b};
+            const std::int64_t nid = add_mean(ids, 2);
+            edge_mid.emplace(k, nid);
+            return nid;
+        };
+        const auto get_face = [&](const std::array<std::int64_t, 4>& rF) {
+            const auto k = fkey(rF);
+            auto it = face_mid.find(k);
+            if (it != face_mid.end())
+                return it->second;
+            const std::int64_t nid = add_mean(rF.data(), 4);
+            face_mid.emplace(k, nid);
+            return nid;
+        };
+        static constexpr int kHexEdges[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
+                                                 {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        // Outward faces, VTK order.
+        static constexpr int kHexFaces[6][4] = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4},
+                                                {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+        const auto hex_of = [&](std::size_t c) {
+            std::array<std::int64_t, 8> h{};
+            for (std::size_t k = 0; k < 8; ++k)
+                h[k] = detail::read_int(sconn, c * 8 + k);
+            return h;
+        };
+
+        // Pass 1: the split hexahedra's edge midpoints and face centres.
+        for (std::size_t c = 0; c < ncells; ++c) {
+            if (!seed[c])
+                continue;
+            const auto h = hex_of(c);
+            for (const auto& e : kHexEdges)
+                get_edge(h[static_cast<std::size_t>(e[0])], h[static_cast<std::size_t>(e[1])]);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                get_face(face);
+                split_faces.insert(fkey(face));
+            }
+        }
+
+        // Pass 2: split, transition or keep each hexahedron.
+        std::vector<std::int64_t> out_hex, out_pyr, out_tet;
+        // A base quad (outward from the cell) and the centroid as a pyramid: the
+        // VTK pyramid's base winds so that its normal points at the apex, i.e. inward.
+        const auto pyramid = [&](std::int64_t a, std::int64_t b, std::int64_t c, std::int64_t d,
+                                 std::int64_t apex) {
+            for (const std::int64_t v : {a, d, c, b, apex})
+                out_pyr.push_back(v);
+        };
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const auto h = hex_of(c);
+            if (seed[c]) {
+                // The 3x3x3 lattice: corners, edge midpoints, face centres, centroid.
+                const auto lattice = [&](int i, int j, int k) -> std::int64_t {
+                    const auto corner = [&](int a, int b, int cc) {
+                        static constexpr int kIndex[2][2][2] = {{{0, 4}, {3, 7}}, {{1, 5}, {2, 6}}};
+                        return h[static_cast<std::size_t>(kIndex[a][b][cc])];
+                    };
+                    std::vector<std::int64_t> ids;
+                    for (int a : (i == 1 ? std::vector<int>{0, 1} : std::vector<int>{i / 2}))
+                        for (int b : (j == 1 ? std::vector<int>{0, 1} : std::vector<int>{j / 2}))
+                            for (int cc :
+                                 (k == 1 ? std::vector<int>{0, 1} : std::vector<int>{k / 2}))
+                                ids.push_back(corner(a, b, cc));
+                    if (ids.size() == 1)
+                        return ids[0];
+                    if (ids.size() == 2)
+                        return get_edge(ids[0], ids[1]);
+                    if (ids.size() == 4)
+                        return get_face({ids[0], ids[1], ids[3], ids[2]});
+                    return add_mean(ids.data(), 8);
+                };
+                const std::int64_t centre = lattice(1, 1, 1);
+                const auto node = [&](int i, int j, int k) {
+                    return (i == 1 && j == 1 && k == 1) ? centre : lattice(i, j, k);
+                };
+                static constexpr int kOff[8][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                                                   {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+                for (int a = 0; a < 2; ++a)
+                    for (int b = 0; b < 2; ++b)
+                        for (int cc = 0; cc < 2; ++cc)
+                            for (const auto& o : kOff)
+                                out_hex.push_back(node(a + o[0], b + o[1], cc + o[2]));
+                continue;
+            }
+            bool any = false;
+            for (const auto& e : kHexEdges)
+                any = any || edge_mid.count(ekey(h[static_cast<std::size_t>(e[0])],
+                                                 h[static_cast<std::size_t>(e[1])]));
+            if (!any) {
+                for (const std::int64_t v : h)
+                    out_hex.push_back(v);
+                continue;
+            }
+            const std::int64_t centre = add_mean(h.data(), 8);
+            for (const auto& f : kHexFaces) {
+                const std::array<std::int64_t, 4> face{
+                    h[static_cast<std::size_t>(f[0])], h[static_cast<std::size_t>(f[1])],
+                    h[static_cast<std::size_t>(f[2])], h[static_cast<std::size_t>(f[3])]};
+                std::array<std::int64_t, 4> mid{-1, -1, -1, -1};
+                bool split = false;
+                for (std::size_t e = 0; e < 4; ++e) {
+                    auto it = edge_mid.find(ekey(face[e], face[(e + 1) % 4]));
+                    if (it != edge_mid.end()) {
+                        mid[e] = it->second;
+                        split = true;
+                    }
+                }
+                if (!split) {
+                    pyramid(face[0], face[1], face[2], face[3], centre);
+                } else if (split_faces.count(fkey(face))) {
+                    // The face of a split hexahedron: its four sub-quads.
+                    const std::int64_t fc = get_face(face);
+                    for (std::size_t e = 0; e < 4; ++e)
+                        pyramid(face[e], mid[e], fc, mid[(e + 3) % 4], centre);
+                } else {
+                    // A fan of triangles about the shared face centre, each a
+                    // tetrahedron with the centroid; outward (a, b) -> (a, fc, b, centre).
+                    const std::int64_t fc = get_face(face);
+                    const auto tet = [&](std::int64_t a, std::int64_t b) {
+                        for (const std::int64_t v : {a, fc, b, centre})
+                            out_tet.push_back(v);
+                    };
+                    for (std::size_t e = 0; e < 4; ++e) {
+                        const std::int64_t a = face[e], b = face[(e + 1) % 4];
+                        if (mid[e] >= 0) {
+                            tet(a, mid[e]);
+                            tet(mid[e], b);
+                        } else {
+                            tet(a, b);
+                        }
+                    }
+                }
+            }
+        }
+
+        const std::size_t npts_out = pts.size() / pdim;
+        Mesh out;
+        NDArray pa = NDArray::Uninit(DType::Float64, {npts_out, pdim});
+        std::memcpy(pa.As<double>(), pts.data(), pts.size() * sizeof(double));
+        out.AssignPoints(std::move(pa));
+        const auto add_block = [&](const char* pType, const std::vector<std::int64_t>& rConn,
+                                   std::size_t Width) {
+            if (rConn.empty())
+                return;
+            NDArray conn = NDArray::Uninit(DType::Int64, {rConn.size() / Width, Width});
+            std::memcpy(conn.As<std::int64_t>(), rConn.data(), rConn.size() * sizeof(std::int64_t));
+            out.AddCellBlock(pType, std::move(conn));
+        };
+        add_block("hexahedron", out_hex, 8);
+        add_block("pyramid", out_pyr, 5);
+        add_block("tetra", out_tet, 4);
+        for (const std::string& name : rMesh.FieldDataNames())
+            out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
+
+        RefineResult res;
+        res.mMesh = std::move(out);
+        res.mPointMap = refine_identity_map(npts_in);
+        return res;
+    }
+
+    const RefineClosure effective_closure = rOptions.mClosure == RefineClosure::MixedGreen
+                                                ? RefineClosure::RedGreen
+                                                : rOptions.mClosure;
     std::vector<char> next_seed;
     RefineResult acc =
-        refine_once(rMesh, selective ? &seed : nullptr, rOptions.mClosure, rOptions.mRecordLevels,
+        refine_once(rMesh, selective ? &seed : nullptr, effective_closure, rOptions.mRecordLevels,
                     rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
     for (int level = 1; level < rOptions.mLevels; ++level) {
         const std::vector<char> current = std::move(next_seed);
         RefineResult next = refine_once(
-            acc.mMesh, selective ? &current : nullptr, rOptions.mClosure, rOptions.mRecordLevels,
+            acc.mMesh, selective ? &current : nullptr, effective_closure, rOptions.mRecordLevels,
             rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
         refine_compose_maps(acc, next);     // reads next's maps first
         acc.mMesh = std::move(next.mMesh);  // sequenced after

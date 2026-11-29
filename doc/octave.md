@@ -205,3 +205,7 @@ A new R entry point gets its Octave counterpart in the same change:
 - Add a test in `tests/test_*.m`.
 
 `src/mio_oct.h` documents the helper layer and the rules above.
+
+## Subdivision, units, CRS, booleans and the surface query
+
+`mio.subdivide_surface`, `mio.set_field_unit`, `mio.field_unit`, `mio.convert_units`, `mio.mesh_crs`, `mio.set_mesh_crs`, `mio.convert_coordinates_crs`, `mio.has_crs_provider`, `mio.mesh_boolean`, `mio.has_boolean_provider`, `mio.graph_partitioner_names`, `mio.undo_green_fine`, and the surface query handle `mio.surface_query` (a `mio.SurfaceQueryHandle`) with `mio.surface_query_cast_rays`, `mio.surface_query_closest_points`, `mio.surface_query_num_triangles` and `mio.surface_query_free`. `mio.refine` takes `'undo_green_first'` and `'closure', 'mixed_green'`, `mio.partition` `'connected_parts'`, `mio.convert_cells` `'order'` and `'full'`. Each ports its R counterpart. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).

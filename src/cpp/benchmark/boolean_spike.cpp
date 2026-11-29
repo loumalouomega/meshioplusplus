@@ -49,6 +49,7 @@
 #include "meshioplusplus/registry.hpp"
 
 // Project includes (private, not installed)
+#include "meshioplusplus/operations/mesh_boolean.hpp"
 #include "../src/detail/mesh_boolean.hpp"
 
 namespace mio = meshioplusplus;
@@ -207,6 +208,30 @@ std::string bs_escape(const std::string& rS) {
 /// `--only` and `--write` of the synthetic mode: run only the cases whose
 /// name holds `g_only`, and write their inputs and results under `g_write`.
 std::string g_only, g_write;
+/// `spike` (the prototype of formerly roadmap 7.8) or `provider` (the registered
+/// BooleanProvider through `mesh_boolean`, e.g. Manifold; roadmap 9.1.1).
+std::string g_backend = "spike";
+
+/// One operation through the selected backend, as the spike reports it.
+mio::detail::BooleanResult bs_boolean(const mio::Mesh& rA, const mio::Mesh& rB,
+                                      mio::detail::BooleanOp Op) {
+    if (g_backend == "spike")
+        return mio::detail::mesh_boolean_spike(rA, rB, Op);
+    mio::detail::BooleanResult r;
+    mio::MeshBooleanOptions options;
+    options.mOp = Op == mio::detail::BooleanOp::Union          ? mio::BooleanOp::Union
+                  : Op == mio::detail::BooleanOp::Intersection ? mio::BooleanOp::Intersection
+                                                               : mio::BooleanOp::Difference;
+    try {
+        mio::MeshBooleanResult out = mio::mesh_boolean(rA, rB, options);
+        r.mOk = true;
+        r.mReport.mNumOutputTriangles = out.mNumTriangles;
+        r.mMesh = std::move(out.mMesh);
+    } catch (const std::exception& rE) {
+        r.mFailure = rE.what();
+    }
+    return r;
+}
 
 /// Run the three operations on one pair and print a JSON line each.
 void bs_run(const std::string& rCase, const mio::Mesh& rA, const mio::Mesh& rB,
@@ -232,7 +257,7 @@ void bs_run(const std::string& rCase, const mio::Mesh& rA, const mio::Mesh& rB,
                                            mio::detail::BooleanOp::Difference};
     for (int o = 0; o < 3; ++o) {
         const auto t0 = std::chrono::steady_clock::now();
-        mio::detail::BooleanResult r = mio::detail::mesh_boolean_spike(rA, rB, ops[o]);
+        mio::detail::BooleanResult r = bs_boolean(rA, rB, ops[o]);
         const double secs =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         bool watertight = false, clean = false;
@@ -348,6 +373,20 @@ void bs_synthetic(std::uint64_t Seed, int N) {
 int main(int argc, char** argv) {
     try {
         std::vector<std::string> args(argv + 1, argv + argc);
+        // --backend spike|provider, anywhere on the line.
+        for (std::size_t i = 0; i + 1 < args.size(); ++i)
+            if (args[i] == "--backend") {
+                g_backend = args[i + 1];
+                if (g_backend != "spike" && g_backend != "provider")
+                    throw std::invalid_argument("--backend takes 'spike' or 'provider'");
+                if (g_backend == "provider" && !mio::has_boolean_provider())
+                    throw std::invalid_argument(
+                        "--backend provider: no BooleanProvider is registered (build with "
+                        "-DMESHIOPLUSPLUS_WITH_MANIFOLD=ON)");
+                args.erase(args.begin() + static_cast<std::ptrdiff_t>(i),
+                           args.begin() + static_cast<std::ptrdiff_t>(i) + 2);
+                break;
+            }
         if (args.size() >= 3 && args[0] == "--synthetic") {
             for (std::size_t i = 3; i + 1 < args.size(); i += 2) {
                 if (args[i] == "--only")
@@ -377,7 +416,8 @@ int main(int argc, char** argv) {
             bs_run(name, a, b, write);
             return 0;
         }
-        std::cerr << "usage: meshioplusplus_boolean_spike A B [--write PREFIX] [--case NAME]\n"
+        std::cerr << "usage: meshioplusplus_boolean_spike A B [--write PREFIX] [--case NAME] "
+                     "[--backend spike|provider]\n"
                      "       meshioplusplus_boolean_spike --synthetic SEED N [--only NAME] "
                      "[--write PREFIX]\n";
         return 2;

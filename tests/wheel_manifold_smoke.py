@@ -1,0 +1,30 @@
+"""Smoke test of the meshioplusplus-manifold add-on wheel installed beside the
+base wheel (wheels.yml's CIBW_TEST_COMMAND; standalone, no pytest): the add-on
+registers its boolean provider with the base wheel's shared core, and
+``mesh_boolean``'s three operations satisfy the volume identities on two
+overlapping spheres."""
+
+from importlib import metadata
+
+import numpy as np
+
+import meshioplusplus as mp
+from meshioplusplus import _plugins
+
+assert "manifold" in _plugins.load_plugins(), _plugins.plugin_errors()
+assert mp.has_boolean_provider(), "the add-on registered no boolean provider"
+
+a = mp.icosa_sphere()
+b = mp.Mesh(a.points + np.array([0.5, 0.0, 0.0]), a.cells)
+vol = {}
+for op in ("union", "difference", "intersection"):
+    out, report = mp.mesh_boolean(a, b, op, return_report=True)
+    assert report["backend"] == "manifold", report
+    vol[op] = mp.mass_properties(out)["total"]["measure"]
+va = mp.mass_properties(a)["total"]["measure"]
+assert abs(vol["union"] - (2 * va - vol["intersection"])) < 1e-9 * va, vol
+assert abs(vol["difference"] - (va - vol["intersection"])) < 1e-9 * va, vol
+print("Manifold wheel smoke OK:", vol)
+
+_files = {str(f) for f in metadata.files("meshioplusplus-manifold")}
+assert any(f.endswith("LICENSE-MANIFOLD") for f in _files), sorted(_files)

@@ -75,6 +75,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`74_ray_queries.ipynb`](74_ray_queries.ipynb) | Unreleased: rays at a sphere (hit distance against the analytic distance, normals, cells hit), seams and limits, and point location in a hexahedral mesh with barycentric weights that reproduce `interpolate` bit for bit. |
 | [`75_filter_points.ipynb`](75_filter_points.ipynb) | Unreleased: a noisy sphere scan cleaned of stray points (statistical and radius outlier removal), thinned by voxel and Poisson-disk sampling, and reconstructed. |
 | [`76_iga_extras.ipynb`](76_iga_extras.ipynb) | Unreleased: the second derivatives of a rational arc (its curvature), the Bezier cells of a refined annulus and their VTU round trip, knot removal undoing a refinement and removing a needed knot within a tolerance, and the closest points of a curve and a surface. |
+| [`78_tier9_operations.ipynb`](78_tier9_operations.ipynb) | Unreleased: Loop and Catmull-Clark subdivision with creases, the hexahedron mixed-green closure, field units and CRS reprojection, a reusable `SurfaceQuery`, and Manifold surface booleans with their volume identities. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

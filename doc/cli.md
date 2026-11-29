@@ -870,6 +870,8 @@ meshioplusplus convert-cells [options] INFILE OUTFILE
 |--------|-------------|
 | `--mode linearize\|simplexify\|elevate` | Conversion to perform (default `linearize`) |
 | `--record-parent-ids` | Attach `convert:parent_cell` cell_data of the source cell indices |
+| `--order N` | Target order of `elevate` (default 2) or `reduce` (default 1) |
+| `--full` | Elevate to the full-Lagrange family (`quad9`, `hexahedron27`, the VTK Lagrange orders) |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 `linearize` drops higher-order nodes (`tetra10` → `tetra`) and prunes the points that become unreferenced; `simplexify` decomposes cells into simplices of the same dimension (`hexahedron` → 6 `tetra`); `elevate` promotes linear cells to serendipity quadratic (`triangle` → `triangle6`), adding a node per unique edge. A polyhedron block under `simplexify`, and `quad9`/`hexahedron27` under `elevate`, are errors.
@@ -1109,6 +1111,7 @@ meshioplusplus refine [options] INFILE OUTFILE
 | `--closure redgreen\|propagate\|balanced` | How to resolve hanging nodes (default `redgreen`) |
 | `--record-levels` | Attach `refine:level` cell_data of each cell's refinement depth |
 | `--record-hierarchy` | Attach `refine:cell_id`/`refine:parent_id` cell_data — the persistent parent/child hierarchy a multigrid caller resolves across the sequence of meshes it keeps; also forces `refine:entity` to be attached even when the closure leaves no hanging node |
+| `--undo-green-first` | Undo the input's green closures first, from its own `refine:cell_id`/`refine:parent_id` hierarchy |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 At most one of `--cells`, `--region` and `--where` may be given; with none, every cell is refined. `--closure redgreen` keeps the extra refinement local — a single refined quadrilateral costs one row of a structured grid, a hexahedron one dual sheet. `--closure propagate` is defined for every cell type but reaches the whole edge-connected component, so on a connected mesh it *is* the uniform refinement. `--closure balanced` does not close at all: it keeps the hanging nodes and only enforces 2:1 balance, so the output is **not conforming** (the constrained nodes are listed in `refine:hanging`) but the cost is bounded by the selection — one cell of a 4×4×4 block costs 7 extra cells, against 61 and 448.
@@ -1136,7 +1139,10 @@ Restore a transitional (green) cell back to its coarse parent, read verbatim fro
 
 ```
 meshioplusplus undo-green [options] COARSE FINE OUTFILE
+meshioplusplus undo-green [options] FINE OUTFILE
 ```
+
+With two paths the groups come from FINE's own `refine:cell_id`/`refine:parent_id` hierarchy and the coarse mesh is not needed (roadmap 9.6.1).
 
 | Option | Description |
 |--------|-------------|
@@ -1152,6 +1158,58 @@ meshioplusplus refine coarse.vtu fine.vtu --cells 12,13 --record-hierarchy --rec
 meshioplusplus undo-green coarse.vtu fine.vtu restored.vtu
 meshioplusplus refine restored.vtu regraded.vtu --cells 44,58 --record-hierarchy --record-levels
 ```
+
+---
+
+## meshioplusplus subdivide-surface
+
+Loop or Catmull-Clark subdivision of a surface with Hoppe crease and boundary rules (see [smooth subdivision](/subdivide_surface)).
+
+```
+meshioplusplus subdivide-surface [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--scheme loop\|catmull_clark` | Loop (triangles, default) or Catmull-Clark (polygons to quads) |
+| `--levels N` | Subdivision levels (default 1) |
+| `--crease-angle DEG` | Dihedral angle above which an edge is a sharp crease (default 60; 0 disables) |
+| `--no-preserve-boundary` | Smooth open boundaries like interior edges |
+| `--no-interpolate` | Do not interpolate floating-point point data |
+| `--record-parent-ids` | Attach `subdivide:parent_cell` |
+| `--json` | Emit `output`, `num_cells`, `num_crease_edges`, `num_boundary_edges` |
+
+---
+
+## meshioplusplus convert-units
+
+Convert every declared field unit (`meshio:unit:<array>`) and the points to a consistent unit system (see [units and CRS](/units)).
+
+```
+meshioplusplus convert-units [options] INFILE OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--system SI\|mm-t-s\|mm-kg-ms\|cm-g-s\|mm-g-ms` | Target system (default SI) |
+| `--lenient` | Leave arrays without a declared unit unchanged, with a warning, instead of failing |
+| `--json` | Emit `output`, `system`, `num_arrays_converted` |
+
+---
+
+## meshioplusplus mesh-boolean
+
+Union, difference or intersection of two closed, oriented triangle surfaces through the registered boolean provider, Manifold (see [surface booleans](/mesh_boolean)).
+
+```
+meshioplusplus mesh-boolean [options] A B OUTFILE
+```
+
+| Option | Description |
+|--------|-------------|
+| `--op union\|difference\|intersection` | The boolean (default union) |
+| `--backend NAME` | Insist on this provider (default: the registered one) |
+| `--json` | Emit `output`, `backend`, `num_triangles` |
 
 ---
 
@@ -2345,6 +2403,7 @@ meshioplusplus coordinates [options] INFILE OUTFILE
 | `--inverse` | Read the arrays as local components and rewrite them as Cartesian |
 | `--no-record` | Do not attach `coords:<system>` point data |
 | `--json` | Emit the report: `output`, `system`, `num_arrays`, `num_singular` |
+| `--system crs --target-crs CRS` | Reproject the points from the mesh's `meshio:crs` to `CRS` (`EPSG:<code>` or WKT2) instead; needs PROJ or pyproj ([units and CRS](/units)) |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 The points do not move. Both CLIs print the same JSON.
@@ -2661,6 +2720,7 @@ meshioplusplus partition [options] INFILE OUTPATTERN
 | `--record-ids` | Attach `partition:original_point_id` / `partition:original_cell_id` arrays to every piece |
 | `--labels-only` | Write the input once with the Int64 `partition:part` cell_data attached instead of writing pieces |
 | `--ghost-layers N` | Grow each piece by `N` shared-node BFS layers of other parts' cells (a halo), tagged `partition:ghost` (`0` = owned). Written to a `.pvtu`/`.pvtp` output they become `vtkGhostType` cells and points and the index's `GhostLevel` |
+| `--connected-parts` | Make every non-empty part one facet-connected piece |
 | `--input-format` / `--output-format` (`-i`/`-o`) | Force input/output format |
 
 Every piece keeps the input's cell-block structure 1:1 (empty blocks included, unlike `split`), so the pieces recombine into the input — each cell lands in exactly one piece.

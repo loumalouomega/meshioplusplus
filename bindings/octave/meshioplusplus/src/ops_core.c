@@ -1625,6 +1625,14 @@ static mxArray* O_mio_filter_points(const mxArray** a) {
     opts.min_neighbors = (int64_t)mio_o_double(a[4], "min_neighbors");
     opts.voxel_size = mio_o_double(a[5], "voxel_size");
     opts.min_distance = mio_o_double(a[6], "min_distance");
+    const char* vm = mio_o_string(a[7], "voxel_mode");
+    if (strcmp(vm, "nearest") == 0)
+        opts.voxel_mode = MIO_VOXEL_NEAREST;
+    else if (strcmp(vm, "average") == 0)
+        opts.voxel_mode = MIO_VOXEL_AVERAGE;
+    else
+        mexErrMsgIdAndTxt("meshioplusplus:invalid_arg",
+                          "meshio++: filter_points: voxel_mode must be 'nearest' or 'average'");
     const mio_mesh* in = mio_o_mesh(a[0]);
     int64_t n_in = mio_mesh_num_points(in);
     int64_t* map = (int64_t*)mxCalloc((size_t)(n_in > 0 ? n_in : 1), sizeof(int64_t));
@@ -1645,7 +1653,56 @@ static mxArray* O_mio_filter_points(const mxArray** a) {
     return mio_o_struct(4, names, values);
 }
 
-/* --- ray casting and point location (roadmap 9.3) ------------------------ */
+/* subsample_points(mesh, count, method, seed, start, bounds, max_cells, record_ids) */
+static mxArray* O_mio_subsample_points(const mxArray** a) {
+    mio_subsample_points_opts opts;
+    mio_subsample_points_opts_init(&opts);
+    opts.count = (int64_t)mio_o_double(a[1], "count");
+    const char* m = mio_o_string(a[2], "method");
+    if (strcmp(m, "farthest") == 0)
+        opts.method = MIO_SUBSAMPLE_FARTHEST;
+    else if (strcmp(m, "grid") == 0)
+        opts.method = MIO_SUBSAMPLE_GRID;
+    else if (strcmp(m, "random") == 0)
+        opts.method = MIO_SUBSAMPLE_RANDOM;
+    else
+        mexErrMsgIdAndTxt(
+            "meshioplusplus:invalid_arg",
+            "meshio++: subsample_points: method must be 'farthest', 'grid', or 'random'");
+    opts.seed = (int64_t)mio_o_double(a[3], "seed");
+    if (a[4] != NULL && !mxIsEmpty(a[4])) {
+        int64_t s = (int64_t)mio_o_double(a[4], "start");
+        opts.start = s > 0 ? s - 1 : -1;
+    }
+    if (a[5] != NULL && !mxIsEmpty(a[5])) {
+        if (mxGetNumberOfElements(a[5]) != 6)
+            mexErrMsgIdAndTxt("meshioplusplus:invalid_arg",
+                              "meshio++: subsample_points: bounds must have 6 values");
+        opts.has_bounds = 1;
+        const double* bp = mxGetPr(a[5]);
+        for (int k = 0; k < 6; ++k)
+            opts.bounds[k] = bp[k];
+    }
+    opts.max_cells = (int64_t)mio_o_double(a[6], "max_cells");
+    opts.record_ids = mio_o_bool(a[7], "record_ids") ? 1 : 0;
+
+    const mio_mesh* in = mio_o_mesh(a[0]);
+    int64_t n_in = mio_mesh_num_points(in);
+    int64_t* map = (int64_t*)mxCalloc((size_t)(n_in > 0 ? n_in : 1), sizeof(int64_t));
+    mio_mesh* res = mio_subsample_points(in, &opts, map);
+    if (res == NULL) {
+        mxFree(map);
+        mio_o_fail("subsample_points");
+    }
+    int64_t n_out = mio_mesh_num_points(res);
+    const char* names[] = {"mesh", "point_map", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(res), mio_o_shift_map(map, n_out),
+                         mio_o_getbuffer(mio_subsample_points_warnings, "subsample_points")};
+    mxFree(map);
+    return mio_o_struct(3, names, values);
+}
+
+/* --- the surface query handle (roadmap 9.3.2) ------------------------------ */
 
 /* An (n x 3) matrix as a row-major (n, 3) buffer; raises when it is not one. */
 static double* oc_xyz_rows(const mxArray* a, int64_t* pN, const char* what) {
@@ -1655,6 +1712,219 @@ static double* oc_xyz_rows(const mxArray* a, int64_t* pN, const char* what) {
     int64_t k = 0;
     return mio_o_rows_to_c(a, pN, &k, 0.0, what);
 }
+
+static const mio_surface_query* oc_surface_query(const mxArray* a) {
+    return (const mio_surface_query*)mio_o_unwrap(a, MIO_O_SURFACE_QUERY, "query");
+}
+
+static mxArray* O_mio_surface_query(const mxArray** a) {
+    mio_surface_query* q = mio_surface_query_create(mio_o_mesh(a[0]), mio_o_opt_string(a[1]));
+    if (q == NULL)
+        mio_o_fail("surface_query");
+    return mio_o_wrap(MIO_O_SURFACE_QUERY, q);
+}
+
+static mxArray* O_mio_surface_query_num_triangles(const mxArray** a) {
+    const int64_t n = mio_surface_query_num_triangles(oc_surface_query(a[0]));
+    if (n < 0)
+        mio_o_fail("surface_query_num_triangles");
+    return mio_o_scalar((double)n);
+}
+
+static mxArray* O_mio_surface_query_cast_rays(const mxArray** a) {
+    const mio_surface_query* q = oc_surface_query(a[0]);
+    int64_t n = 0, nd = 0;
+    double* o = oc_xyz_rows(a[1], &n, "surface_query_cast_rays origins");
+    double* d = oc_xyz_rows(a[2], &nd, "surface_query_cast_rays directions");
+    int32_t* hit = (int32_t*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(int32_t));
+    double* distance = (double*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(double));
+    double* point = (double*)mxCalloc((size_t)(3 * (n > 0 ? n : 1)), sizeof(double));
+    double* normal = (double*)mxCalloc((size_t)(3 * (n > 0 ? n : 1)), sizeof(double));
+    int64_t* cell = (int64_t*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(int64_t));
+    int64_t num_hits = 0;
+    mio_o_check(mio_surface_query_cast_rays(q, o, n, d, nd, mio_o_double(a[3], "max_distance"), hit,
+                                            distance, point, normal, cell, &num_hits),
+                "surface_query_cast_rays");
+    mxArray* rhit = mio_o_logical_column(n);
+    mxLogical* hl = mxGetLogicals(rhit);
+    mxArray* rdist = mio_o_column(n);
+    for (int64_t i = 0; i < n; ++i) {
+        hl[i] = hit[i] != 0;
+        mxGetPr(rdist)[i] = distance[i];
+    }
+    const char* names[] = {"hit", "distance", "point", "normal", "cell", "num_hits"};
+    mxArray* values[] = {rhit,
+                         rdist,
+                         mio_o_rows_from_c(point, MIO_FLOAT64, n, 3, 0.0),
+                         mio_o_rows_from_c(normal, MIO_FLOAT64, n, 3, 0.0),
+                         mio_o_shift_map(cell, n),
+                         mio_o_scalar((double)num_hits)};
+    mxFree(o);
+    mxFree(d);
+    mxFree(hit);
+    mxFree(distance);
+    mxFree(point);
+    mxFree(normal);
+    mxFree(cell);
+    return mio_o_struct(6, names, values);
+}
+
+static mxArray* O_mio_surface_query_closest_points(const mxArray** a) {
+    const mio_surface_query* q = oc_surface_query(a[0]);
+    int64_t n = 0;
+    double* p = oc_xyz_rows(a[1], &n, "surface_query_closest_points points");
+    double* point = (double*)mxCalloc((size_t)(3 * (n > 0 ? n : 1)), sizeof(double));
+    double* distance = (double*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(double));
+    int64_t* cell = (int64_t*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(int64_t));
+    mio_o_check(mio_surface_query_closest_points(q, p, n, point, distance, cell),
+                "surface_query_closest_points");
+    mxArray* rdist = mio_o_column(n);
+    for (int64_t i = 0; i < n; ++i)
+        mxGetPr(rdist)[i] = distance[i];
+    const char* names[] = {"point", "distance", "cell"};
+    mxArray* values[] = {mio_o_rows_from_c(point, MIO_FLOAT64, n, 3, 0.0), rdist,
+                         mio_o_shift_map(cell, n)};
+    mxFree(p);
+    mxFree(point);
+    mxFree(distance);
+    mxFree(cell);
+    return mio_o_struct(3, names, values);
+}
+
+static mxArray* O_mio_surface_query_free(const mxArray** a) {
+    if (mio_o_kind_of(a[0]) == (int)MIO_O_SURFACE_QUERY)
+        mio_o_release(a[0], MIO_O_SURFACE_QUERY);
+    return NULL;
+}
+
+/* --- subdivision, units, CRS and booleans (roadmap 9.1, 9.2, 9.10) ------- */
+
+static mxArray* O_mio_subdivide_surface(const mxArray** a) {
+    mio_subdivide_surface_opts opts;
+    mio_subdivide_surface_opts_init(&opts);
+    const char* sc = mio_o_string(a[1], "scheme");
+    if (strcmp(sc, "loop") == 0)
+        opts.scheme = MIO_SUBDIVIDE_LOOP;
+    else if (strcmp(sc, "catmull_clark") == 0 || strcmp(sc, "catmull-clark") == 0 ||
+             strcmp(sc, "catmullclark") == 0)
+        opts.scheme = MIO_SUBDIVIDE_CATMULL_CLARK;
+    else
+        mio_o_error("subdivide_surface",
+                    "meshio++: subdivide_surface: scheme must be 'loop' or 'catmull_clark'");
+    opts.levels = (int32_t)mio_o_int(a[2], "levels");
+    opts.crease_angle = mio_o_double(a[3], "crease_angle");
+    opts.preserve_boundary = mio_o_bool(a[4], "preserve_boundary");
+    opts.interpolate_point_data = mio_o_bool(a[5], "interpolate_point_data");
+    opts.record_parent_ids = mio_o_bool(a[6], "record_parent_ids");
+    int64_t ncrease = 0, nbound = 0;
+    mio_mesh* out = mio_subdivide_surface(mio_o_mesh(a[0]), &opts, &ncrease, &nbound);
+    if (out == NULL)
+        mio_o_fail("subdivide_surface");
+    const char* names[] = {"mesh", "num_crease_edges", "num_boundary_edges", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)ncrease),
+                         mio_o_scalar((double)nbound),
+                         mio_o_getbuffer(mio_subdivide_surface_warnings, "subdivide_surface")};
+    return mio_o_struct(4, names, values);
+}
+
+static mxArray* O_mio_set_field_unit(const mxArray** a) {
+    mio_o_check(mio_set_field_unit(mio_o_mesh(a[0]), mio_o_string(a[1], "array"),
+                                   mio_o_string(a[2], "unit")),
+                "set_field_unit");
+    return NULL;
+}
+
+static mxArray* O_mio_field_unit(const mxArray** a) {
+    double u[8];
+    int rc = mio_field_unit(mio_o_mesh(a[0]), mio_o_string(a[1], "array"), u);
+    if (rc < 0)
+        mio_o_fail("field_unit");
+    if (rc == 0)
+        return mxCreateDoubleMatrix(0, 0, mxREAL);
+    mxArray* out = mxCreateDoubleMatrix(1, 8, mxREAL);
+    double* p = mxGetPr(out);
+    for (int k = 0; k < 8; ++k)
+        p[k] = u[k];
+    return out;
+}
+
+static mxArray* O_mio_convert_units(const mxArray** a) {
+    int64_t n = 0;
+    mio_mesh* out = mio_convert_units(mio_o_mesh(a[0]), mio_o_string(a[1], "system"),
+                                      mio_o_bool(a[2], "strict"), &n);
+    if (out == NULL)
+        mio_o_fail("convert_units");
+    const char* names[] = {"mesh", "num_arrays_converted", "warnings"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)n),
+                         mio_o_getbuffer(mio_convert_units_warnings, "convert_units")};
+    return mio_o_struct(3, names, values);
+}
+
+static mxArray* O_mio_mesh_crs(const mxArray** a) {
+    const mio_mesh* m = mio_o_mesh(a[0]);
+    int64_t n = mio_mesh_crs(m, NULL, 0);
+    if (n < 0)
+        mio_o_fail("mesh_crs");
+    char* buf = (char*)mxCalloc((size_t)n + 1, 1);
+    if (mio_mesh_crs(m, buf, n + 1) < 0) {
+        mxFree(buf);
+        mio_o_fail("mesh_crs");
+    }
+    mxArray* out = mxCreateString(buf);
+    mxFree(buf);
+    return out;
+}
+
+static mxArray* O_mio_set_mesh_crs(const mxArray** a) {
+    mio_o_check(mio_set_mesh_crs(mio_o_mesh(a[0]), mio_o_string(a[1], "crs")), "set_mesh_crs");
+    return NULL;
+}
+
+static mxArray* O_mio_convert_coordinates_crs(const mxArray** a) {
+    mio_mesh* out = mio_convert_coordinates_crs(mio_o_mesh(a[0]), mio_o_string(a[1], "target_crs"));
+    if (out == NULL)
+        mio_o_fail("convert_coordinates_crs");
+    return mio_o_wrap_mesh(out);
+}
+
+static mxArray* O_mio_has_crs_provider(const mxArray** a) {
+    (void)a;
+    return mio_o_logical(mio_has_crs_provider() != 0);
+}
+
+static mxArray* O_mio_mesh_boolean(const mxArray** a) {
+    const char* o = mio_o_string(a[2], "op");
+    int code = MIO_BOOLEAN_UNION;
+    if (strcmp(o, "union") == 0)
+        code = MIO_BOOLEAN_UNION;
+    else if (strcmp(o, "difference") == 0)
+        code = MIO_BOOLEAN_DIFFERENCE;
+    else if (strcmp(o, "intersection") == 0)
+        code = MIO_BOOLEAN_INTERSECTION;
+    else
+        mio_o_error("mesh_boolean",
+                    "meshio++: mesh_boolean: op must be 'union', 'difference' or 'intersection'");
+    int64_t ntri = 0;
+    mio_mesh* out =
+        mio_mesh_boolean(mio_o_mesh(a[0]), mio_o_mesh(a[1]), code, mio_o_opt_string(a[3]), &ntri);
+    if (out == NULL)
+        mio_o_fail("mesh_boolean");
+    const char* names[] = {"mesh", "num_triangles"};
+    mxArray* values[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)ntri)};
+    return mio_o_struct(2, names, values);
+}
+
+static mxArray* O_mio_has_boolean_provider(const mxArray** a) {
+    (void)a;
+    return mio_o_logical(mio_has_boolean_provider() != 0);
+}
+
+static mxArray* O_mio_graph_partitioner_names(const mxArray** a) {
+    (void)a;
+    return mio_o_getbuffer(mio_graph_partitioner_names, "graph_partitioner_names");
+}
+
+/* --- ray casting and point location (roadmap 9.3) ------------------------ */
 
 /* cast_rays(mesh, origins, directions, max_distance, region) -- `origins` is
  * (n x 3), `directions` (1 x 3) or (n x 3). */
@@ -1666,6 +1936,44 @@ static mxArray* O_mio_cast_rays(const mxArray** a) {
     mio_cast_rays_opts_init(&opts);
     opts.max_distance = mio_o_double(a[3], "max_distance");
     opts.region = mio_o_opt_string(a[4]);
+    const int do_all = mio_o_bool(a[5], "all_hits");
+
+    if (do_all) {
+        opts.all_hits = 1;
+        mio_cast_rays_result* res = mio_cast_rays_all(mio_o_mesh(a[0]), o, n, d, nd, &opts);
+        mxFree(o);
+        mxFree(d);
+        if (!res)
+            mio_o_fail("cast_rays");
+        const int64_t nh = mio_cast_rays_result_num_hits(res);
+        const int64_t* ro = mio_cast_rays_result_ray_offset(res);
+        const double* dist = mio_cast_rays_result_distance(res);
+        const double* pt = mio_cast_rays_result_point(res);
+        const double* nm = mio_cast_rays_result_normal(res);
+        const int64_t* cl = mio_cast_rays_result_cell(res);
+
+        mxArray* rhit = mio_o_logical_column(n);
+        mxLogical* hl = mxGetLogicals(rhit);
+        for (int64_t i = 0; i < n; ++i)
+            hl[i] = ro[i + 1] > ro[i];
+        mxArray* rro = mio_o_column(n + 1);
+        for (int64_t i = 0; i <= n; ++i)
+            mxGetPr(rro)[i] = (double)ro[i];
+        mxArray* rdist = mio_o_column(nh);
+        for (int64_t i = 0; i < nh; ++i)
+            mxGetPr(rdist)[i] = dist[i];
+        const char* names[] = {"hit",  "distance", "point",     "normal",
+                               "cell", "num_hits", "ray_offset"};
+        mxArray* values[] = {rhit,
+                             rdist,
+                             mio_o_rows_from_c(pt, MIO_FLOAT64, nh, 3, 0.0),
+                             mio_o_rows_from_c(nm, MIO_FLOAT64, nh, 3, 0.0),
+                             mio_o_shift_map(cl, nh),
+                             mio_o_scalar((double)nh),
+                             rro};
+        mio_cast_rays_result_free(res);
+        return mio_o_struct(7, names, values);
+    }
 
     int32_t* hit = (int32_t*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(int32_t));
     double* distance = (double*)mxCalloc((size_t)(n > 0 ? n : 1), sizeof(double));
@@ -2488,8 +2796,25 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_check_quality, 4),
     MIO_O_ENTRY(mio_hausdorff_distance, 5),
     MIO_O_ENTRY(mio_mass_properties, 6),
-    MIO_O_ENTRY(mio_cast_rays, 5),
-    MIO_O_ENTRY(mio_filter_points, 7),
+    MIO_O_ENTRY(mio_cast_rays, 6),
+    MIO_O_ENTRY(mio_filter_points, 8),
+    MIO_O_ENTRY(mio_subsample_points, 8),
+    MIO_O_ENTRY(mio_subdivide_surface, 7),
+    MIO_O_ENTRY(mio_surface_query, 2),
+    MIO_O_ENTRY(mio_surface_query_num_triangles, 1),
+    MIO_O_ENTRY(mio_surface_query_cast_rays, 4),
+    MIO_O_ENTRY(mio_surface_query_closest_points, 2),
+    MIO_O_ENTRY(mio_surface_query_free, 1),
+    MIO_O_ENTRY(mio_set_field_unit, 3),
+    MIO_O_ENTRY(mio_field_unit, 2),
+    MIO_O_ENTRY(mio_convert_units, 3),
+    MIO_O_ENTRY(mio_mesh_crs, 1),
+    MIO_O_ENTRY(mio_set_mesh_crs, 2),
+    MIO_O_ENTRY(mio_convert_coordinates_crs, 2),
+    MIO_O_ENTRY(mio_has_crs_provider, 0),
+    MIO_O_ENTRY(mio_mesh_boolean, 4),
+    MIO_O_ENTRY(mio_has_boolean_provider, 0),
+    MIO_O_ENTRY(mio_graph_partitioner_names, 0),
     MIO_O_ENTRY(mio_locate_points, 3),
     MIO_O_ENTRY(mio_repair, 9),
     MIO_O_ENTRY(mio_shrinkwrap, 9),

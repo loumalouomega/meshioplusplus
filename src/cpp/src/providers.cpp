@@ -59,6 +59,22 @@ TetMesherProvider make_netgen_provider();
 /// The MMG provider this build compiled in (providers/mmg/).
 RemesherProvider make_mmg_provider();
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+/// The METIS graph partitioner this build compiled in (providers/metis/).
+GraphPartitionerProvider make_metis_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+/// The Scotch graph partitioner this build compiled in (providers/scotch/).
+GraphPartitionerProvider make_scotch_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+/// The Manifold surface boolean provider this build compiled in (providers/manifold/).
+BooleanProvider make_manifold_provider();
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+/// The PROJ coordinate reference system provider this build compiled in (providers/proj/).
+CrsProvider make_proj_provider();
+#endif
 
 /// The external tetrahedral meshers found installed (`tetgen`, `gmsh`), run as
 /// separate processes (detail/external_mesher.cpp); none in WebAssembly.
@@ -103,6 +119,14 @@ struct ProvidersState {
         MIO_GUARDED_BY(mMutex);
     std::vector<std::shared_ptr<const ProfileSolidProvider>> mProfileRetained
         MIO_GUARDED_BY(mMutex);
+    /// The graph partitioner providers (roadmap 9.7.1), by name.
+    std::map<std::string, std::shared_ptr<const GraphPartitionerProvider>> mPartitioners
+        MIO_GUARDED_BY(mMutex);
+    std::vector<std::shared_ptr<const GraphPartitionerProvider>> mPartitionersRetained
+        MIO_GUARDED_BY(mMutex);
+    ProviderSlot<BooleanProvider> mBoolean MIO_GUARDED_BY(mMutex);
+    ProviderSlot<CrsProvider> mCrs MIO_GUARDED_BY(mMutex);
+    bool mPartitionersBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mProfileBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mExternalDone MIO_GUARDED_BY(mMutex) = false;
 };
@@ -265,6 +289,61 @@ std::vector<std::string> quad_remesher_names() {
     return names;
 }
 
+void add_graph_partitioner(GraphPartitionerProvider Provider) {
+    ProvidersState& r_state = providers_state();
+    auto p_new = std::make_shared<const GraphPartitionerProvider>(std::move(Provider));
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    if (t_loading_plugin && r_state.mPartitioners.count(p_new->mName))
+        return;
+    r_state.mPartitionersRetained.push_back(p_new);
+    r_state.mPartitioners[p_new->mName] = std::move(p_new);
+}
+
+void remove_graph_partitioner(const std::string& rName) noexcept {
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    r_state.mPartitioners.erase(rName);
+}
+
+std::shared_ptr<const GraphPartitionerProvider> graph_partitioner(
+    const std::string& rName) noexcept {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    const auto it = r_state.mPartitioners.find(rName);
+    return it == r_state.mPartitioners.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> graph_partitioner_names() {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    std::vector<std::string> names;
+    for (const auto& r_entry : r_state.mPartitioners)
+        names.push_back(r_entry.first);
+    return names;
+}
+
+void register_boolean_provider(BooleanProvider Provider) {
+    slot_register(&ProvidersState::mBoolean, std::move(Provider));
+}
+void unregister_boolean_provider() noexcept {
+    slot_unregister(&ProvidersState::mBoolean);
+}
+std::shared_ptr<const BooleanProvider> boolean_provider() noexcept {
+    return slot_get(&ProvidersState::mBoolean);
+}
+
+void register_crs_provider(CrsProvider Provider) {
+    slot_register(&ProvidersState::mCrs, std::move(Provider));
+}
+void unregister_crs_provider() noexcept {
+    slot_unregister(&ProvidersState::mCrs);
+}
+std::shared_ptr<const CrsProvider> crs_provider() noexcept {
+    return slot_get(&ProvidersState::mCrs);
+}
+
 std::vector<std::string> tet_mesher_names() {
     register_builtin_providers();
     ProvidersState& r_state = providers_state();
@@ -336,8 +415,9 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
             detail::dynlib_symbol(p_lib, "meshioplusplus_register_plugin"));
         if (!p_abi || !p_register) {
             detail::dynlib_close(p_lib);
-            return fail("it exports no meshioplusplus_plugin_abi_version / "
-                        "meshioplusplus_register_plugin");
+            return fail(
+                "it exports no meshioplusplus_plugin_abi_version / "
+                "meshioplusplus_register_plugin");
         }
         const int abi = p_abi();
         if (abi != MESHIOPLUSPLUS_ABI_VERSION) {
@@ -442,6 +522,37 @@ static void register_compiled_in_providers() noexcept {
 #else
     r_state.mRemesher.mBuiltinDone = true;
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_MANIFOLD
+    install(r_state.mBoolean, [] { return providers::make_manifold_provider(); });
+#else
+    r_state.mBoolean.mBuiltinDone = true;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_PROJ
+    install(r_state.mCrs, [] { return providers::make_proj_provider(); });
+#else
+    r_state.mCrs.mBuiltinDone = true;
+#endif
+    // The compiled-in graph partitioners, by name; never over one of that name.
+    if (!r_state.mPartitionersBuiltinDone) {
+        r_state.mPartitionersBuiltinDone = true;
+        const auto add_named = [&r_state](auto&& Make) {
+            try {
+                auto p_new = std::make_shared<const GraphPartitionerProvider>(Make());
+                if (r_state.mPartitioners.count(p_new->mName))
+                    return;
+                r_state.mPartitionersRetained.push_back(p_new);
+                r_state.mPartitioners[p_new->mName] = std::move(p_new);
+            } catch (...) {
+            }
+        };
+        (void)add_named;
+#ifdef MESHIOPLUSPLUS_HAS_METIS
+        add_named([] { return providers::make_metis_provider(); });
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_SCOTCH
+        add_named([] { return providers::make_scotch_provider(); });
+#endif
+    }
     // The installed external meshers, by name only: they never become the
     // default, so `backend=auto` keeps meaning Netgen, else the octree.
     if (!r_state.mExternalDone) {

@@ -40,6 +40,7 @@ Under `src/cpp/include/meshioplusplus/detail/`. Installed, so an inline body or 
 | `ghost_names.hpp` | The ghost, owner and global-id array names (`partition:ghost`, `partition:owner`, `partition:part`, `global:node_id`, `global:cell_id`, `vtkGhostType`, ...) every format and operation uses; `_ghosts.py` is its Python twin, kept in step by `tests/python/test_ghost_names.py` ([ghosts](./ghosts.md)). |
 | `mesh_carve.hpp` | A mesh split into named cell-index parts, for the multi-part writers. |
 | `provenance.hpp`, `length_unit.hpp` | The provenance record every writer renders; the length-unit field-data key and its accessors. |
+| `crs.hpp` | The `meshio:crs` field-data key and `mesh_crs`/`set_mesh_crs` ([units and CRS](./units.md)); LAS, UGRID netCDF and `convert_coordinates` read and write it through them. |
 
 ### Topology
 
@@ -80,6 +81,7 @@ Core-private: no installed header names them, so they change freely. The general
 | Header | Contents |
 | --- | --- |
 | `math_utils.hpp`, `geometry_utils.hpp`, `bounding_box_utils.hpp` | The Kratos-style utility classes `MathUtils` (including `SolveSymmetric3`, non-symmetric Cramer `Solve3`, `MIO_ALWAYS_INLINE` cofactor inverse `Invert3x3`, `PackTensor3x3`, and the order statistics `MedianUpper`, `QuantileNearest` and `PercentileLinear`), `GeometryUtils` (with `PointInPolygon2D`, `TetDihedralAnglesDeg` and `TriangleVertexRings`), `BoundingBoxUtils` (including `Empty` and infinity-seeded `FromPointsOrEmpty`) ([kernels](./geometry_kernels.md)). |
+| `cgns_units.hpp` | The SIDS units of a CGNS `DataArray_t` and `FieldUnit`: `cgns_unit_from_sids` (exponents, additional exponents, conversion scale and named units to a unit), `cgns_sids_exponents`/`cgns_sids_additional` and the SIDS unit factors; shared by the raw HDF5 and cgnslib readers ([CGNS](./formats/cgns.md#field-units)). |
 | `append_series.hpp` | `detail::append_series_write_step`: shared first-step write and subsequent-step scratch-extract-append loop for single-mesh series writers (`gmsh`, `unv`). |
 | `integer_precision.hpp` | `warn_integer_precision(format, mesh)`: the once-per-array warning that a format with no integer data field (EnSight, FRD, GiD, glTF, Marc T19, the Radioss and XPLT animations, CAE) stores an integer array above 2**24 as floating point; called by the registry's writers and by `registry_write_ex`, with the Python twin `_helpers._warn_integer_precision` ([integer widths](./id_widths.md)). |
 | `splitmix.hpp` | `splitmix64_mix` (the finalizer) and `SplitMix64` (`Next`, `NextUnit`): the seeded generators of `box_points` and `refine_patches`, `eigenmodes`' start vectors and the bucket table's slot hash. |
@@ -104,7 +106,7 @@ Core-private: no installed header names them, so they change freely. The general
 | `vtk_write_cell.hpp`, `vtk_hex_order.hpp` | The VTK cell type and node order a VTK writer writes a block as (`vtk_type_for_write`, `vtk_order_for_write`: VTK's own types, and the fixed-order high types as VTK Lagrange cells); VTK 9.1's edge order of higher-order hexahedra across file versions. |
 | `data_plumbing.hpp`, `subset_gather.hpp`, `staged_block.hpp` | Row plumbing of the topology operations (`compact_points_by_mask`, `replicate_parent_rows`, `append_rows`; `stack_padded_rows`, a multi-zone reader's points stacked with narrower zones zero-padded); the points-and-point_data gather `build_cell_subset` and `clean` share; an unchanged block staged and emitted. |
 | `gzip_deflate.hpp` | `gzip_compress`: one gzip member byte-identical to Python's `gzip.compress(data, mtime=0)`, so a native writer and its twin agree (libMesh `.gz`, OpenFOAM `writeCompression on`); `gzip_compress_available`. The reading side is `compressed_input.hpp`'s `decompress_bytes`. |
-| `always_inline.hpp` | `MIO_ALWAYS_INLINE` and `MIO_ALWAYS_INLINE_LAMBDA`, for a share the instruction gate shows moved its caller's code generation. |
+| `always_inline.hpp` | `MIO_ALWAYS_INLINE` and `MIO_ALWAYS_INLINE_LAMBDA`, for a share the instruction gate shows moved its caller's code generation; `MIO_NOINLINE`, for a cold branch whose inlined body costs its caller the hot path's inlining (`convert_coordinates`' CRS reprojection). |
 | `text_cursor.hpp`, `chunked_parse.hpp`, `row_writer.hpp`, `open_source.hpp`, `cow_source.hpp` | Text readers' lines, tokens and numbers; numbers parsed in parallel; ASCII rows formatted in parallel and streamed in order; a reader's file through `FileSource`; copy-on-write file bytes. |
 | `exact_weld.hpp`, `weld.hpp`, `node_table.hpp`, `utf8.hpp` | First-seen numbering of identical rows (STL, glTF, WKT); keep-first welding (`clean`, `merge`); the TetGen/Triangle `.node` table; UTF-8 encoding. |
 | `point_knn.hpp`, `tri_bvh.hpp`, `tri_pairs.hpp`, `tri_tri.hpp`, `bucket_build.hpp` | k-nearest points over a frozen grid; a triangle BVH; overlapping triangle pairs; exact triangle/triangle intersection; the grid build. `PointKnn::CountWithin` counts the points within a radius of a query, stopping at a limit (the radius outlier filter), and `PointKnn::WithinRadius` returns the sorted indices of all points within a radius (`deform_rbf` Wendland C2 support). |
@@ -144,6 +146,7 @@ Under `src/python/meshioplusplus/`.
 
 | Module | Contents |
 | --- | --- |
+| `_units.py` | `field_unit`/`set_field_unit`, `field_unit_from_text`/`field_unit_name` (the Python twins of `units.hpp`'s `field_unit_from_text` and `field_unit_name`, over `_UNIT_TABLE`, which `test_units_table.py` holds to the core's), the length-unit tables and `mesh_crs`/`set_mesh_crs`; the Selafin, MED and CGNS twins read and write units through them. |
 | `_helpers.py` | Format dispatch and registration (`register_format`, `read`, `write`, extension lookup), and `_warn_integer_precision`, the Python twin of `integer_precision.hpp`. |
 | `_fallback.py` | Whether a declined C++ fast path may fall back to its Python twin: `core_declined`, `core_op_declined`; `MESHIOPLUSPLUS_STRICT_CORE=1` makes every fallback an error. |
 | `_shims.py` | `plain_shims`, `write_shim`, `time_values_shim` (guarded by `is_buffer`), `series_read_shim`, `series_writer_class`, `series_shims`, `dispatch_write`, `drawing_read_shim` and `vtk_xml_shims`, the read, time-values, write and series-writer shims shared by format packages. |
@@ -156,3 +159,5 @@ Under `src/python/meshioplusplus/`.
 | `_cli/_common.py` | The CLI's argument groups and value parsers (`add_box_args`, `add_transfer_io_args`, `parse_bounds`, `parse_ints`, `split_csv`, …). |
 | `mcp/_server.py`, `mcp/_tools.py` | The MCP server's `_forward` decorator and the tools' `_run_op`. |
 | `_pipeline_table.py`, `_format_table.py` | Generated by `tools/gen_pipeline_table.py` and `tools/gen_format_table.py`; edit their sources, not them. `_pipeline_table.KEY_DEFAULTS` holds each step's typed keys with their kinds and defaults, which the ParaView plugin's dedicated filters expose. |
+
+The installed `operations/units.hpp` also carries the format-facing helpers `field_unit_from_text` (a file's unit string, case-insensitive, `m3` read as `m^3`) and `field_unit_name` (the reverse lookup), which the Selafin, MED and CGNS readers and writers share; `operations/surface_query.hpp`'s `SurfaceQuery` is the one place a triangle soup with its ray and nearest-point hierarchies is built for reuse, and `cast_rays` runs through it.

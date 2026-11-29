@@ -79,6 +79,7 @@ from .. import (
     contact_pairs,
     convert_cells,
     convert_coordinates,
+    convert_units,
     convex_hull,
     crop,
     cube_sphere,
@@ -153,6 +154,7 @@ from .. import match_periodic_nodes
 from .. import measure as _measure_op
 from .. import (
     merge,
+    mesh_boolean,
     mesh_cad_surface,
     mesh_domain,
     metric_from_hessian,
@@ -230,6 +232,7 @@ from .. import (
     split_interface,
     streamlines,
     subdivide,
+    subdivide_surface,
     subsample_points,
     surface_watertight_check,
     tensor_invariants,
@@ -4814,11 +4817,12 @@ def tool_convert_coordinates(
     arrays=None,
     inverse=False,
     record_coordinates=True,
+    target_crs=None,
     input_format=None,
     output_format=None,
 ):
     """Positions, vector and tensor fields in cylindrical or spherical
-    components about an axis."""
+    components about an axis, or CRS reprojection."""
     mesh = _load(input_path, input_format)
     out, report = convert_coordinates(
         mesh,
@@ -4829,6 +4833,7 @@ def tool_convert_coordinates(
         arrays=list(arrays or []),
         inverse=inverse,
         record_coordinates=record_coordinates,
+        target_crs=target_crs,
         return_report=True,
     )
     return _result(
@@ -6040,8 +6045,10 @@ def tool_convert_cells(
     output_format=None,
     mode="linearize",
     record_parent_ids=False,
+    order=2,
+    full=False,
 ):
-    """Convert the element representation (linearize | simplexify | elevate)."""
+    """Convert the element representation (linearize | simplexify | elevate | reduce)."""
     return _run_op(convert_cells, locals(), report=False)
 
 
@@ -6054,6 +6061,56 @@ def tool_subdivide(
 ):
     """Polyhedrally refine: one polyhedral child per 3D cell face."""
     return _run_op(subdivide, locals(), report=False)
+
+
+def tool_subdivide_surface(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    scheme="loop",
+    levels=1,
+    crease_angle=60.0,
+    preserve_boundary=True,
+    interpolate_point_data=True,
+    record_parent_ids=False,
+):
+    """Smooth Loop or Catmull-Clark subdivision of a surface mesh."""
+    return _run_op(subdivide_surface, locals(), report=True)
+
+
+def tool_convert_units(
+    input_path,
+    output_path,
+    input_format=None,
+    output_format=None,
+    system="SI",
+    strict=True,
+):
+    """Convert mesh coordinates and declared physical fields to a consistent unit system."""
+    return _run_op(convert_units, locals(), report=True)
+
+
+def tool_mesh_boolean(
+    input_path_a,
+    input_path_b,
+    output_path,
+    op="union",
+    backend="",
+    input_format_a=None,
+    input_format_b=None,
+    output_format=None,
+):
+    """Compute a watertight surface boolean (union, difference, intersection)."""
+    a = _load(input_path_a, input_format_a)
+    b = _load(input_path_b, input_format_b)
+    out, report = mesh_boolean(a, b, op=op, backend=backend, return_report=True)
+    return _result(
+        _store(out, output_path, output_format),
+        out,
+        backend=report["backend"],
+        num_triangles=int(report["num_triangles"]),
+    )
 
 
 def tool_tessellate(
@@ -6180,6 +6237,7 @@ def tool_refine(
     closure="redgreen",
     record_levels=False,
     record_hierarchy=False,
+    undo_green_first=False,
 ):
     """Subdivide cells into same-type children, all or a selected subset."""
     return _run_op(refine, locals(), report=False)
@@ -6696,6 +6754,7 @@ def tool_partition(
     weights=None,
     output_dir=None,
     name_template="{stem}_part{part}.vtu",
+    connected_parts=False,
 ):
     """Partition into exactly nparts balanced pieces; writes one file per part,
     or one ``.pvtu``/``.pvtp`` index over every part (a ``name_template`` with
@@ -6724,6 +6783,7 @@ def tool_partition(
         record_ids=record_ids,
         ghost_layers=ghost_layers,
         weights=weights,
+        connected_parts=connected_parts,
     )
     stem = os.path.splitext(os.path.basename(resolved_in))[0]
     out_dir = output_dir if output_dir is not None else os.path.dirname(resolved_in)
@@ -6804,14 +6864,15 @@ def tool_filter_points(
     min_neighbors=4,
     voxel_size=0.0,
     min_distance=0.0,
+    voxel_mode="nearest",
 ):
     """Remove outliers from, and thin, a point cloud.
 
     Steps run in order and are off at 0: statistical outlier removal
     (statistical_k, std_ratio), radius outlier removal (radius, min_neighbors),
-    voxel thinning (voxel_size) and Poisson-disk thinning (min_distance). The
-    output is the surviving points as a point cloud; the report counts what each
-    step removed.
+    voxel thinning (voxel_size, voxel_mode='nearest'|'average') and Poisson-disk
+    thinning (min_distance). The output is the surviving points as a point
+    cloud; the report counts what each step removed.
     """
     mesh = _load(input_path, input_format, readonly=True)
     out, report = _filter_points_op(
@@ -6822,6 +6883,7 @@ def tool_filter_points(
         min_neighbors=min_neighbors,
         voxel_size=voxel_size,
         min_distance=min_distance,
+        voxel_mode=voxel_mode,
         return_report=True,
     )
     report.pop("point_map", None)
@@ -6838,6 +6900,7 @@ def tool_cast_rays(
     direction=None,
     max_distance=0.0,
     region=None,
+    all_hits=False,
 ):
     """Shoot rays at a surface and write the hit points.
 
@@ -6857,6 +6920,7 @@ def tool_cast_rays(
         _directions_of(rays, direction),
         max_distance=max_distance,
         region=region,
+        all_hits=all_hits,
     )
     out = _hits_mesh(res)
     report = {"num_rays": int(len(res["hit"])), "num_hits": int(res["num_hits"])}
@@ -7227,19 +7291,24 @@ def tool_project_to_cad(
 
 
 def tool_undo_green(
-    coarse_path,
     fine_path,
     output_path,
+    coarse_path=None,
     coarse_format=None,
     fine_format=None,
     output_format=None,
 ):
     """Restore the fine mesh's transitional (green) cells to their original
-    parent, read verbatim from the coarse mesh (a prior refine() input).
-    Returns num_groups_undone/num_cells_removed alongside the mesh summary."""
-    coarse = _load(coarse_path, coarse_format)
+    parent, read verbatim from the coarse mesh (a prior refine() input), or,
+    with no coarse_path, from the fine mesh's own refine:cell_id/parent_id
+    hierarchy. Returns num_groups_undone/num_cells_removed alongside the mesh
+    summary."""
     fine = _load(fine_path, fine_format)
-    out, report = undo_green(coarse, fine, return_report=True)
+    if coarse_path is None:
+        out, report = undo_green(fine, return_report=True)
+    else:
+        coarse = _load(coarse_path, coarse_format)
+        out, report = undo_green(coarse, fine, return_report=True)
     return _result(_store(out, output_path, output_format), out, **report)
 
 
@@ -9496,6 +9565,30 @@ TOOL_REGISTRY = OrderedDict(
         (
             "convert_cells",
             {"fn": tool_convert_cells, "wraps": ("convert_cells",), "gated": None},
+        ),
+        (
+            "subdivide_surface",
+            {
+                "fn": tool_subdivide_surface,
+                "wraps": ("subdivide_surface",),
+                "gated": None,
+            },
+        ),
+        (
+            "convert_units",
+            {
+                "fn": tool_convert_units,
+                "wraps": ("convert_units",),
+                "gated": None,
+            },
+        ),
+        (
+            "mesh_boolean",
+            {
+                "fn": tool_mesh_boolean,
+                "wraps": ("mesh_boolean",),
+                "gated": None,
+            },
         ),
         (
             "tessellate",

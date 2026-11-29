@@ -19,6 +19,10 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [bzip2](https://sourceware.org/bzip2/) | 1.0.8 | bzip2-1.0.6 (BSD-style) | yes (Linux, macOS; static) | no |
 | [KaHIP](https://kahip.github.io/) | 3.25 | MIT | yes (Linux, macOS; static) | no |
 | [CutCells](https://github.com/sclaus2/CutCells) | 0.5.0 (commit `3ccd9b0`, `build/deps-pins.sh`) | MIT (ships VTK-derived clip tables under BSD-3-Clause) | yes (Linux, macOS; static) | no |
+| [Manifold](https://github.com/elalish/manifold) | 3.5.5 (`build/deps-pins.sh`) | Apache-2.0 | add-on wheel only (`meshioplusplus-manifold`, static) | no |
+| [PROJ](https://proj.org/) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_PROJ=ON`) | MIT | no | no |
+| [METIS](https://github.com/KarypisLab/METIS) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_METIS=ON`) | Apache-2.0 | no | no |
+| [Scotch](https://gitlab.inria.fr/scotch/scotch) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_SCOTCH=ON`) | CeCILL-C | no | no |
 | [Eigen](https://eigen.tuxfamily.org/) (submodule; header-only) | 3.4-dev | MPL-2.0 | yes (Linux, macOS) | no |
 | [libomp](https://openmp.llvm.org/) (macOS wheels; expected as a shared library, to confirm) | the Homebrew release at build time | to confirm | yes (macOS) | no |
 

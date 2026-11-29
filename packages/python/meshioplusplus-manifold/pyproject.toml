@@ -1,0 +1,26 @@
+[build-system]
+requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==20.2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "meshioplusplus-manifold"
+version = "20.2.0"
+description = "Manifold surface booleans for meshio++: mesh_boolean's union, difference and intersection"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT AND Apache-2.0"
+license-files = ["LICENSE", "LICENSE-MANIFOLD"]
+dependencies = ["meshioplusplus==20.2.0"]
+
+[project.entry-points."meshioplusplus.plugins"]
+manifold = "meshioplusplus_manifold"
+
+[tool.scikit-build]
+minimum-version = "0.11"
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["src/meshioplusplus_manifold"]
+cmake.source-dir = "../../.."
+cmake.build-type = "Release"
+
+[tool.scikit-build.cmake.define]
+MESHIOPLUSPLUS_ADDON = "manifold"

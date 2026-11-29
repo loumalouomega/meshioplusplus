@@ -34,6 +34,10 @@ meshioplusplus.write("out.slf", mesh)
 
 A 2-D double-precision (`SERAFIND`) file with one step: one triangle or quad block, every floating-point point data array as a variable (names and units cut to 16 characters), `selafin:ipobo` when present (0 otherwise), and the time from `field_data["meshio:time"]` (0 otherwise). Any other mesh is refused by name. Both engines write the same bytes.
 
+## Units {#units}
+
+A variable's unit, when it names a known unit (`m`, `M/S`, `KG/M3`, `MPa`: case is ignored and a digit after a letter is an exponent), is also read as the shared `field_data["meshio:unit:<name>"]` ([units](/units)), so `convert_units` sees it; `selafin:unit:<name>` keeps the file's own spelling. A write of a variable with no `selafin:unit:<name>` states its declared `meshio:unit:<name>` by name. Both engines.
+
 ## Verification
 
 Single- and double-precision, dated, multi-step, truncated and 3-D prism files are built in `tests/python/test_selafin.py` from the layout above; no TELEMAC-written `r2d_*.slf` has been read yet (TELEMAC's examples are GPL data, so they are not copied here).

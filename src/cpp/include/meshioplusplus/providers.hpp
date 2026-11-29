@@ -203,6 +203,91 @@ MESHIOPLUSPLUS_API std::shared_ptr<const QuadRemesherProvider> quad_remesher(
 /// The names of every registered quad remesher, sorted.
 MESHIOPLUSPLUS_API std::vector<std::string> quad_remesher_names();
 
+/// Input to a graph partitioner provider (roadmap 9.7.1): a symmetric CSR dual graph.
+struct GraphPartitionerRequest {
+    const std::int64_t* mpXadj = nullptr;    ///< Row offsets, length `mNumVertices + 1`.
+    const std::int64_t* mpAdjncy = nullptr;  ///< Neighbour vertex ids.
+    std::size_t mNumVertices = 0;            ///< Number of graph vertices (cells).
+    int mNParts = 2;                         ///< Number of parts (>= 1).
+    double mImbalance = 0.03;                ///< Allowed imbalance fraction in (0, 1).
+    int mMode = 1;                           ///< Quality mode: 0 = Fast, 1 = Eco, 2 = Strong.
+    int mSeed = 0;                           ///< Deterministic seed.
+    const std::int64_t* mpWeights =
+        nullptr;  ///< Optional positive vertex weights (length `mNumVertices`).
+};
+
+/// A graph partitioner provider (KaHIP, METIS, Scotch, or a plugin; roadmap 9.7.1).
+struct GraphPartitionerProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Returns per-vertex part ids in `[0, rReq.mNParts)`.
+    std::function<std::vector<std::int64_t>(const GraphPartitionerRequest&)> mPartition;
+};
+
+/// Registers a graph partitioner under its `mName`, replacing any earlier one of that name.
+MESHIOPLUSPLUS_API void add_graph_partitioner(GraphPartitionerProvider Provider);
+/// Removes the graph partitioner named `rName`.
+MESHIOPLUSPLUS_API void remove_graph_partitioner(const std::string& rName) noexcept;
+/// The graph partitioner named `rName`, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const GraphPartitionerProvider> graph_partitioner(
+    const std::string& rName) noexcept;
+/// The names of every registered graph partitioner, sorted.
+MESHIOPLUSPLUS_API std::vector<std::string> graph_partitioner_names();
+
+/// Input to a surface boolean provider (roadmap 9.1.3).
+struct BooleanRequest {
+    std::int32_t mOp = 0;  ///< 0 = Union, 1 = Difference, 2 = Intersection.
+    std::vector<std::array<double, 3>> mPointsA;
+    std::vector<std::array<std::int64_t, 3>> mTrianglesA;
+    std::vector<std::array<double, 3>> mPointsB;
+    std::vector<std::array<std::int64_t, 3>> mTrianglesB;
+};
+
+/// Output from a surface boolean provider.
+struct BooleanReply {
+    std::vector<std::array<double, 3>> mPoints;
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+};
+
+/// A surface boolean provider (e.g. Manifold, Apache-2.0; roadmap 9.1.3).
+struct BooleanProvider {
+    std::string mName;
+    std::string mVersion;
+    std::function<BooleanReply(const BooleanRequest&)> mBoolean;
+};
+
+/// Registers `Provider` as the surface boolean backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_boolean_provider(BooleanProvider Provider);
+/// Removes the registered surface boolean backend.
+MESHIOPLUSPLUS_API void unregister_boolean_provider() noexcept;
+/// The registered surface boolean backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const BooleanProvider> boolean_provider() noexcept;
+
+/// Input to a coordinate reference system provider (roadmap 9.10.2): the
+/// points, in the source CRS's axis order normalised for visualisation
+/// (easting/longitude first), moved in place.
+struct CrsRequest {
+    std::string mSourceCrs;  ///< `EPSG:<code>`, WKT2 or a PROJ string.
+    std::string mTargetCrs;  ///< Same forms as `mSourceCrs`.
+    std::vector<std::array<double, 3>> mPoints;
+};
+
+/// A coordinate reference system provider (e.g. PROJ, MIT; roadmap 9.10.2).
+/// `mTransform` returns the transformed points, in the order given; it throws
+/// on a CRS it cannot resolve or a point it cannot transform.
+struct CrsProvider {
+    std::string mName;
+    std::string mVersion;
+    std::function<std::vector<std::array<double, 3>>(const CrsRequest&)> mTransform;
+};
+
+/// Registers `Provider` as the CRS backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_crs_provider(CrsProvider Provider);
+/// Removes the registered CRS backend (the builtin is not re-registered).
+MESHIOPLUSPLUS_API void unregister_crs_provider() noexcept;
+/// The registered CRS backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const CrsProvider> crs_provider() noexcept;
+
 /// Registers `Provider` as the remesher, replacing any earlier one.
 MESHIOPLUSPLUS_API void register_remesher(RemesherProvider Provider);
 /// Removes the registered remesher (the builtin is not re-registered).
@@ -241,14 +326,16 @@ MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcep
 
 /// Loads one plugin. Returns whether it registered; on failure it returns false
 /// and, when @p pError is given, says why. Never throws.
-MESHIOPLUSPLUS_API bool load_plugin(const std::string& rPath, std::string* pError = nullptr) noexcept;
+MESHIOPLUSPLUS_API bool load_plugin(const std::string& rPath,
+                                    std::string* pError = nullptr) noexcept;
 
 /// Loads every plugin named by @p rPaths (libraries, or directories searched for
 /// `meshioplusplus_plugin_*` libraries). Returns how many registered.
 MESHIOPLUSPLUS_API int load_plugins(const std::string& rPaths) noexcept;
 
 /// Registers the providers this build compiled in (`-DMESHIOPLUSPLUS_WITH_OCCT`,
-/// `_WITH_NETGEN`, `_WITH_MMG`).
+/// `_WITH_NETGEN`, `_WITH_MMG`, `_WITH_METIS`, `_WITH_SCOTCH`, `_WITH_MANIFOLD`,
+/// `_WITH_PROJ`).
 /// Idempotent, cheap after the first call, and called by every capability
 /// query; it never overrides a provider that is already registered.
 MESHIOPLUSPLUS_API void register_builtin_providers() noexcept;

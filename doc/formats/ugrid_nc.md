@@ -35,6 +35,10 @@ meshioplusplus.write("out.nc", mesh)
 
 A netCDF-4 file with one topology `mesh` (2-D, or 1-D when the mesh has only lines): `mesh_node_x`, `mesh_node_y` (and `mesh_node_z` when any z is non-zero), `mesh_face_nodes` from the triangle, quad and polygon blocks (`_FillValue` -1, `start_index` 0) and `mesh_edge_nodes` from the line blocks. Point data are `node` variables, cell data `face` variables, and the line-block part of a cell data array an `edge` variable `<name>_edge` carrying `meshioplusplus_name`. Names are made netCDF-safe (the original kept in `meshioplusplus_name`). Volume and other cells are refused by name. One step is written; a series writer is not there yet.
 
+## Georeferencing {#crs}
+
+The CF `grid_mapping` variable the node coordinates name is read as `field_data["meshio:crs"]` ([units and CRS](/units)): its `crs_wkt` or `spatial_ref`, else `epsg_code`/`EPSG_code` text, else an integer `epsg` as `EPSG:<code>`. A write of a mesh with a CRS adds a scalar `mesh_crs` grid-mapping variable (`crs_wkt` for WKT; `epsg_code` and `epsg` for an EPSG code) and names it in every coordinate variable's `grid_mapping`. Both engines.
+
 ## Verification
 
 xugrid (0.15) opens a file meshio++ wrote, and meshio++ reads the file xugrid writes back (`tests/python/test_ugrid_nc.py`); the mixed, transposed, 1-based and time-dependent layouts are built in the tests with netCDF4. No Delft3D-FM `_map.nc` has been read yet.

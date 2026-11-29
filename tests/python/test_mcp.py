@@ -2610,7 +2610,15 @@ _NOT_TOOLS = {
     "write_points_cells",  # constructor variant of write(); convert covers I/O
     "register_format",
     "deregister_format",
+    "CancelledError",  # exception class (roadmap 9.16)
+    "CancelToken",  # in-memory cooperative cancellation handle (roadmap 9.16)
+    "progress_context",  # in-memory thread-local progress callback guard (roadmap 9.16)
     "partition_labels",  # in-memory variant of partition
+    # An in-memory query handle (roadmap 9.3.2): it exists to be reused across
+    # batches in one process; the cast_rays tool covers the file-level use.
+    "SurfaceQuery",
+    "graph_partitioner_names",  # capability probe; partition takes the names
+    "has_crs_provider",  # capability probe; convert_coordinates reports the error
     "apply_operations",  # in-memory variant of the pipeline tool
     "complex_pairs",  # in-memory numpy helper; data_info reports complex pairs
     "to_complex",  # in-memory complex128 numpy view
@@ -2705,6 +2713,12 @@ _NOT_TOOLS = {
     "WriteError",
     "topological_dimension",
     "__version__",
+    # In-memory metadata helpers and provider capability queries (same as length_unit).
+    "field_unit",
+    "set_field_unit",
+    "mesh_crs",
+    "set_mesh_crs",
+    "has_boolean_provider",
 }
 
 

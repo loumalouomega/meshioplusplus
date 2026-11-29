@@ -69,6 +69,10 @@ Volume elements (6-9) get **zero-filled** boundary tags — UGRID has no per-vol
 - Boundary tags on write come from the first integer `cell_data` array found (warns if more than one candidate exists); defaults to all-`1` if none.
 - 4-byte-float variants (`b4`/`lb4`/`r4`/`lr4`) inherently have lower round-trip precision than the 8-byte variants — reflected in the test suite's looser tolerance for those flavours.
 
+## Georeferencing {#crs}
+
+AFLR's UGRID has no CRS or unit field, so `meshio:crs` and `meshio:unit:<array>` ([units and CRS](/units)) are not written; the netCDF UGRID conventions ([ugrid_nc](/formats/ugrid_nc)) carry a CRS.
+
 ## Notes
 
 - `tests/python/meshes/ugrid/pyra_cube.ugrid` (ascii) — a unit cube split into 6 pyramids; used to verify the pyramid permutation via a signed-volume sum (≈1.0).
