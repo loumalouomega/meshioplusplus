@@ -25,6 +25,7 @@
 #include "freeform_adaptive.hpp"
 #include "surface_validate.hpp"
 #include "thb_spline.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -78,9 +79,7 @@ FreeformAcceptance freeform_accept(const BsplineSurface& rS, const std::vector<P
         const double d = bspline_project(rS, rPts[v].data(), rU[v], rV[v]);
         BsplineEval e;
         bspline_eval(rS, rU[v], rV[v], 1, e);
-        const double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                             e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                             e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        const auto n = MathUtils::Cross(e.mSu, e.mSv);
         const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         const double side = ln > 0.0
                                 ? ((rPts[v][0] - e.mS[0]) * n[0] + (rPts[v][1] - e.mS[1]) * n[1] +

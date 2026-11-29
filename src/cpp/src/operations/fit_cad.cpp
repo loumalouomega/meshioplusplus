@@ -73,7 +73,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "../detail/math_utils.hpp"
-
+#include "../detail/bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -373,8 +373,8 @@ void fcn_report_refined(const FcnRefined& rRefined, const Mesh& rWork, FitCadRes
     rResult.mExplainedAreaFraction = r.mExplainedAreaFraction;
     for (const char* name :
          {kRefinePatchIdName, kRefinePatchProxyName, kRefinePatchIterationsName,
-          kRefinePatchRmsName, kRefinePatchMaxName, kRefinePatchCellsName,
-          kRefinePatchDemotionName, kRefineExplainedAreaName, kRefineHausdorffName})
+          kRefinePatchRmsName, kRefinePatchMaxName, kRefinePatchCellsName, kRefinePatchDemotionName,
+          kRefineExplainedAreaName, kRefineHausdorffName})
         if (rWork.HasFieldData(name))
             rResult.mMesh.AddFieldData(name, rWork.FieldData(name));
 }
@@ -403,6 +403,16 @@ struct FcnFreeform {
     std::int64_t mNumCoupledRegions = 0;
 };
 
+// The box of the closed facets' nodes.
+detail::BoundingBox3 fcn_node_box(const detail::ClosedFacets& rFc) {
+    detail::BoundingBox3 box = detail::BoundingBoxUtils::Empty();
+    for (std::int64_t v : rFc.mNodes) {
+        const double* p = &rFc.mXyz[static_cast<std::size_t>(v) * 3];
+        detail::BoundingBoxUtils::Expand(box, {p[0], p[1], p[2]});
+    }
+    return box;
+}
+
 // The tolerance the native writer will apply: as `step_brep_write` takes it.
 double fcn_tolerance(const Mesh& rMesh, const detail::ClosedFacets& rFc, double Requested) {
     if (Requested > 0.0)
@@ -427,14 +437,7 @@ double fcn_tolerance(const Mesh& rMesh, const detail::ClosedFacets& rFc, double 
     }
     if (largest > 0.0)
         return 3.0 * largest;
-    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-    for (std::int64_t v : rFc.mNodes)
-        for (int j = 0; j < 3; ++j) {
-            lo[j] = std::min(lo[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-            hi[j] = std::max(hi[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-        }
-    return 1e-3 * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                            (hi[2] - lo[2]) * (hi[2] - lo[2]));
+    return 1e-3 * detail::BoundingBoxUtils::Diagonal(fcn_node_box(rFc));
 }
 
 // Facets as local triangles (polygons fanned), points renumbered in the order
@@ -533,16 +536,7 @@ std::vector<FcnRegionNetwork> fcn_networks(const detail::ClosedFacets& rFc,
                                            const std::vector<std::vector<std::size_t>>& rItems,
                                            const FitCadOptions& rOptions, double Tol) {
     double diag = 0.0;
-    {
-        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-        for (std::int64_t v : rFc.mNodes)
-            for (int j = 0; j < 3; ++j) {
-                lo[j] = std::min(lo[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-                hi[j] = std::max(hi[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-            }
-        diag = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                         (hi[2] - lo[2]) * (hi[2] - lo[2]));
-    }
+    { diag = detail::BoundingBoxUtils::Diagonal(fcn_node_box(rFc)); }
     detail::EdgeUseTable<std::int64_t> edge_item;
     detail::UnionFind<std::size_t> sets(rItems.size());
     const auto find = [&](std::size_t A) { return sets.Find(A); };
@@ -1654,8 +1648,7 @@ const Mesh* native_prepare(const Mesh& rMesh, Mesh& rOwned, const FitCadOptions&
     return fcn_prepare(rMesh, rOwned, rOptions, rRefined);
 }
 
-void native_report_refined(const FcnRefined& rRefined, const Mesh& rWork,
-                           FitCadResult& rResult) {
+void native_report_refined(const FcnRefined& rRefined, const Mesh& rWork, FitCadResult& rResult) {
     fcn_report_refined(rRefined, rWork, rResult);
 }
 
@@ -1694,7 +1687,6 @@ std::vector<std::vector<std::size_t>> native_resegment(const ClosedFacets& rFc,
 }
 
 }  // namespace detail
-
 
 // One build of the solid, as `fit_cad` makes it: the options checked, the
 // backend chosen, the freeform modes' general fit run first. `fit_cad` adds the
@@ -1835,8 +1827,9 @@ FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
     if (keep_on)
         return on;
     if (!on.mValid)
-        log::warn("fit_cad: the constrained primitives give a solid that is not valid; the "
-                  "unconstrained solid is returned");
+        log::warn(
+            "fit_cad: the constrained primitives give a solid that is not valid; the "
+            "unconstrained solid is returned");
     else
         log::warn(
             "fit_cad: the constrained primitives demote {} patch(es) against {} for the "

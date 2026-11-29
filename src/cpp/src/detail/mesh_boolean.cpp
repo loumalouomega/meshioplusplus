@@ -46,6 +46,7 @@
 #include "tri_pairs.hpp"
 #include "tri_tri.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -584,16 +585,13 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
         const MbSurface sb = mb_surface(rB, "B");
 
         // The bounding box of both, for the point grid and the rays.
-        Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        BoundingBox3 box = BoundingBoxUtils::Empty();
         for (const MbSurface* p_s : {&sa, &sb})
             for (const Vec3& r_p : p_s->mP)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    lo[k] = std::min(lo[k], r_p[k]);
-                    hi[k] = std::max(hi[k], r_p[k]);
-                }
-        const double diag =
-            std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                      (hi[2] - lo[2]) * (hi[2] - lo[2]));
+                BoundingBoxUtils::Expand(box, r_p);
+        const double diag = BoundingBoxUtils::Diagonal(box);
+        const Vec3& lo = box.mMin;
+        const Vec3& hi = box.mMax;
         MbStore store(std::max(diag * 1e-9, 1e-300));
         std::vector<std::int64_t> ida(sa.mP.size()), idb(sb.mP.size());
         for (std::size_t i = 0; i < sa.mP.size(); ++i)

@@ -617,7 +617,7 @@ LmFile lm_parse(const std::string& rText, bool Xdr) {
 
 // --- geometry for carrying a side down to refined children ------------------------
 
-using LmPoint = std::array<double, 3>;
+using LmPoint = detail::Vec3;
 
 // Whether `rQ` lies on the (flat) side whose corners are `rP`: on the segment
 // for two corners, else on the plane and inside the triangle or quad.

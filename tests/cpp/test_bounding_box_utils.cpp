@@ -96,3 +96,19 @@ TEST(BoundingBoxUtils, FromPointsOrEmptyPreservesInvertedEmptyAndFiniteBounds) {
     EXPECT_EQ(box.mMin, (Vec3{-4.0, -3.0, 0.5}));
     EXPECT_EQ(box.mMax, (Vec3{1.0, 5.0, 2.0}));
 }
+
+TEST(BoundingBoxUtils, FlatBoxExpandsAndMerges) {
+    using meshioplusplus::detail::FlatBox;
+    FlatBox a = BoundingBoxUtils::EmptyFlat();
+    const double pts[2][3] = {{1, 2, 3}, {-1, 5, 0}};
+    for (const auto& p : pts)
+        for (std::size_t d = 0; d < 3; ++d)
+            BoundingBoxUtils::ExpandAxis(a, d, p[d]);
+    EXPECT_EQ(a, (FlatBox{-1, 2, 0, 1, 5, 3}));
+    FlatBox b = BoundingBoxUtils::EmptyFlat();
+    BoundingBoxUtils::ExpandAxis(b, 0, 7.0);
+    BoundingBoxUtils::MergeFlat(a, b);
+    EXPECT_EQ(a[0], -1.0);
+    EXPECT_EQ(a[3], 7.0);
+    EXPECT_EQ(a[4], 5.0);
+}

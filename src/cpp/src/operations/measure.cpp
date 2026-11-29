@@ -43,6 +43,7 @@
 #include "meshioplusplus/operations/transform.hpp"
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -59,27 +60,14 @@ constexpr double kMsParallel = 1e-9;  // |sin| below which directions are parall
     throw std::invalid_argument(std::string(kMsPrefix) + rWhy);
 }
 
-double ms_dot(const Vec3& rA, const Vec3& rB) {
-    return rA[0] * rB[0] + rA[1] * rB[1] + rA[2] * rB[2];
-}
 Vec3 ms_add(const Vec3& rA, const Vec3& rB, double S = 1.0) {
     return {rA[0] + S * rB[0], rA[1] + S * rB[1], rA[2] + S * rB[2]};
-}
-Vec3 ms_sub(const Vec3& rA, const Vec3& rB) {
-    return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
 }
 Vec3 ms_scale(const Vec3& rA, double S) {
     return {S * rA[0], S * rA[1], S * rA[2]};
 }
-Vec3 ms_cross(const Vec3& rA, const Vec3& rB) {
-    return {rA[1] * rB[2] - rA[2] * rB[1], rA[2] * rB[0] - rA[0] * rB[2],
-            rA[0] * rB[1] - rA[1] * rB[0]};
-}
-double ms_norm(const Vec3& rA) {
-    return std::sqrt(ms_dot(rA, rA));
-}
 Vec3 ms_unit(const Vec3& rA) {
-    const double n = ms_norm(rA);
+    const double n = detail::MathUtils::Norm(rA);
     return n > 0.0 ? ms_scale(rA, 1.0 / n) : Vec3{0.0, 0.0, 0.0};
 }
 
@@ -176,7 +164,7 @@ std::vector<std::string> ms_names(const JsonValue& rObj, const char* pKey,
 // --- geometry -----------------------------------------------------------------
 
 double ms_point_line(const Vec3& rP, const Vec3& rA, const Vec3& rD) {
-    return ms_norm(ms_cross(ms_sub(rP, rA), rD));
+    return detail::MathUtils::Norm(detail::MathUtils::Cross(detail::MathUtils::Sub(rP, rA), rD));
 }
 
 // The axis' ends: its points' extent along the axis (the point alone without).
@@ -185,8 +173,10 @@ std::pair<Vec3, Vec3> ms_axis_ends(const MeasureElement& rE) {
         return {rE.mPoint, rE.mPoint};
     double lo = std::numeric_limits<double>::infinity(), hi = -lo;
     for (std::size_t i = 0; i + 2 < rE.mPoints.size(); i += 3) {
-        const double t = ms_dot(
-            ms_sub({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rE.mPoint), rE.mDir);
+        const double t = detail::MathUtils::Dot(
+            detail::MathUtils::Sub({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]},
+                                   rE.mPoint),
+            rE.mDir);
         lo = std::min(lo, t);
         hi = std::max(hi, t);
     }
@@ -197,7 +187,8 @@ std::pair<Vec3, Vec3> ms_axis_ends(const MeasureElement& rE) {
 double ms_spread(const MeasureElement& rE, const Vec3& rM) {
     double lo = std::numeric_limits<double>::infinity(), hi = -lo;
     for (std::size_t i = 0; i + 2 < rE.mPoints.size(); i += 3) {
-        const double t = ms_dot({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rM);
+        const double t =
+            detail::MathUtils::Dot({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rM);
         lo = std::min(lo, t);
         hi = std::max(hi, t);
     }
@@ -206,8 +197,8 @@ double ms_spread(const MeasureElement& rE, const Vec3& rM) {
 
 // A unit vector perpendicular to rD, from rV when it is not parallel.
 Vec3 ms_perp(const Vec3& rD, const Vec3& rV) {
-    const Vec3 w = ms_sub(rV, ms_scale(rD, ms_dot(rV, rD)));
-    if (ms_norm(w) > kMsParallel)
+    const Vec3 w = detail::MathUtils::Sub(rV, ms_scale(rD, detail::MathUtils::Dot(rV, rD)));
+    if (detail::MathUtils::Norm(w) > kMsParallel)
         return ms_unit(w);
     Vec3 e1{}, e2{};
     detail::lsq_frame(rD.data(), e1.data(), e2.data());
@@ -386,37 +377,42 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& a = Get(of[0], where);
         const MeasureElement& b = Get(of[1], where);
         if (a.mKind == ElementKind::Plane && b.mKind == ElementKind::Plane) {
-            const Vec3 u = ms_cross(a.mDir, b.mDir);
-            const double s = ms_norm(u);
+            const Vec3 u = detail::MathUtils::Cross(a.mDir, b.mDir);
+            const double s = detail::MathUtils::Norm(u);
             if (s < kMsParallel)
                 ms_refuse(where + ": the planes are parallel");
-            const double d1 = ms_dot(a.mDir, a.mPoint), d2 = ms_dot(b.mDir, b.mPoint);
-            const Vec3 p = ms_scale(
-                ms_add(ms_scale(ms_cross(b.mDir, u), d1), ms_scale(ms_cross(u, a.mDir), d2)),
-                1.0 / (s * s));
+            const double d1 = detail::MathUtils::Dot(a.mDir, a.mPoint),
+                         d2 = detail::MathUtils::Dot(b.mDir, b.mPoint);
+            const Vec3 p = ms_scale(ms_add(ms_scale(detail::MathUtils::Cross(b.mDir, u), d1),
+                                           ms_scale(detail::MathUtils::Cross(u, a.mDir), d2)),
+                                    1.0 / (s * s));
             e.mKind = ElementKind::Line;
             e.mDir = ms_unit(u);
             // The point of the line nearest the planes' points' midpoint.
             const Vec3 mid = ms_scale(ms_add(a.mPoint, b.mPoint), 0.5);
-            e.mPoint = ms_add(p, e.mDir, ms_dot(ms_sub(mid, p), e.mDir));
+            e.mPoint =
+                ms_add(p, e.mDir, detail::MathUtils::Dot(detail::MathUtils::Sub(mid, p), e.mDir));
             return e;
         }
         const MeasureElement* line = ms_line_like(a) ? &a : (ms_line_like(b) ? &b : nullptr);
         const MeasureElement* plane =
             a.mKind == ElementKind::Plane ? &a : (b.mKind == ElementKind::Plane ? &b : nullptr);
         if (line && plane) {
-            const double dn = ms_dot(line->mDir, plane->mDir);
+            const double dn = detail::MathUtils::Dot(line->mDir, plane->mDir);
             if (std::fabs(dn) < kMsParallel)
                 ms_refuse(where + ": the line is parallel to the plane");
-            const double t = ms_dot(ms_sub(plane->mPoint, line->mPoint), plane->mDir) / dn;
+            const double t = detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(plane->mPoint, line->mPoint), plane->mDir) /
+                             dn;
             e.mKind = ElementKind::Point;
             e.mPoint = ms_add(line->mPoint, line->mDir, t);
             return e;
         }
         if (ms_line_like(a) && ms_line_like(b)) {
-            const Vec3 w0 = ms_sub(a.mPoint, b.mPoint);
-            const double aa = 1.0, bb = ms_dot(a.mDir, b.mDir), cc = 1.0;
-            const double d = ms_dot(a.mDir, w0), f = ms_dot(b.mDir, w0);
+            const Vec3 w0 = detail::MathUtils::Sub(a.mPoint, b.mPoint);
+            const double aa = 1.0, bb = detail::MathUtils::Dot(a.mDir, b.mDir), cc = 1.0;
+            const double d = detail::MathUtils::Dot(a.mDir, w0),
+                         f = detail::MathUtils::Dot(b.mDir, w0);
             const double den = aa * cc - bb * bb;
             if (den < kMsParallel)
                 ms_refuse(where + ": the lines are parallel");
@@ -456,7 +452,8 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& b = Get(of[1], where);
         if (a.mKind != ElementKind::Plane || b.mKind != ElementKind::Plane)
             ms_refuse(where + ": 'mid_plane' takes two planes");
-        const Vec3 nb = ms_dot(a.mDir, b.mDir) < 0.0 ? ms_scale(b.mDir, -1.0) : b.mDir;
+        const Vec3 nb =
+            detail::MathUtils::Dot(a.mDir, b.mDir) < 0.0 ? ms_scale(b.mDir, -1.0) : b.mDir;
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(ms_add(a.mDir, nb));
         e.mPoint = ms_scale(ms_add(a.mPoint, b.mPoint), 0.5);
@@ -468,11 +465,13 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& pl = Get(of[1], where);
         if (pl.mKind != ElementKind::Plane)
             ms_refuse(where + ": 'projection' projects onto a plane (the second element)");
-        e.mPoint =
-            ms_sub(a.mPoint, ms_scale(pl.mDir, ms_dot(ms_sub(a.mPoint, pl.mPoint), pl.mDir)));
+        e.mPoint = detail::MathUtils::Sub(
+            a.mPoint, ms_scale(pl.mDir, detail::MathUtils::Dot(
+                                            detail::MathUtils::Sub(a.mPoint, pl.mPoint), pl.mDir)));
         if (ms_line_like(a)) {
-            const Vec3 d = ms_sub(a.mDir, ms_scale(pl.mDir, ms_dot(a.mDir, pl.mDir)));
-            if (ms_norm(d) < kMsParallel)
+            const Vec3 d = detail::MathUtils::Sub(
+                a.mDir, ms_scale(pl.mDir, detail::MathUtils::Dot(a.mDir, pl.mDir)));
+            if (detail::MathUtils::Norm(d) < kMsParallel)
                 ms_refuse(where + ": the line is perpendicular to the plane");
             e.mKind = ElementKind::Line;
             e.mDir = ms_unit(d);
@@ -487,9 +486,12 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         need(3);
         const Vec3 p0 = Get(of[0], where).mPoint, p1 = Get(of[1], where).mPoint,
                    p2 = Get(of[2], where).mPoint;
-        const Vec3 n = ms_cross(ms_sub(p1, p0), ms_sub(p2, p0));
-        if (ms_norm(n) <
-            kMsParallel * std::max(1.0, ms_norm(ms_sub(p1, p0)) * ms_norm(ms_sub(p2, p0))))
+        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(p1, p0),
+                                                detail::MathUtils::Sub(p2, p0));
+        if (detail::MathUtils::Norm(n) <
+            kMsParallel *
+                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(p1, p0)) *
+                                  detail::MathUtils::Norm(detail::MathUtils::Sub(p2, p0))))
             ms_refuse(where + ": the three points are collinear");
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(n);
@@ -515,39 +517,44 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
         const bool la = ms_line_like(a), lb = ms_line_like(b);
         const bool qa = a.mKind == ElementKind::Plane, qb = b.mKind == ElementKind::Plane;
         if (pa && pb) {
-            c.mValue = ms_norm(ms_sub(a.mPoint, b.mPoint));
+            c.mValue = detail::MathUtils::Norm(detail::MathUtils::Sub(a.mPoint, b.mPoint));
         } else if ((pa && qb) || (qa && pb)) {
             const MeasureElement& p = pa ? a : b;
             const MeasureElement& q = pa ? b : a;
-            c.mValue = std::fabs(ms_dot(ms_sub(p.mPoint, q.mPoint), q.mDir));
+            c.mValue = std::fabs(
+                detail::MathUtils::Dot(detail::MathUtils::Sub(p.mPoint, q.mPoint), q.mDir));
         } else if ((pa && lb) || (la && pb)) {
             const MeasureElement& p = pa ? a : b;
             const MeasureElement& l = pa ? b : a;
             c.mValue = ms_point_line(p.mPoint, l.mPoint, l.mDir);
         } else if (la && lb) {
-            const Vec3 u = ms_cross(a.mDir, b.mDir);
-            c.mValue = ms_norm(u) < kMsParallel
+            const Vec3 u = detail::MathUtils::Cross(a.mDir, b.mDir);
+            c.mValue = detail::MathUtils::Norm(u) < kMsParallel
                            ? ms_point_line(b.mPoint, a.mPoint, a.mDir)
-                           : std::fabs(ms_dot(ms_sub(b.mPoint, a.mPoint), u)) / ms_norm(u);
+                           : std::fabs(detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(b.mPoint, a.mPoint), u)) /
+                                 detail::MathUtils::Norm(u);
         } else if ((la && qb) || (qa && lb)) {
             const MeasureElement& l = la ? a : b;
             const MeasureElement& q = la ? b : a;
-            if (std::fabs(ms_dot(l.mDir, q.mDir)) > kMsParallel)
+            if (std::fabs(detail::MathUtils::Dot(l.mDir, q.mDir)) > kMsParallel)
                 mWarnings.push_back(where + ": the line meets the plane; the distance is 0");
-            c.mValue = std::fabs(ms_dot(l.mDir, q.mDir)) > kMsParallel
+            c.mValue = std::fabs(detail::MathUtils::Dot(l.mDir, q.mDir)) > kMsParallel
                            ? 0.0
-                           : std::fabs(ms_dot(ms_sub(l.mPoint, q.mPoint), q.mDir));
+                           : std::fabs(detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(l.mPoint, q.mPoint), q.mDir));
         } else {
-            if (ms_norm(ms_cross(a.mDir, b.mDir)) > 1e-6)
+            if (detail::MathUtils::Norm(detail::MathUtils::Cross(a.mDir, b.mDir)) > 1e-6)
                 mWarnings.push_back(
                     where +
                     ": the planes are not parallel; the distance is from the second's point");
-            c.mValue = std::fabs(ms_dot(ms_sub(b.mPoint, a.mPoint), a.mDir));
+            c.mValue = std::fabs(
+                detail::MathUtils::Dot(detail::MathUtils::Sub(b.mPoint, a.mPoint), a.mDir));
         }
     } else if (c.mType == "angle") {
         if (ms_point_like(a) || ms_point_like(b))
             ms_refuse(where + ": an angle is between lines and planes");
-        const double cosv = std::min(1.0, std::fabs(ms_dot(a.mDir, b.mDir)));
+        const double cosv = std::min(1.0, std::fabs(detail::MathUtils::Dot(a.mDir, b.mDir)));
         double deg = std::acos(cosv) * 180.0 / kMsPi;
         const bool mixed = (a.mKind == ElementKind::Plane) != (b.mKind == ElementKind::Plane);
         if (mixed)
@@ -603,14 +610,16 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
         if (sections < 1)
             ms_refuse(where + ": 'sections' must be at least 1");
         const auto [e0, e1] = ms_axis_ends(f);
-        const double len = ms_norm(ms_sub(e1, e0));
+        const double len = detail::MathUtils::Norm(detail::MathUtils::Sub(e1, e0));
         std::vector<double> lo(static_cast<std::size_t>(sections),
                                std::numeric_limits<double>::infinity());
         std::vector<double> hi(static_cast<std::size_t>(sections),
                                -std::numeric_limits<double>::infinity());
         for (std::size_t i = 0; i + 2 < f.mPoints.size(); i += 3) {
             const Vec3 x{f.mPoints[i], f.mPoints[i + 1], f.mPoints[i + 2]};
-            const double s = len > 0.0 ? ms_dot(ms_sub(x, e0), f.mDir) / len : 0.0;
+            const double s =
+                len > 0.0 ? detail::MathUtils::Dot(detail::MathUtils::Sub(x, e0), f.mDir) / len
+                          : 0.0;
             const auto k = static_cast<std::size_t>(std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(s * static_cast<double>(sections)), 0, sections - 1));
             const double r = ms_point_line(x, f.mPoint, f.mDir);
@@ -648,18 +657,19 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
             c.mValue = ms_spread(f, m);
         } else if (ms_line_like(f)) {
             const auto [e0, e1] = ms_axis_ends(f);
-            const Vec3 delta = ms_sub(e1, e0);
+            const Vec3 delta = detail::MathUtils::Sub(e1, e0);
             const bool plane_datum = d.mKind == ElementKind::Plane;
             if ((t == "perpendicularity" && plane_datum) || (t == "parallelism" && !plane_datum)) {
                 // A cylindrical zone along the datum direction.
-                c.mValue = ms_norm(ms_sub(delta, ms_scale(D, ms_dot(delta, D))));
+                c.mValue = detail::MathUtils::Norm(
+                    detail::MathUtils::Sub(delta, ms_scale(D, detail::MathUtils::Dot(delta, D))));
             } else {
                 // Two planes: inclined at the basic angle to the datum plane,
                 // or perpendicular to... the datum axis' at the basic angle.
                 const double beta = plane_datum ? th : kMsPi / 2.0 - th;
                 const Vec3 w = ms_perp(D, f.mDir);
                 const Vec3 m = ms_unit(ms_add(ms_scale(D, std::cos(beta)), w, -std::sin(beta)));
-                c.mValue = std::fabs(ms_dot(m, delta));
+                c.mValue = std::fabs(detail::MathUtils::Dot(m, delta));
             }
         } else {
             ms_refuse(where + ": the feature must be a plane or an axis");
@@ -673,7 +683,7 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
             if (ms_line_like(d))
                 return ms_point_line(rP, d.mPoint, d.mDir);
             if (ms_point_like(d))
-                return ms_norm(ms_sub(rP, d.mPoint));
+                return detail::MathUtils::Norm(detail::MathUtils::Sub(rP, d.mPoint));
             ms_refuse(where + ": the datum must be an axis or a point");
         };
         if (t == "coaxiality") {
@@ -940,11 +950,11 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
     if (!(s.mKind == ElementKind::Plane || ms_line_like(s)))
         ms_refuse("align_datums: the secondary must be a plane or an axis");
     const Vec3 z = ms_unit(p.mDir);
-    const Vec3 xs = ms_sub(s.mDir, ms_scale(z, ms_dot(s.mDir, z)));
-    if (ms_norm(xs) < 1e-9)
+    const Vec3 xs = detail::MathUtils::Sub(s.mDir, ms_scale(z, detail::MathUtils::Dot(s.mDir, z)));
+    if (detail::MathUtils::Norm(xs) < 1e-9)
         ms_refuse("align_datums: the secondary is parallel to the primary");
     const Vec3 x = ms_unit(xs);
-    const Vec3 y = ms_cross(z, x);
+    const Vec3 y = detail::MathUtils::Cross(z, x);
     Vec3 o = p.mPoint;
     if (!rOrigin.empty()) {
         const MeasureElement& q = find(rOrigin);
@@ -952,21 +962,25 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
             if (p.mKind == ElementKind::Plane && s.mKind == ElementKind::Plane) {
                 // The meeting point of three planes (Cramer).
                 const Vec3 n1 = p.mDir, n2 = s.mDir, n3 = q.mDir;
-                const double det = ms_dot(n1, ms_cross(n2, n3));
+                const double det = detail::MathUtils::Dot(n1, detail::MathUtils::Cross(n2, n3));
                 if (std::fabs(det) < 1e-12)
                     ms_refuse("align_datums: the three planes do not meet in a point");
-                const double d1 = ms_dot(n1, p.mPoint), d2 = ms_dot(n2, s.mPoint),
-                             d3 = ms_dot(n3, q.mPoint);
-                o = ms_scale(
-                    ms_add(ms_add(ms_scale(ms_cross(n2, n3), d1), ms_scale(ms_cross(n3, n1), d2)),
-                           ms_scale(ms_cross(n1, n2), d3)),
-                    1.0 / det);
+                const double d1 = detail::MathUtils::Dot(n1, p.mPoint),
+                             d2 = detail::MathUtils::Dot(n2, s.mPoint),
+                             d3 = detail::MathUtils::Dot(n3, q.mPoint);
+                o = ms_scale(ms_add(ms_add(ms_scale(detail::MathUtils::Cross(n2, n3), d1),
+                                           ms_scale(detail::MathUtils::Cross(n3, n1), d2)),
+                                    ms_scale(detail::MathUtils::Cross(n1, n2), d3)),
+                             1.0 / det);
             } else {
                 const MeasureElement& l = ms_line_like(p) ? p : s;
-                const double dn = ms_dot(l.mDir, q.mDir);
+                const double dn = detail::MathUtils::Dot(l.mDir, q.mDir);
                 if (std::fabs(dn) < 1e-12)
                     ms_refuse("align_datums: the axis is parallel to the origin plane");
-                o = ms_add(l.mPoint, l.mDir, ms_dot(ms_sub(q.mPoint, l.mPoint), q.mDir) / dn);
+                o = ms_add(
+                    l.mPoint, l.mDir,
+                    detail::MathUtils::Dot(detail::MathUtils::Sub(q.mPoint, l.mPoint), q.mDir) /
+                        dn);
             }
         } else {
             o = q.mPoint;
@@ -978,16 +992,18 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c)
             xf.mMatrix[4 * r + c] = rows[r][c];
-        xf.mMatrix[4 * r + 3] = -ms_dot(rows[r], o);
+        xf.mMatrix[4 * r + 3] = -detail::MathUtils::Dot(rows[r], o);
     }
     xf.mMatrix[12] = xf.mMatrix[13] = xf.mMatrix[14] = 0.0;
     xf.mMatrix[15] = 1.0;
     result.mMatrix = xf.mMatrix;
     result.mMesh = transform(rMesh, xf);
     for (MeasureElement& r_e : table) {
-        const Vec3 d = ms_sub(r_e.mPoint, o);
-        r_e.mPoint = {ms_dot(x, d), ms_dot(y, d), ms_dot(z, d)};
-        r_e.mDir = {ms_dot(x, r_e.mDir), ms_dot(y, r_e.mDir), ms_dot(z, r_e.mDir)};
+        const Vec3 d = detail::MathUtils::Sub(r_e.mPoint, o);
+        r_e.mPoint = {detail::MathUtils::Dot(x, d), detail::MathUtils::Dot(y, d),
+                      detail::MathUtils::Dot(z, d)};
+        r_e.mDir = {detail::MathUtils::Dot(x, r_e.mDir), detail::MathUtils::Dot(y, r_e.mDir),
+                    detail::MathUtils::Dot(z, r_e.mDir)};
     }
     ms_store_table(result.mMesh, table);
     return result;

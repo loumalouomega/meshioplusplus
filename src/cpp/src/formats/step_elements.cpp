@@ -41,12 +41,13 @@
 #include "../detail/predicates.hpp"
 #include "../detail/step_brep.hpp"
 #include "../detail/step_stream.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 
 namespace {
 
-using SeV3 = std::array<double, 3>;
+using SeV3 = detail::Vec3;
 
 constexpr const char* kSePrefix = "meshio++: step: write_step_elements: ";
 constexpr double kSePi = 3.14159265358979323846;

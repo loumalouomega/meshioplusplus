@@ -51,6 +51,7 @@
 
 // Project includes (private, not installed)
 #include "bounding_box_utils.hpp"
+#include "math_utils.hpp"
 #include "edge_use_table.hpp"
 #include "geometry_utils.hpp"
 #include "subprocess.hpp"
@@ -285,15 +286,12 @@ EmShells em_shells(const TetMeshRegionRequest& rRequest) {
         out.mShells[it->second].push_back(t);
     }
     const auto extent = [&](const std::vector<std::size_t>& rShell) {
-        Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        detail::BoundingBox3 box = detail::BoundingBoxUtils::Empty();
         for (const std::size_t t : rShell)
             for (const std::int64_t v : rRequest.mTriangles[t])
-                for (std::size_t c = 0; c < 3; ++c) {
-                    lo[c] = std::min(lo[c], rRequest.mPoints[static_cast<std::size_t>(v)][c]);
-                    hi[c] = std::max(hi[c], rRequest.mPoints[static_cast<std::size_t>(v)][c]);
-                }
-        return (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-               (hi[2] - lo[2]) * (hi[2] - lo[2]);
+                detail::BoundingBoxUtils::Expand(box,
+                                                 rRequest.mPoints[static_cast<std::size_t>(v)]);
+        return detail::MathUtils::NormSq(detail::BoundingBoxUtils::Extent(box));
     };
     std::size_t outer = 0;
     for (std::size_t s = 1; s < out.mShells.size(); ++s)

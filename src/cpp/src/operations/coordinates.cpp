@@ -40,17 +40,13 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
 namespace {
 
 using detail::Vec3;
-
-Vec3 coord_unit(const Vec3& rA) {
-    const double n = std::sqrt(detail::vec3_dot(rA, rA));
-    return {rA[0] / n, rA[1] / n, rA[2] / n};
-}
 
 // The frame every point shares: the unit axis, and the two directions of angle
 // 0 and pi/2 about it.
@@ -68,7 +64,7 @@ bool coord_local(const CoordFrame& rF, CoordinateSystem System, const Vec3& rP, 
     const double r_cyl = std::sqrt(detail::vec3_dot(rho, rho));
     const double scale = std::sqrt(detail::vec3_dot(d, d));
     const bool on_axis = !(r_cyl > 1e-14 * std::max(scale, 1.0));
-    const Vec3 e_rho = on_axis ? rF.mE1 : coord_unit(rho);
+    const Vec3 e_rho = on_axis ? rF.mE1 : detail::MathUtils::UnitByDivision(rho);
     const double angle =
         on_axis ? 0.0 : std::atan2(detail::vec3_dot(rho, rF.mE2), detail::vec3_dot(rho, rF.mE1));
     const Vec3 e_phi = detail::vec3_cross(rF.mAxis, e_rho);
@@ -230,7 +226,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
-    frame.mAxis = coord_unit(rOptions.mAxis);
+    frame.mAxis = detail::MathUtils::UnitByDivision(rOptions.mAxis);
     frame.mOrigin = rOptions.mOrigin;
     // e1: the reference projected off the axis, or x / y when it lies along it.
     for (const Vec3& candidate : {rOptions.mReference, Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}}) {
@@ -240,7 +236,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
         const double len = std::sqrt(detail::vec3_dot(off, off));
         const double clen = std::sqrt(detail::vec3_dot(candidate, candidate));
         if (len > 1e-9 * clen) {
-            frame.mE1 = coord_unit(off);
+            frame.mE1 = detail::MathUtils::UnitByDivision(off);
             break;
         }
     }

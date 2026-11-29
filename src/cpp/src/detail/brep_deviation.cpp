@@ -32,6 +32,7 @@
 #include "iga_kernels.hpp"
 #include "math_utils.hpp"
 #include "nurbs_eval.hpp"
+#include "bounding_box_utils.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -405,15 +406,8 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
     // The trim curves follow their surfaces to a millionth of the skin's size.
     double boundary_eps = 0.0;
     {
-        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-        for (const Vec3& p : skin.mPoints)
-            for (int d = 0; d < 3; ++d) {
-                lo[d] = std::min(lo[d], p[static_cast<std::size_t>(d)]);
-                hi[d] = std::max(hi[d], p[static_cast<std::size_t>(d)]);
-            }
         boundary_eps =
-            1e-6 * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                             (hi[2] - lo[2]) * (hi[2] - lo[2]));
+            1e-6 * BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPointsOrEmpty(skin.mPoints));
     }
     for (std::size_t fi = 0; fi < rBrep.mFaces.size(); ++fi) {
         faces.push_back(bd_face(rBrep, rBrep.mFaces[fi], rOptions));

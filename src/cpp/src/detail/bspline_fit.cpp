@@ -164,9 +164,8 @@ bool bsf_tdm(BsplineSurface& rS, const BsfSamples& rSamples, double Lambda, doub
     for (std::size_t k = 0; k < rSamples.Size(); ++k) {
         BsplineEval e;
         bspline_eval(rS, rSamples.mU[k], rSamples.mV[k], Sdm ? 2 : 1, e);
-        double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                       e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                       e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        double n[3];
+        MathUtils::Cross(e.mSu, e.mSv, n);
         const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (ln > 0.0)
             for (double& x : n)

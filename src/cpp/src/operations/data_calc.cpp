@@ -1047,9 +1047,7 @@ std::size_t calc_eval(const std::vector<CalcNode>& rPool, std::size_t idx,
             double b[DATA_CALC_MAX_COMPONENTS];
             calc_eval(rPool, n.mLhs, rOperands, row, a);
             calc_eval(rPool, n.mRhs, rOperands, row, b);
-            pOut[0] = a[1] * b[2] - a[2] * b[1];
-            pOut[1] = a[2] * b[0] - a[0] * b[2];
-            pOut[2] = a[0] * b[1] - a[1] * b[0];
+            detail::MathUtils::Cross(a, b, pOut);
             return 3;
         }
         case CalcNodeType::Matmul: {

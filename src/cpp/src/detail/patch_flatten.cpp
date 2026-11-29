@@ -29,6 +29,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "edge_use_table.hpp"
 #include "union_find.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -37,17 +38,12 @@ namespace {
 
 constexpr double kPfPi = 3.14159265358979323846;
 
-void pf_normalize(PatchVec& rA) {
-    const double d = vec3_norm(rA);
-    rA = {rA[0] / d, rA[1] / d, rA[2] / d};
-}
-
 // Two unit vectors completing @p rA to a right-handed frame.
 void pf_frame(const PatchVec& rA, PatchVec& rE1, PatchVec& rE2) {
     const PatchVec seed =
         std::fabs(rA[0]) < 0.9 ? PatchVec{1.0, 0.0, 0.0} : PatchVec{0.0, 1.0, 0.0};
     rE1 = vec3_sub(seed, vec3_scale(rA, vec3_dot(seed, rA)));
-    pf_normalize(rE1);
+    rE1 = MathUtils::UnitByDivision(rE1);
     rE2 = vec3_cross(rA, rE1);
 }
 
@@ -199,7 +195,7 @@ bool patch_flatten(int Kind, const std::vector<PatchVec>& rPts,
     PatchVec axis{v[0], v[1], v[2]};
     if (vec3_norm(axis) < 0.5)
         return false;
-    pf_normalize(axis);
+    axis = MathUtils::UnitByDivision(axis);
     PatchVec e1, e2;
     pf_frame(axis, e1, e2);
     // The circle the points' projections fit (Kasa): x^2 + y^2 + D x + E y + F = 0.
@@ -278,7 +274,7 @@ void patch_normals(const std::vector<PatchVec>& rPts, const std::vector<PatchTri
         PatchVec nrm = vec3_cross(e1, e2);
         rAreas[t] = 0.5 * vec3_norm(nrm);
         if (vec3_norm(nrm) > 0.0)
-            pf_normalize(nrm);
+            nrm = MathUtils::UnitByDivision(nrm);
         rNormals[t] = nrm;
     }
 }

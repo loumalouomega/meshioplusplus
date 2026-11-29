@@ -34,6 +34,7 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <vector>
 
@@ -48,8 +49,32 @@ struct BoundingBox3 {
     Vec3 mMax{0.0, 0.0, 0.0};
 };
 
+/// A box as six flat numbers `{min x, min y, min z, max x, max y, max z}`, the form of
+/// the chunked reductions (`parallel_reduce`) and of per-item box tables.
+using FlatBox = std::array<double, 6>;
+
 /// Static axis-aligned bounding-box helpers.
 struct BoundingBoxUtils {
+    /// The empty flat box, `[+inf, -inf]` on every axis.
+    static FlatBox EmptyFlat() {
+        constexpr double inf = std::numeric_limits<double>::infinity();
+        return {inf, inf, inf, -inf, -inf, -inf};
+    }
+
+    /// Widens `rBox` on axis `D` to hold `V`: `std::min(lo, v)`, `std::max(hi, v)`.
+    static void ExpandAxis(FlatBox& rBox, std::size_t D, double V) {
+        rBox[D] = std::min(rBox[D], V);
+        rBox[3 + D] = std::max(rBox[3 + D], V);
+    }
+
+    /// Widens `rInto` to hold `rOther`.
+    static void MergeFlat(FlatBox& rInto, const FlatBox& rOther) {
+        for (std::size_t d = 0; d < 3; ++d) {
+            rInto[d] = std::min(rInto[d], rOther[d]);
+            rInto[3 + d] = std::max(rInto[3 + d], rOther[3 + d]);
+        }
+    }
+
     /// An empty box seeded with `[+inf, -inf]` on every axis.
     static BoundingBox3 Empty() {
         constexpr double inf = std::numeric_limits<double>::infinity();

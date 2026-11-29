@@ -45,21 +45,13 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 namespace face_cells {
 
 using Face = std::vector<std::int64_t>;
 using P3 = std::vector<std::array<double, 3>>;
-
-inline double triple(const std::array<double, 3>& rA, const std::array<double, 3>& rB,
-                     const std::array<double, 3>& rC) {
-    // a . (b x c)
-    double cx = rB[1] * rC[2] - rB[2] * rC[1];
-    double cy = rB[2] * rC[0] - rB[0] * rC[2];
-    double cz = rB[0] * rC[1] - rB[1] * rC[0];
-    return rA[0] * cx + rA[1] * cy + rA[2] * cz;
-}
 
 inline std::array<double, 3> sub(const std::array<double, 3>& rA, const std::array<double, 3>& rB) {
     return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
@@ -117,7 +109,8 @@ inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {base[0], base[1], base[2], apex};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]), sub(rP[n[3]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]),
+                               sub(rP[n[3]], rP[n[0]])) < 0)
         n = {base[0], base[2], base[1], apex};
     return n;
 }
@@ -145,7 +138,8 @@ inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {quad[0], quad[1], quad[2], quad[3], apex};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]), sub(rP[n[4]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]),
+                               sub(rP[n[4]], rP[n[0]])) < 0)
         n = {quad[0], quad[3], quad[2], quad[1], apex};
     return n;
 }
@@ -161,7 +155,8 @@ inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], top[0], top[1], top[2]};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]), sub(rP[n[3]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]),
+                               sub(rP[n[3]], rP[n[0]])) < 0)
         n = {bottom[0], bottom[2], bottom[1], top[0], top[2], top[1]};
     return n;
 }
@@ -177,7 +172,8 @@ inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], bottom[3], top[0], top[1], top[2], top[3]};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]), sub(rP[n[4]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]),
+                               sub(rP[n[4]], rP[n[0]])) < 0)
         n = {bottom[0], bottom[3], bottom[2], bottom[1], top[0], top[3], top[2], top[1]};
     return n;
 }

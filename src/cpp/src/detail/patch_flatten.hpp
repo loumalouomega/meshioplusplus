@@ -30,6 +30,7 @@
 
 // System includes
 #include <array>
+#include "meshioplusplus/detail/geometry.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -37,7 +38,7 @@
 namespace meshioplusplus {
 namespace detail {
 
-using PatchVec = std::array<double, 3>;
+using PatchVec = Vec3;
 using PatchTri = std::array<std::size_t, 3>;
 
 /// A patch flattened: per vertex its `(s, t)` parameters and its offset `h`
@@ -133,8 +134,8 @@ std::vector<std::int64_t> patch_split_until_flat(const std::vector<PatchVec>& rP
  *         halve (under twice @p MinTriangles) or does not separate.
  */
 std::vector<std::int64_t> patch_bisect(const std::vector<PatchVec>& rPts,
-                                       const std::vector<PatchTri>& rTris,
-                                       std::size_t MinTriangles, std::size_t& rNumPieces);
+                                       const std::vector<PatchTri>& rTris, std::size_t MinTriangles,
+                                       std::size_t& rNumPieces);
 
 }  // namespace detail
 }  // namespace meshioplusplus

@@ -49,6 +49,7 @@
 
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -678,9 +679,7 @@ UndoGreenResult undo_green(const Mesh& rFine) {
                 }
                 const auto p0 = ug_read_pt(pts, static_cast<std::size_t>(corners[0]), pdim);
                 std::array<double, 3> e1{p0[0] - ctr[0], p0[1] - ctr[1], p0[2] - ctr[2]};
-                std::array<double, 3> e2{n0[1] * e1[2] - n0[2] * e1[1],
-                                         n0[2] * e1[0] - n0[0] * e1[2],
-                                         n0[0] * e1[1] - n0[1] * e1[0]};
+                std::array<double, 3> e2 = detail::MathUtils::Cross(n0, e1);
                 std::sort(corners.begin(), corners.end(), [&](std::int64_t a, std::int64_t b) {
                     const auto pa = ug_read_pt(pts, static_cast<std::size_t>(a), pdim);
                     const auto pb = ug_read_pt(pts, static_cast<std::size_t>(b), pdim);

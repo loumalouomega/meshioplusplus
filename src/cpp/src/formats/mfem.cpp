@@ -54,6 +54,7 @@
 #include "../detail/typed_view.hpp"
 #include "../detail/ghost_names.hpp"
 #include "../detail/hash_utils.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 
@@ -2176,7 +2177,7 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-using MfPos = std::array<double, 3>;
+using MfPos = detail::Vec3;
 
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {

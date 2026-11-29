@@ -412,9 +412,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     const double* e = &xyz[static_cast<std::size_t>(
                                                nodes[static_cast<std::size_t>(b + (k + 1) % s)]) *
                                            3];
-                    twice[0] += a[1] * e[2] - a[2] * e[1];
-                    twice[1] += a[2] * e[0] - a[0] * e[2];
-                    twice[2] += a[0] * e[1] - a[1] * e[0];
+                    {
+                        const auto cr = MathUtils::Cross(a, e);
+                        twice[0] += cr[0];
+                        twice[1] += cr[1];
+                        twice[2] += cr[2];
+                    }
                 }
                 area[f] = 0.5 * std::sqrt(detail::MathUtils::Dot(twice, twice));
             }
@@ -1249,9 +1252,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                         const double* a = &pos[static_cast<std::size_t>(ring[i]) * 3];
                         const double* b =
                             &pos[static_cast<std::size_t>(ring[(i + 1) % ring.size()]) * 3];
-                        twice[0] += a[1] * b[2] - a[2] * b[1];
-                        twice[1] += a[2] * b[0] - a[0] * b[2];
-                        twice[2] += a[0] * b[1] - a[1] * b[0];
+                        {
+                            const auto cr = MathUtils::Cross(a, b);
+                            twice[0] += cr[0];
+                            twice[1] += cr[1];
+                            twice[2] += cr[2];
+                        }
                     }
                     const double area = detail::MathUtils::Dot(twice, plane_n);
                     if (area > best) {

@@ -46965,6 +46965,7 @@ std::array<double, 6> tet_dihedral_angles(const Vec3& rA, const Vec3& rB, const 
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <vector>
 
@@ -46978,8 +46979,32 @@ struct BoundingBox3 {
     Vec3 mMax{0.0, 0.0, 0.0};
 };
 
+/// A box as six flat numbers `{min x, min y, min z, max x, max y, max z}`, the form of
+/// the chunked reductions (`parallel_reduce`) and of per-item box tables.
+using FlatBox = std::array<double, 6>;
+
 /// Static axis-aligned bounding-box helpers.
 struct BoundingBoxUtils {
+    /// The empty flat box, `[+inf, -inf]` on every axis.
+    static FlatBox EmptyFlat() {
+        constexpr double inf = std::numeric_limits<double>::infinity();
+        return {inf, inf, inf, -inf, -inf, -inf};
+    }
+
+    /// Widens `rBox` on axis `D` to hold `V`: `std::min(lo, v)`, `std::max(hi, v)`.
+    static void ExpandAxis(FlatBox& rBox, std::size_t D, double V) {
+        rBox[D] = std::min(rBox[D], V);
+        rBox[3 + D] = std::max(rBox[3 + D], V);
+    }
+
+    /// Widens `rInto` to hold `rOther`.
+    static void MergeFlat(FlatBox& rInto, const FlatBox& rOther) {
+        for (std::size_t d = 0; d < 3; ++d) {
+            rInto[d] = std::min(rInto[d], rOther[d]);
+            rInto[3 + d] = std::max(rInto[3 + d], rOther[3 + d]);
+        }
+    }
+
     /// An empty box seeded with `[+inf, -inf]` on every axis.
     static BoundingBox3 Empty() {
         constexpr double inf = std::numeric_limits<double>::infinity();
@@ -47177,7 +47202,7 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
 namespace meshioplusplus {
 namespace detail {
 
-using PatchVec = std::array<double, 3>;
+using PatchVec = Vec3;
 using PatchTri = std::array<std::size_t, 3>;
 
 /// A patch flattened: per vertex its `(s, t)` parameters and its offset `h`
@@ -47273,8 +47298,8 @@ std::vector<std::int64_t> patch_split_until_flat(const std::vector<PatchVec>& rP
  *         halve (under twice @p MinTriangles) or does not separate.
  */
 std::vector<std::int64_t> patch_bisect(const std::vector<PatchVec>& rPts,
-                                       const std::vector<PatchTri>& rTris,
-                                       std::size_t MinTriangles, std::size_t& rNumPieces);
+                                       const std::vector<PatchTri>& rTris, std::size_t MinTriangles,
+                                       std::size_t& rNumPieces);
 
 }  // namespace detail
 }  // namespace meshioplusplus
@@ -50569,7 +50594,7 @@ inline int cross_valence(const CrossField& rField, std::size_t V) {
 
 namespace meshioplusplus::detail {
 
-using CurvedVec3 = std::array<double, 3>;
+using CurvedVec3 = Vec3;
 
 /// Nodes of a Lagrange triangle of order 1, 2 or 3 (3, 6 or 10).
 int curved_triangle_num_nodes(int Order);
@@ -53173,7 +53198,7 @@ inline void iga_eval_point_d2(const IgaEvalNet& rNet, const std::size_t* pSpan, 
 namespace meshioplusplus {
 namespace detail {
 
-using EdgeVec3 = std::array<double, 3>;
+using EdgeVec3 = Vec3;
 using EdgeVec2 = std::array<double, 2>;
 
 /// A two-parameter `NurbsPatch` with first derivatives; parameters outside
@@ -58644,7 +58669,7 @@ namespace detail {
 /// A face's coarse mesh, in its parameters (or, merged, several faces').
 struct McadCoarseMesh {
     using V2 = std::array<double, 2>;
-    using V3 = std::array<double, 3>;
+    using V3 = Vec3;
     std::vector<V3> mX;             ///< per vertex: its point
     std::vector<std::int64_t> mId;  ///< per vertex: its mesh point id (< 0: interior)
     /// Per triangle: its vertices, counter-clockwise in its owner's
@@ -60142,7 +60167,7 @@ namespace detail {
 
 class PointKnn {
 public:
-    using Vec = std::array<double, 3>;
+    using Vec = Vec3;
 
     PointKnn() = default;
 
@@ -69031,15 +69056,6 @@ namespace face_cells {
 using Face = std::vector<std::int64_t>;
 using P3 = std::vector<std::array<double, 3>>;
 
-inline double triple(const std::array<double, 3>& rA, const std::array<double, 3>& rB,
-                     const std::array<double, 3>& rC) {
-    // a . (b x c)
-    double cx = rB[1] * rC[2] - rB[2] * rC[1];
-    double cy = rB[2] * rC[0] - rB[0] * rC[2];
-    double cz = rB[0] * rC[1] - rB[1] * rC[0];
-    return rA[0] * cx + rA[1] * cy + rA[2] * cz;
-}
-
 inline std::array<double, 3> sub(const std::array<double, 3>& rA, const std::array<double, 3>& rB) {
     return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
 }
@@ -69096,7 +69112,8 @@ inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {base[0], base[1], base[2], apex};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]), sub(rP[n[3]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]),
+                               sub(rP[n[3]], rP[n[0]])) < 0)
         n = {base[0], base[2], base[1], apex};
     return n;
 }
@@ -69124,7 +69141,8 @@ inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {quad[0], quad[1], quad[2], quad[3], apex};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]), sub(rP[n[4]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]),
+                               sub(rP[n[4]], rP[n[0]])) < 0)
         n = {quad[0], quad[3], quad[2], quad[1], apex};
     return n;
 }
@@ -69140,7 +69158,8 @@ inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], top[0], top[1], top[2]};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]), sub(rP[n[3]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[2]], rP[n[0]]),
+                               sub(rP[n[3]], rP[n[0]])) < 0)
         n = {bottom[0], bottom[2], bottom[1], top[0], top[2], top[1]};
     return n;
 }
@@ -69156,7 +69175,8 @@ inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], bottom[3], top[0], top[1], top[2], top[3]};
-    if (triple(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]), sub(rP[n[4]], rP[n[0]])) < 0)
+    if (detail::triple_product(sub(rP[n[1]], rP[n[0]]), sub(rP[n[3]], rP[n[0]]),
+                               sub(rP[n[4]], rP[n[0]])) < 0)
         n = {bottom[0], bottom[3], bottom[2], bottom[1], top[0], top[3], top[2], top[1]};
     return n;
 }
@@ -85556,15 +85576,8 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
     // The trim curves follow their surfaces to a millionth of the skin's size.
     double boundary_eps = 0.0;
     {
-        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-        for (const Vec3& p : skin.mPoints)
-            for (int d = 0; d < 3; ++d) {
-                lo[d] = std::min(lo[d], p[static_cast<std::size_t>(d)]);
-                hi[d] = std::max(hi[d], p[static_cast<std::size_t>(d)]);
-            }
         boundary_eps =
-            1e-6 * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                             (hi[2] - lo[2]) * (hi[2] - lo[2]));
+            1e-6 * BoundingBoxUtils::Diagonal(BoundingBoxUtils::FromPointsOrEmpty(skin.mPoints));
     }
     for (std::size_t fi = 0; fi < rBrep.mFaces.size(); ++fi) {
         faces.push_back(bd_face(rBrep, rBrep.mFaces[fi], rOptions));
@@ -86240,15 +86253,10 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
     }
 
     // The scale, for the tests of degenerate positions.
-    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    BoundingBox3 box = BoundingBoxUtils::Empty();
     for (const auto& loop : rLoops)
         for (const BrepNurbsTrim& t : loop) {
-            const auto take = [&](const PatchVec& rP) {
-                for (std::size_t j = 0; j < 3; ++j) {
-                    lo[j] = std::min(lo[j], rP[j]);
-                    hi[j] = std::max(hi[j], rP[j]);
-                }
-            };
+            const auto take = [&](const PatchVec& rP) { BoundingBoxUtils::Expand(box, rP); };
             if (t.mAt) {
                 take(t.mAt(0.0));
                 take(t.mAt(0.5));
@@ -86258,9 +86266,7 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
                     take(p);
             }
         }
-    const double scale = std::max(
-        1e-300, std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                          (hi[2] - lo[2]) * (hi[2] - lo[2])));
+    const double scale = std::max(1e-300, BoundingBoxUtils::Diagonal(box));
     const double tiny = 1e-9 * scale;
 
     // The raw parameters of a point; `pNear` the previous sample's, for the
@@ -87527,9 +87533,8 @@ bool bsf_tdm(BsplineSurface& rS, const BsfSamples& rSamples, double Lambda, doub
     for (std::size_t k = 0; k < rSamples.Size(); ++k) {
         BsplineEval e;
         bspline_eval(rS, rSamples.mU[k], rSamples.mV[k], Sdm ? 2 : 1, e);
-        double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                       e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                       e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        double n[3];
+        MathUtils::Cross(e.mSu, e.mSv, n);
         const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         if (ln > 0.0)
             for (double& x : n)
@@ -97453,15 +97458,12 @@ EmShells em_shells(const TetMeshRegionRequest& rRequest) {
         out.mShells[it->second].push_back(t);
     }
     const auto extent = [&](const std::vector<std::size_t>& rShell) {
-        Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        detail::BoundingBox3 box = detail::BoundingBoxUtils::Empty();
         for (const std::size_t t : rShell)
             for (const std::int64_t v : rRequest.mTriangles[t])
-                for (std::size_t c = 0; c < 3; ++c) {
-                    lo[c] = std::min(lo[c], rRequest.mPoints[static_cast<std::size_t>(v)][c]);
-                    hi[c] = std::max(hi[c], rRequest.mPoints[static_cast<std::size_t>(v)][c]);
-                }
-        return (hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-               (hi[2] - lo[2]) * (hi[2] - lo[2]);
+                detail::BoundingBoxUtils::Expand(box,
+                                                 rRequest.mPoints[static_cast<std::size_t>(v)]);
+        return detail::MathUtils::NormSq(detail::BoundingBoxUtils::Extent(box));
     };
     std::size_t outer = 0;
     for (std::size_t s = 1; s < out.mShells.size(); ++s)
@@ -101419,9 +101421,7 @@ FreeformAcceptance freeform_accept(const BsplineSurface& rS, const std::vector<P
         const double d = bspline_project(rS, rPts[v].data(), rU[v], rV[v]);
         BsplineEval e;
         bspline_eval(rS, rU[v], rV[v], 1, e);
-        const double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                             e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                             e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        const auto n = MathUtils::Cross(e.mSu, e.mSv);
         const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         const double side = ln > 0.0
                                 ? ((rPts[v][0] - e.mS[0]) * n[0] + (rPts[v][1] - e.mS[1]) * n[1] +
@@ -110224,16 +110224,13 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
         const MbSurface sb = mb_surface(rB, "B");
 
         // The bounding box of both, for the point grid and the rays.
-        Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+        BoundingBox3 box = BoundingBoxUtils::Empty();
         for (const MbSurface* p_s : {&sa, &sb})
             for (const Vec3& r_p : p_s->mP)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    lo[k] = std::min(lo[k], r_p[k]);
-                    hi[k] = std::max(hi[k], r_p[k]);
-                }
-        const double diag =
-            std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                      (hi[2] - lo[2]) * (hi[2] - lo[2]));
+                BoundingBoxUtils::Expand(box, r_p);
+        const double diag = BoundingBoxUtils::Diagonal(box);
+        const Vec3& lo = box.mMin;
+        const Vec3& hi = box.mMax;
         MbStore store(std::max(diag * 1e-9, 1e-300));
         std::vector<std::int64_t> ida(sa.mP.size()), idb(sb.mP.size());
         for (std::size_t i = 0; i < sa.mP.size(); ++i)
@@ -114393,17 +114390,12 @@ namespace {
 
 constexpr double kPfPi = 3.14159265358979323846;
 
-void pf_normalize(PatchVec& rA) {
-    const double d = vec3_norm(rA);
-    rA = {rA[0] / d, rA[1] / d, rA[2] / d};
-}
-
 // Two unit vectors completing @p rA to a right-handed frame.
 void pf_frame(const PatchVec& rA, PatchVec& rE1, PatchVec& rE2) {
     const PatchVec seed =
         std::fabs(rA[0]) < 0.9 ? PatchVec{1.0, 0.0, 0.0} : PatchVec{0.0, 1.0, 0.0};
     rE1 = vec3_sub(seed, vec3_scale(rA, vec3_dot(seed, rA)));
-    pf_normalize(rE1);
+    rE1 = MathUtils::UnitByDivision(rE1);
     rE2 = vec3_cross(rA, rE1);
 }
 
@@ -114555,7 +114547,7 @@ bool patch_flatten(int Kind, const std::vector<PatchVec>& rPts,
     PatchVec axis{v[0], v[1], v[2]};
     if (vec3_norm(axis) < 0.5)
         return false;
-    pf_normalize(axis);
+    axis = MathUtils::UnitByDivision(axis);
     PatchVec e1, e2;
     pf_frame(axis, e1, e2);
     // The circle the points' projections fit (Kasa): x^2 + y^2 + D x + E y + F = 0.
@@ -114634,7 +114626,7 @@ void patch_normals(const std::vector<PatchVec>& rPts, const std::vector<PatchTri
         PatchVec nrm = vec3_cross(e1, e2);
         rAreas[t] = 0.5 * vec3_norm(nrm);
         if (vec3_norm(nrm) > 0.0)
-            pf_normalize(nrm);
+            nrm = MathUtils::UnitByDivision(nrm);
         rNormals[t] = nrm;
     }
 }
@@ -119536,9 +119528,12 @@ void prepare_primitive_grow(PrimitiveGrowInput& rIn, std::size_t NumFaces, doubl
         for (std::size_t k = 0; k < size; ++k) {
             const double* a = &(*rIn.mXyz)[static_cast<std::size_t>(ring[k]) * 3];
             const double* b = &(*rIn.mXyz)[static_cast<std::size_t>(ring[(k + 1) % size]) * 3];
-            twice[0] += a[1] * b[2] - a[2] * b[1];
-            twice[1] += a[2] * b[0] - a[0] * b[2];
-            twice[2] += a[0] * b[1] - a[1] * b[0];
+            {
+                const auto cr = MathUtils::Cross(a, b);
+                twice[0] += cr[0];
+                twice[1] += cr[1];
+                twice[2] += cr[2];
+            }
             for (int d = 0; d < 3; ++d) {
                 lo[d] = std::min(lo[d], a[d]);
                 hi[d] = std::max(hi[d], a[d]);
@@ -126171,9 +126166,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     const double* e = &xyz[static_cast<std::size_t>(
                                                nodes[static_cast<std::size_t>(b + (k + 1) % s)]) *
                                            3];
-                    twice[0] += a[1] * e[2] - a[2] * e[1];
-                    twice[1] += a[2] * e[0] - a[0] * e[2];
-                    twice[2] += a[0] * e[1] - a[1] * e[0];
+                    {
+                        const auto cr = MathUtils::Cross(a, e);
+                        twice[0] += cr[0];
+                        twice[1] += cr[1];
+                        twice[2] += cr[2];
+                    }
                 }
                 area[f] = 0.5 * std::sqrt(detail::MathUtils::Dot(twice, twice));
             }
@@ -127008,9 +127006,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                         const double* a = &pos[static_cast<std::size_t>(ring[i]) * 3];
                         const double* b =
                             &pos[static_cast<std::size_t>(ring[(i + 1) % ring.size()]) * 3];
-                        twice[0] += a[1] * b[2] - a[2] * b[1];
-                        twice[1] += a[2] * b[0] - a[0] * b[2];
-                        twice[2] += a[0] * b[1] - a[1] * b[0];
+                        {
+                            const auto cr = MathUtils::Cross(a, b);
+                            twice[0] += cr[0];
+                            twice[1] += cr[1];
+                            twice[2] += cr[2];
+                        }
                     }
                     const double area = detail::MathUtils::Dot(twice, plane_n);
                     if (area > best) {
@@ -133196,17 +133197,14 @@ TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize) {
         return tree;
     // Morton order of the centroids over their bounding box.
     std::vector<Vec3> centroid(n);
-    Vec3 lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-            std::numeric_limits<double>::infinity()};
-    Vec3 hi{-lo[0], -lo[1], -lo[2]};
+    BoundingBox3 box = BoundingBoxUtils::Empty();
     for (std::size_t t = 0; t < n; ++t) {
         const Vec3* c = &rSoup.mCorners[3 * t];
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < 3; ++k)
             centroid[t][k] = (c[0][k] + c[1][k] + c[2][k]) / 3.0;
-            lo[k] = std::min(lo[k], centroid[t][k]);
-            hi[k] = std::max(hi[k], centroid[t][k]);
-        }
+        BoundingBoxUtils::Expand(box, centroid[t]);
     }
+    const Vec3 lo = box.mMin, hi = box.mMax;
     const double scale = static_cast<double>((std::uint32_t{1} << sfc_bits) - 1);
     std::vector<std::uint64_t> key(n);
     for (std::size_t t = 0; t < n; ++t) {
@@ -152844,7 +152842,7 @@ namespace meshioplusplus {
 
 namespace {
 
-using DxfV3 = std::array<double, 3>;
+using DxfV3 = detail::Vec3;
 constexpr double kDxfPi = 3.14159265358979323846;
 constexpr int kDxfCircleSegments = 64;
 constexpr std::array<std::pair<int, double>, 11> kDxfUnits{{{1, 0.0254},
@@ -153192,7 +153190,8 @@ std::string dxf_document(const Mesh& rMesh) {
 // ---- reading -------------------------------------------------------------------
 
 std::string dxf_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
+    return meshioplusplus::detail::TextUtils::Trim(
+        rS, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 
 double dxf_float(const std::string& rValue, int Code) {
@@ -162281,10 +162280,7 @@ std::vector<std::int64_t> zone_cell_flac3d(const detail::DoubleView& rPoints,
         b[i] = coord(c2, i) - coord(c0, i);
         c[i] = coord(c3, i) - coord(c0, i);
     }
-    double cross0 = b[1] * c[2] - b[2] * c[1];
-    double cross1 = b[2] * c[0] - b[0] * c[2];
-    double cross2 = b[0] * c[1] - b[1] * c[0];
-    double det = a[0] * cross0 + a[1] * cross1 + a[2] * cross2;
+    double det = detail::MathUtils::Dot(a, detail::MathUtils::Cross(b, c));
 
     const std::vector<int>& ord = (det > 0) ? o1 : o2;
     std::vector<std::int64_t> out(ord.size());
@@ -175501,7 +175497,7 @@ LmFile lm_parse(const std::string& rText, bool Xdr) {
 
 // --- geometry for carrying a side down to refined children ------------------------
 
-using LmPoint = std::array<double, 3>;
+using LmPoint = detail::Vec3;
 
 // Whether `rQ` lies on the (flat) side whose corners are `rP`: on the segment
 // for two corners, else on the plane and inside the triangle or quad.
@@ -193677,7 +193673,7 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-using MfPos = std::array<double, 3>;
+using MfPos = detail::Vec3;
 
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {
@@ -217874,7 +217870,8 @@ struct RadLine {
 };
 
 std::string_view rad_trim_view(std::string_view s) {
-    return meshioplusplus::detail::TextUtils::TrimView(s, meshioplusplus::detail::TextUtils::kSpaceTabCr);
+    return meshioplusplus::detail::TextUtils::TrimView(
+        s, meshioplusplus::detail::TextUtils::kSpaceTabCr);
 }
 
 std::string rad_trim(std::string_view s) {
@@ -218056,12 +218053,9 @@ struct RadSkew {
 // The unit axes of a fixed skew (X, Z = X x Y, Y = Z x X), as the rows of a
 // rotation into the skew frame; false when X and Y are parallel or zero.
 bool rad_skew_axes(const RadSkew& rSkew, std::array<std::array<double, 3>, 3>& rAxes) {
-    const auto unit = [](std::array<double, 3> a) {
-        const double n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-        if (n > 0.0)
-            for (double& x : a)
-                x /= n;
-        return std::make_pair(a, n > 0.0);
+    const auto unit = [](const std::array<double, 3>& a) {
+        return std::make_pair(detail::MathUtils::UnitByDivision(a),
+                              detail::MathUtils::Norm(a) > 0.0);
     };
     const auto [x, okx] = unit(rSkew.mX);
     const auto [z, okz] = unit(detail::MathUtils::Cross(x, rSkew.mY));
@@ -218261,7 +218255,7 @@ Mesh read_radioss(const std::string& rPath) {
     std::vector<std::pair<std::string, std::vector<double>>> analytic;  // /SURF/PLANE, /ELLIPS
     std::map<std::int64_t, std::array<double, 3>> ellipsoid_skew;       // surf -> skew, n, -
     double length_scale = 1.0;
-    double work_length = 0.0;  // the work length unit in metres, 0 if /BEGIN names none
+    double work_length = 0.0;    // the work length unit in metres, 0 if /BEGIN names none
     double stated_length = 0.0;  // the unit the coordinates end up in, 0 if unknown
     // /UNIT/<id>: the local length units in metres, read first (a keyword can
     // name a unit defined further down).
@@ -222983,7 +222977,7 @@ namespace meshioplusplus {
 
 namespace {
 
-using SeV3 = std::array<double, 3>;
+using SeV3 = detail::Vec3;
 
 constexpr const char* kSePrefix = "meshio++: step: write_step_elements: ";
 constexpr double kSePi = 3.14159265358979323846;
@@ -255493,11 +255487,6 @@ namespace {
 
 using detail::Vec3;
 
-Vec3 coord_unit(const Vec3& rA) {
-    const double n = std::sqrt(detail::vec3_dot(rA, rA));
-    return {rA[0] / n, rA[1] / n, rA[2] / n};
-}
-
 // The frame every point shares: the unit axis, and the two directions of angle
 // 0 and pi/2 about it.
 struct CoordFrame {
@@ -255514,7 +255503,7 @@ bool coord_local(const CoordFrame& rF, CoordinateSystem System, const Vec3& rP, 
     const double r_cyl = std::sqrt(detail::vec3_dot(rho, rho));
     const double scale = std::sqrt(detail::vec3_dot(d, d));
     const bool on_axis = !(r_cyl > 1e-14 * std::max(scale, 1.0));
-    const Vec3 e_rho = on_axis ? rF.mE1 : coord_unit(rho);
+    const Vec3 e_rho = on_axis ? rF.mE1 : detail::MathUtils::UnitByDivision(rho);
     const double angle =
         on_axis ? 0.0 : std::atan2(detail::vec3_dot(rho, rF.mE2), detail::vec3_dot(rho, rF.mE1));
     const Vec3 e_phi = detail::vec3_cross(rF.mAxis, e_rho);
@@ -255676,7 +255665,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
-    frame.mAxis = coord_unit(rOptions.mAxis);
+    frame.mAxis = detail::MathUtils::UnitByDivision(rOptions.mAxis);
     frame.mOrigin = rOptions.mOrigin;
     // e1: the reference projected off the axis, or x / y when it lies along it.
     for (const Vec3& candidate : {rOptions.mReference, Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}}) {
@@ -255686,7 +255675,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
         const double len = std::sqrt(detail::vec3_dot(off, off));
         const double clen = std::sqrt(detail::vec3_dot(candidate, candidate));
         if (len > 1e-9 * clen) {
-            frame.mE1 = coord_unit(off);
+            frame.mE1 = detail::MathUtils::UnitByDivision(off);
             break;
         }
     }
@@ -259056,9 +259045,7 @@ std::size_t calc_eval(const std::vector<CalcNode>& rPool, std::size_t idx,
             double b[DATA_CALC_MAX_COMPONENTS];
             calc_eval(rPool, n.mLhs, rOperands, row, a);
             calc_eval(rPool, n.mRhs, rOperands, row, b);
-            pOut[0] = a[1] * b[2] - a[2] * b[1];
-            pOut[1] = a[2] * b[0] - a[0] * b[2];
-            pOut[2] = a[0] * b[1] - a[1] * b[0];
+            detail::MathUtils::Cross(a, b, pOut);
             return 3;
         }
         case CalcNodeType::Matmul: {
@@ -266786,7 +266773,6 @@ FindIntersectionsResult find_intersections(const Mesh& rA, const Mesh& rB,
 #include <unordered_map>
 #include <unordered_set>
 
-
 namespace meshioplusplus {
 
 bool fit_cad_has_occt() noexcept {
@@ -267085,8 +267071,8 @@ void fcn_report_refined(const FcnRefined& rRefined, const Mesh& rWork, FitCadRes
     rResult.mExplainedAreaFraction = r.mExplainedAreaFraction;
     for (const char* name :
          {kRefinePatchIdName, kRefinePatchProxyName, kRefinePatchIterationsName,
-          kRefinePatchRmsName, kRefinePatchMaxName, kRefinePatchCellsName,
-          kRefinePatchDemotionName, kRefineExplainedAreaName, kRefineHausdorffName})
+          kRefinePatchRmsName, kRefinePatchMaxName, kRefinePatchCellsName, kRefinePatchDemotionName,
+          kRefineExplainedAreaName, kRefineHausdorffName})
         if (rWork.HasFieldData(name))
             rResult.mMesh.AddFieldData(name, rWork.FieldData(name));
 }
@@ -267115,6 +267101,16 @@ struct FcnFreeform {
     std::int64_t mNumCoupledRegions = 0;
 };
 
+// The box of the closed facets' nodes.
+detail::BoundingBox3 fcn_node_box(const detail::ClosedFacets& rFc) {
+    detail::BoundingBox3 box = detail::BoundingBoxUtils::Empty();
+    for (std::int64_t v : rFc.mNodes) {
+        const double* p = &rFc.mXyz[static_cast<std::size_t>(v) * 3];
+        detail::BoundingBoxUtils::Expand(box, {p[0], p[1], p[2]});
+    }
+    return box;
+}
+
 // The tolerance the native writer will apply: as `step_brep_write` takes it.
 double fcn_tolerance(const Mesh& rMesh, const detail::ClosedFacets& rFc, double Requested) {
     if (Requested > 0.0)
@@ -267139,14 +267135,7 @@ double fcn_tolerance(const Mesh& rMesh, const detail::ClosedFacets& rFc, double 
     }
     if (largest > 0.0)
         return 3.0 * largest;
-    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-    for (std::int64_t v : rFc.mNodes)
-        for (int j = 0; j < 3; ++j) {
-            lo[j] = std::min(lo[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-            hi[j] = std::max(hi[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-        }
-    return 1e-3 * std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                            (hi[2] - lo[2]) * (hi[2] - lo[2]));
+    return 1e-3 * detail::BoundingBoxUtils::Diagonal(fcn_node_box(rFc));
 }
 
 // Facets as local triangles (polygons fanned), points renumbered in the order
@@ -267245,16 +267234,7 @@ std::vector<FcnRegionNetwork> fcn_networks(const detail::ClosedFacets& rFc,
                                            const std::vector<std::vector<std::size_t>>& rItems,
                                            const FitCadOptions& rOptions, double Tol) {
     double diag = 0.0;
-    {
-        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
-        for (std::int64_t v : rFc.mNodes)
-            for (int j = 0; j < 3; ++j) {
-                lo[j] = std::min(lo[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-                hi[j] = std::max(hi[j], rFc.mXyz[static_cast<std::size_t>(v) * 3 + j]);
-            }
-        diag = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                         (hi[2] - lo[2]) * (hi[2] - lo[2]));
-    }
+    { diag = detail::BoundingBoxUtils::Diagonal(fcn_node_box(rFc)); }
     detail::EdgeUseTable<std::int64_t> edge_item;
     detail::UnionFind<std::size_t> sets(rItems.size());
     const auto find = [&](std::size_t A) { return sets.Find(A); };
@@ -268366,8 +268346,7 @@ const Mesh* native_prepare(const Mesh& rMesh, Mesh& rOwned, const FitCadOptions&
     return fcn_prepare(rMesh, rOwned, rOptions, rRefined);
 }
 
-void native_report_refined(const FcnRefined& rRefined, const Mesh& rWork,
-                           FitCadResult& rResult) {
+void native_report_refined(const FcnRefined& rRefined, const Mesh& rWork, FitCadResult& rResult) {
     fcn_report_refined(rRefined, rWork, rResult);
 }
 
@@ -268406,7 +268385,6 @@ std::vector<std::vector<std::size_t>> native_resegment(const ClosedFacets& rFc,
 }
 
 }  // namespace detail
-
 
 // One build of the solid, as `fit_cad` makes it: the options checked, the
 // backend chosen, the freeform modes' general fit run first. `fit_cad` adds the
@@ -268547,8 +268525,9 @@ FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
     if (keep_on)
         return on;
     if (!on.mValid)
-        log::warn("fit_cad: the constrained primitives give a solid that is not valid; the "
-                  "unconstrained solid is returned");
+        log::warn(
+            "fit_cad: the constrained primitives give a solid that is not valid; the "
+            "unconstrained solid is returned");
     else
         log::warn(
             "fit_cad: the constrained primitives demote {} patch(es) against {} for the "
@@ -270266,8 +270245,7 @@ std::vector<std::uint8_t> fp_lmeds_inliers(const FpPatch& rP, std::int64_t Type)
         if (Type == 1) {
             const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
             const double v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-            double nrm[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                             u[0] * v[1] - u[1] * v[0]};
+            auto nrm = detail::MathUtils::Cross(u, v);
             const double len = std::sqrt(detail::MathUtils::Dot(nrm, nrm));
             if (!(len > 0.0))
                 continue;
@@ -273793,9 +273771,7 @@ IgaEvaluation iga_evaluate_patch(const NurbsPatch& rP, bool Rational, const NDAr
             for (std::size_t i = 0; i < n; ++i) {
                 const double* a = pd + (i * 2) * 3;
                 const double* b = pd + (i * 2 + 1) * 3;
-                const double cx = a[1] * b[2] - a[2] * b[1];
-                const double cy = a[2] * b[0] - a[0] * b[2];
-                const double cz = a[0] * b[1] - a[1] * b[0];
+                const auto [cx, cy, cz] = detail::MathUtils::Cross(a, b);
                 const double len = std::sqrt(cx * cx + cy * cy + cz * cz);
                 if (len > 0.0) {
                     pn[i * 3] = cx / len;
@@ -275091,9 +275067,7 @@ double ra_measure(const NDArray& rPoints, std::size_t Dim,
         const auto c = ra_point(rPoints, Dim, rNodes[i + 1]);
         const std::array<double, 3> u{{b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]}};
         const std::array<double, 3> v{{c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]}};
-        const double x = u[1] * v[2] - u[2] * v[1];
-        const double y = u[2] * v[0] - u[0] * v[2];
-        const double z = u[0] * v[1] - u[1] * v[0];
+        const auto [x, y, z] = detail::MathUtils::Cross(u, v);
         area += 0.5 * std::sqrt(x * x + y * y + z * z);
     }
     return area;
@@ -275349,22 +275323,17 @@ public:
         const std::size_t n = rFacets.size();
         if (n == 0 || !std::isfinite(Tolerance))
             return;
-        std::vector<std::array<double, 6>> box(n);
+        std::vector<detail::FlatBox> box(n);
         double scale = 0.0;
         for (std::size_t t = 0; t < n; ++t) {
-            std::array<double, 6>& rBox = box[t];
-            rBox = {
-                {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                 std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
-                 -std::numeric_limits<double>::infinity(),
-                 -std::numeric_limits<double>::infinity()}};
+            detail::FlatBox& rBox = box[t];
+            rBox = detail::BoundingBoxUtils::EmptyFlat();
             for (std::int64_t node : rFacets[t].mNodes) {
                 const auto p = ra_point(rMesh.Points(), rMesh.PointDim(), node);
                 for (int d = 0; d < 3; ++d) {
                     if (!std::isfinite(p[d]))
                         return;
-                    rBox[d] = std::min(rBox[d], p[d]);
-                    rBox[3 + d] = std::max(rBox[3 + d], p[d]);
+                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[d]);
                     scale = std::max(scale, std::fabs(p[d]));
                 }
             }
@@ -275373,16 +275342,15 @@ public:
         // with, and of the box corners themselves.
         const double grow = Tolerance + (Tolerance + scale) * 1e-9;
         double extent_sum = 0.0;
-        std::array<double, 6> all = box[0];
-        for (std::array<double, 6>& rBox : box) {
+        detail::FlatBox all = box[0];
+        for (detail::FlatBox& rBox : box) {
             double extent = 0.0;
             for (int d = 0; d < 3; ++d) {
                 rBox[d] -= grow;
                 rBox[3 + d] += grow;
                 extent = std::max(extent, rBox[3 + d] - rBox[d]);
-                all[d] = std::min(all[d], rBox[d]);
-                all[3 + d] = std::max(all[3 + d], rBox[3 + d]);
             }
+            detail::BoundingBoxUtils::MergeFlat(all, rBox);
             extent_sum += extent;
         }
         double diag = 0.0;
@@ -278919,27 +278887,14 @@ constexpr double kMsParallel = 1e-9;  // |sin| below which directions are parall
     throw std::invalid_argument(std::string(kMsPrefix) + rWhy);
 }
 
-double ms_dot(const Vec3& rA, const Vec3& rB) {
-    return rA[0] * rB[0] + rA[1] * rB[1] + rA[2] * rB[2];
-}
 Vec3 ms_add(const Vec3& rA, const Vec3& rB, double S = 1.0) {
     return {rA[0] + S * rB[0], rA[1] + S * rB[1], rA[2] + S * rB[2]};
-}
-Vec3 ms_sub(const Vec3& rA, const Vec3& rB) {
-    return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
 }
 Vec3 ms_scale(const Vec3& rA, double S) {
     return {S * rA[0], S * rA[1], S * rA[2]};
 }
-Vec3 ms_cross(const Vec3& rA, const Vec3& rB) {
-    return {rA[1] * rB[2] - rA[2] * rB[1], rA[2] * rB[0] - rA[0] * rB[2],
-            rA[0] * rB[1] - rA[1] * rB[0]};
-}
-double ms_norm(const Vec3& rA) {
-    return std::sqrt(ms_dot(rA, rA));
-}
 Vec3 ms_unit(const Vec3& rA) {
-    const double n = ms_norm(rA);
+    const double n = detail::MathUtils::Norm(rA);
     return n > 0.0 ? ms_scale(rA, 1.0 / n) : Vec3{0.0, 0.0, 0.0};
 }
 
@@ -279036,7 +278991,7 @@ std::vector<std::string> ms_names(const JsonValue& rObj, const char* pKey,
 // --- geometry -----------------------------------------------------------------
 
 double ms_point_line(const Vec3& rP, const Vec3& rA, const Vec3& rD) {
-    return ms_norm(ms_cross(ms_sub(rP, rA), rD));
+    return detail::MathUtils::Norm(detail::MathUtils::Cross(detail::MathUtils::Sub(rP, rA), rD));
 }
 
 // The axis' ends: its points' extent along the axis (the point alone without).
@@ -279045,8 +279000,10 @@ std::pair<Vec3, Vec3> ms_axis_ends(const MeasureElement& rE) {
         return {rE.mPoint, rE.mPoint};
     double lo = std::numeric_limits<double>::infinity(), hi = -lo;
     for (std::size_t i = 0; i + 2 < rE.mPoints.size(); i += 3) {
-        const double t = ms_dot(
-            ms_sub({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rE.mPoint), rE.mDir);
+        const double t = detail::MathUtils::Dot(
+            detail::MathUtils::Sub({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]},
+                                   rE.mPoint),
+            rE.mDir);
         lo = std::min(lo, t);
         hi = std::max(hi, t);
     }
@@ -279057,7 +279014,8 @@ std::pair<Vec3, Vec3> ms_axis_ends(const MeasureElement& rE) {
 double ms_spread(const MeasureElement& rE, const Vec3& rM) {
     double lo = std::numeric_limits<double>::infinity(), hi = -lo;
     for (std::size_t i = 0; i + 2 < rE.mPoints.size(); i += 3) {
-        const double t = ms_dot({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rM);
+        const double t =
+            detail::MathUtils::Dot({rE.mPoints[i], rE.mPoints[i + 1], rE.mPoints[i + 2]}, rM);
         lo = std::min(lo, t);
         hi = std::max(hi, t);
     }
@@ -279066,8 +279024,8 @@ double ms_spread(const MeasureElement& rE, const Vec3& rM) {
 
 // A unit vector perpendicular to rD, from rV when it is not parallel.
 Vec3 ms_perp(const Vec3& rD, const Vec3& rV) {
-    const Vec3 w = ms_sub(rV, ms_scale(rD, ms_dot(rV, rD)));
-    if (ms_norm(w) > kMsParallel)
+    const Vec3 w = detail::MathUtils::Sub(rV, ms_scale(rD, detail::MathUtils::Dot(rV, rD)));
+    if (detail::MathUtils::Norm(w) > kMsParallel)
         return ms_unit(w);
     Vec3 e1{}, e2{};
     detail::lsq_frame(rD.data(), e1.data(), e2.data());
@@ -279246,37 +279204,42 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& a = Get(of[0], where);
         const MeasureElement& b = Get(of[1], where);
         if (a.mKind == ElementKind::Plane && b.mKind == ElementKind::Plane) {
-            const Vec3 u = ms_cross(a.mDir, b.mDir);
-            const double s = ms_norm(u);
+            const Vec3 u = detail::MathUtils::Cross(a.mDir, b.mDir);
+            const double s = detail::MathUtils::Norm(u);
             if (s < kMsParallel)
                 ms_refuse(where + ": the planes are parallel");
-            const double d1 = ms_dot(a.mDir, a.mPoint), d2 = ms_dot(b.mDir, b.mPoint);
-            const Vec3 p = ms_scale(
-                ms_add(ms_scale(ms_cross(b.mDir, u), d1), ms_scale(ms_cross(u, a.mDir), d2)),
-                1.0 / (s * s));
+            const double d1 = detail::MathUtils::Dot(a.mDir, a.mPoint),
+                         d2 = detail::MathUtils::Dot(b.mDir, b.mPoint);
+            const Vec3 p = ms_scale(ms_add(ms_scale(detail::MathUtils::Cross(b.mDir, u), d1),
+                                           ms_scale(detail::MathUtils::Cross(u, a.mDir), d2)),
+                                    1.0 / (s * s));
             e.mKind = ElementKind::Line;
             e.mDir = ms_unit(u);
             // The point of the line nearest the planes' points' midpoint.
             const Vec3 mid = ms_scale(ms_add(a.mPoint, b.mPoint), 0.5);
-            e.mPoint = ms_add(p, e.mDir, ms_dot(ms_sub(mid, p), e.mDir));
+            e.mPoint =
+                ms_add(p, e.mDir, detail::MathUtils::Dot(detail::MathUtils::Sub(mid, p), e.mDir));
             return e;
         }
         const MeasureElement* line = ms_line_like(a) ? &a : (ms_line_like(b) ? &b : nullptr);
         const MeasureElement* plane =
             a.mKind == ElementKind::Plane ? &a : (b.mKind == ElementKind::Plane ? &b : nullptr);
         if (line && plane) {
-            const double dn = ms_dot(line->mDir, plane->mDir);
+            const double dn = detail::MathUtils::Dot(line->mDir, plane->mDir);
             if (std::fabs(dn) < kMsParallel)
                 ms_refuse(where + ": the line is parallel to the plane");
-            const double t = ms_dot(ms_sub(plane->mPoint, line->mPoint), plane->mDir) / dn;
+            const double t = detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(plane->mPoint, line->mPoint), plane->mDir) /
+                             dn;
             e.mKind = ElementKind::Point;
             e.mPoint = ms_add(line->mPoint, line->mDir, t);
             return e;
         }
         if (ms_line_like(a) && ms_line_like(b)) {
-            const Vec3 w0 = ms_sub(a.mPoint, b.mPoint);
-            const double aa = 1.0, bb = ms_dot(a.mDir, b.mDir), cc = 1.0;
-            const double d = ms_dot(a.mDir, w0), f = ms_dot(b.mDir, w0);
+            const Vec3 w0 = detail::MathUtils::Sub(a.mPoint, b.mPoint);
+            const double aa = 1.0, bb = detail::MathUtils::Dot(a.mDir, b.mDir), cc = 1.0;
+            const double d = detail::MathUtils::Dot(a.mDir, w0),
+                         f = detail::MathUtils::Dot(b.mDir, w0);
             const double den = aa * cc - bb * bb;
             if (den < kMsParallel)
                 ms_refuse(where + ": the lines are parallel");
@@ -279316,7 +279279,8 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& b = Get(of[1], where);
         if (a.mKind != ElementKind::Plane || b.mKind != ElementKind::Plane)
             ms_refuse(where + ": 'mid_plane' takes two planes");
-        const Vec3 nb = ms_dot(a.mDir, b.mDir) < 0.0 ? ms_scale(b.mDir, -1.0) : b.mDir;
+        const Vec3 nb =
+            detail::MathUtils::Dot(a.mDir, b.mDir) < 0.0 ? ms_scale(b.mDir, -1.0) : b.mDir;
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(ms_add(a.mDir, nb));
         e.mPoint = ms_scale(ms_add(a.mPoint, b.mPoint), 0.5);
@@ -279328,11 +279292,13 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         const MeasureElement& pl = Get(of[1], where);
         if (pl.mKind != ElementKind::Plane)
             ms_refuse(where + ": 'projection' projects onto a plane (the second element)");
-        e.mPoint =
-            ms_sub(a.mPoint, ms_scale(pl.mDir, ms_dot(ms_sub(a.mPoint, pl.mPoint), pl.mDir)));
+        e.mPoint = detail::MathUtils::Sub(
+            a.mPoint, ms_scale(pl.mDir, detail::MathUtils::Dot(
+                                            detail::MathUtils::Sub(a.mPoint, pl.mPoint), pl.mDir)));
         if (ms_line_like(a)) {
-            const Vec3 d = ms_sub(a.mDir, ms_scale(pl.mDir, ms_dot(a.mDir, pl.mDir)));
-            if (ms_norm(d) < kMsParallel)
+            const Vec3 d = detail::MathUtils::Sub(
+                a.mDir, ms_scale(pl.mDir, detail::MathUtils::Dot(a.mDir, pl.mDir)));
+            if (detail::MathUtils::Norm(d) < kMsParallel)
                 ms_refuse(where + ": the line is perpendicular to the plane");
             e.mKind = ElementKind::Line;
             e.mDir = ms_unit(d);
@@ -279347,9 +279313,12 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
         need(3);
         const Vec3 p0 = Get(of[0], where).mPoint, p1 = Get(of[1], where).mPoint,
                    p2 = Get(of[2], where).mPoint;
-        const Vec3 n = ms_cross(ms_sub(p1, p0), ms_sub(p2, p0));
-        if (ms_norm(n) <
-            kMsParallel * std::max(1.0, ms_norm(ms_sub(p1, p0)) * ms_norm(ms_sub(p2, p0))))
+        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(p1, p0),
+                                                detail::MathUtils::Sub(p2, p0));
+        if (detail::MathUtils::Norm(n) <
+            kMsParallel *
+                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(p1, p0)) *
+                                  detail::MathUtils::Norm(detail::MathUtils::Sub(p2, p0))))
             ms_refuse(where + ": the three points are collinear");
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(n);
@@ -279375,39 +279344,44 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
         const bool la = ms_line_like(a), lb = ms_line_like(b);
         const bool qa = a.mKind == ElementKind::Plane, qb = b.mKind == ElementKind::Plane;
         if (pa && pb) {
-            c.mValue = ms_norm(ms_sub(a.mPoint, b.mPoint));
+            c.mValue = detail::MathUtils::Norm(detail::MathUtils::Sub(a.mPoint, b.mPoint));
         } else if ((pa && qb) || (qa && pb)) {
             const MeasureElement& p = pa ? a : b;
             const MeasureElement& q = pa ? b : a;
-            c.mValue = std::fabs(ms_dot(ms_sub(p.mPoint, q.mPoint), q.mDir));
+            c.mValue = std::fabs(
+                detail::MathUtils::Dot(detail::MathUtils::Sub(p.mPoint, q.mPoint), q.mDir));
         } else if ((pa && lb) || (la && pb)) {
             const MeasureElement& p = pa ? a : b;
             const MeasureElement& l = pa ? b : a;
             c.mValue = ms_point_line(p.mPoint, l.mPoint, l.mDir);
         } else if (la && lb) {
-            const Vec3 u = ms_cross(a.mDir, b.mDir);
-            c.mValue = ms_norm(u) < kMsParallel
+            const Vec3 u = detail::MathUtils::Cross(a.mDir, b.mDir);
+            c.mValue = detail::MathUtils::Norm(u) < kMsParallel
                            ? ms_point_line(b.mPoint, a.mPoint, a.mDir)
-                           : std::fabs(ms_dot(ms_sub(b.mPoint, a.mPoint), u)) / ms_norm(u);
+                           : std::fabs(detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(b.mPoint, a.mPoint), u)) /
+                                 detail::MathUtils::Norm(u);
         } else if ((la && qb) || (qa && lb)) {
             const MeasureElement& l = la ? a : b;
             const MeasureElement& q = la ? b : a;
-            if (std::fabs(ms_dot(l.mDir, q.mDir)) > kMsParallel)
+            if (std::fabs(detail::MathUtils::Dot(l.mDir, q.mDir)) > kMsParallel)
                 mWarnings.push_back(where + ": the line meets the plane; the distance is 0");
-            c.mValue = std::fabs(ms_dot(l.mDir, q.mDir)) > kMsParallel
+            c.mValue = std::fabs(detail::MathUtils::Dot(l.mDir, q.mDir)) > kMsParallel
                            ? 0.0
-                           : std::fabs(ms_dot(ms_sub(l.mPoint, q.mPoint), q.mDir));
+                           : std::fabs(detail::MathUtils::Dot(
+                                 detail::MathUtils::Sub(l.mPoint, q.mPoint), q.mDir));
         } else {
-            if (ms_norm(ms_cross(a.mDir, b.mDir)) > 1e-6)
+            if (detail::MathUtils::Norm(detail::MathUtils::Cross(a.mDir, b.mDir)) > 1e-6)
                 mWarnings.push_back(
                     where +
                     ": the planes are not parallel; the distance is from the second's point");
-            c.mValue = std::fabs(ms_dot(ms_sub(b.mPoint, a.mPoint), a.mDir));
+            c.mValue = std::fabs(
+                detail::MathUtils::Dot(detail::MathUtils::Sub(b.mPoint, a.mPoint), a.mDir));
         }
     } else if (c.mType == "angle") {
         if (ms_point_like(a) || ms_point_like(b))
             ms_refuse(where + ": an angle is between lines and planes");
-        const double cosv = std::min(1.0, std::fabs(ms_dot(a.mDir, b.mDir)));
+        const double cosv = std::min(1.0, std::fabs(detail::MathUtils::Dot(a.mDir, b.mDir)));
         double deg = std::acos(cosv) * 180.0 / kMsPi;
         const bool mixed = (a.mKind == ElementKind::Plane) != (b.mKind == ElementKind::Plane);
         if (mixed)
@@ -279463,14 +279437,16 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
         if (sections < 1)
             ms_refuse(where + ": 'sections' must be at least 1");
         const auto [e0, e1] = ms_axis_ends(f);
-        const double len = ms_norm(ms_sub(e1, e0));
+        const double len = detail::MathUtils::Norm(detail::MathUtils::Sub(e1, e0));
         std::vector<double> lo(static_cast<std::size_t>(sections),
                                std::numeric_limits<double>::infinity());
         std::vector<double> hi(static_cast<std::size_t>(sections),
                                -std::numeric_limits<double>::infinity());
         for (std::size_t i = 0; i + 2 < f.mPoints.size(); i += 3) {
             const Vec3 x{f.mPoints[i], f.mPoints[i + 1], f.mPoints[i + 2]};
-            const double s = len > 0.0 ? ms_dot(ms_sub(x, e0), f.mDir) / len : 0.0;
+            const double s =
+                len > 0.0 ? detail::MathUtils::Dot(detail::MathUtils::Sub(x, e0), f.mDir) / len
+                          : 0.0;
             const auto k = static_cast<std::size_t>(std::clamp<std::int64_t>(
                 static_cast<std::int64_t>(s * static_cast<double>(sections)), 0, sections - 1));
             const double r = ms_point_line(x, f.mPoint, f.mDir);
@@ -279508,18 +279484,19 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
             c.mValue = ms_spread(f, m);
         } else if (ms_line_like(f)) {
             const auto [e0, e1] = ms_axis_ends(f);
-            const Vec3 delta = ms_sub(e1, e0);
+            const Vec3 delta = detail::MathUtils::Sub(e1, e0);
             const bool plane_datum = d.mKind == ElementKind::Plane;
             if ((t == "perpendicularity" && plane_datum) || (t == "parallelism" && !plane_datum)) {
                 // A cylindrical zone along the datum direction.
-                c.mValue = ms_norm(ms_sub(delta, ms_scale(D, ms_dot(delta, D))));
+                c.mValue = detail::MathUtils::Norm(
+                    detail::MathUtils::Sub(delta, ms_scale(D, detail::MathUtils::Dot(delta, D))));
             } else {
                 // Two planes: inclined at the basic angle to the datum plane,
                 // or perpendicular to... the datum axis' at the basic angle.
                 const double beta = plane_datum ? th : kMsPi / 2.0 - th;
                 const Vec3 w = ms_perp(D, f.mDir);
                 const Vec3 m = ms_unit(ms_add(ms_scale(D, std::cos(beta)), w, -std::sin(beta)));
-                c.mValue = std::fabs(ms_dot(m, delta));
+                c.mValue = std::fabs(detail::MathUtils::Dot(m, delta));
             }
         } else {
             ms_refuse(where + ": the feature must be a plane or an axis");
@@ -279533,7 +279510,7 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
             if (ms_line_like(d))
                 return ms_point_line(rP, d.mPoint, d.mDir);
             if (ms_point_like(d))
-                return ms_norm(ms_sub(rP, d.mPoint));
+                return detail::MathUtils::Norm(detail::MathUtils::Sub(rP, d.mPoint));
             ms_refuse(where + ": the datum must be an axis or a point");
         };
         if (t == "coaxiality") {
@@ -279800,11 +279777,11 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
     if (!(s.mKind == ElementKind::Plane || ms_line_like(s)))
         ms_refuse("align_datums: the secondary must be a plane or an axis");
     const Vec3 z = ms_unit(p.mDir);
-    const Vec3 xs = ms_sub(s.mDir, ms_scale(z, ms_dot(s.mDir, z)));
-    if (ms_norm(xs) < 1e-9)
+    const Vec3 xs = detail::MathUtils::Sub(s.mDir, ms_scale(z, detail::MathUtils::Dot(s.mDir, z)));
+    if (detail::MathUtils::Norm(xs) < 1e-9)
         ms_refuse("align_datums: the secondary is parallel to the primary");
     const Vec3 x = ms_unit(xs);
-    const Vec3 y = ms_cross(z, x);
+    const Vec3 y = detail::MathUtils::Cross(z, x);
     Vec3 o = p.mPoint;
     if (!rOrigin.empty()) {
         const MeasureElement& q = find(rOrigin);
@@ -279812,21 +279789,25 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
             if (p.mKind == ElementKind::Plane && s.mKind == ElementKind::Plane) {
                 // The meeting point of three planes (Cramer).
                 const Vec3 n1 = p.mDir, n2 = s.mDir, n3 = q.mDir;
-                const double det = ms_dot(n1, ms_cross(n2, n3));
+                const double det = detail::MathUtils::Dot(n1, detail::MathUtils::Cross(n2, n3));
                 if (std::fabs(det) < 1e-12)
                     ms_refuse("align_datums: the three planes do not meet in a point");
-                const double d1 = ms_dot(n1, p.mPoint), d2 = ms_dot(n2, s.mPoint),
-                             d3 = ms_dot(n3, q.mPoint);
-                o = ms_scale(
-                    ms_add(ms_add(ms_scale(ms_cross(n2, n3), d1), ms_scale(ms_cross(n3, n1), d2)),
-                           ms_scale(ms_cross(n1, n2), d3)),
-                    1.0 / det);
+                const double d1 = detail::MathUtils::Dot(n1, p.mPoint),
+                             d2 = detail::MathUtils::Dot(n2, s.mPoint),
+                             d3 = detail::MathUtils::Dot(n3, q.mPoint);
+                o = ms_scale(ms_add(ms_add(ms_scale(detail::MathUtils::Cross(n2, n3), d1),
+                                           ms_scale(detail::MathUtils::Cross(n3, n1), d2)),
+                                    ms_scale(detail::MathUtils::Cross(n1, n2), d3)),
+                             1.0 / det);
             } else {
                 const MeasureElement& l = ms_line_like(p) ? p : s;
-                const double dn = ms_dot(l.mDir, q.mDir);
+                const double dn = detail::MathUtils::Dot(l.mDir, q.mDir);
                 if (std::fabs(dn) < 1e-12)
                     ms_refuse("align_datums: the axis is parallel to the origin plane");
-                o = ms_add(l.mPoint, l.mDir, ms_dot(ms_sub(q.mPoint, l.mPoint), q.mDir) / dn);
+                o = ms_add(
+                    l.mPoint, l.mDir,
+                    detail::MathUtils::Dot(detail::MathUtils::Sub(q.mPoint, l.mPoint), q.mDir) /
+                        dn);
             }
         } else {
             o = q.mPoint;
@@ -279838,16 +279819,18 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
     for (std::size_t r = 0; r < 3; ++r) {
         for (std::size_t c = 0; c < 3; ++c)
             xf.mMatrix[4 * r + c] = rows[r][c];
-        xf.mMatrix[4 * r + 3] = -ms_dot(rows[r], o);
+        xf.mMatrix[4 * r + 3] = -detail::MathUtils::Dot(rows[r], o);
     }
     xf.mMatrix[12] = xf.mMatrix[13] = xf.mMatrix[14] = 0.0;
     xf.mMatrix[15] = 1.0;
     result.mMatrix = xf.mMatrix;
     result.mMesh = transform(rMesh, xf);
     for (MeasureElement& r_e : table) {
-        const Vec3 d = ms_sub(r_e.mPoint, o);
-        r_e.mPoint = {ms_dot(x, d), ms_dot(y, d), ms_dot(z, d)};
-        r_e.mDir = {ms_dot(x, r_e.mDir), ms_dot(y, r_e.mDir), ms_dot(z, r_e.mDir)};
+        const Vec3 d = detail::MathUtils::Sub(r_e.mPoint, o);
+        r_e.mPoint = {detail::MathUtils::Dot(x, d), detail::MathUtils::Dot(y, d),
+                      detail::MathUtils::Dot(z, d)};
+        r_e.mDir = {detail::MathUtils::Dot(x, r_e.mDir), detail::MathUtils::Dot(y, r_e.mDir),
+                    detail::MathUtils::Dot(z, r_e.mDir)};
     }
     ms_store_table(result.mMesh, table);
     return result;
@@ -309163,9 +309146,10 @@ RefinePatchesResult refine_patches(const Mesh& rMesh, const RefinePatchesOptions
             const double* p2 = &s.mXyz[static_cast<std::size_t>(ring[k + 1]) * 3];
             const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
             const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-            ax += u[1] * v[2] - u[2] * v[1];
-            ay += u[2] * v[0] - u[0] * v[2];
-            az += u[0] * v[1] - u[1] * v[0];
+            const auto cr = detail::MathUtils::Cross(u, v);
+            ax += cr[0];
+            ay += cr[1];
+            az += cr[2];
         }
         s.mArea[f] = 0.5 * std::sqrt(ax * ax + ay * ay + az * az);
         s.mLabel[f] = cell_label[static_cast<std::size_t>(s.mRings.mCell[f])];
@@ -313582,10 +313566,9 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
     result.mNumComponents = comps.mCount;
     result.mComponentCells.assign(ncomp, 0);
     result.mComponentArea.assign(ncomp, 0.0);
-    constexpr double kInf = std::numeric_limits<double>::infinity();
-    const std::array<double, 6> empty{kInf, kInf, kInf, -kInf, -kInf, -kInf};
-    std::vector<std::array<double, 6>> box(ncomp, empty);
-    std::array<double, 6> whole = empty;
+    const detail::FlatBox empty = detail::BoundingBoxUtils::EmptyFlat();
+    std::vector<detail::FlatBox> box(ncomp, empty);
+    detail::FlatBox whole = empty;
     const NDArray& pts = rMesh.Points();
     const std::size_t dim = rMesh.PointDim();
     auto point = [&](std::int64_t V) {
@@ -313612,10 +313595,8 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
                                            : detail::read_int(cb.Conn(), c * cb.NodesPerCell() + i);
                 corner[i] = point(v);
                 for (std::size_t q = 0; q < 3; ++q) {
-                    box[k][q] = std::min(box[k][q], corner[i][q]);
-                    box[k][3 + q] = std::max(box[k][3 + q], corner[i][q]);
-                    whole[q] = std::min(whole[q], corner[i][q]);
-                    whole[3 + q] = std::max(whole[3 + q], corner[i][q]);
+                    detail::BoundingBoxUtils::ExpandAxis(box[k], q, corner[i][q]);
+                    detail::BoundingBoxUtils::ExpandAxis(whole, q, corner[i][q]);
                 }
             }
             if (!face || n < 3)
@@ -313629,9 +313610,12 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
                 const std::array<double, 3> b{corner[i + 1][0] - corner[0][0],
                                               corner[i + 1][1] - corner[0][1],
                                               corner[i + 1][2] - corner[0][2]};
-                s[0] += a[1] * b[2] - a[2] * b[1];
-                s[1] += a[2] * b[0] - a[0] * b[2];
-                s[2] += a[0] * b[1] - a[1] * b[0];
+                {
+                    const auto cr = detail::MathUtils::Cross(a, b);
+                    s[0] += cr[0];
+                    s[1] += cr[1];
+                    s[2] += cr[2];
+                }
             }
             const double area = 0.5 * std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
             result.mComponentArea[k] += area;
@@ -317457,31 +317441,27 @@ std::vector<std::uint64_t> reorder_sfc_keys(const Mesh& rMesh, std::size_t n, bo
     // false, so the running bound is kept) -- the serial scan's semantics,
     // which detail::point_bbox (it propagates NaN) would change -- and are
     // exact, so the chunking cannot show in the result.
-    constexpr double kInf = std::numeric_limits<double>::infinity();
     constexpr std::size_t kChunk = 4096;
     const std::size_t nchunks = (n + kChunk - 1) / kChunk;
     std::vector<std::array<double, 6>> part(nchunks);
     parallel_for(
         nchunks,
         [&](std::size_t ci) {
-            std::array<double, 6> b = {kInf, kInf, kInf, -kInf, -kInf, -kInf};
+            detail::FlatBox b = detail::BoundingBoxUtils::EmptyFlat();
             const std::size_t stop = std::min(n, (ci + 1) * kChunk);
             for (std::size_t i = ci * kChunk; i < stop; ++i)
                 for (std::size_t d = 0; d < dim; ++d) {
                     const double c = points_v[i * pdim + d];
-                    b[d] = std::min(b[d], c);
-                    b[3 + d] = std::max(b[3 + d], c);
+                    detail::BoundingBoxUtils::ExpandAxis(b, d, c);
                 }
             part[ci] = b;
         },
         1);
-    double lo[3] = {kInf, kInf, kInf};
-    double hi[3] = {-kInf, -kInf, -kInf};
+    detail::FlatBox whole = detail::BoundingBoxUtils::EmptyFlat();
     for (const auto& b : part)
-        for (std::size_t d = 0; d < 3; ++d) {
-            lo[d] = std::min(lo[d], b[d]);
-            hi[d] = std::max(hi[d], b[3 + d]);
-        }
+        detail::BoundingBoxUtils::MergeFlat(whole, b);
+    const double* lo = whole.data();
+    const double* hi = whole.data() + 3;
     double scale[3] = {0.0, 0.0, 0.0};
     detail::sfc_axis_scales(lo, hi, dim, bits, scale);
 
@@ -332122,7 +332102,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             for (const std::int64_t g : used)
                 request.mPoints.push_back(x[static_cast<std::size_t>(g)]);
             for (const auto& r_f : faces)
-                request.mTriangles.push_back({local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
+                request.mTriangles.push_back(
+                    {local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
             TetMeshRegionResult region;
             try {
                 region = p_mesher->mMeshRegion(request);
@@ -332231,18 +332212,10 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             oo.mMinSize = skin_size;
             // The largest leaf: max_size, or octree_mesh's default (an eighth
             // of the region's diagonal), never under the skin's size.
-            double lo3[3] = {std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity()};
-            double hi3[3] = {-lo3[0], -lo3[1], -lo3[2]};
+            detail::BoundingBox3 region_box = detail::BoundingBoxUtils::Empty();
             for (const std::int64_t v : used)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    lo3[k] = std::min(lo3[k], x[static_cast<std::size_t>(v)][k]);
-                    hi3[k] = std::max(hi3[k], x[static_cast<std::size_t>(v)][k]);
-                }
-            const double diagonal = std::sqrt((hi3[0] - lo3[0]) * (hi3[0] - lo3[0]) +
-                                              (hi3[1] - lo3[1]) * (hi3[1] - lo3[1]) +
-                                              (hi3[2] - lo3[2]) * (hi3[2] - lo3[2]));
+                detail::BoundingBoxUtils::Expand(region_box, x[static_cast<std::size_t>(v)]);
+            const double diagonal = detail::BoundingBoxUtils::Diagonal(region_box);
             oo.mMaxSize = std::max(maxh > 0.0 ? maxh : diagonal / 8.0, skin_size);
             oo.mFitIterations = o.mOptimizeSteps;
             oo.mMaxTets =
@@ -333987,9 +333960,7 @@ UndoGreenResult undo_green(const Mesh& rFine) {
                 }
                 const auto p0 = ug_read_pt(pts, static_cast<std::size_t>(corners[0]), pdim);
                 std::array<double, 3> e1{p0[0] - ctr[0], p0[1] - ctr[1], p0[2] - ctr[2]};
-                std::array<double, 3> e2{n0[1] * e1[2] - n0[2] * e1[1],
-                                         n0[2] * e1[0] - n0[0] * e1[2],
-                                         n0[0] * e1[1] - n0[1] * e1[0]};
+                std::array<double, 3> e2 = detail::MathUtils::Cross(n0, e1);
                 std::sort(corners.begin(), corners.end(), [&](std::int64_t a, std::int64_t b) {
                     const auto pa = ug_read_pt(pts, static_cast<std::size_t>(a), pdim);
                     const auto pb = ug_read_pt(pts, static_cast<std::size_t>(b), pdim);

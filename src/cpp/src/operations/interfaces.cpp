@@ -37,6 +37,8 @@
 #include "../detail/bucket_build.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/ndarray_utils.hpp"
+#include "../detail/math_utils.hpp"
+#include "../detail/bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 namespace {
@@ -259,9 +261,7 @@ double ra_measure(const NDArray& rPoints, std::size_t Dim,
         const auto c = ra_point(rPoints, Dim, rNodes[i + 1]);
         const std::array<double, 3> u{{b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]}};
         const std::array<double, 3> v{{c[0] - origin[0], c[1] - origin[1], c[2] - origin[2]}};
-        const double x = u[1] * v[2] - u[2] * v[1];
-        const double y = u[2] * v[0] - u[0] * v[2];
-        const double z = u[0] * v[1] - u[1] * v[0];
+        const auto [x, y, z] = detail::MathUtils::Cross(u, v);
         area += 0.5 * std::sqrt(x * x + y * y + z * z);
     }
     return area;
@@ -517,22 +517,17 @@ public:
         const std::size_t n = rFacets.size();
         if (n == 0 || !std::isfinite(Tolerance))
             return;
-        std::vector<std::array<double, 6>> box(n);
+        std::vector<detail::FlatBox> box(n);
         double scale = 0.0;
         for (std::size_t t = 0; t < n; ++t) {
-            std::array<double, 6>& rBox = box[t];
-            rBox = {
-                {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                 std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
-                 -std::numeric_limits<double>::infinity(),
-                 -std::numeric_limits<double>::infinity()}};
+            detail::FlatBox& rBox = box[t];
+            rBox = detail::BoundingBoxUtils::EmptyFlat();
             for (std::int64_t node : rFacets[t].mNodes) {
                 const auto p = ra_point(rMesh.Points(), rMesh.PointDim(), node);
                 for (int d = 0; d < 3; ++d) {
                     if (!std::isfinite(p[d]))
                         return;
-                    rBox[d] = std::min(rBox[d], p[d]);
-                    rBox[3 + d] = std::max(rBox[3 + d], p[d]);
+                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[d]);
                     scale = std::max(scale, std::fabs(p[d]));
                 }
             }
@@ -541,16 +536,15 @@ public:
         // with, and of the box corners themselves.
         const double grow = Tolerance + (Tolerance + scale) * 1e-9;
         double extent_sum = 0.0;
-        std::array<double, 6> all = box[0];
-        for (std::array<double, 6>& rBox : box) {
+        detail::FlatBox all = box[0];
+        for (detail::FlatBox& rBox : box) {
             double extent = 0.0;
             for (int d = 0; d < 3; ++d) {
                 rBox[d] -= grow;
                 rBox[3 + d] += grow;
                 extent = std::max(extent, rBox[3 + d] - rBox[d]);
-                all[d] = std::min(all[d], rBox[d]);
-                all[3 + d] = std::max(all[3 + d], rBox[3 + d]);
             }
+            detail::BoundingBoxUtils::MergeFlat(all, rBox);
             extent_sum += extent;
         }
         double diag = 0.0;

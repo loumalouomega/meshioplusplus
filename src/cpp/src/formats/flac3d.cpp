@@ -45,6 +45,7 @@
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/text_utils.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -604,10 +605,7 @@ std::vector<std::int64_t> zone_cell_flac3d(const detail::DoubleView& rPoints,
         b[i] = coord(c2, i) - coord(c0, i);
         c[i] = coord(c3, i) - coord(c0, i);
     }
-    double cross0 = b[1] * c[2] - b[2] * c[1];
-    double cross1 = b[2] * c[0] - b[0] * c[2];
-    double cross2 = b[0] * c[1] - b[1] * c[0];
-    double det = a[0] * cross0 + a[1] * cross1 + a[2] * cross2;
+    double det = detail::MathUtils::Dot(a, detail::MathUtils::Cross(b, c));
 
     const std::vector<int>& ord = (det > 0) ? o1 : o2;
     std::vector<std::int64_t> out(ord.size());

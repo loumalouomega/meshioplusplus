@@ -62,6 +62,7 @@
 
 // Project includes (private, not installed)
 #include "edge_sampler.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -69,7 +70,7 @@ namespace detail {
 /// A face's coarse mesh, in its parameters (or, merged, several faces').
 struct McadCoarseMesh {
     using V2 = std::array<double, 2>;
-    using V3 = std::array<double, 3>;
+    using V3 = Vec3;
     std::vector<V3> mX;             ///< per vertex: its point
     std::vector<std::int64_t> mId;  ///< per vertex: its mesh point id (< 0: interior)
     /// Per triangle: its vertices, counter-clockwise in its owner's

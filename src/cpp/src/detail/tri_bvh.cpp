@@ -33,6 +33,7 @@
 #include "tri_bvh.hpp"
 #include "meshioplusplus/detail/space_filling.hpp"
 #include "meshioplusplus/parallel.hpp"
+#include "bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -126,17 +127,14 @@ TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize) {
         return tree;
     // Morton order of the centroids over their bounding box.
     std::vector<Vec3> centroid(n);
-    Vec3 lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-            std::numeric_limits<double>::infinity()};
-    Vec3 hi{-lo[0], -lo[1], -lo[2]};
+    BoundingBox3 box = BoundingBoxUtils::Empty();
     for (std::size_t t = 0; t < n; ++t) {
         const Vec3* c = &rSoup.mCorners[3 * t];
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < 3; ++k)
             centroid[t][k] = (c[0][k] + c[1][k] + c[2][k]) / 3.0;
-            lo[k] = std::min(lo[k], centroid[t][k]);
-            hi[k] = std::max(hi[k], centroid[t][k]);
-        }
+        BoundingBoxUtils::Expand(box, centroid[t]);
     }
+    const Vec3 lo = box.mMin, hi = box.mMax;
     const double scale = static_cast<double>((std::uint32_t{1} << sfc_bits) - 1);
     std::vector<std::uint64_t> key(n);
     for (std::size_t t = 0; t < n; ++t) {

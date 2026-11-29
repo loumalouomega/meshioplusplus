@@ -30,6 +30,7 @@
 // Project includes (private, not installed)
 #include "brep_nurbs.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -320,15 +321,10 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
     }
 
     // The scale, for the tests of degenerate positions.
-    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    BoundingBox3 box = BoundingBoxUtils::Empty();
     for (const auto& loop : rLoops)
         for (const BrepNurbsTrim& t : loop) {
-            const auto take = [&](const PatchVec& rP) {
-                for (std::size_t j = 0; j < 3; ++j) {
-                    lo[j] = std::min(lo[j], rP[j]);
-                    hi[j] = std::max(hi[j], rP[j]);
-                }
-            };
+            const auto take = [&](const PatchVec& rP) { BoundingBoxUtils::Expand(box, rP); };
             if (t.mAt) {
                 take(t.mAt(0.0));
                 take(t.mAt(0.5));
@@ -338,9 +334,7 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
                     take(p);
             }
         }
-    const double scale = std::max(
-        1e-300, std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                          (hi[2] - lo[2]) * (hi[2] - lo[2])));
+    const double scale = std::max(1e-300, BoundingBoxUtils::Diagonal(box));
     const double tiny = 1e-9 * scale;
 
     // The raw parameters of a point; `pNear` the previous sample's, for the

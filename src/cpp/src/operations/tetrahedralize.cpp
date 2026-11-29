@@ -48,6 +48,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "../detail/edge_use_table.hpp"
 #include "../detail/union_find.hpp"
+#include "../detail/bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -568,7 +569,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             for (const std::int64_t g : used)
                 request.mPoints.push_back(x[static_cast<std::size_t>(g)]);
             for (const auto& r_f : faces)
-                request.mTriangles.push_back({local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
+                request.mTriangles.push_back(
+                    {local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
             TetMeshRegionResult region;
             try {
                 region = p_mesher->mMeshRegion(request);
@@ -677,18 +679,10 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             oo.mMinSize = skin_size;
             // The largest leaf: max_size, or octree_mesh's default (an eighth
             // of the region's diagonal), never under the skin's size.
-            double lo3[3] = {std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity()};
-            double hi3[3] = {-lo3[0], -lo3[1], -lo3[2]};
+            detail::BoundingBox3 region_box = detail::BoundingBoxUtils::Empty();
             for (const std::int64_t v : used)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    lo3[k] = std::min(lo3[k], x[static_cast<std::size_t>(v)][k]);
-                    hi3[k] = std::max(hi3[k], x[static_cast<std::size_t>(v)][k]);
-                }
-            const double diagonal = std::sqrt((hi3[0] - lo3[0]) * (hi3[0] - lo3[0]) +
-                                              (hi3[1] - lo3[1]) * (hi3[1] - lo3[1]) +
-                                              (hi3[2] - lo3[2]) * (hi3[2] - lo3[2]));
+                detail::BoundingBoxUtils::Expand(region_box, x[static_cast<std::size_t>(v)]);
+            const double diagonal = detail::BoundingBoxUtils::Diagonal(region_box);
             oo.mMaxSize = std::max(maxh > 0.0 ? maxh : diagonal / 8.0, skin_size);
             oo.mFitIterations = o.mOptimizeSteps;
             oo.mMaxTets =
