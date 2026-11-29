@@ -1704,6 +1704,15 @@ static mxArray* O_mio_subsample_points(const mxArray** a) {
 
 /* --- the surface query handle (roadmap 9.3.2) ------------------------------ */
 
+/* An (n x 3) matrix as a row-major (n, 3) buffer; raises when it is not one. */
+static double* oc_xyz_rows(const mxArray* a, int64_t* pN, const char* what) {
+    if (a == NULL || mxGetNumberOfDimensions(a) != 2 || mxGetN(a) != 3) {
+        mio_o_error(what, "the matrix must be (n x 3), one row per entry");
+    }
+    int64_t k = 0;
+    return mio_o_rows_to_c(a, pN, &k, 0.0, what);
+}
+
 static const mio_surface_query* oc_surface_query(const mxArray* a) {
     return (const mio_surface_query*)mio_o_unwrap(a, MIO_O_SURFACE_QUERY, "query");
 }
@@ -1916,15 +1925,6 @@ static mxArray* O_mio_graph_partitioner_names(const mxArray** a) {
 }
 
 /* --- ray casting and point location (roadmap 9.3) ------------------------ */
-
-/* An (n x 3) matrix as a row-major (n, 3) buffer; raises when it is not one. */
-static double* oc_xyz_rows(const mxArray* a, int64_t* pN, const char* what) {
-    if (a == NULL || mxGetNumberOfDimensions(a) != 2 || mxGetN(a) != 3) {
-        mio_o_error(what, "the matrix must be (n x 3), one row per entry");
-    }
-    int64_t k = 0;
-    return mio_o_rows_to_c(a, pN, &k, 0.0, what);
-}
 
 /* cast_rays(mesh, origins, directions, max_distance, region) -- `origins` is
  * (n x 3), `directions` (1 x 3) or (n x 3). */
