@@ -127,3 +127,20 @@ def test_remap_sets_raises_on_out_of_range_cell_index():
             [np.array([0, 1], dtype=np.int64)],
             unique=True,
         )
+
+
+def test_medmulti_reads_each_mesh_through_the_shared_mesh_group_reader():
+    """roadmap 3.4.8: `_read_single_mesh` reads a mesh as `read` does, through
+    `_med._read_mesh_group`, rather than a copy that drops NUM, FAM fill and sets."""
+    for name, func in (("_medmulti.py", "_read_single_mesh"), ("_med.py", "read")):
+        src = (PKG / "med" / name).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        (fn,) = [
+            n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func
+        ]
+        called = {
+            node.func.id
+            for node in ast.walk(fn)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        assert "_read_mesh_group" in called, name

@@ -28,7 +28,7 @@ meshioplusplus.med.write_med_multi("out.med", meshes, mesh_names=["fluid", "soli
 solid = meshioplusplus.med.read("multi.med", mesh_name="solid")
 ```
 
-- **`read_med_multi(filename, **kwargs)`** — reads every mesh under `ENS_MAA`, returning `(list[Mesh], list[str])`.
+- **`read_med_multi(filename, **kwargs)`** — reads every mesh under `ENS_MAA`, returning `(list[Mesh], list[str])`. Each mesh is read exactly as `read` reads a single one, in both engines: `med:num`, a missing cell `FAM` filled with family 0, point and cell sets from the families, and the one-time-step and MED-version checks.
 - **`read(filename, time_step=0, *, mesh_name=None)`** — selects one explicitly named mesh; without `mesh_name`, a multi-mesh file is rejected rather than choosing an arbitrary mesh.
 - **`write_med_multi(filename, meshes, mesh_names=None, med_version="4.1.0", **kwargs)`** — writes several meshes into one file. Missing names default to `mesh_<i>`; duplicates are de-duplicated with a numeric suffix. Field names that collide across meshes are disambiguated with an `@<mesh_name>` suffix. Forces HDF5 link-creation-order tracking for the whole file (required by medfile/Salome/mdump to read the result), restoring the previous `h5py` global config afterward.
 

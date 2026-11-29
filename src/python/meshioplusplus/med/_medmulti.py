@@ -25,14 +25,12 @@ import numpy as np
 
 from .._common import num_nodes_per_cell
 from .._exceptions import WriteError
-from .._mesh import Mesh
-from .._units import med_length_unit, med_unit_coords, set_length_unit
+from .._units import med_unit_coords
 from ._med import (
     MED_FLOAT64,
+    _check_med_version,
     _parse_med_field_name,
-    _read_cell_block,
-    _read_data,
-    _read_families,
+    _read_mesh_group,
     _write_families,
     _write_field_step,
     _write_mesh_step,
@@ -364,71 +362,17 @@ def read_med_multi(filename, **kwargs):
     import h5py
 
     with h5py.File(filename, "r") as f:
+        _check_med_version(f, filename)
         mesh_names = list(f["ENS_MAA"].keys())
         meshes = [_read_single_mesh(f, name) for name in mesh_names]
     return meshes, mesh_names
 
 
 def _read_single_mesh(f, name):
-    mesh_grp = f["ENS_MAA"][name]
-    dim = mesh_grp.attrs["ESP"]
-
-    # metadata read from the top mesh group (before descending into a step)
-    description = (
-        mesh_grp.attrs.get("DES", b"").decode("latin-1").strip().rstrip("\x00")
-    )
-    unit_time = mesh_grp.attrs.get("UNT", b"").decode("latin-1").strip().rstrip("\x00")
-    unit_coords = (
-        mesh_grp.attrs.get("UNI", b"").decode("latin-1").strip().rstrip("\x00")
-    )
-
-    if "NOE" not in mesh_grp:
-        time_step = list(mesh_grp.keys())
-        mesh_grp = mesh_grp[time_step[0]]
-
-    point_data = {}
-    cell_data = {}
-    field_data = {}
-
-    # Points
-    pts_dataset = mesh_grp["NOE"]["COO"]
-    n_points = pts_dataset.attrs["NBR"]
-    points = pts_dataset[()].reshape((n_points, dim), order="F")
-
-    if "FAM" in mesh_grp["NOE"]:
-        point_data["point_tags"] = mesh_grp["NOE"]["FAM"][()]
-
-    # FAS: inside the mesh, or at root level
-    if "FAS" in mesh_grp:
-        fas = mesh_grp["FAS"]
-    elif "FAS" in f and name in f["FAS"]:
-        fas = f["FAS"][name]
-    else:
-        fas = None
-
-    point_tags, point_tag_groups = {}, {}
-    if fas is not None and "NOEUD" in fas:
-        point_tags, point_tag_groups = _read_families(fas["NOEUD"])
-
-    # Cells
-    cells = []
-    cell_types = []
-    med_cells = mesh_grp["MAI"]
-    for med_cell_type, med_cell_type_group in med_cells.items():
-        cell_type, cell_block = _read_cell_block(med_cell_type, med_cell_type_group)
-        cell_types.append(cell_type)
-        cells.append(cell_block)
-
-        if "FAM" in med_cell_type_group:
-            cell_data.setdefault("cell_tags", []).append(med_cell_type_group["FAM"][()])
-
-    cell_tags, cell_tag_groups = {}, {}
-    if fas is not None and "ELEME" in fas:
-        cell_tags, cell_tag_groups = _read_families(fas["ELEME"])
-
-    # Fields (filtered to this mesh) - _read_data fills med:step_meta / units / nom
+    """Mesh `name` of a multi-mesh file, read as `read` reads a single mesh
+    (`_read_mesh_group`), with the fields filtered to this mesh."""
+    fields = []
     if "CHA" in f:
-        profiles = f["PROFILS"] if "PROFILS" in f else None
         for field_name, field_grp in f["CHA"].items():
             if "@" in field_name:
                 logical_name, owner = field_name.rsplit("@", 1)
@@ -439,32 +383,5 @@ def _read_single_mesh(f, name):
                 if mai and mai != name:
                     continue
                 logical_name = field_name
-
-            _read_data(
-                {logical_name: field_grp},
-                profiles,
-                cell_types,
-                point_data,
-                cell_data,
-                field_data,
-            )
-
-    result = Mesh(
-        points,
-        cells,
-        point_data=point_data,
-        cell_data=cell_data,
-        field_data=field_data,
-    )
-    result.point_tags = point_tags
-    result.cell_tags = cell_tags
-    result.point_tag_groups = point_tag_groups
-    result.cell_tag_groups = cell_tag_groups
-    result.mesh_name = name
-    result.description = description
-    result.unit_time = unit_time
-    result.unit_coords = unit_coords
-    unit = med_length_unit(unit_coords)
-    if unit is not None:
-        set_length_unit(result, unit)
-    return result
+            fields.append({logical_name: field_grp})
+    return _read_mesh_group(f, f["ENS_MAA"][name], name, fields)

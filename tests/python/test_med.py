@@ -2551,3 +2551,87 @@ def test_series_writer_writes_a_step_group_per_step(tmp_path, engine):
         np.testing.assert_allclose(
             mesh.cell_data["p"][0], (1.0 + t) * np.array([1.0, 2.0])
         )
+
+
+# --------------------------------------------------------------------------- #
+# The multi-mesh reference reader reads each mesh exactly as `read` reads a   #
+# single one (roadmap 3.4.8): `med:num`, family-0 fill of a missing cell FAM,  #
+# point/cell sets, and the one-step and version checks, like the C++ reader.  #
+# --------------------------------------------------------------------------- #
+
+
+def _num_and_sets_file(tmp_path):
+    """One mesh with `med:num` and named point/cell sets, written by `write`
+    (which turns the sets into families); the multi-mesh reader reads a
+    one-mesh file too."""
+    from meshioplusplus._mesh import CellBlock, Mesh
+
+    points = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    )
+    mesh = Mesh(
+        points,
+        [
+            CellBlock("triangle", np.array([[0, 1, 2]])),
+            CellBlock("tetra", np.array([[0, 1, 2, 3]])),
+        ],
+    )
+    mesh.point_data["med:num"] = np.arange(1, 5, dtype=np.int32)
+    mesh.cell_data["med:num"] = [
+        np.array([100], dtype=np.int32),
+        np.array([200], dtype=np.int32),
+    ]
+    mesh.point_sets = {"tip": np.array([3])}
+    mesh.cell_sets = {"skin": [np.array([0]), np.array([], dtype=int)]}
+    mesh.cell_sets["solid"] = [np.array([], dtype=int), np.array([0])]
+    path = tmp_path / "num_and_sets.med"
+    meshioplusplus.med.write(path, mesh)
+    return path
+
+
+def _only_step(group):
+    (step,) = group.keys()
+    return group[step]
+
+
+def test_med_multi_reference_reader_matches_single_read(tmp_path):
+    from meshioplusplus.med._med import read as reference_single
+    from meshioplusplus.med._medmulti import read_med_multi as reference_multi
+
+    path = _num_and_sets_file(tmp_path)
+    single = reference_single(path)
+    (multi,), names = reference_multi(path)
+    assert names == ["mesh"]
+    np.testing.assert_array_equal(multi.point_data["med:num"], [1, 2, 3, 4])
+    assert [list(b) for b in multi.cell_data["med:num"]] == [[100], [200]]
+    assert sorted(multi.point_sets) == sorted(single.point_sets) == ["tip"]
+    assert sorted(multi.cell_sets) == sorted(single.cell_sets) == ["skin", "solid"]
+    for key in ("point_tags", "med:num"):
+        np.testing.assert_array_equal(multi.point_data[key], single.point_data[key])
+    for key in ("cell_tags", "med:num"):
+        assert len(multi.cell_data[key]) == len(multi.cells)
+        for a, b in zip(multi.cell_data[key], single.cell_data[key]):
+            np.testing.assert_array_equal(a, b)
+
+
+def test_med_multi_reference_reader_fills_a_missing_cell_fam_with_zero(tmp_path):
+    from meshioplusplus.med._medmulti import read_med_multi as reference_multi
+
+    path = _num_and_sets_file(tmp_path)
+    with h5py.File(path, "a") as f:
+        del _only_step(f["ENS_MAA"]["mesh"])["MAI"]["TE4"]["FAM"]
+    (mesh,), _ = reference_multi(path)
+    tags = mesh.cell_data["cell_tags"]
+    assert len(tags) == len(mesh.cells)
+    np.testing.assert_array_equal(tags[1], [0])
+
+
+def test_med_multi_reference_reader_rejects_two_steps(tmp_path):
+    from meshioplusplus.med._medmulti import read_med_multi as reference_multi
+
+    path = _num_and_sets_file(tmp_path)
+    with h5py.File(path, "a") as f:
+        group = f["ENS_MAA"]["mesh"]
+        group.copy(_only_step(group), "0000000000000000001-0000000000000000001")
+    with pytest.raises(meshioplusplus.ReadError, match="exactly 1 time-step"):
+        reference_multi(path)
