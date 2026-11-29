@@ -115,7 +115,7 @@ struct GeometryUtils {
      * @brief The unnormalised normal `(b - a) x (c - a)`: right-handed about
      * the corner order, of length twice the triangle's area.
      */
-    static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA));
     }
 
@@ -125,7 +125,8 @@ struct GeometryUtils {
     }
 
     /// `|(b - a) x (c - a)|`, twice the triangle's area.
-    static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB,
+                                                      const Vec3& rC) {
         return vec3_norm(TriangleNormal(rA, rB, rC));
     }
 
@@ -150,7 +151,7 @@ struct GeometryUtils {
     }
 
     /// The triangle's area, `0.5 * |(b - a) x (c - a)|`.
-    static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return 0.5 * TriangleTwiceArea(rA, rB, rC);
     }
 

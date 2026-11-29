@@ -49653,6 +49653,40 @@ inline bool parse_int64_strict(std::string_view rText, std::int64_t& rValue) {
     return true;
 }
 
+/// What `text_scan_int` read: an optional sign, then base-10 digits.
+struct TextIntScan {
+    std::uint64_t mMag = 0;    ///< the digits' magnitude (0 when out of range)
+    std::size_t mEnd = 0;      ///< one past the digits; past the sign when there are none
+    bool mNeg = false;         ///< a '-' sign was read
+    bool mDigits = false;      ///< at least one digit was read
+    bool mOutOfRange = false;  ///< the digits do not fit a `std::uint64_t`
+};
+
+/**
+ * @brief The sign-and-digits scan the four integer parsers share
+ * (`strtoll_token`, `strtoull_token`, `TextStream::ExtractInt` and
+ * `ExtractUnsigned`), from @p Pos (blanks already skipped). Each parser keeps
+ * its own range rule. Always inlined (roadmap 3.4.11): the readers' hot loops
+ * call the parsers per token.
+ */
+MIO_ALWAYS_INLINE TextIntScan text_scan_int(std::string_view Text, std::size_t Pos) noexcept {
+    TextIntScan scan;
+    if (Pos < Text.size() && (Text[Pos] == '+' || Text[Pos] == '-')) {
+        scan.mNeg = Text[Pos] == '-';
+        ++Pos;
+    }
+    std::size_t j = Pos;
+    while (j < Text.size() && Text[j] >= '0' && Text[j] <= '9')
+        ++j;
+    scan.mEnd = j;
+    if (j == Pos)
+        return scan;
+    scan.mDigits = true;
+    const auto r = std::from_chars(Text.data() + Pos, Text.data() + j, scan.mMag);
+    scan.mOutOfRange = r.ec == std::errc::result_out_of_range;
+    return scan;
+}
+
 /**
  * @brief `strtoll(token, nullptr, 10)` on @p Token: the longest base-10 prefix
  * (after blanks and a sign), 0 when there is none, saturated when out of
@@ -49662,24 +49696,16 @@ inline std::int64_t strtoll_token(std::string_view Token) {
     std::size_t i = 0;
     while (i < Token.size() && text_is_blank(Token[i]))
         ++i;
-    bool neg = false;
-    if (i < Token.size() && (Token[i] == '+' || Token[i] == '-')) {
-        neg = Token[i] == '-';
-        ++i;
-    }
-    std::size_t j = i;
-    while (j < Token.size() && Token[j] >= '0' && Token[j] <= '9')
-        ++j;
-    if (j == i)
+    const TextIntScan scan = text_scan_int(Token, i);
+    if (!scan.mDigits)
         return 0;
-    std::uint64_t mag = 0;
-    const auto r = std::from_chars(Token.data() + i, Token.data() + j, mag);
     constexpr std::uint64_t kMax =
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    if (r.ec == std::errc::result_out_of_range || mag > kMax + (neg ? 1 : 0))
-        return neg ? std::numeric_limits<std::int64_t>::min()
-                   : std::numeric_limits<std::int64_t>::max();
-    return neg ? static_cast<std::int64_t>(0 - mag) : static_cast<std::int64_t>(mag);
+    if (scan.mOutOfRange || scan.mMag > kMax + (scan.mNeg ? 1 : 0))
+        return scan.mNeg ? std::numeric_limits<std::int64_t>::min()
+                         : std::numeric_limits<std::int64_t>::max();
+    return scan.mNeg ? static_cast<std::int64_t>(0 - scan.mMag)
+                     : static_cast<std::int64_t>(scan.mMag);
 }
 
 /**
@@ -49691,21 +49717,12 @@ inline std::uint64_t strtoull_token(std::string_view Token) {
     std::size_t i = 0;
     while (i < Token.size() && text_is_blank(Token[i]))
         ++i;
-    bool neg = false;
-    if (i < Token.size() && (Token[i] == '+' || Token[i] == '-')) {
-        neg = Token[i] == '-';
-        ++i;
-    }
-    std::size_t j = i;
-    while (j < Token.size() && Token[j] >= '0' && Token[j] <= '9')
-        ++j;
-    if (j == i)
+    const TextIntScan scan = text_scan_int(Token, i);
+    if (!scan.mDigits)
         return 0;
-    std::uint64_t mag = 0;
-    const auto r = std::from_chars(Token.data() + i, Token.data() + j, mag);
-    if (r.ec == std::errc::result_out_of_range)
+    if (scan.mOutOfRange)
         return std::numeric_limits<std::uint64_t>::max();
-    return neg ? 0 - mag : mag;
+    return scan.mNeg ? 0 - scan.mMag : scan.mMag;
 }
 
 /**
@@ -49855,30 +49872,22 @@ private:
     TextStream& ExtractInt(T& rValue) {
         if (!Sentry())
             return *this;
-        bool neg = false;
-        if (mText[mPos] == '+' || mText[mPos] == '-') {
-            neg = mText[mPos] == '-';
-            ++mPos;
-        }
-        const std::size_t d = mPos;
-        while (mPos < mText.size() && mText[mPos] >= '0' && mText[mPos] <= '9')
-            ++mPos;
-        if (mPos == d) {
+        const TextIntScan scan = text_scan_int(mText, mPos);
+        mPos = scan.mEnd;
+        if (!scan.mDigits) {
             rValue = 0;
             mFail = true;
             return *this;
         }
-        std::uint64_t mag = 0;
-        const auto r = std::from_chars(mText.data() + d, mText.data() + mPos, mag);
         const std::uint64_t bound =
-            neg ? static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1
-                : static_cast<std::uint64_t>(std::numeric_limits<T>::max());
-        if (r.ec == std::errc::result_out_of_range || mag > bound) {
-            rValue = neg ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
+            scan.mNeg ? static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1
+                      : static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+        if (scan.mOutOfRange || scan.mMag > bound) {
+            rValue = scan.mNeg ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
             mFail = true;
             return *this;
         }
-        rValue = neg ? static_cast<T>(0 - mag) : static_cast<T>(mag);
+        rValue = scan.mNeg ? static_cast<T>(0 - scan.mMag) : static_cast<T>(scan.mMag);
         return *this;
     }
 
@@ -49888,28 +49897,21 @@ private:
     TextStream& ExtractUnsigned(T& rValue) {
         if (!Sentry())
             return *this;
-        bool neg = false;
-        if (mText[mPos] == '+' || mText[mPos] == '-') {
-            neg = mText[mPos] == '-';
-            ++mPos;
-        }
-        const std::size_t d = mPos;
-        while (mPos < mText.size() && mText[mPos] >= '0' && mText[mPos] <= '9')
-            ++mPos;
-        if (mPos == d) {
+        const TextIntScan scan = text_scan_int(mText, mPos);
+        mPos = scan.mEnd;
+        if (!scan.mDigits) {
             rValue = 0;
             mFail = true;
             return *this;
         }
-        std::uint64_t mag = 0;
-        const auto r = std::from_chars(mText.data() + d, mText.data() + mPos, mag);
-        if (r.ec == std::errc::result_out_of_range ||
-            mag > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
+        if (scan.mOutOfRange ||
+            scan.mMag > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
             rValue = std::numeric_limits<T>::max();
             mFail = true;
             return *this;
         }
-        rValue = neg ? static_cast<T>(0 - static_cast<T>(mag)) : static_cast<T>(mag);
+        rValue =
+            scan.mNeg ? static_cast<T>(0 - static_cast<T>(scan.mMag)) : static_cast<T>(scan.mMag);
         return *this;
     }
 
@@ -56395,7 +56397,7 @@ struct GeometryUtils {
      * @brief The unnormalised normal `(b - a) x (c - a)`: right-handed about
      * the corner order, of length twice the triangle's area.
      */
-    static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA));
     }
 
@@ -56405,7 +56407,8 @@ struct GeometryUtils {
     }
 
     /// `|(b - a) x (c - a)|`, twice the triangle's area.
-    static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB,
+                                                      const Vec3& rC) {
         return vec3_norm(TriangleNormal(rA, rB, rC));
     }
 
@@ -56430,7 +56433,7 @@ struct GeometryUtils {
     }
 
     /// The triangle's area, `0.5 * |(b - a) x (c - a)|`.
-    static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return 0.5 * TriangleTwiceArea(rA, rB, rC);
     }
 
@@ -60247,6 +60250,56 @@ std::string png_encode_rgba(const unsigned char* pRgba, std::size_t Width, std::
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/png_write.hpp =====
+// ===== begin src/cpp/src/detail/point_field_check.hpp =====
+/**
+ * @file detail/point_field_check.hpp
+ * @brief The validation `gradient` and `hessian` share before any work: the
+ * named array must be point data, with the messages both have always given.
+ * Always inlined (roadmap 3.4.11): an out-of-line call in place of the inline
+ * throws cost the callers' instruction counts.
+ */
+
+// System includes
+#include <stdexcept>
+#include <string>
+
+// Project includes
+
+
+namespace meshioplusplus {
+namespace detail {
+
+/**
+ * @brief Throws `std::invalid_argument`, prefixed by @p pPrefix, unless
+ * @p rName names a point-data array and @p Location is a mesh location:
+ * an empty name, a `Field` location, a cell-data array (piecewise constant,
+ * so no derivative; the message names the fix) and an unknown key each have
+ * their own message.
+ */
+MIO_ALWAYS_INLINE void require_point_field(const Mesh& rMesh, const std::string& rName,
+                                           DataLocation Location, const char* pPrefix) {
+    if (rName.empty())
+        throw std::invalid_argument(std::string(pPrefix) + "an array name is required");
+    if (Location == DataLocation::Field)
+        throw std::invalid_argument(std::string(pPrefix) +
+                                    "field_data has no location on the mesh; the result must be "
+                                    "'point' or 'cell'");
+    if (!rMesh.HasPointData(rName)) {
+        // A cell_data field is piecewise constant and has no derivative. Name
+        // the fix, exactly as isosurface does for the same reason.
+        if (rMesh.HasCellData(rName))
+            throw std::invalid_argument(
+                std::string(pPrefix) + "'" + rName +
+                "' is cell_data, which is piecewise constant and has no derivative; convert it "
+                "first with cell_data_to_point_data (CLI: meshioplusplus data to-point)");
+        throw std::invalid_argument(std::string(pPrefix) +
+                                    data_unknown_key_message(rMesh, DataLocation::Point, rName));
+    }
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/point_field_check.hpp =====
 // ===== begin src/cpp/src/detail/point_knn.hpp =====
 /**
  * @file detail/point_knn.hpp
@@ -109233,10 +109286,10 @@ namespace {
 using MarchingEdgeKey = std::pair<std::int64_t, std::int64_t>;
 
 // Local edges of a tetrahedron: e0=(0,1) e1=(0,2) e2=(0,3) e3=(1,2) e4=(1,3) e5=(2,3).
-constexpr std::uint8_t kTetEdge[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+const auto& kTetEdge = kTetEdgesLexicographic;
 
 // Local edges of a triangle: e0=(0,1) e1=(1,2) e2=(0,2).
-constexpr std::uint8_t kTriEdge[3][2] = {{0, 1}, {1, 2}, {0, 2}};
+constexpr int kTriEdge[3][2] = {{0, 1}, {1, 2}, {0, 2}};
 
 // The crossing-edge ring of a cut simplex, keyed by its below-zero sign mask
 // (bit i set iff d_i < 0). The ring lists local edge indices in cyclic order;
@@ -272142,24 +272195,7 @@ namespace detail {
 
 GradientArrayResult gradient_array(const Mesh& rMesh, const GradientOptions& rOptions) {
     // --- validation, all before any work ------------------------------------
-    if (rOptions.mArrayName.empty())
-        throw std::invalid_argument(std::string(kGradPrefix) + "an array name is required");
-    if (rOptions.mLocation == DataLocation::Field)
-        throw std::invalid_argument(std::string(kGradPrefix) +
-                                    "field_data has no location on the mesh; the result must be "
-                                    "'point' or 'cell'");
-    if (!rMesh.HasPointData(rOptions.mArrayName)) {
-        // A cell_data field is piecewise constant and has no derivative. Name
-        // the fix, exactly as isosurface does for the same reason.
-        if (rMesh.HasCellData(rOptions.mArrayName))
-            throw std::invalid_argument(
-                std::string(kGradPrefix) + "'" + rOptions.mArrayName +
-                "' is cell_data, which is piecewise constant and has no derivative; convert it "
-                "first with cell_data_to_point_data (CLI: meshioplusplus data to-point)");
-        throw std::invalid_argument(
-            std::string(kGradPrefix) +
-            data_unknown_key_message(rMesh, DataLocation::Point, rOptions.mArrayName));
-    }
+    detail::require_point_field(rMesh, rOptions.mArrayName, rOptions.mLocation, kGradPrefix);
 
     const NDArray& field = rMesh.PointData(rOptions.mArrayName);
     const std::size_t field_comp = data_num_components(field);
@@ -272784,23 +272820,7 @@ constexpr const char* kHessRawName = "__hessian_raw__";
 
 HessianResult hessian(const Mesh& rMesh, const HessianOptions& rOptions) {
     // --- validation, all before any work -------------------------------------
-    if (rOptions.mArrayName.empty())
-        throw std::invalid_argument(std::string(kHessPrefix) + "an array name is required");
-    if (rOptions.mLocation == DataLocation::Field)
-        throw std::invalid_argument(std::string(kHessPrefix) +
-                                    "field_data has no location on the mesh; the result must be "
-                                    "'point' or 'cell'");
-    if (!rMesh.HasPointData(rOptions.mArrayName)) {
-        // Same restriction gradient states, for the same reason.
-        if (rMesh.HasCellData(rOptions.mArrayName))
-            throw std::invalid_argument(
-                std::string(kHessPrefix) + "'" + rOptions.mArrayName +
-                "' is cell_data, which is piecewise constant and has no derivative; convert it "
-                "first with cell_data_to_point_data (CLI: meshioplusplus data to-point)");
-        throw std::invalid_argument(
-            std::string(kHessPrefix) +
-            data_unknown_key_message(rMesh, DataLocation::Point, rOptions.mArrayName));
-    }
+    detail::require_point_field(rMesh, rOptions.mArrayName, rOptions.mLocation, kHessPrefix);
     const NDArray& field = rMesh.PointData(rOptions.mArrayName);
     const std::size_t field_comp = data_num_components(field);
     if (field_comp != 1)
@@ -305607,9 +305627,8 @@ void quality_tetra(const std::vector<Vec3>& c, double eps, double* m) {
     m[QM_SCALED_JACOBIAN] = sj;
 
     // Radius (aspect) ratio R / (3 r); 1 for a regular tetra.
-    auto tri_area = [&](const Vec3& x, const Vec3& y, const Vec3& z) {
-        return 0.5 * detail::vec3_norm(
-                         detail::vec3_cross(detail::vec3_sub(y, x), detail::vec3_sub(z, x)));
+    const auto tri_area = [](const Vec3& x, const Vec3& y, const Vec3& z) {
+        return detail::GeometryUtils::TriangleArea(x, y, z);
     };
     const double face_sum =
         tri_area(p0, p1, p2) + tri_area(p0, p1, p3) + tri_area(p0, p2, p3) + tri_area(p1, p2, p3);

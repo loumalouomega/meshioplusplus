@@ -51,6 +51,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/hessian.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
+#include "../../src/cpp/src/detail/point_field_check.hpp"
 
 namespace {
 
@@ -341,4 +342,25 @@ TEST(Hessian, LeastSquaresMethodRuns) {
     for (std::size_t c = 0; c < ncells; ++c)
         for (std::size_t i = 0; i < 9; ++i)
             EXPECT_NEAR(meshioplusplus::detail::read_double(h, c * 9 + i), 0.0, 1e-6);
+}
+
+TEST(PointFieldCheck, EachRejectionCarriesThePrefixAndItsOwnMessage) {
+    namespace det = meshioplusplus::detail;
+    Mesh m = hex_grid(2, 2, 2);
+    m.AddPointData("f", linear_scalar(mesh_points(m), 1.0, 0.0, 0.0, 0.0));
+    m.AddCellData("c", {mt::data_array(std::vector<double>(m.Cells(0).NumCells(), 0.0))});
+    const auto message = [&](const std::string& rName, DataLocation Loc) {
+        try {
+            det::require_point_field(m, rName, Loc, "pre: ");
+        } catch (const std::invalid_argument& e) {
+            return std::string(e.what());
+        }
+        return std::string("(none)");
+    };
+    EXPECT_EQ(message("", DataLocation::Point), "pre: an array name is required");
+    EXPECT_EQ(message("f", DataLocation::Field).rfind("pre: field_data has no location", 0), 0u);
+    EXPECT_NE(message("c", DataLocation::Point).find("cell_data_to_point_data"), std::string::npos);
+    EXPECT_EQ(message("nope", DataLocation::Point).rfind("pre: ", 0), 0u);
+    EXPECT_EQ(message("f", DataLocation::Point), "(none)");
+    EXPECT_EQ(message("f", DataLocation::Cell), "(none)");
 }

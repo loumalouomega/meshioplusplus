@@ -62,6 +62,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/fast_number.hpp"
+#include "always_inline.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -344,6 +345,40 @@ inline bool parse_int64_strict(std::string_view rText, std::int64_t& rValue) {
     return true;
 }
 
+/// What `text_scan_int` read: an optional sign, then base-10 digits.
+struct TextIntScan {
+    std::uint64_t mMag = 0;    ///< the digits' magnitude (0 when out of range)
+    std::size_t mEnd = 0;      ///< one past the digits; past the sign when there are none
+    bool mNeg = false;         ///< a '-' sign was read
+    bool mDigits = false;      ///< at least one digit was read
+    bool mOutOfRange = false;  ///< the digits do not fit a `std::uint64_t`
+};
+
+/**
+ * @brief The sign-and-digits scan the four integer parsers share
+ * (`strtoll_token`, `strtoull_token`, `TextStream::ExtractInt` and
+ * `ExtractUnsigned`), from @p Pos (blanks already skipped). Each parser keeps
+ * its own range rule. Always inlined (roadmap 3.4.11): the readers' hot loops
+ * call the parsers per token.
+ */
+MIO_ALWAYS_INLINE TextIntScan text_scan_int(std::string_view Text, std::size_t Pos) noexcept {
+    TextIntScan scan;
+    if (Pos < Text.size() && (Text[Pos] == '+' || Text[Pos] == '-')) {
+        scan.mNeg = Text[Pos] == '-';
+        ++Pos;
+    }
+    std::size_t j = Pos;
+    while (j < Text.size() && Text[j] >= '0' && Text[j] <= '9')
+        ++j;
+    scan.mEnd = j;
+    if (j == Pos)
+        return scan;
+    scan.mDigits = true;
+    const auto r = std::from_chars(Text.data() + Pos, Text.data() + j, scan.mMag);
+    scan.mOutOfRange = r.ec == std::errc::result_out_of_range;
+    return scan;
+}
+
 /**
  * @brief `strtoll(token, nullptr, 10)` on @p Token: the longest base-10 prefix
  * (after blanks and a sign), 0 when there is none, saturated when out of
@@ -353,24 +388,16 @@ inline std::int64_t strtoll_token(std::string_view Token) {
     std::size_t i = 0;
     while (i < Token.size() && text_is_blank(Token[i]))
         ++i;
-    bool neg = false;
-    if (i < Token.size() && (Token[i] == '+' || Token[i] == '-')) {
-        neg = Token[i] == '-';
-        ++i;
-    }
-    std::size_t j = i;
-    while (j < Token.size() && Token[j] >= '0' && Token[j] <= '9')
-        ++j;
-    if (j == i)
+    const TextIntScan scan = text_scan_int(Token, i);
+    if (!scan.mDigits)
         return 0;
-    std::uint64_t mag = 0;
-    const auto r = std::from_chars(Token.data() + i, Token.data() + j, mag);
     constexpr std::uint64_t kMax =
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-    if (r.ec == std::errc::result_out_of_range || mag > kMax + (neg ? 1 : 0))
-        return neg ? std::numeric_limits<std::int64_t>::min()
-                   : std::numeric_limits<std::int64_t>::max();
-    return neg ? static_cast<std::int64_t>(0 - mag) : static_cast<std::int64_t>(mag);
+    if (scan.mOutOfRange || scan.mMag > kMax + (scan.mNeg ? 1 : 0))
+        return scan.mNeg ? std::numeric_limits<std::int64_t>::min()
+                         : std::numeric_limits<std::int64_t>::max();
+    return scan.mNeg ? static_cast<std::int64_t>(0 - scan.mMag)
+                     : static_cast<std::int64_t>(scan.mMag);
 }
 
 /**
@@ -382,21 +409,12 @@ inline std::uint64_t strtoull_token(std::string_view Token) {
     std::size_t i = 0;
     while (i < Token.size() && text_is_blank(Token[i]))
         ++i;
-    bool neg = false;
-    if (i < Token.size() && (Token[i] == '+' || Token[i] == '-')) {
-        neg = Token[i] == '-';
-        ++i;
-    }
-    std::size_t j = i;
-    while (j < Token.size() && Token[j] >= '0' && Token[j] <= '9')
-        ++j;
-    if (j == i)
+    const TextIntScan scan = text_scan_int(Token, i);
+    if (!scan.mDigits)
         return 0;
-    std::uint64_t mag = 0;
-    const auto r = std::from_chars(Token.data() + i, Token.data() + j, mag);
-    if (r.ec == std::errc::result_out_of_range)
+    if (scan.mOutOfRange)
         return std::numeric_limits<std::uint64_t>::max();
-    return neg ? 0 - mag : mag;
+    return scan.mNeg ? 0 - scan.mMag : scan.mMag;
 }
 
 /**
@@ -546,30 +564,22 @@ private:
     TextStream& ExtractInt(T& rValue) {
         if (!Sentry())
             return *this;
-        bool neg = false;
-        if (mText[mPos] == '+' || mText[mPos] == '-') {
-            neg = mText[mPos] == '-';
-            ++mPos;
-        }
-        const std::size_t d = mPos;
-        while (mPos < mText.size() && mText[mPos] >= '0' && mText[mPos] <= '9')
-            ++mPos;
-        if (mPos == d) {
+        const TextIntScan scan = text_scan_int(mText, mPos);
+        mPos = scan.mEnd;
+        if (!scan.mDigits) {
             rValue = 0;
             mFail = true;
             return *this;
         }
-        std::uint64_t mag = 0;
-        const auto r = std::from_chars(mText.data() + d, mText.data() + mPos, mag);
         const std::uint64_t bound =
-            neg ? static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1
-                : static_cast<std::uint64_t>(std::numeric_limits<T>::max());
-        if (r.ec == std::errc::result_out_of_range || mag > bound) {
-            rValue = neg ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
+            scan.mNeg ? static_cast<std::uint64_t>(-(std::numeric_limits<T>::min() + 1)) + 1
+                      : static_cast<std::uint64_t>(std::numeric_limits<T>::max());
+        if (scan.mOutOfRange || scan.mMag > bound) {
+            rValue = scan.mNeg ? std::numeric_limits<T>::min() : std::numeric_limits<T>::max();
             mFail = true;
             return *this;
         }
-        rValue = neg ? static_cast<T>(0 - mag) : static_cast<T>(mag);
+        rValue = scan.mNeg ? static_cast<T>(0 - scan.mMag) : static_cast<T>(scan.mMag);
         return *this;
     }
 
@@ -579,28 +589,21 @@ private:
     TextStream& ExtractUnsigned(T& rValue) {
         if (!Sentry())
             return *this;
-        bool neg = false;
-        if (mText[mPos] == '+' || mText[mPos] == '-') {
-            neg = mText[mPos] == '-';
-            ++mPos;
-        }
-        const std::size_t d = mPos;
-        while (mPos < mText.size() && mText[mPos] >= '0' && mText[mPos] <= '9')
-            ++mPos;
-        if (mPos == d) {
+        const TextIntScan scan = text_scan_int(mText, mPos);
+        mPos = scan.mEnd;
+        if (!scan.mDigits) {
             rValue = 0;
             mFail = true;
             return *this;
         }
-        std::uint64_t mag = 0;
-        const auto r = std::from_chars(mText.data() + d, mText.data() + mPos, mag);
-        if (r.ec == std::errc::result_out_of_range ||
-            mag > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
+        if (scan.mOutOfRange ||
+            scan.mMag > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
             rValue = std::numeric_limits<T>::max();
             mFail = true;
             return *this;
         }
-        rValue = neg ? static_cast<T>(0 - static_cast<T>(mag)) : static_cast<T>(mag);
+        rValue =
+            scan.mNeg ? static_cast<T>(0 - static_cast<T>(scan.mMag)) : static_cast<T>(scan.mMag);
         return *this;
     }
 

@@ -309,3 +309,25 @@ TEST(TextCursor, TokenParsesSaturateAndWrapAsTheCLibrary) {
         EXPECT_EQ(strtoull_token(text), std::strtoull(text, nullptr, 10)) << text;
     }
 }
+
+TEST(TextCursor, IntScanReadsSignAndDigitsAndStopsPastTheSignWithoutDigits) {
+    const auto plain = det::text_scan_int("  -42x", 2);
+    EXPECT_TRUE(plain.mDigits);
+    EXPECT_TRUE(plain.mNeg);
+    EXPECT_EQ(plain.mMag, 42u);
+    EXPECT_EQ(plain.mEnd, 5u);
+    EXPECT_FALSE(plain.mOutOfRange);
+    const auto sign_only = det::text_scan_int("+x", 0);
+    EXPECT_FALSE(sign_only.mDigits);
+    EXPECT_EQ(sign_only.mEnd, 1u);
+    const auto empty = det::text_scan_int("", 0);
+    EXPECT_FALSE(empty.mDigits);
+    EXPECT_EQ(empty.mEnd, 0u);
+    const auto big = det::text_scan_int("18446744073709551616", 0);
+    EXPECT_TRUE(big.mDigits);
+    EXPECT_TRUE(big.mOutOfRange);
+    EXPECT_EQ(big.mEnd, 20u);
+    const auto max = det::text_scan_int("18446744073709551615", 0);
+    EXPECT_FALSE(max.mOutOfRange);
+    EXPECT_EQ(max.mMag, 18446744073709551615u);
+}
