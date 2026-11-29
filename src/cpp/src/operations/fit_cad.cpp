@@ -72,6 +72,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include "../detail/math_utils.hpp"
 
 
 namespace meshioplusplus {
@@ -104,8 +105,7 @@ double fcn_facet_area_fraction(const std::vector<double>& rXyz,
         const double* c = &rXyz[static_cast<std::size_t>(rTri[3 * t + 2]) * 3];
         const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const double v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                             u[0] * v[1] - u[1] * v[0]};
+        const auto n = detail::MathUtils::Cross(u, v);
         const double area = 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         total += area;
         if (rType[t] == 0)
@@ -513,9 +513,7 @@ bool fcn_sense(const detail::ClosedFacets& rFc, const detail::BsplineSurface& rS
         }
         detail::BsplineEval e;
         detail::bspline_eval(rS, u, v, 1, e);
-        const double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                             e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                             e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        const auto n = detail::MathUtils::Cross(e.mSu, e.mSv);
         agree += n[0] * rFc.mNormals[f * 3] + n[1] * rFc.mNormals[f * 3 + 1] +
                  n[2] * rFc.mNormals[f * 3 + 2];
     }
@@ -685,8 +683,7 @@ std::vector<std::vector<std::size_t>> fcn_resegment(const detail::ClosedFacets& 
                                          3];
             const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
             const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-            const double c[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                                 u[0] * v[1] - u[1] * v[0]};
+            const auto c = detail::MathUtils::Cross(u, v);
             area[i] += 0.5 * std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
         }
     }

@@ -48,6 +48,7 @@
 #include "../detail/simplexify.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/union_find.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -170,8 +171,7 @@ std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std:
     const double* r = rCtx.mpXyz + 3 * b;
     const double u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
     const double w[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
-    std::array<double, 3> n{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                            u[0] * w[1] - u[1] * w[0]};
+    auto n = detail::MathUtils::Cross(u, w);
     const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (len > 0.0)
         for (double& c : n)
@@ -452,8 +452,7 @@ double tp_face_area(const TpContext& rCtx, std::size_t f) {
         const double* r = rCtx.mpXyz + 3 * n[2];
         const double u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
         const double w[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
-        return std::array<double, 3>{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                     u[0] * w[1] - u[1] * w[0]};
+        return detail::MathUtils::Cross(u, w);
     }();
     return 0.5 * std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]);
 }

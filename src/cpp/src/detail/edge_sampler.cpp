@@ -33,6 +33,7 @@
 
 // Project includes
 #include "edge_sampler.hpp"
+#include "math_utils.hpp"
 #include "nurbs_eval.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
@@ -143,19 +144,16 @@ void BrepSurfaceEval::Eval2(double U, double V, double* pX, double* pSu, double*
 double BrepSurfaceEval::MaxCurvature(double U, double V) const {
     double x[3], su[3], sv[3], suu[3], suv[3], svv[3];
     Eval2(U, V, x, su, sv, suu, suv, svv);
-    const auto dot = [](const double* pA, const double* pB) {
-        return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
-    };
-    double n[3] = {su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                   su[0] * sv[1] - su[1] * sv[0]};
-    const double len = std::sqrt(dot(n, n));
-    const double e = dot(su, su), f = dot(su, sv), g = dot(sv, sv);
+    double n[3];
+    MathUtils::Cross(su, sv, n);
+    const double len = std::sqrt(MathUtils::Dot(n, n));
+    const double e = MathUtils::Dot(su, su), f = MathUtils::Dot(su, sv), g = MathUtils::Dot(sv, sv);
     const double det = e * g - f * f;
     if (!(len > 0.0) || !(det > 1e-14 * e * g))
         return 0.0;
     for (double& r_c : n)
         r_c /= len;
-    const double l = dot(suu, n), m = dot(suv, n), nn = dot(svv, n);
+    const double l = MathUtils::Dot(suu, n), m = MathUtils::Dot(suv, n), nn = MathUtils::Dot(svv, n);
     // The shape operator I^-1 II: mean and Gaussian curvature, then the
     // principal curvatures H +- sqrt(H^2 - K).
     const double mean = (e * nn - 2.0 * f * m + g * l) / (2.0 * det);

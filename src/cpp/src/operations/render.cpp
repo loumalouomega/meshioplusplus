@@ -1883,9 +1883,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     for (const RndArrow& arrow : rPrep.mArrows) {
         const double* dir = arrow.mDir;
         const double len = arrow.mLen;
-        double perp[3] = {dir[1] * cam.mW[2] - dir[2] * cam.mW[1],
-                          dir[2] * cam.mW[0] - dir[0] * cam.mW[2],
-                          dir[0] * cam.mW[1] - dir[1] * cam.mW[0]};
+        auto perp = detail::MathUtils::Cross(dir, cam.mW.data());
         double pl = std::sqrt(perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]);
         if (pl < 1e-9) {
             perp[0] = cam.mU[0];
@@ -2113,15 +2111,11 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                     const double* nrm = plane.mN;
                     const double axis[3] = {std::fabs(nrm[0]) < 0.9 ? 1.0 : 0.0,
                                             std::fabs(nrm[0]) < 0.9 ? 0.0 : 1.0, 0.0};
-                    double e1[3] = {nrm[1] * axis[2] - nrm[2] * axis[1],
-                                    nrm[2] * axis[0] - nrm[0] * axis[2],
-                                    nrm[0] * axis[1] - nrm[1] * axis[0]};
+                    auto e1 = detail::MathUtils::Cross(nrm, axis);
                     const double l1 = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
                     for (double& c : e1)
                         c /= l1;
-                    const double e2[3] = {e1[1] * nrm[2] - e1[2] * nrm[1],
-                                          e1[2] * nrm[0] - e1[0] * nrm[2],
-                                          e1[0] * nrm[1] - e1[1] * nrm[0]};
+                    const auto e2 = detail::MathUtils::Cross(e1.data(), nrm);
                     double origin[3];
                     for (std::size_t k = 0; k < 3; ++k)
                         origin[k] = -plane.mD * nrm[k];

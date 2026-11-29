@@ -23,6 +23,7 @@
 // Project includes
 #include "predicates.hpp"
 #include "tri_tri.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -82,8 +83,7 @@ bool ttr_coplanar(const double* const* pT1, const double* const* pT2) {
     const auto accumulate = [&](const double* const* pT) {
         const double u[3] = {pT[1][0] - pT[0][0], pT[1][1] - pT[0][1], pT[1][2] - pT[0][2]};
         const double v[3] = {pT[2][0] - pT[0][0], pT[2][1] - pT[0][1], pT[2][2] - pT[0][2]};
-        const double c[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                             u[0] * v[1] - u[1] * v[0]};
+        const auto c = MathUtils::Cross(u, v);
         for (int k = 0; k < 3; ++k)
             n[k] += std::fabs(c[k]);
     };
@@ -278,15 +278,12 @@ TriTriSegment tri_tri_segment(const double* pA, const double* pB, const double* 
     const auto normal = [](const double* const* pT, double* pN) {
         const double u[3] = {pT[1][0] - pT[0][0], pT[1][1] - pT[0][1], pT[1][2] - pT[0][2]};
         const double w[3] = {pT[2][0] - pT[0][0], pT[2][1] - pT[0][1], pT[2][2] - pT[0][2]};
-        pN[0] = u[1] * w[2] - u[2] * w[1];
-        pN[1] = u[2] * w[0] - u[0] * w[2];
-        pN[2] = u[0] * w[1] - u[1] * w[0];
+        MathUtils::Cross(u, w, pN);
     };
     double na[3], nb[3];
     normal(t1, na);
     normal(t2, nb);
-    double dir[3] = {na[1] * nb[2] - na[2] * nb[1], na[2] * nb[0] - na[0] * nb[2],
-                     na[0] * nb[1] - na[1] * nb[0]};
+    auto dir = MathUtils::Cross(na, nb);
     if (dir[0] == 0.0 && dir[1] == 0.0 && dir[2] == 0.0) {
         // Planes parallel in double although not exactly: take the spread of
         // the points found.

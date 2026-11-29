@@ -70,6 +70,7 @@
 #include "../detail/edge_use_table.hpp"
 #include "../detail/geometry_utils.hpp"
 #include "../detail/surface_rings.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -246,9 +247,7 @@ std::vector<double> remesh_face_crosses(const RemeshSurface& rS) {
         const double* v2 = rS.mXyz.data() + static_cast<std::size_t>(rS.mCorners[f * 3 + 2]) * 3;
         const double e0[3] = {v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]};
         const double e1[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
-        cross[f * 3] = e0[1] * e1[2] - e0[2] * e1[1];
-        cross[f * 3 + 1] = e0[2] * e1[0] - e0[0] * e1[2];
-        cross[f * 3 + 2] = e0[0] * e1[1] - e0[1] * e1[0];
+        detail::MathUtils::Cross(e0, e1, cross.data() + f * 3);
     });
     return cross;
 }
@@ -406,8 +405,7 @@ std::vector<double> remesh_vertex_curvature(const RemeshSurface& rS,
         u[0] /= ulen;
         u[1] /= ulen;
         u[2] /= ulen;
-        const double w[3] = {n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2],
-                             n[0] * u[1] - n[1] * u[0]};
+        const auto w = detail::MathUtils::Cross(n, u);
 
         double m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0;
         double b0 = 0.0, b1 = 0.0, b2 = 0.0;
@@ -1135,8 +1133,7 @@ std::vector<double> remesh_cluster_normals(const RemeshSurface& rS,
         const double* v2 = rS.mXyz.data() + static_cast<std::size_t>(rS.mCorners[f * 3 + 2]) * 3;
         const double e0[3] = {v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]};
         const double e1[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
-        const double c[3] = {e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2],
-                             e0[0] * e1[1] - e0[1] * e1[0]};
+        const auto c = detail::MathUtils::Cross(e0, e1);
         for (int k = 0; k < 3; ++k) {
             const std::size_t uc = static_cast<std::size_t>(
                 rClusters[static_cast<std::size_t>(rS.mCorners[f * 3 + k])]);
@@ -1207,9 +1204,7 @@ std::vector<std::int64_t> remesh_dual_faces(const RemeshSurface& rS,
         const double* c = rPositions.data() + static_cast<std::size_t>(t[2]) * 3;
         const double e0[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const double e1[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const double nx = e0[1] * e1[2] - e0[2] * e1[1];
-        const double ny = e0[2] * e1[0] - e0[0] * e1[2];
-        const double nz = e0[0] * e1[1] - e0[1] * e1[0];
+        const auto [nx, ny, nz] = detail::MathUtils::Cross(e0, e1);
         const double dot = nx * ref[0] + ny * ref[1] + nz * ref[2];
 
         if (dot < 0.0) {
@@ -1377,8 +1372,7 @@ int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t
                                               v[0] * v[0] + v[1] * v[1] + v[2] * v[2],
                                               w[0] * w[0] + w[1] * w[1] + w[2] * w[2]}));
                 if (pArea) {
-                    const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                                         u[0] * v[1] - u[1] * v[0]};
+                    const auto n = detail::MathUtils::Cross(u, v);
                     area += 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 }
             }

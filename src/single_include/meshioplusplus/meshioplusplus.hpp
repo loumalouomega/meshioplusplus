@@ -88397,20 +88397,17 @@ double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, d
         double r[3];
         for (int c = 0; c < 3; ++c)
             r[c] = e.mS[c] - pP[c];
-        const auto dot = [](const double* pA, const double* pB) {
-            return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
-        };
-        const double g0 = dot(r, e.mSu), g1 = dot(r, e.mSv);
-        double h00 = dot(e.mSu, e.mSu) + dot(r, e.mSuu);
-        double h01 = dot(e.mSu, e.mSv) + dot(r, e.mSuv);
-        double h11 = dot(e.mSv, e.mSv) + dot(r, e.mSvv);
+        const double g0 = MathUtils::Dot(r, e.mSu), g1 = MathUtils::Dot(r, e.mSv);
+        double h00 = MathUtils::Dot(e.mSu, e.mSu) + MathUtils::Dot(r, e.mSuu);
+        double h01 = MathUtils::Dot(e.mSu, e.mSv) + MathUtils::Dot(r, e.mSuv);
+        double h11 = MathUtils::Dot(e.mSv, e.mSv) + MathUtils::Dot(r, e.mSvv);
         double det = h00 * h11 - h01 * h01;
         if (!(h00 > 0.0) || !(det > 0.0)) {
             // Gauss-Newton: the first fundamental form, positive definite on a
             // regular surface.
-            h00 = dot(e.mSu, e.mSu);
-            h01 = dot(e.mSu, e.mSv);
-            h11 = dot(e.mSv, e.mSv);
+            h00 = MathUtils::Dot(e.mSu, e.mSu);
+            h01 = MathUtils::Dot(e.mSu, e.mSv);
+            h11 = MathUtils::Dot(e.mSv, e.mSv);
             det = h00 * h11 - h01 * h01;
             if (!(det > 0.0))
                 break;
@@ -88442,18 +88439,15 @@ double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, d
 bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut) {
     const double* su = rE.mSu;
     const double* sv = rE.mSv;
-    double n[3] = {su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                   su[0] * sv[1] - su[1] * sv[0]};
+    double n[3];
+    MathUtils::Cross(su, sv, n);
     const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (!(ln > 0.0))
         return false;
     for (double& x : n)
         x /= ln;
-    const auto dot = [](const double* pA, const double* pB) {
-        return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
-    };
-    const double E = dot(su, su), F = dot(su, sv), G = dot(sv, sv);
-    const double L = dot(rE.mSuu, n), M = dot(rE.mSuv, n), N = dot(rE.mSvv, n);
+    const double E = MathUtils::Dot(su, su), F = MathUtils::Dot(su, sv), G = MathUtils::Dot(sv, sv);
+    const double L = MathUtils::Dot(rE.mSuu, n), M = MathUtils::Dot(rE.mSuv, n), N = MathUtils::Dot(rE.mSvv, n);
     const double det = E * G - F * F;
     if (!(det > 0.0))
         return false;
@@ -88487,9 +88481,7 @@ bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut)
             rOut.mT1[c] = su[c] / lu;
     }
     // The second direction completes the frame, so the two stay orthogonal.
-    rOut.mT2[0] = n[1] * rOut.mT1[2] - n[2] * rOut.mT1[1];
-    rOut.mT2[1] = n[2] * rOut.mT1[0] - n[0] * rOut.mT1[2];
-    rOut.mT2[2] = n[0] * rOut.mT1[1] - n[1] * rOut.mT1[0];
+    MathUtils::Cross(n, rOut.mT1, rOut.mT2);
     return true;
 }
 
@@ -96627,19 +96619,16 @@ void BrepSurfaceEval::Eval2(double U, double V, double* pX, double* pSu, double*
 double BrepSurfaceEval::MaxCurvature(double U, double V) const {
     double x[3], su[3], sv[3], suu[3], suv[3], svv[3];
     Eval2(U, V, x, su, sv, suu, suv, svv);
-    const auto dot = [](const double* pA, const double* pB) {
-        return pA[0] * pB[0] + pA[1] * pB[1] + pA[2] * pB[2];
-    };
-    double n[3] = {su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                   su[0] * sv[1] - su[1] * sv[0]};
-    const double len = std::sqrt(dot(n, n));
-    const double e = dot(su, su), f = dot(su, sv), g = dot(sv, sv);
+    double n[3];
+    MathUtils::Cross(su, sv, n);
+    const double len = std::sqrt(MathUtils::Dot(n, n));
+    const double e = MathUtils::Dot(su, su), f = MathUtils::Dot(su, sv), g = MathUtils::Dot(sv, sv);
     const double det = e * g - f * f;
     if (!(len > 0.0) || !(det > 1e-14 * e * g))
         return 0.0;
     for (double& r_c : n)
         r_c /= len;
-    const double l = dot(suu, n), m = dot(suv, n), nn = dot(svv, n);
+    const double l = MathUtils::Dot(suu, n), m = MathUtils::Dot(suv, n), nn = MathUtils::Dot(svv, n);
     // The shape operator I^-1 II: mean and Gaussian curvature, then the
     // principal curvatures H +- sqrt(H^2 - K).
     const double mean = (e * nn - 2.0 * f * m + g * l) / (2.0 * det);
@@ -109012,9 +109001,7 @@ void lsq_frame(const double* pE3, double* pE1, double* pE2) {
     const double len = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
     for (int k = 0; k < 3; ++k)
         pE1[k] = e1[k] / len;
-    pE2[0] = pE3[1] * pE1[2] - pE3[2] * pE1[1];
-    pE2[1] = pE3[2] * pE1[0] - pE3[0] * pE1[2];
-    pE2[2] = pE3[0] * pE1[1] - pE3[1] * pE1[0];
+    MathUtils::Cross(pE3, pE1, pE2);
 }
 
 namespace {
@@ -112047,14 +112034,12 @@ bool nm_system_from_points(int Type, const double* pA, const double* pB, const d
         return false;
     const double ez[3] = {z[0] / nz, z[1] / nz, z[2] / nz};
     const double v[3] = {pC[0] - pA[0], pC[1] - pA[1], pC[2] - pA[2]};
-    const double y[3] = {ez[1] * v[2] - ez[2] * v[1], ez[2] * v[0] - ez[0] * v[2],
-                         ez[0] * v[1] - ez[1] * v[0]};
+    const auto y = MathUtils::Cross(ez, v);
     const double ny = std::sqrt(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]);
     if (!(ny > 0.0))
         return false;
     const double ey[3] = {y[0] / ny, y[1] / ny, y[2] / ny};
-    const double ex[3] = {ey[1] * ez[2] - ey[2] * ez[1], ey[2] * ez[0] - ey[0] * ez[2],
-                          ey[0] * ez[1] - ey[1] * ez[0]};
+    const auto ex = MathUtils::Cross(ey, ez);
     rOut.mType = Type;
     for (int k = 0; k < 3; ++k) {
         rOut.mOrigin[k] = pA[k];
@@ -126849,9 +126834,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                                          p[2] - s.mCentre[2]};
                     const double w[3] = {q[0] - s.mCentre[0], q[1] - s.mCentre[1],
                                          q[2] - s.mCentre[2]};
-                    const double x[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                         u[0] * w[1] - u[1] * w[0]};
-                    turn += detail::MathUtils::Dot(x, s.mAxis);
+                    const auto x = MathUtils::Cross(u, w);
+                    turn += detail::MathUtils::Dot(s.mAxis, x);
                 }
                 sense = turn >= 0.0;
                 ++res.mNumCircleEdges;
@@ -127129,9 +127113,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                         const double* q = &pos[static_cast<std::size_t>(vs[i + 1]) * 3];
                         const double u[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
                         const double w[3] = {q[0] - c[0], q[1] - c[1], q[2] - c[2]};
-                        const double cr[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                              u[0] * w[1] - u[1] * w[0]};
-                        turn += detail::MathUtils::Dot(cr, sg.mAxis);
+                        const auto cr = MathUtils::Cross(u, w);
+                        turn += detail::MathUtils::Dot(sg.mAxis, cr);
                     }
                     const double a0 = angle(pa);
                     double sweep = angle(pb) - a0;
@@ -127187,8 +127170,7 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     rS.mOrigin = {pAt[0], pAt[1], pAt[2]};
                     rS.mZ = {pZ[0], pZ[1], pZ[2]};
                     rS.mX = {x[0], x[1], x[2]};
-                    rS.mY = {pZ[1] * x[2] - pZ[2] * x[1], pZ[2] * x[0] - pZ[0] * x[2],
-                             pZ[0] * x[1] - pZ[1] * x[0]};
+                    rS.mY = MathUtils::Cross(pZ, x);
                 };
                 // Candidate axes: a sphere's are tried in turn until its loops
                 // avoid its poles.
@@ -130403,8 +130385,7 @@ double patch_noise_sigma(const std::vector<PatchVec>& rPts, const std::vector<Pa
                                   (rPts[v][2] - c[2]) * n[2]));
         ring_sizes.push_back(static_cast<double>(ring[v].size()));
         const double* e1 = evecs + 6;
-        const double e2[3] = {n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2],
-                              n[0] * e1[1] - n[1] * e1[0]};
+        const auto e2 = MathUtils::Cross(n, e1);
         // The height quadric z = a x^2 + b x y + c y^2 + d x + e y + f through
         // the two-ring, by least squares; the vertex's residual from it.
         std::vector<double> ata(36, 0.0), atb(6, 0.0);
@@ -133766,8 +133747,7 @@ bool ttr_coplanar(const double* const* pT1, const double* const* pT2) {
     const auto accumulate = [&](const double* const* pT) {
         const double u[3] = {pT[1][0] - pT[0][0], pT[1][1] - pT[0][1], pT[1][2] - pT[0][2]};
         const double v[3] = {pT[2][0] - pT[0][0], pT[2][1] - pT[0][1], pT[2][2] - pT[0][2]};
-        const double c[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                             u[0] * v[1] - u[1] * v[0]};
+        const auto c = MathUtils::Cross(u, v);
         for (int k = 0; k < 3; ++k)
             n[k] += std::fabs(c[k]);
     };
@@ -133962,15 +133942,12 @@ TriTriSegment tri_tri_segment(const double* pA, const double* pB, const double* 
     const auto normal = [](const double* const* pT, double* pN) {
         const double u[3] = {pT[1][0] - pT[0][0], pT[1][1] - pT[0][1], pT[1][2] - pT[0][2]};
         const double w[3] = {pT[2][0] - pT[0][0], pT[2][1] - pT[0][1], pT[2][2] - pT[0][2]};
-        pN[0] = u[1] * w[2] - u[2] * w[1];
-        pN[1] = u[2] * w[0] - u[0] * w[2];
-        pN[2] = u[0] * w[1] - u[1] * w[0];
+        MathUtils::Cross(u, w, pN);
     };
     double na[3], nb[3];
     normal(t1, na);
     normal(t2, nb);
-    double dir[3] = {na[1] * nb[2] - na[2] * nb[1], na[2] * nb[0] - na[0] * nb[2],
-                     na[0] * nb[1] - na[1] * nb[0]};
+    auto dir = MathUtils::Cross(na, nb);
     if (dir[0] == 0.0 && dir[1] == 0.0 && dir[2] == 0.0) {
         // Planes parallel in double although not exactly: take the spread of
         // the points found.
@@ -218079,10 +218056,6 @@ struct RadSkew {
 // The unit axes of a fixed skew (X, Z = X x Y, Y = Z x X), as the rows of a
 // rotation into the skew frame; false when X and Y are parallel or zero.
 bool rad_skew_axes(const RadSkew& rSkew, std::array<std::array<double, 3>, 3>& rAxes) {
-    const auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
-        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-                                     a[0] * b[1] - a[1] * b[0]};
-    };
     const auto unit = [](std::array<double, 3> a) {
         const double n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
         if (n > 0.0)
@@ -218091,10 +218064,10 @@ bool rad_skew_axes(const RadSkew& rSkew, std::array<std::array<double, 3>, 3>& r
         return std::make_pair(a, n > 0.0);
     };
     const auto [x, okx] = unit(rSkew.mX);
-    const auto [z, okz] = unit(cross(x, rSkew.mY));
+    const auto [z, okz] = unit(detail::MathUtils::Cross(x, rSkew.mY));
     if (!okx || !okz)
         return false;
-    rAxes = {x, cross(z, x), z};
+    rAxes = {x, detail::MathUtils::Cross(z, x), z};
     return true;
 }
 
@@ -223785,9 +223758,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
                 double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
-                n[0] = a[1] * b[2] - a[2] * b[1];
-                n[1] = a[2] * b[0] - a[0] * b[2];
-                n[2] = a[0] * b[1] - a[1] * b[0];
+                detail::MathUtils::Cross(a, b, n.data());
                 double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 if (len > 0) {
                     n[0] /= len;
@@ -266846,8 +266817,7 @@ double fcn_facet_area_fraction(const std::vector<double>& rXyz,
         const double* c = &rXyz[static_cast<std::size_t>(rTri[3 * t + 2]) * 3];
         const double u[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const double v[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                             u[0] * v[1] - u[1] * v[0]};
+        const auto n = detail::MathUtils::Cross(u, v);
         const double area = 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         total += area;
         if (rType[t] == 0)
@@ -267255,9 +267225,7 @@ bool fcn_sense(const detail::ClosedFacets& rFc, const detail::BsplineSurface& rS
         }
         detail::BsplineEval e;
         detail::bspline_eval(rS, u, v, 1, e);
-        const double n[3] = {e.mSu[1] * e.mSv[2] - e.mSu[2] * e.mSv[1],
-                             e.mSu[2] * e.mSv[0] - e.mSu[0] * e.mSv[2],
-                             e.mSu[0] * e.mSv[1] - e.mSu[1] * e.mSv[0]};
+        const auto n = detail::MathUtils::Cross(e.mSu, e.mSv);
         agree += n[0] * rFc.mNormals[f * 3] + n[1] * rFc.mNormals[f * 3 + 1] +
                  n[2] * rFc.mNormals[f * 3 + 2];
     }
@@ -267427,8 +267395,7 @@ std::vector<std::vector<std::size_t>> fcn_resegment(const detail::ClosedFacets& 
                                          3];
             const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
             const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-            const double c[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                                 u[0] * v[1] - u[1] * v[0]};
+            const auto c = detail::MathUtils::Cross(u, v);
             area[i] += 0.5 * std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
         }
     }
@@ -282832,8 +282799,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             if (!r_slot) {
                 Vec3 x{}, su{}, sv{};
                 surface_x(cdt.Point(v), x.data(), su.data(), sv.data());
-                r_slot = Vec3{su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                              su[0] * sv[1] - su[1] * sv[0]};
+                r_slot = detail::MathUtils::Cross(su, sv);
             }
             return *r_slot;
         };
@@ -282941,8 +282907,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                     if (l1 > 0.0 && ln > 0.0) {
                         t1 = {e1[0] / l1, e1[1] / l1, e1[2] / l1};
                         const Vec3 nn{n[0] / ln, n[1] / ln, n[2] / ln};
-                        t2 = {nn[1] * t1[2] - nn[2] * t1[1], nn[2] * t1[0] - nn[0] * t1[2],
-                              nn[0] * t1[1] - nn[1] * t1[0]};
+                        t2 = detail::MathUtils::Cross(nn, t1);
                     }
                 }
                 double inverse_area = 0.0;
@@ -283685,13 +283650,11 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 const Vec3& p2 = pos(tri[2]);
                 const Vec3 a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
                 const Vec3 b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-                nrm = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-                       a[0] * b[1] - a[1] * b[0]};
+                nrm = detail::MathUtils::Cross(a, b);
             } else {
                 Vec3 su{}, sv{};
                 r_s.Eval(uv[0], uv[1], xs.data(), su.data(), sv.data());
-                nrm = {su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                       su[0] * sv[1] - su[1] * sv[0]};
+                nrm = detail::MathUtils::Cross(su, sv);
                 if (rBrepFace.mSwappedNormal)
                     nrm = {-nrm[0], -nrm[1], -nrm[2]};
             }
@@ -295351,8 +295314,7 @@ double prm_tri_area3(const std::vector<detail::PatchVec>& rPts, const detail::Pa
     const detail::PatchVec& c = rPts[rT[2]];
     const double e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     const double e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-    const double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                         e1[0] * e2[1] - e1[1] * e2[0]};
+    const auto n = detail::MathUtils::Cross(e1, e2);
     return 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
 }
 
@@ -295419,8 +295381,7 @@ double prm_stretch_sq_area(const detail::PatchVec& rQ1, const detail::PatchVec& 
                            double T2, double T3, double& rArea3) {
     const double e1[3] = {rQ2[0] - rQ1[0], rQ2[1] - rQ1[1], rQ2[2] - rQ1[2]};
     const double e2[3] = {rQ3[0] - rQ1[0], rQ3[1] - rQ1[1], rQ3[2] - rQ1[2]};
-    const double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                         e1[0] * e2[1] - e1[1] * e2[0]};
+    const auto n = detail::MathUtils::Cross(e1, e2);
     rArea3 = 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     const double a2 = 0.5 * ((S2 - S1) * (T3 - T1) - (S3 - S1) * (T2 - T1));
     if (!(a2 > 0.0) || !(rArea3 > 0.0))
@@ -311139,9 +311100,7 @@ std::vector<double> remesh_face_crosses(const RemeshSurface& rS) {
         const double* v2 = rS.mXyz.data() + static_cast<std::size_t>(rS.mCorners[f * 3 + 2]) * 3;
         const double e0[3] = {v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]};
         const double e1[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
-        cross[f * 3] = e0[1] * e1[2] - e0[2] * e1[1];
-        cross[f * 3 + 1] = e0[2] * e1[0] - e0[0] * e1[2];
-        cross[f * 3 + 2] = e0[0] * e1[1] - e0[1] * e1[0];
+        detail::MathUtils::Cross(e0, e1, cross.data() + f * 3);
     });
     return cross;
 }
@@ -311299,8 +311258,7 @@ std::vector<double> remesh_vertex_curvature(const RemeshSurface& rS,
         u[0] /= ulen;
         u[1] /= ulen;
         u[2] /= ulen;
-        const double w[3] = {n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2],
-                             n[0] * u[1] - n[1] * u[0]};
+        const auto w = detail::MathUtils::Cross(n, u);
 
         double m00 = 0.0, m01 = 0.0, m02 = 0.0, m11 = 0.0, m12 = 0.0, m22 = 0.0;
         double b0 = 0.0, b1 = 0.0, b2 = 0.0;
@@ -312028,8 +311986,7 @@ std::vector<double> remesh_cluster_normals(const RemeshSurface& rS,
         const double* v2 = rS.mXyz.data() + static_cast<std::size_t>(rS.mCorners[f * 3 + 2]) * 3;
         const double e0[3] = {v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]};
         const double e1[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
-        const double c[3] = {e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2],
-                             e0[0] * e1[1] - e0[1] * e1[0]};
+        const auto c = detail::MathUtils::Cross(e0, e1);
         for (int k = 0; k < 3; ++k) {
             const std::size_t uc = static_cast<std::size_t>(
                 rClusters[static_cast<std::size_t>(rS.mCorners[f * 3 + k])]);
@@ -312100,9 +312057,7 @@ std::vector<std::int64_t> remesh_dual_faces(const RemeshSurface& rS,
         const double* c = rPositions.data() + static_cast<std::size_t>(t[2]) * 3;
         const double e0[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const double e1[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const double nx = e0[1] * e1[2] - e0[2] * e1[1];
-        const double ny = e0[2] * e1[0] - e0[0] * e1[2];
-        const double nz = e0[0] * e1[1] - e0[1] * e1[0];
+        const auto [nx, ny, nz] = detail::MathUtils::Cross(e0, e1);
         const double dot = nx * ref[0] + ny * ref[1] + nz * ref[2];
 
         if (dot < 0.0) {
@@ -312270,8 +312225,7 @@ int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t
                                               v[0] * v[0] + v[1] * v[1] + v[2] * v[2],
                                               w[0] * w[0] + w[1] * w[1] + w[2] * w[2]}));
                 if (pArea) {
-                    const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
-                                         u[0] * v[1] - u[1] * v[0]};
+                    const auto n = detail::MathUtils::Cross(u, v);
                     area += 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 }
             }
@@ -315585,9 +315539,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     for (const RndArrow& arrow : rPrep.mArrows) {
         const double* dir = arrow.mDir;
         const double len = arrow.mLen;
-        double perp[3] = {dir[1] * cam.mW[2] - dir[2] * cam.mW[1],
-                          dir[2] * cam.mW[0] - dir[0] * cam.mW[2],
-                          dir[0] * cam.mW[1] - dir[1] * cam.mW[0]};
+        auto perp = detail::MathUtils::Cross(dir, cam.mW.data());
         double pl = std::sqrt(perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2]);
         if (pl < 1e-9) {
             perp[0] = cam.mU[0];
@@ -315815,15 +315767,11 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                     const double* nrm = plane.mN;
                     const double axis[3] = {std::fabs(nrm[0]) < 0.9 ? 1.0 : 0.0,
                                             std::fabs(nrm[0]) < 0.9 ? 0.0 : 1.0, 0.0};
-                    double e1[3] = {nrm[1] * axis[2] - nrm[2] * axis[1],
-                                    nrm[2] * axis[0] - nrm[0] * axis[2],
-                                    nrm[0] * axis[1] - nrm[1] * axis[0]};
+                    auto e1 = detail::MathUtils::Cross(nrm, axis);
                     const double l1 = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
                     for (double& c : e1)
                         c /= l1;
-                    const double e2[3] = {e1[1] * nrm[2] - e1[2] * nrm[1],
-                                          e1[2] * nrm[0] - e1[0] * nrm[2],
-                                          e1[0] * nrm[1] - e1[1] * nrm[0]};
+                    const auto e2 = detail::MathUtils::Cross(e1.data(), nrm);
                     double origin[3];
                     for (std::size_t k = 0; k < 3; ++k)
                         origin[k] = -plane.mD * nrm[k];
@@ -330798,8 +330746,7 @@ std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std:
     const double* r = rCtx.mpXyz + 3 * b;
     const double u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
     const double w[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
-    std::array<double, 3> n{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                            u[0] * w[1] - u[1] * w[0]};
+    auto n = detail::MathUtils::Cross(u, w);
     const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     if (len > 0.0)
         for (double& c : n)
@@ -331080,8 +331027,7 @@ double tp_face_area(const TpContext& rCtx, std::size_t f) {
         const double* r = rCtx.mpXyz + 3 * n[2];
         const double u[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
         const double w[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
-        return std::array<double, 3>{u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                     u[0] * w[1] - u[1] * w[0]};
+        return detail::MathUtils::Cross(u, w);
     }();
     return 0.5 * std::sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]);
 }

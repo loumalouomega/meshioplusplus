@@ -2169,8 +2169,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             if (!r_slot) {
                 Vec3 x{}, su{}, sv{};
                 surface_x(cdt.Point(v), x.data(), su.data(), sv.data());
-                r_slot = Vec3{su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                              su[0] * sv[1] - su[1] * sv[0]};
+                r_slot = detail::MathUtils::Cross(su, sv);
             }
             return *r_slot;
         };
@@ -2278,8 +2277,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                     if (l1 > 0.0 && ln > 0.0) {
                         t1 = {e1[0] / l1, e1[1] / l1, e1[2] / l1};
                         const Vec3 nn{n[0] / ln, n[1] / ln, n[2] / ln};
-                        t2 = {nn[1] * t1[2] - nn[2] * t1[1], nn[2] * t1[0] - nn[0] * t1[2],
-                              nn[0] * t1[1] - nn[1] * t1[0]};
+                        t2 = detail::MathUtils::Cross(nn, t1);
                     }
                 }
                 double inverse_area = 0.0;
@@ -3022,13 +3020,11 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 const Vec3& p2 = pos(tri[2]);
                 const Vec3 a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
                 const Vec3 b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-                nrm = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-                       a[0] * b[1] - a[1] * b[0]};
+                nrm = detail::MathUtils::Cross(a, b);
             } else {
                 Vec3 su{}, sv{};
                 r_s.Eval(uv[0], uv[1], xs.data(), su.data(), sv.data());
-                nrm = {su[1] * sv[2] - su[2] * sv[1], su[2] * sv[0] - su[0] * sv[2],
-                       su[0] * sv[1] - su[1] * sv[0]};
+                nrm = detail::MathUtils::Cross(su, sv);
                 if (rBrepFace.mSwappedNormal)
                     nrm = {-nrm[0], -nrm[1], -nrm[2]};
             }

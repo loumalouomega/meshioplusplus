@@ -27,6 +27,7 @@
 
 // Project includes (private, not installed)
 #include "lsq_fit.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -134,9 +135,7 @@ void lsq_frame(const double* pE3, double* pE1, double* pE2) {
     const double len = std::sqrt(e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]);
     for (int k = 0; k < 3; ++k)
         pE1[k] = e1[k] / len;
-    pE2[0] = pE3[1] * pE1[2] - pE3[2] * pE1[1];
-    pE2[1] = pE3[2] * pE1[0] - pE3[0] * pE1[2];
-    pE2[2] = pE3[0] * pE1[1] - pE3[1] * pE1[0];
+    MathUtils::Cross(pE3, pE1, pE2);
 }
 
 namespace {
