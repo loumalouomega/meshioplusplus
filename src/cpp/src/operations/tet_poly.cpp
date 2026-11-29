@@ -49,6 +49,7 @@
 #include "../detail/typed_view.hpp"
 #include "../detail/union_find.hpp"
 #include "../detail/math_utils.hpp"
+#include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
 
@@ -181,15 +182,11 @@ std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std:
 
 /// Signed volume of the tet over the four point ids @p pN (connectivity order).
 double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
-    const double* a = pXyz + 3 * pN[0];
-    double u[3][3];
-    for (int r = 0; r < 3; ++r)
-        for (int d = 0; d < 3; ++d)
-            u[r][d] = pXyz[3 * pN[r + 1] + d] - a[d];
-    return (u[0][0] * (u[1][1] * u[2][2] - u[1][2] * u[2][1]) -
-            u[0][1] * (u[1][0] * u[2][2] - u[1][2] * u[2][0]) +
-            u[0][2] * (u[1][0] * u[2][1] - u[1][1] * u[2][0])) /
-           6.0;
+    const auto point = [&](int K) {
+        const double* p = pXyz + 3 * pN[K];
+        return detail::Vec3{p[0], p[1], p[2]};
+    };
+    return detail::tet_volume(point(0), point(1), point(2), point(3));
 }
 
 /// Find-with-path-halving over a small local forest.

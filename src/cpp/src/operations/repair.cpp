@@ -50,6 +50,7 @@
 #include "../detail/typed_view.hpp"
 #include "../detail/union_find.hpp"
 #include "meshioplusplus/region.hpp"
+#include "../detail/geometry_utils.hpp"
 
 namespace meshioplusplus {
 namespace {
@@ -431,15 +432,15 @@ double repair_signed_volume(const std::vector<RepairTri>& rTris,
     if (count == 0)
         return 0.0;
     c0 = detail::vec3_scale(c0, 1.0 / static_cast<double>(count));
-    double vol = 0.0;
-    for (const std::int64_t t : rIds) {
-        const RepairTri& tri = rTris[static_cast<std::size_t>(t)];
-        const Vec3 a = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[0])], c0);
-        const Vec3 b = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[1])], c0);
-        const Vec3 c = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[2])], c0);
-        vol += detail::triple_product(a, b, c) / 6.0;
-    }
-    return vol;
+    return detail::GeometryUtils::ClosedSurfaceVolume(
+        rIds.size(),
+        [&](std::size_t K) {
+            const RepairTri& tri = rTris[static_cast<std::size_t>(rIds[K])];
+            return std::array<Vec3, 3>{rXyz[static_cast<std::size_t>(tri[0])],
+                                       rXyz[static_cast<std::size_t>(tri[1])],
+                                       rXyz[static_cast<std::size_t>(tri[2])]};
+        },
+        c0, true);
 }
 
 // Flat and Curved fills (roadmap 7.8.6): each hole's rim rings and spacing

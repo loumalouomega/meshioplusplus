@@ -51,6 +51,7 @@
 #include "../detail/bucket_build.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/transfer_names.hpp"
+#include "../detail/geometry_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -383,10 +384,8 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         }
     }
 
-    double vol6 = 0.0;
-    for (const auto& t : tris)
-        vol6 += detail::triple_product(t[0], t[1], t[2]);
-    const double vol = vol6 / 6.0;
+    const double vol = detail::GeometryUtils::ClosedSurfaceVolume(
+        tris.size(), [&](std::size_t T) { return tris[T]; }, detail::Vec3{0.0, 0.0, 0.0}, false);
     return vol > 0.0 ? vol : 0.0;
 }
 

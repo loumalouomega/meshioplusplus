@@ -45,6 +45,7 @@
 #include "meshioplusplus/operations/quality.hpp"
 #include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/parallel.hpp"
+#include "../detail/geometry_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -124,11 +125,13 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
     rS.mQuery = build_distance_query(skin.mSoup, dopt);
     // A skin wound inside out has negative volume: its winding numbers are -1
     // inside, so they are negated.
-    double volume = 0.0;
-    for (std::size_t t = 0; t < skin.mSoup.NumTriangles(); ++t) {
-        const Vec3* c = &skin.mSoup.mCorners[3 * t];
-        volume += vec3_dot(c[0], vec3_cross(c[1], c[2])) / 6.0;
-    }
+    const double volume = detail::GeometryUtils::ClosedSurfaceVolume(
+        skin.mSoup.NumTriangles(),
+        [&](std::size_t T) {
+            const Vec3* c = &skin.mSoup.mCorners[3 * T];
+            return std::array<Vec3, 3>{c[0], c[1], c[2]};
+        },
+        Vec3{0.0, 0.0, 0.0}, true);
     if (volume < 0.0) {
         rS.mWindingSign = -1.0;
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +

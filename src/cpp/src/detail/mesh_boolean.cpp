@@ -561,18 +561,18 @@ double closed_surface_volume(const Mesh& rSurface) {
         const auto cells = rSurface.Cells(b);
         if (cells.Type() != "triangle")
             continue;
-        for (std::size_t t = 0; t < cells.NumCells(); ++t) {
-            Vec3 q[3];
-            for (std::size_t j = 0; j < 3; ++j) {
-                const auto v = static_cast<std::size_t>(read_int(cells.Conn(), 3 * t + j));
-                for (std::size_t k = 0; k < 3; ++k)
-                    q[j][k] = read_double(r_p, 3 * v + k) - c[k];
-            }
-            vol += (q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) -
-                    q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) +
-                    q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0])) /
-                   6.0;
-        }
+        vol = GeometryUtils::ClosedSurfaceVolume(
+            cells.NumCells(),
+            [&](std::size_t T) {
+                std::array<Vec3, 3> q;
+                for (std::size_t j = 0; j < 3; ++j) {
+                    const auto v = static_cast<std::size_t>(read_int(cells.Conn(), 3 * T + j));
+                    for (std::size_t k = 0; k < 3; ++k)
+                        q[j][k] = read_double(r_p, 3 * v + k);
+                }
+                return q;
+            },
+            c, true, vol);
     }
     return vol;
 }

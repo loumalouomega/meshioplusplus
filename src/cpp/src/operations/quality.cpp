@@ -44,6 +44,7 @@
 // Project includes (private, not installed)
 #include "../detail/fem_kernels.hpp"
 #include "../detail/math_utils.hpp"
+#include "../detail/geometry_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -244,17 +245,7 @@ void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) 
     // Scaled Jacobian: the least over the corners of (e1 x e2) . n / (|e1|
     // |e2|), e1 and e2 the corner's two edges, n the quad's normal (Verdict's
     // definition); 1 for a rectangle, negative at a reflex or inverted corner.
-    {
-        const Vec3* pts[4] = {&p0, &p1, &p2, &p3};
-        double sj = std::numeric_limits<double>::infinity();
-        for (int i = 0; i < 4; ++i) {
-            const Vec3 e1 = detail::vec3_sub(*pts[(i + 1) % 4], *pts[i]);
-            const Vec3 e2 = detail::vec3_sub(*pts[(i + 3) % 4], *pts[i]);
-            const double l = detail::vec3_norm(e1) * detail::vec3_norm(e2);
-            sj = std::min(sj, detail::vec3_dot(detail::vec3_cross(e1, e2), normal) / l);
-        }
-        m[QM_SCALED_JACOBIAN] = sj;
-    }
+    { m[QM_SCALED_JACOBIAN] = detail::GeometryUtils::QuadScaledJacobian(c.data(), normal); }
     // Equiangle skewness over the four interior corner angles.
     const double t0 = quality_angle_deg(detail::vec3_sub(p1, p0), detail::vec3_sub(p3, p0), eps);
     const double t1 = quality_angle_deg(detail::vec3_sub(p2, p1), detail::vec3_sub(p0, p1), eps);

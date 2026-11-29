@@ -158,3 +158,34 @@ TEST(GeometryUtils, TetDihedralAnglesDegAndTriangleVertexRings) {
     EXPECT_EQ(rings[2], (std::vector<std::size_t>{0, 1, 3}));
     EXPECT_EQ(rings[3], (std::vector<std::size_t>{0, 2}));
 }
+
+TEST(GeometryUtils, QuadScaledJacobianIsOneForASquareAndNegativeWhenReflex) {
+    using meshioplusplus::detail::GeometryUtils;
+    using meshioplusplus::detail::Vec3;
+    const Vec3 square[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    EXPECT_DOUBLE_EQ(GeometryUtils::QuadScaledJacobian(square, {0, 0, 1}), 1.0);
+    const Vec3 arrow[4] = {{0, 0, 0}, {2, 1, 0}, {0, 2, 0}, {1, 1, 0}};
+    EXPECT_LT(GeometryUtils::QuadScaledJacobian(arrow, {0, 0, 1}), 0.0);
+    const Vec3 pinched[4] = {{0, 0, 0}, {0, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    EXPECT_EQ(GeometryUtils::QuadScaledJacobian(pinched, {0, 0, 1}, -7.0), -7.0);
+}
+
+TEST(GeometryUtils, ClosedSurfaceVolumeOfACubeFollowsTheOrientationAndTheDivisionPlacement) {
+    using meshioplusplus::detail::GeometryUtils;
+    using meshioplusplus::detail::Vec3;
+    const Vec3 p[8] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+                       {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+    const int t[12][3] = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4},
+                          {1, 2, 6}, {1, 6, 5}, {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
+    const auto tri = [&](std::size_t i) {
+        return std::array<Vec3, 3>{p[t[i][0]], p[t[i][1]], p[t[i][2]]};
+    };
+    const Vec3 origin{0, 0, 0}, centre{0.5, 0.5, 0.5};
+    EXPECT_NEAR(GeometryUtils::ClosedSurfaceVolume(12, tri, origin, true), 1.0, 1e-14);
+    EXPECT_NEAR(GeometryUtils::ClosedSurfaceVolume(12, tri, centre, false), 1.0, 1e-14);
+    // Continuing a sum over two calls gives the one-loop bits.
+    const double whole = GeometryUtils::ClosedSurfaceVolume(12, tri, centre, true);
+    const double first = GeometryUtils::ClosedSurfaceVolume(5, tri, centre, true);
+    const auto rest = [&](std::size_t i) { return tri(i + 5); };
+    EXPECT_EQ(GeometryUtils::ClosedSurfaceVolume(7, rest, centre, true, first), whole);
+}

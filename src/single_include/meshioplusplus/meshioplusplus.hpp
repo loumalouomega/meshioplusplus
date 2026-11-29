@@ -56302,6 +56302,7 @@ struct MathUtils {
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 // Project includes
@@ -56310,6 +56311,67 @@ namespace meshioplusplus::detail {
 
 /// Static triangle measures.
 struct GeometryUtils {
+    ///@name Closed surfaces
+    ///@{
+
+    /**
+     * @brief The signed volume of a closed triangle surface by the divergence
+     * theorem: the sum over the triangles of `triple_product(a - c, b - c,
+     * d - c) / 6`, serial in ascending triangle order, `c` the reference point.
+     * The sites differ in the point (the origin, the corner mean, the points'
+     * mean) and in where the `/6` falls, so both are parameters and each
+     * caller keeps its rounding.
+     * @param N the number of triangles
+     * @param rTriangle `rTriangle(t)` returns triangle `t` as three `Vec3`
+     * @param rCentre the reference point `c`
+     * @param DivideEachTerm true: `sum(term / 6)`; false: `sum(term) / 6`
+     * @param Start the running sum to continue (with `DivideEachTerm`, calls
+     * over several blocks chain to the same bits as one loop)
+     */
+    template <class TTriangle>
+    static double ClosedSurfaceVolume(std::size_t N, TTriangle&& rTriangle, const Vec3& rCentre,
+                                      bool DivideEachTerm, double Start = 0.0) {
+        double volume = Start;
+        for (std::size_t t = 0; t < N; ++t) {
+            const std::array<Vec3, 3> tri = rTriangle(t);
+            const double term = triple_product(vec3_sub(tri[0], rCentre), vec3_sub(tri[1], rCentre),
+                                               vec3_sub(tri[2], rCentre));
+            volume += DivideEachTerm ? term / 6.0 : term;
+        }
+        return DivideEachTerm ? volume : volume / 6.0;
+    }
+
+    ///@}
+
+    ///@name Quads
+    ///@{
+
+    /**
+     * @brief The quad's scaled Jacobian about a given unit normal: the least
+     * over its four corners of `(e1 x e2) . n / (|e1||e2|)`, `e1` and `e2` the
+     * corner's two edges (to the next and to the previous corner), 1 for a
+     * rectangle, negative at a reflex or inverted corner (Verdict's
+     * definition).
+     * @param pP the four corners, in order
+     * @param rNormal the quad's unit normal, as the caller defines it (the
+     * callers' normals differ in rounding and in the degenerate case)
+     * @param Degenerate returned when a corner has a zero-length edge
+     */
+    static double QuadScaledJacobian(const Vec3* pP, const Vec3& rNormal, double Degenerate = 0.0) {
+        double sj = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < 4; ++i) {
+            const Vec3 e1 = vec3_sub(pP[(i + 1) % 4], pP[i]);
+            const Vec3 e2 = vec3_sub(pP[(i + 3) % 4], pP[i]);
+            const double l = vec3_norm(e1) * vec3_norm(e2);
+            if (!(l > 0.0))
+                return Degenerate;
+            sj = std::min(sj, vec3_dot(vec3_cross(e1, e2), rNormal) / l);
+        }
+        return sj;
+    }
+
+    ///@}
+
     ///@name Triangles in 3D
     ///@{
 
@@ -108106,15 +108168,7 @@ double ls_corner(const Vec3& rO, const Vec3& rA, const Vec3& rB, const Vec3& rC)
     const Vec3 a{rA[0] - rO[0], rA[1] - rO[1], rA[2] - rO[2]};
     const Vec3 b{rB[0] - rO[0], rB[1] - rO[1], rB[2] - rO[2]};
     const Vec3 c{rC[0] - rO[0], rC[1] - rO[1], rC[2] - rO[2]};
-    const double la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-    const double lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-    const double lc = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-    const double l = la * lb * lc;
-    if (!(l > 0.0))
-        return 0.0;
-    const double det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
-                       a[2] * (b[0] * c[1] - b[1] * c[0]);
-    return det / l;
+    return detail::corner_jacobian_ratio(a, b, c, 0.0);
 }
 
 }  // namespace
@@ -110200,18 +110254,18 @@ double closed_surface_volume(const Mesh& rSurface) {
         const auto cells = rSurface.Cells(b);
         if (cells.Type() != "triangle")
             continue;
-        for (std::size_t t = 0; t < cells.NumCells(); ++t) {
-            Vec3 q[3];
-            for (std::size_t j = 0; j < 3; ++j) {
-                const auto v = static_cast<std::size_t>(read_int(cells.Conn(), 3 * t + j));
-                for (std::size_t k = 0; k < 3; ++k)
-                    q[j][k] = read_double(r_p, 3 * v + k) - c[k];
-            }
-            vol += (q[0][0] * (q[1][1] * q[2][2] - q[1][2] * q[2][1]) -
-                    q[0][1] * (q[1][0] * q[2][2] - q[1][2] * q[2][0]) +
-                    q[0][2] * (q[1][0] * q[2][1] - q[1][1] * q[2][0])) /
-                   6.0;
-        }
+        vol = GeometryUtils::ClosedSurfaceVolume(
+            cells.NumCells(),
+            [&](std::size_t T) {
+                std::array<Vec3, 3> q;
+                for (std::size_t j = 0; j < 3; ++j) {
+                    const auto v = static_cast<std::size_t>(read_int(cells.Conn(), 3 * T + j));
+                    for (std::size_t k = 0; k < 3; ++k)
+                        q[j][k] = read_double(r_p, 3 * v + k);
+                }
+                return q;
+            },
+            c, true, vol);
     }
     return vol;
 }
@@ -122227,16 +122281,7 @@ std::array<Vec3, 4> qr_points(const double* pX, const std::array<std::int64_t, 4
 double quad_scaled_jacobian(const double* pX, const std::array<std::int64_t, 4>& rQ) {
     const auto p = qr_points(pX, rQ);
     const Vec3 n = qr_normal(p);
-    double sj = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < 4; ++i) {
-        const Vec3 e1 = vec3_sub(p[(i + 1) % 4], p[i]);
-        const Vec3 e2 = vec3_sub(p[(i + 3) % 4], p[i]);
-        const double l = vec3_norm(e1) * vec3_norm(e2);
-        if (!(l > 0.0))
-            return 0.0;
-        sj = std::min(sj, vec3_dot(vec3_cross(e1, e2), n) / l);
-    }
-    return sj;
+    return GeometryUtils::QuadScaledJacobian(p.data(), n, 0.0);
 }
 
 namespace {
@@ -253559,10 +253604,8 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         }
     }
 
-    double vol6 = 0.0;
-    for (const auto& t : tris)
-        vol6 += detail::triple_product(t[0], t[1], t[2]);
-    const double vol = vol6 / 6.0;
+    const double vol = detail::GeometryUtils::ClosedSurfaceVolume(
+        tris.size(), [&](std::size_t T) { return tris[T]; }, detail::Vec3{0.0, 0.0, 0.0}, false);
     return vol > 0.0 ? vol : 0.0;
 }
 
@@ -290730,11 +290773,13 @@ void octm_prepare(const Mesh& rMesh, const OctreeMeshOptions& rO, detail::Octree
     rS.mQuery = build_distance_query(skin.mSoup, dopt);
     // A skin wound inside out has negative volume: its winding numbers are -1
     // inside, so they are negated.
-    double volume = 0.0;
-    for (std::size_t t = 0; t < skin.mSoup.NumTriangles(); ++t) {
-        const Vec3* c = &skin.mSoup.mCorners[3 * t];
-        volume += vec3_dot(c[0], vec3_cross(c[1], c[2])) / 6.0;
-    }
+    const double volume = detail::GeometryUtils::ClosedSurfaceVolume(
+        skin.mSoup.NumTriangles(),
+        [&](std::size_t T) {
+            const Vec3* c = &skin.mSoup.mCorners[3 * T];
+            return std::array<Vec3, 3>{c[0], c[1], c[2]};
+        },
+        Vec3{0.0, 0.0, 0.0}, true);
     if (volume < 0.0) {
         rS.mWindingSign = -1.0;
         octree_mesh_warn(rResult, std::string(kOctreeMeshPrefix) +
@@ -305501,17 +305546,7 @@ void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) 
     // Scaled Jacobian: the least over the corners of (e1 x e2) . n / (|e1|
     // |e2|), e1 and e2 the corner's two edges, n the quad's normal (Verdict's
     // definition); 1 for a rectangle, negative at a reflex or inverted corner.
-    {
-        const Vec3* pts[4] = {&p0, &p1, &p2, &p3};
-        double sj = std::numeric_limits<double>::infinity();
-        for (int i = 0; i < 4; ++i) {
-            const Vec3 e1 = detail::vec3_sub(*pts[(i + 1) % 4], *pts[i]);
-            const Vec3 e2 = detail::vec3_sub(*pts[(i + 3) % 4], *pts[i]);
-            const double l = detail::vec3_norm(e1) * detail::vec3_norm(e2);
-            sj = std::min(sj, detail::vec3_dot(detail::vec3_cross(e1, e2), normal) / l);
-        }
-        m[QM_SCALED_JACOBIAN] = sj;
-    }
+    { m[QM_SCALED_JACOBIAN] = detail::GeometryUtils::QuadScaledJacobian(c.data(), normal); }
     // Equiangle skewness over the four interior corner angles.
     const double t0 = quality_angle_deg(detail::vec3_sub(p1, p0), detail::vec3_sub(p3, p0), eps);
     const double t1 = quality_angle_deg(detail::vec3_sub(p2, p1), detail::vec3_sub(p0, p1), eps);
@@ -313077,13 +313112,7 @@ private:
 // ill-conditioned cut near a tangency, never from a whole (count==0/4) tet,
 // whose sign is already guaranteed by kBccLocalTets.
 bool rvol_tet_ok(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3, double Eps) {
-    const Vec3 d1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
-    const Vec3 d2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-    const Vec3 d3{p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]};
-    const double v = d1[0] * (d2[1] * d3[2] - d2[2] * d3[1]) -
-                     d1[1] * (d2[0] * d3[2] - d2[2] * d3[0]) +
-                     d1[2] * (d2[0] * d3[1] - d2[1] * d3[0]);
-    return v > Eps;
+    return detail::tet_volume6(p0, p1, p2, p3) > Eps;
 }
 
 template <class TResolver, class TOut>
@@ -318171,15 +318200,15 @@ double repair_signed_volume(const std::vector<RepairTri>& rTris,
     if (count == 0)
         return 0.0;
     c0 = detail::vec3_scale(c0, 1.0 / static_cast<double>(count));
-    double vol = 0.0;
-    for (const std::int64_t t : rIds) {
-        const RepairTri& tri = rTris[static_cast<std::size_t>(t)];
-        const Vec3 a = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[0])], c0);
-        const Vec3 b = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[1])], c0);
-        const Vec3 c = detail::vec3_sub(rXyz[static_cast<std::size_t>(tri[2])], c0);
-        vol += detail::triple_product(a, b, c) / 6.0;
-    }
-    return vol;
+    return detail::GeometryUtils::ClosedSurfaceVolume(
+        rIds.size(),
+        [&](std::size_t K) {
+            const RepairTri& tri = rTris[static_cast<std::size_t>(rIds[K])];
+            return std::array<Vec3, 3>{rXyz[static_cast<std::size_t>(tri[0])],
+                                       rXyz[static_cast<std::size_t>(tri[1])],
+                                       rXyz[static_cast<std::size_t>(tri[2])]};
+        },
+        c0, true);
 }
 
 // Flat and Curved fills (roadmap 7.8.6): each hole's rim rings and spacing
@@ -330736,15 +330765,11 @@ std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std:
 
 /// Signed volume of the tet over the four point ids @p pN (connectivity order).
 double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
-    const double* a = pXyz + 3 * pN[0];
-    double u[3][3];
-    for (int r = 0; r < 3; ++r)
-        for (int d = 0; d < 3; ++d)
-            u[r][d] = pXyz[3 * pN[r + 1] + d] - a[d];
-    return (u[0][0] * (u[1][1] * u[2][2] - u[1][2] * u[2][1]) -
-            u[0][1] * (u[1][0] * u[2][2] - u[1][2] * u[2][0]) +
-            u[0][2] * (u[1][0] * u[2][1] - u[1][1] * u[2][0])) /
-           6.0;
+    const auto point = [&](int K) {
+        const double* p = pXyz + 3 * pN[K];
+        return detail::Vec3{p[0], p[1], p[2]};
+    };
+    return detail::tet_volume(point(0), point(1), point(2), point(3));
 }
 
 /// Find-with-path-halving over a small local forest.
@@ -334412,8 +334437,10 @@ struct UtgNodeCorner {
 };
 
 // Knupp's hexahedron corners: corner c, then its three edge neighbours.
-constexpr int kUtgHexCorner[8][4] = {{0, 1, 3, 4}, {1, 2, 0, 5}, {2, 3, 1, 6}, {3, 0, 2, 7},
-                                     {4, 7, 5, 0}, {5, 4, 6, 1}, {6, 5, 7, 2}, {7, 6, 4, 3}};
+// kHexCornerEdges with the corner prepended.
+constexpr int utg_hex_corner(int C, int K) {
+    return K == 0 ? C : detail::kHexCornerEdges[C][K - 1];
+}
 
 // The inverse of the regular tetrahedron's edge matrix (columns: its three
 // edges from corner 0, unit length), row-major.
@@ -334483,9 +334510,8 @@ inline UtgMeasure utg_measure(const std::vector<Vec3>& rX, const UtgCorner& rC, 
     double s[3][3];
     utg_shape_matrix(rX, rC, InvScale, s);
     UtgMeasure m{};
-    m.mDet = s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) -
-             s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0]) +
-             s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0]);
+    m.mDet = detail::triple_product({s[0][0], s[0][1], s[0][2]}, {s[1][0], s[1][1], s[1][2]},
+                                    {s[2][0], s[2][1], s[2][2]});
     m.mFrob2 = s[0][0] * s[0][0] + s[0][1] * s[0][1] + s[0][2] * s[0][2] + s[1][0] * s[1][0] +
                s[1][1] * s[1][1] + s[1][2] * s[1][2] + s[2][0] * s[2][0] + s[2][1] * s[2][1] +
                s[2][2] * s[2][2];
@@ -334503,8 +334529,7 @@ inline double utg_det(const std::vector<Vec3>& rX, const UtgCorner& rC, double I
     const double e00 = p1[0] - p0[0], e10 = p1[1] - p0[1], e20 = p1[2] - p0[2];
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
-    const double det_a = e00 * (e11 * e22 - e12 * e21) - e01 * (e10 * e22 - e12 * e20) +
-                         e02 * (e10 * e21 - e11 * e20);
+    const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
     return det_a * (rC.mTet ? InvScale3 * kUtgTetDetWinv : InvScale3);
 }
 
@@ -334516,8 +334541,7 @@ inline bool utg_corner_positive(const std::vector<Vec3>& rX, const UtgCorner& rC
     const double e00 = p1[0] - p0[0], e10 = p1[1] - p0[1], e20 = p1[2] - p0[2];
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
-    const double det_a = e00 * (e11 * e22 - e12 * e21) - e01 * (e10 * e22 - e12 * e20) +
-                         e02 * (e10 * e21 - e11 * e20);
+    const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
     return det_a > 0.0;
 }
 
@@ -334533,9 +334557,8 @@ double utg_scaled_jacobian(const std::vector<Vec3>& rX, const UtgCorner& rC) {
     }
     if (!(len > 0.0))
         return -1.0;
-    const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
-                       e[1][0] * (e[0][1] * e[2][2] - e[0][2] * e[2][1]) +
-                       e[2][0] * (e[0][1] * e[1][2] - e[0][2] * e[1][1]);
+    const double det = detail::triple_product(
+        {e[0][0], e[1][0], e[2][0]}, {e[0][1], e[1][1], e[2][1]}, {e[0][2], e[1][2], e[2][2]});
     return det / len;
 }
 
@@ -334677,11 +334700,12 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
             if (tet) {
                 corners.push_back({{v[0], v[1], v[2], v[3]}, true});
             } else {
-                for (const auto& row : kUtgHexCorner)
-                    corners.push_back(
-                        {{v[static_cast<std::size_t>(row[0])], v[static_cast<std::size_t>(row[1])],
-                          v[static_cast<std::size_t>(row[2])], v[static_cast<std::size_t>(row[3])]},
-                         false});
+                for (int corner = 0; corner < 8; ++corner) {
+                    const auto at = [&](int K) {
+                        return v[static_cast<std::size_t>(utg_hex_corner(corner, K))];
+                    };
+                    corners.push_back({{at(0), at(1), at(2), at(3)}, false});
+                }
             }
             for (std::size_t k = 0; k < npc; ++k) {
                 ++cell_node_deg[static_cast<std::size_t>(v[k])];
