@@ -58,6 +58,7 @@
 #include "bounding_box_utils.hpp"
 #include "bucket_build.hpp"
 #include "typed_view.hpp"
+#include "geometry_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -115,7 +116,7 @@ inline bool tet_contains(const NDArray& rPts, std::size_t PointDim, const std::i
 /// Twice the signed area of the triangle `p0 p1 p2` **in the xy-plane** (the
 /// documented planar assumption of the triangle path; z is ignored).
 inline double xy_area2(const Vec3& rP0, const Vec3& rP1, const Vec3& rP2) {
-    return (rP1[0] - rP0[0]) * (rP2[1] - rP0[1]) - (rP1[1] - rP0[1]) * (rP2[0] - rP0[0]);
+    return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
 }
 
 /// Barycentric weights of @p rP in the (xy-plane) triangle `pNodes[0..2]`;

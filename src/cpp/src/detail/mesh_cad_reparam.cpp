@@ -30,6 +30,7 @@
 #include "mesh_cad_reparam.hpp"
 #include "param_disc.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "geometry_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -158,11 +159,15 @@ std::array<double, 3> McadDisc::Bary(std::size_t T, const V2& rP) const {
     const V2& a = mP[r_t[0]];
     const V2& b = mP[r_t[1]];
     const V2& c = mP[r_t[2]];
-    const double det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    // The same weights `tri_contains_xy` forms: twice the signed areas over the whole.
+    const auto area2 = [](const V2& rP0, const V2& rP1, const V2& rP2) {
+        return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
+    };
+    const double det = area2(a, b, c);
     if (!(std::fabs(det) > 0.0))
         return {-1.0, -1.0, -1.0};
-    const double l1 = ((rP[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (rP[1] - a[1])) / det;
-    const double l2 = ((b[0] - a[0]) * (rP[1] - a[1]) - (rP[0] - a[0]) * (b[1] - a[1])) / det;
+    const double l1 = area2(a, rP, c) / det;
+    const double l2 = area2(a, b, rP) / det;
     return {1.0 - l1 - l2, l1, l2};
 }
 
