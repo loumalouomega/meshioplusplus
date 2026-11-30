@@ -331,6 +331,8 @@ def read_ascii_buffer(f):
     cell_data = {"medit:ref": []}
     normals = None
     normal_at = None
+    tangents = None
+    tangent_at = None
 
     meshio_from_medit = {
         "Edges": ("line", 2),
@@ -446,6 +448,15 @@ def read_ascii_buffer(f):
             normal_at = np.fromfile(
                 f, count=num_normal_at_vertices * 2, dtype=int, sep=" "
             ).reshape(num_normal_at_vertices, 2)
+        elif items[0] == "Tangents":
+            num_tangents = int(f.readline())
+            tangents = np.fromfile(f, count=num_tangents * dim, dtype=dtype, sep=" ")
+            tangents = tangents.reshape(num_tangents, dim)
+        elif items[0] == "TangentAtVertices":
+            num_tangent_at_vertices = int(f.readline())
+            tangent_at = np.fromfile(
+                f, count=num_tangent_at_vertices * 2, dtype=int, sep=" "
+            ).reshape(num_tangent_at_vertices, 2)
         elif items[0] == "SubDomainFromMesh":
             # those are just discarded
             num_sub_domain_from_mesh = int(f.readline())
@@ -493,15 +504,6 @@ def read_ascii_buffer(f):
                 f"Medit: {items[0]} in a mesh file is skipped; keep the solution in "
                 "a .sol beside the mesh and read it with medit.read(path, sol=...)"
             )
-        elif items[0] in [
-            "TangentAtVertices",
-            "Tangents",
-        ]:
-            msg = f"Meshio doesn't know keyword {items[0]}. Skipping."
-            warn(msg)
-            num_to_pass = int(f.readline())
-            for _ in range(num_to_pass):
-                f.readline()
         else:
             if items[0] != "End":
                 raise ReadError(f"Unknown keyword '{items[0]}'.")
@@ -510,21 +512,12 @@ def read_ascii_buffer(f):
         raise ReadError("Expected `Vertices`")
     cells = _apply_orderings(cells, perms)
     regions = _regions_from_id_lists(id_lists, len(points), cells)
-    if normals is not None and normal_at is not None and len(normal_at):
-        vert = normal_at[:, 0] - 1
-        row = normal_at[:, 1] - 1
-        if (
-            vert.min() < 0
-            or vert.max() >= len(points)
-            or row.min() < 0
-            or row.max() >= len(normals)
-        ):
-            raise ReadError(
-                "Medit: NormalAtVertices names a vertex or normal out of range"
-            )
-        full = np.full((len(points), dim), np.nan)
-        full[vert] = normals[row]
-        point_data["medit:normal"] = full
+    _add_vertex_vectors(
+        point_data, points, dim, normals, normal_at, "NormalAtVertices", "normal"
+    )
+    _add_vertex_vectors(
+        point_data, points, dim, tangents, tangent_at, "TangentAtVertices", "tangent"
+    )
     return Mesh(
         points, cells, point_data=point_data, cell_data=cell_data, regions=regions
     )
@@ -619,7 +612,12 @@ def write_ascii_file(filename, mesh, float_fmt=".16e"):
             for d, label in zip(data + 1, labels):
                 fh.write(fmt.format(*d, label).encode())
 
-        _write_normals(fh, mesh, float_fmt)
+        _write_vertex_vectors(
+            fh, mesh, float_fmt, "normal", "Normals", "NormalAtVertices"
+        )
+        _write_vertex_vectors(
+            fh, mesh, float_fmt, "tangent", "Tangents", "TangentAtVertices"
+        )
         _write_id_lists(fh, mesh)
         fh.write(b"\nEnd\n")
 
@@ -656,23 +654,42 @@ def _id_list_sections(mesh):
     return out
 
 
-def _write_normals(fh, mesh, float_fmt):
-    """``medit:normal`` (one row per vertex, NaN where none) as ``Normals`` and
-    ``NormalAtVertices``."""
-    data = mesh.point_data.get("medit:normal")
+def _write_vertex_vectors(fh, mesh, float_fmt, name, rows_keyword, at_keyword):
+    """``medit:<name>`` (one row per vertex, NaN where none) as ``rows_keyword`` and
+    ``at_keyword``."""
+    data = mesh.point_data.get(f"medit:{name}")
     if data is None:
         return
     data = np.asarray(data, dtype=float)
     present = np.nonzero(~np.isnan(data).any(axis=1))[0]
     if len(present) == 0:
         return
-    fh.write(f"\nNormals\n{len(present)}\n".encode())
+    fh.write(f"\n{rows_keyword}\n{len(present)}\n".encode())
     fmt = " ".join(["{:" + float_fmt + "}"] * data.shape[1]) + "\n"
     for i in present:
         fh.write(fmt.format(*data[i]).encode())
-    fh.write(f"\nNormalAtVertices\n{len(present)}\n".encode())
+    fh.write(f"\n{at_keyword}\n{len(present)}\n".encode())
     for k, i in enumerate(present):
         fh.write(f"{int(i) + 1} {k + 1}\n".encode())
+
+
+def _add_vertex_vectors(point_data, points, dim, rows, at, at_keyword, name):
+    """``rows`` placed per vertex by the ``at`` pairs (vertex, row; 1-based) as
+    ``point_data["medit:<name>"]``, NaN where a vertex has none."""
+    if rows is None or at is None or not len(at):
+        return
+    vert = at[:, 0] - 1
+    row = at[:, 1] - 1
+    if (
+        vert.min() < 0
+        or vert.max() >= len(points)
+        or row.min() < 0
+        or row.max() >= len(rows)
+    ):
+        raise ReadError(f"Medit: {at_keyword} names a vertex or {name} out of range")
+    full = np.full((len(points), dim), np.nan)
+    full[vert] = rows[row]
+    point_data[f"medit:{name}"] = full
 
 
 def _write_id_lists(fh, mesh):

@@ -20649,11 +20649,12 @@ MESHIOPLUSPLUS_API void write_medit_ascii(const std::string& rPath, const Mesh& 
  *
  * Parses `MeshVersionFormatted` (0/1 -> float32 coords, 2 -> float64) and
  * `Dimension`, then every recognized element keyword section, converting
- * 1-based node ids to 0-based. Sections such as `Corners`, `Normals`,
- * `NormalAtVertices`, `SubDomainFromMesh`, `VertexOnGeometricVertex`/
- * `Edge`, `EdgeOnGeometricEdge`, `Identifier`, `Geometry`,
- * `TangentAtVertices`, `Tangents` are recognized only enough to be
- * token-skipped, and are otherwise discarded; `Corners`,
+ * 1-based node ids to 0-based. `Normals` with `NormalAtVertices` and
+ * `Tangents` with `TangentAtVertices` become `point_data["medit:normal"]`
+ * and `point_data["medit:tangent"]` (a row per vertex, NaN where none).
+ * Sections such as `SubDomainFromMesh`, `VertexOnGeometricVertex`/
+ * `Edge`, `EdgeOnGeometricEdge`, `Identifier` and `Geometry` are recognized
+ * only enough to be token-skipped, and are otherwise discarded; `Corners`,
  * `RequiredVertices`, `Ridges`, `RequiredEdges` and `RequiredTriangles`
  * become regions. A high-order section is put in meshio's node order by
  * the file's `<Keyword>Ordering` (meshio's order without one); an ordering
@@ -190565,14 +190566,41 @@ std::vector<NDArray> medit_sol_fields(const MeditSolSection& rSection, int Dim) 
     return out;
 }
 
+/// `Normals` / `Tangents` and their `...AtVertices` pairs (vertex, row), 1-based, over
+/// rows of the mesh's dimension, as point data `rKey`: one row per vertex, NaN where none.
+/// Nothing is added without pairs.
+void medit_add_vertex_vectors(Mesh& rMesh, const std::vector<double>& rRows,
+                              const std::vector<std::int64_t>& rAt, const char* pAtKeyword,
+                              const char* pWhat, const char* pKey) {
+    if (rAt.empty())
+        return;
+    const std::size_t np = rMesh.NumPoints(), dim = rMesh.PointDim();
+    const std::size_t nrows = dim ? rRows.size() / dim : 0;
+    NDArray full(DType::Float64, {np, dim});
+    double* fp = full.As<double>();
+    std::fill(fp, fp + np * dim, std::nan(""));
+    for (std::size_t k = 0; k + 1 < rAt.size(); k += 2) {
+        const std::int64_t v = rAt[k] - 1, r = rAt[k + 1] - 1;
+        if (v < 0 || static_cast<std::size_t>(v) >= np || r < 0 ||
+            static_cast<std::size_t>(r) >= nrows)
+            throw ReadError(std::string("Medit: ") + pAtKeyword + " names a vertex or " + pWhat +
+                            " out of range");
+        std::copy_n(rRows.data() + static_cast<std::size_t>(r) * dim, dim,
+                    fp + static_cast<std::size_t>(v) * dim);
+    }
+    rMesh.AddPointData(pKey, std::move(full));
+}
+
 /// The end of both mesh readers: the staged blocks added in order, each
-/// point's reference as `medit:ref`, and the id lists as regions.
+/// point's reference as `medit:ref`, the normals and tangents as point data, and the id
+/// lists as regions.
 Mesh medit_finish_mesh(
     Mesh&& rMesh, bool HavePoints, std::vector<MeditStagedBlock>& rBlocks,
     const std::unordered_map<std::string, std::vector<int>>& rPerms,
     const std::vector<std::int64_t>& rPointRef,
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>>& rIdLists,
-    const std::vector<double>& rNormals = {}, const std::vector<std::int64_t>& rNormalAt = {}) {
+    const std::vector<double>& rNormals = {}, const std::vector<std::int64_t>& rNormalAt = {},
+    const std::vector<double>& rTangents = {}, const std::vector<std::int64_t>& rTangentAt = {}) {
     if (!HavePoints)
         throw ReadError("Medit: expected Vertices");
     medit_add_blocks(rMesh, rBlocks, rPerms);
@@ -190580,24 +190608,10 @@ Mesh medit_finish_mesh(
     for (std::size_t i = 0; i < rPointRef.size(); ++i)
         pr.As<std::int64_t>()[i] = rPointRef[i];
     rMesh.AddPointData("medit:ref", std::move(pr));
-    // `NormalAtVertices` pairs (vertex, normal row), 1-based, over `Normals`
-    // rows of the mesh's dimension: one row per vertex, NaN where none.
-    if (!rNormalAt.empty()) {
-        const std::size_t np = rMesh.NumPoints(), dim = rMesh.PointDim();
-        const std::size_t nrows = dim ? rNormals.size() / dim : 0;
-        NDArray full(DType::Float64, {np, dim});
-        double* fp = full.As<double>();
-        std::fill(fp, fp + np * dim, std::nan(""));
-        for (std::size_t k = 0; k + 1 < rNormalAt.size(); k += 2) {
-            const std::int64_t v = rNormalAt[k] - 1, r = rNormalAt[k + 1] - 1;
-            if (v < 0 || static_cast<std::size_t>(v) >= np || r < 0 ||
-                static_cast<std::size_t>(r) >= nrows)
-                throw ReadError("Medit: NormalAtVertices names a vertex or normal out of range");
-            std::copy_n(rNormals.data() + static_cast<std::size_t>(r) * dim, dim,
-                        fp + static_cast<std::size_t>(v) * dim);
-        }
-        rMesh.AddPointData("medit:normal", std::move(full));
-    }
+    medit_add_vertex_vectors(rMesh, rNormals, rNormalAt, "NormalAtVertices", "normal",
+                             "medit:normal");
+    medit_add_vertex_vectors(rMesh, rTangents, rTangentAt, "TangentAtVertices", "tangent",
+                             "medit:tangent");
     for (auto& [list, ids] : rIdLists)
         medit_add_id_list_region(rMesh, *list, std::move(ids));
     return std::move(rMesh);
@@ -190615,8 +190629,6 @@ constexpr MeditCountedSkip kMeditCountedSkips[] = {
     {"VertexOnGeometricVertex", 2},
     {"VertexOnGeometricEdge", 3},
     {"EdgeOnGeometricEdge", 2},
-    {"TangentAtVertices", 1},
-    {"Tangents", 1},
 };
 
 /// The tokens per row of a counted keyword meshio++ skips, or -1.
@@ -190643,8 +190655,8 @@ Mesh read_medit_ascii(const std::string& rPath) {
 
     const auto& e2m = medit_to_meshio();
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>> id_lists;
-    std::vector<double> normals;
-    std::vector<std::int64_t> normal_at;
+    std::vector<double> normals, tangents;
+    std::vector<std::int64_t> normal_at, tangent_at;
     std::vector<MeditStagedBlock> blocks;
     std::unordered_map<std::string, std::vector<int>> perms;
 
@@ -190753,6 +190765,16 @@ Mesh read_medit_ascii(const std::string& rPath) {
             normal_at.assign(static_cast<std::size_t>(n * 2), 0);
             for (std::int64_t& x : normal_at)
                 x = tok.next_int();
+        } else if (kw == "Tangents") {
+            const std::int64_t n = tok.next_count();
+            tangents.assign(static_cast<std::size_t>(n * dim), 0.0);
+            for (double& x : tangents)
+                x = tok.next_double();
+        } else if (kw == "TangentAtVertices") {
+            const std::int64_t n = tok.next_count();
+            tangent_at.assign(static_cast<std::size_t>(n * 2), 0);
+            for (std::int64_t& x : tangent_at)
+                x = tok.next_int();
         } else if (const std::int64_t width = medit_counted_skip_width(kw, dim); width >= 0) {
             // A counted block meshio++ has no home for (`next_count` bounds n by the
             // buffer, so n * width cannot overflow).
@@ -190776,8 +190798,47 @@ Mesh read_medit_ascii(const std::string& rPath) {
     }
 
     return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists,
-                             normals, normal_at);
+                             normals, normal_at, tangents, tangent_at);
 }
+
+namespace {
+
+/// The `rKey` point data (a row per vertex, NaN where none) as the keyword `pRows` and its
+/// `pAt` pairs; nothing when every row is NaN or the array is absent.
+void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
+                                const char* pRows, const char* pAt) {
+    if (!rMesh.HasPointData(pKey))
+        return;
+    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
+    const NDArray& array = rMesh.PointData(pKey);
+    const detail::DoubleView nv(array);
+    std::vector<std::size_t> present;
+    for (std::size_t i = 0; i < n; ++i) {
+        bool ok = true;
+        for (std::size_t c = 0; c < d; ++c)
+            ok = ok && !std::isnan(nv[i * d + c]);
+        if (ok)
+            present.push_back(i);
+    }
+    if (present.empty())
+        return;
+    const detail::CNumber num;
+    std::string buf = std::string("\n") + pRows + "\n" + std::to_string(present.size()) + "\n";
+    for (const std::size_t i : present) {
+        for (std::size_t c = 0; c < d; ++c) {
+            if (c)
+                buf += ' ';
+            num.Append(buf, "%.16e", nv[i * d + c]);
+        }
+        buf += '\n';
+    }
+    buf += std::string("\n") + pAt + "\n" + std::to_string(present.size()) + "\n";
+    for (std::size_t k = 0; k < present.size(); ++k)
+        buf += std::to_string(present[k] + 1) + " " + std::to_string(k + 1) + "\n";
+    rOs << buf;
+}
+
+}  // namespace
 
 void write_medit_ascii(const std::string& rPath, const Mesh& rMesh) {
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
@@ -190865,35 +190926,10 @@ void write_medit_ascii(const std::string& rPath, const Mesh& rMesh) {
         }
     }
 
-    // `medit:normal` (a row per vertex, NaN where none): Normals and NormalAtVertices.
-    if (rMesh.HasPointData("medit:normal")) {
-        const NDArray& nrm_array = rMesh.PointData("medit:normal");
-        const detail::DoubleView nv(nrm_array);
-        std::vector<std::size_t> present;
-        for (std::size_t i = 0; i < n; ++i) {
-            bool ok = true;
-            for (std::size_t c = 0; c < d; ++c)
-                ok = ok && !std::isnan(nv[i * d + c]);
-            if (ok)
-                present.push_back(i);
-        }
-        if (!present.empty()) {
-            const detail::CNumber num;
-            std::string buf = "\nNormals\n" + std::to_string(present.size()) + "\n";
-            for (const std::size_t i : present) {
-                for (std::size_t c = 0; c < d; ++c) {
-                    if (c)
-                        buf += ' ';
-                    num.Append(buf, "%.16e", nv[i * d + c]);
-                }
-                buf += '\n';
-            }
-            buf += "\nNormalAtVertices\n" + std::to_string(present.size()) + "\n";
-            for (std::size_t k = 0; k < present.size(); ++k)
-                buf += std::to_string(present[k] + 1) + " " + std::to_string(k + 1) + "\n";
-            os << buf;
-        }
-    }
+    // `medit:normal` and `medit:tangent` (a row per vertex, NaN where none): Normals and
+    // NormalAtVertices, Tangents and TangentAtVertices.
+    medit_write_vertex_vectors(os, rMesh, "medit:normal", "Normals", "NormalAtVertices");
+    medit_write_vertex_vectors(os, rMesh, "medit:tangent", "Tangents", "TangentAtVertices");
 
     // Regions named like the id-list keywords, written back as those keywords.
     for (const auto& [list, ids] : medit_id_list_sections(rMesh)) {

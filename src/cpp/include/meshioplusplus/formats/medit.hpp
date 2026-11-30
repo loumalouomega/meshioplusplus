@@ -79,11 +79,12 @@ MESHIOPLUSPLUS_API void write_medit_ascii(const std::string& rPath, const Mesh& 
  *
  * Parses `MeshVersionFormatted` (0/1 -> float32 coords, 2 -> float64) and
  * `Dimension`, then every recognized element keyword section, converting
- * 1-based node ids to 0-based. Sections such as `Corners`, `Normals`,
- * `NormalAtVertices`, `SubDomainFromMesh`, `VertexOnGeometricVertex`/
- * `Edge`, `EdgeOnGeometricEdge`, `Identifier`, `Geometry`,
- * `TangentAtVertices`, `Tangents` are recognized only enough to be
- * token-skipped, and are otherwise discarded; `Corners`,
+ * 1-based node ids to 0-based. `Normals` with `NormalAtVertices` and
+ * `Tangents` with `TangentAtVertices` become `point_data["medit:normal"]`
+ * and `point_data["medit:tangent"]` (a row per vertex, NaN where none).
+ * Sections such as `SubDomainFromMesh`, `VertexOnGeometricVertex`/
+ * `Edge`, `EdgeOnGeometricEdge`, `Identifier` and `Geometry` are recognized
+ * only enough to be token-skipped, and are otherwise discarded; `Corners`,
  * `RequiredVertices`, `Ridges`, `RequiredEdges` and `RequiredTriangles`
  * become regions. A high-order section is put in meshio's node order by
  * the file's `<Keyword>Ordering` (meshio's order without one); an ordering
