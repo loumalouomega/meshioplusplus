@@ -54856,9 +54856,11 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
 // System includes
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 // Project includes
+
 
 namespace meshioplusplus::detail {
 
@@ -55085,6 +55087,90 @@ inline void tet_p1_stiffness(const Vec3 rGrad[4], double Volume, double rK[4][4]
             rK[j][i] = val;
         }
     }
+}
+
+/**
+ * @brief The unscaled P1 stiffness `K = B G^-1 B^T` of a simplex of dimension
+ * `D` (1, 2 or 3: a segment, triangle or tetrahedron) in `R^Ambient`
+ * (`Ambient <= 3`), from the edge Gram matrix `G = E E^T`, `E_k = x_k - x_0`:
+ * the local stiffness is `|c| K`, `|c|` the measure the caller scales by. The
+ * closed forms are written out per dimension so the operation order is fixed;
+ * `D` is a template parameter so each dimension compiles to straight-line code.
+ * @param pE the `D` edge vectors, row `k` at `pE[3 k .. 3 k + Ambient)`
+ * @param rDet receives `det G` (`G` itself for a segment)
+ * @param pK receives `(D + 1) x (D + 1)` entries, row-major; corner 0's row
+ * and column are minus the sums of the others, `K[0][0]` the negated sum of
+ * the first column
+ * @return false (with `pK` unspecified) when `det G` is not finite and
+ * positive, a degenerate simplex; the caller decides what that means
+ */
+template <int D>
+MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambient, double& rDet,
+                                            double* pK) {
+    static_assert(D >= 1 && D <= 3, "a segment, a triangle or a tetrahedron");
+    double g[D][D];
+    for (int i = 0; i < D; ++i)
+        for (int j = 0; j < D; ++j) {
+            double s = 0.0;
+            for (std::size_t a = 0; a < Ambient; ++a)
+                s += pE[3 * i + a] * pE[3 * j + a];
+            g[i][j] = s;
+        }
+    double inv[D][D];
+    double det = 0.0;
+    if constexpr (D == 1) {
+        det = g[0][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = 1.0 / det;
+    } else if constexpr (D == 2) {
+        det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = g[1][1] / det;
+        inv[0][1] = -g[0][1] / det;
+        inv[1][0] = -g[1][0] / det;
+        inv[1][1] = g[0][0] / det;
+    } else {
+        const double c00 = g[1][1] * g[2][2] - g[1][2] * g[2][1];
+        const double c01 = -(g[1][0] * g[2][2] - g[1][2] * g[2][0]);
+        const double c02 = g[1][0] * g[2][1] - g[1][1] * g[2][0];
+        det = g[0][0] * c00 + g[0][1] * c01 + g[0][2] * c02;
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        const double c10 = -(g[0][1] * g[2][2] - g[0][2] * g[2][1]);
+        const double c11 = g[0][0] * g[2][2] - g[0][2] * g[2][0];
+        const double c12 = -(g[0][0] * g[2][1] - g[0][1] * g[2][0]);
+        const double c20 = g[0][1] * g[1][2] - g[0][2] * g[1][1];
+        const double c21 = -(g[0][0] * g[1][2] - g[0][2] * g[1][0]);
+        const double c22 = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        // inverse = adjugate / det; adjugate = transpose of cofactors.
+        inv[0][0] = c00 / det;
+        inv[0][1] = c10 / det;
+        inv[0][2] = c20 / det;
+        inv[1][0] = c01 / det;
+        inv[1][1] = c11 / det;
+        inv[1][2] = c21 / det;
+        inv[2][0] = c02 / det;
+        inv[2][1] = c12 / det;
+        inv[2][2] = c22 / det;
+    }
+    rDet = det;
+    // B = [-1^T ; I_D]: local index 0 is the base corner, its row minus the sum of the others.
+    constexpr int nv = D + 1;
+    for (int a = 0; a < D; ++a)
+        for (int b = 0; b < D; ++b)
+            pK[(a + 1) * nv + (b + 1)] = inv[a][b];
+    double s00 = 0.0;
+    for (int a = 1; a <= D; ++a) {
+        double s = 0.0;
+        for (int b = 1; b <= D; ++b)
+            s += pK[a * nv + b];
+        pK[a * nv] = pK[a] = -s;
+        s00 -= pK[a * nv];
+    }
+    pK[0] = s00;
+    return true;
 }
 
 /**
@@ -60578,7 +60664,7 @@ inline bool tet_contains(const NDArray& rPts, std::size_t PointDim, const std::i
 /// Twice the signed area of the triangle `p0 p1 p2` **in the xy-plane** (the
 /// documented planar assumption of the triangle path; z is ignored).
 inline double xy_area2(const Vec3& rP0, const Vec3& rP1, const Vec3& rP2) {
-    return (rP1[0] - rP0[0]) * (rP2[1] - rP0[1]) - (rP1[1] - rP0[1]) * (rP2[0] - rP0[0]);
+    return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
 }
 
 /// Barycentric weights of @p rP in the (xy-plane) triangle `pNodes[0..2]`;
@@ -110842,11 +110928,15 @@ std::array<double, 3> McadDisc::Bary(std::size_t T, const V2& rP) const {
     const V2& a = mP[r_t[0]];
     const V2& b = mP[r_t[1]];
     const V2& c = mP[r_t[2]];
-    const double det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    // The same weights `tri_contains_xy` forms: twice the signed areas over the whole.
+    const auto area2 = [](const V2& rP0, const V2& rP1, const V2& rP2) {
+        return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
+    };
+    const double det = area2(a, b, c);
     if (!(std::fabs(det) > 0.0))
         return {-1.0, -1.0, -1.0};
-    const double l1 = ((rP[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (rP[1] - a[1])) / det;
-    const double l2 = ((b[0] - a[0]) * (rP[1] - a[1]) - (rP[0] - a[0]) * (b[1] - a[1])) / det;
+    const double l1 = area2(a, rP, c) / det;
+    const double l2 = area2(a, b, rP) / det;
     return {1.0 - l1 - l2, l1, l2};
 }
 
@@ -288708,50 +288798,22 @@ void mph_simplex_stiffness(const std::vector<Vec3>& rXyz, const std::int64_t* pN
     Vec3 e[3];
     for (int k = 0; k < D; ++k)
         e[k] = detail::vec3_sub(rXyz[static_cast<std::size_t>(pNodes[k + 1])], p0);
-    // G = E^T E, the gradients' Gram matrix is its inverse: K = |c| B G^-1 B^T.
-    double g[3][3], inv[3][3];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            g[a][b] = detail::vec3_dot(e[a], e[b]);
-    if (D == 2) {
-        const double det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
-        inv[0][0] = g[1][1] / det;
-        inv[1][1] = g[0][0] / det;
-        inv[0][1] = inv[1][0] = -g[0][1] / det;
-    } else {
-        const double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
-                           g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
-                           g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
-        inv[0][0] = (g[1][1] * g[2][2] - g[1][2] * g[2][1]) / det;
-        inv[0][1] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) / det;
-        inv[0][2] = (g[0][1] * g[1][2] - g[0][2] * g[1][1]) / det;
-        inv[1][0] = (g[1][2] * g[2][0] - g[1][0] * g[2][2]) / det;
-        inv[1][1] = (g[0][0] * g[2][2] - g[0][2] * g[2][0]) / det;
-        inv[1][2] = (g[0][2] * g[1][0] - g[0][0] * g[1][2]) / det;
-        inv[2][0] = (g[1][0] * g[2][1] - g[1][1] * g[2][0]) / det;
-        inv[2][1] = (g[0][1] * g[2][0] - g[0][0] * g[2][1]) / det;
-        inv[2][2] = (g[0][0] * g[1][1] - g[0][1] * g[1][0]) / det;
-    }
-    // Local index 0 is the base corner: its row is minus the sum of the others.
-    double k[4][4];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            k[a + 1][b + 1] = inv[a][b];
-    for (int a = 1; a <= D; ++a) {
-        double s = 0.0;
-        for (int b = 1; b <= D; ++b)
-            s += k[a][b];
-        k[a][0] = k[0][a] = -s;
-    }
-    double s00 = 0.0;
-    for (int a = 1; a <= D; ++a)
-        s00 -= k[a][0];
-    k[0][0] = s00;
+    // K = |c| B G^-1 B^T from the edges' Gram matrix (`detail::simplex_p1_stiffness`).
+    double edges[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < D; ++k)
+        for (std::size_t a = 0; a < 3; ++a)
+            edges[3 * k + a] = e[k][a];
+    double det = 0.0;
+    double k[16];
+    const bool ok = D == 2 ? detail::simplex_p1_stiffness<2>(edges, 3, det, k)
+                           : detail::simplex_p1_stiffness<3>(edges, 3, det, k);
+    if (!ok)
+        return;  // a degenerate simplex adds nothing
     const double scale = Measure * Weight;
     for (int a = 0; a <= D; ++a)
         for (int b = 0; b <= D; ++b)
             rOut.push_back({static_cast<std::size_t>(pNodes[a]),
-                            static_cast<std::size_t>(pNodes[b]), scale * k[a][b]});
+                            static_cast<std::size_t>(pNodes[b]), scale * k[a * (D + 1) + b]});
 }
 
 }  // namespace
@@ -326172,85 +326234,22 @@ void sobo_assemble(const SoboCells& rCells, const std::vector<double>& rXyz, std
             for (std::size_t a = 0; a < dim; ++a)
                 E[k - 1][a] = rXyz[vk * dim + a] - rXyz[v0 * dim + a];
         }
-        // Gram matrix and its inverse, closed form per D.
-        double G[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        for (int i = 0; i < D; ++i)
-            for (int j = 0; j < D; ++j) {
-                double s = 0.0;
-                for (std::size_t a = 0; a < dim; ++a)
-                    s += E[i][a] * E[j][a];
-                G[i][j] = s;
-            }
+        // K = B G^-1 B^T from the edges' Gram matrix, closed form per D.
         double det = 0.0;
-        double Gi[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        double factorial = 1.0;
-        if (D == 1) {
-            det = G[0][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = 1.0 / det;
-        } else if (D == 2) {
-            det = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = G[1][1] / det;
-            Gi[0][1] = -G[0][1] / det;
-            Gi[1][0] = -G[1][0] / det;
-            Gi[1][1] = G[0][0] / det;
-            factorial = 2.0;
-        } else {
-            const double c00 = G[1][1] * G[2][2] - G[1][2] * G[2][1];
-            const double c01 = -(G[1][0] * G[2][2] - G[1][2] * G[2][0]);
-            const double c02 = G[1][0] * G[2][1] - G[1][1] * G[2][0];
-            det = G[0][0] * c00 + G[0][1] * c01 + G[0][2] * c02;
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            const double c10 = -(G[0][1] * G[2][2] - G[0][2] * G[2][1]);
-            const double c11 = G[0][0] * G[2][2] - G[0][2] * G[2][0];
-            const double c12 = -(G[0][0] * G[2][1] - G[0][1] * G[2][0]);
-            const double c20 = G[0][1] * G[1][2] - G[0][2] * G[1][1];
-            const double c21 = -(G[0][0] * G[1][2] - G[0][2] * G[1][0]);
-            const double c22 = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            // inverse = adjugate / det; adjugate = transpose of cofactors.
-            Gi[0][0] = c00 / det;
-            Gi[0][1] = c10 / det;
-            Gi[0][2] = c20 / det;
-            Gi[1][0] = c01 / det;
-            Gi[1][1] = c11 / det;
-            Gi[1][2] = c21 / det;
-            Gi[2][0] = c02 / det;
-            Gi[2][1] = c12 / det;
-            Gi[2][2] = c22 / det;
-            factorial = 6.0;
+        double K0[16];
+        const bool ok = D == 1   ? detail::simplex_p1_stiffness<1>(&E[0][0], dim, det, K0)
+                        : D == 2 ? detail::simplex_p1_stiffness<2>(&E[0][0], dim, det, K0)
+                                 : detail::simplex_p1_stiffness<3>(&E[0][0], dim, det, K0);
+        if (!ok) {
+            bad[c] = 1;
+            return;
         }
+        const double factorial = D == 1 ? 1.0 : (D == 2 ? 2.0 : 6.0);
         const double measure = std::sqrt(det) / factorial;
         rMeasure[c] = measure;
-        // B = [-1^T ; I_D]  ((D+1) x D): B[0][a] = -1, B[i][a] = (i-1 == a).
-        // K[i][j] = |c| * sum_ab B[i][a] Gi[a][b] B[j][b].
         double* K = &rKloc[c * nv * nv];
-        for (std::size_t i = 0; i < nv; ++i)
-            for (std::size_t j = 0; j < nv; ++j) {
-                double s = 0.0;
-                for (int a = 0; a < D; ++a) {
-                    const double bi = i == 0 ? -1.0 : (static_cast<int>(i) - 1 == a ? 1.0 : 0.0);
-                    if (bi == 0.0)
-                        continue;
-                    for (int b = 0; b < D; ++b) {
-                        const double bj =
-                            j == 0 ? -1.0 : (static_cast<int>(j) - 1 == b ? 1.0 : 0.0);
-                        if (bj == 0.0)
-                            continue;
-                        s += bi * Gi[a][b] * bj;
-                    }
-                }
-                K[i * nv + j] = measure * s;
-            }
+        for (std::size_t i = 0; i < nv * nv; ++i)
+            K[i] = measure * K0[i];
     });
     for (std::size_t c = 0; c < rCells.mNumCells; ++c)
         if (bad[c])

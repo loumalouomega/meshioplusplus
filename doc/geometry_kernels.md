@@ -49,6 +49,19 @@ The third pass (November 2026) added the utility classes and moved onto them, wi
 
 The unit vectors without a zero guard, the boxes seeded with ±infinity and the Cramer-rule solves (`quality_solve3`, `remesh_solve_sym3`) round or behave differently and stay where they are. What remains is listed under roadmap 3.4.
 
+## What the fourth pass shared
+
+The fourth pass (November 2026) was the roadmap's code-cleaning item (3.4). Every move kept the results bit for bit (`bench_ops --hash` digests and the `OpGoldens` table unchanged) except where noted:
+
+- `MathUtils::Cross`, `Dot` and `UnitByDivision` replaced the hand-written cross products, the `dot`, `cross` and `unit` lambdas and the unit vectors whose inputs are never zero (`coord_unit`, `pf_normalize`, `rad_skew_axes`), and `BoundingBoxUtils::Empty`, `Expand`, `Diagonal` and the flat `FlatBox` form (`EmptyFlat`, `ExpandAxis`, `MergeFlat`) the infinity- or ±1e300-seeded box loops; every local `std::array<double, 3>` alias is `Vec3`;
+- the hand-expanded determinants call `triple_product`, `tet_volume` and `corner_jacobian_ratio` (their expansions equal those bit for bit; `untangle`'s are `triple_product` of the component rows); `GeometryUtils::QuadScaledJacobian` is the corner loop of two quad Jacobians and `GeometryUtils::ClosedSurfaceVolume` the divergence-theorem volume of four callers, the reference point and the place of the `/6` its parameters;
+- `lagrange::nodal_basis_1d` (`detail/reference_element.hpp`) replaced the hand-expanded cubic basis of `curved_quad` and `tessellate`'s tensor quadratic basis (they changed by under 1e-15) and MFEM's inline product (same bits); the trim-curve integrator's 5-point Gauss literals moved into `detail/quadrature.hpp` unchanged;
+- `kTetEdgesLexicographic` (`marching`, `decimate_volume`, `tet_flips`), `nurbs_find_span`/`nurbs_basis` for `brep_nurbs` (the scratch now on the stack: `iga_sample` −32% instructions), `require_point_field`, `text_scan_int` and `TriangleArea` (always inlined; `read_medit` −10.8%);
+- `simplex_p1_stiffness` is the P1 stiffness of `morph` and `sobolev_deform`; its `K[0][0]` is the negated first-column sum (`morph`'s form), where `sobolev_deform` summed the inverse block row-major, so only `sobolev_deform`'s result moved, in the last bits of one entry per cell (its `OpGoldens` entry is re-pinned);
+- `tetrahedralize`'s dihedral angles call `GeometryUtils::TetDihedralAnglesDeg`, equal to rounding for a well-formed tetrahedron (an inverted one now reports its true interior angle, a degenerate edge 0°), and `McadDisc::Bary` forms its weights through `GeometryUtils::SignedTwiceArea2D` as `tri_contains_xy` does.
+
+What stayed apart, and why, is under roadmap 3.4 in [the roadmap](./roadmap.md).
+
 ## What the binding pass shared
 
 The second duplication pass (November 2026, [roadmap §5](./roadmap.md#code-duplication)) gave the binding layers and a few operations their own helpers, each file-private and each a call in place of the block it replaced:
