@@ -43,6 +43,7 @@
 
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
+#include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
 namespace {
@@ -199,85 +200,22 @@ void sobo_assemble(const SoboCells& rCells, const std::vector<double>& rXyz, std
             for (std::size_t a = 0; a < dim; ++a)
                 E[k - 1][a] = rXyz[vk * dim + a] - rXyz[v0 * dim + a];
         }
-        // Gram matrix and its inverse, closed form per D.
-        double G[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        for (int i = 0; i < D; ++i)
-            for (int j = 0; j < D; ++j) {
-                double s = 0.0;
-                for (std::size_t a = 0; a < dim; ++a)
-                    s += E[i][a] * E[j][a];
-                G[i][j] = s;
-            }
+        // K = B G^-1 B^T from the edges' Gram matrix, closed form per D.
         double det = 0.0;
-        double Gi[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        double factorial = 1.0;
-        if (D == 1) {
-            det = G[0][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = 1.0 / det;
-        } else if (D == 2) {
-            det = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = G[1][1] / det;
-            Gi[0][1] = -G[0][1] / det;
-            Gi[1][0] = -G[1][0] / det;
-            Gi[1][1] = G[0][0] / det;
-            factorial = 2.0;
-        } else {
-            const double c00 = G[1][1] * G[2][2] - G[1][2] * G[2][1];
-            const double c01 = -(G[1][0] * G[2][2] - G[1][2] * G[2][0]);
-            const double c02 = G[1][0] * G[2][1] - G[1][1] * G[2][0];
-            det = G[0][0] * c00 + G[0][1] * c01 + G[0][2] * c02;
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            const double c10 = -(G[0][1] * G[2][2] - G[0][2] * G[2][1]);
-            const double c11 = G[0][0] * G[2][2] - G[0][2] * G[2][0];
-            const double c12 = -(G[0][0] * G[2][1] - G[0][1] * G[2][0]);
-            const double c20 = G[0][1] * G[1][2] - G[0][2] * G[1][1];
-            const double c21 = -(G[0][0] * G[1][2] - G[0][2] * G[1][0]);
-            const double c22 = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            // inverse = adjugate / det; adjugate = transpose of cofactors.
-            Gi[0][0] = c00 / det;
-            Gi[0][1] = c10 / det;
-            Gi[0][2] = c20 / det;
-            Gi[1][0] = c01 / det;
-            Gi[1][1] = c11 / det;
-            Gi[1][2] = c21 / det;
-            Gi[2][0] = c02 / det;
-            Gi[2][1] = c12 / det;
-            Gi[2][2] = c22 / det;
-            factorial = 6.0;
+        double K0[16];
+        const bool ok = D == 1   ? detail::simplex_p1_stiffness<1>(&E[0][0], dim, det, K0)
+                        : D == 2 ? detail::simplex_p1_stiffness<2>(&E[0][0], dim, det, K0)
+                                 : detail::simplex_p1_stiffness<3>(&E[0][0], dim, det, K0);
+        if (!ok) {
+            bad[c] = 1;
+            return;
         }
+        const double factorial = D == 1 ? 1.0 : (D == 2 ? 2.0 : 6.0);
         const double measure = std::sqrt(det) / factorial;
         rMeasure[c] = measure;
-        // B = [-1^T ; I_D]  ((D+1) x D): B[0][a] = -1, B[i][a] = (i-1 == a).
-        // K[i][j] = |c| * sum_ab B[i][a] Gi[a][b] B[j][b].
         double* K = &rKloc[c * nv * nv];
-        for (std::size_t i = 0; i < nv; ++i)
-            for (std::size_t j = 0; j < nv; ++j) {
-                double s = 0.0;
-                for (int a = 0; a < D; ++a) {
-                    const double bi = i == 0 ? -1.0 : (static_cast<int>(i) - 1 == a ? 1.0 : 0.0);
-                    if (bi == 0.0)
-                        continue;
-                    for (int b = 0; b < D; ++b) {
-                        const double bj =
-                            j == 0 ? -1.0 : (static_cast<int>(j) - 1 == b ? 1.0 : 0.0);
-                        if (bj == 0.0)
-                            continue;
-                        s += bi * Gi[a][b] * bj;
-                    }
-                }
-                K[i * nv + j] = measure * s;
-            }
+        for (std::size_t i = 0; i < nv * nv; ++i)
+            K[i] = measure * K0[i];
     });
     for (std::size_t c = 0; c < rCells.mNumCells; ++c)
         if (bad[c])

@@ -19,6 +19,7 @@
 // tests/python/test_medit.py, runs both engines on the fixtures).
 
 // System includes
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -154,4 +155,54 @@ TEST(MeditHighOrder, AFileSNodeOrderIsHonouredAndABadOneRefused) {
     std::string degree = centre_first;
     degree.replace(degree.find("1 1 1"), 5, "2 2 2");
     EXPECT_THROW(meshioplusplus::read_medit(write(degree)), meshioplusplus::ReadError);
+}
+
+namespace {
+
+std::string medit_vertex_vectors_file(const std::string& rBody, const std::string& rTag) {
+    const auto path =
+        std::filesystem::temp_directory_path() / ("medit_vertex_vectors_" + rTag + ".mesh");
+    std::ofstream out(path);
+    out << "MeshVersionFormatted 2\nDimension 3\n\nVertices\n3\n0 0 0 1\n1 0 0 1\n0 1 0 1\n\n"
+        << rBody << "End\n";
+    return path.string();
+}
+
+}  // namespace
+
+TEST(MeditVertexVectors, TangentsAreReadWrittenAndDoNotSwallowTheNextBlock) {
+    const Mesh mesh = meshioplusplus::read_medit(medit_vertex_vectors_file(
+        "Tangents\n2\n1 0 0\n0 1 0\n\nTangentAtVertices\n2\n1 1\n3 2\n\nEdges\n1\n1 2 1\n",
+        "tangents"));
+    ASSERT_TRUE(mesh.HasPointData("medit:tangent"));
+    const double* t = mesh.PointData("medit:tangent").As<double>();
+    EXPECT_EQ(t[0], 1.0);
+    EXPECT_TRUE(std::isnan(t[3]));        // vertex 2 has no tangent
+    EXPECT_EQ(t[7], 1.0);                 // vertex 3: (0, 1, 0)
+    ASSERT_EQ(mesh.NumCellBlocks(), 1u);  // the Edges block after the tangents is read
+    EXPECT_EQ(std::string(mesh.Cells(0).Type()), "line");
+    // The writer returns them: a second read gives the same rows.
+    const auto out =
+        std::filesystem::temp_directory_path() / "medit_vertex_vectors_tangents_out.mesh";
+    meshioplusplus::write_medit(out.string(), mesh);
+    const Mesh back = meshioplusplus::read_medit(out.string());
+    ASSERT_TRUE(back.HasPointData("medit:tangent"));
+    const double* b = back.PointData("medit:tangent").As<double>();
+    for (std::size_t i = 0; i < 9; ++i)
+        EXPECT_TRUE(b[i] == t[i] || (std::isnan(b[i]) && std::isnan(t[i]))) << i;
+}
+
+TEST(MeditVertexVectors, NormalsAndTangentsCoexistAndOutOfRangeIsRefused) {
+    const Mesh mesh = meshioplusplus::read_medit(medit_vertex_vectors_file(
+        "Normals\n1\n0 0 1\n\nNormalAtVertices\n3\n1 1\n2 1\n3 1\n\nTangents\n1\n1 0 "
+        "0\n\nTangentAtVertices\n1\n2 1\n",
+        "both"));
+    EXPECT_TRUE(mesh.HasPointData("medit:normal"));
+    EXPECT_TRUE(mesh.HasPointData("medit:tangent"));
+    EXPECT_THROW(meshioplusplus::read_medit(medit_vertex_vectors_file(
+                     "Tangents\n1\n1 0 0\n\nTangentAtVertices\n1\n9 1\n", "bad_tangent")),
+                 meshioplusplus::ReadError);
+    EXPECT_THROW(meshioplusplus::read_medit(medit_vertex_vectors_file(
+                     "Normals\n1\n0 0 1\n\nNormalAtVertices\n1\n1 9\n", "bad_normal")),
+                 meshioplusplus::ReadError);
 }

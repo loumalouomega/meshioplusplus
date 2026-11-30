@@ -39,6 +39,7 @@
 
 // Project includes (private, not installed)
 #include "../detail/sparse_solve.hpp"
+#include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
 
@@ -190,50 +191,22 @@ void mph_simplex_stiffness(const std::vector<Vec3>& rXyz, const std::int64_t* pN
     Vec3 e[3];
     for (int k = 0; k < D; ++k)
         e[k] = detail::vec3_sub(rXyz[static_cast<std::size_t>(pNodes[k + 1])], p0);
-    // G = E^T E, the gradients' Gram matrix is its inverse: K = |c| B G^-1 B^T.
-    double g[3][3], inv[3][3];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            g[a][b] = detail::vec3_dot(e[a], e[b]);
-    if (D == 2) {
-        const double det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
-        inv[0][0] = g[1][1] / det;
-        inv[1][1] = g[0][0] / det;
-        inv[0][1] = inv[1][0] = -g[0][1] / det;
-    } else {
-        const double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
-                           g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
-                           g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
-        inv[0][0] = (g[1][1] * g[2][2] - g[1][2] * g[2][1]) / det;
-        inv[0][1] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) / det;
-        inv[0][2] = (g[0][1] * g[1][2] - g[0][2] * g[1][1]) / det;
-        inv[1][0] = (g[1][2] * g[2][0] - g[1][0] * g[2][2]) / det;
-        inv[1][1] = (g[0][0] * g[2][2] - g[0][2] * g[2][0]) / det;
-        inv[1][2] = (g[0][2] * g[1][0] - g[0][0] * g[1][2]) / det;
-        inv[2][0] = (g[1][0] * g[2][1] - g[1][1] * g[2][0]) / det;
-        inv[2][1] = (g[0][1] * g[2][0] - g[0][0] * g[2][1]) / det;
-        inv[2][2] = (g[0][0] * g[1][1] - g[0][1] * g[1][0]) / det;
-    }
-    // Local index 0 is the base corner: its row is minus the sum of the others.
-    double k[4][4];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            k[a + 1][b + 1] = inv[a][b];
-    for (int a = 1; a <= D; ++a) {
-        double s = 0.0;
-        for (int b = 1; b <= D; ++b)
-            s += k[a][b];
-        k[a][0] = k[0][a] = -s;
-    }
-    double s00 = 0.0;
-    for (int a = 1; a <= D; ++a)
-        s00 -= k[a][0];
-    k[0][0] = s00;
+    // K = |c| B G^-1 B^T from the edges' Gram matrix (`detail::simplex_p1_stiffness`).
+    double edges[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < D; ++k)
+        for (std::size_t a = 0; a < 3; ++a)
+            edges[3 * k + a] = e[k][a];
+    double det = 0.0;
+    double k[16];
+    const bool ok = D == 2 ? detail::simplex_p1_stiffness<2>(edges, 3, det, k)
+                           : detail::simplex_p1_stiffness<3>(edges, 3, det, k);
+    if (!ok)
+        return;  // a degenerate simplex adds nothing
     const double scale = Measure * Weight;
     for (int a = 0; a <= D; ++a)
         for (int b = 0; b <= D; ++b)
             rOut.push_back({static_cast<std::size_t>(pNodes[a]),
-                            static_cast<std::size_t>(pNodes[b]), scale * k[a][b]});
+                            static_cast<std::size_t>(pNodes[b]), scale * k[a * (D + 1) + b]});
 }
 
 }  // namespace

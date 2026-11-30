@@ -537,3 +537,100 @@ def test_normals_core_and_python_agree(tmp_path):
     assert np.array_equal(
         core.point_data["medit:normal"], py.point_data["medit:normal"]
     )
+
+
+_TANGENTS = """MeshVersionFormatted 2
+Dimension 3
+
+Vertices
+3
+0 0 0 1
+1 0 0 1
+0 1 0 1
+
+Tangents
+2
+1 0 0
+0 1 0
+
+TangentAtVertices
+2
+1 1
+3 2
+
+Edges
+1
+1 2 1
+
+End
+"""
+
+
+def test_tangents_round_trip(tmp_path):
+    path = tmp_path / "t.mesh"
+    path.write_text(_TANGENTS)
+    mesh = meshioplusplus.read(path)
+    nan = np.nan
+    expected = np.array([[1, 0, 0], [nan, nan, nan], [0, 1, 0]], dtype=float)
+    assert np.array_equal(mesh.point_data["medit:tangent"], expected, equal_nan=True)
+    # The block after the tangents is still read: they are no longer skipped
+    # by a token count that fell short of their rows.
+    assert [b.type for b in mesh.cells] == ["line"]
+    out = tmp_path / "o.mesh"
+    meshioplusplus.write(out, mesh)
+    back = meshioplusplus.read(out)
+    assert np.array_equal(back.point_data["medit:tangent"], expected, equal_nan=True)
+
+
+def test_tangents_core_and_python_agree(tmp_path):
+    path = tmp_path / "t.mesh"
+    path.write_text(_TANGENTS)
+    core = _core.medit_read_ascii(str(path))
+    py = _medit_py_read(path)
+    assert np.array_equal(
+        core.point_data["medit:tangent"],
+        py.point_data["medit:tangent"],
+        equal_nan=True,
+    )
+    assert [b.type for b in core.cells] == [b.type for b in py.cells]
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize(
+    "keyword, bad_pair, message",
+    [
+        ("Tangents", "9 1", "TangentAtVertices names a vertex or tangent"),
+        ("Tangents", "1 9", "TangentAtVertices names a vertex or tangent"),
+        ("Normals", "9 1", "NormalAtVertices names a vertex or normal"),
+    ],
+)
+def test_vertex_vectors_out_of_range_is_refused(
+    tmp_path, engine, keyword, bad_pair, message
+):
+    at = "NormalAtVertices" if keyword == "Normals" else "TangentAtVertices"
+    path = tmp_path / "bad.mesh"
+    path.write_text(
+        "MeshVersionFormatted 2\nDimension 3\n\nVertices\n2\n0 0 0 1\n1 0 0 1\n\n"
+        f"{keyword}\n1\n0 0 1\n\n{at}\n1\n{bad_pair}\n\nEnd\n"
+    )
+    read = (
+        (lambda p: _core.medit_read_ascii(str(p)))
+        if engine == "core"
+        else _medit_py_read
+    )
+    with pytest.raises(meshioplusplus.ReadError, match=message):
+        read(path)
+
+
+def test_tangents_and_normals_coexist(tmp_path):
+    path = tmp_path / "nt.mesh"
+    path.write_text(
+        _TANGENTS.replace(
+            "Edges\n1\n1 2 1\n",
+            "Normals\n1\n0 0 1\n\nNormalAtVertices\n3\n1 1\n2 1\n3 1\n\nEdges\n1\n1 2 1\n",
+        )
+    )
+    for mesh in (_core.medit_read_ascii(str(path)), _medit_py_read(path)):
+        assert mesh.point_data["medit:normal"].shape == (3, 3)
+        assert mesh.point_data["medit:tangent"].shape == (3, 3)
+        assert not np.isnan(mesh.point_data["medit:normal"]).any()

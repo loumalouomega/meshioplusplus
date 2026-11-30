@@ -20649,11 +20649,12 @@ MESHIOPLUSPLUS_API void write_medit_ascii(const std::string& rPath, const Mesh& 
  *
  * Parses `MeshVersionFormatted` (0/1 -> float32 coords, 2 -> float64) and
  * `Dimension`, then every recognized element keyword section, converting
- * 1-based node ids to 0-based. Sections such as `Corners`, `Normals`,
- * `NormalAtVertices`, `SubDomainFromMesh`, `VertexOnGeometricVertex`/
- * `Edge`, `EdgeOnGeometricEdge`, `Identifier`, `Geometry`,
- * `TangentAtVertices`, `Tangents` are recognized only enough to be
- * token-skipped, and are otherwise discarded; `Corners`,
+ * 1-based node ids to 0-based. `Normals` with `NormalAtVertices` and
+ * `Tangents` with `TangentAtVertices` become `point_data["medit:normal"]`
+ * and `point_data["medit:tangent"]` (a row per vertex, NaN where none).
+ * Sections such as `SubDomainFromMesh`, `VertexOnGeometricVertex`/
+ * `Edge`, `EdgeOnGeometricEdge`, `Identifier` and `Geometry` are recognized
+ * only enough to be token-skipped, and are otherwise discarded; `Corners`,
  * `RequiredVertices`, `Ridges`, `RequiredEdges` and `RequiredTriangles`
  * become regions. A high-order section is put in meshio's node order by
  * the file's `<Keyword>Ordering` (meshio's order without one); an ordering
@@ -54856,9 +54857,11 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
 // System includes
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 // Project includes
+
 
 namespace meshioplusplus::detail {
 
@@ -55085,6 +55088,90 @@ inline void tet_p1_stiffness(const Vec3 rGrad[4], double Volume, double rK[4][4]
             rK[j][i] = val;
         }
     }
+}
+
+/**
+ * @brief The unscaled P1 stiffness `K = B G^-1 B^T` of a simplex of dimension
+ * `D` (1, 2 or 3: a segment, triangle or tetrahedron) in `R^Ambient`
+ * (`Ambient <= 3`), from the edge Gram matrix `G = E E^T`, `E_k = x_k - x_0`:
+ * the local stiffness is `|c| K`, `|c|` the measure the caller scales by. The
+ * closed forms are written out per dimension so the operation order is fixed;
+ * `D` is a template parameter so each dimension compiles to straight-line code.
+ * @param pE the `D` edge vectors, row `k` at `pE[3 k .. 3 k + Ambient)`
+ * @param rDet receives `det G` (`G` itself for a segment)
+ * @param pK receives `(D + 1) x (D + 1)` entries, row-major; corner 0's row
+ * and column are minus the sums of the others, `K[0][0]` the negated sum of
+ * the first column
+ * @return false (with `pK` unspecified) when `det G` is not finite and
+ * positive, a degenerate simplex; the caller decides what that means
+ */
+template <int D>
+MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambient, double& rDet,
+                                            double* pK) {
+    static_assert(D >= 1 && D <= 3, "a segment, a triangle or a tetrahedron");
+    double g[D][D];
+    for (int i = 0; i < D; ++i)
+        for (int j = 0; j < D; ++j) {
+            double s = 0.0;
+            for (std::size_t a = 0; a < Ambient; ++a)
+                s += pE[3 * i + a] * pE[3 * j + a];
+            g[i][j] = s;
+        }
+    double inv[D][D];
+    double det = 0.0;
+    if constexpr (D == 1) {
+        det = g[0][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = 1.0 / det;
+    } else if constexpr (D == 2) {
+        det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = g[1][1] / det;
+        inv[0][1] = -g[0][1] / det;
+        inv[1][0] = -g[1][0] / det;
+        inv[1][1] = g[0][0] / det;
+    } else {
+        const double c00 = g[1][1] * g[2][2] - g[1][2] * g[2][1];
+        const double c01 = -(g[1][0] * g[2][2] - g[1][2] * g[2][0]);
+        const double c02 = g[1][0] * g[2][1] - g[1][1] * g[2][0];
+        det = g[0][0] * c00 + g[0][1] * c01 + g[0][2] * c02;
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        const double c10 = -(g[0][1] * g[2][2] - g[0][2] * g[2][1]);
+        const double c11 = g[0][0] * g[2][2] - g[0][2] * g[2][0];
+        const double c12 = -(g[0][0] * g[2][1] - g[0][1] * g[2][0]);
+        const double c20 = g[0][1] * g[1][2] - g[0][2] * g[1][1];
+        const double c21 = -(g[0][0] * g[1][2] - g[0][2] * g[1][0]);
+        const double c22 = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        // inverse = adjugate / det; adjugate = transpose of cofactors.
+        inv[0][0] = c00 / det;
+        inv[0][1] = c10 / det;
+        inv[0][2] = c20 / det;
+        inv[1][0] = c01 / det;
+        inv[1][1] = c11 / det;
+        inv[1][2] = c21 / det;
+        inv[2][0] = c02 / det;
+        inv[2][1] = c12 / det;
+        inv[2][2] = c22 / det;
+    }
+    rDet = det;
+    // B = [-1^T ; I_D]: local index 0 is the base corner, its row minus the sum of the others.
+    constexpr int nv = D + 1;
+    for (int a = 0; a < D; ++a)
+        for (int b = 0; b < D; ++b)
+            pK[(a + 1) * nv + (b + 1)] = inv[a][b];
+    double s00 = 0.0;
+    for (int a = 1; a <= D; ++a) {
+        double s = 0.0;
+        for (int b = 1; b <= D; ++b)
+            s += pK[a * nv + b];
+        pK[a * nv] = pK[a] = -s;
+        s00 -= pK[a * nv];
+    }
+    pK[0] = s00;
+    return true;
 }
 
 /**
@@ -60578,7 +60665,7 @@ inline bool tet_contains(const NDArray& rPts, std::size_t PointDim, const std::i
 /// Twice the signed area of the triangle `p0 p1 p2` **in the xy-plane** (the
 /// documented planar assumption of the triangle path; z is ignored).
 inline double xy_area2(const Vec3& rP0, const Vec3& rP1, const Vec3& rP2) {
-    return (rP1[0] - rP0[0]) * (rP2[1] - rP0[1]) - (rP1[1] - rP0[1]) * (rP2[0] - rP0[0]);
+    return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
 }
 
 /// Barycentric weights of @p rP in the (xy-plane) triangle `pNodes[0..2]`;
@@ -110842,11 +110929,15 @@ std::array<double, 3> McadDisc::Bary(std::size_t T, const V2& rP) const {
     const V2& a = mP[r_t[0]];
     const V2& b = mP[r_t[1]];
     const V2& c = mP[r_t[2]];
-    const double det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    // The same weights `tri_contains_xy` forms: twice the signed areas over the whole.
+    const auto area2 = [](const V2& rP0, const V2& rP1, const V2& rP2) {
+        return GeometryUtils::SignedTwiceArea2D(rP0[0], rP0[1], rP1[0], rP1[1], rP2[0], rP2[1]);
+    };
+    const double det = area2(a, b, c);
     if (!(std::fabs(det) > 0.0))
         return {-1.0, -1.0, -1.0};
-    const double l1 = ((rP[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (rP[1] - a[1])) / det;
-    const double l2 = ((b[0] - a[0]) * (rP[1] - a[1]) - (rP[0] - a[0]) * (b[1] - a[1])) / det;
+    const double l1 = area2(a, rP, c) / det;
+    const double l2 = area2(a, b, rP) / det;
     return {1.0 - l1 - l2, l1, l2};
 }
 
@@ -190475,14 +190566,41 @@ std::vector<NDArray> medit_sol_fields(const MeditSolSection& rSection, int Dim) 
     return out;
 }
 
+/// `Normals` / `Tangents` and their `...AtVertices` pairs (vertex, row), 1-based, over
+/// rows of the mesh's dimension, as point data `rKey`: one row per vertex, NaN where none.
+/// Nothing is added without pairs.
+void medit_add_vertex_vectors(Mesh& rMesh, const std::vector<double>& rRows,
+                              const std::vector<std::int64_t>& rAt, const char* pAtKeyword,
+                              const char* pWhat, const char* pKey) {
+    if (rAt.empty())
+        return;
+    const std::size_t np = rMesh.NumPoints(), dim = rMesh.PointDim();
+    const std::size_t nrows = dim ? rRows.size() / dim : 0;
+    NDArray full(DType::Float64, {np, dim});
+    double* fp = full.As<double>();
+    std::fill(fp, fp + np * dim, std::nan(""));
+    for (std::size_t k = 0; k + 1 < rAt.size(); k += 2) {
+        const std::int64_t v = rAt[k] - 1, r = rAt[k + 1] - 1;
+        if (v < 0 || static_cast<std::size_t>(v) >= np || r < 0 ||
+            static_cast<std::size_t>(r) >= nrows)
+            throw ReadError(std::string("Medit: ") + pAtKeyword + " names a vertex or " + pWhat +
+                            " out of range");
+        std::copy_n(rRows.data() + static_cast<std::size_t>(r) * dim, dim,
+                    fp + static_cast<std::size_t>(v) * dim);
+    }
+    rMesh.AddPointData(pKey, std::move(full));
+}
+
 /// The end of both mesh readers: the staged blocks added in order, each
-/// point's reference as `medit:ref`, and the id lists as regions.
+/// point's reference as `medit:ref`, the normals and tangents as point data, and the id
+/// lists as regions.
 Mesh medit_finish_mesh(
     Mesh&& rMesh, bool HavePoints, std::vector<MeditStagedBlock>& rBlocks,
     const std::unordered_map<std::string, std::vector<int>>& rPerms,
     const std::vector<std::int64_t>& rPointRef,
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>>& rIdLists,
-    const std::vector<double>& rNormals = {}, const std::vector<std::int64_t>& rNormalAt = {}) {
+    const std::vector<double>& rNormals = {}, const std::vector<std::int64_t>& rNormalAt = {},
+    const std::vector<double>& rTangents = {}, const std::vector<std::int64_t>& rTangentAt = {}) {
     if (!HavePoints)
         throw ReadError("Medit: expected Vertices");
     medit_add_blocks(rMesh, rBlocks, rPerms);
@@ -190490,24 +190608,10 @@ Mesh medit_finish_mesh(
     for (std::size_t i = 0; i < rPointRef.size(); ++i)
         pr.As<std::int64_t>()[i] = rPointRef[i];
     rMesh.AddPointData("medit:ref", std::move(pr));
-    // `NormalAtVertices` pairs (vertex, normal row), 1-based, over `Normals`
-    // rows of the mesh's dimension: one row per vertex, NaN where none.
-    if (!rNormalAt.empty()) {
-        const std::size_t np = rMesh.NumPoints(), dim = rMesh.PointDim();
-        const std::size_t nrows = dim ? rNormals.size() / dim : 0;
-        NDArray full(DType::Float64, {np, dim});
-        double* fp = full.As<double>();
-        std::fill(fp, fp + np * dim, std::nan(""));
-        for (std::size_t k = 0; k + 1 < rNormalAt.size(); k += 2) {
-            const std::int64_t v = rNormalAt[k] - 1, r = rNormalAt[k + 1] - 1;
-            if (v < 0 || static_cast<std::size_t>(v) >= np || r < 0 ||
-                static_cast<std::size_t>(r) >= nrows)
-                throw ReadError("Medit: NormalAtVertices names a vertex or normal out of range");
-            std::copy_n(rNormals.data() + static_cast<std::size_t>(r) * dim, dim,
-                        fp + static_cast<std::size_t>(v) * dim);
-        }
-        rMesh.AddPointData("medit:normal", std::move(full));
-    }
+    medit_add_vertex_vectors(rMesh, rNormals, rNormalAt, "NormalAtVertices", "normal",
+                             "medit:normal");
+    medit_add_vertex_vectors(rMesh, rTangents, rTangentAt, "TangentAtVertices", "tangent",
+                             "medit:tangent");
     for (auto& [list, ids] : rIdLists)
         medit_add_id_list_region(rMesh, *list, std::move(ids));
     return std::move(rMesh);
@@ -190525,8 +190629,6 @@ constexpr MeditCountedSkip kMeditCountedSkips[] = {
     {"VertexOnGeometricVertex", 2},
     {"VertexOnGeometricEdge", 3},
     {"EdgeOnGeometricEdge", 2},
-    {"TangentAtVertices", 1},
-    {"Tangents", 1},
 };
 
 /// The tokens per row of a counted keyword meshio++ skips, or -1.
@@ -190553,8 +190655,8 @@ Mesh read_medit_ascii(const std::string& rPath) {
 
     const auto& e2m = medit_to_meshio();
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>> id_lists;
-    std::vector<double> normals;
-    std::vector<std::int64_t> normal_at;
+    std::vector<double> normals, tangents;
+    std::vector<std::int64_t> normal_at, tangent_at;
     std::vector<MeditStagedBlock> blocks;
     std::unordered_map<std::string, std::vector<int>> perms;
 
@@ -190663,6 +190765,16 @@ Mesh read_medit_ascii(const std::string& rPath) {
             normal_at.assign(static_cast<std::size_t>(n * 2), 0);
             for (std::int64_t& x : normal_at)
                 x = tok.next_int();
+        } else if (kw == "Tangents") {
+            const std::int64_t n = tok.next_count();
+            tangents.assign(static_cast<std::size_t>(n * dim), 0.0);
+            for (double& x : tangents)
+                x = tok.next_double();
+        } else if (kw == "TangentAtVertices") {
+            const std::int64_t n = tok.next_count();
+            tangent_at.assign(static_cast<std::size_t>(n * 2), 0);
+            for (std::int64_t& x : tangent_at)
+                x = tok.next_int();
         } else if (const std::int64_t width = medit_counted_skip_width(kw, dim); width >= 0) {
             // A counted block meshio++ has no home for (`next_count` bounds n by the
             // buffer, so n * width cannot overflow).
@@ -190686,8 +190798,47 @@ Mesh read_medit_ascii(const std::string& rPath) {
     }
 
     return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists,
-                             normals, normal_at);
+                             normals, normal_at, tangents, tangent_at);
 }
+
+namespace {
+
+/// The `rKey` point data (a row per vertex, NaN where none) as the keyword `pRows` and its
+/// `pAt` pairs; nothing when every row is NaN or the array is absent.
+void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
+                                const char* pRows, const char* pAt) {
+    if (!rMesh.HasPointData(pKey))
+        return;
+    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
+    const NDArray& array = rMesh.PointData(pKey);
+    const detail::DoubleView nv(array);
+    std::vector<std::size_t> present;
+    for (std::size_t i = 0; i < n; ++i) {
+        bool ok = true;
+        for (std::size_t c = 0; c < d; ++c)
+            ok = ok && !std::isnan(nv[i * d + c]);
+        if (ok)
+            present.push_back(i);
+    }
+    if (present.empty())
+        return;
+    const detail::CNumber num;
+    std::string buf = std::string("\n") + pRows + "\n" + std::to_string(present.size()) + "\n";
+    for (const std::size_t i : present) {
+        for (std::size_t c = 0; c < d; ++c) {
+            if (c)
+                buf += ' ';
+            num.Append(buf, "%.16e", nv[i * d + c]);
+        }
+        buf += '\n';
+    }
+    buf += std::string("\n") + pAt + "\n" + std::to_string(present.size()) + "\n";
+    for (std::size_t k = 0; k < present.size(); ++k)
+        buf += std::to_string(present[k] + 1) + " " + std::to_string(k + 1) + "\n";
+    rOs << buf;
+}
+
+}  // namespace
 
 void write_medit_ascii(const std::string& rPath, const Mesh& rMesh) {
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
@@ -190775,35 +190926,10 @@ void write_medit_ascii(const std::string& rPath, const Mesh& rMesh) {
         }
     }
 
-    // `medit:normal` (a row per vertex, NaN where none): Normals and NormalAtVertices.
-    if (rMesh.HasPointData("medit:normal")) {
-        const NDArray& nrm_array = rMesh.PointData("medit:normal");
-        const detail::DoubleView nv(nrm_array);
-        std::vector<std::size_t> present;
-        for (std::size_t i = 0; i < n; ++i) {
-            bool ok = true;
-            for (std::size_t c = 0; c < d; ++c)
-                ok = ok && !std::isnan(nv[i * d + c]);
-            if (ok)
-                present.push_back(i);
-        }
-        if (!present.empty()) {
-            const detail::CNumber num;
-            std::string buf = "\nNormals\n" + std::to_string(present.size()) + "\n";
-            for (const std::size_t i : present) {
-                for (std::size_t c = 0; c < d; ++c) {
-                    if (c)
-                        buf += ' ';
-                    num.Append(buf, "%.16e", nv[i * d + c]);
-                }
-                buf += '\n';
-            }
-            buf += "\nNormalAtVertices\n" + std::to_string(present.size()) + "\n";
-            for (std::size_t k = 0; k < present.size(); ++k)
-                buf += std::to_string(present[k] + 1) + " " + std::to_string(k + 1) + "\n";
-            os << buf;
-        }
-    }
+    // `medit:normal` and `medit:tangent` (a row per vertex, NaN where none): Normals and
+    // NormalAtVertices, Tangents and TangentAtVertices.
+    medit_write_vertex_vectors(os, rMesh, "medit:normal", "Normals", "NormalAtVertices");
+    medit_write_vertex_vectors(os, rMesh, "medit:tangent", "Tangents", "TangentAtVertices");
 
     // Regions named like the id-list keywords, written back as those keywords.
     for (const auto& [list, ids] : medit_id_list_sections(rMesh)) {
@@ -288708,50 +288834,22 @@ void mph_simplex_stiffness(const std::vector<Vec3>& rXyz, const std::int64_t* pN
     Vec3 e[3];
     for (int k = 0; k < D; ++k)
         e[k] = detail::vec3_sub(rXyz[static_cast<std::size_t>(pNodes[k + 1])], p0);
-    // G = E^T E, the gradients' Gram matrix is its inverse: K = |c| B G^-1 B^T.
-    double g[3][3], inv[3][3];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            g[a][b] = detail::vec3_dot(e[a], e[b]);
-    if (D == 2) {
-        const double det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
-        inv[0][0] = g[1][1] / det;
-        inv[1][1] = g[0][0] / det;
-        inv[0][1] = inv[1][0] = -g[0][1] / det;
-    } else {
-        const double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) -
-                           g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
-                           g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
-        inv[0][0] = (g[1][1] * g[2][2] - g[1][2] * g[2][1]) / det;
-        inv[0][1] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) / det;
-        inv[0][2] = (g[0][1] * g[1][2] - g[0][2] * g[1][1]) / det;
-        inv[1][0] = (g[1][2] * g[2][0] - g[1][0] * g[2][2]) / det;
-        inv[1][1] = (g[0][0] * g[2][2] - g[0][2] * g[2][0]) / det;
-        inv[1][2] = (g[0][2] * g[1][0] - g[0][0] * g[1][2]) / det;
-        inv[2][0] = (g[1][0] * g[2][1] - g[1][1] * g[2][0]) / det;
-        inv[2][1] = (g[0][1] * g[2][0] - g[0][0] * g[2][1]) / det;
-        inv[2][2] = (g[0][0] * g[1][1] - g[0][1] * g[1][0]) / det;
-    }
-    // Local index 0 is the base corner: its row is minus the sum of the others.
-    double k[4][4];
-    for (int a = 0; a < D; ++a)
-        for (int b = 0; b < D; ++b)
-            k[a + 1][b + 1] = inv[a][b];
-    for (int a = 1; a <= D; ++a) {
-        double s = 0.0;
-        for (int b = 1; b <= D; ++b)
-            s += k[a][b];
-        k[a][0] = k[0][a] = -s;
-    }
-    double s00 = 0.0;
-    for (int a = 1; a <= D; ++a)
-        s00 -= k[a][0];
-    k[0][0] = s00;
+    // K = |c| B G^-1 B^T from the edges' Gram matrix (`detail::simplex_p1_stiffness`).
+    double edges[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < D; ++k)
+        for (std::size_t a = 0; a < 3; ++a)
+            edges[3 * k + a] = e[k][a];
+    double det = 0.0;
+    double k[16];
+    const bool ok = D == 2 ? detail::simplex_p1_stiffness<2>(edges, 3, det, k)
+                           : detail::simplex_p1_stiffness<3>(edges, 3, det, k);
+    if (!ok)
+        return;  // a degenerate simplex adds nothing
     const double scale = Measure * Weight;
     for (int a = 0; a <= D; ++a)
         for (int b = 0; b <= D; ++b)
             rOut.push_back({static_cast<std::size_t>(pNodes[a]),
-                            static_cast<std::size_t>(pNodes[b]), scale * k[a][b]});
+                            static_cast<std::size_t>(pNodes[b]), scale * k[a * (D + 1) + b]});
 }
 
 }  // namespace
@@ -326172,85 +326270,22 @@ void sobo_assemble(const SoboCells& rCells, const std::vector<double>& rXyz, std
             for (std::size_t a = 0; a < dim; ++a)
                 E[k - 1][a] = rXyz[vk * dim + a] - rXyz[v0 * dim + a];
         }
-        // Gram matrix and its inverse, closed form per D.
-        double G[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        for (int i = 0; i < D; ++i)
-            for (int j = 0; j < D; ++j) {
-                double s = 0.0;
-                for (std::size_t a = 0; a < dim; ++a)
-                    s += E[i][a] * E[j][a];
-                G[i][j] = s;
-            }
+        // K = B G^-1 B^T from the edges' Gram matrix, closed form per D.
         double det = 0.0;
-        double Gi[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-        double factorial = 1.0;
-        if (D == 1) {
-            det = G[0][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = 1.0 / det;
-        } else if (D == 2) {
-            det = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            Gi[0][0] = G[1][1] / det;
-            Gi[0][1] = -G[0][1] / det;
-            Gi[1][0] = -G[1][0] / det;
-            Gi[1][1] = G[0][0] / det;
-            factorial = 2.0;
-        } else {
-            const double c00 = G[1][1] * G[2][2] - G[1][2] * G[2][1];
-            const double c01 = -(G[1][0] * G[2][2] - G[1][2] * G[2][0]);
-            const double c02 = G[1][0] * G[2][1] - G[1][1] * G[2][0];
-            det = G[0][0] * c00 + G[0][1] * c01 + G[0][2] * c02;
-            if (!(std::isfinite(det) && det > 0.0)) {
-                bad[c] = 1;
-                return;
-            }
-            const double c10 = -(G[0][1] * G[2][2] - G[0][2] * G[2][1]);
-            const double c11 = G[0][0] * G[2][2] - G[0][2] * G[2][0];
-            const double c12 = -(G[0][0] * G[2][1] - G[0][1] * G[2][0]);
-            const double c20 = G[0][1] * G[1][2] - G[0][2] * G[1][1];
-            const double c21 = -(G[0][0] * G[1][2] - G[0][2] * G[1][0]);
-            const double c22 = G[0][0] * G[1][1] - G[0][1] * G[1][0];
-            // inverse = adjugate / det; adjugate = transpose of cofactors.
-            Gi[0][0] = c00 / det;
-            Gi[0][1] = c10 / det;
-            Gi[0][2] = c20 / det;
-            Gi[1][0] = c01 / det;
-            Gi[1][1] = c11 / det;
-            Gi[1][2] = c21 / det;
-            Gi[2][0] = c02 / det;
-            Gi[2][1] = c12 / det;
-            Gi[2][2] = c22 / det;
-            factorial = 6.0;
+        double K0[16];
+        const bool ok = D == 1   ? detail::simplex_p1_stiffness<1>(&E[0][0], dim, det, K0)
+                        : D == 2 ? detail::simplex_p1_stiffness<2>(&E[0][0], dim, det, K0)
+                                 : detail::simplex_p1_stiffness<3>(&E[0][0], dim, det, K0);
+        if (!ok) {
+            bad[c] = 1;
+            return;
         }
+        const double factorial = D == 1 ? 1.0 : (D == 2 ? 2.0 : 6.0);
         const double measure = std::sqrt(det) / factorial;
         rMeasure[c] = measure;
-        // B = [-1^T ; I_D]  ((D+1) x D): B[0][a] = -1, B[i][a] = (i-1 == a).
-        // K[i][j] = |c| * sum_ab B[i][a] Gi[a][b] B[j][b].
         double* K = &rKloc[c * nv * nv];
-        for (std::size_t i = 0; i < nv; ++i)
-            for (std::size_t j = 0; j < nv; ++j) {
-                double s = 0.0;
-                for (int a = 0; a < D; ++a) {
-                    const double bi = i == 0 ? -1.0 : (static_cast<int>(i) - 1 == a ? 1.0 : 0.0);
-                    if (bi == 0.0)
-                        continue;
-                    for (int b = 0; b < D; ++b) {
-                        const double bj =
-                            j == 0 ? -1.0 : (static_cast<int>(j) - 1 == b ? 1.0 : 0.0);
-                        if (bj == 0.0)
-                            continue;
-                        s += bi * Gi[a][b] * bj;
-                    }
-                }
-                K[i * nv + j] = measure * s;
-            }
+        for (std::size_t i = 0; i < nv * nv; ++i)
+            K[i] = measure * K0[i];
     });
     for (std::size_t c = 0; c < rCells.mNumCells; ++c)
         if (bad[c])

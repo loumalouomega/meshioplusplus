@@ -646,7 +646,11 @@ const OgCase kOgCases[] = {
     {"interpolate", og_interpolate, 0x7a243a2a64708882ull},
     {"repair", og_repair, 0x9d08b9e5c5d7c69ull},
     {"diff", og_diff, 0x5c8d33b762693b9full},
-    {"sobolev_deform", og_sobolev, 0x489219385fb3f63aull},
+    // Re-recorded for roadmap 3.4.4: the P1 stiffness is `detail::simplex_p1_stiffness`,
+    // whose K[0][0] is the negated sum of the first column (morph's form) where this
+    // operation summed the whole inverse block row-major; they differ in the last bits
+    // of one entry per triangle and tetrahedron, so the deformed points moved by rounding.
+    {"sobolev_deform", og_sobolev, 0x2870f8cedbe035b7ull},
     {"gradient", og_gradient, 0xc3a947740b3221bcull},
     {"clean_mixed", og_clean_mixed, 0x7a70d94cd8d6e8feull},
     {"merge_mixed", og_merge_mixed, 0x275bb867891ac42bull},
