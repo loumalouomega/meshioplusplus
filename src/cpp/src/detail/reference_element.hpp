@@ -121,6 +121,40 @@ inline std::vector<double> uniform_points(int P) {
     return x;
 }
 
+/**
+ * @brief The 1-D Lagrange basis on the nodes `pNodes[0..N)` at `T`, in the
+ * product form `N_i(T) = prod_{j != i} (T - x_j) / (x_i - x_j)`, written to
+ * `pVal`; and, when `pDer` is not null, its derivative
+ * `N_i'(T) = sum_{k != i} 1 / (x_i - x_k) prod_{j != i, k} (T - x_j) / (x_i - x_j)`.
+ * Allocation-free, for the low-order closed-form elements (the quadratic and
+ * cubic tessellation and curved cells, MFEM's serendipity edge functions) that
+ * evaluate inside per-sample loops, where `lagrange_shape_and_ders`'s
+ * Bernstein-matrix route would invert a matrix per call.
+ */
+inline void nodal_basis_1d(const double* pNodes, std::size_t N, double T, double* pVal,
+                           double* pDer = nullptr) {
+    for (std::size_t i = 0; i < N; ++i) {
+        double v = 1.0;
+        for (std::size_t j = 0; j < N; ++j)
+            if (j != i)
+                v *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+        pVal[i] = v;
+        if (!pDer)
+            continue;
+        double d = 0.0;
+        for (std::size_t k = 0; k < N; ++k) {
+            if (k == i)
+                continue;
+            double term = 1.0 / (pNodes[i] - pNodes[k]);
+            for (std::size_t j = 0; j < N; ++j)
+                if (j != i && j != k)
+                    term *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+            d += term;
+        }
+        pDer[i] = d;
+    }
+}
+
 // --- VTK node order (after MFEM's mesh/vtk.cpp) ---------------------------------------
 
 inline int vtk_triangle_index(int* pB, int Ref) {

@@ -34,6 +34,7 @@
 // Project includes
 #include "edge_sampler.hpp"
 #include "math_utils.hpp"
+#include "quadrature.hpp"
 #include "nurbs_eval.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
@@ -41,14 +42,6 @@ namespace meshioplusplus {
 namespace detail {
 
 namespace {
-
-constexpr double kEdgsGaussX[5] = {
-    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
-    0.538469310105683091036314420700, 0.906179845938663992797626878299};
-constexpr double kEdgsGaussW[5] = {
-    0.236926885056189087514264040720, 0.478628670499366468041291514836,
-    0.568888888888888888888888888889, 0.478628670499366468041291514836,
-    0.236926885056189087514264040720};
 
 [[noreturn]] void edgs_bad(const std::string& rWhat) {
     throw std::invalid_argument("meshio++: mesh_cad_surface: " + rWhat);
@@ -300,7 +293,7 @@ double TrimTrace::Gauss(double A, double B) const {
     const double c = 0.5 * (A + B);
     double s = 0.0;
     for (int i = 0; i < 5; ++i)
-        s += kEdgsGaussW[i] * Speed(c + h * kEdgsGaussX[i]);
+        s += kGaussLegendre5Weights[i] * Speed(c + h * kGaussLegendre5Nodes[i]);
     return s * std::fabs(h);
 }
 

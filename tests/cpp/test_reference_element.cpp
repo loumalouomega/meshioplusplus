@@ -208,3 +208,69 @@ TEST(ReferenceElement, PointKnnWithinRadius) {
     EXPECT_EQ(out[2].second, 2);
     EXPECT_EQ(out[3].second, 4);
 }
+
+TEST(NodalBasis1d, IsAPartitionOfUnityInterpolatesAndDifferentiatesExactly) {
+    for (const std::vector<double>& nodes :
+         {std::vector<double>{-1.0, 0.0, 1.0}, std::vector<double>{0.0, 0.5, 1.0},
+          std::vector<double>{0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0}, lagrange::gll_points(5)}) {
+        const std::size_t n = nodes.size();
+        std::vector<double> val(n), der(n), vp(n), vm(n);
+        for (const double t : {-0.7, 0.0, 0.31, 0.5, 0.93}) {
+            lagrange::nodal_basis_1d(nodes.data(), n, t, val.data(), der.data());
+            double sum = 0.0, dsum = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                sum += val[i];
+                dsum += der[i];
+            }
+            EXPECT_NEAR(sum, 1.0, 1e-13);
+            EXPECT_NEAR(dsum, 0.0, 1e-12);
+            // The derivative against a central difference.
+            const double h = 1e-6;
+            lagrange::nodal_basis_1d(nodes.data(), n, t + h, vp.data());
+            lagrange::nodal_basis_1d(nodes.data(), n, t - h, vm.data());
+            for (std::size_t i = 0; i < n; ++i)
+                EXPECT_NEAR(der[i], (vp[i] - vm[i]) / (2.0 * h), 1e-6);
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            lagrange::nodal_basis_1d(nodes.data(), n, nodes[k], val.data());
+            for (std::size_t i = 0; i < n; ++i)
+                EXPECT_EQ(val[i], i == k ? 1.0 : 0.0);
+        }
+    }
+}
+
+TEST(NodalBasis1d, MatchesTheClosedFormsItReplacedToRounding) {
+    // The cubic equispaced basis curved_quad used to expand by hand, and the
+    // quadratic one on -1, 0, 1 that tessellate used: equal to a few ulp.
+    const std::vector<double> cubic{0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0};
+    const std::vector<double> quad{-1.0, 0.0, 1.0};
+    double worst = 0.0;
+    for (int s = 0; s <= 20; ++s) {
+        const double t = s / 20.0;
+        std::vector<double> v(4);
+        lagrange::nodal_basis_1d(cubic.data(), 4, t, v.data());
+        const double a = 3.0 * t, b = 3.0 * t - 1.0, c = 3.0 * t - 2.0, d = 3.0 * t - 3.0;
+        const double old[4] = {-b * c * d / 6.0, a * c * d / 2.0, -a * b * d / 2.0,
+                               a * b * c / 6.0};
+        for (int i = 0; i < 4; ++i)
+            worst = std::max(worst, std::fabs(v[i] - old[i]));
+        const double x = 2.0 * t - 1.0;
+        std::vector<double> q(3);
+        lagrange::nodal_basis_1d(quad.data(), 3, x, q.data());
+        const double qold[3] = {0.5 * x * (x - 1.0), 1.0 - x * x, 0.5 * x * (x + 1.0)};
+        for (int i = 0; i < 3; ++i)
+            worst = std::max(worst, std::fabs(q[i] - qold[i]));
+    }
+    EXPECT_LT(worst, 1e-15);
+}
+
+TEST(Quadrature, TheFivePointLiteralsAreTheNewtonRuleToRounding) {
+    std::vector<double> x, w;
+    gauss_legendre(5, x, w);
+    ASSERT_EQ(x.size(), 5u);
+    for (std::size_t i = 0; i < 5; ++i) {
+        EXPECT_NEAR(x[i], kGaussLegendre5Nodes[i], 1e-15);
+        EXPECT_NEAR(w[i], kGaussLegendre5Weights[i], 1e-15);
+    }
+    EXPECT_EQ(kGaussLegendre5Nodes[2], 0.0);
+}

@@ -25,6 +25,7 @@
 // Project includes
 #include "curved_quad.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "reference_element.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -32,20 +33,22 @@ namespace {
 
 // The Lagrange basis of degree Order (2 or 3) at the equispaced points
 // 0, 1/Order, ..., 1, and its derivative.
-std::array<double, 4> cq_basis(int Order, double T) {
+constexpr std::array<double, 3> kCqNodes2{0.0, 1.0 / 2.0, 1.0};
+constexpr std::array<double, 4> kCqNodes3{0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0};
+
+std::array<double, 4> cq_basis_and_d(int Order, double T, std::array<double, 4>* pDer) {
+    std::array<double, 4> val{}, der{};
     if (Order == 2)
-        return {2.0 * T * T - 3.0 * T + 1.0, 4.0 * T - 4.0 * T * T, 2.0 * T * T - T, 0.0};
-    const double a = 3.0 * T, b = 3.0 * T - 1.0, c = 3.0 * T - 2.0, d = 3.0 * T - 3.0;
-    return {-b * c * d / 6.0, a * c * d / 2.0, -a * b * d / 2.0, a * b * c / 6.0};
+        lagrange::nodal_basis_1d(kCqNodes2.data(), 3, T, val.data(), pDer ? der.data() : nullptr);
+    else
+        lagrange::nodal_basis_1d(kCqNodes3.data(), 4, T, val.data(), pDer ? der.data() : nullptr);
+    if (pDer)
+        *pDer = der;
+    return val;
 }
 
-std::array<double, 4> cq_basis_d(int Order, double T) {
-    if (Order == 2)
-        return {4.0 * T - 3.0, 4.0 - 8.0 * T, 4.0 * T - 1.0, 0.0};
-    const double a = 3.0 * T, b = 3.0 * T - 1.0, c = 3.0 * T - 2.0, d = 3.0 * T - 3.0;
-    // d/dT of each product of three factors, each factor's derivative 3.
-    return {-0.5 * (c * d + b * d + b * c), 1.5 * (c * d + a * d + a * c),
-            -1.5 * (b * d + a * d + a * b), 0.5 * (b * c + a * c + a * b)};
+std::array<double, 4> cq_basis(int Order, double T) {
+    return cq_basis_and_d(Order, T, nullptr);
 }
 
 // Node k of quad9 and quad16 at lattice position (i, j), i along xi, j along
@@ -195,8 +198,8 @@ CurvedVec3 curved_quad_point(int Order, const CurvedVec3* pNodes, double Xi, dou
 
 double curved_quad_jacobian(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
                             double Xi, double Eta) {
-    const auto a = cq_basis(Order, Xi), b = cq_basis(Order, Eta);
-    const auto da = cq_basis_d(Order, Xi), db = cq_basis_d(Order, Eta);
+    std::array<double, 4> da{}, db{};
+    const auto a = cq_basis_and_d(Order, Xi, &da), b = cq_basis_and_d(Order, Eta, &db);
     CurvedVec3 xu{0.0, 0.0, 0.0}, xv{0.0, 0.0, 0.0};
     for (std::size_t n = 0; n < curved_quad_num_nodes(Order); ++n) {
         const auto l = cq_lattice(Order, n);

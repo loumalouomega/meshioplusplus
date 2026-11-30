@@ -57183,6 +57183,17 @@ struct QuadratureRule {
     std::vector<double> mWeights;
 };
 
+/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
+/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
+/// which the Newton rules below give only to about 1e-17).
+inline constexpr double kGaussLegendre5Nodes[5] = {
+    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
+    0.538469310105683091036314420700, 0.906179845938663992797626878299};
+inline constexpr double kGaussLegendre5Weights[5] = {
+    0.236926885056189087514264040720, 0.478628670499366468041291514836,
+    0.568888888888888888888888888889, 0.478628670499366468041291514836,
+    0.236926885056189087514264040720};
+
 /**
  * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
  * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
@@ -61569,6 +61580,40 @@ inline std::vector<double> uniform_points(int P) {
     for (int i = 0; i <= P; ++i)
         x[static_cast<std::size_t>(i)] = static_cast<double>(i) / P;
     return x;
+}
+
+/**
+ * @brief The 1-D Lagrange basis on the nodes `pNodes[0..N)` at `T`, in the
+ * product form `N_i(T) = prod_{j != i} (T - x_j) / (x_i - x_j)`, written to
+ * `pVal`; and, when `pDer` is not null, its derivative
+ * `N_i'(T) = sum_{k != i} 1 / (x_i - x_k) prod_{j != i, k} (T - x_j) / (x_i - x_j)`.
+ * Allocation-free, for the low-order closed-form elements (the quadratic and
+ * cubic tessellation and curved cells, MFEM's serendipity edge functions) that
+ * evaluate inside per-sample loops, where `lagrange_shape_and_ders`'s
+ * Bernstein-matrix route would invert a matrix per call.
+ */
+inline void nodal_basis_1d(const double* pNodes, std::size_t N, double T, double* pVal,
+                           double* pDer = nullptr) {
+    for (std::size_t i = 0; i < N; ++i) {
+        double v = 1.0;
+        for (std::size_t j = 0; j < N; ++j)
+            if (j != i)
+                v *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+        pVal[i] = v;
+        if (!pDer)
+            continue;
+        double d = 0.0;
+        for (std::size_t k = 0; k < N; ++k) {
+            if (k == i)
+                continue;
+            double term = 1.0 / (pNodes[i] - pNodes[k]);
+            for (std::size_t j = 0; j < N; ++j)
+                if (j != i && j != k)
+                    term *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+            d += term;
+        }
+        pDer[i] = d;
+    }
 }
 
 // --- VTK node order (after MFEM's mesh/vtk.cpp) ---------------------------------------
@@ -93995,20 +94040,22 @@ namespace {
 
 // The Lagrange basis of degree Order (2 or 3) at the equispaced points
 // 0, 1/Order, ..., 1, and its derivative.
-std::array<double, 4> cq_basis(int Order, double T) {
+constexpr std::array<double, 3> kCqNodes2{0.0, 1.0 / 2.0, 1.0};
+constexpr std::array<double, 4> kCqNodes3{0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0};
+
+std::array<double, 4> cq_basis_and_d(int Order, double T, std::array<double, 4>* pDer) {
+    std::array<double, 4> val{}, der{};
     if (Order == 2)
-        return {2.0 * T * T - 3.0 * T + 1.0, 4.0 * T - 4.0 * T * T, 2.0 * T * T - T, 0.0};
-    const double a = 3.0 * T, b = 3.0 * T - 1.0, c = 3.0 * T - 2.0, d = 3.0 * T - 3.0;
-    return {-b * c * d / 6.0, a * c * d / 2.0, -a * b * d / 2.0, a * b * c / 6.0};
+        lagrange::nodal_basis_1d(kCqNodes2.data(), 3, T, val.data(), pDer ? der.data() : nullptr);
+    else
+        lagrange::nodal_basis_1d(kCqNodes3.data(), 4, T, val.data(), pDer ? der.data() : nullptr);
+    if (pDer)
+        *pDer = der;
+    return val;
 }
 
-std::array<double, 4> cq_basis_d(int Order, double T) {
-    if (Order == 2)
-        return {4.0 * T - 3.0, 4.0 - 8.0 * T, 4.0 * T - 1.0, 0.0};
-    const double a = 3.0 * T, b = 3.0 * T - 1.0, c = 3.0 * T - 2.0, d = 3.0 * T - 3.0;
-    // d/dT of each product of three factors, each factor's derivative 3.
-    return {-0.5 * (c * d + b * d + b * c), 1.5 * (c * d + a * d + a * c),
-            -1.5 * (b * d + a * d + a * b), 0.5 * (b * c + a * c + a * b)};
+std::array<double, 4> cq_basis(int Order, double T) {
+    return cq_basis_and_d(Order, T, nullptr);
 }
 
 // Node k of quad9 and quad16 at lattice position (i, j), i along xi, j along
@@ -94158,8 +94205,8 @@ CurvedVec3 curved_quad_point(int Order, const CurvedVec3* pNodes, double Xi, dou
 
 double curved_quad_jacobian(int Order, const CurvedVec3* pNodes, const CurvedVec3& rNormal,
                             double Xi, double Eta) {
-    const auto a = cq_basis(Order, Xi), b = cq_basis(Order, Eta);
-    const auto da = cq_basis_d(Order, Xi), db = cq_basis_d(Order, Eta);
+    std::array<double, 4> da{}, db{};
+    const auto a = cq_basis_and_d(Order, Xi, &da), b = cq_basis_and_d(Order, Eta, &db);
     CurvedVec3 xu{0.0, 0.0, 0.0}, xv{0.0, 0.0, 0.0};
     for (std::size_t n = 0; n < curved_quad_num_nodes(Order); ++n) {
         const auto l = cq_lattice(Order, n);
@@ -96628,14 +96675,6 @@ namespace detail {
 
 namespace {
 
-constexpr double kEdgsGaussX[5] = {
-    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
-    0.538469310105683091036314420700, 0.906179845938663992797626878299};
-constexpr double kEdgsGaussW[5] = {
-    0.236926885056189087514264040720, 0.478628670499366468041291514836,
-    0.568888888888888888888888888889, 0.478628670499366468041291514836,
-    0.236926885056189087514264040720};
-
 [[noreturn]] void edgs_bad(const std::string& rWhat) {
     throw std::invalid_argument("meshio++: mesh_cad_surface: " + rWhat);
 }
@@ -96886,7 +96925,7 @@ double TrimTrace::Gauss(double A, double B) const {
     const double c = 0.5 * (A + B);
     double s = 0.0;
     for (int i = 0; i < 5; ++i)
-        s += kEdgsGaussW[i] * Speed(c + h * kEdgsGaussX[i]);
+        s += kGaussLegendre5Weights[i] * Speed(c + h * kGaussLegendre5Nodes[i]);
     return s * std::fabs(h);
 }
 
@@ -194202,11 +194241,8 @@ std::vector<double> mf_serendipity_shape(int P, const std::vector<double>& rCp, 
                                          double Y) {
     const auto p = static_cast<std::size_t>(P);
     const auto lag = [&](double T) {
-        std::vector<double> out(p + 1, 1.0);
-        for (std::size_t i = 0; i <= p; ++i)
-            for (std::size_t j = 0; j <= p; ++j)
-                if (j != i)
-                    out[i] *= (T - rCp[j]) / (rCp[i] - rCp[j]);
+        std::vector<double> out(p + 1);
+        lagrange::nodal_basis_1d(rCp.data(), p + 1, T, out.data());
         return out;
     };
     const std::vector<double> nx = lag(X), ny = lag(Y);
@@ -329724,12 +329760,12 @@ std::vector<std::array<double, 3>> ts_node_coords(const TsType& rType) {
     return out;
 }
 
-double ts_lagrange1d(double T, double XiVal) {
-    if (XiVal < -0.5)
-        return 0.5 * T * (T - 1.0);
-    if (XiVal > 0.5)
-        return 0.5 * T * (T + 1.0);
-    return 1.0 - T * T;
+// The three 1-D quadratic Lagrange functions on the nodes -1, 0, 1 at T.
+constexpr std::array<double, 3> kTsNodes1d{-1.0, 0.0, 1.0};
+
+// A node coordinate of the reference cell (-1, 0 or 1) as its index in `kTsNodes1d`.
+std::size_t ts_node_slot(double XiVal) {
+    return XiVal < -0.5 ? 0 : (XiVal > 0.5 ? 2 : 1);
 }
 
 // Corner weights at one reference point: barycentric for a simplex, the
@@ -329772,10 +329808,14 @@ void ts_shape_functions(const TsType& rType, const std::vector<std::array<double
         return;
     }
     if (!ts_is_simplex(rType.mBase)) {
+        // The 1-D basis once per axis, then each node's product in axis order.
+        std::array<std::array<double, 3>, 3> axis{};
+        for (int a = 0; a < dim; ++a)
+            lagrange::nodal_basis_1d(kTsNodes1d.data(), 3, pXi[a], axis[a].data());
         for (int k = 0; k < rType.mNumNodes; ++k) {
             double w = 1.0;
             for (int a = 0; a < dim; ++a)
-                w *= ts_lagrange1d(pXi[a], rNodes[k][a]);
+                w *= axis[a][ts_node_slot(rNodes[k][a])];
             pOut[k] = w;
         }
         return;

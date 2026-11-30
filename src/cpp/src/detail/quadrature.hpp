@@ -53,6 +53,17 @@ struct QuadratureRule {
     std::vector<double> mWeights;
 };
 
+/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
+/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
+/// which the Newton rules below give only to about 1e-17).
+inline constexpr double kGaussLegendre5Nodes[5] = {
+    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
+    0.538469310105683091036314420700, 0.906179845938663992797626878299};
+inline constexpr double kGaussLegendre5Weights[5] = {
+    0.236926885056189087514264040720, 0.478628670499366468041291514836,
+    0.568888888888888888888888888889, 0.478628670499366468041291514836,
+    0.236926885056189087514264040720};
+
 /**
  * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
  * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares

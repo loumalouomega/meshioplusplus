@@ -51,6 +51,7 @@
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
 #include "../detail/ndarray_utils.hpp"
+#include "../detail/reference_element.hpp"
 
 namespace meshioplusplus {
 
@@ -172,12 +173,12 @@ std::vector<std::array<double, 3>> ts_node_coords(const TsType& rType) {
     return out;
 }
 
-double ts_lagrange1d(double T, double XiVal) {
-    if (XiVal < -0.5)
-        return 0.5 * T * (T - 1.0);
-    if (XiVal > 0.5)
-        return 0.5 * T * (T + 1.0);
-    return 1.0 - T * T;
+// The three 1-D quadratic Lagrange functions on the nodes -1, 0, 1 at T.
+constexpr std::array<double, 3> kTsNodes1d{-1.0, 0.0, 1.0};
+
+// A node coordinate of the reference cell (-1, 0 or 1) as its index in `kTsNodes1d`.
+std::size_t ts_node_slot(double XiVal) {
+    return XiVal < -0.5 ? 0 : (XiVal > 0.5 ? 2 : 1);
 }
 
 // Corner weights at one reference point: barycentric for a simplex, the
@@ -220,10 +221,14 @@ void ts_shape_functions(const TsType& rType, const std::vector<std::array<double
         return;
     }
     if (!ts_is_simplex(rType.mBase)) {
+        // The 1-D basis once per axis, then each node's product in axis order.
+        std::array<std::array<double, 3>, 3> axis{};
+        for (int a = 0; a < dim; ++a)
+            lagrange::nodal_basis_1d(kTsNodes1d.data(), 3, pXi[a], axis[a].data());
         for (int k = 0; k < rType.mNumNodes; ++k) {
             double w = 1.0;
             for (int a = 0; a < dim; ++a)
-                w *= ts_lagrange1d(pXi[a], rNodes[k][a]);
+                w *= axis[a][ts_node_slot(rNodes[k][a])];
             pOut[k] = w;
         }
         return;

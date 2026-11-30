@@ -2616,11 +2616,8 @@ std::vector<double> mf_serendipity_shape(int P, const std::vector<double>& rCp, 
                                          double Y) {
     const auto p = static_cast<std::size_t>(P);
     const auto lag = [&](double T) {
-        std::vector<double> out(p + 1, 1.0);
-        for (std::size_t i = 0; i <= p; ++i)
-            for (std::size_t j = 0; j <= p; ++j)
-                if (j != i)
-                    out[i] *= (T - rCp[j]) / (rCp[i] - rCp[j]);
+        std::vector<double> out(p + 1);
+        lagrange::nodal_basis_1d(rCp.data(), p + 1, T, out.data());
         return out;
     };
     const std::vector<double> nx = lag(X), ny = lag(Y);
