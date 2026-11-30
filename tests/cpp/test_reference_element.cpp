@@ -274,3 +274,55 @@ TEST(Quadrature, TheFivePointLiteralsAreTheNewtonRuleToRounding) {
     }
     EXPECT_EQ(kGaussLegendre5Nodes[2], 0.0);
 }
+
+TEST(SimplexP1Stiffness, MatchesTheGradientFormAndHandlesEveryDimension) {
+    // A tetrahedron: K = B G^-1 B^T equals the gradient form V * (g_i . g_j) / V^2... checked
+    // through the exact identities of a P1 element: symmetric, rows sum to zero, and the
+    // quadratic form of a linear function u = x gives |grad u|^2 = 1.
+    const double e3[9] = {1.0, 0.1, 0.0, 0.2, 1.3, 0.1, 0.0, 0.3, 0.9};
+    double det = 0.0, k[16];
+    ASSERT_TRUE(simplex_p1_stiffness<3>(e3, 3, det, k));
+    EXPECT_GT(det, 0.0);
+    for (int i = 0; i < 4; ++i) {
+        double row = 0.0;
+        for (int j = 0; j < 4; ++j) {
+            row += k[i * 4 + j];
+            EXPECT_NEAR(k[i * 4 + j], k[j * 4 + i], 1e-13);
+        }
+        EXPECT_NEAR(row, 0.0, 1e-12);
+    }
+    // u = x at the corners (0, edge x components): u^T K u = |grad u|^2 = 1 / measure-free.
+    const double u[4] = {0.0, e3[0], e3[3], e3[6]};
+    double q = 0.0;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            q += u[i] * k[i * 4 + j] * u[j];
+    EXPECT_NEAR(q, 1.0, 1e-12);
+    // A segment in the plane and a triangle in space reduce the same way.
+    const double seg[9] = {3.0, 4.0, 0.0, 0, 0, 0, 0, 0, 0};
+    ASSERT_TRUE(simplex_p1_stiffness<1>(seg, 2, det, k));
+    EXPECT_EQ(det, 25.0);
+    EXPECT_EQ(k[0], 1.0 / 25.0);
+    EXPECT_EQ(k[1], -1.0 / 25.0);
+    const double tri[9] = {1, 0, 0, 0, 1, 0, 0, 0, 0};
+    ASSERT_TRUE(simplex_p1_stiffness<2>(tri, 3, det, k));
+    EXPECT_EQ(det, 1.0);
+    EXPECT_EQ(k[0], 2.0);
+    EXPECT_EQ(k[1], -1.0);
+    // A degenerate simplex reports false instead of throwing.
+    const double flat[9] = {1, 0, 0, 2, 0, 0, 0, 0, 0};
+    EXPECT_FALSE(simplex_p1_stiffness<2>(flat, 3, det, k));
+}
+
+TEST(SimplexP1Stiffness, CornerZeroDiffersFromTheFlatBlockSumOnlyByRounding) {
+    // sobolev_deform summed K[0][0] as the whole G^-1 block row-major; the shared kernel
+    // negates the first column's sum (morph's form). They are the same number to rounding.
+    const double e3[9] = {1.0, 0.1, 0.0, 0.2, 1.3, 0.1, 0.0, 0.3, 0.9};
+    double det = 0.0, k[16];
+    ASSERT_TRUE(simplex_p1_stiffness<3>(e3, 3, det, k));
+    double flat = 0.0;
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b)
+            flat += k[(a + 1) * 4 + (b + 1)];
+    EXPECT_NEAR(k[0], flat, 4.0 * 2.220446049250313e-16 * std::fabs(flat));
+}

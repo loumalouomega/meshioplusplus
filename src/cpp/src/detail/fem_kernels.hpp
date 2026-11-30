@@ -38,10 +38,13 @@
 // System includes
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
+
+#include "always_inline.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -268,6 +271,90 @@ inline void tet_p1_stiffness(const Vec3 rGrad[4], double Volume, double rK[4][4]
             rK[j][i] = val;
         }
     }
+}
+
+/**
+ * @brief The unscaled P1 stiffness `K = B G^-1 B^T` of a simplex of dimension
+ * `D` (1, 2 or 3: a segment, triangle or tetrahedron) in `R^Ambient`
+ * (`Ambient <= 3`), from the edge Gram matrix `G = E E^T`, `E_k = x_k - x_0`:
+ * the local stiffness is `|c| K`, `|c|` the measure the caller scales by. The
+ * closed forms are written out per dimension so the operation order is fixed;
+ * `D` is a template parameter so each dimension compiles to straight-line code.
+ * @param pE the `D` edge vectors, row `k` at `pE[3 k .. 3 k + Ambient)`
+ * @param rDet receives `det G` (`G` itself for a segment)
+ * @param pK receives `(D + 1) x (D + 1)` entries, row-major; corner 0's row
+ * and column are minus the sums of the others, `K[0][0]` the negated sum of
+ * the first column
+ * @return false (with `pK` unspecified) when `det G` is not finite and
+ * positive, a degenerate simplex; the caller decides what that means
+ */
+template <int D>
+MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambient, double& rDet,
+                                            double* pK) {
+    static_assert(D >= 1 && D <= 3, "a segment, a triangle or a tetrahedron");
+    double g[D][D];
+    for (int i = 0; i < D; ++i)
+        for (int j = 0; j < D; ++j) {
+            double s = 0.0;
+            for (std::size_t a = 0; a < Ambient; ++a)
+                s += pE[3 * i + a] * pE[3 * j + a];
+            g[i][j] = s;
+        }
+    double inv[D][D];
+    double det = 0.0;
+    if constexpr (D == 1) {
+        det = g[0][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = 1.0 / det;
+    } else if constexpr (D == 2) {
+        det = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        inv[0][0] = g[1][1] / det;
+        inv[0][1] = -g[0][1] / det;
+        inv[1][0] = -g[1][0] / det;
+        inv[1][1] = g[0][0] / det;
+    } else {
+        const double c00 = g[1][1] * g[2][2] - g[1][2] * g[2][1];
+        const double c01 = -(g[1][0] * g[2][2] - g[1][2] * g[2][0]);
+        const double c02 = g[1][0] * g[2][1] - g[1][1] * g[2][0];
+        det = g[0][0] * c00 + g[0][1] * c01 + g[0][2] * c02;
+        if (!(std::isfinite(det) && det > 0.0))
+            return false;
+        const double c10 = -(g[0][1] * g[2][2] - g[0][2] * g[2][1]);
+        const double c11 = g[0][0] * g[2][2] - g[0][2] * g[2][0];
+        const double c12 = -(g[0][0] * g[2][1] - g[0][1] * g[2][0]);
+        const double c20 = g[0][1] * g[1][2] - g[0][2] * g[1][1];
+        const double c21 = -(g[0][0] * g[1][2] - g[0][2] * g[1][0]);
+        const double c22 = g[0][0] * g[1][1] - g[0][1] * g[1][0];
+        // inverse = adjugate / det; adjugate = transpose of cofactors.
+        inv[0][0] = c00 / det;
+        inv[0][1] = c10 / det;
+        inv[0][2] = c20 / det;
+        inv[1][0] = c01 / det;
+        inv[1][1] = c11 / det;
+        inv[1][2] = c21 / det;
+        inv[2][0] = c02 / det;
+        inv[2][1] = c12 / det;
+        inv[2][2] = c22 / det;
+    }
+    rDet = det;
+    // B = [-1^T ; I_D]: local index 0 is the base corner, its row minus the sum of the others.
+    constexpr int nv = D + 1;
+    for (int a = 0; a < D; ++a)
+        for (int b = 0; b < D; ++b)
+            pK[(a + 1) * nv + (b + 1)] = inv[a][b];
+    double s00 = 0.0;
+    for (int a = 1; a <= D; ++a) {
+        double s = 0.0;
+        for (int b = 1; b <= D; ++b)
+            s += pK[a * nv + b];
+        pK[a * nv] = pK[a] = -s;
+        s00 -= pK[a * nv];
+    }
+    pK[0] = s00;
+    return true;
 }
 
 /**
