@@ -43,6 +43,7 @@
 // Project includes (private, not installed)
 #include "slot_runs.hpp"
 #include "typed_view.hpp"
+#include "fem_kernels.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -55,10 +56,10 @@ namespace {
 using MarchingEdgeKey = std::pair<std::int64_t, std::int64_t>;
 
 // Local edges of a tetrahedron: e0=(0,1) e1=(0,2) e2=(0,3) e3=(1,2) e4=(1,3) e5=(2,3).
-constexpr std::uint8_t kTetEdge[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+const auto& kTetEdge = kTetEdgesLexicographic;
 
 // Local edges of a triangle: e0=(0,1) e1=(1,2) e2=(0,2).
-constexpr std::uint8_t kTriEdge[3][2] = {{0, 1}, {1, 2}, {0, 2}};
+constexpr int kTriEdge[3][2] = {{0, 1}, {1, 2}, {0, 2}};
 
 // The crossing-edge ring of a cut simplex, keyed by its below-zero sign mask
 // (bit i set iff d_i < 0). The ring lists local edge indices in cyclic order;

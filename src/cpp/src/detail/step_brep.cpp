@@ -412,9 +412,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     const double* e = &xyz[static_cast<std::size_t>(
                                                nodes[static_cast<std::size_t>(b + (k + 1) % s)]) *
                                            3];
-                    twice[0] += a[1] * e[2] - a[2] * e[1];
-                    twice[1] += a[2] * e[0] - a[0] * e[2];
-                    twice[2] += a[0] * e[1] - a[1] * e[0];
+                    {
+                        const auto cr = MathUtils::Cross(a, e);
+                        twice[0] += cr[0];
+                        twice[1] += cr[1];
+                        twice[2] += cr[2];
+                    }
                 }
                 area[f] = 0.5 * std::sqrt(detail::MathUtils::Dot(twice, twice));
             }
@@ -1075,9 +1078,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                                          p[2] - s.mCentre[2]};
                     const double w[3] = {q[0] - s.mCentre[0], q[1] - s.mCentre[1],
                                          q[2] - s.mCentre[2]};
-                    const double x[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                         u[0] * w[1] - u[1] * w[0]};
-                    turn += detail::MathUtils::Dot(x, s.mAxis);
+                    const auto x = MathUtils::Cross(u, w);
+                    turn += detail::MathUtils::Dot(s.mAxis, x);
                 }
                 sense = turn >= 0.0;
                 ++res.mNumCircleEdges;
@@ -1250,9 +1252,12 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                         const double* a = &pos[static_cast<std::size_t>(ring[i]) * 3];
                         const double* b =
                             &pos[static_cast<std::size_t>(ring[(i + 1) % ring.size()]) * 3];
-                        twice[0] += a[1] * b[2] - a[2] * b[1];
-                        twice[1] += a[2] * b[0] - a[0] * b[2];
-                        twice[2] += a[0] * b[1] - a[1] * b[0];
+                        {
+                            const auto cr = MathUtils::Cross(a, b);
+                            twice[0] += cr[0];
+                            twice[1] += cr[1];
+                            twice[2] += cr[2];
+                        }
                     }
                     const double area = detail::MathUtils::Dot(twice, plane_n);
                     if (area > best) {
@@ -1355,9 +1360,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                         const double* q = &pos[static_cast<std::size_t>(vs[i + 1]) * 3];
                         const double u[3] = {p[0] - c[0], p[1] - c[1], p[2] - c[2]};
                         const double w[3] = {q[0] - c[0], q[1] - c[1], q[2] - c[2]};
-                        const double cr[3] = {u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2],
-                                              u[0] * w[1] - u[1] * w[0]};
-                        turn += detail::MathUtils::Dot(cr, sg.mAxis);
+                        const auto cr = MathUtils::Cross(u, w);
+                        turn += detail::MathUtils::Dot(sg.mAxis, cr);
                     }
                     const double a0 = angle(pa);
                     double sweep = angle(pb) - a0;
@@ -1413,8 +1417,7 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     rS.mOrigin = {pAt[0], pAt[1], pAt[2]};
                     rS.mZ = {pZ[0], pZ[1], pZ[2]};
                     rS.mX = {x[0], x[1], x[2]};
-                    rS.mY = {pZ[1] * x[2] - pZ[2] * x[1], pZ[2] * x[0] - pZ[0] * x[2],
-                             pZ[0] * x[1] - pZ[1] * x[0]};
+                    rS.mY = MathUtils::Cross(pZ, x);
                 };
                 // Candidate axes: a sphere's are tried in turn until its loops
                 // avoid its poles.

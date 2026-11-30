@@ -39,6 +39,7 @@
 
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
+#include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
 
@@ -62,8 +63,10 @@ struct UtgNodeCorner {
 };
 
 // Knupp's hexahedron corners: corner c, then its three edge neighbours.
-constexpr int kUtgHexCorner[8][4] = {{0, 1, 3, 4}, {1, 2, 0, 5}, {2, 3, 1, 6}, {3, 0, 2, 7},
-                                     {4, 7, 5, 0}, {5, 4, 6, 1}, {6, 5, 7, 2}, {7, 6, 4, 3}};
+// kHexCornerEdges with the corner prepended.
+constexpr int utg_hex_corner(int C, int K) {
+    return K == 0 ? C : detail::kHexCornerEdges[C][K - 1];
+}
 
 // The inverse of the regular tetrahedron's edge matrix (columns: its three
 // edges from corner 0, unit length), row-major.
@@ -133,9 +136,8 @@ inline UtgMeasure utg_measure(const std::vector<Vec3>& rX, const UtgCorner& rC, 
     double s[3][3];
     utg_shape_matrix(rX, rC, InvScale, s);
     UtgMeasure m{};
-    m.mDet = s[0][0] * (s[1][1] * s[2][2] - s[1][2] * s[2][1]) -
-             s[0][1] * (s[1][0] * s[2][2] - s[1][2] * s[2][0]) +
-             s[0][2] * (s[1][0] * s[2][1] - s[1][1] * s[2][0]);
+    m.mDet = detail::triple_product({s[0][0], s[0][1], s[0][2]}, {s[1][0], s[1][1], s[1][2]},
+                                    {s[2][0], s[2][1], s[2][2]});
     m.mFrob2 = s[0][0] * s[0][0] + s[0][1] * s[0][1] + s[0][2] * s[0][2] + s[1][0] * s[1][0] +
                s[1][1] * s[1][1] + s[1][2] * s[1][2] + s[2][0] * s[2][0] + s[2][1] * s[2][1] +
                s[2][2] * s[2][2];
@@ -153,8 +155,7 @@ inline double utg_det(const std::vector<Vec3>& rX, const UtgCorner& rC, double I
     const double e00 = p1[0] - p0[0], e10 = p1[1] - p0[1], e20 = p1[2] - p0[2];
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
-    const double det_a = e00 * (e11 * e22 - e12 * e21) - e01 * (e10 * e22 - e12 * e20) +
-                         e02 * (e10 * e21 - e11 * e20);
+    const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
     return det_a * (rC.mTet ? InvScale3 * kUtgTetDetWinv : InvScale3);
 }
 
@@ -166,8 +167,7 @@ inline bool utg_corner_positive(const std::vector<Vec3>& rX, const UtgCorner& rC
     const double e00 = p1[0] - p0[0], e10 = p1[1] - p0[1], e20 = p1[2] - p0[2];
     const double e01 = p2[0] - p0[0], e11 = p2[1] - p0[1], e21 = p2[2] - p0[2];
     const double e02 = p3[0] - p0[0], e12 = p3[1] - p0[1], e22 = p3[2] - p0[2];
-    const double det_a = e00 * (e11 * e22 - e12 * e21) - e01 * (e10 * e22 - e12 * e20) +
-                         e02 * (e10 * e21 - e11 * e20);
+    const double det_a = detail::triple_product({e00, e01, e02}, {e10, e11, e12}, {e20, e21, e22});
     return det_a > 0.0;
 }
 
@@ -183,9 +183,8 @@ double utg_scaled_jacobian(const std::vector<Vec3>& rX, const UtgCorner& rC) {
     }
     if (!(len > 0.0))
         return -1.0;
-    const double det = e[0][0] * (e[1][1] * e[2][2] - e[1][2] * e[2][1]) -
-                       e[1][0] * (e[0][1] * e[2][2] - e[0][2] * e[2][1]) +
-                       e[2][0] * (e[0][1] * e[1][2] - e[0][2] * e[1][1]);
+    const double det = detail::triple_product(
+        {e[0][0], e[1][0], e[2][0]}, {e[0][1], e[1][1], e[2][1]}, {e[0][2], e[1][2], e[2][2]});
     return det / len;
 }
 
@@ -327,11 +326,12 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
             if (tet) {
                 corners.push_back({{v[0], v[1], v[2], v[3]}, true});
             } else {
-                for (const auto& row : kUtgHexCorner)
-                    corners.push_back(
-                        {{v[static_cast<std::size_t>(row[0])], v[static_cast<std::size_t>(row[1])],
-                          v[static_cast<std::size_t>(row[2])], v[static_cast<std::size_t>(row[3])]},
-                         false});
+                for (int corner = 0; corner < 8; ++corner) {
+                    const auto at = [&](int K) {
+                        return v[static_cast<std::size_t>(utg_hex_corner(corner, K))];
+                    };
+                    corners.push_back({{at(0), at(1), at(2), at(3)}, false});
+                }
             }
             for (std::size_t k = 0; k < npc; ++k) {
                 ++cell_node_deg[static_cast<std::size_t>(v[k])];

@@ -40,7 +40,7 @@
 #include <vector>
 
 // Project includes
-#include "../formats/lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
 #include "meshioplusplus/vtk_common.hpp"
 
 namespace meshioplusplus {

@@ -85,8 +85,7 @@ double patch_noise_sigma(const std::vector<PatchVec>& rPts, const std::vector<Pa
                                   (rPts[v][2] - c[2]) * n[2]));
         ring_sizes.push_back(static_cast<double>(ring[v].size()));
         const double* e1 = evecs + 6;
-        const double e2[3] = {n[1] * e1[2] - n[2] * e1[1], n[2] * e1[0] - n[0] * e1[2],
-                              n[0] * e1[1] - n[1] * e1[0]};
+        const auto e2 = MathUtils::Cross(n, e1);
         // The height quadric z = a x^2 + b x y + c y^2 + d x + e y + f through
         // the two-ring, by least squares; the vertex's residual from it.
         std::vector<double> ata(36, 0.0), atb(6, 0.0);

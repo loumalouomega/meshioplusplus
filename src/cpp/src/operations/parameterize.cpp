@@ -46,6 +46,7 @@
 #include "../detail/param_disc.hpp"
 #include "../detail/patch_flatten.hpp"
 #include "../detail/union_find.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -83,8 +84,7 @@ double prm_tri_area3(const std::vector<detail::PatchVec>& rPts, const detail::Pa
     const detail::PatchVec& c = rPts[rT[2]];
     const double e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     const double e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-    const double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                         e1[0] * e2[1] - e1[1] * e2[0]};
+    const auto n = detail::MathUtils::Cross(e1, e2);
     return 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
 }
 
@@ -151,8 +151,7 @@ double prm_stretch_sq_area(const detail::PatchVec& rQ1, const detail::PatchVec& 
                            double T2, double T3, double& rArea3) {
     const double e1[3] = {rQ2[0] - rQ1[0], rQ2[1] - rQ1[1], rQ2[2] - rQ1[2]};
     const double e2[3] = {rQ3[0] - rQ1[0], rQ3[1] - rQ1[1], rQ3[2] - rQ1[2]};
-    const double n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                         e1[0] * e2[1] - e1[1] * e2[0]};
+    const auto n = detail::MathUtils::Cross(e1, e2);
     rArea3 = 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     const double a2 = 0.5 * ((S2 - S1) * (T3 - T1) - (S3 - S1) * (T2 - T1));
     if (!(a2 > 0.0) || !(rArea3 > 0.0))

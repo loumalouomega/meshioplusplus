@@ -30,6 +30,7 @@
 // Project includes (private, not installed)
 #include "crease_edges.hpp"
 #include "primitive_grow.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -162,9 +163,12 @@ void prepare_primitive_grow(PrimitiveGrowInput& rIn, std::size_t NumFaces, doubl
         for (std::size_t k = 0; k < size; ++k) {
             const double* a = &(*rIn.mXyz)[static_cast<std::size_t>(ring[k]) * 3];
             const double* b = &(*rIn.mXyz)[static_cast<std::size_t>(ring[(k + 1) % size]) * 3];
-            twice[0] += a[1] * b[2] - a[2] * b[1];
-            twice[1] += a[2] * b[0] - a[0] * b[2];
-            twice[2] += a[0] * b[1] - a[1] * b[0];
+            {
+                const auto cr = MathUtils::Cross(a, b);
+                twice[0] += cr[0];
+                twice[1] += cr[1];
+                twice[2] += cr[2];
+            }
             for (int d = 0; d < 3; ++d) {
                 lo[d] = std::min(lo[d], a[d]);
                 hi[d] = std::max(hi[d], a[d]);

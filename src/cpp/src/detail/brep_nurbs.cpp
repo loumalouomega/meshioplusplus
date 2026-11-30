@@ -30,6 +30,8 @@
 // Project includes (private, not installed)
 #include "brep_nurbs.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
+#include "bounding_box_utils.hpp"
+#include "nurbs_eval.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -39,40 +41,16 @@ namespace {
 constexpr double kBnPi = 3.14159265358979323846;
 constexpr double kBnTwoPi = 2.0 * kBnPi;
 
-// The knot span of `T` (clamped to the domain) of `N` poles of degree `P`.
+// The knot span of `T` (clamped to the domain) of `N` poles of degree `P`, and
+// its non-zero basis functions (The NURBS Book, A2.1 and A2.2): `nurbs_eval.hpp`'s.
+// On an end knot of multiplicity above `P + 1` the span skips the repeats and
+// is never of zero length, so the basis needs no zero-denominator guard.
 std::size_t bn_span(int P, const std::vector<double>& rK, std::size_t N, double T) {
-    const std::size_t p = static_cast<std::size_t>(P);
-    if (T >= rK[N])
-        return N - 1;
-    if (T <= rK[p])
-        return p;
-    std::size_t lo = p, hi = N;
-    while (hi - lo > 1) {
-        const std::size_t mid = (lo + hi) / 2;
-        if (T < rK[mid])
-            hi = mid;
-        else
-            lo = mid;
-    }
-    return lo;
+    return nurbs_find_span(P, rK, N, T);
 }
 
-// The non-zero basis functions at `T` on `Span` (The NURBS Book, A2.2).
 void bn_basis(std::size_t Span, double T, int P, const std::vector<double>& rK, double* pN) {
-    double left[kBsplineMaxDegree + 2], right[kBsplineMaxDegree + 2];
-    pN[0] = 1.0;
-    for (int j = 1; j <= P; ++j) {
-        left[j] = T - rK[Span + 1 - static_cast<std::size_t>(j)];
-        right[j] = rK[Span + static_cast<std::size_t>(j)] - T;
-        double saved = 0.0;
-        for (int r = 0; r < j; ++r) {
-            const double den = right[r + 1] + left[j - r];
-            const double tmp = den != 0.0 ? pN[r] / den : 0.0;
-            pN[r] = saved + right[r + 1] * tmp;
-            saved = left[j - r] * tmp;
-        }
-        pN[j] = saved;
-    }
+    nurbs_basis(Span, T, P, rK, pN);
 }
 
 // `x` moved by whole turns to within half a turn of `Near`.
@@ -320,15 +298,10 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
     }
 
     // The scale, for the tests of degenerate positions.
-    double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+    BoundingBox3 box = BoundingBoxUtils::Empty();
     for (const auto& loop : rLoops)
         for (const BrepNurbsTrim& t : loop) {
-            const auto take = [&](const PatchVec& rP) {
-                for (std::size_t j = 0; j < 3; ++j) {
-                    lo[j] = std::min(lo[j], rP[j]);
-                    hi[j] = std::max(hi[j], rP[j]);
-                }
-            };
+            const auto take = [&](const PatchVec& rP) { BoundingBoxUtils::Expand(box, rP); };
             if (t.mAt) {
                 take(t.mAt(0.0));
                 take(t.mAt(0.5));
@@ -338,9 +311,7 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
                     take(p);
             }
         }
-    const double scale = std::max(
-        1e-300, std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                          (hi[2] - lo[2]) * (hi[2] - lo[2])));
+    const double scale = std::max(1e-300, BoundingBoxUtils::Diagonal(box));
     const double tiny = 1e-9 * scale;
 
     // The raw parameters of a point; `pNear` the previous sample's, for the

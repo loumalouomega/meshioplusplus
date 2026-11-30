@@ -35,6 +35,8 @@
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
+#include "../detail/math_utils.hpp"
+#include "../detail/bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -78,10 +80,9 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
     result.mNumComponents = comps.mCount;
     result.mComponentCells.assign(ncomp, 0);
     result.mComponentArea.assign(ncomp, 0.0);
-    constexpr double kInf = std::numeric_limits<double>::infinity();
-    const std::array<double, 6> empty{kInf, kInf, kInf, -kInf, -kInf, -kInf};
-    std::vector<std::array<double, 6>> box(ncomp, empty);
-    std::array<double, 6> whole = empty;
+    const detail::FlatBox empty = detail::BoundingBoxUtils::EmptyFlat();
+    std::vector<detail::FlatBox> box(ncomp, empty);
+    detail::FlatBox whole = empty;
     const NDArray& pts = rMesh.Points();
     const std::size_t dim = rMesh.PointDim();
     auto point = [&](std::int64_t V) {
@@ -108,10 +109,8 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
                                            : detail::read_int(cb.Conn(), c * cb.NodesPerCell() + i);
                 corner[i] = point(v);
                 for (std::size_t q = 0; q < 3; ++q) {
-                    box[k][q] = std::min(box[k][q], corner[i][q]);
-                    box[k][3 + q] = std::max(box[k][3 + q], corner[i][q]);
-                    whole[q] = std::min(whole[q], corner[i][q]);
-                    whole[3 + q] = std::max(whole[3 + q], corner[i][q]);
+                    detail::BoundingBoxUtils::ExpandAxis(box[k], q, corner[i][q]);
+                    detail::BoundingBoxUtils::ExpandAxis(whole, q, corner[i][q]);
                 }
             }
             if (!face || n < 3)
@@ -125,9 +124,12 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
                 const std::array<double, 3> b{corner[i + 1][0] - corner[0][0],
                                               corner[i + 1][1] - corner[0][1],
                                               corner[i + 1][2] - corner[0][2]};
-                s[0] += a[1] * b[2] - a[2] * b[1];
-                s[1] += a[2] * b[0] - a[0] * b[2];
-                s[2] += a[0] * b[1] - a[1] * b[0];
+                {
+                    const auto cr = detail::MathUtils::Cross(a, b);
+                    s[0] += cr[0];
+                    s[1] += cr[1];
+                    s[2] += cr[2];
+                }
             }
             const double area = 0.5 * std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
             result.mComponentArea[k] += area;

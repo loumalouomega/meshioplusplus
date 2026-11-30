@@ -45,6 +45,7 @@
 // Project includes (private, not installed)
 #include "../detail/typed_view.hpp"
 #include "../detail/sfc_quantize.hpp"
+#include "../detail/bounding_box_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -217,31 +218,27 @@ std::vector<std::uint64_t> reorder_sfc_keys(const Mesh& rMesh, std::size_t n, bo
     // false, so the running bound is kept) -- the serial scan's semantics,
     // which detail::point_bbox (it propagates NaN) would change -- and are
     // exact, so the chunking cannot show in the result.
-    constexpr double kInf = std::numeric_limits<double>::infinity();
     constexpr std::size_t kChunk = 4096;
     const std::size_t nchunks = (n + kChunk - 1) / kChunk;
     std::vector<std::array<double, 6>> part(nchunks);
     parallel_for(
         nchunks,
         [&](std::size_t ci) {
-            std::array<double, 6> b = {kInf, kInf, kInf, -kInf, -kInf, -kInf};
+            detail::FlatBox b = detail::BoundingBoxUtils::EmptyFlat();
             const std::size_t stop = std::min(n, (ci + 1) * kChunk);
             for (std::size_t i = ci * kChunk; i < stop; ++i)
                 for (std::size_t d = 0; d < dim; ++d) {
                     const double c = points_v[i * pdim + d];
-                    b[d] = std::min(b[d], c);
-                    b[3 + d] = std::max(b[3 + d], c);
+                    detail::BoundingBoxUtils::ExpandAxis(b, d, c);
                 }
             part[ci] = b;
         },
         1);
-    double lo[3] = {kInf, kInf, kInf};
-    double hi[3] = {-kInf, -kInf, -kInf};
+    detail::FlatBox whole = detail::BoundingBoxUtils::EmptyFlat();
     for (const auto& b : part)
-        for (std::size_t d = 0; d < 3; ++d) {
-            lo[d] = std::min(lo[d], b[d]);
-            hi[d] = std::max(hi[d], b[3 + d]);
-        }
+        detail::BoundingBoxUtils::MergeFlat(whole, b);
+    const double* lo = whole.data();
+    const double* hi = whole.data() + 3;
     double scale[3] = {0.0, 0.0, 0.0};
     detail::sfc_axis_scales(lo, hi, dim, bits, scale);
 

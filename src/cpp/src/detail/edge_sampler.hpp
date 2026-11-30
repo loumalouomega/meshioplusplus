@@ -71,11 +71,12 @@
 
 // Project includes (private, not installed)
 #include "iga_kernels.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 namespace detail {
 
-using EdgeVec3 = std::array<double, 3>;
+using EdgeVec3 = Vec3;
 using EdgeVec2 = std::array<double, 2>;
 
 /// A two-parameter `NurbsPatch` with first derivatives; parameters outside

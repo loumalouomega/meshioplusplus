@@ -56,6 +56,7 @@
 #include "../detail/keyword_card_view.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/text_utils.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -71,7 +72,8 @@ struct RadLine {
 };
 
 std::string_view rad_trim_view(std::string_view s) {
-    return meshioplusplus::detail::TextUtils::TrimView(s, meshioplusplus::detail::TextUtils::kSpaceTabCr);
+    return meshioplusplus::detail::TextUtils::TrimView(
+        s, meshioplusplus::detail::TextUtils::kSpaceTabCr);
 }
 
 std::string rad_trim(std::string_view s) {
@@ -253,22 +255,15 @@ struct RadSkew {
 // The unit axes of a fixed skew (X, Z = X x Y, Y = Z x X), as the rows of a
 // rotation into the skew frame; false when X and Y are parallel or zero.
 bool rad_skew_axes(const RadSkew& rSkew, std::array<std::array<double, 3>, 3>& rAxes) {
-    const auto cross = [](const std::array<double, 3>& a, const std::array<double, 3>& b) {
-        return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-                                     a[0] * b[1] - a[1] * b[0]};
-    };
-    const auto unit = [](std::array<double, 3> a) {
-        const double n = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-        if (n > 0.0)
-            for (double& x : a)
-                x /= n;
-        return std::make_pair(a, n > 0.0);
+    const auto unit = [](const std::array<double, 3>& a) {
+        return std::make_pair(detail::MathUtils::UnitByDivision(a),
+                              detail::MathUtils::Norm(a) > 0.0);
     };
     const auto [x, okx] = unit(rSkew.mX);
-    const auto [z, okz] = unit(cross(x, rSkew.mY));
+    const auto [z, okz] = unit(detail::MathUtils::Cross(x, rSkew.mY));
     if (!okx || !okz)
         return false;
-    rAxes = {x, cross(z, x), z};
+    rAxes = {x, detail::MathUtils::Cross(z, x), z};
     return true;
 }
 
@@ -462,7 +457,7 @@ Mesh read_radioss(const std::string& rPath) {
     std::vector<std::pair<std::string, std::vector<double>>> analytic;  // /SURF/PLANE, /ELLIPS
     std::map<std::int64_t, std::array<double, 3>> ellipsoid_skew;       // surf -> skew, n, -
     double length_scale = 1.0;
-    double work_length = 0.0;  // the work length unit in metres, 0 if /BEGIN names none
+    double work_length = 0.0;    // the work length unit in metres, 0 if /BEGIN names none
     double stated_length = 0.0;  // the unit the coordinates end up in, 0 if unknown
     // /UNIT/<id>: the local length units in metres, read first (a keyword can
     // name a unit defined further down).

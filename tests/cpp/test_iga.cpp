@@ -45,7 +45,7 @@
 #include "meshioplusplus/formats/mfem.hpp"
 #include "../../src/cpp/src/detail/edge_sampler.hpp"
 #include "../../src/cpp/src/detail/surface_project.hpp"
-#include "../../src/cpp/src/formats/lagrange_common.hpp"
+#include "../../src/cpp/src/detail/reference_element.hpp"
 #include "meshioplusplus/operations/iga.hpp"
 
 namespace {

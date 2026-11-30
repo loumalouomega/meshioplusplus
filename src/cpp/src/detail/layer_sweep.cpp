@@ -46,15 +46,7 @@ double ls_corner(const Vec3& rO, const Vec3& rA, const Vec3& rB, const Vec3& rC)
     const Vec3 a{rA[0] - rO[0], rA[1] - rO[1], rA[2] - rO[2]};
     const Vec3 b{rB[0] - rO[0], rB[1] - rO[1], rB[2] - rO[2]};
     const Vec3 c{rC[0] - rO[0], rC[1] - rO[1], rC[2] - rO[2]};
-    const double la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-    const double lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-    const double lc = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-    const double l = la * lb * lc;
-    if (!(l > 0.0))
-        return 0.0;
-    const double det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
-                       a[2] * (b[0] * c[1] - b[1] * c[0]);
-    return det / l;
+    return detail::corner_jacobian_ratio(a, b, c, 0.0);
 }
 
 }  // namespace

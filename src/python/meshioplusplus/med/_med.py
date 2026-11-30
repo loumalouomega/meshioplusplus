@@ -404,16 +404,27 @@ def _read_cell_block(med_cell_type, med_cell_type_group):
 def read(filename):
     import h5py
 
-    f = h5py.File(filename, "r")
-    _check_med_version(f, filename)
+    with h5py.File(filename, "r") as f:
+        _check_med_version(f, filename)
 
-    # Mesh ensemble
-    mesh_ensemble = f["ENS_MAA"]
-    meshes = mesh_ensemble.keys()
-    if len(meshes) != 1:
-        raise ReadError(f"Must only contain exactly 1 mesh, found {len(meshes)}.")
-    mesh_name = next(iter(meshes))
-    mesh = mesh_ensemble[mesh_name]
+        # Mesh ensemble
+        mesh_ensemble = f["ENS_MAA"]
+        meshes = mesh_ensemble.keys()
+        if len(meshes) != 1:
+            raise ReadError(f"Must only contain exactly 1 mesh, found {len(meshes)}.")
+        mesh_name = next(iter(meshes))
+        # Read nodal and cell data if they exist
+        fields = [f["CHA"]] if "CHA" in f else []  # champs (fields) in French
+        return _read_mesh_group(f, mesh_ensemble[mesh_name], mesh_name, fields)
+
+
+def _read_mesh_group(f, mesh, mesh_name, fields=()):
+    """One MED mesh group as a Mesh: what `read` reads and `read_med_multi`
+    reads per mesh (roadmap 3.4.8), the twin of the C++ `med_read_impl`.
+
+    `fields` is a sequence of mappings `{name: field group}`, each handed to
+    `_read_data` in order (the whole `CHA` group for `read`, one filtered field
+    at a time for the multi-mesh reader)."""
     mesh_description = (
         mesh.attrs.get("DES", b"").decode("latin-1").strip().rstrip("\x00")
     )
@@ -533,14 +544,10 @@ def read(filename):
     if fas is not None and "ELEME" in fas:
         cell_tags, cell_tag_groups = _read_families(fas["ELEME"])
 
-    # Read nodal and cell data if they exist
-    try:
-        fields = f["CHA"]  # champs (fields) in French
-    except KeyError:
-        pass
-    else:
+    if fields:
         profiles = f["PROFILS"] if "PROFILS" in f else None
-        _read_data(fields, profiles, cell_types, point_data, cell_data, field_data)
+        for group in fields:
+            _read_data(group, profiles, cell_types, point_data, cell_data, field_data)
 
     # Reconstruct point_sets / cell_sets from MED families
     point_sets = _families_to_point_sets(point_tags, point_data.get("point_tags"))

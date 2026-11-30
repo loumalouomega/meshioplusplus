@@ -53,6 +53,51 @@ struct QuadratureRule {
     std::vector<double> mWeights;
 };
 
+/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
+/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
+/// which the Newton rules below give only to about 1e-17).
+inline constexpr double kGaussLegendre5Nodes[5] = {
+    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
+    0.538469310105683091036314420700, 0.906179845938663992797626878299};
+inline constexpr double kGaussLegendre5Weights[5] = {
+    0.236926885056189087514264040720, 0.478628670499366468041291514836,
+    0.568888888888888888888888888889, 0.478628670499366468041291514836,
+    0.236926885056189087514264040720};
+
+/**
+ * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
+ * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
+ * fit's own Newton iteration (a 100-iteration cap, the nodes found
+ * independently), kept apart from `gauss_legendre_1d` because the two can
+ * differ by an ulp and the fit's output is pinned.
+ */
+inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    const auto n = static_cast<std::size_t>(std::max(N, 1));
+    rNodes.assign(n, 0.0);
+    rWeights.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
+                            (static_cast<double>(n) + 0.5));
+        double dp = 1.0;
+        for (int it = 0; it < 100; ++it) {
+            double p0 = 1.0, p1 = x;
+            for (std::size_t k = 2; k <= n; ++k) {
+                const double kk = static_cast<double>(k);
+                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
+                p0 = p1;
+                p1 = p2;
+            }
+            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
+            const double dx = p1 / dp;
+            x -= dx;
+            if (std::abs(dx) < 1e-16)
+                break;
+        }
+        rNodes[n - 1 - i] = x;
+        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
+    }
+}
+
 /**
  * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
  * ascending by node. Exact for polynomials of degree `2N - 1`.

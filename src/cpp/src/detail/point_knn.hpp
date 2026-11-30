@@ -45,13 +45,14 @@
 #include "meshioplusplus/detail/bucket_table.hpp"
 
 #include "bucket_build.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 namespace detail {
 
 class PointKnn {
 public:
-    using Vec = std::array<double, 3>;
+    using Vec = Vec3;
 
     PointKnn() = default;
 

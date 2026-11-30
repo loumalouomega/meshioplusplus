@@ -1,7 +1,7 @@
 """
 Arbitrary-order Lagrange cells: the ``VTK_LAGRANGE_*`` node layout and nodal
 interpolation between point sets of one polynomial space (the Python twin of
-``src/cpp/src/formats/lagrange_common.hpp``).
+``src/cpp/src/detail/reference_element.hpp``).
 
 Shapes are ``"line"``, ``"triangle"``, ``"quad"``, ``"tetra"``, ``"hexahedron"``
 and ``"wedge"``, on the reference cells whose corners are meshio++'s (and

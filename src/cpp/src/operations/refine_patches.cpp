@@ -550,9 +550,10 @@ RefinePatchesResult refine_patches(const Mesh& rMesh, const RefinePatchesOptions
             const double* p2 = &s.mXyz[static_cast<std::size_t>(ring[k + 1]) * 3];
             const double u[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
             const double v[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-            ax += u[1] * v[2] - u[2] * v[1];
-            ay += u[2] * v[0] - u[0] * v[2];
-            az += u[0] * v[1] - u[1] * v[0];
+            const auto cr = detail::MathUtils::Cross(u, v);
+            ax += cr[0];
+            ay += cr[1];
+            az += cr[2];
         }
         s.mArea[f] = 0.5 * std::sqrt(ax * ax + ay * ay + az * az);
         s.mLabel[f] = cell_label[static_cast<std::size_t>(s.mRings.mCell[f])];

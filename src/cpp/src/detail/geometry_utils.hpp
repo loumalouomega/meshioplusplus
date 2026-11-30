@@ -37,6 +37,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 // Project includes
@@ -46,6 +47,67 @@ namespace meshioplusplus::detail {
 
 /// Static triangle measures.
 struct GeometryUtils {
+    ///@name Closed surfaces
+    ///@{
+
+    /**
+     * @brief The signed volume of a closed triangle surface by the divergence
+     * theorem: the sum over the triangles of `triple_product(a - c, b - c,
+     * d - c) / 6`, serial in ascending triangle order, `c` the reference point.
+     * The sites differ in the point (the origin, the corner mean, the points'
+     * mean) and in where the `/6` falls, so both are parameters and each
+     * caller keeps its rounding.
+     * @param N the number of triangles
+     * @param rTriangle `rTriangle(t)` returns triangle `t` as three `Vec3`
+     * @param rCentre the reference point `c`
+     * @param DivideEachTerm true: `sum(term / 6)`; false: `sum(term) / 6`
+     * @param Start the running sum to continue (with `DivideEachTerm`, calls
+     * over several blocks chain to the same bits as one loop)
+     */
+    template <class TTriangle>
+    static double ClosedSurfaceVolume(std::size_t N, TTriangle&& rTriangle, const Vec3& rCentre,
+                                      bool DivideEachTerm, double Start = 0.0) {
+        double volume = Start;
+        for (std::size_t t = 0; t < N; ++t) {
+            const std::array<Vec3, 3> tri = rTriangle(t);
+            const double term = triple_product(vec3_sub(tri[0], rCentre), vec3_sub(tri[1], rCentre),
+                                               vec3_sub(tri[2], rCentre));
+            volume += DivideEachTerm ? term / 6.0 : term;
+        }
+        return DivideEachTerm ? volume : volume / 6.0;
+    }
+
+    ///@}
+
+    ///@name Quads
+    ///@{
+
+    /**
+     * @brief The quad's scaled Jacobian about a given unit normal: the least
+     * over its four corners of `(e1 x e2) . n / (|e1||e2|)`, `e1` and `e2` the
+     * corner's two edges (to the next and to the previous corner), 1 for a
+     * rectangle, negative at a reflex or inverted corner (Verdict's
+     * definition).
+     * @param pP the four corners, in order
+     * @param rNormal the quad's unit normal, as the caller defines it (the
+     * callers' normals differ in rounding and in the degenerate case)
+     * @param Degenerate returned when a corner has a zero-length edge
+     */
+    static double QuadScaledJacobian(const Vec3* pP, const Vec3& rNormal, double Degenerate = 0.0) {
+        double sj = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < 4; ++i) {
+            const Vec3 e1 = vec3_sub(pP[(i + 1) % 4], pP[i]);
+            const Vec3 e2 = vec3_sub(pP[(i + 3) % 4], pP[i]);
+            const double l = vec3_norm(e1) * vec3_norm(e2);
+            if (!(l > 0.0))
+                return Degenerate;
+            sj = std::min(sj, vec3_dot(vec3_cross(e1, e2), rNormal) / l);
+        }
+        return sj;
+    }
+
+    ///@}
+
     ///@name Triangles in 3D
     ///@{
 
@@ -53,7 +115,7 @@ struct GeometryUtils {
      * @brief The unnormalised normal `(b - a) x (c - a)`: right-handed about
      * the corner order, of length twice the triangle's area.
      */
-    static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static Vec3 TriangleNormal(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return vec3_cross(vec3_sub(rB, rA), vec3_sub(rC, rA));
     }
 
@@ -63,7 +125,8 @@ struct GeometryUtils {
     }
 
     /// `|(b - a) x (c - a)|`, twice the triangle's area.
-    static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleTwiceArea(const Vec3& rA, const Vec3& rB,
+                                                      const Vec3& rC) {
         return vec3_norm(TriangleNormal(rA, rB, rC));
     }
 
@@ -88,7 +151,7 @@ struct GeometryUtils {
     }
 
     /// The triangle's area, `0.5 * |(b - a) x (c - a)|`.
-    static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
+    MIO_ALWAYS_INLINE static double TriangleArea(const Vec3& rA, const Vec3& rB, const Vec3& rC) {
         return 0.5 * TriangleTwiceArea(rA, rB, rC);
     }
 

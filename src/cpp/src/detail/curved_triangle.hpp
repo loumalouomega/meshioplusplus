@@ -43,10 +43,11 @@
 
 // System includes
 #include <array>
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus::detail {
 
-using CurvedVec3 = std::array<double, 3>;
+using CurvedVec3 = Vec3;
 
 /// Nodes of a Lagrange triangle of order 1, 2 or 3 (3, 6 or 10).
 int curved_triangle_num_nodes(int Order);

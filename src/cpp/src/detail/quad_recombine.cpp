@@ -33,6 +33,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "quad_recombine.hpp"
 #include "weighted_matching.hpp"
+#include "geometry_utils.hpp"
 
 namespace meshioplusplus::detail {
 
@@ -68,16 +69,7 @@ std::array<Vec3, 4> qr_points(const double* pX, const std::array<std::int64_t, 4
 double quad_scaled_jacobian(const double* pX, const std::array<std::int64_t, 4>& rQ) {
     const auto p = qr_points(pX, rQ);
     const Vec3 n = qr_normal(p);
-    double sj = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < 4; ++i) {
-        const Vec3 e1 = vec3_sub(p[(i + 1) % 4], p[i]);
-        const Vec3 e2 = vec3_sub(p[(i + 3) % 4], p[i]);
-        const double l = vec3_norm(e1) * vec3_norm(e2);
-        if (!(l > 0.0))
-            return 0.0;
-        sj = std::min(sj, vec3_dot(vec3_cross(e1, e2), n) / l);
-    }
-    return sj;
+    return GeometryUtils::QuadScaledJacobian(p.data(), n, 0.0);
 }
 
 namespace {

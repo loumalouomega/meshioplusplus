@@ -46,6 +46,7 @@
 #include "../detail/hash_utils.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/surface_edge_runs.hpp"
+#include "../detail/fem_kernels.hpp"
 
 namespace meshioplusplus {
 
@@ -394,13 +395,7 @@ private:
 // ill-conditioned cut near a tangency, never from a whole (count==0/4) tet,
 // whose sign is already guaranteed by kBccLocalTets.
 bool rvol_tet_ok(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& p3, double Eps) {
-    const Vec3 d1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
-    const Vec3 d2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-    const Vec3 d3{p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]};
-    const double v = d1[0] * (d2[1] * d3[2] - d2[2] * d3[1]) -
-                     d1[1] * (d2[0] * d3[2] - d2[2] * d3[0]) +
-                     d1[2] * (d2[0] * d3[1] - d2[1] * d3[0]);
-    return v > Eps;
+    return detail::tet_volume6(p0, p1, p2, p3) > Eps;
 }
 
 template <class TResolver, class TOut>

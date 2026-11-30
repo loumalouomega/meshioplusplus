@@ -27,6 +27,7 @@
 
 #include "../../src/cpp/src/detail/bspline_lsq.hpp"
 #include "../../src/cpp/src/detail/nurbs_eval.hpp"
+#include "../../src/cpp/src/detail/quadrature.hpp"
 
 using namespace meshioplusplus::detail;
 
@@ -172,4 +173,39 @@ TEST(BsplineLsq, GaussLegendreIsExact) {
             EXPECT_NEAR(s, k % 2 ? 0.0 : 2.0 / (k + 1), 1e-13) << n << " " << k;
         }
     }
+}
+
+TEST(NurbsEval, SpanAndBasisAgreeOnClampedKnotsAndSkipRepeatsOnAnOverFullEnd) {
+    using meshioplusplus::detail::nurbs_basis;
+    using meshioplusplus::detail::nurbs_find_span;
+    // Clamped quadratic, four poles, one interior knot.
+    const std::vector<double> k{0, 0, 0, 0.5, 1, 1, 1};
+    EXPECT_EQ(nurbs_find_span(2, k, 4, 0.0), 2u);
+    EXPECT_EQ(nurbs_find_span(2, k, 4, 0.25), 2u);
+    EXPECT_EQ(nurbs_find_span(2, k, 4, 0.5), 3u);
+    EXPECT_EQ(nurbs_find_span(2, k, 4, 1.0), 3u);
+    for (const double t : {0.0, 0.1, 0.5, 0.9, 1.0}) {
+        double nb[3];
+        nurbs_basis(nurbs_find_span(2, k, 4, t), t, 2, k, nb);
+        EXPECT_NEAR(nb[0] + nb[1] + nb[2], 1.0, 1e-15);
+    }
+    // An end knot of multiplicity above p + 1 (here 3 for p = 1): the span
+    // skips the repeats, so it has length and the basis is a partition of one.
+    const std::vector<double> over{0, 0, 0, 1, 1};
+    EXPECT_EQ(nurbs_find_span(1, over, 3, 0.0), 2u);
+    for (const double t : {0.0, 0.5, 1.0}) {
+        double nb[2];
+        nurbs_basis(nurbs_find_span(1, over, 3, t), t, 1, over, nb);
+        EXPECT_NEAR(nb[0] + nb[1], 1.0, 1e-15);
+    }
+    // A degree above the stack scratch still evaluates.
+    std::vector<double> big(2 * 20 + 2, 0.0);
+    for (std::size_t i = 20 + 1; i < big.size(); ++i)
+        big[i] = 1.0;
+    std::vector<double> nb(21);
+    nurbs_basis(nurbs_find_span(20, big, 21, 0.5), 0.5, 20, big, nb.data());
+    double sum = 0.0;
+    for (const double v : nb)
+        sum += v;
+    EXPECT_NEAR(sum, 1.0, 1e-12);
 }

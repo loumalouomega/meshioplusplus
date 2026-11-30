@@ -31,6 +31,7 @@
 
 // Project includes (private, not installed)
 #include "../operations/smooth_odt.hpp"
+#include "fem_kernels.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -50,7 +51,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // tet order -- what the former hash map's per-edge vector held -- and the
     // runs come in ascending key order, the order that map's keys were
     // sorted into for a deterministic sweep.
-    static const int kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto& kEdges = kTetEdgesLexicographic;
     struct EdgeRec {
         std::array<std::int64_t, 2> mKey;
         std::size_t mTet;
@@ -291,7 +292,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
                                         double SkipAbove, std::int64_t& rNum32) {
     const std::size_t nt = rTets.size();
     std::vector<std::uint8_t> alive(nt, 1);
-    static const int kEdges[6][2] = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}};
+    const auto& kEdges = kTetEdgesLexicographic;
     struct EdgeRec {
         std::array<std::int64_t, 2> mKey;
         std::size_t mTet;

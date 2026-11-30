@@ -48,6 +48,7 @@
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/text_utils.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -355,9 +356,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
                 double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
-                n[0] = a[1] * b[2] - a[2] * b[1];
-                n[1] = a[2] * b[0] - a[0] * b[2];
-                n[2] = a[0] * b[1] - a[1] * b[0];
+                detail::MathUtils::Cross(a, b, n.data());
                 double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 if (len > 0) {
                     n[0] /= len;

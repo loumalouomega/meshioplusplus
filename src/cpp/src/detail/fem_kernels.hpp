@@ -109,6 +109,16 @@ inline constexpr int kTetOutwardFaces[4][3] = {{0, 1, 3}, {1, 2, 3}, {2, 0, 3}, 
 inline constexpr int kWedgeCornerEdges[6][3] = {{1, 2, 3}, {2, 0, 4}, {0, 1, 5},
                                                 {5, 4, 0}, {3, 5, 1}, {4, 3, 2}};
 
+/**
+ * @brief The six edges of a tetrahedron in lexicographic corner order,
+ * `01 02 03 12 13 23`, the order the marching, volume-decimation and flip
+ * kernels walk them in. It is not `cell_refine_edges(Tetra)` (VTK's
+ * `tetra10` order, `01 12 02 03 13 23`), which the tie-breaks of those kernels
+ * must not see.
+ */
+inline constexpr int kTetEdgesLexicographic[6][2] = {{0, 1}, {0, 2}, {0, 3},
+                                                     {1, 2}, {1, 3}, {2, 3}};
+
 /// Degrees per radian, as `optimize_volume` has always spelled it.
 inline constexpr double kTetRadToDeg = 57.295779513082320876798;
 
@@ -170,7 +180,8 @@ inline void tet_dihedral_range(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
             rMin = rMax = 0.0;
             return;
         }
-        const double angle = std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kTetRadToDeg;
+        const double angle =
+            std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kTetRadToDeg;
         rMin = std::min(rMin, angle);
         rMax = std::max(rMax, angle);
     }

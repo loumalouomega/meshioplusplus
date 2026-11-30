@@ -46,7 +46,7 @@ namespace meshioplusplus {
 
 namespace {
 
-using DxfV3 = std::array<double, 3>;
+using DxfV3 = detail::Vec3;
 constexpr double kDxfPi = 3.14159265358979323846;
 constexpr int kDxfCircleSegments = 64;
 constexpr std::array<std::pair<int, double>, 11> kDxfUnits{{{1, 0.0254},
@@ -394,7 +394,8 @@ std::string dxf_document(const Mesh& rMesh) {
 // ---- reading -------------------------------------------------------------------
 
 std::string dxf_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
+    return meshioplusplus::detail::TextUtils::Trim(
+        rS, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 
 double dxf_float(const std::string& rValue, int Code) {

@@ -38,7 +38,8 @@
 // Project includes (private, not installed)
 #include "../detail/brep_trim.hpp"
 #include "../detail/iga_kernels.hpp"
-#include "../formats/lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
+#include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
 namespace {
@@ -340,9 +341,7 @@ IgaEvaluation iga_evaluate_patch(const NurbsPatch& rP, bool Rational, const NDAr
             for (std::size_t i = 0; i < n; ++i) {
                 const double* a = pd + (i * 2) * 3;
                 const double* b = pd + (i * 2 + 1) * 3;
-                const double cx = a[1] * b[2] - a[2] * b[1];
-                const double cy = a[2] * b[0] - a[0] * b[2];
-                const double cz = a[0] * b[1] - a[1] * b[0];
+                const auto [cx, cy, cz] = detail::MathUtils::Cross(a, b);
                 const double len = std::sqrt(cx * cx + cy * cy + cz * cz);
                 if (len > 0.0) {
                     pn[i * 3] = cx / len;

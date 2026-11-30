@@ -48,6 +48,8 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "../detail/edge_use_table.hpp"
 #include "../detail/union_find.hpp"
+#include "../detail/bounding_box_utils.hpp"
+#include "../detail/geometry_utils.hpp"
 
 namespace meshioplusplus {
 
@@ -62,32 +64,15 @@ using detail::Vec3;
     throw std::invalid_argument(std::string(kTetPrefix) + rWhy);
 }
 
-// The six dihedral angles of a tetrahedron, in degrees: at each edge, pi
-// less the angle between the outward normals of the two faces there.
+// The extremes of the six dihedral angles of a tetrahedron, in degrees: at each
+// edge, the angle between the two faces there (`GeometryUtils::TetDihedralAnglesDeg`;
+// an inverted tetrahedron has the same angles, a degenerate edge counts as 0).
 void tet_dihedrals(const std::array<Vec3, 4>& rX, double& rLo, double& rHi) {
-    static constexpr int kFaces[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-    std::array<Vec3, 4> n{};
-    for (int f = 0; f < 4; ++f) {
-        const Vec3& a = rX[static_cast<std::size_t>(kFaces[f][0])];
-        const Vec3& b = rX[static_cast<std::size_t>(kFaces[f][1])];
-        const Vec3& c = rX[static_cast<std::size_t>(kFaces[f][2])];
-        Vec3 v = detail::vec3_cross(detail::vec3_sub(b, a), detail::vec3_sub(c, a));
-        const double l = std::sqrt(detail::vec3_dot(v, v));
-        if (l > 0.0)
-            v = {v[0] / l, v[1] / l, v[2] / l};
-        n[static_cast<std::size_t>(f)] = v;
+    for (const double angle :
+         detail::GeometryUtils::TetDihedralAnglesDeg(rX[0], rX[1], rX[2], rX[3])) {
+        rLo = std::min(rLo, angle);
+        rHi = std::max(rHi, angle);
     }
-    // Faces f and g (the ones opposite corners f and g) meet at the edge of
-    // the other two corners.
-    for (int f = 0; f < 4; ++f)
-        for (int g = f + 1; g < 4; ++g) {
-            const double c = std::clamp(
-                -detail::vec3_dot(n[static_cast<std::size_t>(f)], n[static_cast<std::size_t>(g)]),
-                -1.0, 1.0);
-            const double angle = std::acos(c) * (180.0 / kTetPi);
-            rLo = std::min(rLo, angle);
-            rHi = std::max(rHi, angle);
-        }
 }
 
 // Whether a mesher kept a region's surface, checked here whatever it reports
@@ -568,7 +553,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             for (const std::int64_t g : used)
                 request.mPoints.push_back(x[static_cast<std::size_t>(g)]);
             for (const auto& r_f : faces)
-                request.mTriangles.push_back({local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
+                request.mTriangles.push_back(
+                    {local.at(r_f[0]), local.at(r_f[1]), local.at(r_f[2])});
             TetMeshRegionResult region;
             try {
                 region = p_mesher->mMeshRegion(request);
@@ -677,18 +663,10 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             oo.mMinSize = skin_size;
             // The largest leaf: max_size, or octree_mesh's default (an eighth
             // of the region's diagonal), never under the skin's size.
-            double lo3[3] = {std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity(),
-                             std::numeric_limits<double>::infinity()};
-            double hi3[3] = {-lo3[0], -lo3[1], -lo3[2]};
+            detail::BoundingBox3 region_box = detail::BoundingBoxUtils::Empty();
             for (const std::int64_t v : used)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    lo3[k] = std::min(lo3[k], x[static_cast<std::size_t>(v)][k]);
-                    hi3[k] = std::max(hi3[k], x[static_cast<std::size_t>(v)][k]);
-                }
-            const double diagonal = std::sqrt((hi3[0] - lo3[0]) * (hi3[0] - lo3[0]) +
-                                              (hi3[1] - lo3[1]) * (hi3[1] - lo3[1]) +
-                                              (hi3[2] - lo3[2]) * (hi3[2] - lo3[2]));
+                detail::BoundingBoxUtils::Expand(region_box, x[static_cast<std::size_t>(v)]);
+            const double diagonal = detail::BoundingBoxUtils::Diagonal(region_box);
             oo.mMaxSize = std::max(maxh > 0.0 ? maxh : diagonal / 8.0, skin_size);
             oo.mFitIterations = o.mOptimizeSteps;
             oo.mMaxTets =

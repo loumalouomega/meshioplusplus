@@ -36,6 +36,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/region.hpp"
+#include "math_utils.hpp"
 
 namespace meshioplusplus {
 namespace detail {
@@ -428,14 +429,12 @@ bool nm_system_from_points(int Type, const double* pA, const double* pB, const d
         return false;
     const double ez[3] = {z[0] / nz, z[1] / nz, z[2] / nz};
     const double v[3] = {pC[0] - pA[0], pC[1] - pA[1], pC[2] - pA[2]};
-    const double y[3] = {ez[1] * v[2] - ez[2] * v[1], ez[2] * v[0] - ez[0] * v[2],
-                         ez[0] * v[1] - ez[1] * v[0]};
+    const auto y = MathUtils::Cross(ez, v);
     const double ny = std::sqrt(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]);
     if (!(ny > 0.0))
         return false;
     const double ey[3] = {y[0] / ny, y[1] / ny, y[2] / ny};
-    const double ex[3] = {ey[1] * ez[2] - ey[2] * ez[1], ey[2] * ez[0] - ey[0] * ez[2],
-                          ey[0] * ez[1] - ey[1] * ez[0]};
+    const auto ex = MathUtils::Cross(ey, ez);
     rOut.mType = Type;
     for (int k = 0; k < 3; ++k) {
         rOut.mOrigin[k] = pA[k];

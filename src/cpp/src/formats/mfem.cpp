@@ -48,12 +48,13 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
-#include "lagrange_common.hpp"
+#include "../detail/reference_element.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/ghost_names.hpp"
 #include "../detail/hash_utils.hpp"
+#include "meshioplusplus/detail/geometry.hpp"
 
 namespace meshioplusplus {
 
@@ -2176,7 +2177,7 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-using MfPos = std::array<double, 3>;
+using MfPos = detail::Vec3;
 
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {
@@ -2615,11 +2616,8 @@ std::vector<double> mf_serendipity_shape(int P, const std::vector<double>& rCp, 
                                          double Y) {
     const auto p = static_cast<std::size_t>(P);
     const auto lag = [&](double T) {
-        std::vector<double> out(p + 1, 1.0);
-        for (std::size_t i = 0; i <= p; ++i)
-            for (std::size_t j = 0; j <= p; ++j)
-                if (j != i)
-                    out[i] *= (T - rCp[j]) / (rCp[i] - rCp[j]);
+        std::vector<double> out(p + 1);
+        lagrange::nodal_basis_1d(rCp.data(), p + 1, T, out.data());
         return out;
     };
     const std::vector<double> nx = lag(X), ny = lag(Y);
