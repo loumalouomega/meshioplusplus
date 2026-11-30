@@ -19,6 +19,7 @@
 // measures that replaced hand-written copies across the operations.
 
 // System includes
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -188,4 +189,23 @@ TEST(GeometryUtils, ClosedSurfaceVolumeOfACubeFollowsTheOrientationAndTheDivisio
     const double first = GeometryUtils::ClosedSurfaceVolume(5, tri, centre, true);
     const auto rest = [&](std::size_t i) { return tri(i + 5); };
     EXPECT_EQ(GeometryUtils::ClosedSurfaceVolume(7, rest, centre, true, first), whole);
+}
+
+TEST(GeometryUtils, TetDihedralAnglesDegDoNotDependOnTheTetrahedronsOrientation) {
+    using meshioplusplus::detail::GeometryUtils;
+    using meshioplusplus::detail::Vec3;
+    const Vec3 a{0, 0, 0}, b{1, 0, 0}, c{0, 1, 0}, d{0, 0, 1};
+    const auto upright = GeometryUtils::TetDihedralAnglesDeg(a, b, c, d);
+    const auto inverted = GeometryUtils::TetDihedralAnglesDeg(a, c, b, d);
+    for (std::size_t e = 0; e < 6; ++e) {
+        EXPECT_GT(upright[e], 0.0);
+        EXPECT_LT(upright[e], 180.0);
+    }
+    // Swapping two corners mirrors the cell and permutes the edges; the set of
+    // angles is the same, to rounding.
+    std::array<double, 6> u = upright, v = inverted;
+    std::sort(u.begin(), u.end());
+    std::sort(v.begin(), v.end());
+    for (std::size_t e = 0; e < 6; ++e)
+        EXPECT_NEAR(u[e], v[e], 1e-12);
 }
