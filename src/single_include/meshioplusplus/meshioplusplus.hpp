@@ -96739,7 +96739,8 @@ double BrepSurfaceEval::MaxCurvature(double U, double V) const {
         return 0.0;
     for (double& r_c : n)
         r_c /= len;
-    const double l = MathUtils::Dot(suu, n), m = MathUtils::Dot(suv, n), nn = MathUtils::Dot(svv, n);
+    const double l = MathUtils::Dot(suu, n), m = MathUtils::Dot(suv, n),
+                 nn = MathUtils::Dot(svv, n);
     // The shape operator I^-1 II: mean and Gaussian curvature, then the
     // principal curvatures H +- sqrt(H^2 - K).
     const double mean = (e * nn - 2.0 * f * m + g * l) / (2.0 * det);
