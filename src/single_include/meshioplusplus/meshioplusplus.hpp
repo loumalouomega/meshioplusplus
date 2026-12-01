@@ -174535,7 +174535,7 @@ Mesh read_ip(const std::string& rPath) {
         std::string s = ip_strip(std::string(lines[idx++]));
         if (!s.empty()) {
             detail::TextStream iss(s);
-            int v;
+            int v = 0;
             iss >> v;
             ints.push_back(v);
         }

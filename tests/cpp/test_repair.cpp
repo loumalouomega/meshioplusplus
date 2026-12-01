@@ -528,8 +528,9 @@ TEST(Repair, CurvedFillContinuesASphere) {
             EXPECT_GT(r.mNumPointsAdded, 1);
             EXPECT_LT(worst, 0.01);
         }
-        if (style == RepairFillStyle::Flat)
+        if (style == RepairFillStyle::Flat) {
             EXPECT_GT(r.mNumPointsAdded, 1);
+        }
     }
     EXPECT_EQ(repair_fill_style_from_name("curved"), RepairFillStyle::Curved);
     EXPECT_THROW(repair_fill_style_from_name("smooth"), std::invalid_argument);

@@ -136,8 +136,9 @@ TEST(PatchNetwork, ClosedSkinsAndEveryExtraordinaryMode) {
             for (const auto& q : n.mPatches) {
                 good += q.mOk ? 1 : 0;
                 worst = std::max(worst, q.mMaxDist);
-                if (!q.mOk)
+                if (!q.mOk) {
                     EXPECT_NE(q.mReason, FitCadDemotionReason::None);
+                }
             }
             EXPECT_LT(pn_g0_gap(l, n), 1e-9);
             // The cube cage's limit surface: every patch within the tolerance,

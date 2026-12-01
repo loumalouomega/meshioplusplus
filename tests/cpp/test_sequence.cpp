@@ -167,12 +167,14 @@ TEST(SequenceOrdering, IsAStrictWeakOrdering) {
     for (const std::string& a : t) {
         EXPECT_FALSE(sequence_natural_less(a, a)) << "irreflexive: " << a;
         for (const std::string& b : t) {
-            if (sequence_natural_less(a, b))
+            if (sequence_natural_less(a, b)) {
                 EXPECT_FALSE(sequence_natural_less(b, a)) << "asymmetric: " << a << " / " << b;
+            }
             for (const std::string& c : t) {
-                if (sequence_natural_less(a, b) && sequence_natural_less(b, c))
+                if (sequence_natural_less(a, b) && sequence_natural_less(b, c)) {
                     EXPECT_TRUE(sequence_natural_less(a, c))
                         << "transitive: " << a << " / " << b << " / " << c;
+                }
                 // Transitivity of incomparability -- the axiom the tie-break
                 // is actually there to satisfy.
                 const bool ab = !sequence_natural_less(a, b) && !sequence_natural_less(b, a);
@@ -457,11 +459,12 @@ TEST(SequenceCapability, ReadSupportsTimeImpliesAMetadataReader) {
     // this catch a *future* drift, not just today's set.
     for (const auto& [fmt, reader] : meshioplusplus::registry_readers()) {
         (void)reader;
-        if (meshioplusplus::seq_format_may_have_steps(fmt))
+        if (meshioplusplus::seq_format_may_have_steps(fmt)) {
             EXPECT_GT(meshioplusplus::registry_metadata_readers().count(fmt), 0u)
                 << "format '" << fmt
                 << "': seq_format_may_have_steps() claims time capability with no "
                 << "registry_metadata_readers() entry to back it";
+        }
     }
 }
 

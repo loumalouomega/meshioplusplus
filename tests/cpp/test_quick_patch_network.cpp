@@ -104,8 +104,9 @@ TEST(QuickPatchNetwork, TheCageInEveryExtraordinaryMode) {
         std::size_t good = 0;
         for (const auto& q : n.mPatches) {
             good += q.mOk ? 1 : 0;
-            if (!q.mOk)
+            if (!q.mOk) {
                 EXPECT_NE(q.mReason, FitCadDemotionReason::None);
+            }
         }
         EXPECT_LT(pn_g0_gap(l, n), 1e-9) << static_cast<int>(ev);
         EXPECT_GT(n.mNumExtraordinary, 0U);
@@ -125,8 +126,9 @@ TEST(QuickPatchNetwork, ATorusAndTheHoodAreDeterministic) {
     const detail::PatchNetwork tn = detail::patch_network_fit(t.mPts, t.mTris, tl, to);
     EXPECT_LT(pn_g0_gap(tl, tn), 1e-9);
     for (const auto& q : tn.mPatches)
-        if (!q.mOk)
+        if (!q.mOk) {
             EXPECT_NE(q.mReason, FitCadDemotionReason::None);
+        }
 
     const PnTestPatch top = pn_patch(analytic::hood_box(10, true), true);
     const detail::QuadLayout l = quick_layout(top, 0.8);

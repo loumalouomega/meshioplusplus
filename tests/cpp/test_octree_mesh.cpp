@@ -154,8 +154,9 @@ TEST(OctreeMesh, SurrogateFacesHaveNoInsideCellAcrossThem) {
             bool contains = true;
             for (std::size_t k = 0; k < 3; ++k)
                 contains = contains && probe[k] > boxes[n].mLo[k] && probe[k] < boxes[n].mHi[k];
-            if (contains)
+            if (contains) {
                 EXPECT_FALSE(is_in[n]) << "cell " << cell << " facet " << f;
+            }
         }
     }
 }
@@ -200,8 +201,9 @@ TEST(OctreeMesh, HangingNodesAndDistancesEqualBruteForces) {
     for (std::size_t i = 0; i < pts.size(); ++i) {
         const double w = mio::detail::fast_winding(tree, pts[i], 0.0);
         EXPECT_DOUBLE_EQ(std::abs(d[i]), hits[i].mDistance);
-        if (std::abs(w - 0.5) > 0.2)
+        if (std::abs(w - 0.5) > 0.2) {
             EXPECT_EQ(d[i] < 0.0, w > 0.5) << "point " << i;
+        }
         for (std::size_t k = 0; k < 3; ++k)
             EXPECT_EQ(cp[i * 3 + k], hits[i].mPoint[k]);
     }
@@ -226,8 +228,9 @@ TEST(OctreeMesh, RegionsAndFillsAgree) {
     const auto lv = all.mMesh.CellData(mio::kOctreeLevelName, 0).As<std::int64_t>();
     const auto ct = all.mMesh.CellData(mio::kOctreeCutName, 0).As<std::int64_t>();
     for (std::size_t n = 0; n < static_cast<std::size_t>(all.mNumCells); ++n)
-        if (ct[n])
+        if (ct[n]) {
             EXPECT_GE(lv[n], all.mMaxLevel - 1);
+        }
     EXPECT_EQ(all.mLeavesPerLevel.size(), static_cast<std::size_t>(all.mMaxLevel) + 1);
 }
 
@@ -259,8 +262,9 @@ TEST(OctreeMesh, SizesFollowTheirCriteria) {
     const auto pb = om_boxes(pr.mMesh);
     const auto pc = pr.mMesh.CellData(mio::kOctreeCutName, 0).As<std::int64_t>();
     for (std::size_t n = 0; n < pb.size(); ++n)
-        if (pc[n])
+        if (pc[n]) {
             EXPECT_LE(pb[n].mHi[0] - pb[n].mLo[0], 0.125 / 4.0 * 1.0001);
+        }
     EXPECT_GT(pr.mNumInside, 0);
 }
 

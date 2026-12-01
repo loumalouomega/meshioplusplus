@@ -222,8 +222,9 @@ TEST(BucketTable, ManyBucketsExerciseTheProbeSequence) {
                 BucketView got(nullptr, 0);
                 const bool found = table.Find(key, got);
                 ASSERT_EQ(found, expected != nullptr) << x << ',' << y << ',' << z;
-                if (found)
+                if (found) {
                     ASSERT_EQ(std::vector<std::int64_t>(got.begin(), got.end()), *expected);
+                }
             }
     expect_same_traversals(boxes, 0, 14, 0, rng);
 }

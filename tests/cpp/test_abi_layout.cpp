@@ -329,9 +329,18 @@ MIO_ABI_LAYOUT(meshioplusplus::TetMeshRegionRequest, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TetMeshRegionResult, 56, 8);
 // ABI 47: `mKeepsBoundary` (`bool`) appended, 96 -> 104, offset 96 pinned.
 MIO_ABI_LAYOUT(meshioplusplus::TetMesherProvider, 104, 8);
+// TetMesherProvider holds a std::function (non-standard-layout); offsetof is
+// conditionally supported there and GCC/Clang/MSVC all honour it.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Winvalid-offsetof"
+#endif
 static_assert(
     offsetof(meshioplusplus::TetMesherProvider, mKeepsBoundary) == 96,
     "meshio++ ABI: TetMesherProvider::mKeepsBoundary moved (ABI 47 placed it at offset 96)");
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 // ABI 38 (roadmap 7.7.3): the quad remesher (two strings and a function), its
 // request (two vectors, the target, four flags and the seed) and result (three
 // vectors).

@@ -149,8 +149,9 @@ TEST(FitCadModes, NativeCoupledG1Solve) {
             EXPECT_GT(cp.mMaxG1AngleAtEvDeg, 0.0);
         else
             EXPECT_EQ(cp.mMaxG1AngleAtEvDeg, 0.0);
-        if (cp.mStepRoundTripChecked && sw.mFacetAreaFraction == 0.0)
+        if (cp.mStepRoundTripChecked && sw.mFacetAreaFraction == 0.0) {
             EXPECT_TRUE(cp.mStepRoundTripValid);
+        }
         // Off, nothing is coupled.
         EXPECT_EQ(sw.mNumCoupledRegions, 0);
     }
@@ -504,8 +505,9 @@ TEST(FitCadModes, DegeneratePatchesDemoteWithAReason) {
     o.mFreeformMode = FitCadFreeformMode::Auto;
     const FitCadResult r = fit_cad(skin, "", o);
     for (const FitCadFaceRecord& f : r.mFaces)
-        if (f.mFace < 0)
+        if (f.mFace < 0) {
             EXPECT_NE(f.mDemotionReason, FitCadDemotionReason::None);
+        }
 }
 
 // The re-segmentation rung: a hood whose segmentation missed the creases
@@ -886,8 +888,9 @@ TEST(FitCadModes, FacetAreaTable) {
             EXPECT_LE(r.mFacetAreaFraction, legacy.mFacetAreaFraction + 1e-12) << f.mName << " " << k;
             // Every record of a patch that is not a face says why.
             for (const FitCadFaceRecord& rec : r.mFaces)
-                if (rec.mFace < 0)
+                if (rec.mFace < 0) {
                     EXPECT_NE(rec.mDemotionReason, FitCadDemotionReason::None) << f.mName;
+                }
             frac[k++] = r.mFacetAreaFraction;
             if (mode == FitCadFreeformMode::Network)
                 std::printf("  (network: %lld patches, %lld edges, %lld EVs, G1 %.2f deg, %lld adaptive)\n",

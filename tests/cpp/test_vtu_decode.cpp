@@ -65,8 +65,9 @@ NDArray vd_reference(const std::string& rText, std::size_t hsz, det::VtkCodec co
 void vd_expect_same(const NDArray& rA, const NDArray& rB) {
     ASSERT_EQ(rA.Shape(), rB.Shape());
     ASSERT_EQ(rA.Dtype(), rB.Dtype());
-    if (rA.Nbytes() > 0)  // an empty array's Data() may be null
+    if (rA.Nbytes() > 0) {  // an empty array's Data() may be null
         EXPECT_EQ(0, std::memcmp(rA.Data(), rB.Data(), rA.Nbytes()));
+    }
 }
 
 }  // namespace
@@ -88,8 +89,9 @@ TEST(VtuDecode, Base64WindowsMatchTheWholeDecode) {
             const std::size_t end = std::min(hi, raw.size());
             for (std::size_t k = lo; k < end; ++k)
                 ASSERT_EQ(out[k - lo], raw[k]) << lo << " " << hi << " " << k;
-            if (end >= lo)
+            if (end >= lo) {
                 EXPECT_EQ(out[end - lo], 0xAB);  // nothing written past the window
+            }
         }
 }
 

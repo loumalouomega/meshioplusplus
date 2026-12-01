@@ -604,8 +604,9 @@ TEST(Cdt2dRefine, AdversarialDomainsTerminateUnderMaxPoints) {
             for (std::size_t k = 0; k < t.mTriangles.size(); ++k)
                 bad += triangle_min_angle(t, k) < 25.0 - 1e-9;
             EXPECT_EQ(std::int64_t(bad), t.mRefine.mNumForced);
-            if (bad > 0)
+            if (bad > 0) {
                 EXPECT_FALSE(t.mRefine.mSmallAngles.empty());
+            }
         }
     }
 }
@@ -660,11 +661,13 @@ TEST(Cdt2dRefine, SmallInputAnglesAreReportedAndTheirTrianglesLeft) {
             }
             // The other sharp corner (2, 2)-(1.8 cos, 1.8 sin)-... is not at
             // the origin: those triangles are attributed to it instead.
-            if (!holds && sides != 3)
+            if (!holds && sides != 3) {
                 EXPECT_EQ(t.mRefine.mSmallAngles.size(), 2u) << "phi " << phi;
+            }
         }
-        if (seen_min < 180.0)
+        if (seen_min < 180.0) {
             EXPECT_NEAR(forced_min, seen_min, 1e-9);
+        }
     }
 }
 
@@ -801,10 +804,11 @@ TEST(Cdt2dRefine, MoveVertexRefusesAnInversionAndKeepsDelaunay) {
         EXPECT_GT(o, 0.0);
         area += 0.5 * o;
         for (std::int64_t v = mio::detail::Cdt2d::kFirstVertex; v < cdt.NumVertices(); ++v)
-            if (v != t[0] && v != t[1] && v != t[2])
+            if (v != t[0] && v != t[1] && v != t[2]) {
                 EXPECT_LE(mio::detail::incircle(cdt.Point(t[0]).data(), cdt.Point(t[1]).data(),
                                                 cdt.Point(t[2]).data(), cdt.Point(v).data()),
                           0.0);
+            }
     }
     EXPECT_NEAR(area, 16.0, 1e-12);
 }

@@ -348,8 +348,9 @@ TEST(SurfaceDistance, SphereDistanceMatchesTheAnalyticFieldWithinTessellationErr
     for (std::size_t i = 0; i < queries.size(); ++i) {
         const double want = d::vec3_norm(queries[i]) - r;
         EXPECT_NEAR(v[i], want, tol) << "at index " << i;
-        if (std::fabs(want) > tol)
+        if (std::fabs(want) > tol) {
             EXPECT_EQ(v[i] < 0.0, want < 0.0) << "sign at index " << i;
+        }
     }
 }
 

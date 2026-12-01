@@ -123,8 +123,9 @@ TEST(Octree, MaxLevelLeavesOnlyWhereTheSkinCuts) {
     const std::int64_t* level = cell_data_i64(r.mMesh, meshioplusplus::kOctreeLevelName);
     const std::int64_t* cut = cell_data_i64(r.mMesh, meshioplusplus::kOctreeCutName);
     for (std::int64_t n = 0; n < r.mNumLeaves; ++n)
-        if (cut[n])
+        if (cut[n]) {
             EXPECT_EQ(level[n], 4);
+        }
     EXPECT_EQ(r.mFinestLevel, 4);
 }
 
@@ -183,8 +184,9 @@ TEST(Octree, FaceBalanceHolds) {
                          boxes[b].lo[k] < boxes[a].hi[k] - eps)
                     ++overlap;
             }
-            if (touching == 1 && overlap == 2)
+            if (touching == 1 && overlap == 2) {
                 EXPECT_LE(std::llabs(level[a] - level[b]), 1);
+            }
         }
 }
 

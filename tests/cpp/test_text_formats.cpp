@@ -304,7 +304,7 @@ TEST(Tecplot, NonTransientMultiZoneConcatenatesAllZones) {
     const mt::Mesh out = meshioplusplus::read_tecplot(path);
     EXPECT_EQ(out.NumPoints(), 6u);
     std::size_t num_blocks = 0;
-    for (const auto cb : out.CellRange())
+    for ([[maybe_unused]] const auto cb : out.CellRange())
         ++num_blocks;
     EXPECT_EQ(num_blocks, 2u);
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(out.Points(), 0), 0.0);

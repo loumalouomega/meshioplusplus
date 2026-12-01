@@ -396,8 +396,9 @@ TEST(MeshCadGivenSizes, AFaceMeshesAtItsGivenSize) {
     // The field grows at most grading - 1 = 0.5 per unit length (the faces
     // across the box are 1 away), and never past target_size.
     for (std::int64_t f = 0; f < 6; ++f)
-        if (f != 1)
+        if (f != 1) {
             EXPECT_GT(median_edge_on(r.mMesh, f), 0.1) << f;
+        }
 
     const auto edges = faces_of_edges(box);
     std::int64_t shared = -1, neighbour = -1;

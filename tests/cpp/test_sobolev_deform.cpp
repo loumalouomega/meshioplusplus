@@ -277,9 +277,10 @@ TEST(SobolevDeform, FixedPointsDoNotMove) {
     for (std::size_t i = 0; i < n; ++i) {
         const bool rim =
             a[i * 3] == 0.0 || a[i * 3] == 5.0 || a[i * 3 + 1] == 0.0 || a[i * 3 + 1] == 5.0;
-        if (rim || i == 3 || i == 7)
+        if (rim || i == 3 || i == 7) {
             for (std::size_t k = 0; k < 3; ++k)
                 EXPECT_EQ(a[i * 3 + k], b[i * 3 + k]) << "point " << i;
+        }
     }
     // A mis-sized mask is refused by name.
     o.mFixedPoints.assign(n + 1, 0);

@@ -936,6 +936,11 @@ function(meshioplusplus_target_warnings target)
     # beside a `const JsonValue&` parameter); GCC 14 narrowed the heuristic.
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
       list(APPEND _cxx_only_flags -Wno-dangling-reference)
+      # GCC < 14 also warns for a designated initializer that leaves members at their
+      # default (`{.mDensity = 2.0}`), the idiom the option structs are built for, and
+      # reports -Warray-bounds inside libstdc++'s sort and heap headers for small
+      # std::array keys (GCC bug 105329 and its duplicates).
+      list(APPEND _cxx_only_flags -Wno-missing-field-initializers -Wno-array-bounds)
     endif()
     if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS)
       list(APPEND _flags -Werror)

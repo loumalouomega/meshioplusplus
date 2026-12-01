@@ -78,9 +78,10 @@ TEST(CurvedTriangle, TheShapeFunctionsInterpolateTheirNodes) {
         }
         for (const double xi : {0.0, 0.2, 0.7})
             for (const double eta : {0.0, 0.1, 0.3})
-                if (xi + eta <= 1.0)
+                if (xi + eta <= 1.0) {
                     EXPECT_NEAR(mdt::curved_triangle_jacobian(order, ref.data(), kUp, xi, eta), 1.0,
                                 1e-13);
+                }
         const auto c = mdt::curved_triangle_check(order, ref.data(), kUp);
         EXPECT_TRUE(c.mValid);
         EXPECT_TRUE(c.mDecided);

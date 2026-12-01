@@ -122,8 +122,9 @@ TEST(FitCurves, APlateWithAHoleIsFourLinesAndACircle) {
     EXPECT_EQ(r.mNumCircles, 1);
     EXPECT_EQ(r.mNumArcs, 0);
     for (const SketchPiece& p : r.mPieces)
-        if (p.mType == SketchPieceType::Circle)
+        if (p.mType == SketchPieceType::Circle) {
             EXPECT_NEAR(p.mRadius, 0.5, 1e-9);
+        }
 }
 
 TEST(FitCurves, SnappingAndRefusals) {

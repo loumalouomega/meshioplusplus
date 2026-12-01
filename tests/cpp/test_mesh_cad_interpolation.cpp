@@ -512,9 +512,10 @@ TEST(MeshCadInterpolation, CurvedElementsConvergeFaster) {
                         << r_c.mName << ", order " << order << ", h " << h;
                 }
                 // A higher order is more accurate at every size.
-                if (!previous.empty())
+                if (!previous.empty()) {
                     EXPECT_LT(errors[k][0], previous[k][0])
                         << r_c.mName << ", order " << order << ", h " << h;
+                }
             }
             previous = errors;
         }
@@ -555,8 +556,9 @@ TEST(MeshCadInterpolation, PoleRingsLiftTheWholeSphere) {
                 EXPECT_GT(std::log2(errors[k - 1][0] / errors[k][0]),
                           min_l2_order[static_cast<std::size_t>(order - 1)])
                     << "order " << order << ", h " << h;
-                if (order == 1)
+                if (order == 1) {
                     EXPECT_GT(std::log2(errors[k - 1][1] / errors[k][1]), 1.6) << "h " << h;
+                }
             }
         }
     }

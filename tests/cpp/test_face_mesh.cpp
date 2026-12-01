@@ -422,8 +422,9 @@ TEST(FaceMesh, IsDeterministicAcrossThreadCounts) {
     // and the pairing is sane on a structured grid: interior faces have two
     // cells, and owner < neighbour falls out of the ascending dedup order.
     for (std::size_t i = 0; i < a.NumFaces(); ++i)
-        if (a.mNeighbour[i] >= 0)
+        if (a.mNeighbour[i] >= 0) {
             EXPECT_LT(a.mOwner[i], a.mNeighbour[i]);
+        }
 }
 
 TEST(FaceMesh, FaceLookupFindsAFaceByItsCornerSetInAnyOrder) {

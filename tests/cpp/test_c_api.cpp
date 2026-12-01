@@ -9434,7 +9434,7 @@ TEST(CApi, TheReverseEngineeringLoop) {
         int32_t kind = -1, forced = -1;
         ASSERT_EQ(mio_constrain_primitives_relation(k, &a, &b, &kind, nullptr, nullptr, &forced),
                   MIO_OK);
-        EXPECT_FALSE((a == 0 && b == 1 || a == 1 && b == 0) && kind == MIO_RELATION_PARALLEL);
+        EXPECT_FALSE(((a == 0 && b == 1) || (a == 1 && b == 0)) && kind == MIO_RELATION_PARALLEL);
         EXPECT_EQ(forced, 0);
     }
     EXPECT_EQ(mio_constrain_primitives(box, nullptr, &cr), nullptr);  // no fit:patch_* table

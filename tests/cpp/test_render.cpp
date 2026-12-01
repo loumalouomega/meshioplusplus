@@ -465,8 +465,9 @@ TEST(RenderPng, IsByteIdenticalAndRejectsBadLevels) {
     const Frame f = render(cube_quads(), RenderOptions());
     EXPECT_EQ(encode_png(f), encode_png(f));
     EXPECT_THROW(encode_png(f, 10), std::invalid_argument);
-    if (detail::zlib_available())
+    if (detail::zlib_available()) {
         EXPECT_LT(encode_png(f, 9).size(), encode_png(f).size());
+    }
 }
 
 TEST(RenderSnapshot, AsciicastIsReproducible) {

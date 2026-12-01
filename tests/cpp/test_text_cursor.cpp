@@ -239,7 +239,7 @@ TEST(TextCursor, SharedLineAndRecordPositioning) {
 }
 
 TEST(TextCursor, GetlineMatchesTheStream) {
-    for (const std::string text :
+    for (const std::string& text :
          {std::string(""), std::string("a"), std::string("a\n"), std::string("a\nb"),
           std::string("\n\n"), std::string("a,b,,c"), std::string("x\r\ny\r\n")})
         for (const char delim : {'\n', ','}) {
@@ -250,14 +250,15 @@ TEST(TextCursor, GetlineMatchesTheStream) {
                 std::getline(ref, a, delim);
                 getline(got, b, delim);
                 ASSERT_EQ(static_cast<bool>(ref), static_cast<bool>(got)) << text << " #" << k;
-                if (ref)
+                if (ref) {
                     ASSERT_EQ(a, b) << text << " #" << k;
+                }
             }
         }
 }
 
 TEST(TextCursor, SplittingMatchesGetlineAndStreams) {
-    for (const std::string text :
+    for (const std::string& text :
          {std::string(""), std::string("a"), std::string("a\n"), std::string("a\nb"),
           std::string("\n\n"), std::string("x\r\ny\r\n")}) {
         std::istringstream in(text);
@@ -293,8 +294,9 @@ TEST(TextCursor, TokenParsesMatchTheCLibrary) {
         std::int64_t v = 0;
         const bool whole = !tok.empty() && end == tok.c_str() + tok.size();
         EXPECT_EQ(det::parse_int_token(tok, v), whole) << tok;
-        if (whole)
+        if (whole) {
             EXPECT_EQ(v, ll) << tok;
+        }
     }
 }
 

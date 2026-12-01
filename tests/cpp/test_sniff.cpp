@@ -18,7 +18,9 @@
 // Tests for content-based format sniffing (conservative signature matching).
 
 // System includes
+#include <cstdint>
 #include <cstdio>
+#include <random>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -31,8 +33,18 @@
 
 namespace {
 
+// A unique path in the temporary directory (std::tmpnam draws a linker warning).
+std::string sniff_unique_path() {
+    static std::random_device device;
+    static std::uint64_t counter = 0;
+    const std::filesystem::path base = std::filesystem::temp_directory_path() /
+                                       ("mio_sniff_" + std::to_string(device()) + "_" +
+                                        std::to_string(counter++));
+    return base.string();
+}
+
 std::string write_temp(const std::string& rContents, const char* pSuffix) {
-    std::string path = std::string(std::tmpnam(nullptr)) + pSuffix;
+    std::string path = sniff_unique_path() + pSuffix;
     std::ofstream out(path, std::ios::binary);
     out.write(rContents.data(), static_cast<std::streamsize>(rContents.size()));
     out.close();
@@ -116,7 +128,7 @@ namespace {
 
 // A fresh, empty temporary directory.
 std::filesystem::path make_temp_dir(const std::string& rName) {
-    const std::filesystem::path dir = std::string(std::tmpnam(nullptr)) + "_" + rName;
+    const std::filesystem::path dir = sniff_unique_path() + "_" + rName;
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     return dir;

@@ -294,8 +294,9 @@ TEST(BoundaryLayer, APointNoDirectionSeesStaysPut) {
         const std::string type(r.mMesh.Cells(b).Type());
         EXPECT_TRUE(type == "tetra" || type == "pyramid" || type == "triangle") << type;
     }
-    if (r.mNumCells > 0)
+    if (r.mNumCells > 0) {
         EXPECT_GT(r.mMinScaledJacobian, 0.0);
+    }
     EXPECT_FALSE(r.mWarnings.empty());
 }
 
@@ -339,7 +340,7 @@ mio::Mesh plate_and_lid(double Z) {
 }
 
 /// The highest point of the layers grown from the first four points.
-double top_of_plate(const mio::Mesh& rM) {
+[[maybe_unused]] double top_of_plate(const mio::Mesh& rM) {
     const double* x = rM.Points().As<double>();
     double top = 0.0;
     for (std::size_t i = 0; i < rM.NumPoints(); ++i) {

@@ -285,8 +285,9 @@ TEST(MeshCad, SphereThroughThePoles) {
         const double ea = std::fabs(s.mArea - 4.0 * kPi * R * R);
         EXPECT_LT(ea, 0.5 * h * h * 4.0 * kPi) << h;
         EXPECT_NEAR(s.mVolume, 4.0 / 3.0 * kPi, 0.5 * h * h * 4.0) << h;
-        if (prev > 0.0)
+        if (prev > 0.0) {
             EXPECT_LT(ea, prev / 2.5);
+        }
         prev = ea;
         const double* x = r.mMesh.Points().As<double>();
         for (std::size_t i = 0; i < r.mMesh.NumPoints(); ++i)
@@ -385,8 +386,9 @@ TEST(MeshCad, UntrimmedPatchUsesItsParameterRectangle) {
             EXPECT_LE(r.mMaxEdge, 1.5 * h) << c.mR << " " << h;
             const double e = std::fabs(measure(r.mMesh).mArea - exact);
             EXPECT_LT(e, 0.5 * (h / c.mR) * (h / c.mR) * exact) << c.mR << " " << h;
-            if (prev > 0.0)
+            if (prev > 0.0) {
                 EXPECT_LT(e, prev / 2.5) << c.mR << " " << h;
+            }
             prev = e;
         }
     }
@@ -457,8 +459,9 @@ TEST(MeshCad, AClosedEdgeStartedElsewhereIsMeshed) {
             const double ea = std::fabs(s.mArea - area);
             EXPECT_LT(ea, 0.5 * h * h * area) << start << " " << h;
             EXPECT_LT(std::fabs(s.mVolume - volume), 0.5 * h * h * volume) << start << " " << h;
-            if (prev_area > 0.0)
+            if (prev_area > 0.0) {
                 EXPECT_LT(ea, prev_area / 2.5) << start;
+            }
             prev_area = ea;
         }
     }

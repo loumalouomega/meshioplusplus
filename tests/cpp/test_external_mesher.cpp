@@ -207,8 +207,9 @@ TEST(ExternalMesher, MockTetgenSuccessWithHolesAndErrorPaths) {
     EmEnvGuard g_tg_fail("MESHIOPLUSPLUS_TETGEN", fail_script);
     const auto fail_providers = meshioplusplus::providers::make_external_tet_meshers();
     for (const auto& r_p : fail_providers)
-        if (r_p.mName == "tetgen")
+        if (r_p.mName == "tetgen") {
             EXPECT_THROW(r_p.mMeshRegion(em_test_single_tet_request()), std::runtime_error);
+        }
 }
 
 TEST(ExternalMesher, MockGmshAndFtetwildSuccessAndEmptyTetErrors) {
@@ -267,8 +268,9 @@ TEST(ExternalMesher, MockGmshAndFtetwildSuccessAndEmptyTetErrors) {
     EmEnvGuard g_gm2("MESHIOPLUSPLUS_GMSH", empty_out);
     EmEnvGuard g_ft2("MESHIOPLUSPLUS_FTETWILD", empty_out);
     for (const auto& r_p : meshioplusplus::providers::make_external_tet_meshers())
-        if (r_p.mName == "gmsh" || r_p.mName == "ftetwild")
+        if (r_p.mName == "gmsh" || r_p.mName == "ftetwild") {
             EXPECT_THROW(r_p.mMeshRegion(em_test_single_tet_request()), std::runtime_error);
+        }
 }
 
 TEST(ExternalMesher, MockQuadRemeshersAndObjErrorBranches) {
@@ -332,8 +334,9 @@ TEST(ExternalMesher, MockQuadRemeshersAndObjErrorBranches) {
         const std::string bad = tmp.WriteScript("bad_qf_" + std::to_string(i), bad_bodies[i]);
         EmEnvGuard g_bad("MESHIOPLUSPLUS_QUADRIFLOW", bad);
         for (const auto& r_p : meshioplusplus::providers::make_external_quad_remeshers())
-            if (r_p.mName == "quadriflow")
+            if (r_p.mName == "quadriflow") {
                 EXPECT_THROW(r_p.mRemesh(req), std::runtime_error);
+            }
     }
 }
 

@@ -332,8 +332,9 @@ TEST(MeshCadReparam, ACollapsedPatchMeetsTheBound) {
             EXPECT_LT(x.mReparametrised[0].mConditionNumberDisc,
                       x.mReparametrised[0].mConditionNumber);
             // The area is the surface's: the plane's triangle is exactly 1.
-            if (std::string(r_c.mName) == "plane")
+            if (std::string(r_c.mName) == "plane") {
                 EXPECT_NEAR(angle_and_area(r.mMesh)[1], 1.0, 1e-12);
+            }
         }
 }
 

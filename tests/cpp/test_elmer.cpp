@@ -128,8 +128,9 @@ TEST(Elmer, ProvenanceLivesInMeshNames) {
     write_elmer(dir.string(), two_tets());
     // ElmerSolver parses only lines holding both `$` and `=`: the block holds neither `$`.
     for (const std::string& rLine : lines(dir / "mesh.names"))
-        if (rLine.rfind("! ", 0) == 0)
+        if (rLine.rfind("! ", 0) == 0) {
             EXPECT_EQ(rLine.find('$'), std::string::npos) << rLine;
+        }
     for (const fs::path& rPath : {dir, dir / "mesh.header"}) {
         const auto found = detail::read_provenance_lines(rPath.string());
         EXPECT_TRUE(found.mRecognised) << rPath;

@@ -232,8 +232,9 @@ void expect_bound_or_reported(const MeshCadSurfaceResult& rR, double MinAngle, d
     for (const auto& r_f : rR.mFaces)
         faces_below += r_f.mBelowBound ? 1 : 0;
     EXPECT_EQ(faces_below, rR.mNumFacesBelowBound);
-    if (below > 0)
+    if (below > 0) {
         EXPECT_GT(rR.mNumFacesBelowBound, 0);
+    }
 }
 
 TEST(MeshCadQuality, PlateCylinderAndSphereMeetTwentyFiveDegrees) {
@@ -301,8 +302,9 @@ TEST(MeshCadQuality, AreaAndVolumeStillConvergeAtSecondOrder) {
     for (const double h : {0.2, 0.1, 0.05}) {
         const auto r = mio::mesh_cad_surface(brep_solids::sphere(1.0), quality(h, 25.0));
         const double ev = std::fabs(measure(r.mMesh).mVolume - sphere_volume);
-        if (prev > 0.0)
+        if (prev > 0.0) {
             EXPECT_LT(ev, prev / 2.5) << h;
+        }
         prev = ev;
     }
 }
@@ -571,8 +573,9 @@ TEST(MeshCadQuality, TheHistogramCountsEveryAngle) {
     std::int64_t total = 0;
     for (std::size_t b = 0; b < mio::kMeshCadAngleBins; ++b) {
         total += r.mAngleHistogram[b];
-        if (b < 2)
+        if (b < 2) {
             EXPECT_EQ(r.mAngleHistogram[b], 0) << b;  // nothing under 20 degrees
+        }
     }
     EXPECT_EQ(total, 3 * r.mNumTriangles);
     EXPECT_EQ(r.mNumCurvedStraightened, 0);

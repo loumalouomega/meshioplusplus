@@ -89,9 +89,10 @@ TEST(Untangle, TetCubeWithANodePushedThroughAFace) {
         bool boundary = false;
         for (int k = 0; k < 3; ++k)
             boundary = boundary || a[3 * i + k] == 0.0 || a[3 * i + k] == 1.0;
-        if (boundary)
+        if (boundary) {
             for (int k = 0; k < 3; ++k)
                 EXPECT_EQ(a[3 * i + k], b[3 * i + k]);
+        }
     }
 }
 

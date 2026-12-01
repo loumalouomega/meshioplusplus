@@ -272,8 +272,9 @@ TEST(ChunkedParse, ChunkLinesCutsAfterNewlines) {
     EXPECT_EQ(cuts.back(), text.size());
     std::vector<std::string_view> joined;
     for (std::size_t c = 0; c + 1 < cuts.size(); ++c) {
-        if (c + 2 < cuts.size())
+        if (c + 2 < cuts.size()) {
             EXPECT_EQ(text[cuts[c + 1] - 1], '\n');
+        }
         for (std::string_view l :
              det::split_lines(std::string_view(text).substr(cuts[c], cuts[c + 1] - cuts[c])))
             joined.push_back(l);
