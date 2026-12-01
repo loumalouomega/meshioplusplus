@@ -238,9 +238,9 @@ Mesh read_avsucd(const std::string& rPath) {
             }
             names.push_back(clean);
             arrays.emplace_back(DType::Float64,
-                                sizes[i] == 1 ? std::vector<std::size_t>{(std::size_t)num_entities}
-                                              : std::vector<std::size_t>{(std::size_t)num_entities,
-                                                                         (std::size_t)sizes[i]});
+                                sizes[i] == 1 ? std::vector<std::size_t>{static_cast<std::size_t>(num_entities)}
+                                              : std::vector<std::size_t>{static_cast<std::size_t>(num_entities),
+                                                                         static_cast<std::size_t>(sizes[i])});
         }
         std::vector<std::string_view> row;  // reused
         for (long long e = 0; e < num_entities; ++e) {

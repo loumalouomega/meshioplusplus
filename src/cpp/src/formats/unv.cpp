@@ -1809,8 +1809,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
         std::snprintf(buf, sizeof(buf), "%10zu%10d%10d%10d\n", k + 1, 1, 1, 11);
         f << buf;
         for (int c = 0; c < 3; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[k * pdim + c] : 0.0;
-            detail::snprintf_c(buf, sizeof(buf), "%25.16E", v);
+            double inner_v = c < static_cast<int>(pdim) ? point_values[k * pdim + c] : 0.0;
+            detail::snprintf_c(buf, sizeof(buf), "%25.16E", inner_v);
             f << buf;
         }
         f << "\n";
@@ -2014,7 +2014,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::vector<double> keep_flat;
             for (std::size_t r = 0; r < rLabels.size(); ++r) {
                 const double* row = rFlat.data() + r * row_vals;
-                if (std::all_of(row, row + row_vals, [](double v) { return std::isnan(v); }))
+                if (std::all_of(row, row + row_vals, [](double inner_v) { return std::isnan(inner_v); }))
                     continue;
                 keep_labels.push_back(rLabels[r]);
                 keep_flat.insert(keep_flat.end(), row, row + row_vals);
@@ -2081,8 +2081,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             }
             std::snprintf(buf, sizeof(buf), "%10zu%10zu", ints.size(), reals.size());
             f << buf;
-            for (std::int64_t v : ints) {
-                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(v));
+            for (std::int64_t inner_v : ints) {
+                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
             f << "\n";
@@ -2138,8 +2138,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                     r12[0] = time;
                     break;
             }
-            for (std::int64_t v : r10) {
-                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(v));
+            for (std::int64_t inner_v : r10) {
+                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
             f << "\n         0         0\n";

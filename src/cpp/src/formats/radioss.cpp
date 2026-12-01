@@ -1350,10 +1350,10 @@ Mesh read_radioss(const std::string& rPath) {
                 const bool any = s.mKind == "BOX2";
                 const std::int64_t box = s.mIds.empty() ? 0 : s.mIds[0];
                 auto inside = [&](const std::vector<std::int64_t>& rPts) {
-                    std::size_t n = 0;
+                    std::size_t inner_n = 0;
                     for (std::int64_t p : rPts)
-                        n += in_box(box, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1 : 0;
-                    return any ? n > 0 : n == rPts.size();
+                        inner_n += in_box(box, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1 : 0;
+                    return any ? inner_n > 0 : inner_n == rPts.size();
                 };
                 if (s.mMode == "EXT" && !counted) {
                     for (std::size_t c = 0; c < cell_dim.size(); ++c)

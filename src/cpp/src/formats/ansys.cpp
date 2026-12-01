@@ -554,8 +554,8 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
                 }
                 const std::size_t before = faces.size();
                 fluent_face_rows(values, count, face_type, zone, bc, faces);
-                for (std::size_t k = before; k < faces.size(); ++k)
-                    faces[k].mId = first + static_cast<std::int64_t>(k - before);
+                for (std::size_t inner_k = before; inner_k < faces.size(); ++inner_k)
+                    faces[inner_k].mId = first + static_cast<std::int64_t>(inner_k - before);
             } else {
                 const std::int64_t zone_type = head[3];
                 const std::int64_t element_type = head.size() > 4 ? head[4] : 0;

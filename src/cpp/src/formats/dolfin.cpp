@@ -303,7 +303,7 @@ void write_dolfin(const std::string& rPath, const Mesh& rMesh) {
         const char* type = is_float ? "float" : "int";
         cf << "<dolfin><mesh_function type=\"" << type << "\" dim=\"" << Dim << "\" size=\"" << sz
            << "\">";
-        std::size_t idx = 0;
+        std::size_t inner_idx = 0;
         for (const NDArray* pArr : rBlocks) {
             const std::size_t n = pArr->Shape().empty() ? 0 : pArr->Shape()[0];
             std::optional<detail::DoubleView> reals;
@@ -312,8 +312,8 @@ void write_dolfin(const std::string& rPath, const Mesh& rMesh) {
                 reals.emplace(*pArr);
             else
                 ints.emplace(*pArr);
-            for (std::size_t k = 0; k < n; ++k, ++idx) {
-                cf << "<entity index=\"" << idx << "\" value=\"";
+            for (std::size_t k = 0; k < n; ++k, ++inner_idx) {
+                cf << "<entity index=\"" << inner_idx << "\" value=\"";
                 if (is_float) {
                     detail::snprintf_c(buf, sizeof(buf), "%.17g", (*reals)[k]);
                     cf << buf;

@@ -2070,24 +2070,24 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             pending.clear();
             for (const auto& r_e : judge) {
                 Side& r_side = sides.at(r_e);
-                const auto& r_s = r_side.mApex;
+                const auto& inner_r_s = r_side.mApex;
                 if (was_touched(r_e.first) && was_touched(r_e.second)) {
                     pending.insert(r_e);
                     continue;
                 }
-                const std::array<std::int64_t, 4> quad{r_e.first, r_e.second, r_s[0], r_s[1]};
+                const std::array<std::int64_t, 4> quad{r_e.first, r_e.second, inner_r_s[0], inner_r_s[1]};
                 if (r_side.mKept == quad)
                     continue;
-                if (r_s[0] < 0 || r_s[1] < 0 ||
+                if (inner_r_s[0] < 0 || inner_r_s[1] < 0 ||
                     std::binary_search(fixed.begin(), fixed.end(),
                                        std::array<std::int64_t, 2>{r_e.first, r_e.second})) {
                     r_side.mKept = quad;
                     continue;
                 }
-                const detail::Cdt2d::Tri t1{r_s[0], r_e.first, r_e.second};
-                const detail::Cdt2d::Tri t2{r_s[1], r_e.second, r_e.first};
-                const detail::Cdt2d::Tri n1{r_s[0], r_e.first, r_s[1]};
-                const detail::Cdt2d::Tri n2{r_s[0], r_s[1], r_e.second};
+                const detail::Cdt2d::Tri t1{inner_r_s[0], r_e.first, r_e.second};
+                const detail::Cdt2d::Tri t2{inner_r_s[1], r_e.second, r_e.first};
+                const detail::Cdt2d::Tri n1{inner_r_s[0], r_e.first, inner_r_s[1]};
+                const detail::Cdt2d::Tri n2{inner_r_s[0], inner_r_s[1], r_e.second};
                 std::array<std::int64_t, 3> i1{}, i2{}, j1{}, j2{};
                 if (flip_exempt(t1, i1) || flip_exempt(t2, i2) || flip_exempt(n1, j1) ||
                     flip_exempt(n2, j2)) {
@@ -3137,7 +3137,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                               h >
                           1e-9);
         }
-        const double bound = planar ? detail::cdt2d_lop_bound_deg(turning) : 0.0;
+        const double inner_bound = planar ? detail::cdt2d_lop_bound_deg(turning) : 0.0;
         for (const auto& r_l : refined.mLopped) {
             MeshCadLoppedCorner c;
             c.mFace = r_rec.mFace;
@@ -3146,15 +3146,15 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             c.mLfs0 = r_l.mLfs0;
             c.mLopRadius = r_l.mRadius;
             c.mTurningDeg = turning * (180.0 / kMcadPi);
-            c.mStatedBoundDeg = bound;
+            c.mStatedBoundDeg = inner_bound;
             c.mNumForced = r_l.mNumForced;
             c.mMinForcedDeg = r_l.mMinForcedDeg;
             c.mWithinTwoRadii = r_l.mWithinTwoRadii;
             if (!planar)
                 c.mReason = "the face is curved; Corollary 3 is proved for a planar domain";
-            else if (!(bound > 0.0))
+            else if (!(inner_bound > 0.0))
                 c.mReason = "a boundary piece turns more than 60 degrees";
-            else if (!(rQ.mMinAngleDeg < bound))
+            else if (!(rQ.mMinAngleDeg < inner_bound))
                 c.mReason = "min_angle is not under the bound for the face's turning";
             else if (rF.mRefineBudgetReached || refined.mBudgetReached ||
                      refined.mNumUnresolved > 0)
@@ -4325,8 +4325,8 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                     std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
                     // Each sliver glued on in the order it joined, along the
                     // edges it shares with the faces glued before it.
-                    for (std::size_t i = 0; i < r_f.mMergedSlivers.size() && why.empty(); ++i) {
-                        const std::size_t s = r_f.mMergedSlivers[i];
+                    for (std::size_t inner_i = 0; inner_i < r_f.mMergedSlivers.size() && why.empty(); ++inner_i) {
+                        const std::size_t s = r_f.mMergedSlivers[inner_i];
                         McadFace& r_sl = faces[s];
                         detail::McadCoarseMesh cs;
                         mcad_mesh_face(r_sl, rBrep.mFaces[s], uses, traces, boundary, rOptions,
@@ -4337,7 +4337,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                             break;
                         }
                         std::set<std::int64_t> shared;
-                        for (const std::size_t e : r_f.mSharedEdges[i])
+                        for (const std::size_t e : r_f.mSharedEdges[inner_i])
                             for (const std::size_t u : edges[e].mUses)
                                 shared.insert(uses[u].mIds.begin(), uses[u].mIds.end());
                         glued = mcad_glue(glued, cs, shared, why);
@@ -5038,9 +5038,9 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         // corner's radius is that split's own distance.
                         const detail::TrimTrace& r_tr = *traces[r_e.mMaster];
                         const auto& r_fr = r_e.mSamples.mFractions;
-                        const std::int64_t corner_id =
+                        const std::int64_t inner_corner_id =
                             uses[r_e.mMaster].mIds[p_lop->mEnd == 1 ? piece : piece + 1];
-                        const Vec3 corner = boundary[static_cast<std::size_t>(corner_id)];
+                        const Vec3 corner = boundary[static_cast<std::size_t>(inner_corner_id)];
                         const auto at_fraction = [&](double A) {
                             const double f = (1.0 - A) * r_fr[piece] + A * r_fr[piece + 1];
                             return r_tr.Point(r_tr.ParamAtLength(f * r_e.mSamples.mLength));
@@ -5053,13 +5053,13 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         // rule's, not split here.
                         if (!(from_corner(1.0) > p_lop->mDistance))
                             continue;
-                        double lo = 0.0;
-                        double hi = 1.0;
-                        for (int k = 0; k < 64 && hi - lo > 1e-15; ++k) {
-                            const double mid = 0.5 * (lo + hi);
-                            (from_corner(mid) < p_lop->mDistance ? lo : hi) = mid;
+                        double inner_lo = 0.0;
+                        double inner_hi = 1.0;
+                        for (int k = 0; k < 64 && inner_hi - inner_lo > 1e-15; ++k) {
+                            const double mid = 0.5 * (inner_lo + inner_hi);
+                            (from_corner(mid) < p_lop->mDistance ? inner_lo : inner_hi) = mid;
                         }
-                        const double b = 0.5 * (lo + hi);
+                        const double b = 0.5 * (inner_lo + inner_hi);
                         a = p_lop->mEnd == 1 ? b : 1.0 - b;
                         const double d = from_corner(b);
                         auto [it, fresh] = lop_radius.emplace(corner, d);
@@ -5140,10 +5140,10 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                     piece_edge.push_back(e);
                     // Order 3's two nodes keep their order: each slides in
                     // its own half of the piece.
-                    const double lo = order == 3 && j == 1 ? 0.5 : 0.05;
-                    const double hi = order == 3 && j == 0 ? 0.5 : 0.95;
+                    const double inner_lo = order == 3 && j == 1 ? 0.5 : 0.05;
+                    const double inner_hi = order == 3 && j == 0 ? 0.5 : 0.95;
                     piece_frac.push_back(
-                        {f0 + d * double(j + 1) / double(order), f0 + lo * d, f0 + hi * d});
+                        {f0 + d * double(j + 1) / double(order), f0 + inner_lo * d, f0 + inner_hi * d});
                 }
             }
         }
@@ -5316,9 +5316,9 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                 continue;
             std::array<std::int64_t, 10> el{};
             el.fill(-1);
-            std::size_t slot = 0;
-            for (; slot < 3; ++slot)
-                el[slot] = tri[slot];
+            std::size_t inner_slot = 0;
+            for (; inner_slot < 3; ++inner_slot)
+                el[inner_slot] = tri[inner_slot];
             for (std::size_t k = 0; k < 3; ++k) {
                 const McadFace::CurvedEdge& r_c = r_f.mCurvedEdges[t][k];
                 std::array<std::int64_t, 2> ids{-1, -1};
@@ -5339,10 +5339,10 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                             high_base[f] + r_c.mNodes[static_cast<std::size_t>(j)];
                 }
                 for (int j = 0; j + 1 < order; ++j)
-                    el[slot++] = ids[static_cast<std::size_t>(j)];
+                    el[inner_slot++] = ids[static_cast<std::size_t>(j)];
             }
             if (order == 3)
-                el[slot] = high_base[f] + r_f.mCurvedCentre[t];
+                el[inner_slot] = high_base[f] + r_f.mCurvedCentre[t];
             curved.push_back(el);
             curved_normal.push_back(r_f.mCurvedNormal[t]);
             // The face whose surface holds it: a merged pair's triangle
@@ -5682,21 +5682,21 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             quad_geo.push_back(S);
             if (!curved_quads)
                 return;
-            std::array<std::int64_t, 12> hi{};
-            hi.fill(-1);
+            std::array<std::int64_t, 12> inner_hi{};
+            inner_hi.fill(-1);
             bool by_param_inside = false;
             Vec3 mean{0.0, 0.0, 0.0};
-            std::size_t slot = 0;
+            std::size_t inner_slot = 0;
             for (std::size_t k = 0; k < 4; ++k) {
                 const Vec3 a = point_at(Q[k]);
                 for (std::size_t c = 0; c < 3; ++c)
                     mean[c] += 0.25 * a[c];
                 const auto n = sub_nodes(Q[k], Q[(k + 1) % 4], S);
                 for (int j = 0; j + 1 < quad_order; ++j)
-                    hi[slot++] = n[static_cast<std::size_t>(j)];
+                    inner_hi[inner_slot++] = n[static_cast<std::size_t>(j)];
             }
             if (quad_order == 2) {
-                hi[slot] = nearest(S, mean);
+                inner_hi[inner_slot] = nearest(S, mean);
             } else {
                 // The transfinite (Coons) blend at (i / 3, j / 3) of the
                 // edges' nodes' parameters, in one chart, inside in quad16
@@ -5710,7 +5710,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                 }
                 std::array<Vec2, 8> e{};
                 for (std::size_t k = 0; k < 8; ++k) {
-                    e[k] = param_near(S, point_at(hi[k]), &c[0]);
+                    e[k] = param_near(S, point_at(inner_hi[k]), &c[0]);
                     by_param = by_param && in_box(S, e[k]);
                 }
                 std::array<Vec3, 4> cx{};
@@ -5718,7 +5718,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                 for (std::size_t k = 0; k < 4; ++k)
                     cx[k] = point_at(Q[k]);
                 for (std::size_t k = 0; k < 8; ++k)
-                    ex[k] = point_at(hi[k]);
+                    ex[k] = point_at(inner_hi[k]);
                 // Each side's points at 1/3 and 2/3 of its parameter: the
                 // bottom and top in u, the left and right in v.
                 for (const auto& r_ij : {std::array<int, 2>{1, 1}, std::array<int, 2>{2, 1},
@@ -5738,14 +5738,14 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                     };
                     by_param_inside = by_param;
                     if (by_param) {
-                        hi[slot++] = add_point(S, {blend(c, e, 0), blend(c, e, 1)});
+                        inner_hi[inner_slot++] = add_point(S, {blend(c, e, 0), blend(c, e, 1)});
                     } else {
-                        hi[slot++] =
+                        inner_hi[inner_slot++] =
                             nearest(S, {blend(cx, ex, 0), blend(cx, ex, 1), blend(cx, ex, 2)});
                     }
                 }
             }
-            quad_hi.push_back(hi);
+            quad_hi.push_back(inner_hi);
             quad_normal.push_back(rN);
             if (quad_order == 3) {
                 quad_param.push_back(by_param_inside ? 1 : 0);
@@ -5766,11 +5766,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             // edges and their nodes.
             if (curved_quads)
                 for (const auto& r_el : curved) {
-                    std::size_t slot = 3;
+                    std::size_t inner_slot = 3;
                     for (std::size_t k = 0; k < 3; ++k) {
                         std::array<std::int64_t, 2> n{-1, -1};
                         for (int j = 0; j + 1 < order; ++j)
-                            n[static_cast<std::size_t>(j)] = r_el[slot++];
+                            n[static_cast<std::size_t>(j)] = r_el[inner_slot++];
                         seed(r_el[k], r_el[(k + 1) % 3], n);
                     }
                 }
@@ -5834,17 +5834,17 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         const std::int64_t m = piece_base[e][k];
                         if (m < 0)
                             continue;
-                        for (const int h : {0, 1}) {
+                        for (const int inner_h : {0, 1}) {
                             std::array<std::int64_t, 2> n{-1, -1};
                             for (int j = 0; j + 1 < quad_order; ++j) {
                                 centres.push_back(
-                                    pts[stride * k + static_cast<std::size_t>(h * quad_order + j)]);
+                                    pts[stride * k + static_cast<std::size_t>(inner_h * quad_order + j)]);
                                 n[static_cast<std::size_t>(j)] =
                                     static_cast<std::int64_t>(np + centres.size() - 1);
                             }
                             // The first half runs from the piece's start
                             // to its midpoint, the second on to its end.
-                            if (h == 0)
+                            if (inner_h == 0)
                                 seed(r_ids[k], m, n);
                             else
                                 seed(m, r_ids[k + 1], n);
@@ -5945,7 +5945,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         e[k] = pos(quad_hi[q][k]);
                     const std::array<std::size_t, 2> bottom{0, 1}, right{2, 3}, top{5, 4},
                         left{7, 6};
-                    std::size_t slot = 8;
+                    std::size_t inner_slot = 8;
                     for (const auto& r_ij : {std::array<int, 2>{1, 1}, std::array<int, 2>{2, 1},
                                              std::array<int, 2>{2, 2}, std::array<int, 2>{1, 2}}) {
                         const double u = r_ij[0] / 3.0, v = r_ij[1] / 3.0;
@@ -5957,7 +5957,7 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                                    (1.0 - u) * e[left[j]][d] + u * e[right[j]][d] -
                                    ((1.0 - u) * (1.0 - v) * c[0][d] + u * (1.0 - v) * c[1][d] +
                                     u * v * c[2][d] + (1.0 - u) * v * c[3][d]);
-                        place(quad_hi[q][slot++], sf, param_near(sf, p, nullptr));
+                        place(quad_hi[q][inner_slot++], sf, param_near(sf, p, nullptr));
                     }
                 }
                 if (!changed)
@@ -6262,13 +6262,13 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             // A half's nodes, from its first end: line3's midpoint, or
             // line4's two.
             const auto half = [&](std::int64_t A, std::int64_t B) {
-                std::array<std::int64_t, 4> h{A, B, -1, -1};
+                std::array<std::int64_t, 4> inner_h{A, B, -1, -1};
                 if (curved_quads) {
                     const auto n = sub_nodes_of(A, B);
-                    h[2] = n[0];
-                    h[3] = n[1];
+                    inner_h[2] = n[0];
+                    inner_h[3] = n[1];
                 }
-                return h;
+                return inner_h;
             };
             for (std::size_t k = 0; k < segs.size(); ++k) {
                 halves.push_back(half(segs[k][0], segs[k][2]));

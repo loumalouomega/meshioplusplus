@@ -2109,18 +2109,18 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
                 if (base.size() > 3 && base.compare(base.size() - 3, 3, ".gz") == 0)
                     base.resize(base.size() - 3);
                 const FoamText source = read_whole(set_file.string());
-                const std::string_view raw = source.View();
-                const std::size_t at = raw.find("class");
+                const std::string_view inner_raw = source.View();
+                const std::size_t at = inner_raw.find("class");
                 std::string cls;
                 if (at != std::string_view::npos) {
                     std::size_t b = at + 5;
-                    while (b < raw.size() && std::isspace(static_cast<unsigned char>(raw[b])))
+                    while (b < inner_raw.size() && std::isspace(static_cast<unsigned char>(inner_raw[b])))
                         ++b;
                     std::size_t e = b;
-                    while (e < raw.size() && raw[e] != ';' &&
-                           !std::isspace(static_cast<unsigned char>(raw[e])))
+                    while (e < inner_raw.size() && inner_raw[e] != ';' &&
+                           !std::isspace(static_cast<unsigned char>(inner_raw[e])))
                         ++e;
-                    cls = std::string(raw.substr(b, e - b));
+                    cls = std::string(inner_raw.substr(b, e - b));
                 }
                 std::vector<Zone>* target = cls == "cellSet"    ? &cell_sets
                                             : cls == "pointSet" ? &point_sets
@@ -3986,8 +3986,8 @@ void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoam
         // Regions named `set:<name>` go to `polyMesh/sets/<name>`.
         const auto write_sets = [&](const std::vector<FoamZoneOut>& rSets, const char* pClass) {
             for (const auto& [name, ids] : rSets) {
-                std::error_code ec;
-                fs::create_directories(poly / "sets", ec);
+                std::error_code inner_ec;
+                fs::create_directories(poly / "sets", inner_ec);
                 foam_emit_label_list(poly / "sets" / name, name.c_str(), ids, rOpts, pClass);
             }
         };

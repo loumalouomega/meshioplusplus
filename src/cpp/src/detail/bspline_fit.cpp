@@ -193,10 +193,10 @@ bool bsf_tdm(BsplineSurface& rS, const BsfSamples& rSamples, double Lambda, doub
                     const double dk = dist * ks[i];
                     if (!(dk < 0.0))
                         continue;
-                    const double a = dk / (dk - 1.0);
+                    const double inner_a = dk / (dk - 1.0);
                     for (std::size_t c = 0; c < 3; ++c)
                         for (std::size_t d = 0; d < 3; ++d)
-                            m[c][d] += a * ts[i][c] * ts[i][d];
+                            m[c][d] += inner_a * ts[i][c] * ts[i][d];
                 }
             }
             double mx[3];

@@ -908,10 +908,14 @@ endif()
 # --------------------------------------------------------------------------
 option(MESHIOPLUSPLUS_WARNINGS "Compile meshio++'s own sources with -Wall -Wextra (/W4 on MSVC)" OFF)
 option(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS "Make those warnings errors (needs MESHIOPLUSPLUS_WARNINGS)" OFF)
+option(MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION
+       "Also report -Wsign-conversion on the library sources (823 findings on GCC 13; roadmap 3.6.4)" OFF)
 if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS AND NOT MESHIOPLUSPLUS_WARNINGS)
   message(FATAL_ERROR "meshio++: MESHIOPLUSPLUS_WARNINGS_AS_ERRORS needs MESHIOPLUSPLUS_WARNINGS=ON")
 endif()
 
+# CORE as the second argument adds the parsing-code set of roadmap 3.6.4 on top: the
+# library's own sources (not the tests, the benchmarks or the Python bindings).
 function(meshioplusplus_target_warnings target)
   if(NOT MESHIOPLUSPLUS_WARNINGS OR NOT TARGET ${target})
     return()
@@ -940,6 +944,16 @@ function(meshioplusplus_target_warnings target)
       # for small std::array keys, and -Wfree-nonheap-object on a std::vector's
       # reallocation (GCC bugs 105329, 108861 and their duplicates).
       list(APPEND _cxx_only_flags -Wno-array-bounds -Wno-free-nonheap-object)
+    endif()
+    if("CORE" IN_LIST ARGN)
+      # -Wformat=2 minus -Wformat-nonliteral: the ten snprintf_c calls with a runtime
+      # format (a user-chosen precision) are by design. -Wnull-dereference is left out:
+      # it needs the optimiser and reports libstdc++ internals on GCC 13.
+      list(APPEND _cxx_only_flags -Wshadow -Wold-style-cast -Wformat -Wformat-security
+                                  -Wimplicit-fallthrough -Wconversion -Wno-sign-conversion)
+      if(MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION)
+        list(APPEND _cxx_only_flags -Wsign-conversion)
+      endif()
     endif()
     # A designated initializer that leaves members at their defaults (`{.mDensity = 2.0}`)
     # is how the option structs are built; GCC < 14 and Clang both report the skipped
@@ -2590,6 +2604,11 @@ if(MESHIOPLUSPLUS_WARNINGS)
       meshioplusplus_cli meshioplusplus_tests meshioplusplus_bench
       meshioplusplus_bench_ops meshioplusplus_bench_ops_allocs meshioplusplus_bench_containers)
     meshioplusplus_target_warnings(${_mio_t})
+  endforeach()
+  foreach(_mio_t
+      meshioplusplus_core_obj meshioplusplus_core_meshio meshioplusplus_core_native
+      meshioplusplus_core_kratos meshioplusplus_c_obj meshioplusplus meshioplusplus_cli)
+    meshioplusplus_target_warnings(${_mio_t} CORE)
   endforeach()
 endif()
 

@@ -883,11 +883,11 @@ QualityReport compute_quality(const Mesh& rMesh) {
             }
             return h;
         },
-        [&](Hist acc, const Hist& h) {
+        [&](Hist inner_acc, const Hist& h) {
             for (int mi = 0; mi < NUM_METRICS; ++mi)
                 for (int k = 0; k < K; ++k)
-                    acc[mi][k] += h[mi][k];
-            return acc;
+                    inner_acc[mi][k] += h[mi][k];
+            return inner_acc;
         });
     for (int mi = 0; mi < NUM_METRICS; ++mi)
         for (int k = 0; k < K; ++k)

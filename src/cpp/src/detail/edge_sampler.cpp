@@ -220,8 +220,8 @@ void BrepCurveEval::Eval(double T, double* pX, double* pD) const {
             pD[k] = der[k];
 }
 
-TrimTrace::TrimTrace(const BrepSurfaceEval* pSurface, BrepCurveEval Curve, bool Forward)
-    : pSurface(pSurface), mCurve(std::move(Curve)), mForward(Forward) {
+TrimTrace::TrimTrace(const BrepSurfaceEval* pSurf, BrepCurveEval Curve, bool Forward)
+    : pSurface(pSurf), mCurve(std::move(Curve)), mForward(Forward) {
     std::vector<double> breaks{mCurve.T0()};
     breaks.insert(breaks.end(), mCurve.Breaks().begin(), mCurve.Breaks().end());
     breaks.push_back(mCurve.T1());

@@ -1005,18 +1005,18 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
     for (std::size_t n = 0; n < kept.size(); ++n) {
         const OctLeaf& leaf = leaves[kept[n]];
         const std::int64_t s = std::int64_t{1} << (grid.mFinest - leaf.mLevel);
-        const Lat lo{leaf.mX, leaf.mY, leaf.mZ};
+        const Lat inner_lo{leaf.mX, leaf.mY, leaf.mZ};
         std::vector<FacePoly> faces;
         if (two_d) {
-            const std::array<Lat, 4> c = {Lat{lo[0], lo[1], 0}, Lat{lo[0] + s, lo[1], 0},
-                                          Lat{lo[0] + s, lo[1] + s, 0}, Lat{lo[0], lo[1] + s, 0}};
+            const std::array<Lat, 4> c = {Lat{inner_lo[0], inner_lo[1], 0}, Lat{inner_lo[0] + s, inner_lo[1], 0},
+                                          Lat{inner_lo[0] + s, inner_lo[1] + s, 0}, Lat{inner_lo[0], inner_lo[1] + s, 0}};
             faces.push_back(square_poly(c));
         } else {
             for (std::size_t a = 0; a < 3; ++a)
                 for (std::int64_t sd = 0; sd < 2; ++sd) {
-                    Lat plane = lo;
-                    plane[a] = lo[a] + sd * s;
-                    face_squares(plane, a, sd, lo[(a + 1) % 3], lo[(a + 2) % 3], s, faces);
+                    Lat plane = inner_lo;
+                    plane[a] = inner_lo[a] + sd * s;
+                    face_squares(plane, a, sd, inner_lo[(a + 1) % 3], inner_lo[(a + 2) % 3], s, faces);
                 }
         }
         bool plain = faces.size() == (two_d ? 1u : 6u);

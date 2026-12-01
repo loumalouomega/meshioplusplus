@@ -623,11 +623,11 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
                         q = rhs.size();
                     rVariables.push_back(rhs.substr(p + 1, q - p - 1));
                     p = q + 1;
-                } else if (std::isspace((unsigned char)rhs[p]) || rhs[p] == ',') {
+                } else if (std::isspace(static_cast<unsigned char>(rhs[p])) || rhs[p] == ',') {
                     ++p;
                 } else {
                     std::size_t q = p;
-                    while (q < rhs.size() && !std::isspace((unsigned char)rhs[q]) && rhs[q] != ',')
+                    while (q < rhs.size() && !std::isspace(static_cast<unsigned char>(rhs[q])) && rhs[q] != ',')
                         ++q;
                     rVariables.push_back(rhs.substr(p, q - p));
                     p = q;

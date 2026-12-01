@@ -198,11 +198,11 @@ StatsReport compute_stats(const Mesh& rMesh) {
             // area. Before v9.16.0 such a block contributed nothing at all.
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                const std::size_t n = cb.RowSize(i);
-                std::vector<Vec3> coords(n);
-                for (std::size_t k = 0; k < n; ++k)
+                const std::size_t inner_n = cb.RowSize(i);
+                std::vector<Vec3> coords(inner_n);
+                for (std::size_t k = 0; k < inner_n; ++k)
                     coords[k] = detail::read_point(points, dim, cb.Row(i)[k]);
-                vals[i] = detail::polygon_area(coords.data(), n);
+                vals[i] = detail::polygon_area(coords.data(), inner_n);
             });
             for (double v : vals)
                 rep.mTotalArea += v;

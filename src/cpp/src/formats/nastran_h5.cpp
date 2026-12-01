@@ -800,7 +800,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
         if (!nh5_has_member(members, card.mKey))
             continue;
         const std::size_t rows = nh5_rows(f, path);
-        const auto ids = nh5_int_member(f, path, card.mKey, 0, rows);
+        const auto inner_ids = nh5_int_member(f, path, card.mKey, 0, rows);
         for (const Nh5Member& m : card.mMembers) {
             const std::string member = m.mName;
             const std::string column = m.mColumn != nullptr ? m.mColumn : m.mName;
@@ -813,9 +813,9 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                 ints = nh5_int_member(f, path, column, 0, rows);
             else
                 floats = nh5_float_member(f, path, column, 0, rows);
-            for (std::size_t r = 0; r < ids.size(); ++r) {
+            for (std::size_t r = 0; r < inner_ids.size(); ++r) {
                 const std::string name = std::string("nastran:") + card.mCard + "_" +
-                                         std::to_string(ids[r]) + ":" + member;
+                                         std::to_string(inner_ids[r]) + ":" + member;
                 if (mesh.HasFieldData(name))
                     continue;
                 NDArray a(is_int ? DType::Int64 : DType::Float64, {1});
@@ -1041,12 +1041,12 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
     // The tables with several values per element or node: false when `rT` is not one.
     auto read_multi = [&](const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count) -> bool {
         const bool ply = !rT.mNodal && has_int_member(rT, "PLY", 0);
-        const bool bars = !rT.mNodal && (rT.mName == "BARS" || rT.mName == "BARS_CPLX");
+        const bool inner_bars = !rT.mNodal && (rT.mName == "BARS" || rT.mName == "BARS_CPLX");
         const bool arrays = !rT.mNodal && has_int_member(rT, "GRID", 1);
         const bool grid_force = rT.mNodal && rT.mName == "GRID_FORCE" &&
                                 has_int_member(rT, "EID", 0) &&
                                 nh5_has_member(rT.mMembers, "ELNAME");
-        if (!ply && !bars && !arrays && !grid_force)
+        if (!ply && !inner_bars && !arrays && !grid_force)
             return false;
         std::vector<std::string> floats;
         for (const h5::CompoundMember& m : rT.mMembers)
@@ -1122,7 +1122,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
             if (c != cell_index.end())
                 target[r] = c->second;
         }
-        if (ply || bars) {
+        if (ply || inner_bars) {
             // One row per ply (column PLY - 1) or per station along a bar
             // (columns in row order).
             std::vector<std::size_t> column(Count, 0);

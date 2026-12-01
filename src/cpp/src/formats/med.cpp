@@ -1430,9 +1430,9 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
                     throw bad();
                 static thread_local std::vector<std::int64_t> uniq;
                 uniq.clear();
-                for (std::int64_t f = f0; f < f1; ++f) {
-                    const std::int64_t na = inn_v[static_cast<std::size_t>(f)] - 1;
-                    const std::int64_t nb = inn_v[static_cast<std::size_t>(f) + 1] - 1;
+                for (std::int64_t inner_f = f0; inner_f < f1; ++inner_f) {
+                    const std::int64_t na = inn_v[static_cast<std::size_t>(inner_f)] - 1;
+                    const std::int64_t nb = inn_v[static_cast<std::size_t>(inner_f) + 1] - 1;
                     if (na < 0 || nb < na || static_cast<std::uint64_t>(nb) > nod.Size())
                         throw bad();
                     for (std::int64_t j = na; j < nb; ++j)
@@ -1472,9 +1472,9 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
                     const std::int64_t f0 = ind_v[c] - 1;
                     std::int64_t node = node_at[k];
                     std::int64_t row = face_offsets[k];
-                    for (std::int64_t f = f0; f < f0 + nfaces[c]; ++f) {
-                        const std::int64_t na = inn_v[static_cast<std::size_t>(f)] - 1;
-                        const std::int64_t nb = inn_v[static_cast<std::size_t>(f) + 1] - 1;
+                    for (std::int64_t inner_f = f0; inner_f < f0 + nfaces[c]; ++inner_f) {
+                        const std::int64_t na = inn_v[static_cast<std::size_t>(inner_f)] - 1;
+                        const std::int64_t nb = inn_v[static_cast<std::size_t>(inner_f) + 1] - 1;
                         for (std::int64_t j = na; j < nb; ++j)
                             flat[static_cast<std::size_t>(node++)] =
                                 nod_v[static_cast<std::size_t>(j)] - 1;
@@ -1988,8 +1988,8 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             for (std::size_t bi : idxs) {
                 const auto cb = rMesh.Cells(bi);
                 for (std::size_t i = 0; i < cb.NumCells(); ++i) {
-                    for (std::size_t f = 0; f < cb.NumFaces(i); ++f) {
-                        const auto face = cb.Face(i, f);
+                    for (std::size_t inner_f = 0; inner_f < cb.NumFaces(i); ++inner_f) {
+                        const auto face = cb.Face(i, inner_f);
                         for (std::size_t j = 0; j < face.second; ++j)
                             nod.push_back(face.first[j] + 1);
                         inn.push_back(inn.back() + static_cast<std::int64_t>(face.second));

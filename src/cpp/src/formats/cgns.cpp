@@ -1642,17 +1642,17 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
 
         std::vector<std::int64_t> off{0}, data;
         off.reserve(gf.NumFaces() + 1);
-        for (std::size_t f = 0; f < gf.NumFaces(); ++f) {
-            for (std::size_t j = 0; j < gf.FaceSize(f); ++j)
-                data.push_back(gf.Face(f)[j] + 1);  // CGNS node ids are 1-based
+        for (std::size_t inner_f = 0; inner_f < gf.NumFaces(); ++inner_f) {
+            for (std::size_t j = 0; j < gf.FaceSize(inner_f); ++j)
+                data.push_back(gf.Face(inner_f)[j] + 1);  // CGNS node ids are 1-based
             off.push_back(static_cast<std::int64_t>(data.size()));
         }
         const std::int64_t first = next;
         const std::int64_t last = next + static_cast<std::int64_t>(gf.NumFaces()) - 1;
         next = last + 1;
         face_element_id.resize(gf.NumFaces());
-        for (std::size_t f = 0; f < gf.NumFaces(); ++f)
-            face_element_id[f] = first + static_cast<std::int64_t>(f);
+        for (std::size_t inner_f = 0; inner_f < gf.NumFaces(); ++inner_f)
+            face_element_id[inner_f] = first + static_cast<std::int64_t>(inner_f);
         cgns_write_poly_section(zone, "NGON_n_1", kCgnsNgon, first, last, off, data, gzip_level);
 
         // One NFACE_n per polyhedral block, so the reader can rebuild the
