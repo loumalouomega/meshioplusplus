@@ -40,7 +40,7 @@
  *     (the statically-linked release CLI binaries, the Windows wheels) would
  *     then carry no GiD reader for no reason at all.
  *  2. They are in a **named** namespace, not an anonymous one, because the
- *     amalgamation concatenates every `src/cpp/src/**.cpp` into a single
+ *     amalgamation concatenates every `.cpp` under `src/cpp/src/` into a single
  *     translation unit -- two files each carrying an anonymous-namespace
  *     `gid_has_suffix` would be a redefinition there even though they compile
  *     fine separately.

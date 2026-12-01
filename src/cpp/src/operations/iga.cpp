@@ -264,8 +264,8 @@ IgaEvaluation iga_evaluate_patch(const NurbsPatch& rP, bool Rational, const NDAr
     const IgaTable t = iga_make_table(rP, rWhat, Rational);
     const IgaShape& sh = t.mShape;
     if (rParams.Dtype() != DType::Float64 ||
-        !(rParams.Shape().size() == 2 && rParams.Shape()[1] == sh.mDim) &&
-            !(sh.mDim == 1 && rParams.Shape().size() == 1))
+        (!(rParams.Shape().size() == 2 && rParams.Shape()[1] == sh.mDim) &&
+         !(sh.mDim == 1 && rParams.Shape().size() == 1)))
         iga_fail("parameters are not Float64 (N, " + std::to_string(sh.mDim) + ")");
     const std::size_t n = rParams.Shape()[0];
     const std::size_t dim = sh.mDim, sdim = sh.mSdim, nv = t.mNet.mColumns;

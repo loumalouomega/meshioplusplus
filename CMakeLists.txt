@@ -920,6 +920,7 @@ function(meshioplusplus_target_warnings target)
   if(_type STREQUAL "INTERFACE_LIBRARY")
     return()
   endif()
+  set(_cxx_only_flags "")
   if(MSVC)
     set(_flags /W4)
     if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS)
@@ -930,13 +931,20 @@ function(meshioplusplus_target_warnings target)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
       list(APPEND _flags -Wthread-safety)
     endif()
+    # GCC 13's -Wdangling-reference flags a call that returns a reference derived
+    # from one argument while another argument is a temporary (a `"x" + s` message
+    # beside a `const JsonValue&` parameter); GCC 14 narrowed the heuristic.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+      list(APPEND _cxx_only_flags -Wno-dangling-reference)
+    endif()
     if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS)
       list(APPEND _flags -Werror)
     endif()
   endif()
   # Only C and C++ sources: the Fortran module has its own compiler flags.
   target_compile_options(${target} PRIVATE
-    "$<$<COMPILE_LANGUAGE:CXX>:${_flags}>" "$<$<COMPILE_LANGUAGE:C>:${_flags}>")
+    "$<$<COMPILE_LANGUAGE:CXX>:${_flags};${_cxx_only_flags}>"
+    "$<$<COMPILE_LANGUAGE:C>:${_flags}>")
 endfunction()
 
 # --------------------------------------------------------------------------

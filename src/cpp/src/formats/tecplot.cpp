@@ -76,9 +76,6 @@ thread_local const double* tecplot_series_time = nullptr;
 std::string tecplot_upper(std::string s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
-std::string tecplot_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kBlanks);
-}
 /// Data tokens as views into @p Line (appended to @p rOut, cleared first):
 /// blanks and commas separate values, as replacing the commas with blanks
 /// and splitting on whitespace did.

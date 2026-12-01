@@ -3208,7 +3208,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
             continue;
         const NDArray& arr = rMesh.PointData(name);
         const std::size_t nc = components_of(arr);
-        FoamFieldOut f{name, nullptr, nullptr, nc, true, {}};
+        FoamFieldOut f{name, nullptr, nullptr, nc, true, {}, {}};
         f.mClass = foam_field_class_name(nc, true, &f.mListType);
         if (f.mClass == nullptr) {
             log::warn(
@@ -3231,7 +3231,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
             continue;
         }
         const std::size_t nc = components_of(rMesh.CellData(name, 0));
-        FoamFieldOut f{name, nullptr, nullptr, nc, false, {}};
+        FoamFieldOut f{name, nullptr, nullptr, nc, false, {}, {}};
         f.mClass = foam_field_class_name(nc, false, &f.mListType);
         if (f.mClass == nullptr) {
             log::warn(
@@ -3679,7 +3679,7 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
         std::vector<FoamFieldOut> local;
         for (const FoamFieldOut& field : fields) {
             FoamFieldOut part{field.mName,       field.mClass,   field.mListType,
-                              field.mComponents, field.mIsPoint, {}};
+                              field.mComponents, field.mIsPoint, {}, {}};
             const std::vector<std::int64_t>& addr = field.mIsPoint ? point_addr : cell_addr;
             for (const std::int64_t g : addr)
                 for (std::size_t c = 0; c < field.mComponents; ++c)

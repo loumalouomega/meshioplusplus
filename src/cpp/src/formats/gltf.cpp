@@ -1471,10 +1471,6 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     return out;
 }
 
-std::string gltf_lower(std::string Text) {
-    return meshioplusplus::detail::TextUtils::Lower(Text);
-}
-
 bool gltf_has_suffix(const std::string& rText, const char* pSuffix) {
     return meshioplusplus::detail::TextUtils::EndsWithLowered(rText, pSuffix);
 }

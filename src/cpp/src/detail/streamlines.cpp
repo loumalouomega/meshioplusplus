@@ -540,8 +540,8 @@ StreamlineEnd sl_trace_timed(const SlField& rField, double Floor, const Vec3& rS
     for (std::size_t it = 0; it < MaxSteps; ++it) {
         if (!(norm(v) > Floor))
             return StreamlineEnd::Stagnation;
-        Vec3 next;
-        Vec3 vnext;
+        Vec3 next{};
+        Vec3 vnext{};
         double used = h;
         if (!rOptions.mAdaptive) {
             // Fixed RK4. A stage that leaves the mesh keeps the last slope.

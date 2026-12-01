@@ -486,7 +486,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // Narrow phase, independent per target simplex -> parallel-safe.
     parallel_for(ntgt, [&](std::size_t t) {
-        detail::Vec3 t_corners[4];
+        detail::Vec3 t_corners[4] = {};
         for (std::size_t k = 0; k < nv; ++k)
             t_corners[k] = tcoord(t, k);
         detail::Vec3 tblo = t_corners[0];

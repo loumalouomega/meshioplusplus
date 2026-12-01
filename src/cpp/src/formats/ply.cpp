@@ -195,7 +195,7 @@ Mesh read_ply(const std::string& rPath) {
             line = next_sig();
         } else if (tok == "element") {
             std::string ename;
-            std::size_t count;
+            std::size_t count = 0;
             iss >> ename >> count;
             // Every element takes at least a byte of the file.
             detail::checked_count(count, buf.size(), "PLY", "element");
@@ -379,7 +379,7 @@ Mesh read_ply(const std::string& rPath) {
                         for (std::size_t j = 0; j < n; ++j)
                             idx[j] = rd_int_val(buf, pos, face_index_dt, big);
                     } else {
-                        long long cnt;
+                        long long cnt = 0;
                         if (!(*rs >> cnt))
                             throw ReadError("PLY: a face row without a vertex count");
                         n = detail::checked_count(cnt, buf.size(), "PLY", "face vertex");

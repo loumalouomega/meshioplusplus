@@ -5786,7 +5786,7 @@ MESHIOPLUSPLUS_API std::string abaqus_cell_type(std::string_view Name, std::size
  * The failure it catches is the one the version pin in `doc/cpp_api.md` is the
  * only other defence against: a consumer whose translation units were compiled
  * against one meshio++'s headers linking against a different meshio++'s library.
- * `Mesh`, `ModelPart`, every `operations/*` options struct and much else are
+ * `Mesh`, `ModelPart`, every options struct under `operations/` and much else are
  * header-defined, so the two then disagree about layout -- an ODR violation that
  * typically shows up as unrelated memory corruption, never as a diagnosable
  * error. It happens in practice via a relaxed `find_package` version request, a
@@ -8341,7 +8341,7 @@ MESHIOPLUSPLUS_API std::size_t data_num_components(const NDArray& rArray);
  * `src/cpp/src/detail/data_ops.cpp` instead.
  *
  * These are `detail::` helpers, so they are exempt from the unique-prefix rule
- * the anonymous-namespace helpers in `src/cpp/src/**.cpp` follow for the
+ * the anonymous-namespace helpers in each `.cpp` under `src/cpp/src/` follow for the
  * single-header amalgamation.
  */
 
@@ -12537,7 +12537,7 @@ MESHIOPLUSPLUS_API double polyline_signed_distance_2d(const PlanarSkin& rSkin, c
  *
  * Header-only and inline: this runs once per (query, candidate triangle) pair,
  * which is the hottest loop in the whole feature. `detail::` helpers are exempt
- * from the unique-prefix rule that `src/cpp/src/**.cpp` follows.
+ * from the unique-prefix rule that every `.cpp` under `src/cpp/src/` follows.
  */
 
 // System includes
@@ -24608,7 +24608,7 @@ MESHIOPLUSPLUS_API MeshMetadata read_vtkhdf_metadata(const std::string& rPath,
  * `NumberOfPoints`/`Points`/`Connectivity`/`Offsets`/`Types` are written once;
  * every `PointData/<name>`, `CellData/<name>` and `FieldData/<name>` is a chunked,
  * extendable dataset that gains one step's rows per `WriteData`, and every
- * `Steps/*` table gains one entry. `PartOffsets`, `PointOffsets`, `CellOffsets`
+ * `Steps/` group's table gains one entry. `PartOffsets`, `PointOffsets`, `CellOffsets`
  * and `ConnectivityIdOffsets` are all zero (every step points at the same
  * geometry); `PointDataOffsets/<name>` counts `k * NumberOfPoints`.
  *
@@ -69564,7 +69564,7 @@ inline Face polygon_from_edges(const std::vector<std::array<std::int64_t, 2>>& r
  *     (the statically-linked release CLI binaries, the Windows wheels) would
  *     then carry no GiD reader for no reason at all.
  *  2. They are in a **named** namespace, not an anonymous one, because the
- *     amalgamation concatenates every `src/cpp/src/**.cpp` into a single
+ *     amalgamation concatenates every `.cpp` under `src/cpp/src/` into a single
  *     translation unit -- two files each carrying an anonymous-namespace
  *     `gid_has_suffix` would be a redefinition there even though they compile
  *     fine separately.
@@ -128472,8 +128472,8 @@ StreamlineEnd sl_trace_timed(const SlField& rField, double Floor, const Vec3& rS
     for (std::size_t it = 0; it < MaxSteps; ++it) {
         if (!(norm(v) > Floor))
             return StreamlineEnd::Stagnation;
-        Vec3 next;
-        Vec3 vnext;
+        Vec3 next{};
+        Vec3 vnext{};
         double used = h;
         if (!rOptions.mAdaptive) {
             // Fixed RK4. A stage that leaves the mesh keeps the last slope.
@@ -169462,10 +169462,6 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     out.mJson = js.Text();
     out.mBin = bin.Bytes();
     return out;
-}
-
-std::string gltf_lower(std::string Text) {
-    return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 
 bool gltf_has_suffix(const std::string& rText, const char* pSuffix) {
@@ -212585,7 +212581,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
             continue;
         const NDArray& arr = rMesh.PointData(name);
         const std::size_t nc = components_of(arr);
-        FoamFieldOut f{name, nullptr, nullptr, nc, true, {}};
+        FoamFieldOut f{name, nullptr, nullptr, nc, true, {}, {}};
         f.mClass = foam_field_class_name(nc, true, &f.mListType);
         if (f.mClass == nullptr) {
             log::warn(
@@ -212608,7 +212604,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
             continue;
         }
         const std::size_t nc = components_of(rMesh.CellData(name, 0));
-        FoamFieldOut f{name, nullptr, nullptr, nc, false, {}};
+        FoamFieldOut f{name, nullptr, nullptr, nc, false, {}, {}};
         f.mClass = foam_field_class_name(nc, false, &f.mListType);
         if (f.mClass == nullptr) {
             log::warn(
@@ -213056,7 +213052,7 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
         std::vector<FoamFieldOut> local;
         for (const FoamFieldOut& field : fields) {
             FoamFieldOut part{field.mName,       field.mClass,   field.mListType,
-                              field.mComponents, field.mIsPoint, {}};
+                              field.mComponents, field.mIsPoint, {}, {}};
             const std::vector<std::int64_t>& addr = field.mIsPoint ? point_addr : cell_addr;
             for (const std::int64_t g : addr)
                 for (std::size_t c = 0; c < field.mComponents; ++c)
@@ -216826,7 +216822,7 @@ Mesh read_ply(const std::string& rPath) {
             line = next_sig();
         } else if (tok == "element") {
             std::string ename;
-            std::size_t count;
+            std::size_t count = 0;
             iss >> ename >> count;
             // Every element takes at least a byte of the file.
             detail::checked_count(count, buf.size(), "PLY", "element");
@@ -217010,7 +217006,7 @@ Mesh read_ply(const std::string& rPath) {
                         for (std::size_t j = 0; j < n; ++j)
                             idx[j] = rd_int_val(buf, pos, face_index_dt, big);
                     } else {
-                        long long cnt;
+                        long long cnt = 0;
                         if (!(*rs >> cnt))
                             throw ReadError("PLY: a face row without a vertex count");
                         n = detail::checked_count(cnt, buf.size(), "PLY", "face vertex");
@@ -223070,7 +223066,6 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
     const std::vector<double>& xyz = shell.mXyz;
     const std::vector<std::int64_t>& start = shell.mStart;
     const std::vector<std::int64_t>& nodes = shell.mNodes;
-    const std::vector<double>& normals = shell.mNormals;
     const std::size_t nf = shell.NumFacets();
 
     // The edges, and the edge-connected pieces (one solid each).
@@ -225305,9 +225300,6 @@ thread_local const double* tecplot_series_time = nullptr;
 
 std::string tecplot_upper(std::string s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
-}
-std::string tecplot_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kBlanks);
 }
 /// Data tokens as views into @p Line (appended to @p rOut, cleared first):
 /// blanks and commas separate values, as replacing the commas with blanks
@@ -253918,7 +253910,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // Narrow phase, independent per target simplex -> parallel-safe.
     parallel_for(ntgt, [&](std::size_t t) {
-        detail::Vec3 t_corners[4];
+        detail::Vec3 t_corners[4] = {};
         for (std::size_t k = 0; k < nv; ++k)
             t_corners[k] = tcoord(t, k);
         detail::Vec3 tblo = t_corners[0];
@@ -255916,7 +255908,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
         return coord_convert_crs(rMesh, rOptions);
 
-    CoordFrame frame;
+    CoordFrame frame{};
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
@@ -261255,7 +261247,6 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
     ConvertCellsResult prep =
         convert_cells(rMesh, {ConvertCellsMode::Simplexify, /*mRecordParentIds=*/true});
     const Mesh& simp = prep.mMesh;
-    const std::size_t nblocks = simp.NumCellBlocks();
     const std::size_t dim = simp.PointDim();
 
     // --- phase 1: flat buffers + incidence (parallel fills, serial dedups) ---
@@ -266273,7 +266264,6 @@ FeatureEdgeResult feature_edges(const Mesh& rMesh, const FeatureEdgeOptions& rOp
     fe_rings(rMesh, selected, start, nodes);
 
     // Flat coordinates, padded to 3-D.
-    const std::size_t n = rMesh.NumPoints();
     const std::vector<double> xyz = detail::surface_xyz(rMesh);
     const std::size_t nf = start.size() - 1;
     std::vector<double> normals(nf * 3);
@@ -273917,8 +273907,8 @@ IgaEvaluation iga_evaluate_patch(const NurbsPatch& rP, bool Rational, const NDAr
     const IgaTable t = iga_make_table(rP, rWhat, Rational);
     const IgaShape& sh = t.mShape;
     if (rParams.Dtype() != DType::Float64 ||
-        !(rParams.Shape().size() == 2 && rParams.Shape()[1] == sh.mDim) &&
-            !(sh.mDim == 1 && rParams.Shape().size() == 1))
+        (!(rParams.Shape().size() == 2 && rParams.Shape()[1] == sh.mDim) &&
+         !(sh.mDim == 1 && rParams.Shape().size() == 1)))
         iga_fail("parameters are not Float64 (N, " + std::to_string(sh.mDim) + ")");
     const std::size_t n = rParams.Shape()[0];
     const std::size_t dim = sh.mDim, sdim = sh.mSdim, nv = t.mNet.mColumns;
@@ -275454,7 +275444,6 @@ IfProjection if_project_facet(const Mesh& rMesh, const detail::Vec3& rPoint,
                 best.mPoint = hit.mPoint;
                 best.mDistanceSq = hit.mDistanceSq;
                 const auto ab = detail::vec3_sub(b, a);
-                const auto ac = detail::vec3_sub(c, a);
                 const auto ap = detail::vec3_sub(hit.mPoint, a);
                 switch (hit.mFeature) {
                     case detail::TriangleFeature::VertexA:
@@ -276933,7 +276922,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::map<std::string, std::vector<std::size_t>> cohesive_by_type;
     for (std::size_t i = 0; i < cohesive.size(); ++i)
         cohesive_by_type[cohesive[i].mType].push_back(i);
-    for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+    for (const std::string type : {"line", "wedge", "hexahedron"}) {
         const auto it = cohesive_by_type.find(type);
         if (it == cohesive_by_type.end())
             continue;
@@ -276961,7 +276950,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         arrays.reserve(out.NumCellBlocks());
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(detail::data_owned_copy(rMesh.CellData(name, b)));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const std::size_t n =
                 cohesive_by_type.count(type) ? cohesive_by_type.at(type).size() : 0;
             if (n == 0)
@@ -276976,7 +276965,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         std::vector<NDArray> arrays;
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(if_i64_matrix({}, rMesh.Cells(b).NumCells(), 2, -1));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const auto it = cohesive_by_type.find(type);
             if (it == cohesive_by_type.end())
                 continue;
@@ -319400,11 +319389,8 @@ SegmentResult segment(const Mesh& rMesh, const SegmentOptions& rOptions) {
 
     const detail::PrimitiveGrowSurface surf = detail::build_primitive_grow_surface(
         rMesh, selected, rOptions.mFeatureAngleDeg, kSegPrefix);
-    const std::vector<std::int64_t>& start = surf.mRings.mStart;
-    const std::vector<std::int64_t>& nodes = surf.mRings.mNodes;
     const std::vector<std::int64_t>& cell_of = surf.mRings.mCell;
     const std::size_t nf = surf.NumFaces();
-    const std::vector<double>& xyz = surf.mXyz;
     const std::vector<double>& normals = surf.mNormals;
     const std::vector<double>& centroid = surf.mCentroid;
     const std::vector<detail::PrimitiveGrowPair>& pairs = surf.mPairs;
@@ -323451,7 +323437,6 @@ void sk_assemble_cot_laplacian(const std::vector<Vec3>& rPts,
         const auto i1 = static_cast<std::size_t>(t[1]);
         const auto i2 = static_cast<std::size_t>(t[2]);
         const Vec3 p[3] = {rPts[i0], rPts[i1], rPts[i2]};
-        const Vec3 e0 = detail::vec3_sub(p[2], p[1]);
         const Vec3 e1 = detail::vec3_sub(p[0], p[2]);
         const Vec3 e2 = detail::vec3_sub(p[1], p[0]);
         const double dbl_area =

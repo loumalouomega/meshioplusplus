@@ -34,7 +34,7 @@
  * `NumberOfPoints`/`Points`/`Connectivity`/`Offsets`/`Types` are written once;
  * every `PointData/<name>`, `CellData/<name>` and `FieldData/<name>` is a chunked,
  * extendable dataset that gains one step's rows per `WriteData`, and every
- * `Steps/*` table gains one entry. `PartOffsets`, `PointOffsets`, `CellOffsets`
+ * `Steps/` group's table gains one entry. `PartOffsets`, `PointOffsets`, `CellOffsets`
  * and `ConnectivityIdOffsets` are all zero (every step points at the same
  * geometry); `PointDataOffsets/<name>` counts `k * NumberOfPoints`.
  *

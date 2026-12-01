@@ -6403,7 +6403,8 @@ int64_t mio_med_mesh_count(const char* path) {
     });
 }
 
-int64_t mio_med_mesh_name(const char* path, int64_t index, char* buf, int64_t buflen) {
+int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
+                           [[maybe_unused]] char* buf, [[maybe_unused]] int64_t buflen) {
     return capi_guarded_count([&]() -> int64_t {
         if (!path)
             throw std::invalid_argument("MED: path is NULL");
@@ -6418,7 +6419,8 @@ int64_t mio_med_mesh_name(const char* path, int64_t index, char* buf, int64_t bu
     });
 }
 
-mio_mesh* mio_med_read_named(const char* path, const char* name, const mio_read_opts* opts) {
+mio_mesh* mio_med_read_named(const char* path, const char* name,
+                               [[maybe_unused]] const mio_read_opts* opts) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!path || !name)
             throw std::invalid_argument("MED: path/name is NULL");
@@ -6433,7 +6435,8 @@ mio_mesh* mio_med_read_named(const char* path, const char* name, const mio_read_
 }
 
 mio_status mio_med_write_multi(const char* path, const mio_mesh* const* meshes,
-                               const char* const* names, int64_t count, const char* version) {
+                               const char* const* names, int64_t count,
+                               [[maybe_unused]] const char* version) {
     return guarded([&]() -> mio_status {
         if (!path || !meshes || !names || count <= 0)
             return fail(MIO_ERR_INVALID_ARG, "MED: provide path, meshes, names and positive count");

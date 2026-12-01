@@ -425,7 +425,6 @@ IfProjection if_project_facet(const Mesh& rMesh, const detail::Vec3& rPoint,
                 best.mPoint = hit.mPoint;
                 best.mDistanceSq = hit.mDistanceSq;
                 const auto ab = detail::vec3_sub(b, a);
-                const auto ac = detail::vec3_sub(c, a);
                 const auto ap = detail::vec3_sub(hit.mPoint, a);
                 switch (hit.mFeature) {
                     case detail::TriangleFeature::VertexA:
@@ -1904,7 +1903,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::map<std::string, std::vector<std::size_t>> cohesive_by_type;
     for (std::size_t i = 0; i < cohesive.size(); ++i)
         cohesive_by_type[cohesive[i].mType].push_back(i);
-    for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+    for (const std::string type : {"line", "wedge", "hexahedron"}) {
         const auto it = cohesive_by_type.find(type);
         if (it == cohesive_by_type.end())
             continue;
@@ -1932,7 +1931,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         arrays.reserve(out.NumCellBlocks());
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(detail::data_owned_copy(rMesh.CellData(name, b)));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const std::size_t n =
                 cohesive_by_type.count(type) ? cohesive_by_type.at(type).size() : 0;
             if (n == 0)
@@ -1947,7 +1946,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         std::vector<NDArray> arrays;
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(if_i64_matrix({}, rMesh.Cells(b).NumCells(), 2, -1));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const auto it = cohesive_by_type.find(type);
             if (it == cohesive_by_type.end())
                 continue;

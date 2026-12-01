@@ -222,7 +222,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
         return coord_convert_crs(rMesh, rOptions);
 
-    CoordFrame frame;
+    CoordFrame frame{};
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
