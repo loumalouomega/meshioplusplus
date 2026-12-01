@@ -150023,7 +150023,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     std::vector<CgnsZoneFields> zone_fields;
     std::map<std::string, FieldUnit> solution_units;
     std::vector<Region> all_regions;
-    std::size_t n_zones = 0;
+    [[maybe_unused]] std::size_t n_zones = 0;  // only counted; the loop still opens each zone
     for (const std::string& zname : h5::group_links(base)) {
         if (cgns_is_reserved_name(zname))
             continue;
@@ -157379,7 +157379,7 @@ NDArray exo_gather_columns(const NDArray& rIn, const std::vector<int>& rPerm) {
 
 using detail::nc::nc_type_of;
 
-DType dtype_of(nc_type t) {
+[[maybe_unused]] DType dtype_of(nc_type t) {
     return detail::nc::dtype_of(t, "Exodus");
 }
 
@@ -167406,7 +167406,7 @@ Mesh gid_read_binary(const std::string& rBytes, const ReadOptions& rOptions) {
 }
 #endif  // MESHIOPLUSPLUS_HAS_ZLIB
 
-std::string gid_missing_flavour_message(GidMode mode) {
+[[maybe_unused]] std::string gid_missing_flavour_message(GidMode mode) {
     if (mode == GidMode::Hdf5)
         return "meshio++: reading the 'gid' HDF5 flavour needs a build with "
                "-DMESHIOPLUSPLUS_WITH_HDF5=ON";
@@ -170859,7 +170859,7 @@ void read_physical_names(GmshCursor& rCur, std::unordered_map<std::string, NDArr
             throw ReadError("Gmsh: $PhysicalNames holds fewer names than it announces");
         std::string line = rCur.read_line();
         detail::TextStream iss(line);
-        long long dim, tag;
+        long long dim = 0, tag = 0;
         iss >> dim >> tag;
         std::size_t q1 = line.find('"');
         std::size_t q2 = line.rfind('"');
@@ -199586,7 +199586,7 @@ NDArray nh5_scalar(DType Type, double Value) {
     return out;
 }
 
-NDArray nh5_int_array(const std::vector<std::int64_t>& rV) {
+[[maybe_unused]] NDArray nh5_int_array(const std::vector<std::int64_t>& rV) {
     NDArray out(DType::Int64, {rV.size()});
     std::copy(rV.begin(), rV.end(), out.As<std::int64_t>());
     return out;
@@ -250353,9 +250353,6 @@ BakeTextureResult bake_texture(const Mesh& rMesh, const BakeTextureOptions& rOpt
     const NDArray& uv = rMesh.PointData("uv");
     const std::uint8_t* table = detail::colormap_table(rOptions.mCmap);
     const bool on_points = rMesh.HasPointData(rOptions.mArray);
-    std::size_t total_cells = 0;
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
-        total_cells += rMesh.Cells(b).NumCells();
     std::vector<double> values;
     if (on_points) {
         values = bake_values(rMesh.PointData(rOptions.mArray), np, rOptions.mComponent);
@@ -260686,11 +260683,7 @@ namespace meshioplusplus {
 
 namespace {
 
-/// The three locations, in the order they are reported.
-constexpr std::array<DataLocation, 3> DMANAGE_LOCATIONS = {DataLocation::Point, DataLocation::Cell,
-                                                           DataLocation::Field};
-
-/// Index of a location within `DMANAGE_LOCATIONS`.
+/// Index of a location in the order they are reported: point, cell, field.
 std::size_t dmanage_index(DataLocation loc) {
     switch (loc) {
         case DataLocation::Point:
@@ -278643,7 +278636,6 @@ using detail::Vec3;
 // [5..10] second moment about o in xx yy zz xy yz zx order.
 using MpContribution = std::array<double, 11>;
 
-constexpr std::size_t kMpNoBlock = static_cast<std::size_t>(-1);
 
 void mp_add_second_moment(MpContribution& rC, double Weight, const Vec3& rSum,
                           const std::array<Vec3, 4>& rP, std::size_t N) {

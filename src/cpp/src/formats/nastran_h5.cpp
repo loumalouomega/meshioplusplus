@@ -492,7 +492,7 @@ NDArray nh5_scalar(DType Type, double Value) {
     return out;
 }
 
-NDArray nh5_int_array(const std::vector<std::int64_t>& rV) {
+[[maybe_unused]] NDArray nh5_int_array(const std::vector<std::int64_t>& rV) {
     NDArray out(DType::Int64, {rV.size()});
     std::copy(rV.begin(), rV.end(), out.As<std::int64_t>());
     return out;

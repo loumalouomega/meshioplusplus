@@ -2021,7 +2021,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     std::vector<CgnsZoneFields> zone_fields;
     std::map<std::string, FieldUnit> solution_units;
     std::vector<Region> all_regions;
-    std::size_t n_zones = 0;
+    [[maybe_unused]] std::size_t n_zones = 0;  // only counted; the loop still opens each zone
     for (const std::string& zname : h5::group_links(base)) {
         if (cgns_is_reserved_name(zname))
             continue;

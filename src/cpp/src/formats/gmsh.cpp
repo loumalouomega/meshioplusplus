@@ -367,7 +367,7 @@ void read_physical_names(GmshCursor& rCur, std::unordered_map<std::string, NDArr
             throw ReadError("Gmsh: $PhysicalNames holds fewer names than it announces");
         std::string line = rCur.read_line();
         detail::TextStream iss(line);
-        long long dim, tag;
+        long long dim = 0, tag = 0;
         iss >> dim >> tag;
         std::size_t q1 = line.find('"');
         std::size_t q2 = line.rfind('"');

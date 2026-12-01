@@ -117,7 +117,7 @@ NDArray exo_gather_columns(const NDArray& rIn, const std::vector<int>& rPerm) {
 
 using detail::nc::nc_type_of;
 
-DType dtype_of(nc_type t) {
+[[maybe_unused]] DType dtype_of(nc_type t) {
     return detail::nc::dtype_of(t, "Exodus");
 }
 

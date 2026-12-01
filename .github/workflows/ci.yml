@@ -88,7 +88,9 @@ jobs:
         # actually fires in CI (the KaHIP "named not-built error" precedent).
         include:
           - { mesh: MESHIO, parallel: STL,    python: ON,  json: OFF }
-          - { mesh: MESHIO, parallel: OPENMP, python: ON,  json: ON }
+          # The -Werror leg (roadmap 3.6.3): GCC with the warnings option on, so a new
+          # warning in the core, the tests or the bindings fails the pull request.
+          - { mesh: MESHIO, parallel: OPENMP, python: ON,  json: ON, werror: ON }
           # The std::thread pool the Linux wheels build (roadmap 5.2).
           - { mesh: MESHIO, parallel: THREADS, python: ON, json: ON }
           - { mesh: NATIVE, parallel: OPENMP, python: OFF, json: ON }
@@ -157,6 +159,8 @@ jobs:
           -DMESHIOPLUSPLUS_BUILD_PYTHON=${{ matrix.python }}
           -DMESHIOPLUSPLUS_WITH_JSON=${{ matrix.json }}
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
+          -DMESHIOPLUSPLUS_WARNINGS=${{ matrix.werror || 'OFF' }}
+          -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=${{ matrix.werror || 'OFF' }}
           -DPython_EXECUTABLE=$(which python)
           -Dpybind11_DIR=$(python -c "import pybind11; print(pybind11.get_cmake_dir())")
       - name: Build
@@ -314,6 +318,8 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DMESHIOPLUSPLUS_SANITIZE="address;undefined"
+          -DMESHIOPLUSPLUS_WARNINGS=ON
+          -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=ON
           -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
           -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF

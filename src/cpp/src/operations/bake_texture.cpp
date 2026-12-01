@@ -84,9 +84,6 @@ BakeTextureResult bake_texture(const Mesh& rMesh, const BakeTextureOptions& rOpt
     const NDArray& uv = rMesh.PointData("uv");
     const std::uint8_t* table = detail::colormap_table(rOptions.mCmap);
     const bool on_points = rMesh.HasPointData(rOptions.mArray);
-    std::size_t total_cells = 0;
-    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
-        total_cells += rMesh.Cells(b).NumCells();
     std::vector<double> values;
     if (on_points) {
         values = bake_values(rMesh.PointData(rOptions.mArray), np, rOptions.mComponent);

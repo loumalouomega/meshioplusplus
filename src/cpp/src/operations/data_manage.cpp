@@ -49,11 +49,7 @@ namespace meshioplusplus {
 
 namespace {
 
-/// The three locations, in the order they are reported.
-constexpr std::array<DataLocation, 3> DMANAGE_LOCATIONS = {DataLocation::Point, DataLocation::Cell,
-                                                           DataLocation::Field};
-
-/// Index of a location within `DMANAGE_LOCATIONS`.
+/// Index of a location in the order they are reported: point, cell, field.
 std::size_t dmanage_index(DataLocation loc) {
     switch (loc) {
         case DataLocation::Point:
