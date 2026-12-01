@@ -158,7 +158,7 @@ double quality_facefan_volume(const std::vector<Vec3>& rCorners,
         fc = detail::vec3_scale(fc, 1.0 / static_cast<double>(f.mNumCorners));
         for (std::uint8_t k = 0; k < f.mNumCorners; ++k) {
             const Vec3& a = rCorners[f.mNodes[k]];
-            const Vec3& b = rCorners[f.mNodes[(k + 1) % f.mNumCorners]];
+            const Vec3& b = rCorners[f.mNodes[(k + 1) % static_cast<std::size_t>(f.mNumCorners)]];
             vol += detail::triple_product(detail::vec3_sub(a, cc), detail::vec3_sub(b, cc),
                                           detail::vec3_sub(fc, cc)) /
                    6.0;
@@ -414,8 +414,8 @@ void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceD
     for (const detail::CellFaceDef& f : rFaces) {
         for (std::uint8_t k = 0; k < f.mNumCorners; ++k) {
             const Vec3& pc = c[f.mNodes[k]];
-            const Vec3& pn = c[f.mNodes[(k + 1) % f.mNumCorners]];
-            const Vec3& pp = c[f.mNodes[(k + f.mNumCorners - 1) % f.mNumCorners]];
+            const Vec3& pn = c[f.mNodes[(k + 1) % static_cast<std::size_t>(f.mNumCorners)]];
+            const Vec3& pp = c[f.mNodes[(k + static_cast<std::size_t>(f.mNumCorners) - 1) % static_cast<std::size_t>(f.mNumCorners)]];
             const double ang =
                 quality_angle_deg(detail::vec3_sub(pn, pc), detail::vec3_sub(pp, pc), eps);
             if (std::isfinite(ang)) {

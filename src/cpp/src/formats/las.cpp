@@ -304,7 +304,7 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     for (std::size_t k = 0; k < nvlr; ++k) {
         if (at + 54 > offset)
             throw ReadError("meshio++: las: a VLR runs past the point data");
-        at += 54 + las_get<std::uint16_t>(d, at + 20);
+        at += 54U + las_get<std::uint16_t>(d, at + 20);
     }
     if (at > offset)
         throw ReadError("meshio++: las: the VLRs run past the point data");
@@ -405,7 +405,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     vlrs = las_vlrs_for_crs(vlrs, detail::mesh_crs(rMesh));
     std::size_t nvlr = 0;
     for (std::size_t at = 0; at + 54 <= vlrs.size(); ++nvlr)
-        at += 54 + las_get<std::uint16_t>(vlrs, at + 20);
+        at += 54U + las_get<std::uint16_t>(vlrs, at + 20);
     const auto field = [&](const char* pName, double Default, std::size_t I) {
         return has(pName) ? detail::read_double(rMesh.PointData(pName), I) : Default;
     };

@@ -312,8 +312,8 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
             std::size_t block = 0;
             for (const auto cb : rMesh.CellRange()) {
                 const std::size_t count = cb.NumCells();
-                const std::vector<Vec3> slice(positions.begin() + base,
-                                              positions.begin() + base + count);
+                const std::vector<Vec3> slice(positions.begin() + static_cast<std::int64_t>(base),
+                                              positions.begin() + static_cast<std::int64_t>(base) + static_cast<std::int64_t>(count));
                 blocks.push_back(
                     coord_convert_array(rMesh.CellData(name, block), name, slice, frame, rOptions));
                 base += count;

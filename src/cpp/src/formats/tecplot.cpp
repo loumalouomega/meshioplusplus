@@ -1273,7 +1273,7 @@ void tecplot_plt_scan_data(detail::ByteCursor& rCur, int Version,
         }
         std::size_t owned = 0;
         for (std::size_t v = 0; v < nv; ++v)
-            owned += z.Owns(v) ? 1 : 0;
+            owned += z.Owns(v) ? 1U : 0U;
         if (Version > 102)
             rCur.Skip(owned * 2 * 8);  // min/max pairs
         for (std::size_t v = 0; v < nv; ++v) {

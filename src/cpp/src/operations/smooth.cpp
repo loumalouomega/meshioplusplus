@@ -345,7 +345,7 @@ double smooth_facefan_volume(const SmoothCornerReader& rAt, std::size_t NumCorne
         fc = detail::vec3_scale(fc, 1.0 / static_cast<double>(f.mNumCorners));
         for (std::uint8_t k = 0; k < f.mNumCorners; ++k) {
             const Vec3 a = rAt(f.mNodes[k]);
-            const Vec3 b = rAt(f.mNodes[(k + 1) % f.mNumCorners]);
+            const Vec3 b = rAt(f.mNodes[(k + 1) % static_cast<std::size_t>(f.mNumCorners)]);
             vol += detail::triple_product(detail::vec3_sub(a, cc), detail::vec3_sub(b, cc),
                                           detail::vec3_sub(fc, cc)) /
                    6.0;

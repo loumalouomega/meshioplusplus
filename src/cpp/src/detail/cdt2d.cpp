@@ -506,7 +506,7 @@ void Cdt2d::Legalize(std::vector<std::pair<std::int64_t, int>>& rStack) {
         if (!FlipCandidate(t, e, u, d))
             continue;
         const auto& r_t = mTris[static_cast<std::size_t>(t)];
-        if (FlipDue(r_t.mV[e], r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], d)) {
+        if (FlipDue(r_t.mV[static_cast<std::size_t>(e)], r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], d)) {
             Flip(t, e);
             rStack.emplace_back(t, 0);
             rStack.emplace_back(u, 0);

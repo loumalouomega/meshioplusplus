@@ -829,7 +829,7 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                 if (count < 0 || at + static_cast<std::size_t>(count) > nodes.size())
                     throw ReadError("Exodus: fbepecnt" + std::to_string(j) +
                                     " does not add up to fbconn" + std::to_string(j));
-                face_rows.emplace_back(nodes.begin() + at, nodes.begin() + at + count);
+                face_rows.emplace_back(nodes.begin() + static_cast<std::int64_t>(at), nodes.begin() + static_cast<std::int64_t>(at) + count);
                 at += static_cast<std::size_t>(count);
             }
         }
@@ -854,8 +854,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                     if (count < 0 || at + static_cast<std::size_t>(count) > block.mFlat.size())
                         throw ReadError("Exodus: ebepecnt" + std::to_string(blk) +
                                         " does not add up to connect" + std::to_string(blk));
-                    out.mFlat.insert(out.mFlat.end(), block.mFlat.begin() + at,
-                                     block.mFlat.begin() + at + count);
+                    out.mFlat.insert(out.mFlat.end(), block.mFlat.begin() + static_cast<std::int64_t>(at),
+                                     block.mFlat.begin() + static_cast<std::int64_t>(at) + count);
                     at += static_cast<std::size_t>(count);
                     out.mRowOffsets.push_back(static_cast<std::int64_t>(out.mFlat.size()));
                 }

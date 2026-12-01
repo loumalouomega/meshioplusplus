@@ -380,7 +380,7 @@ void reconstruct_cells(const std::int64_t* pConn, const std::vector<std::int64_t
                         std::int64_t endoff = rOffsets[start + ii + r];
                         std::int64_t base = endoff - sz;
                         for (std::int64_t c = 0; c < sz; ++c)
-                            out[r * sz + c] = pConn[base + c];
+                            out[r * static_cast<std::size_t>(sz) + static_cast<std::size_t>(c)] = pConn[base + c];
                     });
                 }
                 rMesh.AddCellBlock(meshio_type, std::move(data));

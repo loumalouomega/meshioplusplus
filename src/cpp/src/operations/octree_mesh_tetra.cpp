@@ -938,9 +938,9 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
             for (const auto& [i, j, k, l] :
                  {std::array<int, 4>{0, 1, 2, 3}, std::array<int, 4>{0, 2, 1, 3},
                   std::array<int, 4>{0, 3, 1, 2}}) {
-                const Vec3 u = vec3_sub(point(tet[j]), point(tet[i]));
-                const Vec3 v = vec3_sub(point(tet[l]), point(tet[k]));
-                const Vec3 w = vec3_sub(point(tet[i]), point(tet[k]));
+                const Vec3 u = vec3_sub(point(tet[static_cast<std::size_t>(j)]), point(tet[static_cast<std::size_t>(i)]));
+                const Vec3 v = vec3_sub(point(tet[static_cast<std::size_t>(l)]), point(tet[static_cast<std::size_t>(k)]));
+                const Vec3 w = vec3_sub(point(tet[static_cast<std::size_t>(i)]), point(tet[static_cast<std::size_t>(k)]));
                 const double uu = vec3_dot(u, u);
                 const double uv = vec3_dot(u, v);
                 const double vv = vec3_dot(v, v);
@@ -952,8 +952,8 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 if (s <= rO.mCrossingMargin || s >= 1.0 - rO.mCrossingMargin ||
                     r <= rO.mCrossingMargin || r >= 1.0 - rO.mCrossingMargin)
                     continue;
-                const Vec3 on_ab = vec3_add(point(tet[i]), vec3_scale(u, s));
-                const Vec3 on_cd = vec3_add(point(tet[k]), vec3_scale(v, r));
+                const Vec3 on_ab = vec3_add(point(tet[static_cast<std::size_t>(i)]), vec3_scale(u, s));
+                const Vec3 on_cd = vec3_add(point(tet[static_cast<std::size_t>(k)]), vec3_scale(v, r));
                 if (vec3_norm(vec3_sub(on_ab, on_cd)) >
                     rO.mCrossingGap * std::sqrt(std::min(uu, vv)))
                     continue;
@@ -961,8 +961,8 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 // by P keeps the orientation.
                 const Index p = static_cast<Index>(rTets.mPoints.size());
                 std::vector<std::pair<std::size_t, std::array<std::array<Index, 4>, 2>>> splits;
-                for (const auto& [e0, e1] : {std::pair<Index, Index>{tet[i], tet[j]},
-                                             std::pair<Index, Index>{tet[k], tet[l]}})
+                for (const auto& [e0, e1] : {std::pair<Index, Index>{tet[static_cast<std::size_t>(i)], tet[static_cast<std::size_t>(j)]},
+                                             std::pair<Index, Index>{tet[static_cast<std::size_t>(k)], tet[static_cast<std::size_t>(l)]}})
                     for (const std::size_t other : shell(e0, e1)) {
                         if (other == t)
                             continue;
@@ -987,8 +987,8 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 const auto on_skin = [&](const Index I) {
                     return rTets.mOnSkin[static_cast<std::size_t>(I)] != 0;
                 };
-                rTets.mOnSkin.push_back((on_skin(tet[i]) && on_skin(tet[j])) ||
-                                        (on_skin(tet[k]) && on_skin(tet[l])));
+                rTets.mOnSkin.push_back((on_skin(tet[static_cast<std::size_t>(i)]) && on_skin(tet[static_cast<std::size_t>(j)])) ||
+                                        (on_skin(tet[static_cast<std::size_t>(k)]) && on_skin(tet[static_cast<std::size_t>(l)])));
                 rTets.mFeature.push_back(0);
                 touched.push_back(1);
                 dead[t] = 1;

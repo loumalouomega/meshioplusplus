@@ -3732,7 +3732,7 @@ public:
                 const std::int64_t* conn = blk.mConn.data() + row.mRow * blk.mNodes;
                 for (std::size_t k = 0; k < blk.mNodes; ++k) {
                     const std::size_t at =
-                        (blk.mNodes > card.mLinear && card.mPerm != nullptr) ? card.mPerm[k] : k;
+                        (blk.mNodes > card.mLinear && card.mPerm != nullptr) ? static_cast<std::size_t>(card.mPerm[k]) : k;
                     nodes[at] = mNodeIds[static_cast<std::size_t>(conn[k])];
                 }
                 if (std::string_view(card.mName) == "CONM1") {

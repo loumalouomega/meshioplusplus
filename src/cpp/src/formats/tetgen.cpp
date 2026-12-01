@@ -293,7 +293,7 @@ Mesh read_tetgen(const std::string& rPath) {
         throw ReadError("TetGen: .node data size mismatch");
 
     auto at = [&](std::int64_t r, int c) -> double {
-        return detail::parse_double_prefix(nf.mData[r * ncol + c]);
+        return detail::parse_double_prefix(nf.mData[static_cast<std::size_t>(r * ncol + c)]);
     };
 
     std::int64_t node_index_base = npoints > 0 ? static_cast<std::int64_t>(at(0, 0)) : 0;
@@ -342,7 +342,7 @@ Mesh read_tetgen(const std::string& rPath) {
         throw ReadError("TetGen: .ele data size mismatch");
 
     auto eat = [&](std::int64_t r, int c) -> std::int64_t {
-        return detail::strtoll_token(ef.mData[r * ecol + c]);
+        return detail::strtoll_token(ef.mData[static_cast<std::size_t>(r * ecol + c)]);
     };
 
     NDArray cells(DType::Int64, {static_cast<std::size_t>(num_tets), 4});
@@ -457,7 +457,7 @@ void write_tetgen(const std::string& rPath, const Mesh& rMesh) {
             if (cb.Type() != "tetra")
                 continue;
             const NDArray& conn_array = cb.Conn();
-            std::int64_t n = detail::rows(conn_array);
+            std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
             const detail::Int64View conn(conn_array);
             // A key without data for this block writes 0, so its view stays empty.
             std::vector<std::optional<detail::Int64View>> attrs(attr_keys.size());
@@ -468,10 +468,10 @@ void write_tetgen(const std::string& rPath, const Mesh& rMesh) {
             for (std::int64_t i = 0; i < n; ++i) {
                 fh << i;
                 for (int c = 0; c < 4; ++c)
-                    fh << " " << conn[i * 4 + c];
+                    fh << " " << conn[static_cast<std::size_t>(i * 4 + c)];
                 for (const auto& attr : attrs) {
                     if (attr)
-                        fh << " " << (*attr)[i];
+                        fh << " " << (*attr)[static_cast<std::size_t>(i)];
                     else
                         fh << " 0";
                 }

@@ -257,7 +257,7 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
             out.mSizes.push_back(b.mEid.size());
             if (b.mCard != "CONM2")
                 for (std::size_t i = 0; i < b.mEid.size(); ++i)
-                    shared += out.mCellIndex.emplace(b.mEid[i], out.mNumCells + i).second ? 0 : 1;
+                    shared += out.mCellIndex.emplace(b.mEid[i], out.mNumCells + i).second ? 0U : 1U;
             out.mNumCells += b.mEid.size();
             NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
             std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
@@ -615,7 +615,7 @@ NastranCoordSystems nastran_apply_frames(Mesh& rMesh, const std::vector<NastranC
     if (any_cd) {
         std::size_t unresolved = 0;
         for (std::int64_t c : rCd)
-            unresolved += (c > 0 && !systems.Has(c)) ? 1 : 0;
+            unresolved += (c > 0 && !systems.Has(c)) ? 1U : 0U;
         if (unresolved != 0)
             log::warn(
                 "{}: {} GRID(s) have an output system (CD) that cannot be resolved; their "

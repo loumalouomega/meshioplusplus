@@ -1074,7 +1074,7 @@ void lsd_assign_parts(const std::vector<const Region*>& rRegions, const Mesh& rM
         const std::int64_t* e = r->Entries();
         bool overlaps = false;
         for (std::size_t k = 0; k < r->NumEntries(); ++k)
-            if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells && claimed[e[k]])
+            if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells && claimed[static_cast<std::size_t>(e[k])])
                 overlaps = true;
         if (overlaps) {
             rAsSets.push_back(r);
@@ -1082,7 +1082,7 @@ void lsd_assign_parts(const std::vector<const Region*>& rRegions, const Mesh& rM
         }
         for (std::size_t k = 0; k < r->NumEntries(); ++k)
             if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells)
-                claimed[e[k]] = 1;
+                claimed[static_cast<std::size_t>(e[k])] = 1;
         const std::int64_t want = (r->mTag > 0 && !used.count(r->mTag)) ? r->mTag : 0;
         parts.push_back({want, r->mName, r});
         if (want)
@@ -1095,7 +1095,7 @@ void lsd_assign_parts(const std::vector<const Region*>& rRegions, const Mesh& rM
         const std::int64_t* e = part.mRegion->Entries();
         for (std::size_t k = 0; k < part.mRegion->NumEntries(); ++k)
             if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells)
-                rPidOf[e[k]] = part.mPid;
+                rPidOf[static_cast<std::size_t>(e[k])] = part.mPid;
     }
     rParts = parts;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {

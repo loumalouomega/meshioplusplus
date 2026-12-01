@@ -147,8 +147,8 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
     for (const GeoTriangle& t : good)
         for (std::size_t k = 0; k < 3; ++k) {
             on_surface[static_cast<std::size_t>(t.mNodes[k])] = 1;
-            const std::size_t r0 = geo_find(parent, t.mNodes[0]);
-            const std::size_t rk = geo_find(parent, t.mNodes[k]);
+            const std::size_t r0 = geo_find(parent, static_cast<std::size_t>(t.mNodes[0]));
+            const std::size_t rk = geo_find(parent, static_cast<std::size_t>(t.mNodes[k]));
             if (r0 != rk)
                 parent[std::max(r0, rk)] = std::min(r0, rk);
         }

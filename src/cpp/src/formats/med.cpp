@@ -600,7 +600,7 @@ void read_families(hid_t fas_group, std::map<std::int64_t, std::vector<std::stri
         for (std::int64_t i = 0; i < n_subsets; ++i) {
             std::string s;
             for (int c = 0; c < 80; ++c) {
-                char ch = static_cast<char>(detail::read_int(nom, i * 80 + c));
+                char ch = static_cast<char>(detail::read_int(nom, static_cast<std::size_t>(i * 80 + c)));
                 if (ch == '\0')
                     break;
                 s += ch;

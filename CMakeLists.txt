@@ -908,8 +908,6 @@ endif()
 # --------------------------------------------------------------------------
 option(MESHIOPLUSPLUS_WARNINGS "Compile meshio++'s own sources with -Wall -Wextra (/W4 on MSVC)" OFF)
 option(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS "Make those warnings errors (needs MESHIOPLUSPLUS_WARNINGS)" OFF)
-option(MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION
-       "Also report -Wsign-conversion on the library sources (about 180 findings left on GCC 13; roadmap 3.6.4)" OFF)
 if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS AND NOT MESHIOPLUSPLUS_WARNINGS)
   message(FATAL_ERROR "meshio++: MESHIOPLUSPLUS_WARNINGS_AS_ERRORS needs MESHIOPLUSPLUS_WARNINGS=ON")
 endif()
@@ -950,10 +948,7 @@ function(meshioplusplus_target_warnings target)
       # format (a user-chosen precision) are by design. -Wnull-dereference is left out:
       # it needs the optimiser and reports libstdc++ internals on GCC 13.
       list(APPEND _cxx_only_flags -Wshadow -Wold-style-cast -Wformat -Wformat-security
-                                  -Wimplicit-fallthrough -Wconversion -Wno-sign-conversion)
-      if(MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION)
-        list(APPEND _cxx_only_flags -Wsign-conversion)
-      endif()
+                                  -Wimplicit-fallthrough -Wconversion -Wsign-conversion)
     endif()
     # A designated initializer that leaves members at their defaults (`{.mDensity = 2.0}`)
     # is how the option structs are built; GCC < 14 and Clang both report the skipped

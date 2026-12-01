@@ -1962,8 +1962,8 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             }
             clipped.mFStart.push_back(static_cast<std::int64_t>(clipped.mFNodes.size()));
             clipped.mFIds.push_back(rPrep.mFIds[f]);
-            clipped.mFNormal.insert(clipped.mFNormal.end(), rPrep.mFNormal.begin() + 3 * f,
-                                    rPrep.mFNormal.begin() + 3 * f + 3);
+            clipped.mFNormal.insert(clipped.mFNormal.end(), rPrep.mFNormal.begin() + static_cast<std::int64_t>(3 * f),
+                                    rPrep.mFNormal.begin() + static_cast<std::int64_t>(3 * f) + 3);
             clipped.mFValues.push_back(rPrep.mFValues[f]);
             clipped.mCap.push_back(0);
         }

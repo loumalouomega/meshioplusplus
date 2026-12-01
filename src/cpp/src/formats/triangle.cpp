@@ -388,11 +388,11 @@ void triangle_write_node_ele(const std::string& rStem, const Mesh& rMesh) {
         for (std::int64_t i = 0; i < n; ++i) {
             fh << id++;
             for (std::size_t c = 0; c < npc; ++c)
-                fh << " " << conn[i * static_cast<std::int64_t>(npc) + c];
+                fh << " " << conn[static_cast<std::size_t>(i * static_cast<std::int64_t>(npc)) + c];
             for (const auto& attr : attrs) {
                 fh << " ";
                 if (attr)
-                    detail::node_table_write_marker(fh, (*attr)[i]);
+                    detail::node_table_write_marker(fh, (*attr)[static_cast<std::size_t>(i)]);
                 else
                     fh << "0";
             }
@@ -436,11 +436,11 @@ void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
         if (!seg_ref.empty() && ci < rMesh.CellDataNumBlocks(seg_ref))
             seg_values.emplace(rMesh.CellData(seg_ref, ci));
         for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++ << " " << conn[i * 2] << " " << conn[i * 2 + 1];
+            fh << id++ << " " << conn[static_cast<std::size_t>(i * 2)] << " " << conn[static_cast<std::size_t>(i * 2 + 1)];
             if (!seg_ref.empty()) {
                 fh << " ";
                 if (seg_values)
-                    detail::node_table_write_marker(fh, (*seg_values)[i]);
+                    detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
                 else
                     fh << "0";
             }

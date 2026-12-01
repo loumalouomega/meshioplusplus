@@ -1242,7 +1242,7 @@ Mesh read_radioss(const std::string& rPath) {
                         std::size_t inside = 0;
                         for (std::int64_t p : conn)
                             inside +=
-                                in_box(id, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1 : 0;
+                                in_box(id, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1U : 0U;
                         if (any ? inside > 0 : inside == conn.size())
                             hits.insert(cell);
                     }
@@ -1352,7 +1352,7 @@ Mesh read_radioss(const std::string& rPath) {
                 auto inside = [&](const std::vector<std::int64_t>& rPts) {
                     std::size_t inner_n = 0;
                     for (std::int64_t p : rPts)
-                        inner_n += in_box(box, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1 : 0;
+                        inner_n += in_box(box, &coords[3 * static_cast<std::size_t>(p)], 0) ? 1U : 0U;
                     return any ? inner_n > 0 : inner_n == rPts.size();
                 };
                 if (s.mMode == "EXT" && !counted) {

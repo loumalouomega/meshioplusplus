@@ -564,7 +564,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::uint64_t total = read_uint_le(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
-    return std::vector<unsigned char>(all.begin() + hsz, all.begin() + hsz + total);
+    return std::vector<unsigned char>(all.begin() + static_cast<std::int64_t>(hsz), all.begin() + static_cast<std::int64_t>(hsz) + static_cast<std::int64_t>(total));
 }
 
 namespace {

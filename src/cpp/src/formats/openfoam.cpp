@@ -609,7 +609,7 @@ std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int
         for (int j = 0; j < 3; ++j) {
             std::size_t off =
                 (static_cast<std::size_t>(i) * 3 + static_cast<std::size_t>(j)) * static_cast<std::size_t>(scalar_bytes);
-            pts[i][static_cast<std::size_t>(j)] = scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
+            pts[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
                                           : read_le<double>(base + off);
         }
     }
@@ -623,7 +623,7 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     const char* base = rRaw.data() + start;
     for (std::int64_t i = 0; i < n; ++i) {
         std::size_t off = static_cast<std::size_t>(i) * static_cast<std::size_t>(label_bytes);
-        out[i] = label_bytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
+        out[static_cast<std::size_t>(i)] = label_bytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
                                   : read_le<std::int64_t>(base + off);
     }
     return out;
@@ -645,11 +645,11 @@ std::vector<Face> read_binary_faces(std::string_view rRaw, int label_bytes) {
         for (std::int64_t j = 0; j < count; ++j) {
             std::size_t off =
                 blob + static_cast<std::size_t>(j) * static_cast<std::size_t>(label_bytes);
-            f[j] = label_bytes == 4
+            f[static_cast<std::size_t>(j)] = label_bytes == 4
                        ? static_cast<std::int64_t>(read_le<std::int32_t>(rRaw.data() + off))
                        : read_le<std::int64_t>(rRaw.data() + off);
         }
-        faces[i] = std::move(f);
+        faces[static_cast<std::size_t>(i)] = std::move(f);
         p = blob + static_cast<std::size_t>(count) * static_cast<std::size_t>(label_bytes) + 1;
     }
     return faces;
@@ -3248,7 +3248,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
             const auto [block, row] =
                 detail::global_to_block_row(bases, rFaces.mCellToGlobal[cell]);
             for (std::size_t c = 0; c < nc; ++c)
-                f.mValues[cell * nc + c] = views[block][row * nc + c];
+                f.mValues[cell * nc + c] = views[block][static_cast<std::size_t>(row) * nc + c];
         }
         for (std::size_t pi = 0; pi < rOrder.mPatches.size(); ++pi) {
             const FoamPatchOut& patch = rOrder.mPatches[pi];
@@ -3268,7 +3268,7 @@ std::vector<FoamFieldOut> foam_collect_fields(const Mesh& rMesh, const detail::G
                 }
                 const auto [block, row] = detail::global_to_block_row(bases, source);
                 for (std::size_t c = 0; c < nc; ++c) {
-                    const double v = views[block][row * nc + c];
+                    const double v = views[block][static_cast<std::size_t>(row) * nc + c];
                     if (!std::isfinite(v))
                         complete = false;
                     pv.mValues.push_back(v);
@@ -4043,7 +4043,7 @@ void write_openfoam_decomposed(const std::string& rPath, const Mesh& rMesh,
     std::vector<std::int64_t> parts(faces.NumCells());
     for (std::size_t c = 0; c < parts.size(); ++c) {
         const auto [block, row] = detail::global_to_block_row(bases, faces.mCellToGlobal[c]);
-        parts[c] = detail::read_int(rMesh.CellData(detail::kPartitionPart, block), row);
+        parts[c] = detail::read_int(rMesh.CellData(detail::kPartitionPart, block), static_cast<std::size_t>(row));
     }
     FoamTarget target;
     target.mParts = &parts;

@@ -377,7 +377,7 @@ GlobalFaces build_global_faces(const Mesh& rMesh, const std::vector<std::size_t>
         const std::int64_t fid = seen.mIdOfSlot[s];
         // Positive: stored as this cell wound it (its first use); negative:
         // reversed from stored.
-        const bool first = runs.Head(static_cast<std::size_t>(seen.mRunOfId[fid])) == s;
+        const bool first = runs.Head(static_cast<std::size_t>(seen.mRunOfId[static_cast<std::size_t>(fid)])) == s;
         out.mCellFaces[s] = first ? fid + 1 : -(fid + 1);
     });
     out.mNumNonManifold = parallel_reduce(

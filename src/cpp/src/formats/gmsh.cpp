@@ -323,7 +323,7 @@ std::vector<GmshPeriodicLink> gmsh_read_periodic(GmshCursor& rCur, bool is_ascii
         if (version == 41 || text || affine)
             pairs = rCur.count(size());
         const std::size_t n = static_cast<std::size_t>(pairs);
-        const std::size_t stride = text ? 2 : 2 * (version == 41 ? width : 4);
+        const std::size_t stride = text ? 2 : static_cast<std::size_t>(2 * (version == 41 ? width : 4));
         detail::checked_count(n, (rCur.mBuf.size() - rCur.mPos) / stride, "Gmsh $Periodic", "pair");
         link.mNodePairs = NDArray(DType::Int64, {n, 2});
         auto* dst = link.mNodePairs.As<std::int64_t>();
@@ -741,7 +741,7 @@ void read_nodes(GmshCursor& rCur, bool is_ascii, NDArray& rPoints,
                 std::vector<std::int64_t>& rPointTags) {
     std::int64_t num = rCur.count(std::stoll(gmsh_trim(rCur.read_line())));
     rPoints = NDArray(DType::Float64, {static_cast<std::size_t>(num), 3});
-    rPointTags.resize(num);
+    rPointTags.resize(static_cast<std::size_t>(num));
     double* pp = rPoints.As<double>();
     bool parsed = false;
     if (is_ascii)
@@ -758,14 +758,14 @@ void read_nodes(GmshCursor& rCur, bool is_ascii, NDArray& rPoints,
         // parsed in parallel
     } else if (is_ascii) {
         for (std::int64_t i = 0; i < num; ++i) {
-            rPointTags[i] = rCur.next_int();
+            rPointTags[static_cast<std::size_t>(i)] = rCur.next_int();
             pp[i * 3 + 0] = rCur.next_double();
             pp[i * 3 + 1] = rCur.next_double();
             pp[i * 3 + 2] = rCur.next_double();
         }
     } else {
         for (std::int64_t i = 0; i < num; ++i) {
-            rPointTags[i] = rCur.read_i32();
+            rPointTags[static_cast<std::size_t>(i)] = rCur.read_i32();
             pp[i * 3 + 0] = rCur.read_f64();
             pp[i * 3 + 1] = rCur.read_f64();
             pp[i * 3 + 2] = rCur.read_f64();
@@ -1000,10 +1000,10 @@ void read_elements(GmshCursor& rCur, bool is_ascii, std::vector<EBlock>& rBlocks
             for (std::int32_t k = 0; k < nelem; ++k) {
                 rCur.read_i32();  // element id
                 for (std::int32_t j = 0; j < num_tags; ++j)
-                    tags[j] = rCur.read_i32();
+                    tags[static_cast<std::size_t>(j)] = rCur.read_i32();
                 for (std::size_t j = 0; j < n; ++j)
                     nodes[j] = rCur.read_i32();
-                append_element(rBlocks, it->second, n, num_tags, tags.data(), nodes.data());
+                append_element(rBlocks, it->second, n, static_cast<std::size_t>(num_tags), tags.data(), nodes.data());
             }
             done += nelem;
         }
@@ -1390,9 +1390,9 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
         rd_size();  // max tag
     }
     rPoints = NDArray(DType::Float64, {static_cast<std::size_t>(num_nodes), 3});
-    rTags.resize(num_nodes);
+    rTags.resize(static_cast<std::size_t>(num_nodes));
     if (!version40)
-        rDimTags.resize(num_nodes);
+        rDimTags.resize(static_cast<std::size_t>(num_nodes));
     double* pp = rPoints.As<double>();
 
     std::size_t idx = 0;
@@ -1447,7 +1447,7 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
                 });
             if (!tags_parsed) {
                 for (std::int64_t i = 0; i < nb; ++i)
-                    rTags[idx + i] = rd_size() - 1;
+                    rTags[idx + static_cast<std::size_t>(i)] = rd_size() - 1;
             }
             bool coords_parsed = false;
             if (is_ascii)
@@ -1457,15 +1457,15 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
                 });
             if (!coords_parsed) {
                 for (std::int64_t i = 0; i < nb; ++i) {
-                    pp[(idx + i) * 3 + 0] = rd_dbl();
-                    pp[(idx + i) * 3 + 1] = rd_dbl();
-                    pp[(idx + i) * 3 + 2] = rd_dbl();
+                    pp[(idx + static_cast<std::size_t>(i)) * 3 + 0] = rd_dbl();
+                    pp[(idx + static_cast<std::size_t>(i)) * 3 + 1] = rd_dbl();
+                    pp[(idx + static_cast<std::size_t>(i)) * 3 + 2] = rd_dbl();
                 }
             }
         }
         if (!version40)
             for (std::int64_t i = 0; i < nb; ++i)
-                rDimTags[idx + i] = {dim, entity_tag};
+                rDimTags[idx + static_cast<std::size_t>(i)] = {dim, entity_tag};
         idx += static_cast<std::size_t>(nb);
     }
     if (version40 && idx != static_cast<std::size_t>(num_nodes))

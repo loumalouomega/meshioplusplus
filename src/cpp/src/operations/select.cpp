@@ -787,7 +787,7 @@ SelectResult select_region(const Mesh& rMesh, const SelectOptions& rOpt) {
     // The region.
     std::size_t nsel = 0;
     for (std::size_t i = 0; i < ncand; ++i)
-        nsel += pass[i] ? 1 : 0;
+        nsel += pass[i] ? 1U : 0U;
     result.mNumSelected = static_cast<std::int64_t>(nsel);
     const bool side = rOpt.mKind == RegionKind::Side;
     NDArray entries = side ? NDArray::Uninit(DType::Int64, {nsel, std::size_t{2}})

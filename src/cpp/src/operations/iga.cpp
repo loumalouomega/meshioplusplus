@@ -906,7 +906,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
         const std::vector<double>& k = patch.mKnots[d];
         std::size_t spans = 0;
         for (std::size_t s = static_cast<std::size_t>(patch.mDegrees[d]); s < sh.mCounts[d]; ++s)
-            spans += k[s] < k[s + 1] ? 1 : 0;
+            spans += k[s] < k[s + 1] ? 1U : 0U;
         if (spans == 0)
             iga_fail("closest_point knot vector in direction " + std::to_string(d) +
                      " has zero active span length");

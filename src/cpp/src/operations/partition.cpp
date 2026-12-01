@@ -377,7 +377,7 @@ void partition_connected_postpass(const Mesh& rMesh, std::vector<int>& rParts, i
                     const std::size_t u = queue[qi];
                     comp.push_back(u);
                     for (std::int64_t ei = graph.mXadj[u]; ei < graph.mXadj[u + 1]; ++ei) {
-                        const std::size_t v = static_cast<std::size_t>(graph.mAdjncy[ei]);
+                        const std::size_t v = static_cast<std::size_t>(graph.mAdjncy[static_cast<std::size_t>(ei)]);
                         if (rParts[v] == p && comp_id[v] < 0) {
                             comp_id[v] = cid;
                             queue.push_back(v);
@@ -400,7 +400,7 @@ void partition_connected_postpass(const Mesh& rMesh, std::vector<int>& rParts, i
                 std::vector<std::size_t> border_counts(static_cast<std::size_t>(NParts), 0);
                 for (std::size_t u : comps[k]) {
                     for (std::int64_t ei = graph.mXadj[u]; ei < graph.mXadj[u + 1]; ++ei) {
-                        const int np = rParts[static_cast<std::size_t>(graph.mAdjncy[ei])];
+                        const int np = rParts[static_cast<std::size_t>(graph.mAdjncy[static_cast<std::size_t>(ei)])];
                         if (np != p && np >= 0 && np < NParts)
                             ++border_counts[static_cast<std::size_t>(np)];
                     }

@@ -256,7 +256,7 @@ RingOrientation orient_rings(CellRings& rRings, const Vec3* pCoords) {
             std::size_t j = i;
             std::size_t fwd = 0;
             for (; j < uses.size() && uses[j].mEdge == uses[i].mEdge; ++j)
-                fwd += uses[j].mForward ? 1 : 0;
+                fwd += uses[j].mForward ? 1U : 0U;
             if (2 * fwd != j - i)
                 return RingOrientation::Unorientable;
             i = j;

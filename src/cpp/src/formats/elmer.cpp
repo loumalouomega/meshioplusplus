@@ -1207,7 +1207,7 @@ void write_elmer(const std::string& rPath, const Mesh& rMesh, bool Halo) {
                 part_of[static_cast<std::size_t>(element_no[static_cast<std::size_t>(r.mCell)])];
             std::size_t shared_nodes = 0;
             for (std::int64_t n : r.mNodes)
-                shared_nodes += users[static_cast<std::size_t>(n)].size() > 1 ? 1 : 0;
+                shared_nodes += users[static_cast<std::size_t>(n)].size() > 1 ? 1U : 0U;
             const int family = r.mCode / 100;
             const std::size_t need = family == 8 ? 4 : (family >= 5 && family <= 7 ? 3 : 2);
             if (shared_nodes < need)

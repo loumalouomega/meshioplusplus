@@ -320,7 +320,7 @@ void z88_attach_stresses(Mesh& rMesh, const std::string& rPath,
         std::vector<double> v(t.size());
         std::size_t numeric = 0;
         for (std::size_t k = 0; k < t.size(); ++k)
-            numeric += z88_real(t[k], v[k]) ? 1 : 0;
+            numeric += z88_real(t[k], v[k]) ? 1U : 0U;
         if (numeric == 0) {
             labels.clear();
             for (std::string_view tok : t)
@@ -1433,11 +1433,11 @@ void write_z88(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
     }
     std::size_t deck = 0;
     for (const char* name : {"z88:bc:u", "z88:bc:f"})
-        deck += rMesh.HasPointData(name) ? 1 : 0;
+        deck += rMesh.HasPointData(name) ? 1U : 0U;
     for (const char* name : {"z88:material", "z88:E", "z88:nu", "z88:elp", "z88:int"})
-        deck += rMesh.HasCellData(name) ? 1 : 0;
+        deck += rMesh.HasCellData(name) ? 1U : 0U;
     for (const char* name : {"z88:surface_load", "z88:surface_load:cells"})
-        deck += rMesh.HasFieldData(name) ? 1 : 0;
+        deck += rMesh.HasFieldData(name) ? 1U : 0U;
     const std::size_t other_data = rMesh.NumPointData() + rMesh.NumFieldData() +
                                    rMesh.NumCellData() - (has_type ? 1 : 0) - deck;
     if (other_data) {

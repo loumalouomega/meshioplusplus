@@ -1036,9 +1036,9 @@ std::string cj_render(const BrepInfo& rInfo) {
     // which need ids; trimming curves' are points and may go without.
     std::size_t bare = 0;
     for (const auto& f : rInfo.mFaces)
-        bare += f.mControlPointIds.Size() == 0 ? 1 : 0;
+        bare += f.mControlPointIds.Size() == 0 ? 1U : 0U;
     for (const auto& e : rInfo.mEdges)
-        bare += e.mHasCurve && e.mCurve.mIds.Size() == 0 ? 1 : 0;
+        bare += e.mHasCurve && e.mCurve.mIds.Size() == 0 ? 1U : 0U;
     if (bare)
         log::warn("cad_json: {} surface or 3-D curve control nets have no ids; Kratos's "
                   "CadJsonInput needs [id, [x, y, z, w]] for them",

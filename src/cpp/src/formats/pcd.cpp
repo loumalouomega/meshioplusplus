@@ -128,7 +128,7 @@ std::string pcd_lzf_compress(const unsigned char* pSrc, std::size_t n) {
             pSrc[ref + 2] == pSrc[ip + 2]) {
             std::size_t length = 3;
             const std::size_t limit = std::min(kPcdMaxRef, n - ip);
-            while (length < limit && pSrc[ref + length] == pSrc[ip + length])
+            while (length < limit && pSrc[static_cast<std::size_t>(ref) + length] == pSrc[ip + length])
                 ++length;
             flush(ip);
             const std::size_t off = ip - static_cast<std::size_t>(ref) - 1;

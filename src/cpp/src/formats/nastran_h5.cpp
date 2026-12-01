@@ -1267,7 +1267,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                 if (c != cell_index.end())
                     target[r] = c->second;
             }
-            mapped += target[r] != npos ? 1 : 0;
+            mapped += target[r] != npos ? 1U : 0U;
         }
         if (mapped == 0)
             continue;
@@ -2953,7 +2953,7 @@ std::vector<Nh5wColumn> nh5w_fill(const std::string& rPath, std::vector<Nh5wColu
             out.push_back(nh5w_string4(c.mName, "", Rows));
         } else if (c.mName == "NODEF") {
             out.push_back(nh5w_ints(
-                "NODEF", std::vector<std::int64_t>(Rows, grid_arity > 0 ? grid_arity - 1 : 0)));
+                "NODEF", std::vector<std::int64_t>(Rows, static_cast<std::int64_t>(grid_arity > 0 ? grid_arity - 1 : 0))));
         } else if (c.mName == "DOMAIN_ID") {
             out.push_back(nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(Rows, 1)));
         } else if (c.mKind == 'f') {
@@ -3380,7 +3380,7 @@ void nh5w_write_model(hid_t File, const Nh5wModel& rModel) {
             const std::int64_t* conn = blk.mConn.data() + rows[r].mRow * blk.mNodes;
             for (std::size_t k = 0; k < blk.mNodes; ++k) {
                 const std::size_t at =
-                    (blk.mNodes > card.mLinear && card.mPerm != nullptr) ? card.mPerm[k] : k;
+                    (blk.mNodes > card.mLinear && card.mPerm != nullptr) ? static_cast<std::size_t>(card.mPerm[k]) : k;
                 if (at < card.mWidth)
                     nodes[r * card.mWidth + at] =
                         rModel.NodeIds()[static_cast<std::size_t>(conn[k])];

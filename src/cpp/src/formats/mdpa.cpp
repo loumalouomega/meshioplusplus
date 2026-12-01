@@ -730,7 +730,7 @@ Mesh mdpa_read_impl(const std::string& rPath, bool Lenient, MdpaInfo* pInfo) {
                     const std::string_view ahead = mdpa_clean(lines[k]);
                     if (ahead == "End Nodes")
                         break;
-                    rows += ahead.empty() ? 0 : 1;
+                    rows += ahead.empty() ? 0U : 1U;
                 }
                 coords.reserve(coords.size() + 3 * rows);
                 raw_node_ids.reserve(raw_node_ids.size() + rows);

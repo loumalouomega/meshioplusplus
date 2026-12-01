@@ -100,7 +100,8 @@ std::vector<std::uint8_t> clean_later_duplicates(const std::vector<std::int64_t>
     std::vector<std::int64_t> values(offset[nl]);
     parallel_for(nl, [&](std::size_t j) {
         const std::int64_t* src = rKeys.data() + rKeyStart[live[j]];
-        std::copy(src, src + length[j], values.begin() + offset[static_cast<std::int64_t>(j)]);
+        std::copy(src, src + static_cast<std::ptrdiff_t>(length[j]),
+                  values.begin() + static_cast<std::ptrdiff_t>(offset[j]));
     });
     const detail::SlotRuns runs = detail::group_int_rows(values, offset, NumIds);
     const std::vector<std::uint8_t> later = detail::later_duplicates(runs, nl);

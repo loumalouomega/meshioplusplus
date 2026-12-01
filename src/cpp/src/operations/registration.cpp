@@ -768,7 +768,7 @@ LandmarkResult register_landmarks(const std::vector<std::array<double, 3>>& rSou
                                             " must be finite and not negative");
             w[i] = rWeights[i];
         }
-        positive += w[i] > 0.0 ? 1 : 0;
+        positive += w[i] > 0.0 ? 1U : 0U;
         pairs.mP.push_back(rSource[i]);
         pairs.mQ.push_back(rTarget[i]);
     }
@@ -928,7 +928,7 @@ SymmetryPlaneResult find_symmetry_plane(const Mesh& rMesh, const SymmetryPlaneOp
     for (std::size_t i = 0; i < meas.mP.size(); ++i) {
         const Vec3 d{meas.mQ[i][0] - meas.mP[i][0], meas.mQ[i][1] - meas.mP[i][1],
                      meas.mQ[i][2] - meas.mP[i][2]};
-        within += detail::vec3_dot(d, d) <= result.mTolerance * result.mTolerance ? 1 : 0;
+        within += detail::vec3_dot(d, d) <= result.mTolerance * result.mTolerance ? 1U : 0U;
     }
     result.mRms =
         std::sqrt(meas.mSumSq / static_cast<double>(std::max<std::size_t>(1, meas.mP.size())));

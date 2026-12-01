@@ -1725,7 +1725,7 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
                     }
                 }
                 for (const auto& piece : pieces)
-                    lifted_lost += covered.count(piece) ? 0 : 1;
+                    lifted_lost += covered.count(piece) ? 0U : 1U;
             }
             return out;
         };
@@ -1771,7 +1771,7 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
                     covered.insert(under.begin(), under.end());
                 }
                 for (const std::int64_t r : rows)
-                    lifted_lost += covered.count(r) ? 0 : 1;
+                    lifted_lost += covered.count(r) ? 0U : 1U;
             }
             shellfaces = std::move(out);
         }

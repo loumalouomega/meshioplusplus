@@ -227,7 +227,7 @@ void read_cells(LineCursor& rC, const std::string& rSection, std::vector<NetgenR
             throw ReadError("Netgen: unsupported element with " + std::to_string(nump) + " nodes");
         const std::string& type = tit->second;
 
-        std::vector<std::int64_t> pi(nump);
+        std::vector<std::int64_t> pi(static_cast<std::size_t>(nump));
         for (int j = 0; j < nump; ++j)
             pi[static_cast<std::size_t>(j)] = netgen_integer(data[static_cast<std::size_t>(pi0 + j)]);
 
@@ -300,7 +300,7 @@ Mesh read_netgen(const std::string& rPath) {
                     throw ReadError("Netgen: unexpected EOF in points");
                 const auto toks = netgen_split_ws(pl);
                 for (int j = 0; j < 3 && j < static_cast<int>(toks.size()); ++j)
-                    raw_points[i * 3 + j] = detail::parse_double_prefix(toks[static_cast<std::size_t>(j)]);
+                    raw_points[static_cast<std::size_t>(i * 3 + j)] = detail::parse_double_prefix(toks[static_cast<std::size_t>(j)]);
             }
         } else if (line == "pointelements" || line == "edgesegments" || line == "edgesegmentsgi" ||
                    line == "surfaceelements" || line == "surfaceelementsgi" ||
@@ -369,7 +369,7 @@ Mesh read_netgen(const std::string& rPath) {
     double* pp = pts.As<double>();
     for (std::int64_t i = 0; i < num_points; ++i)
         for (int j = 0; j < dimension; ++j)
-            pp[i * dimension + j] = raw_points[i * 3 + j];
+            pp[i * dimension + j] = raw_points[static_cast<std::size_t>(i * 3 + j)];
     mesh.AssignPoints(std::move(pts));
 
     std::vector<NDArray> index_blocks;
@@ -431,7 +431,7 @@ void write_block(std::ostream& rOs, Mesh::CellView cb, const NDArray* pIndex) {
         for (auto v : pre)
             cols.push_back(v);
         for (int j = 0; j < np; ++j)
-            cols.push_back(conn[r * static_cast<std::size_t>(np) + pmap[static_cast<std::size_t>(j)]] + 1);
+            cols.push_back(conn[r * static_cast<std::size_t>(np) + static_cast<std::size_t>(pmap[static_cast<std::size_t>(j)])] + 1);
         for (auto v : post)
             cols.push_back(v);
         if (index_values)

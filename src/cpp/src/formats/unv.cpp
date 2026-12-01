@@ -834,7 +834,7 @@ void unv_parse_groups(const UnvDataset& rDs, bool Quad, UnvFile& rFile) {
         // The record carries its size: count each kind, then fill.
         std::size_t num_nodes = 0;
         for (std::size_t e = 0; e < static_cast<std::size_t>(r1[7]); ++e)
-            num_nodes += vals[stride * e] == 7 ? 1 : 0;
+            num_nodes += vals[stride * e] == 7 ? 1U : 0U;
         g.mNodes.reserve(num_nodes);
         g.mElements.reserve(static_cast<std::size_t>(r1[7]) - num_nodes);
         for (std::size_t e = 0; e < static_cast<std::size_t>(r1[7]); ++e) {
@@ -1143,7 +1143,7 @@ void unv_parse_function(const UnvDataset& rDs, UnvFile& rFile) {
                         " is not supported");
     fn.mComplex = ord_type == 5 || ord_type == 6;
     const bool dbl = ord_type == 4 || ord_type == 6;
-    const std::size_t per = (fn.mComplex ? 2 : 1) + (even ? 0 : 1);
+    const std::size_t per = (fn.mComplex ? 2U : 1U) + (even ? 0U : 1U);
     const std::size_t count = npts * per;
 
     std::vector<double> values;
@@ -1863,7 +1863,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                 f << "         0         1         1\n";
             // meshio -> UNV order, 1-based, 8 per line
             for (std::size_t j = 0; j < ncols; ++j)
-                unv[j] = conn[r * ncols + (perm ? (*perm)[j] : j)] + 1;
+                unv[j] = conn[r * ncols + (perm ? static_cast<std::size_t>((*perm)[j]) : j)] + 1;
             for (std::size_t j = 0; j < ncols; ++j) {
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(unv[j]));
                 f << buf;

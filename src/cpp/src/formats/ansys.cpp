@@ -521,7 +521,7 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
                 if (!has_body)
                     continue;
                 const std::size_t nd =
-                    head.size() > 4 ? static_cast<std::size_t>(head[4]) : (dim ? dim : 3);
+                    head.size() > 4 ? static_cast<std::size_t>(head[4]) : (dim ? static_cast<std::size_t>(dim) : 3);
                 FluentNodeZone z{first, last, nd, {}};
                 if (prefix.empty()) {
                     for (std::string_view t : rd.AsciiBody())
@@ -1082,7 +1082,7 @@ void write_ansys(const std::string& rPath, const Mesh& rMesh, bool binary) {
     if (dropped_blocks != 0)
         log::warn("Fluent: {} cell block(s) of other dimensions are not written", dropped_blocks);
     for (std::size_t b : std::set<std::size_t>(cell_block.begin(), cell_block.end()))
-        quadratic += fl_is_linear(rMesh.Cells(b).Type()) ? 0 : 1;
+        quadratic += fl_is_linear(rMesh.Cells(b).Type()) ? 0U : 1U;
     if (quadratic != 0)
         log::warn("Fluent: cells are linear; the mid-side nodes of {} block(s) are not used",
                   quadratic);

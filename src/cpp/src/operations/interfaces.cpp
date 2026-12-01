@@ -1633,7 +1633,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        std::vector<std::int64_t> key(full_nodes.begin(), full_nodes.begin() + corners);
+        std::vector<std::int64_t> key(full_nodes.begin(), full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())
@@ -1797,7 +1797,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             std::vector<std::int64_t> key(
                 selected_nodes.begin(),
                 selected_nodes.begin() +
-                    if_facet_corner_count(selected_type, selected_nodes.size()));
+                    static_cast<std::int64_t>(if_facet_corner_count(selected_type, selected_nodes.size())));
             std::sort(key.begin(), key.end());
             const std::size_t group = facets.Find(key);
             for (std::size_t oi = facets.mOwnerAt[group]; oi < facets.mOwnerAt[group + 1]; ++oi) {
@@ -1817,7 +1817,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                         "meshio++: split_interface: cohesive cells support only line, triangle and "
                         "quad facets");
                 std::vector<std::int64_t> a(selected_nodes.begin(),
-                                            selected_nodes.begin() + corners);
+                                            selected_nodes.begin() + static_cast<std::int64_t>(corners));
                 const auto other_full =
                     facets.mFull.begin() + static_cast<std::ptrdiff_t>(other.mFullStart);
                 std::vector<std::int64_t> other_corners(

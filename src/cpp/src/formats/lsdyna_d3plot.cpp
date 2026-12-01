@@ -1488,7 +1488,7 @@ void d3_read_state(const D3File& rF, Mesh& rMesh, const D3Cells& rCells, std::si
     if (h.mTshells > 0 && h.mNv3dt > 0) {
         const std::size_t n = zu(h.mTshells), nv = zu(h.mNv3dt), nl = zu(h.mLayers),
                           nh = zu(h.mNeips);
-        const std::size_t lw = 6 * h.mShellStress + h.mShellPstrain + nh;
+        const std::size_t lw = static_cast<std::size_t>(6 * h.mShellStress + h.mShellPstrain) + nh;
         const std::size_t nlayer = nl * lw;
         const double* d = s.data() + k;
         std::size_t i = 0;
@@ -1540,7 +1540,7 @@ void d3_read_state(const D3File& rF, Mesh& rMesh, const D3Cells& rCells, std::si
     const std::int64_t nreduced = h.mShells - g.mRigidShells;
     if (nreduced > 0 && h.mNv2d > 0) {
         const std::size_t nv = zu(h.mNv2d), nl = zu(h.mLayers), nh = zu(h.mNeips);
-        const std::size_t lw = 6 * h.mShellStress + h.mShellPstrain + nh;
+        const std::size_t lw = static_cast<std::size_t>(6 * h.mShellStress + h.mShellPstrain) + nh;
         const std::size_t nlayer = nl * lw;
         const std::size_t n = zu(h.mShells);
         std::vector<double> full;
@@ -2096,9 +2096,9 @@ public:
                     ident = std::stoll(tail);
                 for (std::size_t q = 0; q < r.NumEntries(); ++q) {
                     const std::int64_t e = r.Entries()[q];
-                    if (e >= 0 && static_cast<std::size_t>(e) < total && cell_kind[e] == 0) {
-                        cell_kind[e] = kind;
-                        cell_ident[e] = ident;
+                    if (e >= 0 && static_cast<std::size_t>(e) < total && cell_kind[static_cast<std::size_t>(e)] == 0) {
+                        cell_kind[static_cast<std::size_t>(e)] = kind;
+                        cell_ident[static_cast<std::size_t>(e)] = ident;
                     }
                 }
             }
@@ -2451,8 +2451,8 @@ private:
             mTitles.emplace(pid, r.mName);
             for (std::size_t q = 0; q < r.NumEntries(); ++q) {
                 const std::int64_t e = r.Entries()[q];
-                if (e >= 0 && static_cast<std::size_t>(e) < NumCells && part[e] < 0)
-                    part[e] = pid;
+                if (e >= 0 && static_cast<std::size_t>(e) < NumCells && part[static_cast<std::size_t>(e)] < 0)
+                    part[static_cast<std::size_t>(e)] = pid;
             }
         }
         const std::int64_t rest = taken.empty() ? 1 : *taken.rbegin() + 1;

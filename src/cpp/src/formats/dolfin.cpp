@@ -120,8 +120,8 @@ Mesh read_dolfin(const std::string& rPath) {
             char tag[16];  // "v" + up to 11 digits (INT_MIN) + '\0'; GCC's static
                            // format-truncation analysis cannot prove j is small
             std::snprintf(tag, sizeof(tag), "v%d", j);
-            dp[k * npc + static_cast<std::size_t>(j)] = c.attribute(tag).as_llong();
-            if (dp[k * npc + static_cast<std::size_t>(j)] < 0 || static_cast<std::size_t>(dp[k * npc + static_cast<std::size_t>(j)]) >= nverts)
+            dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] = c.attribute(tag).as_llong();
+            if (dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] < 0 || static_cast<std::size_t>(dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)]) >= nverts)
                 throw ReadError("DOLFIN: cell references a vertex out of range");
         }
     }
