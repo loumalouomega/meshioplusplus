@@ -142,7 +142,9 @@ NDArray flatten_f(const NDArray& rA, std::int64_t shift, const std::vector<int>*
             // (n,k) row-major -> (n,k) col-major = Eigen storage-order convert.
             using RM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
             using CM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-            Eigen::Map<CM>(dst, n, k) = Eigen::Map<const RM>(src, n, k);
+            const auto rows = static_cast<Eigen::Index>(n);
+            const auto cols = static_cast<Eigen::Index>(k);
+            Eigen::Map<CM>(dst, rows, cols) = Eigen::Map<const RM>(src, rows, cols);
             return;
         }
 #endif
@@ -174,7 +176,9 @@ NDArray unflatten_f(const NDArray& rFlat, std::size_t n, std::size_t k, std::int
         if (!p && shift == 0) {
             using RM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
             using CM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-            Eigen::Map<RM>(dst, n, k) = Eigen::Map<const CM>(src, n, k);
+            const auto rows = static_cast<Eigen::Index>(n);
+            const auto cols = static_cast<Eigen::Index>(k);
+            Eigen::Map<RM>(dst, rows, cols) = Eigen::Map<const CM>(src, rows, cols);
             return;
         }
 #endif
