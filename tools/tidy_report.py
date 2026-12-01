@@ -25,12 +25,38 @@ DEFAULT_CHECKS = "-*,performance-*"
 DIAGNOSTIC = re.compile(r"^(.*):(\d+):(\d+): (warning|error): (.*?) \[([^\]]+)\]$")
 
 
-def tidy_config(checks: str = DEFAULT_CHECKS) -> dict[str, str]:
+def check_options() -> list[dict[str, str]]:
+    """``CheckOptions`` of the repository ``.clang-tidy`` (naming rules, thresholds).
+
+    Only the options are taken from the file: ``Checks`` stays under the caller's control
+    so a family can be audited alone.
+    """
+    path = ROOT / ".clang-tidy"
+    if not path.is_file():
+        return []
+    import yaml  # PyYAML ships with pre-commit; the runner needs it only here
+
+    options = (yaml.safe_load(path.read_text()) or {}).get("CheckOptions") or {}
+    if isinstance(options, dict):
+        return [{"key": str(k), "value": str(v)} for k, v in sorted(options.items())]
+    return [{"key": str(o["key"]), "value": str(o["value"])} for o in options]
+
+
+def config_checks() -> str:
+    """The ``Checks`` expression of the repository ``.clang-tidy`` on one line."""
+    import yaml
+
+    text = (ROOT / ".clang-tidy").read_text(encoding="utf-8")
+    return "".join(str(yaml.safe_load(text)["Checks"]).split())
+
+
+def tidy_config(checks: str = DEFAULT_CHECKS) -> dict:
     return {
         "Checks": checks,
         "WarningsAsErrors": "",
         "HeaderFilterRegex": re.escape(str(ROOT))
         + r"/(src/cpp/(include|src|cli)|bindings)/",
+        "CheckOptions": check_options(),
     }
 
 
@@ -235,12 +261,15 @@ def main(
     parser.add_argument(
         "--checks",
         default=default_checks,
-        help=f"Clang-Tidy --checks expression (default: {default_checks})",
+        help=f"Clang-Tidy --checks expression (default: {default_checks}); "
+        "'config' takes the Checks of .clang-tidy",
     )
     parser.add_argument(
         "--baseline",
         type=pathlib.Path,
-        help="JSON report baseline; fails if any new (file, check, message) appears",
+        action="append",
+        help="JSON baseline (a report or a tools/tidy/<family>.json); repeatable; "
+        "fails if any new (file, check, message) appears",
     )
     parser.add_argument(
         "--build-dir", type=pathlib.Path, help="reuse a configured compilation database"
@@ -262,6 +291,8 @@ def main(
         help="scan only this TU; repeatable",
     )
     args = parser.parse_args(argv)
+    if args.checks == "config":
+        args.checks = config_checks()
     tool = os.environ.get("CLANG_TIDY", "clang-tidy")
     build_dir = (
         args.build_dir
@@ -379,8 +410,11 @@ def main(
         )
         return 1
     if args.baseline:
-        base_doc = json.loads(args.baseline.read_text(encoding="utf-8"))
-        base_diags = base_doc.get("diagnostics", [])
+        base_diags = []
+        for path in args.baseline:
+            base_diags += json.loads(path.read_text(encoding="utf-8")).get(
+                "diagnostics", []
+            )
         new_findings, resolved = compare_baseline(ordered, base_diags)
         print(
             f"{prefix}: baseline comparison: {len(new_findings)} new, "

@@ -73,3 +73,33 @@ def test_compare_baseline_ignores_line_numbers_and_flags_new_findings():
     new_f, resolved = tr.compare_baseline(cur, base)
     assert [d["file"] for d in new_f] == ["src/cpp/src/c.cpp"]
     assert [d["file"] for d in resolved] == ["src/cpp/src/b.cpp"]
+
+
+def test_check_options_come_from_clang_tidy_file():
+    keys = {o["key"] for o in tr.check_options()}
+    assert "readability-identifier-naming.ClassCase" in keys
+    config = tr.tidy_config("-*,readability-identifier-naming")
+    assert config["CheckOptions"] == tr.check_options()
+
+
+def test_config_checks_is_one_line_and_leaves_include_cleaner_to_its_own_gate():
+    checks = tr.config_checks()
+    assert "\n" not in checks and " " not in checks
+    assert checks.startswith("-*,bugprone-*")
+    assert "-misc-include-cleaner" in checks
+
+
+def test_committed_baselines_are_well_formed_and_sorted():
+    import json
+
+    files = sorted((REPO / "tools" / "tidy").glob("*.json"))
+    assert {f.stem for f in files} >= {"bugprone", "cert", "performance", "readability"}
+    for path in files:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        assert doc["schema_version"] == 1 and doc["family"] == path.stem
+        rows = doc["diagnostics"]
+        assert rows, path
+        keys = [(r["file"], r["line"]) for r in rows]
+        assert keys == sorted(keys), f"{path.name} is not sorted"
+        assert all(r["check"].startswith(path.stem + "-") for r in rows)
+        assert not any("third_party" in r["file"] for r in rows)

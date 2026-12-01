@@ -566,6 +566,7 @@ Mesh read_vtk(const std::string& rPath) try {
         }
     }
     if (!moved) {
+        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never moved (!moved)
         detail::check_vtk_cell_arrays(conn_owned ? conn_nd.Size() : conn.size(), offsets, types,
                                       cell_data_raw);
         // A file older than 5.1 lists the edges 10 and 11 of higher-order

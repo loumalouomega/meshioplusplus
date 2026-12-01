@@ -60876,8 +60876,11 @@ inline std::vector<PolyhedronGroup> group_polyhedra_by_node_count(
         g.mNodeCount = n;
         g.mCells = std::move(groups[n]);
         if (g.mCells.size() == ncells) {
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the moved-from vectors are read again only in the else branch
             g.mFlat = std::move(Flat);
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the moved-from vectors are read again only in the else branch
             g.mRowOffsets = std::move(RowOffsets);
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the moved-from vectors are read again only in the else branch
             g.mFaceOffsets = std::move(FaceOffsets);
         } else {
             for (const std::size_t c : g.mCells) {
@@ -235307,6 +235310,7 @@ Mesh read_vtk(const std::string& rPath) try {
         }
     }
     if (!moved) {
+        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never moved (!moved)
         detail::check_vtk_cell_arrays(conn_owned ? conn_nd.Size() : conn.size(), offsets, types,
                                       cell_data_raw);
         // A file older than 5.1 lists the edges 10 and 11 of higher-order
@@ -249957,6 +249961,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 mb.mType = "polyhedron";
                 mb.mIsRagged = true;
                 mb.mIsPolyhedron = true;
+                // NOLINTNEXTLINE(bugprone-use-after-move): merged_cells is moved once, guarded by merged_emitted
                 mb.mPolyhedronCells = std::move(merged_cells);
                 if (!mb.mPolyhedronCells.empty()) {
                     agg_emit_block(out, mb);
@@ -269081,6 +269086,7 @@ FitCadIterateResult fit_cad_iterate(const Mesh& rScan, const std::string& rStepP
         }
         // The worst faces: their deviation beyond the tolerance first, then
         // the largest faceted faces.
+        // NOLINTNEXTLINE(bugprone-use-after-move): fit is read only when result.mFit was not assigned from it
         const FitCadResult& cur = better ? result.mFit : fit;
         const std::vector<std::int64_t> face = fcl_cell_ints(cur.mMesh, kFitCadFaceName);
         const std::vector<std::int64_t> type = fcl_cell_ints(cur.mMesh, kFitCadTypeName);
@@ -308789,6 +308795,7 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
         const std::vector<char> current = std::move(next_seed);
         RefineResult next = refine_once(
             acc.mMesh, selective ? &current : nullptr, effective_closure, rOptions.mRecordLevels,
+            // NOLINTNEXTLINE(bugprone-use-after-move): next_seed is refilled by refine_once before it is read again
             rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
         refine_compose_maps(acc, next);     // reads next's maps first
         acc.mMesh = std::move(next.mMesh);  // sequenced after

@@ -80,7 +80,7 @@ trap 'rm -f "$LOG"' EXIT
 # the headers each TU pulls in (filtered by HeaderFilterRegex in .clang-tidy).
 n=0
 for f in $(find "$SOURCE_DIR/src/cpp/src" "$SOURCE_DIR/bindings/c" -name '*.cpp' | sort); do
-    "$CLANG_TIDY" -p "$BUILD_DIR" --quiet "$f" 2>&1 >/dev/null | tee -a "$LOG" >/dev/null || true
+    "$CLANG_TIDY" -p "$BUILD_DIR" "--checks=-*,misc-include-cleaner" --quiet "$f" 2>&1 >/dev/null | tee -a "$LOG" >/dev/null || true
     n=$((n + 1))
 done
 echo "include-cleanup: analyzed $n translation units."

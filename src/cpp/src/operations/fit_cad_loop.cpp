@@ -318,6 +318,7 @@ FitCadIterateResult fit_cad_iterate(const Mesh& rScan, const std::string& rStepP
         }
         // The worst faces: their deviation beyond the tolerance first, then
         // the largest faceted faces.
+        // NOLINTNEXTLINE(bugprone-use-after-move): fit is read only when result.mFit was not assigned from it
         const FitCadResult& cur = better ? result.mFit : fit;
         const std::vector<std::int64_t> face = fcl_cell_ints(cur.mMesh, kFitCadFaceName);
         const std::vector<std::int64_t> type = fcl_cell_ints(cur.mMesh, kFitCadTypeName);
