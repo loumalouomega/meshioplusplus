@@ -124,8 +124,8 @@ MeshOperatorResult mesh_operator(const Mesh& rMesh, const MeshOperatorOptions& r
         case MeshOperatorKind::Gradient: {
             rows = 3 * static_cast<std::size_t>(fem.mNumInput);
             for (const detail::SurfaceFemTriangle& t : fem.mTriangles) {
-                const std::array<Vec3, 3> p = {fem.mPoints[t.mNodes[0]], fem.mPoints[t.mNodes[1]],
-                                               fem.mPoints[t.mNodes[2]]};
+                const std::array<Vec3, 3> p = {fem.mPoints[static_cast<std::size_t>(t.mNodes[0])], fem.mPoints[static_cast<std::size_t>(t.mNodes[1])],
+                                               fem.mPoints[static_cast<std::size_t>(t.mNodes[2])]};
                 const Vec3 normal =
                     detail::vec3_cross(detail::vec3_sub(p[1], p[0]), detail::vec3_sub(p[2], p[0]));
                 // The unit normal; |normal| is the doubled area.

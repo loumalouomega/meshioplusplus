@@ -177,7 +177,7 @@ double utg_scaled_jacobian(const std::vector<Vec3>& rX, const UtgCorner& rC) {
     Vec3 e[3];
     double len = 1.0;
     for (int k = 0; k < 3; ++k) {
-        const Vec3& p = rX[static_cast<std::size_t>(rC.mNodes[k + 1])];
+        const Vec3& p = rX[static_cast<std::size_t>(rC.mNodes[static_cast<std::size_t>(k + 1)])];
         e[k] = {p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]};
         len *= std::sqrt(e[k][0] * e[k][0] + e[k][1] * e[k][1] + e[k][2] * e[k][2]);
     }

@@ -614,7 +614,7 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
             std::vector<hsize_t> adims(arank > 0 ? arank : 0);
             if (arank > 0)
                 H5Tget_array_dims2(dt, adims.data());
-            Hid mem(H5Tarray_create2(native_type(mdt), arank, adims.data()), H5Tclose);
+            Hid mem(H5Tarray_create2(native_type(mdt), static_cast<unsigned>(arank), adims.data()), H5Tclose);
             if (H5Dread(d, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, out.Data()) < 0)
                 throw ReadError("HDF5: failed reading dataset '" + rName + "'");
         } else {
@@ -768,7 +768,8 @@ void write_attr_string_fixed(hid_t loc, const std::string& rName, const std::str
     if (rValue.empty())
         throw WriteError("HDF5: fixed-length string attribute '" + rName +
                          "' cannot be empty (HDF5 has no zero-size string type)");
-    for (unsigned char c : rValue) {
+    for (const char raw_char : rValue) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         if (c > 0x7F)
             throw WriteError("HDF5: attribute '" + rName + "' must be ASCII");
     }

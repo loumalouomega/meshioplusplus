@@ -58,8 +58,8 @@ bool ttr_segments_2d(const std::array<double, 2>& rA, const std::array<double, 2
                                  std::fabs(rA[1] - rB[1]) + std::fabs(rC[1] - rD[1])
                              ? 0
                              : 1;
-        const double lo1 = std::fmin(rA[axis], rB[axis]), hi1 = std::fmax(rA[axis], rB[axis]);
-        const double lo2 = std::fmin(rC[axis], rD[axis]), hi2 = std::fmax(rC[axis], rD[axis]);
+        const double lo1 = std::fmin(rA[static_cast<std::size_t>(axis)], rB[static_cast<std::size_t>(axis)]), hi1 = std::fmax(rA[static_cast<std::size_t>(axis)], rB[static_cast<std::size_t>(axis)]);
+        const double lo2 = std::fmin(rC[static_cast<std::size_t>(axis)], rD[static_cast<std::size_t>(axis)]), hi2 = std::fmax(rC[static_cast<std::size_t>(axis)], rD[static_cast<std::size_t>(axis)]);
         return lo1 <= hi2 && lo2 <= hi1;
     }
     return o1 * o2 <= 0 && o3 * o4 <= 0;
@@ -85,7 +85,7 @@ bool ttr_coplanar(const double* const* pT1, const double* const* pT2) {
         const double v[3] = {pT[2][0] - pT[0][0], pT[2][1] - pT[0][1], pT[2][2] - pT[0][2]};
         const auto c = MathUtils::Cross(u, v);
         for (int k = 0; k < 3; ++k)
-            n[k] += std::fabs(c[k]);
+            n[k] += std::fabs(c[static_cast<std::size_t>(k)]);
     };
     accumulate(pT1);
     accumulate(pT2);
@@ -289,7 +289,7 @@ TriTriSegment tri_tri_segment(const double* pA, const double* pB, const double* 
         // the points found.
         const double(*src)[3] = n1 >= 2 ? p1 : p2;
         for (int k = 0; k < 3; ++k)
-            dir[k] = src[(n1 >= 2 ? n1 : n2) - 1][k] - src[0][k];
+            dir[static_cast<std::size_t>(k)] = src[(n1 >= 2 ? n1 : n2) - 1][k] - src[0][k];
     }
     const auto along = [&](const double* pX) {
         return pX[0] * dir[0] + pX[1] * dir[1] + pX[2] * dir[2];

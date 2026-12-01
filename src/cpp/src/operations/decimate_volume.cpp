@@ -265,12 +265,12 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         std::vector<std::int64_t> counts(n, 0);
         for (std::size_t t = 0; t < num_tets; ++t)
             for (int k = 0; k < 4; ++k)
-                ++counts[static_cast<std::size_t>(tet_conn[t * 4 + k])];
+                ++counts[static_cast<std::size_t>(tet_conn[t * 4 + static_cast<std::size_t>(k)])];
         for (std::size_t v = 0; v < n; ++v)
             vtets[v].reserve(static_cast<std::size_t>(counts[v]));
         for (std::size_t t = 0; t < num_tets; ++t)
             for (int k = 0; k < 4; ++k)
-                vtets[static_cast<std::size_t>(tet_conn[t * 4 + k])].push_back(
+                vtets[static_cast<std::size_t>(tet_conn[t * 4 + static_cast<std::size_t>(k)])].push_back(
                     static_cast<std::int64_t>(t));
         // Each tet contributes each of its 4 corners once, in tet-ascending
         // order, so every row is already sorted -- no explicit sort needed.

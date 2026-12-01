@@ -90,32 +90,32 @@ CqMatrix cq_make_bernstein_inverse(int Degree) {
         const double t = double(i) / double(Degree);
         double binom = 1.0;
         for (int k = 0; k < n; ++k) {
-            m[i][k] = binom * std::pow(t, k) * std::pow(1.0 - t, Degree - k);
+            m[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] = binom * std::pow(t, k) * std::pow(1.0 - t, Degree - k);
             binom = binom * double(Degree - k) / double(k + 1);
         }
-        m[i][n + i] = 1.0;
+        m[static_cast<std::size_t>(i)][static_cast<std::size_t>(n + i)] = 1.0;
     }
     // Gauss-Jordan with partial pivoting on [M | I].
     for (int c = 0; c < n; ++c) {
         int p = c;
         for (int r = c + 1; r < n; ++r)
-            if (std::fabs(m[r][c]) > std::fabs(m[p][c]))
+            if (std::fabs(m[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)]) > std::fabs(m[static_cast<std::size_t>(p)][static_cast<std::size_t>(c)]))
                 p = r;
-        std::swap(m[c], m[p]);
-        const double d = m[c][c];
+        std::swap(m[static_cast<std::size_t>(c)], m[static_cast<std::size_t>(p)]);
+        const double d = m[static_cast<std::size_t>(c)][static_cast<std::size_t>(c)];
         for (int k = 0; k < 2 * n; ++k)
-            m[c][k] /= d;
+            m[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)] /= d;
         for (int r = 0; r < n; ++r)
             if (r != c) {
-                const double f = m[r][c];
+                const double f = m[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)];
                 for (int k = 0; k < 2 * n; ++k)
-                    m[r][k] -= f * m[c][k];
+                    m[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] -= f * m[static_cast<std::size_t>(c)][static_cast<std::size_t>(k)];
             }
     }
     CqMatrix out{};
     for (int i = 0; i < n; ++i)
         for (int k = 0; k < n; ++k)
-            out[i][k] = m[i][n + k];
+            out[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] = m[static_cast<std::size_t>(i)][static_cast<std::size_t>(n + k)];
     return out;
 }
 
@@ -134,10 +134,10 @@ int cq_judge(int Order, const CurvedVec3* pNodes, const CurvedVec3& rN, double U
     CqMatrix vals{};
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j) {
-            vals[i][j] =
+            vals[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] =
                 curved_quad_jacobian(Order, pNodes, rN, U0 + (U1 - U0) * double(i) / degree,
                                      V0 + (V1 - V0) * double(j) / degree);
-            if (!(vals[i][j] > 0.0))
+            if (!(vals[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] > 0.0))
                 return 0;
         }
     // C = Minv V Minv^T.
@@ -146,13 +146,13 @@ int cq_judge(int Order, const CurvedVec3* pNodes, const CurvedVec3& rN, double U
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
             for (int k = 0; k < n; ++k)
-                tmp[i][j] += r_inv[i][k] * vals[k][j];
+                tmp[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] += r_inv[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] * vals[static_cast<std::size_t>(k)][static_cast<std::size_t>(j)];
     double least = tmp[0][0];
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j) {
             for (int k = 0; k < n; ++k)
-                coef[i][j] += tmp[i][k] * r_inv[j][k];
-            least = std::min(least, coef[i][j]);
+                coef[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] += tmp[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] * r_inv[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
+            least = std::min(least, coef[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)]);
         }
     if (least > 0.0)
         return 1;
@@ -237,20 +237,20 @@ double curved_quad_scaled_bound(int Order, const CurvedVec3* pNodes, const Curve
     CqMatrix vals{};
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
-            vals[i][j] = curved_quad_jacobian(Order, pNodes, rNormal, double(i) / degree,
+            vals[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] = curved_quad_jacobian(Order, pNodes, rNormal, double(i) / degree,
                                               double(j) / degree);
     const CqMatrix& r_inv = cq_bernstein_inverse(degree);
     CqMatrix tmp{};
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)
             for (int k = 0; k < n; ++k)
-                tmp[i][j] += r_inv[i][k] * vals[k][j];
+                tmp[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] += r_inv[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] * vals[static_cast<std::size_t>(k)][static_cast<std::size_t>(j)];
     double least = std::numeric_limits<double>::infinity(), largest = 0.0;
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j) {
             double c = 0.0;
             for (int k = 0; k < n; ++k)
-                c += tmp[i][k] * r_inv[j][k];
+                c += tmp[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] * r_inv[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
             least = std::min(least, c);
             largest = std::max(largest, std::fabs(c));
         }

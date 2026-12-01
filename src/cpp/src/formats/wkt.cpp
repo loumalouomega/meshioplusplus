@@ -165,7 +165,7 @@ Mesh read_wkt(const std::string& rPath) {
     std::int64_t* dp = data.As<std::int64_t>();
     for (std::size_t i = 0; i < tris.size(); ++i)
         for (int j = 0; j < 3; ++j)
-            dp[i * 3 + j] = tris[i][j];  // NOSONAR(cpp:S3519)
+            dp[i * 3 + static_cast<std::size_t>(j)] = tris[i][static_cast<std::size_t>(j)];  // NOSONAR(cpp:S3519)
     mesh.AddCellBlock("triangle", std::move(data));
 
     return mesh;

@@ -110,7 +110,7 @@ NDArray tinv_principal(const NDArray& rSrc, std::size_t Ncomp) {
             detail::sym3_principal(sym, out + r * 3);
         else
             for (int k = 0; k < 3; ++k)
-                out[r * 3 + k] = std::numeric_limits<double>::quiet_NaN();
+                out[r * 3 + static_cast<std::size_t>(k)] = std::numeric_limits<double>::quiet_NaN();
     });
     return dst;
 }
@@ -211,7 +211,7 @@ NDArray tinv_invariants(const NDArray& rSrc, std::size_t Ncomp) {
             out[r * 3 + 2] = tinv_det(m);
         } else {
             for (int k = 0; k < 3; ++k)
-                out[r * 3 + k] = std::numeric_limits<double>::quiet_NaN();
+                out[r * 3 + static_cast<std::size_t>(k)] = std::numeric_limits<double>::quiet_NaN();
         }
     });
     return dst;
@@ -231,7 +231,7 @@ NDArray tinv_eigenvectors(const NDArray& rSrc, std::size_t Ncomp) {
             detail::sym3_eigen(sym, values, out + r * 9);
         else
             for (int k = 0; k < 9; ++k)
-                out[r * 9 + k] = std::numeric_limits<double>::quiet_NaN();
+                out[r * 9 + static_cast<std::size_t>(k)] = std::numeric_limits<double>::quiet_NaN();
     });
     return dst;
 }

@@ -660,7 +660,7 @@ Mesh pcd_build_mesh(const PcdHeader& rH, PcdColumns& rColumns, bool drop_invalid
         for (std::size_t i = 0; i < npoints; ++i) {
             bool ok = true;
             for (int a = 0; a < 3; ++a)
-                ok = ok && std::isfinite(coordinates[i * 3 + a]);
+                ok = ok && std::isfinite(coordinates[i * 3 + static_cast<std::size_t>(a)]);
             if (ok)
                 keep.push_back(i);
         }

@@ -95,7 +95,7 @@ void mp_add_tet(MpContribution& rOut, double Rho, const Vec3& rA, const Vec3& rB
     rOut[0] += mass;
     rOut[1] += vol;
     for (int k = 0; k < 3; ++k)
-        rOut[2 + k] += mass * s[static_cast<std::size_t>(k)] / 4.0;
+        rOut[static_cast<std::size_t>(2 + k)] += mass * s[static_cast<std::size_t>(k)] / 4.0;
     mp_add_second_moment(rOut, mass / 20.0, s, p, 4);
 }
 
@@ -110,7 +110,7 @@ void mp_add_triangle(MpContribution& rOut, double Sigma, const Vec3& rA, const V
     rOut[0] += mass;
     rOut[1] += area;
     for (int k = 0; k < 3; ++k)
-        rOut[2 + k] += mass * s[static_cast<std::size_t>(k)] / 3.0;
+        rOut[static_cast<std::size_t>(2 + k)] += mass * s[static_cast<std::size_t>(k)] / 3.0;
     mp_add_second_moment(rOut, mass / 12.0, s, p, 3);
 }
 

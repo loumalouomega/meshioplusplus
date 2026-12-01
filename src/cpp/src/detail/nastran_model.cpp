@@ -438,7 +438,7 @@ bool nm_system_from_points(int Type, const double* pA, const double* pB, const d
     rOut.mType = Type;
     for (int k = 0; k < 3; ++k) {
         rOut.mOrigin[k] = pA[k];
-        rOut.mAxes[k] = ex[k];
+        rOut.mAxes[k] = ex[static_cast<std::size_t>(k)];
         rOut.mAxes[3 + k] = ey[k];
         rOut.mAxes[6 + k] = ez[k];
     }
@@ -556,9 +556,9 @@ NastranCoordSystems nastran_apply_frames(Mesh& rMesh, const std::vector<NastranC
                 }
                 if (ready)
                     for (int k = 0; k < 3; ++k) {
-                        a[k] = xyz[3 * g[0] + k];
-                        b[k] = xyz[3 * g[1] + k];
-                        p[k] = xyz[3 * g[2] + k];
+                        a[k] = xyz[3 * g[0] + static_cast<std::size_t>(k)];
+                        b[k] = xyz[3 * g[1] + static_cast<std::size_t>(k)];
+                        p[k] = xyz[3 * g[2] + static_cast<std::size_t>(k)];
                     }
             } else if (systems.Has(c.mRid)) {
                 ready = true;

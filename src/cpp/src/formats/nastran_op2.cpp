@@ -450,7 +450,7 @@ bool op2_cord_rows(const Op2Words& rW, const std::string& rRaw, int Type, bool B
             if (ByGrids) {
                 // The two flag words vary (pyNastran has seen 1 or 2 for a CORD1C).
                 for (int k = 0; k < 3; ++k) {
-                    c.mGrids[k] = rW.Int(e + (3 + k) * ws);
+                    c.mGrids[k] = rW.Int(e + (static_cast<std::size_t>(3 + k)) * ws);
                     ok = ok && c.mGrids[k] > 0;
                 }
             } else {

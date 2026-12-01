@@ -122,7 +122,7 @@ Mesh read_avsucd(const std::string& rPath) {
     const auto num_nodes = static_cast<long long>(detail::checked_count(
         std::stoll(std::string(hdr[0])), lines.size() - li, "AVS-UCD", "node"));
     const auto num_cells = static_cast<long long>(detail::checked_count(
-        std::stoll(std::string(hdr[1])), lines.size() - li - num_nodes, "AVS-UCD", "cell"));
+        std::stoll(std::string(hdr[1])), lines.size() - li - static_cast<std::uint64_t>(num_nodes), "AVS-UCD", "cell"));
     long long num_node_data = std::stoll(std::string(hdr[2]));
     long long num_cell_data = std::stoll(std::string(hdr[3]));
 
@@ -137,7 +137,7 @@ Mesh read_avsucd(const std::string& rPath) {
         detail::need_tokens(t, 4, "AVS-UCD");
         point_ids[detail::strtoll_token(t[0])] = i;
         for (int c = 0; c < 3; ++c)
-            pp[i * 3 + c] = detail::parse_double_prefix(t[1 + c]);  // NOSONAR(cpp:S3519)
+            pp[i * 3 + c] = detail::parse_double_prefix(t[static_cast<std::size_t>(1 + c)]);  // NOSONAR(cpp:S3519)
     }
     mesh.AssignPoints(std::move(pts));
 
@@ -177,7 +177,7 @@ Mesh read_avsucd(const std::string& rPath) {
         }
         Blk& blk = blocks.back();
         for (int j = 0; j < n; ++j)
-            blk.mConn.push_back(point_ids.at(detail::strtoll_token(t[3 + j])));
+            blk.mConn.push_back(point_ids.at(detail::strtoll_token(t[static_cast<std::size_t>(3 + j)])));
         blk.mMat.push_back(mat);
         cell_ids[cid] = c;
         ++blk.mCount;
@@ -190,8 +190,8 @@ Mesh read_avsucd(const std::string& rPath) {
         std::int64_t* dp = data.As<std::int64_t>();
         for (std::size_t r = 0; r < blk.mCount; ++r)
             for (int j = 0; j < blk.mN; ++j) {
-                int src = perm.empty() ? j : perm[j];
-                dp[r * blk.mN + j] = blk.mConn[r * blk.mN + src];  // NOSONAR(cpp:S3519)
+                int src = perm.empty() ? j : perm[static_cast<std::size_t>(j)];
+                dp[r * static_cast<std::size_t>(blk.mN) + static_cast<std::size_t>(j)] = blk.mConn[r * static_cast<std::size_t>(blk.mN) + static_cast<std::size_t>(src)];  // NOSONAR(cpp:S3519)
             }
         mesh.AddCellBlock(blk.mType, std::move(data));
         NDArray m(DType::Int64, {blk.mCount});
@@ -209,20 +209,20 @@ Mesh read_avsucd(const std::string& rPath) {
         detail::need_tokens(h, 1, "AVS-UCD");
         const int narr = static_cast<int>(detail::checked_count(
             std::stoi(std::string(h[0])), h.size() - 1, "AVS-UCD", "data array"));
-        std::vector<int> sizes(narr);
+        std::vector<int> sizes(static_cast<std::size_t>(narr));
         std::size_t width = 0;
         for (int i = 0; i < narr; ++i) {
-            sizes[i] = std::stoi(std::string(h[1 + i]));
-            if (sizes[i] < 1)
+            sizes[static_cast<std::size_t>(i)] = std::stoi(std::string(h[static_cast<std::size_t>(1 + i)]));
+            if (sizes[static_cast<std::size_t>(i)] < 1)
                 throw ReadError("AVS-UCD: a data array needs at least one component");
-            width += static_cast<std::size_t>(sizes[i]);
+            width += static_cast<std::size_t>(sizes[static_cast<std::size_t>(i)]);
         }
         // Every entity row holds its id and `width` values; the first row
         // bounds the widths before they size any allocation.
         if (num_entities > 0) {
             if (li + static_cast<std::size_t>(narr) >= lines.size())
                 throw ReadError("AVS-UCD: the file ends before its data rows");
-            detail::need_tokens(avsucd_tokens(lines[li + narr]), 1 + width, "AVS-UCD");
+            detail::need_tokens(avsucd_tokens(lines[li + static_cast<std::size_t>(narr)]), 1 + width, "AVS-UCD");
         }
         for (int i = 0; i < narr; ++i) {
             const std::string lbl(lines.at(li++));
@@ -238,9 +238,9 @@ Mesh read_avsucd(const std::string& rPath) {
             }
             names.push_back(clean);
             arrays.emplace_back(DType::Float64,
-                                sizes[i] == 1 ? std::vector<std::size_t>{static_cast<std::size_t>(num_entities)}
+                                sizes[static_cast<std::size_t>(i)] == 1 ? std::vector<std::size_t>{static_cast<std::size_t>(num_entities)}
                                               : std::vector<std::size_t>{static_cast<std::size_t>(num_entities),
-                                                                         static_cast<std::size_t>(sizes[i])});
+                                                                         static_cast<std::size_t>(sizes[static_cast<std::size_t>(i)])});
         }
         std::vector<std::string_view> row;  // reused
         for (long long e = 0; e < num_entities; ++e) {
@@ -249,8 +249,8 @@ Mesh read_avsucd(const std::string& rPath) {
             std::int64_t eid = ids.at(detail::strtoll_token(row[0]));
             std::size_t j = 1;
             for (int i = 0; i < narr; ++i) {
-                for (int c = 0; c < sizes[i]; ++c)
-                    arrays[i].As<double>()[eid * sizes[i] + c] =
+                for (int c = 0; c < sizes[static_cast<std::size_t>(i)]; ++c)
+                    arrays[static_cast<std::size_t>(i)].As<double>()[eid * sizes[static_cast<std::size_t>(i)] + c] =
                         detail::parse_double_prefix(row[j++]);
             }
         }
@@ -335,7 +335,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
         int sz = d.Shape().size() >= 2 ? static_cast<int>(d.Shape()[1]) : 1;
         ndata.emplace_back(name, &d);
         nsize.push_back(sz);
-        nsum += sz;
+        nsum += static_cast<std::size_t>(sz);
     }
     std::vector<std::string> cdata;
     std::vector<int> csize;
@@ -348,7 +348,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
                      : 1;
         cdata.push_back(name);
         csize.push_back(sz);
-        csum += sz;
+        csum += static_cast<std::size_t>(sz);
     }
 
     os << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
@@ -360,7 +360,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
     for (std::size_t i = 0; i < num_nodes; ++i) {
         os << (i + 1);
         for (int c = 0; c < 3; ++c) {
-            double v = (std::size_t(c) < dim) ? point_values[i * dim + c] : 0.0;
+            double v = (std::size_t(c) < dim) ? point_values[i * dim + static_cast<std::size_t>(c)] : 0.0;
             detail::snprintf_c(buf, sizeof(buf), " %.17g", v);
             os << buf;
         }
@@ -424,7 +424,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
             node_values[a].emplace(*ndata[a].second);
         write_section(num_nodes, nsize, names, [&](std::size_t a, std::size_t e, int c) {
             std::size_t sz = static_cast<std::size_t>(nsize[a]);
-            return (*node_values[a])[e * sz + c];
+            return (*node_values[a])[e * sz + static_cast<std::size_t>(c)];
         });
     }
     if (csum > 0) {
@@ -446,7 +446,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
                 if (idx < bcount) {
                     if (!cell_values[a][bi])
                         cell_values[a][bi].emplace(blk);
-                    return (*cell_values[a][bi])[idx * sz + c];
+                    return (*cell_values[a][bi])[idx * sz + static_cast<std::size_t>(c)];
                 }
                 idx -= bcount;
             }

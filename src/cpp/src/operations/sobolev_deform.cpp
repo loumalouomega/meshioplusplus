@@ -196,7 +196,7 @@ void sobo_assemble(const SoboCells& rCells, const std::vector<double>& rXyz, std
         double E[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
         const std::size_t v0 = static_cast<std::size_t>(rCells.mConn[c * nv]);
         for (int k = 1; k <= D; ++k) {
-            const std::size_t vk = static_cast<std::size_t>(rCells.mConn[c * nv + k]);
+            const std::size_t vk = static_cast<std::size_t>(rCells.mConn[c * nv + static_cast<std::size_t>(k)]);
             for (std::size_t a = 0; a < dim; ++a)
                 E[k - 1][a] = rXyz[vk * dim + a] - rXyz[v0 * dim + a];
         }

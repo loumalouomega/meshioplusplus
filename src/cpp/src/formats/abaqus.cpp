@@ -279,7 +279,7 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             for (std::size_t r = 0; r < ncells; ++r) {
                 block.mElementIds.push_back(vals[r * stride]);
                 for (int j = 0; j < n; ++j) {
-                    const std::int64_t node = vals[r * stride + 1 + j];
+                    const std::int64_t node = vals[r * stride + 1 + static_cast<std::size_t>(j)];
                     auto pit = rOut.mPointIds.find(node);
                     if (pit == rOut.mPointIds.end())
                         throw ReadError("Abaqus: unknown node id");

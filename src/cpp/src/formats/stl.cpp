@@ -338,12 +338,12 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             std::array<double, 9> tri{};
             double v[3][3];
             for (int k = 0; k < 3; ++k) {
-                std::int64_t pi = conn[r * 3 + k];
+                std::int64_t pi = conn[r * 3 + static_cast<std::size_t>(k)];
                 for (int c = 0; c < 3; ++c)
-                    v[k][c] = (std::size_t(c) < dim) ? point_values[pi * dim + c] : 0.0;
-                tri[k * 3 + 0] = v[k][0];
-                tri[k * 3 + 1] = v[k][1];
-                tri[k * 3 + 2] = v[k][2];
+                    v[k][c] = (std::size_t(c) < dim) ? point_values[pi * dim + static_cast<std::size_t>(c)] : 0.0;
+                tri[static_cast<std::size_t>(k * 3 + 0)] = v[k][0];
+                tri[static_cast<std::size_t>(k * 3 + 1)] = v[k][1];
+                tri[static_cast<std::size_t>(k * 3 + 2)] = v[k][2];
             }
             rTris.push_back(tri);
             rGlobal.push_back(cell_base + static_cast<std::int64_t>(r));
@@ -352,7 +352,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             std::array<double, 3> n{};
             if (nrm) {
                 for (int c = 0; c < 3; ++c)
-                    n[c] = (*nrm)[r * 3 + c];
+                    n[static_cast<std::size_t>(c)] = (*nrm)[r * 3 + static_cast<std::size_t>(c)];
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
                 double b[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
@@ -449,9 +449,9 @@ void write_stl(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
         for (std::size_t i = 0; i < tris.size(); ++i) {
             float buf[12];
             for (int c = 0; c < 3; ++c)
-                buf[c] = static_cast<float>(normals[i][c]);
+                buf[c] = static_cast<float>(normals[i][static_cast<std::size_t>(c)]);
             for (int c = 0; c < 9; ++c)
-                buf[3 + c] = static_cast<float>(tris[i][c]);
+                buf[3 + c] = static_cast<float>(tris[i][static_cast<std::size_t>(c)]);
             os.write(reinterpret_cast<const char*>(buf), 48);
             std::uint16_t attr = attributes[i];
             os.write(reinterpret_cast<const char*>(&attr), 2);

@@ -900,8 +900,8 @@ McadPlane mcad_face_plane(const McadFace& rF, const std::vector<McadUse>& rUses,
                 const Vec2 uv = r_t.Uv(r_u.mParams[j]);
                 poly.push_back({id, uv, u, j, back});
                 for (int k = 0; k < 2; ++k) {
-                    lo[k] = std::min(lo[k], uv[k]);
-                    hi[k] = std::max(hi[k], uv[k]);
+                    lo[k] = std::min(lo[k], uv[static_cast<std::size_t>(k)]);
+                    hi[k] = std::max(hi[k], uv[static_cast<std::size_t>(k)]);
                 }
             }
         }
@@ -1555,9 +1555,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             for (const auto& r_poly : loops)
                 for (const McadEntry& r_e : r_poly) {
                     for (int d = 0; d < 2; ++d) {
-                        lo[d] = std::min(lo[d], r_e.mUv[d]);
-                        hi[d] = std::max(hi[d], r_e.mUv[d]);
-                        centre[d] += r_e.mUv[d];
+                        lo[static_cast<std::size_t>(d)] = std::min(lo[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
+                        hi[static_cast<std::size_t>(d)] = std::max(hi[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
+                        centre[static_cast<std::size_t>(d)] += r_e.mUv[static_cast<std::size_t>(d)];
                     }
                     count += 1.0;
                     if (r_e.mId >= 0 && static_cast<std::size_t>(r_e.mId) < rQ.mPole.size() &&
@@ -1587,10 +1587,10 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                     in = {-in[0], -in[1]};
                 double t_max = std::numeric_limits<double>::infinity();
                 for (int d = 0; d < 2; ++d) {
-                    if (in[d] > 0.0)
-                        t_max = std::min(t_max, (hi[d] - std::min(a[d], b[d])) / in[d]);
-                    else if (in[d] < 0.0)
-                        t_max = std::min(t_max, (lo[d] - std::max(a[d], b[d])) / in[d]);
+                    if (in[static_cast<std::size_t>(d)] > 0.0)
+                        t_max = std::min(t_max, (hi[static_cast<std::size_t>(d)] - std::min(a[static_cast<std::size_t>(d)], b[static_cast<std::size_t>(d)])) / in[static_cast<std::size_t>(d)]);
+                    else if (in[static_cast<std::size_t>(d)] < 0.0)
+                        t_max = std::min(t_max, (lo[static_cast<std::size_t>(d)] - std::max(a[static_cast<std::size_t>(d)], b[static_cast<std::size_t>(d)])) / in[static_cast<std::size_t>(d)]);
                 }
                 if (!(t_max > 0.0) || !std::isfinite(t_max))
                     continue;
@@ -2928,7 +2928,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     for (const auto& r_t : cdt.InsideTriangles()) {
         std::array<std::int64_t, 3> tri{};
         for (int k = 0; k < 3; ++k)
-            tri[k] = mesh_of.at(r_t[k]);
+            tri[static_cast<std::size_t>(k)] = mesh_of.at(r_t[static_cast<std::size_t>(k)]);
         if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2]) {
             ++r_rec.mNumDegenerateDropped;
             continue;
@@ -3039,9 +3039,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             }
         }
         for (int k = 0; k < 3; ++k) {
-            const Vec3& o = pos(tri[k]);
-            const Vec3& p = pos(tri[(k + 1) % 3]);
-            const Vec3& q = pos(tri[(k + 2) % 3]);
+            const Vec3& o = pos(tri[static_cast<std::size_t>(k)]);
+            const Vec3& p = pos(tri[static_cast<std::size_t>((k + 1) % 3)]);
+            const Vec3& q = pos(tri[static_cast<std::size_t>((k + 2) % 3)]);
             const double ang =
                 detail::MathUtils::AngleDeg(detail::vec3_sub(p, o), detail::vec3_sub(q, o));
             min_angle = std::min(min_angle, ang);
@@ -3337,9 +3337,9 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
         const double* c = r_p.mControlPoints.As<double>();
         for (std::size_t i = 0; i < r_p.mControlPoints.Shape()[0]; ++i)
             for (int k = 0; k < 3; ++k)
-                if (std::isfinite(c[3 * i + k])) {
-                    lo[k] = std::min(lo[k], c[3 * i + k]);
-                    hi[k] = std::max(hi[k], c[3 * i + k]);
+                if (std::isfinite(c[3 * i + static_cast<std::size_t>(k)])) {
+                    lo[k] = std::min(lo[k], c[3 * i + static_cast<std::size_t>(k)]);
+                    hi[k] = std::max(hi[k], c[3 * i + static_cast<std::size_t>(k)]);
                 }
     }
     double diag = 0.0;
@@ -6230,10 +6230,10 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             std::map<std::int64_t, std::vector<std::size_t>> at_corner;
             for (std::size_t k = 0; k < segs.size(); ++k)
                 for (int j = 0; j < 2; ++j)
-                    if (segs[k][j] >= 0 &&
-                        static_cast<std::size_t>(segs[k][j]) < suppressed.size() &&
-                        suppressed[static_cast<std::size_t>(segs[k][j])])
-                        at_corner[segs[k][j]].push_back(k);
+                    if (segs[k][static_cast<std::size_t>(j)] >= 0 &&
+                        static_cast<std::size_t>(segs[k][static_cast<std::size_t>(j)]) < suppressed.size() &&
+                        suppressed[static_cast<std::size_t>(segs[k][static_cast<std::size_t>(j)])])
+                        at_corner[segs[k][static_cast<std::size_t>(j)]].push_back(k);
             std::vector<char> dropped(segs.size(), 0);
             for (const auto& [c, r_k] : at_corner) {
                 if (r_k.size() != 2)

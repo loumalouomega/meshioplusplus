@@ -429,7 +429,7 @@ void AdvRemesher::ReadTags(
                 continue;
             const TetCorners& t = rTets[static_cast<std::size_t>(cell)];
             const auto& f = kAdvFacetCorners[facet];
-            lists[detail::tri_key(t[f[0]], t[f[1]], t[f[2]])].push_back(
+            lists[detail::tri_key(t[static_cast<std::size_t>(f[0])], t[static_cast<std::size_t>(f[1])], t[static_cast<std::size_t>(f[2])])].push_back(
                 {static_cast<std::int32_t>(r), rClassOfCell[static_cast<std::size_t>(cell)]});
         }
     }
@@ -554,7 +554,7 @@ void AdvRemesher::BuildSizes() {
     std::vector<std::uint64_t> bedges;
     for (const TriKey& k : keys)
         for (int e = 0; e < 3; ++e)
-            bedges.push_back(detail::edge_key64(k[e], k[(e + 1) % 3]));
+            bedges.push_back(detail::edge_key64(k[static_cast<std::size_t>(e)], k[static_cast<std::size_t>((e + 1) % 3)]));
     std::sort(bedges.begin(), bedges.end());
     bedges.erase(std::unique(bedges.begin(), bedges.end()), bedges.end());
     for (const std::uint64_t e : bedges) {
@@ -654,7 +654,7 @@ void AdvRemesher::BuildSizes() {
         const TetCorners& c = mStore.mTets[t];
         for (int i = 0; i < 4; ++i)
             for (int j = i + 1; j < 4; ++j)
-                edges.push_back({std::min(c[i], c[j]), std::max(c[i], c[j])});
+                edges.push_back({std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]), std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
     }
     std::sort(edges.begin(), edges.end());
     edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
@@ -753,7 +753,7 @@ std::vector<std::array<std::int64_t, 2>> AdvRemesher::AliveEdges() const {
         const TetCorners& c = mStore.mTets[t];
         for (int i = 0; i < 4; ++i)
             for (int j = i + 1; j < 4; ++j)
-                edges.push_back({std::min(c[i], c[j]), std::max(c[i], c[j])});
+                edges.push_back({std::min(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)]), std::max(c[static_cast<std::size_t>(i)], c[static_cast<std::size_t>(j)])});
     }
     std::sort(edges.begin(), edges.end());
     edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
@@ -1040,7 +1040,7 @@ AdvReject AdvRemesher::TrySplit(std::int64_t A, std::int64_t B, Vec3& rP, double
             for (const std::int64_t replaced : {B, A}) {
                 Vec3 q[4];
                 for (int k = 0; k < 4; ++k)
-                    q[k] = c[k] == replaced ? rQ : mStore.Point(c[k]);
+                    q[k] = c[static_cast<std::size_t>(k)] == replaced ? rQ : mStore.Point(c[static_cast<std::size_t>(k)]);
                 if (detail::tet_volume6(q[0], q[1], q[2], q[3]) <= mEpsVol6 ||
                     !TetRemeshStore::Positive(q[0], q[1], q[2], q[3]))
                     return AdvReject::Inversion;
@@ -1134,10 +1134,10 @@ void AdvRemesher::CommitSplit(std::int64_t A, std::int64_t B, const Vec3& rP, do
         const std::int32_t cls = mStore.mClass[static_cast<std::size_t>(t)];
         TetCorners lo = c, hi = c;
         for (int k = 0; k < 4; ++k) {
-            if (c[k] == B)
-                lo[k] = m;
-            if (c[k] == A)
-                hi[k] = m;
+            if (c[static_cast<std::size_t>(k)] == B)
+                lo[static_cast<std::size_t>(k)] = m;
+            if (c[static_cast<std::size_t>(k)] == A)
+                hi[static_cast<std::size_t>(k)] = m;
         }
         mStore.KillTet(t);
         mStore.AddTet(lo, cls);
@@ -1230,7 +1230,7 @@ void AdvRemesher::TetsByClass(std::vector<std::vector<detail::TetFlipTet>>& rByC
         if (any_inner)
             for (int k = 0; k < 4 && !fixed; ++k) {
                 const detail::TetBoundaryFace* f =
-                    mStore.FindFace(c[(k + 1) % 4], c[(k + 2) % 4], c[(k + 3) % 4]);
+                    mStore.FindFace(c[static_cast<std::size_t>((k + 1) % 4)], c[static_cast<std::size_t>((k + 2) % 4)], c[static_cast<std::size_t>((k + 3) % 4)]);
                 fixed = f && f->mClassA == f->mClassB;
             }
         if (fixed) {
@@ -1595,7 +1595,7 @@ bool AdvRemesher::StarValid(std::int64_t V, const Vec3& rP, double Floor) const 
         const TetCorners& c = mStore.mTets[static_cast<std::size_t>(t)];
         Vec3 q[4];
         for (int k = 0; k < 4; ++k)
-            q[k] = c[k] == V ? rP : mStore.Point(c[k]);
+            q[k] = c[static_cast<std::size_t>(k)] == V ? rP : mStore.Point(c[static_cast<std::size_t>(k)]);
         if (detail::tet_volume6(q[0], q[1], q[2], q[3]) <= mEpsVol6 ||
             !TetRemeshStore::Positive(q[0], q[1], q[2], q[3]))
             return false;
@@ -1829,7 +1829,7 @@ double AdvRemesher::StarAmips(std::int64_t V, const Vec3& rP, double& rMinQualit
         const TetCorners& c = mStore.mTets[static_cast<std::size_t>(t)];
         Vec3 q[4];
         for (int k = 0; k < 4; ++k)
-            q[k] = c[k] == V ? rP : mStore.Point(c[k]);
+            q[k] = c[static_cast<std::size_t>(k)] == V ? rP : mStore.Point(c[static_cast<std::size_t>(k)]);
         const double qual = Quality(q[0], q[1], q[2], q[3]);
         if (!(qual > 0.0)) {
             rValid = false;
@@ -2026,9 +2026,9 @@ void AdvRemesher::Emit() {
                     int opposite = -1;
                     bool has = false;
                     for (int q = 0; q < 4; ++q) {
-                        if (c[q] == k[2])
+                        if (c[static_cast<std::size_t>(q)] == k[2])
                             has = true;
-                        else if (c[q] != k[0] && c[q] != k[1])
+                        else if (c[static_cast<std::size_t>(q)] != k[0] && c[static_cast<std::size_t>(q)] != k[1])
                             opposite = q;
                     }
                     if (!has || opposite < 0 || mStore.mClass[static_cast<std::size_t>(t)] != owner)

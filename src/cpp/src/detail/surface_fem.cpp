@@ -89,9 +89,9 @@ SurfaceFem build_surface_fem(const Mesh& rMesh, const std::string& rOp) {
     std::int64_t input_index = -1;
     for (SurfaceFemTriangle t : tris) {
         t.mIndex = ++input_index;
-        const Vec3& a = fem.mPoints[t.mNodes[0]];
-        const Vec3& b = fem.mPoints[t.mNodes[1]];
-        const Vec3& c = fem.mPoints[t.mNodes[2]];
+        const Vec3& a = fem.mPoints[static_cast<std::size_t>(t.mNodes[0])];
+        const Vec3& b = fem.mPoints[static_cast<std::size_t>(t.mNodes[1])];
+        const Vec3& c = fem.mPoints[static_cast<std::size_t>(t.mNodes[2])];
         const double ab = vec3_norm(vec3_sub(b, a)), bc = vec3_norm(vec3_sub(c, b)),
                      ca = vec3_norm(vec3_sub(a, c));
         t.mDoubleArea = vec3_norm(vec3_cross(vec3_sub(b, a), vec3_sub(c, a)));
@@ -119,7 +119,7 @@ void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
     rStiffness.reserve(rStiffness.size() + rFem.mTriangles.size() * 12);
     for (const SurfaceFemTriangle& t : rFem.mTriangles) {
         for (std::size_t k = 0; k < 3; ++k) {
-            rMass[t.mNodes[k]] += t.mDoubleArea / 6.0;
+            rMass[static_cast<std::size_t>(t.mNodes[k])] += t.mDoubleArea / 6.0;
             // The edge opposite corner k, weighted by half its cotangent.
             const std::size_t i = static_cast<std::size_t>(t.mNodes[(k + 1) % 3]);
             const std::size_t j = static_cast<std::size_t>(t.mNodes[(k + 2) % 3]);

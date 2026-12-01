@@ -886,7 +886,7 @@ void unv_parse_cs(const UnvDataset& rDs, UnvFile& rFile) {
         auto m = unv_take_reals(lines, j, 12, 25);  // 1P3D25.16
         for (int r = 0; r < 4; ++r)
             for (int c = 0; c < 3; ++c)
-                cs.mM[r][c] = m[r * 3 + c];
+                cs.mM[r][c] = m[static_cast<std::size_t>(r * 3 + c)];
         rFile.mCs[r3[0]] = cs;
         k = j;
     }
@@ -1367,7 +1367,7 @@ Mesh unv_build(const UnvFile& rFile, UnvInfo& rInfo, const ReadOptions& rOpts,
             if (cs.mType == 0) {
                 std::array<double, 3> g;
                 for (int r = 0; r < 3; ++r)
-                    g[r] =
+                    g[static_cast<std::size_t>(r)] =
                         cs.mM[r][0] * x[0] + cs.mM[r][1] * x[1] + cs.mM[r][2] * x[2] + cs.mM[3][r];
                 x = g;
                 if (dim < 3 && (x[2] != 0.0 || (dim < 2 && x[1] != 0.0)))
@@ -1563,7 +1563,7 @@ Mesh unv_build(const UnvFile& rFile, UnvInfo& rInfo, const ReadOptions& rOpts,
             std::vector<double> buf(nc);
             auto fill = [&](const std::vector<double>& rVals) {
                 for (std::size_t c = 0; c < nc; ++c)
-                    buf[c] = res.mComplex ? rVals[2 * c + part] : rVals[c];
+                    buf[c] = res.mComplex ? rVals[2 * c + static_cast<std::size_t>(part)] : rVals[c];
                 unv_tensor_to_meshio(res.mDataChar, nc, buf.data());
             };
             if (res.mLocation == 1) {
@@ -1809,7 +1809,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
         std::snprintf(buf, sizeof(buf), "%10zu%10d%10d%10d\n", k + 1, 1, 1, 11);
         f << buf;
         for (int c = 0; c < 3; ++c) {
-            double inner_v = c < static_cast<int>(pdim) ? point_values[k * pdim + c] : 0.0;
+            double inner_v = c < static_cast<int>(pdim) ? point_values[k * pdim + static_cast<std::size_t>(c)] : 0.0;
             detail::snprintf_c(buf, sizeof(buf), "%25.16E", inner_v);
             f << buf;
         }

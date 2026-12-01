@@ -69,11 +69,11 @@ MeshCadSizeField::MeshCadSizeField(double H, double Floor, double Slope, double 
     mLo = mX.front();
     for (const Vec3& r_x : mX)
         for (int d = 0; d < 3; ++d) {
-            mLo[d] = std::min(mLo[d], r_x[d]);
-            hi[d] = std::max(hi[d], r_x[d]);
+            mLo[static_cast<std::size_t>(d)] = std::min(mLo[static_cast<std::size_t>(d)], r_x[static_cast<std::size_t>(d)]);
+            hi[static_cast<std::size_t>(d)] = std::max(hi[static_cast<std::size_t>(d)], r_x[static_cast<std::size_t>(d)]);
         }
     for (int d = 0; d < 3; ++d)
-        mDims[d] = mcsz_cell(hi[d], mLo[d], mCell) + 1;
+        mDims[static_cast<std::size_t>(d)] = mcsz_cell(hi[static_cast<std::size_t>(d)], mLo[static_cast<std::size_t>(d)], mCell) + 1;
     for (std::size_t i = 0; i < mX.size(); ++i)
         mCells[Key(mcsz_cell(mX[i][0], mLo[0], mCell), mcsz_cell(mX[i][1], mLo[1], mCell),
                    mcsz_cell(mX[i][2], mLo[2], mCell))]
@@ -92,7 +92,7 @@ double MeshCadSizeField::At(const Vec3& rX) const {
         return mScale * best;
     std::array<std::int64_t, 3> c{};
     for (int d = 0; d < 3; ++d)
-        c[d] = mcsz_cell(rX[d], mLo[d], mCell);
+        c[static_cast<std::size_t>(d)] = mcsz_cell(rX[static_cast<std::size_t>(d)], mLo[static_cast<std::size_t>(d)], mCell);
     // Ring r holds the cells at Chebyshev distance r, all farther than
     // (r - 1) cells; stop once no sample there could beat the best.
     const std::int64_t reach = mDims[0] + mDims[1] + mDims[2];

@@ -137,8 +137,8 @@ Mesh read_dex(const std::string& rPath) {
     NDArray pts(DType::Float64, {n, static_cast<std::size_t>(kDim)});
     for (std::size_t r = 0; r < n; ++r)
         for (int c = 0; c < kDim; ++c)
-            pts.As<double>()[r * kDim + c] =  // NOSONAR(cpp:S3519)
-                c < static_cast<int>(rows[r].size()) ? rows[r][c] : 0.0;
+            pts.As<double>()[r * kDim + static_cast<std::size_t>(c)] =  // NOSONAR(cpp:S3519)
+                c < static_cast<int>(rows[r].size()) ? rows[r][static_cast<std::size_t>(c)] : 0.0;
     mesh.AssignPoints(std::move(pts));
 
     std::size_t nc = static_cast<std::size_t>(ncomp);
@@ -184,7 +184,7 @@ void write_dex(const std::string& rPath, const Mesh& rMesh) {
     const detail::DoubleView arr_values(arr);
     for (std::size_t r = 0; r < n; ++r) {
         for (int c = 0; c < kDim; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[r * pdim + c] : 0.0;
+            double v = c < static_cast<int>(pdim) ? point_values[r * pdim + static_cast<std::size_t>(c)] : 0.0;
             detail::snprintf_c(buf, sizeof(buf), "%.16g", v);
             f << buf << (c + 1 < kDim ? " " : "");
         }

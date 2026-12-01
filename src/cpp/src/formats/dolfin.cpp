@@ -99,7 +99,7 @@ Mesh read_dolfin(const std::string& rPath) {
         if (k >= nverts)
             throw ReadError("DOLFIN: vertex index out of range");
         for (int c = 0; c < dim; ++c)
-            pp[k * dim + c] = v.attribute(coord[c]).as_double();  // NOSONAR(cpp:S3519)
+            pp[k * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)] = v.attribute(coord[c]).as_double();  // NOSONAR(cpp:S3519)
     }
     mesh.AssignPoints(std::move(pts));
 
@@ -120,8 +120,8 @@ Mesh read_dolfin(const std::string& rPath) {
             char tag[16];  // "v" + up to 11 digits (INT_MIN) + '\0'; GCC's static
                            // format-truncation analysis cannot prove j is small
             std::snprintf(tag, sizeof(tag), "v%d", j);
-            dp[k * npc + j] = c.attribute(tag).as_llong();
-            if (dp[k * npc + j] < 0 || static_cast<std::size_t>(dp[k * npc + j]) >= nverts)
+            dp[k * npc + static_cast<std::size_t>(j)] = c.attribute(tag).as_llong();
+            if (dp[k * npc + static_cast<std::size_t>(j)] < 0 || static_cast<std::size_t>(dp[k * npc + static_cast<std::size_t>(j)]) >= nverts)
                 throw ReadError("DOLFIN: cell references a vertex out of range");
         }
     }

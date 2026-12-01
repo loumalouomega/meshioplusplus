@@ -114,7 +114,7 @@ void fp_mean(const std::vector<double>& rV, double* pOut) {
     const std::size_t n = rV.size() / 3;
     for (std::size_t i = 0; i < n; ++i)
         for (int k = 0; k < 3; ++k)
-            pOut[k] += rV[i * 3 + k];
+            pOut[k] += rV[i * 3 + static_cast<std::size_t>(k)];
     for (int k = 0; k < 3; ++k)
         pOut[k] /= static_cast<double>(n);
 }
@@ -382,7 +382,7 @@ bool fp_torus_guess(const FpPatch& rP, double Minor, double* pCentre, double* pA
     std::vector<double> q(nf * 3);
     for (std::size_t f = 0; f < nf; ++f)
         for (int k = 0; k < 3; ++k)
-            q[f * 3 + k] = rP.mCentres[f * 3 + k] - Minor * rP.mNormals[f * 3 + k];
+            q[f * 3 + static_cast<std::size_t>(k)] = rP.mCentres[f * 3 + static_cast<std::size_t>(k)] - Minor * rP.mNormals[f * 3 + static_cast<std::size_t>(k)];
     double qm[3], cov[9], w[3], v[9];
     fp_mean(q, qm);
     fp_scatter(q, qm, cov);
@@ -692,7 +692,7 @@ std::vector<std::uint8_t> fp_lmeds_inliers(const FpPatch& rP, std::int64_t Type)
                 continue;
             for (int k = 0; k < 3; ++k) {
                 prm[k] = a[k];
-                prm[3 + k] = nrm[k] / len;
+                prm[3 + k] = nrm[static_cast<std::size_t>(k)] / len;
             }
         } else {
             std::vector<double> mat(16, 0.0), rhs(4, 0.0);

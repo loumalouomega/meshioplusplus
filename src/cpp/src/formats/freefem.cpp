@@ -86,8 +86,8 @@ Mesh read_freefem(const std::string& rPath) {
             throw ReadError("FreeFem: truncated vertices");
         detail::need_tokens(tok, static_cast<std::size_t>(dim) + 1, "FreeFem");
         for (int c = 0; c < dim; ++c)
-            pts.As<double>()[i * dim + c] = detail::parse_double_prefix(tok[c]);
-        pref.As<std::int64_t>()[i] = detail::strtoll_token(tok[dim]);
+            pts.As<double>()[i * dim + c] = detail::parse_double_prefix(tok[static_cast<std::size_t>(c)]);
+        pref.As<std::int64_t>()[i] = detail::strtoll_token(tok[static_cast<std::size_t>(dim)]);
     }
     mesh.AssignPoints(std::move(pts));
     mesh.AddPointData("freefem:ref", std::move(pref));
@@ -109,8 +109,8 @@ Mesh read_freefem(const std::string& rPath) {
             detail::need_tokens(tok, static_cast<std::size_t>(lnv) + 1, "FreeFem");
             for (int j = 0; j < lnv; ++j)
                 data.As<std::int64_t>()[k * lnv + j] =
-                    detail::zero_based(detail::strtoll_token(tok[j]));
-            ref.As<std::int64_t>()[k] = detail::strtoll_token(tok[lnv]);
+                    detail::zero_based(detail::strtoll_token(tok[static_cast<std::size_t>(j)]));
+            ref.As<std::int64_t>()[k] = detail::strtoll_token(tok[static_cast<std::size_t>(lnv)]);
         }
         mesh.AddCellBlock(type, std::move(data));
         cell_refs.push_back(std::move(ref));
@@ -178,7 +178,7 @@ void write_freefem(const std::string& rPath, const Mesh& rMesh) {
         point_refs.emplace(*pref);
     for (std::size_t i = 0; i < nver; ++i) {
         for (int c = 0; c < dim; ++c) {
-            detail::snprintf_c(buf, sizeof(buf), "%.16e", point_values[i * dim + c]);
+            detail::snprintf_c(buf, sizeof(buf), "%.16e", point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
             f << buf << " ";
         }
         f << (point_refs ? (*point_refs)[i] : 0) << "\n";
@@ -194,7 +194,7 @@ void write_freefem(const std::string& rPath, const Mesh& rMesh) {
                 refs.emplace(*r.mRef);
             for (std::size_t rr = 0; rr < n; ++rr) {
                 for (int j = 0; j < lnv && static_cast<std::size_t>(j) < k; ++j)
-                    f << (conn[rr * k + j] + 1) << " ";
+                    f << (conn[rr * k + static_cast<std::size_t>(j)] + 1) << " ";
                 f << (refs ? (*refs)[rr] : 0) << "\n";
             }
         }

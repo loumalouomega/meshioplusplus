@@ -287,10 +287,10 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iy > 0 && iz > 0) {
                 out.mTripleIdx.push_back({ix, iy, iz});
                 out.mTripleName.push_back(name.substr(0, name.size() - 1));
-                accounted[ix] = accounted[iy] = accounted[iz] = true;
+                accounted[static_cast<std::size_t>(ix)] = accounted[static_cast<std::size_t>(iy)] = accounted[static_cast<std::size_t>(iz)] = true;
             } else {
                 out.mSingle.emplace_back(name, ix);
-                accounted[ix] = true;
+                accounted[static_cast<std::size_t>(ix)] = true;
             }
         } else if (name.size() >= 2 && name.compare(name.size() - 2, 2, "_R") == 0) {
             int ir = static_cast<int>(k);
@@ -298,10 +298,10 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iz > 0) {
                 out.mDoubleIdx.push_back({ir, iz});
                 out.mDoubleName.push_back(name.substr(0, name.size() - 2));
-                accounted[ir] = accounted[iz] = true;
+                accounted[static_cast<std::size_t>(ir)] = accounted[static_cast<std::size_t>(iz)] = true;
             } else {
                 out.mSingle.emplace_back(name, ir);
-                accounted[ir] = true;
+                accounted[static_cast<std::size_t>(ir)] = true;
             }
         } else {
             out.mSingle.emplace_back(name, static_cast<int>(k));

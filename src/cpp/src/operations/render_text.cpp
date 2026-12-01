@@ -316,7 +316,7 @@ TxCell tx_split_color(const TxSub* pSub, int Count, TextEncoding Encoding) {
     TxRgb mean[2];
     for (int g = 0; g < 2; ++g)
         for (int c = 0; c < 3; ++c)
-            mean[g][c] =
+            mean[g][static_cast<std::size_t>(c)] =
                 best_n[g] > 0 ? static_cast<int>((best_sum[g][c] + best_n[g] / 2) / best_n[g]) : 0;
     std::uint32_t mask = best_mask;
     bool fg_set = best_opaque[0];
@@ -629,7 +629,7 @@ TxPalette tx_median_cut(const Frame& rFrame) {
         }
         TxRgb e;
         for (int ch = 0; ch < 3; ++ch)
-            e[ch] = static_cast<int>((sum[ch] + w / 2) / w);
+            e[static_cast<std::size_t>(ch)] = static_cast<int>((sum[ch] + w / 2) / w);
         pal.mEntries.push_back(e);
     }
     return pal;
@@ -654,7 +654,7 @@ std::string tx_sixel(const Frame& rFrame, bool Tmux) {
     for (std::size_t e = 0; e < pal.mEntries.size(); ++e) {
         seq += "#" + std::to_string(e) + ";2";
         for (int ch = 0; ch < 3; ++ch)
-            seq += ";" + std::to_string((pal.mEntries[e][ch] * 100 + 127) / 255);
+            seq += ";" + std::to_string((pal.mEntries[e][static_cast<std::size_t>(ch)] * 100 + 127) / 255);
     }
     auto run = [&](std::string& rOut, char Ch, int Count) {
         if (Count >= 4)
@@ -706,7 +706,8 @@ std::string tx_sixel(const Frame& rFrame, bool Tmux) {
 
 void tx_json_string(std::string& rOut, const std::string& rText) {
     rOut.push_back('"');
-    for (unsigned char c : rText) {
+    for (const char raw_char : rText) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         if (c == '"') {
             rOut += "\\\"";
         } else if (c == '\\') {

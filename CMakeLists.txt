@@ -909,7 +909,7 @@ endif()
 option(MESHIOPLUSPLUS_WARNINGS "Compile meshio++'s own sources with -Wall -Wextra (/W4 on MSVC)" OFF)
 option(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS "Make those warnings errors (needs MESHIOPLUSPLUS_WARNINGS)" OFF)
 option(MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION
-       "Also report -Wsign-conversion on the library sources (823 findings on GCC 13; roadmap 3.6.4)" OFF)
+       "Also report -Wsign-conversion on the library sources (about 180 findings left on GCC 13; roadmap 3.6.4)" OFF)
 if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS AND NOT MESHIOPLUSPLUS_WARNINGS)
   message(FATAL_ERROR "meshio++: MESHIOPLUSPLUS_WARNINGS_AS_ERRORS needs MESHIOPLUSPLUS_WARNINGS=ON")
 endif()

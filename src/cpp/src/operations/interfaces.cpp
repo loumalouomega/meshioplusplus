@@ -524,10 +524,10 @@ public:
             for (std::int64_t node : rFacets[t].mNodes) {
                 const auto p = ra_point(rMesh.Points(), rMesh.PointDim(), node);
                 for (int d = 0; d < 3; ++d) {
-                    if (!std::isfinite(p[d]))
+                    if (!std::isfinite(p[static_cast<std::size_t>(d)]))
                         return;
-                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[d]);
-                    scale = std::max(scale, std::fabs(p[d]));
+                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[static_cast<std::size_t>(d)]);
+                    scale = std::max(scale, std::fabs(p[static_cast<std::size_t>(d)]));
                 }
             }
         }
@@ -539,16 +539,16 @@ public:
         for (detail::FlatBox& rBox : box) {
             double extent = 0.0;
             for (int d = 0; d < 3; ++d) {
-                rBox[d] -= grow;
-                rBox[3 + d] += grow;
-                extent = std::max(extent, rBox[3 + d] - rBox[d]);
+                rBox[static_cast<std::size_t>(d)] -= grow;
+                rBox[static_cast<std::size_t>(3 + d)] += grow;
+                extent = std::max(extent, rBox[static_cast<std::size_t>(3 + d)] - rBox[static_cast<std::size_t>(d)]);
             }
             detail::BoundingBoxUtils::MergeFlat(all, rBox);
             extent_sum += extent;
         }
         double diag = 0.0;
         for (int d = 0; d < 3; ++d)
-            diag += (all[3 + d] - all[d]) * (all[3 + d] - all[d]);
+            diag += (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]) * (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]);
         diag = std::sqrt(diag);
         // Sized by the grown boxes' mean extent, never finer than 1/256 of
         // the diagonal, so a large facet among small ones spans a bounded

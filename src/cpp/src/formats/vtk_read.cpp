@@ -290,7 +290,7 @@ Mesh read_vtk(const std::string& rPath) try {
                    section == "Z_COORDINATES") {
             detail::need_tokens(tok, 3, "VTK");
             const auto axis = section[0] == 'X' ? 0 : section[0] == 'Y' ? 1 : 2;
-            axes[axis] =
+            axes[static_cast<std::size_t>(axis)] =
                 cur.ReadValues(dtype_from_vtk_token(tok[2]), std::stoull(tok[1]), is_ascii);
         } else if (section == "POINTS") {
             detail::need_tokens(tok, 3, "VTK");
@@ -477,9 +477,9 @@ Mesh read_vtk(const std::string& rPath) try {
                 dataset == "RECTILINEAR_GRID" ? axes[0].Dtype() : DType::Float64, {count, 3});
             auto fill_point = [&](std::size_t row) {
                 const std::array<std::int64_t, 3> index{
-                    {static_cast<std::int64_t>(row % dims[0]),
-                     static_cast<std::int64_t>((row / dims[0]) % dims[1]),
-                     static_cast<std::int64_t>(row / dims[0] / dims[1])}};
+                    {static_cast<std::int64_t>(row % dims[static_cast<std::size_t>(0)]),
+                     static_cast<std::int64_t>((row / dims[static_cast<std::size_t>(0)]) % dims[static_cast<std::size_t>(1)]),
+                     static_cast<std::int64_t>(row / dims[static_cast<std::size_t>(0)] / dims[static_cast<std::size_t>(1)])}};
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     double value;
                     if (dataset == "STRUCTURED_POINTS") {

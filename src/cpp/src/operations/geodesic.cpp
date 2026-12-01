@@ -146,7 +146,7 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
     std::iota(parent.begin(), parent.end(), std::size_t{0});
     for (const GeoTriangle& t : good)
         for (std::size_t k = 0; k < 3; ++k) {
-            on_surface[t.mNodes[k]] = 1;
+            on_surface[static_cast<std::size_t>(t.mNodes[k])] = 1;
             const std::size_t r0 = geo_find(parent, t.mNodes[0]);
             const std::size_t rk = geo_find(parent, t.mNodes[k]);
             if (r0 != rk)
@@ -211,9 +211,9 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
     // --- 2. the normalised direction, and its integrated divergence -------
     std::vector<double> div(n, 0.0);
     for (const GeoTriangle& t : good) {
-        const Vec3& p0 = xyz[t.mNodes[0]];
-        const Vec3& p1 = xyz[t.mNodes[1]];
-        const Vec3& p2 = xyz[t.mNodes[2]];
+        const Vec3& p0 = xyz[static_cast<std::size_t>(t.mNodes[0])];
+        const Vec3& p1 = xyz[static_cast<std::size_t>(t.mNodes[1])];
+        const Vec3& p2 = xyz[static_cast<std::size_t>(t.mNodes[2])];
         const Vec3 normal = detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0));
         const double area2 = t.mDoubleArea;
         Vec3 unit_n{normal[0] / area2, normal[1] / area2, normal[2] / area2};
@@ -224,7 +224,7 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
         for (std::size_t k = 0; k < 3; ++k) {
             const Vec3 e = detail::vec3_sub(*p[(k + 2) % 3], *p[(k + 1) % 3]);
             const Vec3 ne = detail::vec3_cross(unit_n, e);
-            const double uk = u[t.mNodes[k]];
+            const double uk = u[static_cast<std::size_t>(t.mNodes[k])];
             for (std::size_t c = 0; c < 3; ++c)
                 grad[c] += uk * ne[c] / area2;
         }
@@ -238,7 +238,7 @@ GeodesicResult geodesic_distance(const Mesh& rMesh, const GeodesicOptions& rOpti
             const std::size_t j = (k + 1) % 3, l = (k + 2) % 3;
             const Vec3 e1 = detail::vec3_sub(*p[j], *p[k]);
             const Vec3 e2 = detail::vec3_sub(*p[l], *p[k]);
-            div[t.mNodes[k]] +=
+            div[static_cast<std::size_t>(t.mNodes[k])] +=
                 0.5 * (t.mCot[l] * detail::vec3_dot(e1, x) + t.mCot[j] * detail::vec3_dot(e2, x));
         }
     }

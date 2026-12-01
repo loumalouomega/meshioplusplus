@@ -408,7 +408,7 @@ Mesh read_flac3d(const std::string& rPath) {
             std::int64_t* dp = data.As<std::int64_t>();
             for (std::size_t r = 0; r < n; ++r)
                 for (std::size_t j = 0; j < k; ++j)
-                    dp[r * k + j] = b.mRows[r][ord[j]];
+                    dp[r * k + j] = b.mRows[r][static_cast<std::size_t>(ord[j])];
             mesh.AddCellBlock(b.mType, std::move(data));
             block_sizes.push_back(n);
         }
@@ -592,9 +592,9 @@ std::vector<std::int64_t> zone_cell_flac3d(const detail::DoubleView& rPoints,
     const std::vector<int>& o1 = m2f_order(rKey);
     const std::vector<int>& o2 = m2f_order2(rKey);
 
-    auto node = [&](int local) -> std::int64_t { return rData[row * ncols + local]; };
+    auto node = [&](int local) -> std::int64_t { return rData[row * ncols + static_cast<std::size_t>(local)]; };
     auto coord = [&](std::int64_t p, int c) -> double {
-        return rPoints[static_cast<std::size_t>(p) * 3 + c];
+        return rPoints[static_cast<std::size_t>(p) * 3 + static_cast<std::size_t>(c)];
     };
 
     // first four corners in FLAC3D order
@@ -647,7 +647,7 @@ void write_flac3d(const std::string& rPath, const Mesh& rMesh, const std::string
         for (std::size_t i = 0; i < npts; ++i) {
             wu32(f, static_cast<std::uint32_t>(i + 1));
             for (int c = 0; c < 3; ++c)
-                wf64(f, c < static_cast<int>(pdim) ? point_values[i * pdim + c] : 0.0);
+                wf64(f, c < static_cast<int>(pdim) ? point_values[i * pdim + static_cast<std::size_t>(c)] : 0.0);
         }
         // ZONES and FACES are numbered independently in a FLAC3D file -- both
         // start at 1 -- so each section gets its own counter. Sharing one made
@@ -698,7 +698,7 @@ void write_flac3d(const std::string& rPath, const Mesh& rMesh, const std::string
                 wu32(f, ++gid);
                 wu32(f, static_cast<std::uint32_t>(ord.size()));
                 for (int local : ord)
-                    wu32(f, static_cast<std::uint32_t>(conn[r * ncols + local] + 1));
+                    wu32(f, static_cast<std::uint32_t>(conn[r * ncols + static_cast<std::size_t>(local)] + 1));
             }
         }
         flac3d_write_groups_binary(f, fgroups);
@@ -715,7 +715,7 @@ void write_flac3d(const std::string& rPath, const Mesh& rMesh, const std::string
         // is whitespace-tokenized on read, so the padding carries no meaning.
         f << "G\t" << std::setw(8) << (i + 1) << std::setw(0) << "\t";
         for (int c = 0; c < 3; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[i * pdim + c] : 0.0;
+            double v = c < static_cast<int>(pdim) ? point_values[i * pdim + static_cast<std::size_t>(c)] : 0.0;
             detail::snprintf_c(buf, sizeof(buf), ("%" + rFloatFmt).c_str(), v);
             f << buf << (c == 2 ? '\n' : '\t');
         }
@@ -760,7 +760,7 @@ void write_flac3d(const std::string& rPath, const Mesh& rMesh, const std::string
         for (std::size_t r = 0; r < n; ++r) {
             f << "F " << abbr << " " << (++gid);
             for (int local : ord)
-                f << " " << (conn[r * ncols + local] + 1);
+                f << " " << (conn[r * ncols + static_cast<std::size_t>(local)] + 1);
             f << "\n";
         }
     }

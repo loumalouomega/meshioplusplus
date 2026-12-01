@@ -999,10 +999,10 @@ bool smooth_tet_circumcenter(const Vec3& p0, const Vec3& p1, const Vec3& p2, con
         return false;
     for (int k = 0; k < 3; ++k) {
         Vec3 c0 = a0, c1 = a1, c2 = a2;
-        c0[k] = rhs[0];
-        c1[k] = rhs[1];
-        c2[k] = rhs[2];
-        rOut[k] = detail::det3(c0, c1, c2) / d;
+        c0[static_cast<std::size_t>(k)] = rhs[0];
+        c1[static_cast<std::size_t>(k)] = rhs[1];
+        c2[static_cast<std::size_t>(k)] = rhs[2];
+        rOut[static_cast<std::size_t>(k)] = detail::det3(c0, c1, c2) / d;
     }
     return true;
 }

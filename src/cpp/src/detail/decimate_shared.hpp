@@ -220,7 +220,7 @@ std::size_t decim_compact_points(const std::vector<std::uint8_t>& rAlive,
     for (std::size_t f = 0; f < rAlive.size(); ++f)
         if (rAlive[f])
             for (int k = 0; k < K; ++k)
-                rUsed[static_cast<std::size_t>(rConn[f * K + k])] = 1;
+                rUsed[static_cast<std::size_t>(rConn[f * K + static_cast<std::size_t>(k)])] = 1;
     rRemap.assign(n, -1);
     std::size_t num_used = 0;
     for (std::size_t i = 0; i < n; ++i)

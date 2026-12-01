@@ -3371,8 +3371,8 @@ int64_t mio_profile_features_from_text(const char* text, mio_profile_feature* ou
             r_o.angle_deg = feats[k].mAngleDeg;
             r_o.radius = feats[k].mRadius;
             for (int c = 0; c < 3; ++c) {
-                r_o.axis_origin[c] = feats[k].mAxisOrigin[c];
-                r_o.axis_direction[c] = feats[k].mAxisDirection[c];
+                r_o.axis_origin[c] = feats[k].mAxisOrigin[static_cast<std::size_t>(c)];
+                r_o.axis_direction[c] = feats[k].mAxisDirection[static_cast<std::size_t>(c)];
             }
         }
         return static_cast<int64_t>(feats.size());
@@ -3402,8 +3402,8 @@ mio_mesh* mio_profile_solid(const mio_mesh* sketch, const mio_profile_feature* f
             f.mAngleDeg = r_f.angle_deg;
             f.mRadius = r_f.radius;
             for (int c = 0; c < 3; ++c) {
-                f.mAxisOrigin[c] = r_f.axis_origin[c];
-                f.mAxisDirection[c] = r_f.axis_direction[c];
+                f.mAxisOrigin[static_cast<std::size_t>(c)] = r_f.axis_origin[c];
+                f.mAxisDirection[static_cast<std::size_t>(c)] = r_f.axis_direction[c];
             }
             o.mFeatures.push_back(f);
         }
@@ -8685,7 +8685,7 @@ mio_mesh* mio_estimate_normals(const mio_mesh* mesh, const mio_point_normals_opt
                     "MIO_NORMALS_VIEWPOINT or MIO_NORMALS_NONE");
         }
         for (int a = 0; a < 3; ++a)
-            options.mViewpoint[a] = o.viewpoint[a];
+            options.mViewpoint[static_cast<std::size_t>(a)] = o.viewpoint[a];
         options.mRecordVariation = o.record_variation != 0;
         meshioplusplus::PointNormalsResult r =
             meshioplusplus::estimate_normals(mesh->mMesh, options);
@@ -9000,9 +9000,9 @@ mio_mesh* mio_convert_coordinates(const mio_mesh* mesh, const mio_coordinate_opt
                               ? meshioplusplus::CoordinateSystem::Spherical
                               : meshioplusplus::CoordinateSystem::Cylindrical;
         for (int k = 0; k < 3; ++k) {
-            options.mAxis[k] = opts->axis[k];
-            options.mOrigin[k] = opts->origin[k];
-            options.mReference[k] = opts->reference[k];
+            options.mAxis[static_cast<std::size_t>(k)] = opts->axis[k];
+            options.mOrigin[static_cast<std::size_t>(k)] = opts->origin[k];
+            options.mReference[static_cast<std::size_t>(k)] = opts->reference[k];
         }
         for (int64_t i = 0; i < opts->num_arrays; ++i) {
             if (!opts->arrays[i])

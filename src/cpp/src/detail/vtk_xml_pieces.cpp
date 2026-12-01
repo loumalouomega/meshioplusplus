@@ -163,7 +163,7 @@ NDArray vxp_array(pugi::xml_node da, const VtuContext& rCtx, std::size_t rows,
     NDArray arr = vtu_read_data_array(da, rCtx, nc);
     if (!da.attribute("NumberOfComponents"))
         nc = default_components;
-    if (arr.Size() != vxp_product(rows, nc))
+    if (arr.Size() != vxp_product(rows, static_cast<std::size_t>(nc)))
         throw ReadError("VTK: DataArray length differs from piece count");
     if (nc > 1)
         arr.Reshape({rows, static_cast<std::size_t>(nc)});
@@ -237,7 +237,7 @@ void vxp_poly_cells(const VxpPiece& rPiece, const VtuContext& rCtx,
             if (kind == 3)
                 throw ReadError("triangle-strip VTP cells are not supported");
             rTypes.push_back(kind == 0 ? 1 : kind == 1 ? 3 : size == 3 ? 5 : size == 4 ? 9 : 7);
-            rOffsets.push_back(vxp_sum(base, end));
+            rOffsets.push_back(vxp_sum(static_cast<std::size_t>(base), static_cast<std::size_t>(end)));
             prev = end;
         }
         if (!Metadata && static_cast<std::size_t>(prev) != conn.size())
@@ -266,7 +266,7 @@ std::vector<std::pair<std::string, NDArray>> vxp_fields(pugi::xml_node holder,
         int nc = 0;
         NDArray arr = vtu_read_data_array(da, rCtx, nc);
         if (nc > 1)
-            arr.Reshape({arr.Size() / nc, static_cast<std::size_t>(nc)});
+            arr.Reshape({arr.Size() / static_cast<std::size_t>(nc), static_cast<std::size_t>(nc)});
         out.emplace_back(name, std::move(arr));
     }
     return out;
@@ -336,9 +336,9 @@ void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
     rOffsets.resize(vxp_sum(cell_base, count));
     rTypes.resize(vxp_sum(cell_base, count));
     parallel_for_bw(count, [&](std::size_t row) {
-        const auto i = static_cast<std::int64_t>(row % cells[0]);
-        const auto j = static_cast<std::int64_t>((row / cells[0]) % cells[1]);
-        const auto k = static_cast<std::int64_t>(row / cells[0] / cells[1]);
+        const auto i = static_cast<std::int64_t>(row % cells[static_cast<std::size_t>(0)]);
+        const auto j = static_cast<std::int64_t>((row / cells[static_cast<std::size_t>(0)]) % cells[static_cast<std::size_t>(1)]);
+        const auto k = static_cast<std::int64_t>(row / cells[static_cast<std::size_t>(0)] / cells[static_cast<std::size_t>(1)]);
         const auto base = i + j * stride[1] + k * stride[2];
         const auto a = axes.empty() ? 0 : stride[axes[0]];
         const auto b = axes.size() < 2 ? 0 : stride[axes[1]];
@@ -403,16 +403,16 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
             pts = NDArray::Uninit(DType::Float64, {piece.mNumPoints, 3});
             auto dst = pts.As<double>();
             parallel_for_bw(piece.mNumPoints, [&](std::size_t row) {
-                const auto i = static_cast<std::int64_t>(row % piece.mDims[0]);
-                const auto j = static_cast<std::int64_t>((row / piece.mDims[0]) % piece.mDims[1]);
-                const auto k = static_cast<std::int64_t>(row / piece.mDims[0] / piece.mDims[1]);
+                const auto i = static_cast<std::int64_t>(row % piece.mDims[static_cast<std::size_t>(0)]);
+                const auto j = static_cast<std::int64_t>((row / piece.mDims[static_cast<std::size_t>(0)]) % piece.mDims[static_cast<std::size_t>(1)]);
+                const auto k = static_cast<std::int64_t>(row / piece.mDims[static_cast<std::size_t>(0)] / piece.mDims[static_cast<std::size_t>(1)]);
                 const std::array<std::int64_t, 3> index{{i, j, k}};
                 for (std::size_t axis = 0; axis < 3; ++axis)
                     dst[row * 3 + axis] =
                         h.mImage ? (h.mOrigin[axis] + static_cast<double>(piece.mExtent[2 * axis]) *
                                                           h.mSpacing[axis]) +
                                        static_cast<double>(index[axis]) * h.mSpacing[axis]
-                                 : coordinates[axis][index[axis]];
+                                 : coordinates[axis][static_cast<std::size_t>(index[axis])];
             });
         }
         std::vector<std::int64_t> pc, po, pt;
@@ -436,7 +436,7 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
             regions_from_field_arrays(local, local_fields, &file_map, pFormat);
             std::vector<std::int64_t> inverse(file_map.size());
             for (std::size_t n = 0; n < file_map.size(); ++n)
-                inverse[file_map[n]] = n;
+                inverse[static_cast<std::size_t>(file_map[n])] = n;
             auto encoded = regions_to_field_arrays(local, &inverse);
             for (auto& [name, arr] : encoded) {
                 if (name.rfind("region-meta:", 0) == 0) {
@@ -458,9 +458,9 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
         }
         const auto conn_base = conn.size();
         for (const auto index : pc)
-            conn.push_back(index + point_base);
+            conn.push_back(static_cast<std::size_t>(index) + point_base);
         for (const auto end : po)
-            offsets.push_back(vxp_sum(conn_base, end));
+            offsets.push_back(vxp_sum(conn_base, static_cast<std::size_t>(end)));
         types.insert(types.end(), pt.begin(), pt.end());
         point_base = vxp_sum(point_base, piece.mNumPoints);
         cell_base = vxp_sum(cell_base, pt.size());

@@ -608,8 +608,8 @@ std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int
     for (std::int64_t i = 0; i < n; ++i) {
         for (int j = 0; j < 3; ++j) {
             std::size_t off =
-                (static_cast<std::size_t>(i) * 3 + j) * static_cast<std::size_t>(scalar_bytes);
-            pts[i][j] = scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
+                (static_cast<std::size_t>(i) * 3 + static_cast<std::size_t>(j)) * static_cast<std::size_t>(scalar_bytes);
+            pts[i][static_cast<std::size_t>(j)] = scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
                                           : read_le<double>(base + off);
         }
     }
@@ -2074,7 +2074,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             for (std::size_t k = 0; k < facedefs.size(); ++k) {
                 std::unordered_set<std::int64_t> cand;
                 for (int c = 0; c < facedefs[k].mNumCorners; ++c)
-                    cand.insert(conn[facedefs[k].mNodes[c]]);
+                    cand.insert(conn[facedefs[k].mNodes[static_cast<std::size_t>(c)]]);
                 if (cand == target)
                     return static_cast<int>(k);
             }
@@ -2840,7 +2840,7 @@ std::string foam_validate_order(const detail::GlobalFaces& rFaces, const FoamFac
         }
         if (n)
             for (int a = 0; a < 3; ++a)
-                acc[a] /= static_cast<double>(n);
+                acc[static_cast<std::size_t>(a)] /= static_cast<double>(n);
         centroid[c] = acc;
     }
 
@@ -2871,7 +2871,7 @@ std::string foam_validate_order(const detail::GlobalFaces& rFaces, const FoamFac
         detail::Vec3 fc{0, 0, 0};
         for (const detail::Vec3& p : ring)
             for (int a = 0; a < 3; ++a)
-                fc[a] += p[a] / static_cast<double>(ring.size());
+                fc[static_cast<std::size_t>(a)] += p[static_cast<std::size_t>(a)] / static_cast<double>(ring.size());
 
         if (is_internal) {
             // C1: owner < neighbour.

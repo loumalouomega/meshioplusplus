@@ -706,9 +706,9 @@ Mesh cj_sample(const BrepInfo& rInfo, const CadJsonReadOptions& rOpt) {
         pd.mV = detail::brep_lattice(av, k);
         pd.mNu = pd.mU.size();
         for (std::size_t i = 0; i < pd.mU.size(); ++i)
-            pd.mSpanU.push_back(au.mSpan.empty() ? 0 : au.mSpan[std::min(i / k, au.mSpan.size() - 1)]);
+            pd.mSpanU.push_back(au.mSpan.empty() ? 0 : au.mSpan[std::min(i / static_cast<std::size_t>(k), au.mSpan.size() - 1)]);
         for (std::size_t i = 0; i < pd.mV.size(); ++i)
-            pd.mSpanV.push_back(av.mSpan.empty() ? 0 : av.mSpan[std::min(i / k, av.mSpan.size() - 1)]);
+            pd.mSpanV.push_back(av.mSpan.empty() ? 0 : av.mSpan[std::min(i / static_cast<std::size_t>(k), av.mSpan.size() - 1)]);
         std::vector<std::vector<std::array<double, 2>>> loops;
         if (clip)
             for (const BrepLoop& loop : face.mLoops) {
@@ -773,7 +773,7 @@ Mesh cj_sample(const BrepInfo& rInfo, const CadJsonReadOptions& rOpt) {
             pd.mNu = pd.mU.size();
             for (std::size_t i = 0; i < pd.mU.size(); ++i)
                 pd.mSpanU.push_back(axis.mSpan.empty() ? 0
-                                                       : axis.mSpan[std::min(i / k, axis.mSpan.size() - 1)]);
+                                                       : axis.mSpan[std::min(i / static_cast<std::size_t>(k), axis.mSpan.size() - 1)]);
             const auto lattice = lagrange::vtk_lattice(lagrange::Shape::Line, k);
             std::vector<std::int64_t> local(pd.mU.size(), -1);
             CjBlock& blk = cj_block(blocks, cj_line_type(k), lattice.size());

@@ -303,8 +303,8 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
                 const std::uint64_t base = slot_of[b.mFaceBase + b.mFaceAt[c]];
                 for (std::size_t e = 0; e < ring.mCount; ++e) {
                     const std::uint8_t ei = ring.mEdges[e];
-                    const std::int64_t ga = b.mCorners[c][edge_tbl[ei][0]];
-                    const std::int64_t gb = b.mCorners[c][edge_tbl[ei][1]];
+                    const std::int64_t ga = b.mCorners[c][static_cast<std::size_t>(edge_tbl[ei][0])];
+                    const std::int64_t gb = b.mCorners[c][static_cast<std::size_t>(edge_tbl[ei][1])];
                     keys[base + e] = ga < gb ? MarchingEdgeKey{ga, gb} : MarchingEdgeKey{gb, ga};
                 }
             });

@@ -401,7 +401,7 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
     const auto tokens = lsd_split(rKeyword, '_');  // ELEMENT, KIND, opts...
     const std::string_view kind = tokens.size() > 1 ? tokens[1] : std::string_view();
     const std::vector<std::string_view> opts(
-        tokens.begin() + std::min<std::size_t>(2, tokens.size()), tokens.end());
+        tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())), tokens.end());
     std::size_t extras = 0;
     if (kind == "SOLID" && opts.empty()) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {

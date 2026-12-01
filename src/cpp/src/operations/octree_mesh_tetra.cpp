@@ -733,11 +733,11 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
             std::vector<std::tuple<double, Index, Index>> edges;
             for (int i = 0; i < 4; ++i)
                 for (int j = i + 1; j < 4; ++j) {
-                    const double length = vec3_norm(vec3_sub(point(tet[j]), point(tet[i])));
-                    if (rank(tet[i]) < kFeatureRank && rank(tet[i]) <= rank(tet[j]))
-                        edges.emplace_back(length, tet[i], tet[j]);
-                    if (rank(tet[j]) < kFeatureRank && rank(tet[j]) <= rank(tet[i]))
-                        edges.emplace_back(length, tet[j], tet[i]);
+                    const double length = vec3_norm(vec3_sub(point(tet[static_cast<std::size_t>(j)]), point(tet[static_cast<std::size_t>(i)])));
+                    if (rank(tet[static_cast<std::size_t>(i)]) < kFeatureRank && rank(tet[static_cast<std::size_t>(i)]) <= rank(tet[static_cast<std::size_t>(j)]))
+                        edges.emplace_back(length, tet[static_cast<std::size_t>(i)], tet[static_cast<std::size_t>(j)]);
+                    if (rank(tet[static_cast<std::size_t>(j)]) < kFeatureRank && rank(tet[static_cast<std::size_t>(j)]) <= rank(tet[static_cast<std::size_t>(i)]))
+                        edges.emplace_back(length, tet[static_cast<std::size_t>(j)], tet[static_cast<std::size_t>(i)]);
                 }
             std::sort(edges.begin(), edges.end());
             for (const auto& [length, a, b] : edges) {
@@ -762,7 +762,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
         for (std::size_t t = 0; t < rTets.mTets.size(); ++t) {
             std::array<Index, 4> tet;
             for (int k = 0; k < 4; ++k)
-                tet[k] = merge[static_cast<std::size_t>(rTets.mTets[t][k])];
+                tet[static_cast<std::size_t>(k)] = merge[static_cast<std::size_t>(rTets.mTets[t][static_cast<std::size_t>(k)])];
             if (tet[0] == tet[1] || tet[0] == tet[2] || tet[0] == tet[3] || tet[1] == tet[2] ||
                 tet[1] == tet[3] || tet[2] == tet[3]) {
                 ++rR.mNumCollapsed;
@@ -830,8 +830,8 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 continue;
             const auto tet = rTets.mTets[t];
             for (int i = 0; i < 4; ++i) {
-                const Index apex = tet[i];
-                std::array<Index, 3> key{tet[(i + 1) % 4], tet[(i + 2) % 4], tet[(i + 3) % 4]};
+                const Index apex = tet[static_cast<std::size_t>(i)];
+                std::array<Index, 3> key{tet[static_cast<std::size_t>((i + 1) % 4)], tet[static_cast<std::size_t>((i + 2) % 4)], tet[static_cast<std::size_t>((i + 3) % 4)]};
                 const Vec3& b = point(key[0]);
                 const Vec3 edge_c = vec3_sub(point(key[1]), b);
                 const Vec3 edge_d = vec3_sub(point(key[2]), b);
@@ -871,10 +871,10 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                 bool positive = true;
                 int child = 0;
                 for (const Index face_node : key) {
-                    children[child] = rTets.mTets[neighbour];
-                    for (Index& v : children[child])
+                    children[static_cast<std::size_t>(child)] = rTets.mTets[neighbour];
+                    for (Index& v : children[static_cast<std::size_t>(child)])
                         v = v == face_node ? apex : v;
-                    positive = positive && volume_and_tolerance(children[child]).first > 0.0;
+                    positive = positive && volume_and_tolerance(children[static_cast<std::size_t>(child)]).first > 0.0;
                     ++child;
                 }
                 if (!positive)
@@ -1235,7 +1235,7 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         std::vector<std::array<std::int64_t, 2>> edges;
         for (const auto& f : skin_faces)
             for (int e = 0; e < 3; ++e)
-                edges.push_back({std::min(f[e], f[(e + 1) % 3]), std::max(f[e], f[(e + 1) % 3])});
+                edges.push_back({std::min(f[static_cast<std::size_t>(e)], f[static_cast<std::size_t>((e + 1) % 3)]), std::max(f[static_cast<std::size_t>(e)], f[static_cast<std::size_t>((e + 1) % 3)])});
         std::sort(edges.begin(), edges.end());
         for (std::size_t i = 0; i < edges.size();) {
             std::size_t j = i;

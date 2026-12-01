@@ -121,7 +121,7 @@ bool tp_contains(const std::array<std::int64_t, 3>& rTri, std::int64_t v) {
 /// True when the cyclic triangle @p rTri traverses the directed edge v -> w.
 bool tp_has_directed(const std::array<std::int64_t, 3>& rTri, std::int64_t v, std::int64_t w) {
     for (int k = 0; k < 3; ++k)
-        if (rTri[k] == v && rTri[(k + 1) % 3] == w)
+        if (rTri[static_cast<std::size_t>(k)] == v && rTri[static_cast<std::size_t>((k + 1) % 3)] == w)
             return true;
     return false;
 }
@@ -250,7 +250,7 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
         std::vector<std::int64_t> others;  // the w of every edge (v, w)
         for (const std::int64_t t : cell.mTets) {
             for (int k = 0; k < 4; ++k) {
-                const std::int64_t n = rCtx.mTetNodes[4 * static_cast<std::size_t>(t) + k];
+                const std::int64_t n = rCtx.mTetNodes[4 * static_cast<std::size_t>(t) + static_cast<std::size_t>(k)];
                 if (n != v)
                     others.push_back(n);
                 const std::int64_t f = rCtx.FaceId(t, k);
@@ -260,8 +260,8 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                 TpBoundaryTri bt;
                 bt.mFace = f;
                 const int at = tri[0] == v ? 0 : (tri[1] == v ? 1 : 2);
-                bt.mA = tri[(at + 1) % 3];
-                bt.mB = tri[(at + 2) % 3];
+                bt.mA = tri[static_cast<std::size_t>((at + 1) % 3)];
+                bt.mB = tri[static_cast<std::size_t>((at + 2) % 3)];
                 const std::int64_t other = rCtx.Across(f, t);
                 bt.mKind =
                     other < 0
@@ -731,7 +731,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         std::vector<std::int64_t> fill(ctx.mVertTetStart.begin(), ctx.mVertTetStart.end() - 1);
         for (std::size_t c = 0; c < nc; ++c)
             for (int k = 0; k < 4; ++k) {
-                const auto p = static_cast<std::size_t>(ctx.mTetNodes[4 * c + k]);
+                const auto p = static_cast<std::size_t>(ctx.mTetNodes[4 * c + static_cast<std::size_t>(k)]);
                 ctx.mVertTets[static_cast<std::size_t>(fill[p]++)] = static_cast<std::int64_t>(c);
             }
     }

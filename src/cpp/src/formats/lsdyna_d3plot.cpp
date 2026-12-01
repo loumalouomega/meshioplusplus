@@ -2233,7 +2233,7 @@ public:
                     continue;
                 }
             }
-            const std::size_t first = mRows[family].size();
+            const std::size_t first = mRows[static_cast<std::size_t>(family)].size();
             for (std::size_t r = 0; r < count; ++r) {
                 std::vector<std::int64_t> mapped(conn.Data() + r * k, conn.Data() + (r + 1) * k);
                 for (std::int64_t& v : mapped) {
@@ -2245,15 +2245,15 @@ public:
                 std::vector<std::int64_t> nodes;
                 if (family == kD3wSolid && type == "tetra10") {
                     nodes.assign(row, row + 8);
-                    mExtra.push_back({mRows[family].size(), {row[8], row[9]}});
+                    mExtra.push_back({mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
                 } else if (family == kD3wSolid && type == "hexahedron20") {
                     nodes.assign(row, row + 8);
                     mExtra20.push_back(
-                        {mRows[family].size(), std::vector<std::int64_t>(row + 8, row + 20)});
+                        {mRows[static_cast<std::size_t>(family)].size(), std::vector<std::int64_t>(row + 8, row + 20)});
                 } else if (family == kD3wSolid && type == "hexahedron27") {
                     nodes.assign(row, row + 8);
                     mExtra27.push_back(
-                        {mRows[family].size(), std::vector<std::int64_t>(row + 8, row + 27)});
+                        {mRows[static_cast<std::size_t>(family)].size(), std::vector<std::int64_t>(row + 8, row + 27)});
                 } else if (family == kD3wSolid || family == kD3wTshell) {
                     const auto eight = detail::expand_brick(type, row);
                     nodes.assign(eight.begin(), eight.end());
@@ -2263,23 +2263,23 @@ public:
                         nodes.push_back(nodes[2]);
                     } else if (type == "quad8") {
                         mExtra8.push_back(
-                            {mRows[family].size(),
+                            {mRows[static_cast<std::size_t>(family)].size(),
                              std::vector<std::int64_t>(nodes.begin() + 4, nodes.end())});
                         nodes.resize(4);
                     }
                 }
-                mRows[family].push_back(std::move(nodes));
+                mRows[static_cast<std::size_t>(family)].push_back(std::move(nodes));
                 if (has_part && rMesh.CellData("lsdyna:part", b).Size() > r)
-                    mPartsOf[family].push_back(
+                    mPartsOf[static_cast<std::size_t>(family)].push_back(
                         detail::read_int(rMesh.CellData("lsdyna:part", b), r));
                 else
-                    mPartsOf[family].push_back(part_of_cell[base + r]);
+                    mPartsOf[static_cast<std::size_t>(family)].push_back(part_of_cell[base + r]);
                 if (has_eid && rMesh.CellData("lsdyna:eid", b).Size() > r)
-                    mEid[family].push_back(detail::read_int(rMesh.CellData("lsdyna:eid", b), r));
+                    mEid[static_cast<std::size_t>(family)].push_back(detail::read_int(rMesh.CellData("lsdyna:eid", b), r));
                 else
-                    mEid[family].push_back(static_cast<std::int64_t>(mRows[family].size()));
+                    mEid[static_cast<std::size_t>(family)].push_back(static_cast<std::int64_t>(mRows[static_cast<std::size_t>(family)].size()));
             }
-            mRanges[family].push_back({b, first, count});
+            mRanges[static_cast<std::size_t>(family)].push_back({b, first, count});
             base += count;
         }
         for (const auto& [type, count] : skipped)
@@ -2322,7 +2322,7 @@ public:
             mRoadSegments = std::move(segments);
         }
         for (int f = 0; f < kD3wFamilies; ++f)
-            mCounts[f] = mRows[f].size();
+            mCounts[static_cast<std::size_t>(f)] = mRows[static_cast<std::size_t>(f)].size();
         if (!mCounts[0] && !mCounts[1] && !mCounts[2] && !mCounts[3] && !mCounts[4])
             d3w_fail("the mesh has no solid, beam, shell or SPH cells");
         // rigid bodies: their parts (user ids) from the reader's field data
@@ -2336,7 +2336,7 @@ public:
         // the solids, as LS-DYNA counts them)
         std::set<std::int64_t> all(mRigidParts.begin(), mRigidParts.end());
         for (int f = 0; f < kD3wFamilies; ++f)
-            all.insert(mPartsOf[f].begin(), mPartsOf[f].end());
+            all.insert(mPartsOf[static_cast<std::size_t>(f)].begin(), mPartsOf[static_cast<std::size_t>(f)].end());
         {
             std::set<std::int64_t> solid_sph(mPartsOf[kD3wSolid].begin(),
                                              mPartsOf[kD3wSolid].end());
@@ -2360,7 +2360,7 @@ public:
             mSignature += "r" + std::to_string(part);
         for (int f = 0; f < kD3wFamilies; ++f) {
             mSignature += "|" + std::to_string(f);
-            for (const auto& row : mRows[f]) {
+            for (const auto& row : mRows[static_cast<std::size_t>(f)]) {
                 mSignature += ";";
                 for (const std::int64_t v : row)
                     mSignature += std::to_string(v) + ",";
@@ -2636,14 +2636,14 @@ public:
                 if (!present)
                     continue;
                 for (const int family : {kD3wSolid, kD3wBeam, kD3wShell, kD3wSph, kD3wTshell})
-                    for (const D3wRange& range : rModel.mRanges[family]) {
+                    for (const D3wRange& range : rModel.mRanges[static_cast<std::size_t>(family)]) {
                         const D3wBlockArray& a = arrays[range.mBlock];
                         if (a.mPoints == 0)
                             continue;
                         if (family == kD3wSolid && std::string(name) != "thermal_variables" &&
                             a.mPoints != 1 && a.mPoints != 8)
                             continue;
-                        auto& entry = seen[family][name];
+                        auto& entry = seen[static_cast<std::size_t>(family)][name];
                         entry[0] = std::max(entry[0], a.mPoints);
                         entry[1] = std::max(entry[1], a.mComps);
                     }
@@ -2761,18 +2761,18 @@ public:
 
     bool Has(int Family, std::initializer_list<const char*> Names) const {
         for (const char* n : Names)
-            if (mSeen[Family].count(n))
+            if (mSeen[static_cast<std::size_t>(Family)].count(n))
                 return true;
         return false;
     }
 
     std::size_t SeenPoints(int Family, const char* pName, std::size_t Default) const {
-        const auto it = mSeen[Family].find(pName);
-        return it == mSeen[Family].end() ? Default : it->second[0];
+        const auto it = mSeen[static_cast<std::size_t>(Family)].find(pName);
+        return it == mSeen[static_cast<std::size_t>(Family)].end() ? Default : it->second[0];
     }
     std::size_t SeenComps(int Family, const char* pName) const {
-        const auto it = mSeen[Family].find(pName);
-        return it == mSeen[Family].end() ? 0 : it->second[1];
+        const auto it = mSeen[static_cast<std::size_t>(Family)].find(pName);
+        return it == mSeen[static_cast<std::size_t>(Family)].end() ? 0 : it->second[1];
     }
 
     void ElementLayouts() {
@@ -3153,7 +3153,7 @@ std::string d3w_geometry(const D3wPlan& rPlan) {
     for (const std::int64_t v : m.mNid)
         d3w_i32(out, v, ws);
     for (const int family : {kD3wSolid, kD3wBeam, kD3wShell, kD3wTshell})
-        for (const std::int64_t v : m.mEid[family])
+        for (const std::int64_t v : m.mEid[static_cast<std::size_t>(family)])
             d3w_i32(out, v, ws);
     for (int copy = 0; copy < 2; ++copy)
         for (const std::int64_t v : m.mPartIds)
@@ -3241,14 +3241,14 @@ std::vector<double> d3w_family_matrix(const D3wPlan& rPlan, const Mesh& rMesh, i
                                       const D3wLayout& rLayout) {
     const D3wModel& m = rPlan.mModel;
     const std::size_t width = rLayout.Width();
-    std::vector<double> out(m.mCounts[Family] * width, kD3Nan);
+    std::vector<double> out(m.mCounts[static_cast<std::size_t>(Family)] * width, kD3Nan);
     const std::size_t layer_width = rLayout.LayerWidth();
     std::size_t offset = 0;
     for (const auto& [name, comps] : rLayout.mLayer) {
         bool present = false;
         const auto arrays = d3w_cell_array(rMesh, name, present);
         if (present)
-            for (const D3wRange& range : m.mRanges[Family]) {
+            for (const D3wRange& range : m.mRanges[static_cast<std::size_t>(Family)]) {
                 const D3wBlockArray& a = arrays[range.mBlock];
                 if (a.mPoints == 0 || range.mCount == 0)
                     continue;
@@ -3267,7 +3267,7 @@ std::vector<double> d3w_family_matrix(const D3wPlan& rPlan, const Mesh& rMesh, i
         bool present = false;
         const auto arrays = d3w_cell_array(rMesh, tail.mName, present);
         if (present)
-            for (const D3wRange& range : m.mRanges[Family]) {
+            for (const D3wRange& range : m.mRanges[static_cast<std::size_t>(Family)]) {
                 const D3wBlockArray& a = arrays[range.mBlock];
                 if (a.mPoints == 0 || range.mCount == 0)
                     continue;
@@ -3489,9 +3489,9 @@ std::string d3w_state(const D3wPlan& rPlan, const Mesh& rMesh, double Time) {
     if (rPlan.mAlive) {
         const bool has = rMesh.HasCellData("lsdyna:alive");
         for (const int family : {kD3wSolid, kD3wTshell, kD3wShell, kD3wBeam}) {
-            std::vector<double> flags(m.mCounts[family], 1.0);
+            std::vector<double> flags(m.mCounts[static_cast<std::size_t>(family)], 1.0);
             if (has)
-                for (const D3wRange& range : m.mRanges[family]) {
+                for (const D3wRange& range : m.mRanges[static_cast<std::size_t>(family)]) {
                     if (range.mBlock >= rMesh.CellDataNumBlocks("lsdyna:alive"))
                         continue;
                     const NDArray& a = rMesh.CellData("lsdyna:alive", range.mBlock);

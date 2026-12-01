@@ -108,7 +108,7 @@ Mesh read_ip(const std::string& rPath) {
     for (std::size_t i = 0; i < npoint; ++i)
         for (int d = 0; d < dim; ++d) {
             const double v = section(static_cast<std::size_t>(d), i);
-            pts.As<double>()[i * dim + d] = v;  // NOSONAR(cpp:S3519)
+            pts.As<double>()[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(d)] = v;  // NOSONAR(cpp:S3519)
         }
     mesh.AssignPoints(std::move(pts));
 
@@ -116,7 +116,7 @@ Mesh read_ip(const std::string& rPath) {
         NDArray vals(DType::Float64, {npoint});
         for (std::size_t i = 0; i < npoint; ++i)
             vals.As<double>()[i] = section(static_cast<std::size_t>(dim + c), i);
-        mesh.AddPointData(names[c], std::move(vals));
+        mesh.AddPointData(names[static_cast<std::size_t>(c)], std::move(vals));
     }
     (void)nsec;
     return mesh;

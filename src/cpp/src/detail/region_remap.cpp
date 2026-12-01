@@ -254,7 +254,7 @@ bool rremap_on_facet(const std::array<double, 3>& rQ,
     for (std::size_t i = 1; i < n; ++i) {
         double d2 = 0.0;
         for (int d = 0; d < 3; ++d)
-            d2 += (rCorners[i][d] - rCorners[0][d]) * (rCorners[i][d] - rCorners[0][d]);
+            d2 += (rCorners[i][static_cast<std::size_t>(d)] - rCorners[0][static_cast<std::size_t>(d)]) * (rCorners[i][static_cast<std::size_t>(d)] - rCorners[0][static_cast<std::size_t>(d)]);
         size = std::max(size, std::sqrt(d2));
     }
     if (size == 0.0)
@@ -264,17 +264,17 @@ bool rremap_on_facet(const std::array<double, 3>& rQ,
         std::array<double, 3> e{}, w{};
         double ee = 0.0, we = 0.0;
         for (int d = 0; d < 3; ++d) {
-            e[d] = rCorners[1][d] - rCorners[0][d];
-            w[d] = rQ[d] - rCorners[0][d];
-            ee += e[d] * e[d];
-            we += w[d] * e[d];
+            e[static_cast<std::size_t>(d)] = rCorners[1][static_cast<std::size_t>(d)] - rCorners[0][static_cast<std::size_t>(d)];
+            w[static_cast<std::size_t>(d)] = rQ[static_cast<std::size_t>(d)] - rCorners[0][static_cast<std::size_t>(d)];
+            ee += e[static_cast<std::size_t>(d)] * e[static_cast<std::size_t>(d)];
+            we += w[static_cast<std::size_t>(d)] * e[static_cast<std::size_t>(d)];
         }
         const double t = we / ee;
         if (t < -1e-9 || t > 1.0 + 1e-9)
             return false;
         double dist2 = 0.0;
         for (int d = 0; d < 3; ++d)
-            dist2 += (w[d] - t * e[d]) * (w[d] - t * e[d]);
+            dist2 += (w[static_cast<std::size_t>(d)] - t * e[static_cast<std::size_t>(d)]) * (w[static_cast<std::size_t>(d)] - t * e[static_cast<std::size_t>(d)]);
         return std::sqrt(dist2) <= tol;
     }
     std::array<double, 3> normal{0.0, 0.0, 0.0}, centre{0.0, 0.0, 0.0};
@@ -285,7 +285,7 @@ bool rremap_on_facet(const std::array<double, 3>& rQ,
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
         for (int d = 0; d < 3; ++d)
-            centre[d] += a[d] / static_cast<double>(n);
+            centre[static_cast<std::size_t>(d)] += a[static_cast<std::size_t>(d)] / static_cast<double>(n);
     }
     const double len =
         std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
@@ -293,7 +293,7 @@ bool rremap_on_facet(const std::array<double, 3>& rQ,
         return false;
     double dist = 0.0;
     for (int d = 0; d < 3; ++d)
-        dist += (rQ[d] - centre[d]) * normal[d] / len;
+        dist += (rQ[static_cast<std::size_t>(d)] - centre[static_cast<std::size_t>(d)]) * normal[static_cast<std::size_t>(d)] / len;
     return std::abs(dist) <= tol;
 }
 

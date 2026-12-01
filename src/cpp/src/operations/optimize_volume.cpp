@@ -170,11 +170,11 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
     double lo[3] = {0, 0, 0}, hi[3] = {0, 0, 0};
     if (n > 0) {
         for (int d = 0; d < 3; ++d)
-            lo[d] = hi[d] = xyz[d];
+            lo[d] = hi[d] = xyz[static_cast<std::size_t>(d)];
         for (std::size_t i = 1; i < n; ++i)
             for (int d = 0; d < 3; ++d) {
-                lo[d] = std::min(lo[d], xyz[i * 3 + d]);
-                hi[d] = std::max(hi[d], xyz[i * 3 + d]);
+                lo[d] = std::min(lo[d], xyz[i * 3 + static_cast<std::size_t>(d)]);
+                hi[d] = std::max(hi[d], xyz[i * 3 + static_cast<std::size_t>(d)]);
             }
     }
     const double L =
@@ -317,7 +317,7 @@ OptimizeVolumeResult optimize_volume(const Mesh& rMesh, const OptimizeVolumeOpti
         for (std::size_t t = 0; t < tets.size(); ++t) {
             const Tet ot = tet_flip_orient_positive(xyz, tets[t]);
             for (int k = 0; k < 4; ++k)
-                dst[t * 4 + k] = ot[k];
+                dst[t * 4 + static_cast<std::size_t>(k)] = ot[static_cast<std::size_t>(k)];
         }
         out.AddCellBlock(cell_type_name(CellType::Tetra), std::move(block));
     }

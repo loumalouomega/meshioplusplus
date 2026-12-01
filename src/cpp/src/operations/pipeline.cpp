@@ -3929,11 +3929,13 @@ Mesh pipe_apply_v2(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport
 
 std::string pipe_piece_path(const std::string& rPattern, const std::string& rKey, bool Part) {
     std::string key;
-    for (const unsigned char c : rKey)
+    for (const char raw_char : rKey) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         key += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                 c == '-' || c == '_' || c == '.')
                    ? static_cast<char>(c)
                    : '_';
+    }
     if (key.empty() || key == "." || key == "..")
         key = "_";
     const std::string token = Part ? "{part}" : "{key}";
