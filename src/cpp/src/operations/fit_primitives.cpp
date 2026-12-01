@@ -382,7 +382,9 @@ bool fp_torus_guess(const FpPatch& rP, double Minor, double* pCentre, double* pA
     std::vector<double> q(nf * 3);
     for (std::size_t f = 0; f < nf; ++f)
         for (int k = 0; k < 3; ++k)
-            q[f * 3 + static_cast<std::size_t>(k)] = rP.mCentres[f * 3 + static_cast<std::size_t>(k)] - Minor * rP.mNormals[f * 3 + static_cast<std::size_t>(k)];
+            q[f * 3 + static_cast<std::size_t>(k)] =
+                rP.mCentres[f * 3 + static_cast<std::size_t>(k)] -
+                Minor * rP.mNormals[f * 3 + static_cast<std::size_t>(k)];
     double qm[3], cov[9], w[3], v[9];
     fp_mean(q, qm);
     fp_scatter(q, qm, cov);

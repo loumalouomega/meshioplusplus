@@ -520,8 +520,8 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
             if (core == "10") {
                 if (!has_body)
                     continue;
-                const std::size_t nd =
-                    head.size() > 4 ? static_cast<std::size_t>(head[4]) : (dim ? static_cast<std::size_t>(dim) : 3);
+                const std::size_t nd = head.size() > 4 ? static_cast<std::size_t>(head[4])
+                                                       : (dim ? static_cast<std::size_t>(dim) : 3);
                 FluentNodeZone z{first, last, nd, {}};
                 if (prefix.empty()) {
                     for (std::string_view t : rd.AsciiBody())

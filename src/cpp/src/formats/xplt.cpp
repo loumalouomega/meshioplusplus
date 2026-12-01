@@ -1693,9 +1693,12 @@ public:
                                 if (seen.insert(node).second)
                                     values.insert(
                                         values.end(),
-                                        all.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(node) * v.mWidth),
                                         all.begin() +
-                                            static_cast<std::ptrdiff_t>((static_cast<std::size_t>(node + 1)) * v.mWidth));
+                                            static_cast<std::ptrdiff_t>(
+                                                static_cast<std::size_t>(node) * v.mWidth),
+                                        all.begin() +
+                                            static_cast<std::ptrdiff_t>(
+                                                (static_cast<std::size_t>(node + 1)) * v.mWidth));
                         if (values.empty() || std::all_of(values.begin(), values.end(),
                                                           [](double D) { return std::isnan(D); }))
                             continue;

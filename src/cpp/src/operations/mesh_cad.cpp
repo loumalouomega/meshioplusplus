@@ -1555,8 +1555,10 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             for (const auto& r_poly : loops)
                 for (const McadEntry& r_e : r_poly) {
                     for (int d = 0; d < 2; ++d) {
-                        lo[static_cast<std::size_t>(d)] = std::min(lo[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
-                        hi[static_cast<std::size_t>(d)] = std::max(hi[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
+                        lo[static_cast<std::size_t>(d)] = std::min(
+                            lo[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
+                        hi[static_cast<std::size_t>(d)] = std::max(
+                            hi[static_cast<std::size_t>(d)], r_e.mUv[static_cast<std::size_t>(d)]);
                         centre[static_cast<std::size_t>(d)] += r_e.mUv[static_cast<std::size_t>(d)];
                     }
                     count += 1.0;
@@ -1588,9 +1590,15 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 double t_max = std::numeric_limits<double>::infinity();
                 for (int d = 0; d < 2; ++d) {
                     if (in[static_cast<std::size_t>(d)] > 0.0)
-                        t_max = std::min(t_max, (hi[static_cast<std::size_t>(d)] - std::min(a[static_cast<std::size_t>(d)], b[static_cast<std::size_t>(d)])) / in[static_cast<std::size_t>(d)]);
+                        t_max = std::min(t_max, (hi[static_cast<std::size_t>(d)] -
+                                                 std::min(a[static_cast<std::size_t>(d)],
+                                                          b[static_cast<std::size_t>(d)])) /
+                                                    in[static_cast<std::size_t>(d)]);
                     else if (in[static_cast<std::size_t>(d)] < 0.0)
-                        t_max = std::min(t_max, (lo[static_cast<std::size_t>(d)] - std::max(a[static_cast<std::size_t>(d)], b[static_cast<std::size_t>(d)])) / in[static_cast<std::size_t>(d)]);
+                        t_max = std::min(t_max, (lo[static_cast<std::size_t>(d)] -
+                                                 std::max(a[static_cast<std::size_t>(d)],
+                                                          b[static_cast<std::size_t>(d)])) /
+                                                    in[static_cast<std::size_t>(d)]);
                 }
                 if (!(t_max > 0.0) || !std::isfinite(t_max))
                     continue;
@@ -2075,7 +2083,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                     pending.insert(r_e);
                     continue;
                 }
-                const std::array<std::int64_t, 4> quad{r_e.first, r_e.second, inner_r_s[0], inner_r_s[1]};
+                const std::array<std::int64_t, 4> quad{r_e.first, r_e.second, inner_r_s[0],
+                                                       inner_r_s[1]};
                 if (r_side.mKept == quad)
                     continue;
                 if (inner_r_s[0] < 0 || inner_r_s[1] < 0 ||
@@ -4325,7 +4334,8 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                     std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
                     // Each sliver glued on in the order it joined, along the
                     // edges it shares with the faces glued before it.
-                    for (std::size_t inner_i = 0; inner_i < r_f.mMergedSlivers.size() && why.empty(); ++inner_i) {
+                    for (std::size_t inner_i = 0;
+                         inner_i < r_f.mMergedSlivers.size() && why.empty(); ++inner_i) {
                         const std::size_t s = r_f.mMergedSlivers[inner_i];
                         McadFace& r_sl = faces[s];
                         detail::McadCoarseMesh cs;
@@ -5142,8 +5152,8 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                     // its own half of the piece.
                     const double inner_lo = order == 3 && j == 1 ? 0.5 : 0.05;
                     const double inner_hi = order == 3 && j == 0 ? 0.5 : 0.95;
-                    piece_frac.push_back(
-                        {f0 + d * double(j + 1) / double(order), f0 + inner_lo * d, f0 + inner_hi * d});
+                    piece_frac.push_back({f0 + d * double(j + 1) / double(order), f0 + inner_lo * d,
+                                          f0 + inner_hi * d});
                 }
             }
         }
@@ -5837,8 +5847,8 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                         for (const int inner_h : {0, 1}) {
                             std::array<std::int64_t, 2> n{-1, -1};
                             for (int j = 0; j + 1 < quad_order; ++j) {
-                                centres.push_back(
-                                    pts[stride * k + static_cast<std::size_t>(inner_h * quad_order + j)]);
+                                centres.push_back(pts[stride * k + static_cast<std::size_t>(
+                                                                       inner_h * quad_order + j)]);
                                 n[static_cast<std::size_t>(j)] =
                                     static_cast<std::int64_t>(np + centres.size() - 1);
                             }
@@ -6231,7 +6241,8 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             for (std::size_t k = 0; k < segs.size(); ++k)
                 for (int j = 0; j < 2; ++j)
                     if (segs[k][static_cast<std::size_t>(j)] >= 0 &&
-                        static_cast<std::size_t>(segs[k][static_cast<std::size_t>(j)]) < suppressed.size() &&
+                        static_cast<std::size_t>(segs[k][static_cast<std::size_t>(j)]) <
+                            suppressed.size() &&
                         suppressed[static_cast<std::size_t>(segs[k][static_cast<std::size_t>(j)])])
                         at_corner[segs[k][static_cast<std::size_t>(j)]].push_back(k);
             std::vector<char> dropped(segs.size(), 0);

@@ -2481,7 +2481,8 @@ std::vector<std::int32_t> rstw_file(const RstwModel& rModel, const std::vector<R
     f.Patch64(header, 15, 46, static_cast<std::int64_t>(geometry));
     f.Patch(geometry, 42, nnod);
     f.Patch(geometry, 45, nnod);
-    const std::size_t ety = f.Ints(std::vector<std::int64_t>(static_cast<std::size_t>(std::max<std::int64_t>(maxety, 1)), 0));
+    const std::size_t ety = f.Ints(
+        std::vector<std::int64_t>(static_cast<std::size_t>(std::max<std::int64_t>(maxety, 1)), 0));
     f.Patch64(geometry, 20, 21, static_cast<std::int64_t>(ety));
     for (const auto& [slot, info] : rModel.mSlots) {
         std::vector<std::int64_t> record(200, 0);

@@ -654,7 +654,8 @@ std::string tx_sixel(const Frame& rFrame, bool Tmux) {
     for (std::size_t e = 0; e < pal.mEntries.size(); ++e) {
         seq += "#" + std::to_string(e) + ";2";
         for (int ch = 0; ch < 3; ++ch)
-            seq += ";" + std::to_string((pal.mEntries[e][static_cast<std::size_t>(ch)] * 100 + 127) / 255);
+            seq += ";" + std::to_string(
+                             (pal.mEntries[e][static_cast<std::size_t>(ch)] * 100 + 127) / 255);
     }
     auto run = [&](std::string& rOut, char Ch, int Count) {
         if (Count >= 4)

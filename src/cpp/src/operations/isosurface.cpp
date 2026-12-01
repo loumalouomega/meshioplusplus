@@ -421,7 +421,7 @@ Mesh isosurface(const Mesh& rMesh, const IsosurfaceOptions& rOptions) {
                             const std::int64_t a =
                                 row_ids[static_cast<std::size_t>(j)][static_cast<std::size_t>(i)];
                             const std::int64_t inner_b = row_ids[static_cast<std::size_t>(j)]
-                                                          [static_cast<std::size_t>(i + 1)];
+                                                                [static_cast<std::size_t>(i + 1)];
                             const std::int64_t d = row_ids[static_cast<std::size_t>(j + 1)]
                                                           [static_cast<std::size_t>(i)];
                             sub_tris.insert(sub_tris.end(), {a, inner_b, d});

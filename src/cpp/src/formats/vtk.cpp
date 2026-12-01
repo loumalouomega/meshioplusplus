@@ -80,8 +80,10 @@ std::vector<unsigned char> be_buffer(const NDArray& rA) {
     const auto* src = reinterpret_cast<const char*>(rA.Data());
     std::vector<unsigned char> buf(n * static_cast<std::size_t>(isz));
     auto* dst = reinterpret_cast<char*>(buf.data());
-    parallel_for_bw(n,
-                    [&](std::size_t i) { detail::bswap_copy(dst + i * static_cast<std::size_t>(isz), src + i * static_cast<std::size_t>(isz), isz); });
+    parallel_for_bw(n, [&](std::size_t i) {
+        detail::bswap_copy(dst + i * static_cast<std::size_t>(isz),
+                           src + i * static_cast<std::size_t>(isz), isz);
+    });
     return buf;
 }
 

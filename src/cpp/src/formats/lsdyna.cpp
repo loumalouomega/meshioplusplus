@@ -401,7 +401,8 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
     const auto tokens = lsd_split(rKeyword, '_');  // ELEMENT, KIND, opts...
     const std::string_view kind = tokens.size() > 1 ? tokens[1] : std::string_view();
     const std::vector<std::string_view> opts(
-        tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())), tokens.end());
+        tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())),
+        tokens.end());
     std::size_t extras = 0;
     if (kind == "SOLID" && opts.empty()) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
@@ -1074,7 +1075,8 @@ void lsd_assign_parts(const std::vector<const Region*>& rRegions, const Mesh& rM
         const std::int64_t* e = r->Entries();
         bool overlaps = false;
         for (std::size_t k = 0; k < r->NumEntries(); ++k)
-            if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells && claimed[static_cast<std::size_t>(e[k])])
+            if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < ncells &&
+                claimed[static_cast<std::size_t>(e[k])])
                 overlaps = true;
         if (overlaps) {
             rAsSets.push_back(r);

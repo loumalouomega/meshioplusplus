@@ -384,16 +384,21 @@ void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceD
                            {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
     double emin = std::numeric_limits<double>::max();
     for (const auto& e : ep)
-        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])], c[static_cast<std::size_t>(e[1])]));
+        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])],
+                                               c[static_cast<std::size_t>(e[1])]));
 
     // Scaled Jacobian: min corner det of unit outgoing element edges.
     double sj = std::numeric_limits<double>::max();
     bool sj_ok = true;
     for (int n = 0; n < 8; ++n) {
-        const double d =
-            detail::det_unit3(detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][0])], c[static_cast<std::size_t>(n)]),
-                              detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][1])], c[static_cast<std::size_t>(n)]),
-                              detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][2])], c[static_cast<std::size_t>(n)]), eps);
+        const double d = detail::det_unit3(
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][0])],
+                             c[static_cast<std::size_t>(n)]),
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][1])],
+                             c[static_cast<std::size_t>(n)]),
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kHexCornerEdges[n][2])],
+                             c[static_cast<std::size_t>(n)]),
+            eps);
         if (!std::isfinite(d)) {
             sj_ok = false;
             break;
@@ -415,7 +420,8 @@ void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceD
         for (std::uint8_t k = 0; k < f.mNumCorners; ++k) {
             const Vec3& pc = c[f.mNodes[k]];
             const Vec3& pn = c[f.mNodes[(k + 1) % static_cast<std::size_t>(f.mNumCorners)]];
-            const Vec3& pp = c[f.mNodes[(k + static_cast<std::size_t>(f.mNumCorners) - 1) % static_cast<std::size_t>(f.mNumCorners)]];
+            const Vec3& pp = c[f.mNodes[(k + static_cast<std::size_t>(f.mNumCorners) - 1) %
+                                        static_cast<std::size_t>(f.mNumCorners)]];
             const double ang =
                 quality_angle_deg(detail::vec3_sub(pn, pc), detail::vec3_sub(pp, pc), eps);
             if (std::isfinite(ang)) {
@@ -436,16 +442,21 @@ void quality_wedge(const std::vector<Vec3>& c, const std::vector<detail::CellFac
     const int ep[9][2] = {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}};
     double emin = std::numeric_limits<double>::max();
     for (const auto& e : ep)
-        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])], c[static_cast<std::size_t>(e[1])]));
+        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])],
+                                               c[static_cast<std::size_t>(e[1])]));
 
     // Scaled Jacobian at the 6 corners; (2/sqrt3) factor => 1 for a right prism.
     double sj = std::numeric_limits<double>::max();
     bool sj_ok = true;
     for (int n = 0; n < 6; ++n) {
-        const double d =
-            detail::det_unit3(detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][0])], c[static_cast<std::size_t>(n)]),
-                              detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][1])], c[static_cast<std::size_t>(n)]),
-                              detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][2])], c[static_cast<std::size_t>(n)]), eps);
+        const double d = detail::det_unit3(
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][0])],
+                             c[static_cast<std::size_t>(n)]),
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][1])],
+                             c[static_cast<std::size_t>(n)]),
+            detail::vec3_sub(c[static_cast<std::size_t>(detail::kWedgeCornerEdges[n][2])],
+                             c[static_cast<std::size_t>(n)]),
+            eps);
         if (!std::isfinite(d)) {
             sj_ok = false;
             break;
@@ -470,7 +481,8 @@ void quality_pyramid(const std::vector<Vec3>& c, const std::vector<detail::CellF
     const int ep[8][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
     double emin = std::numeric_limits<double>::max();
     for (const auto& e : ep)
-        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])], c[static_cast<std::size_t>(e[1])]));
+        emin = std::min(emin, quality_edge_len(c[static_cast<std::size_t>(e[0])],
+                                               c[static_cast<std::size_t>(e[1])]));
 
     // Scaled Jacobian at the 4 base corners: two base edges + the apex edge.
     // sqrt(2) factor => 1 for a reference right square pyramid (J1).
@@ -479,9 +491,10 @@ void quality_pyramid(const std::vector<Vec3>& c, const std::vector<detail::CellF
     for (int i = 0; i < 4; ++i) {
         const int nxt = (i + 1) % 4;
         const int prv = (i + 3) % 4;
-        const double d =
-            detail::det_unit3(detail::vec3_sub(c[static_cast<std::size_t>(nxt)], c[static_cast<std::size_t>(i)]), detail::vec3_sub(c[static_cast<std::size_t>(prv)], c[static_cast<std::size_t>(i)]),
-                              detail::vec3_sub(c[4], c[static_cast<std::size_t>(i)]), eps);
+        const double d = detail::det_unit3(
+            detail::vec3_sub(c[static_cast<std::size_t>(nxt)], c[static_cast<std::size_t>(i)]),
+            detail::vec3_sub(c[static_cast<std::size_t>(prv)], c[static_cast<std::size_t>(i)]),
+            detail::vec3_sub(c[4], c[static_cast<std::size_t>(i)]), eps);
         if (!std::isfinite(d)) {
             sj_ok = false;
             break;
@@ -557,8 +570,10 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
             double cond = 0.0;
             bool ok = true;
             for (int k = 0; k < 4 && ok; ++k) {
-                const Vec3 a = detail::vec3_sub(c[static_cast<std::size_t>((k + 1) % 4)], c[static_cast<std::size_t>(k)]);
-                const Vec3 b = detail::vec3_sub(c[static_cast<std::size_t>((k + 3) % 4)], c[static_cast<std::size_t>(k)]);
+                const Vec3 a = detail::vec3_sub(c[static_cast<std::size_t>((k + 1) % 4)],
+                                                c[static_cast<std::size_t>(k)]);
+                const Vec3 b = detail::vec3_sub(c[static_cast<std::size_t>((k + 3) % 4)],
+                                                c[static_cast<std::size_t>(k)]);
                 const double area = detail::vec3_norm(detail::vec3_cross(a, b));
                 if (!(area > 0.0)) {
                     ok = false;
@@ -609,7 +624,8 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
             double sum2 = 0.0;
             for (int a = 0; a < 4; ++a)
                 for (int b = a + 1; b < 4; ++b)
-                    sum2 += detail::vec3_norm_sq(detail::vec3_sub(c[static_cast<std::size_t>(b)], c[static_cast<std::size_t>(a)]));
+                    sum2 += detail::vec3_norm_sq(detail::vec3_sub(c[static_cast<std::size_t>(b)],
+                                                                  c[static_cast<std::size_t>(a)]));
             const double srms = std::sqrt(sum2 / 6.0);
             if (vol > 0.0)
                 m[QM_ASPECT_GAMMA] = srms * srms * srms / (6.0 * std::sqrt(2.0) * vol);
@@ -623,9 +639,13 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
             bool ok = true;
             for (int k = 0; k < 8 && ok; ++k) {
                 const int* q = kCorner[k];
-                const double cc = quality_cond3(detail::vec3_sub(c[static_cast<std::size_t>(q[1])], c[static_cast<std::size_t>(q[0])]),
-                                                detail::vec3_sub(c[static_cast<std::size_t>(q[2])], c[static_cast<std::size_t>(q[0])]),
-                                                detail::vec3_sub(c[static_cast<std::size_t>(q[3])], c[static_cast<std::size_t>(q[0])]));
+                const double cc =
+                    quality_cond3(detail::vec3_sub(c[static_cast<std::size_t>(q[1])],
+                                                   c[static_cast<std::size_t>(q[0])]),
+                                  detail::vec3_sub(c[static_cast<std::size_t>(q[2])],
+                                                   c[static_cast<std::size_t>(q[0])]),
+                                  detail::vec3_sub(c[static_cast<std::size_t>(q[3])],
+                                                   c[static_cast<std::size_t>(q[0])]));
                 if (!std::isfinite(cc))
                     ok = false;
                 else
@@ -684,7 +704,8 @@ void quality_cell_measures(QualityFamily family, const std::vector<Vec3>& c, dou
     double emin = std::numeric_limits<double>::infinity();
     double emax = 0.0;
     for (int k = 0; k < ne; ++k) {
-        const double l = quality_edge_len(c[static_cast<std::size_t>(edges[k][0])], c[static_cast<std::size_t>(edges[k][1])]);
+        const double l = quality_edge_len(c[static_cast<std::size_t>(edges[k][0])],
+                                          c[static_cast<std::size_t>(edges[k][1])]);
         emin = std::min(emin, l);
         emax = std::max(emax, l);
     }
@@ -886,12 +907,14 @@ QualityReport compute_quality(const Mesh& rMesh) {
         [&](Hist inner_acc, const Hist& h) {
             for (int mi = 0; mi < NUM_METRICS; ++mi)
                 for (int k = 0; k < K; ++k)
-                    inner_acc[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)] += h[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)];
+                    inner_acc[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)] +=
+                        h[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)];
             return inner_acc;
         });
     for (int mi = 0; mi < NUM_METRICS; ++mi)
         for (int k = 0; k < K; ++k)
-            summ[static_cast<std::size_t>(mi)].mHistogram[static_cast<std::size_t>(k)] += hist[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)];
+            summ[static_cast<std::size_t>(mi)].mHistogram[static_cast<std::size_t>(k)] +=
+                hist[static_cast<std::size_t>(mi)][static_cast<std::size_t>(k)];
 
     // --- assemble the report ---
     for (int mi = 0; mi < NUM_METRICS; ++mi) {
@@ -901,7 +924,8 @@ QualityReport compute_quality(const Mesh& rMesh) {
         for (const std::vector<CellMetrics>& vals : block_vals) {
             NDArray a = NDArray::Uninit(DType::Float64, {vals.size(), 1});
             double* d = a.As<double>();
-            parallel_for_bw(vals.size(), [&](std::size_t c) { d[c] = vals[c][static_cast<std::size_t>(mi)]; });
+            parallel_for_bw(vals.size(),
+                            [&](std::size_t c) { d[c] = vals[c][static_cast<std::size_t>(mi)]; });
             arrays.push_back(std::move(a));
         }
         rep.mCellArrays.emplace_back(QUALITY_METRIC_NAMES[mi], std::move(arrays));

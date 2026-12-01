@@ -228,7 +228,9 @@ TetMeshRegionResult em_assemble(const TetMeshRegionRequest& rRequest, const std:
         static constexpr int kFace[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
         for (const auto& r_t : result.mTets)
             for (const auto& r_f : kFace) {
-                std::array<std::int64_t, 3> f{r_t[static_cast<std::size_t>(r_f[0])], r_t[static_cast<std::size_t>(r_f[1])], r_t[static_cast<std::size_t>(r_f[2])]};
+                std::array<std::int64_t, 3> f{r_t[static_cast<std::size_t>(r_f[0])],
+                                              r_t[static_cast<std::size_t>(r_f[1])],
+                                              r_t[static_cast<std::size_t>(r_f[2])]};
                 std::sort(f.begin(), f.end());
                 ++faces[f];
             }

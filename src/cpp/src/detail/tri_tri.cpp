@@ -58,8 +58,14 @@ bool ttr_segments_2d(const std::array<double, 2>& rA, const std::array<double, 2
                                  std::fabs(rA[1] - rB[1]) + std::fabs(rC[1] - rD[1])
                              ? 0
                              : 1;
-        const double lo1 = std::fmin(rA[static_cast<std::size_t>(axis)], rB[static_cast<std::size_t>(axis)]), hi1 = std::fmax(rA[static_cast<std::size_t>(axis)], rB[static_cast<std::size_t>(axis)]);
-        const double lo2 = std::fmin(rC[static_cast<std::size_t>(axis)], rD[static_cast<std::size_t>(axis)]), hi2 = std::fmax(rC[static_cast<std::size_t>(axis)], rD[static_cast<std::size_t>(axis)]);
+        const double lo1 = std::fmin(rA[static_cast<std::size_t>(axis)],
+                                     rB[static_cast<std::size_t>(axis)]),
+                     hi1 = std::fmax(rA[static_cast<std::size_t>(axis)],
+                                     rB[static_cast<std::size_t>(axis)]);
+        const double lo2 = std::fmin(rC[static_cast<std::size_t>(axis)],
+                                     rD[static_cast<std::size_t>(axis)]),
+                     hi2 = std::fmax(rC[static_cast<std::size_t>(axis)],
+                                     rD[static_cast<std::size_t>(axis)]);
         return lo1 <= hi2 && lo2 <= hi1;
     }
     return o1 * o2 <= 0 && o3 * o4 <= 0;

@@ -627,7 +627,8 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
                     ++p;
                 } else {
                     std::size_t q = p;
-                    while (q < rhs.size() && !std::isspace(static_cast<unsigned char>(rhs[q])) && rhs[q] != ',')
+                    while (q < rhs.size() && !std::isspace(static_cast<unsigned char>(rhs[q])) &&
+                           rhs[q] != ',')
                         ++q;
                     rVariables.push_back(rhs.substr(p, q - p));
                     p = q;

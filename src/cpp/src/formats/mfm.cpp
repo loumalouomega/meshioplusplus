@@ -215,7 +215,9 @@ void write_mfm(const std::string& rPath, const Mesh& rMesh, const std::string& r
     const detail::DoubleView point_values(points);
     for (std::size_t i = 0; i < nver; ++i)
         for (int c = 0; c < dim; ++c) {
-            detail::snprintf_c(buf, sizeof(buf), fmt.c_str(), point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
+            detail::snprintf_c(
+                buf, sizeof(buf), fmt.c_str(),
+                point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
             f << buf << (c + 1 == dim ? '\n' : ' ');
         }
     // subdomain

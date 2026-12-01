@@ -1014,8 +1014,8 @@ static meshioplusplus::ReadOptions capi_read_options(const mio_read_opts* pOpts)
 }
 
 /** @brief The name list for a `mio_data_location`. */
-static const std::vector<std::string>& capi_metadata_names(const meshioplusplus::MeshMetadata& rMeta,
-                                                    int location) {
+static const std::vector<std::string>& capi_metadata_names(
+    const meshioplusplus::MeshMetadata& rMeta, int location) {
     switch (location) {
         case MIO_DATA_POINT:
             return rMeta.mPointDataNames;
@@ -2096,8 +2096,8 @@ static const std::vector<meshioplusplus::PropertyValue>& capi_mdpa_data(
 }
 
 static const meshioplusplus::PropertyValue& capi_mdpa_entry(const meshioplusplus::MdpaInfo& rInfo,
-                                                     int32_t Section, int64_t Index,
-                                                     int64_t Entry) {
+                                                            int32_t Section, int64_t Index,
+                                                            int64_t Entry) {
     const auto& data = capi_mdpa_data(rInfo, Section, Index);
     if (Entry < 0 || static_cast<std::size_t>(Entry) >= data.size())
         throw std::out_of_range("meshio++: mdpa data entry " + std::to_string(Entry) +
@@ -2291,7 +2291,8 @@ namespace {
 /// needed for the identical reason: a C caller's begin/end calls are two
 /// separate ABI crossings, so something has to keep the scope alive between
 /// them rather than relying on C++ RAII across the boundary.
-static std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>>& provenance_scope_stack() {
+static std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>>&
+provenance_scope_stack() {
     thread_local std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>> stack;
     return stack;
 }
@@ -2441,7 +2442,7 @@ namespace {
 /// treats as unset. Mirrors bindings/python/_core.cpp's identical id-list ->
 /// mask conversion.
 static std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t* pFrozen,
-                                           int64_t numFrozen, const char* pOp) {
+                                                  int64_t numFrozen, const char* pOp) {
     std::vector<std::uint8_t> mask;
     if (pFrozen == nullptr || numFrozen <= 0)
         return mask;
@@ -2458,8 +2459,8 @@ static std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const i
 }
 
 /// The shared MMG parameters of the C API (roadmap 3.2).
-static meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh, const mio_mmg_params& rIn,
-                                              const char* pOp) {
+static meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh,
+                                                     const mio_mmg_params& rIn, const char* pOp) {
     meshioplusplus::MmgParameters p;
     p.mHmin = rIn.hmin;
     p.mHmax = rIn.hmax;
@@ -2726,8 +2727,8 @@ void mio_adapt_volume_opts_init(mio_adapt_volume_opts* opts) {
 namespace {
 
 /// The core options of a flat mio_adapt_volume_opts (NULL: the defaults).
-static meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(const mio_mesh* pMesh,
-                                                             const mio_adapt_volume_opts* pOpts) {
+static meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(
+    const mio_mesh* pMesh, const mio_adapt_volume_opts* pOpts) {
     mio_adapt_volume_opts defaults;
     mio_adapt_volume_opts_init(&defaults);
     const mio_adapt_volume_opts& o = pOpts ? *pOpts : defaults;
@@ -4719,10 +4720,10 @@ namespace {
 // Shared option assembly for mio_partition / mio_partition_labels. NULL strings
 // mean "auto" / "eco" / unweighted (the *_from_name parsers accept "").
 static meshioplusplus::PartitionOptions partition_options_from_c(int nparts, const char* method,
-                                                          double imbalance, const char* mode,
-                                                          int seed, int record_ids,
-                                                          int ghost_layers,
-                                                          const char* weights_key) {
+                                                                 double imbalance, const char* mode,
+                                                                 int seed, int record_ids,
+                                                                 int ghost_layers,
+                                                                 const char* weights_key) {
     meshioplusplus::PartitionOptions options;
     options.mNParts = nparts;
     // By name, as Python does: a registered graph partitioner ("metis",
@@ -6404,7 +6405,7 @@ int64_t mio_med_mesh_count(const char* path) {
 }
 
 int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
-                           [[maybe_unused]] char* buf, [[maybe_unused]] int64_t buflen) {
+                          [[maybe_unused]] char* buf, [[maybe_unused]] int64_t buflen) {
     return capi_guarded_count([&]() -> int64_t {
         if (!path)
             throw std::invalid_argument("MED: path is NULL");
@@ -6420,7 +6421,7 @@ int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
 }
 
 mio_mesh* mio_med_read_named(const char* path, const char* name,
-                               [[maybe_unused]] const mio_read_opts* opts) {
+                             [[maybe_unused]] const mio_read_opts* opts) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!path || !name)
             throw std::invalid_argument("MED: path/name is NULL");
@@ -6937,7 +6938,8 @@ static meshioplusplus::OctreeOptions capi_octree_options(const mio_octree_opts& 
 }
 
 /// Translate the flat option struct into the core's OctreeMeshOptions.
-static meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(const mio_octree_mesh_opts& rOpts) {
+static meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(
+    const mio_octree_mesh_opts& rOpts) {
     meshioplusplus::OctreeMeshOptions options;
     options.mOutput = capi_checked_enum<meshioplusplus::OctreeMeshOutput>(
         rOpts.output, MIO_OCTREE_MESH_HEX, "octree_mesh", "output");
@@ -7245,8 +7247,9 @@ namespace {
 // The spelling of a generator's cell type, or its default when the options leave
 // it unset. A value the shape does not build is an error by name, not a silent
 // default.
-static std::string capi_gen_cell(const mio_gen_opts& rOpts, const char* pShape, const char* pDefault,
-                          std::initializer_list<std::pair<int, const char*>> Allowed) {
+static std::string capi_gen_cell(const mio_gen_opts& rOpts, const char* pShape,
+                                 const char* pDefault,
+                                 std::initializer_list<std::pair<int, const char*>> Allowed) {
     if (rOpts.cell_type == MIO_GEN_DEFAULT)
         return pDefault;
     for (const auto& [value, name] : Allowed)
@@ -12954,7 +12957,7 @@ int64_t mio_mass_report_count(const mio_mass_report* report) {
 
 namespace {
 static const meshioplusplus::MassProperties& capi_mass_entry(const mio_mass_report* pReport,
-                                                      int64_t Index) {
+                                                             int64_t Index) {
     capi_require(pReport, "meshio++: report is NULL");
     if (Index < 0 || static_cast<std::size_t>(Index) > pReport->mReport.mRegions.size())
         throw meshioplusplus::ReadError("meshio++: mass entry index out of range");

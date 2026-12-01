@@ -186,7 +186,8 @@ void dxf_entities(DxfOut& rOut, const Mesh& rMesh) {
         for (std::size_t s = 0; s < cells.NumCells(); ++s) {
             dxf_entity_head(rOut, "LINE", "AcDbLine");
             for (int e = 0; e < 2; ++e) {
-                const auto v = static_cast<std::size_t>(detail::read_int(conn, 2 * s + static_cast<std::size_t>(e)));
+                const auto v = static_cast<std::size_t>(
+                    detail::read_int(conn, 2 * s + static_cast<std::size_t>(e)));
                 for (std::size_t r = 0; r < 3; ++r)
                     rOut.Pair(
                         (e == 0 ? 10 : 11) + 10 * static_cast<int>(r),

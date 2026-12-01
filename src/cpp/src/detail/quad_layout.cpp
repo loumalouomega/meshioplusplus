@@ -977,8 +977,10 @@ bool ql_split_strips(QlState& rS, const QlQuad& rQ, std::size_t D, std::size_t N
     const std::vector<double> ca = cumulative(sa), cc = cumulative(sc);
     std::vector<std::size_t> pa{0}, pc{0};
     for (std::size_t k = 1; k < N; ++k) {
-        const std::size_t ta = ql_at_length(rS, b, sa, ca, ca.back() * static_cast<double>(k) / static_cast<double>(N));
-        const std::size_t tc = ql_at_length(rS, b, sc, cc, cc.back() * static_cast<double>(k) / static_cast<double>(N));
+        const std::size_t ta = ql_at_length(
+            rS, b, sa, ca, ca.back() * static_cast<double>(k) / static_cast<double>(N));
+        const std::size_t tc = ql_at_length(
+            rS, b, sc, cc, cc.back() * static_cast<double>(k) / static_cast<double>(N));
         if (ta == kQlNone || tc == kQlNone || ta <= pa.back() || tc <= pc.back())
             return fail("two cut points coincide");
         pa.push_back(ta);

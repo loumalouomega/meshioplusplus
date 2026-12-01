@@ -106,7 +106,8 @@ TmfMatrix tmf_compose(const TmfMatrix& rA, const TmfMatrix& rB) {
         for (int c = 0; c < 3; ++c) {
             double v = r == 3 ? rB[static_cast<std::size_t>(9 + c)] : 0.0;
             for (int k = 0; k < 3; ++k)
-                v += rA[static_cast<std::size_t>(r * 3 + k)] * rB[static_cast<std::size_t>(k * 3 + c)];
+                v += rA[static_cast<std::size_t>(r * 3 + k)] *
+                     rB[static_cast<std::size_t>(k * 3 + c)];
             out[static_cast<std::size_t>(r * 3 + c)] = v;
         }
     return out;

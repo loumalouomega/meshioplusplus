@@ -56,7 +56,6 @@ using detail::Vec3;
 // [5..10] second moment about o in xx yy zz xy yz zx order.
 using MpContribution = std::array<double, 11>;
 
-
 void mp_add_second_moment(MpContribution& rC, double Weight, const Vec3& rSum,
                           const std::array<Vec3, 4>& rP, std::size_t N) {
     // Weight * (sum_a p_a p_a^T + s s^T), the exact second moment of a simplex

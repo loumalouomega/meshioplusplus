@@ -1009,7 +1009,9 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 bspline_project(bs, p.data(), bu, bv);
                 const auto snap = [](double X, double Lo, double Hi) {
                     const double inner_eps = 1e-9 * (Hi - Lo);
-                    return std::fabs(X - Lo) <= inner_eps ? Lo : (std::fabs(X - Hi) <= inner_eps ? Hi : X);
+                    return std::fabs(X - Lo) <= inner_eps
+                               ? Lo
+                               : (std::fabs(X - Hi) <= inner_eps ? Hi : X);
                 };
                 uv[e][0] = snap(bu, bs.U0(), bs.U1());
                 uv[e][1] = snap(bv, bs.V0(), bs.V1());
@@ -1102,15 +1104,16 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 }
                 for (std::size_t i = 0; i < inner_piece.mKnots.size();) {
                     std::size_t j = i;
-                    while (j < inner_piece.mKnots.size() && inner_piece.mKnots[j] == inner_piece.mKnots[i])
+                    while (j < inner_piece.mKnots.size() &&
+                           inner_piece.mKnots[j] == inner_piece.mKnots[i])
                         ++j;
                     mults += (i == 0 ? "" : ",") + std::to_string(j - i);
                     knots += (i == 0 ? "" : ",") + step_real(inner_piece.mKnots[i]);
                     i = j;
                 }
-                curve = st.Ent("B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) +
-                               ",(" + pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots +
-                               "),.UNSPECIFIED.)");
+                curve = st.Ent(
+                    "B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) + ",(" +
+                    pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots + "),.UNSPECIFIED.)");
                 // Between two network faces, the curve with its p-curve on
                 // each (v17.12.0): a SURFACE_CURVE, the 3-D curve the master.
                 const SbChain& ch = chains[s.mChain];
@@ -1390,8 +1393,9 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     BsplineCurve inner_piece = bspline_curve_segment(
                         (*rOptions.mEdgeCurves)[sg.mCurve].mCurve, sg.mT0, sg.mT1);
                     seg_at[si] = [inner_piece](double T) {
-                        return bspline_curve_eval(inner_piece,
-                                                  inner_piece.T0() + (inner_piece.T1() - inner_piece.T0()) * T);
+                        return bspline_curve_eval(
+                            inner_piece,
+                            inner_piece.T0() + (inner_piece.T1() - inner_piece.T0()) * T);
                     };
                     BsplineCurve ends = inner_piece;
                     ends.mPoles.front() = pa;

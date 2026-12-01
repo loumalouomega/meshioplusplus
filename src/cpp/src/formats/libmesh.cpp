@@ -969,8 +969,9 @@ Mesh read_libmesh(const std::string& rPath) {
             std::vector<std::int64_t> key = row;
             std::sort(key.begin(), key.end());
             const int kind = row.size() == 3 ? 1 : 0;
-            auto [it, fresh] =
-                seen.emplace(key, std::make_pair(kind, rows[kind].size() / (static_cast<std::size_t>(2 + kind))));
+            auto [it, fresh] = seen.emplace(
+                key,
+                std::make_pair(kind, rows[kind].size() / (static_cast<std::size_t>(2 + kind))));
             if (fresh)
                 rows[kind].insert(rows[kind].end(), row.begin(), row.end());
             members.emplace_back(b.mId, it->second);

@@ -687,7 +687,9 @@ void z88_attach_loads(Mesh& rMesh, const std::string& rPath,
             ok = z88_real(t[static_cast<std::size_t>(1 + k)], v[k]);
         for (int k = 0; k < nn && ok; ++k) {
             std::int64_t node = 0;
-            const auto p = z88_int(t[static_cast<std::size_t>(1 + nv + k)], node) ? rNodeIndex.find(node) : rNodeIndex.end();
+            const auto p = z88_int(t[static_cast<std::size_t>(1 + nv + k)], node)
+                               ? rNodeIndex.find(node)
+                               : rNodeIndex.end();
             ok = p != rNodeIndex.end();
             if (ok)
                 r[1 + k] = static_cast<std::int64_t>(p->second);

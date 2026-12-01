@@ -298,7 +298,8 @@ MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambien
         for (int j = 0; j < D; ++j) {
             double s = 0.0;
             for (std::size_t a = 0; a < Ambient; ++a)
-                s += pE[static_cast<std::size_t>(3 * i) + a] * pE[static_cast<std::size_t>(3 * j) + a];
+                s += pE[static_cast<std::size_t>(3 * i) + a] *
+                     pE[static_cast<std::size_t>(3 * j) + a];
             g[i][j] = s;
         }
     double inv[kDim][kDim];

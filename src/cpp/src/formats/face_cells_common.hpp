@@ -109,8 +109,10 @@ inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {base[0], base[1], base[2], apex};
-    if (detail::triple_product(sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]), sub(rP[static_cast<std::size_t>(n[2])], rP[static_cast<std::size_t>(n[0])]),
-                               sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])])) < 0)
+    if (detail::triple_product(
+            sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[2])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])])) < 0)
         n = {base[0], base[2], base[1], apex};
     return n;
 }
@@ -138,8 +140,10 @@ inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
         return {};
     std::int64_t apex = *all.begin();
     Face n = {quad[0], quad[1], quad[2], quad[3], apex};
-    if (detail::triple_product(sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]), sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])]),
-                               sub(rP[static_cast<std::size_t>(n[4])], rP[static_cast<std::size_t>(n[0])])) < 0)
+    if (detail::triple_product(
+            sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[4])], rP[static_cast<std::size_t>(n[0])])) < 0)
         n = {quad[0], quad[3], quad[2], quad[1], apex};
     return n;
 }
@@ -155,8 +159,10 @@ inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], top[0], top[1], top[2]};
-    if (detail::triple_product(sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]), sub(rP[static_cast<std::size_t>(n[2])], rP[static_cast<std::size_t>(n[0])]),
-                               sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])])) < 0)
+    if (detail::triple_product(
+            sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[2])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])])) < 0)
         n = {bottom[0], bottom[2], bottom[1], top[0], top[2], top[1]};
     return n;
 }
@@ -172,8 +178,10 @@ inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], bottom[3], top[0], top[1], top[2], top[3]};
-    if (detail::triple_product(sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]), sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])]),
-                               sub(rP[static_cast<std::size_t>(n[4])], rP[static_cast<std::size_t>(n[0])])) < 0)
+    if (detail::triple_product(
+            sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[3])], rP[static_cast<std::size_t>(n[0])]),
+            sub(rP[static_cast<std::size_t>(n[4])], rP[static_cast<std::size_t>(n[0])])) < 0)
         n = {bottom[0], bottom[3], bottom[2], bottom[1], top[0], top[3], top[2], top[1]};
     return n;
 }

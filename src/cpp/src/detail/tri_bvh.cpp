@@ -164,11 +164,13 @@ TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize) {
         TriBvhNode& node = tree.mNodes[i];
         if (node.mRight < 0) {
             Vec3 sum{0.0, 0.0, 0.0}, plain{0.0, 0.0, 0.0}, nsum{0.0, 0.0, 0.0};
-            Vec3 blo = rSoup.mCorners[3 * static_cast<std::size_t>(tree.mOrder[static_cast<std::size_t>(node.mBegin)])];
+            Vec3 blo = rSoup.mCorners[3 * static_cast<std::size_t>(
+                                              tree.mOrder[static_cast<std::size_t>(node.mBegin)])];
             Vec3 bhi = blo;
             double a = 0.0;
             for (std::int32_t k = 0; k < node.mCount; ++k) {
-                const auto t = static_cast<std::size_t>(tree.mOrder[static_cast<std::size_t>(node.mBegin + k)]);
+                const auto t = static_cast<std::size_t>(
+                    tree.mOrder[static_cast<std::size_t>(node.mBegin + k)]);
                 const Vec3* c = &rSoup.mCorners[3 * t];
                 const Vec3 nt =
                     vec3_scale(vec3_cross(vec3_sub(c[1], c[0]), vec3_sub(c[2], c[0])), 0.5);
@@ -189,7 +191,8 @@ TriBvh build_tri_bvh(const TriangleSoup& rSoup, std::int32_t LeafSize) {
             std::array<double, 27> sec{};
             double r = 0.0;
             for (std::int32_t k = 0; k < node.mCount; ++k) {
-                const auto t = static_cast<std::size_t>(tree.mOrder[static_cast<std::size_t>(node.mBegin + k)]);
+                const auto t = static_cast<std::size_t>(
+                    tree.mOrder[static_cast<std::size_t>(node.mBegin + k)]);
                 const Vec3* c = &rSoup.mCorners[3 * t];
                 const Vec3 nt =
                     vec3_scale(vec3_cross(vec3_sub(c[1], c[0]), vec3_sub(c[2], c[0])), 0.5);
@@ -287,7 +290,9 @@ double fast_winding(const TriBvh& rTree, const Vec3& rQ, double Beta) {
         if (node.mRight < 0) {
             for (std::int32_t k = 0; k < node.mCount; ++k) {
                 const Vec3* c =
-                    &soup.mCorners[3 * static_cast<std::size_t>(rTree.mOrder[static_cast<std::size_t>(node.mBegin + k)])];
+                    &soup.mCorners[3 *
+                                   static_cast<std::size_t>(
+                                       rTree.mOrder[static_cast<std::size_t>(node.mBegin + k)])];
                 omega += tri_solid_angle(c[0], c[1], c[2], rQ);
             }
             continue;
@@ -467,7 +472,8 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
         }
         for (std::int32_t k = 0; k < node.mCount; ++k) {
             const Vec3* c =
-                &soup.mCorners[3 * static_cast<std::size_t>(rTree.mOrder[static_cast<std::size_t>(node.mBegin + k)])];
+                &soup.mCorners[3 * static_cast<std::size_t>(
+                                       rTree.mOrder[static_cast<std::size_t>(node.mBegin + k)])];
             const Vec3 e1 = vec3_sub(c[1], c[0]), e2 = vec3_sub(c[2], c[0]);
             const Vec3 p = vec3_cross(dir, e2);
             const double det = vec3_dot(e1, p);

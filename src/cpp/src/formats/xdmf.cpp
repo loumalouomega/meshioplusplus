@@ -345,9 +345,11 @@ void translate_mixed(const NDArray& rFlat, Mesh& rMesh) {
                 const std::size_t base = offsets[start + b] + head;
                 for (int j = 0; j < nn; ++j) {
                     if constexpr (std::is_floating_point_v<T>)
-                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] = detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
+                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
+                            detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
                     else
-                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] = static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
+                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
+                            static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
                 }
             });
         });

@@ -2096,7 +2096,8 @@ public:
                     ident = std::stoll(tail);
                 for (std::size_t q = 0; q < r.NumEntries(); ++q) {
                     const std::int64_t e = r.Entries()[q];
-                    if (e >= 0 && static_cast<std::size_t>(e) < total && cell_kind[static_cast<std::size_t>(e)] == 0) {
+                    if (e >= 0 && static_cast<std::size_t>(e) < total &&
+                        cell_kind[static_cast<std::size_t>(e)] == 0) {
                         cell_kind[static_cast<std::size_t>(e)] = kind;
                         cell_ident[static_cast<std::size_t>(e)] = ident;
                     }
@@ -2245,15 +2246,16 @@ public:
                 std::vector<std::int64_t> nodes;
                 if (family == kD3wSolid && type == "tetra10") {
                     nodes.assign(row, row + 8);
-                    mExtra.push_back({mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
+                    mExtra.push_back(
+                        {mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
                 } else if (family == kD3wSolid && type == "hexahedron20") {
                     nodes.assign(row, row + 8);
-                    mExtra20.push_back(
-                        {mRows[static_cast<std::size_t>(family)].size(), std::vector<std::int64_t>(row + 8, row + 20)});
+                    mExtra20.push_back({mRows[static_cast<std::size_t>(family)].size(),
+                                        std::vector<std::int64_t>(row + 8, row + 20)});
                 } else if (family == kD3wSolid && type == "hexahedron27") {
                     nodes.assign(row, row + 8);
-                    mExtra27.push_back(
-                        {mRows[static_cast<std::size_t>(family)].size(), std::vector<std::int64_t>(row + 8, row + 27)});
+                    mExtra27.push_back({mRows[static_cast<std::size_t>(family)].size(),
+                                        std::vector<std::int64_t>(row + 8, row + 27)});
                 } else if (family == kD3wSolid || family == kD3wTshell) {
                     const auto eight = detail::expand_brick(type, row);
                     nodes.assign(eight.begin(), eight.end());
@@ -2275,9 +2277,11 @@ public:
                 else
                     mPartsOf[static_cast<std::size_t>(family)].push_back(part_of_cell[base + r]);
                 if (has_eid && rMesh.CellData("lsdyna:eid", b).Size() > r)
-                    mEid[static_cast<std::size_t>(family)].push_back(detail::read_int(rMesh.CellData("lsdyna:eid", b), r));
+                    mEid[static_cast<std::size_t>(family)].push_back(
+                        detail::read_int(rMesh.CellData("lsdyna:eid", b), r));
                 else
-                    mEid[static_cast<std::size_t>(family)].push_back(static_cast<std::int64_t>(mRows[static_cast<std::size_t>(family)].size()));
+                    mEid[static_cast<std::size_t>(family)].push_back(
+                        static_cast<std::int64_t>(mRows[static_cast<std::size_t>(family)].size()));
             }
             mRanges[static_cast<std::size_t>(family)].push_back({b, first, count});
             base += count;
@@ -2336,7 +2340,8 @@ public:
         // the solids, as LS-DYNA counts them)
         std::set<std::int64_t> all(mRigidParts.begin(), mRigidParts.end());
         for (int f = 0; f < kD3wFamilies; ++f)
-            all.insert(mPartsOf[static_cast<std::size_t>(f)].begin(), mPartsOf[static_cast<std::size_t>(f)].end());
+            all.insert(mPartsOf[static_cast<std::size_t>(f)].begin(),
+                       mPartsOf[static_cast<std::size_t>(f)].end());
         {
             std::set<std::int64_t> solid_sph(mPartsOf[kD3wSolid].begin(),
                                              mPartsOf[kD3wSolid].end());
@@ -2451,7 +2456,8 @@ private:
             mTitles.emplace(pid, r.mName);
             for (std::size_t q = 0; q < r.NumEntries(); ++q) {
                 const std::int64_t e = r.Entries()[q];
-                if (e >= 0 && static_cast<std::size_t>(e) < NumCells && part[static_cast<std::size_t>(e)] < 0)
+                if (e >= 0 && static_cast<std::size_t>(e) < NumCells &&
+                    part[static_cast<std::size_t>(e)] < 0)
                     part[static_cast<std::size_t>(e)] = pid;
             }
         }

@@ -477,9 +477,14 @@ Mesh read_vtk(const std::string& rPath) try {
                 dataset == "RECTILINEAR_GRID" ? axes[0].Dtype() : DType::Float64, {count, 3});
             auto fill_point = [&](std::size_t row) {
                 const std::array<std::int64_t, 3> index{
-                    {static_cast<std::int64_t>(row % static_cast<std::size_t>(dims[static_cast<std::size_t>(0)])),
-                     static_cast<std::int64_t>((row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)])) % static_cast<std::size_t>(dims[static_cast<std::size_t>(1)])),
-                     static_cast<std::int64_t>(row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)]) / static_cast<std::size_t>(dims[static_cast<std::size_t>(1)]))}};
+                    {static_cast<std::int64_t>(
+                         row % static_cast<std::size_t>(dims[static_cast<std::size_t>(0)])),
+                     static_cast<std::int64_t>(
+                         (row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)])) %
+                         static_cast<std::size_t>(dims[static_cast<std::size_t>(1)])),
+                     static_cast<std::int64_t>(
+                         row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)]) /
+                         static_cast<std::size_t>(dims[static_cast<std::size_t>(1)]))}};
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     double value;
                     if (dataset == "STRUCTURED_POINTS") {
@@ -493,7 +498,8 @@ Mesh read_vtk(const std::string& rPath) try {
                                     ? last
                                     : origin[axis] + static_cast<double>(index[axis]) * step;
                     } else {
-                        value = detail::read_double(axes[axis], static_cast<std::size_t>(index[axis]));
+                        value =
+                            detail::read_double(axes[axis], static_cast<std::size_t>(index[axis]));
                     }
                     const auto integer = detail::is_float_dtype(pts.Dtype())
                                              ? 0
@@ -566,7 +572,8 @@ Mesh read_vtk(const std::string& rPath) try {
         }
     }
     if (!moved) {
-        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never moved (!moved)
+        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never
+        // moved (!moved)
         detail::check_vtk_cell_arrays(conn_owned ? conn_nd.Size() : conn.size(), offsets, types,
                                       cell_data_raw);
         // A file older than 5.1 lists the edges 10 and 11 of higher-order

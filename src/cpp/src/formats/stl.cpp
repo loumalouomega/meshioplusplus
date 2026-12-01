@@ -340,7 +340,10 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             for (int k = 0; k < 3; ++k) {
                 std::int64_t pi = conn[r * 3 + static_cast<std::size_t>(k)];
                 for (int c = 0; c < 3; ++c)
-                    v[k][c] = (std::size_t(c) < dim) ? point_values[static_cast<std::size_t>(pi) * dim + static_cast<std::size_t>(c)] : 0.0;
+                    v[k][c] = (std::size_t(c) < dim)
+                                  ? point_values[static_cast<std::size_t>(pi) * dim +
+                                                 static_cast<std::size_t>(c)]
+                                  : 0.0;
                 tri[static_cast<std::size_t>(k * 3 + 0)] = v[k][0];
                 tri[static_cast<std::size_t>(k * 3 + 1)] = v[k][1];
                 tri[static_cast<std::size_t>(k * 3 + 2)] = v[k][2];

@@ -282,8 +282,10 @@ MeshOperatorResult transfer_operator(const Mesh& rCoarse, const Mesh& rFine,
             Vec3 lo = coarse_xyz[0], hi = coarse_xyz[0];
             for (const Vec3& p : coarse_xyz)
                 for (int d = 0; d < 3; ++d) {
-                    lo[static_cast<std::size_t>(d)] = std::min(lo[static_cast<std::size_t>(d)], p[static_cast<std::size_t>(d)]);
-                    hi[static_cast<std::size_t>(d)] = std::max(hi[static_cast<std::size_t>(d)], p[static_cast<std::size_t>(d)]);
+                    lo[static_cast<std::size_t>(d)] =
+                        std::min(lo[static_cast<std::size_t>(d)], p[static_cast<std::size_t>(d)]);
+                    hi[static_cast<std::size_t>(d)] =
+                        std::max(hi[static_cast<std::size_t>(d)], p[static_cast<std::size_t>(d)]);
                 }
             const double diag = detail::vec3_norm(detail::vec3_sub(hi, lo));
             const double h =

@@ -526,7 +526,8 @@ public:
                 for (int d = 0; d < 3; ++d) {
                     if (!std::isfinite(p[static_cast<std::size_t>(d)]))
                         return;
-                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[static_cast<std::size_t>(d)]);
+                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d),
+                                                         p[static_cast<std::size_t>(d)]);
                     scale = std::max(scale, std::fabs(p[static_cast<std::size_t>(d)]));
                 }
             }
@@ -541,14 +542,16 @@ public:
             for (int d = 0; d < 3; ++d) {
                 rBox[static_cast<std::size_t>(d)] -= grow;
                 rBox[static_cast<std::size_t>(3 + d)] += grow;
-                extent = std::max(extent, rBox[static_cast<std::size_t>(3 + d)] - rBox[static_cast<std::size_t>(d)]);
+                extent = std::max(extent, rBox[static_cast<std::size_t>(3 + d)] -
+                                              rBox[static_cast<std::size_t>(d)]);
             }
             detail::BoundingBoxUtils::MergeFlat(all, rBox);
             extent_sum += extent;
         }
         double diag = 0.0;
         for (int d = 0; d < 3; ++d)
-            diag += (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]) * (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]);
+            diag += (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]) *
+                    (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]);
         diag = std::sqrt(diag);
         // Sized by the grown boxes' mean extent, never finer than 1/256 of
         // the diagonal, so a large facet among small ones spans a bounded
@@ -1633,7 +1636,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        std::vector<std::int64_t> key(full_nodes.begin(), full_nodes.begin() + static_cast<std::int64_t>(corners));
+        std::vector<std::int64_t> key(full_nodes.begin(),
+                                      full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())
@@ -1796,8 +1800,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);
             std::vector<std::int64_t> key(
                 selected_nodes.begin(),
-                selected_nodes.begin() +
-                    static_cast<std::int64_t>(if_facet_corner_count(selected_type, selected_nodes.size())));
+                selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
+                                             selected_type, selected_nodes.size())));
             std::sort(key.begin(), key.end());
             const std::size_t group = facets.Find(key);
             for (std::size_t oi = facets.mOwnerAt[group]; oi < facets.mOwnerAt[group + 1]; ++oi) {
@@ -1816,8 +1820,9 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                     throw std::invalid_argument(
                         "meshio++: split_interface: cohesive cells support only line, triangle and "
                         "quad facets");
-                std::vector<std::int64_t> a(selected_nodes.begin(),
-                                            selected_nodes.begin() + static_cast<std::int64_t>(corners));
+                std::vector<std::int64_t> a(
+                    selected_nodes.begin(),
+                    selected_nodes.begin() + static_cast<std::int64_t>(corners));
                 const auto other_full =
                     facets.mFull.begin() + static_cast<std::ptrdiff_t>(other.mFullStart);
                 std::vector<std::int64_t> other_corners(

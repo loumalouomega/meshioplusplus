@@ -614,7 +614,8 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
             std::vector<hsize_t> adims(arank > 0 ? static_cast<std::size_t>(arank) : 0);
             if (arank > 0)
                 H5Tget_array_dims2(dt, adims.data());
-            Hid mem(H5Tarray_create2(native_type(mdt), static_cast<unsigned>(arank), adims.data()), H5Tclose);
+            Hid mem(H5Tarray_create2(native_type(mdt), static_cast<unsigned>(arank), adims.data()),
+                    H5Tclose);
             if (H5Dread(d, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, out.Data()) < 0)
                 throw ReadError("HDF5: failed reading dataset '" + rName + "'");
         } else {

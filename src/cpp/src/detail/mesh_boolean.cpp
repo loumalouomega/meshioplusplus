@@ -291,7 +291,8 @@ public:
             const auto tri = mT[t];
             int o[3];
             for (int k = 0; k < 3; ++k)
-                o[k] = Orient(tri[static_cast<std::size_t>(k)], tri[static_cast<std::size_t>((k + 1) % 3)], p);
+                o[k] = Orient(tri[static_cast<std::size_t>(k)],
+                              tri[static_cast<std::size_t>((k + 1) % 3)], p);
             if (o[0] < 0 || o[1] < 0 || o[2] < 0)
                 continue;
             const int zeros = (o[0] == 0) + (o[1] == 0) + (o[2] == 0);
@@ -303,7 +304,8 @@ public:
             }
             if (zeros == 1) {
                 const int k = o[0] == 0 ? 0 : (o[1] == 0 ? 1 : 2);
-                SplitEdge(tri[static_cast<std::size_t>(k)], tri[static_cast<std::size_t>((k + 1) % 3)], p);
+                SplitEdge(tri[static_cast<std::size_t>(k)],
+                          tri[static_cast<std::size_t>((k + 1) % 3)], p);
                 return p;
             }
             throw MbFailure{"a point coincides with a vertex it was not identified with"};
@@ -355,7 +357,9 @@ public:
             bool flipped = false;
             for (std::size_t t = 0; t < mT.size() && !flipped; ++t)
                 for (int e = 0; e < 3 && !flipped; ++e) {
-                    const int c = mT[t][static_cast<std::size_t>(e)], d = mT[t][static_cast<std::size_t>((e + 1) % 3)], x = mT[t][static_cast<std::size_t>((e + 2) % 3)];
+                    const int c = mT[t][static_cast<std::size_t>(e)],
+                              d = mT[t][static_cast<std::size_t>((e + 1) % 3)],
+                              x = mT[t][static_cast<std::size_t>((e + 2) % 3)];
                     if (c == A || c == B || d == A || d == B)
                         continue;
                     if (Orient(A, B, c) * Orient(A, B, d) >= 0 ||
@@ -365,7 +369,8 @@ public:
                     for (std::size_t inner_u = 0; inner_u < mT.size(); ++inner_u) {
                         int y = -1;
                         for (int f = 0; f < 3; ++f)
-                            if (mT[inner_u][static_cast<std::size_t>(f)] == d && mT[inner_u][static_cast<std::size_t>((f + 1) % 3)] == c)
+                            if (mT[inner_u][static_cast<std::size_t>(f)] == d &&
+                                mT[inner_u][static_cast<std::size_t>((f + 1) % 3)] == c)
                                 y = mT[inner_u][static_cast<std::size_t>((f + 2) % 3)];
                         if (y < 0)
                             continue;
@@ -408,8 +413,10 @@ private:
     bool HasEdge(int A, int B) const {
         for (const auto& r_t : mT)
             for (int k = 0; k < 3; ++k)
-                if ((r_t[static_cast<std::size_t>(k)] == A && r_t[static_cast<std::size_t>((k + 1) % 3)] == B) ||
-                    (r_t[static_cast<std::size_t>(k)] == B && r_t[static_cast<std::size_t>((k + 1) % 3)] == A))
+                if ((r_t[static_cast<std::size_t>(k)] == A &&
+                     r_t[static_cast<std::size_t>((k + 1) % 3)] == B) ||
+                    (r_t[static_cast<std::size_t>(k)] == B &&
+                     r_t[static_cast<std::size_t>((k + 1) % 3)] == A))
                     return true;
         return false;
     }
@@ -419,7 +426,9 @@ private:
         const std::size_t n = mT.size();
         for (std::size_t t = 0; t < n; ++t)
             for (int k = 0; k < 3; ++k) {
-                const int u = mT[t][static_cast<std::size_t>(k)], v = mT[t][static_cast<std::size_t>((k + 1) % 3)], w = mT[t][static_cast<std::size_t>((k + 2) % 3)];
+                const int u = mT[t][static_cast<std::size_t>(k)],
+                          v = mT[t][static_cast<std::size_t>((k + 1) % 3)],
+                          w = mT[t][static_cast<std::size_t>((k + 2) % 3)];
                 if ((u == A && v == B) || (u == B && v == A)) {
                     mT[t] = {u, P, w};
                     mT.push_back({P, v, w});
@@ -521,7 +530,9 @@ void mb_patches(MbPieces& rPieces, const std::unordered_set<std::uint64_t>& rCur
     std::unordered_map<std::uint64_t, std::vector<std::size_t>> edges;
     for (std::size_t t = 0; t < rPieces.mT.size(); ++t)
         for (int k = 0; k < 3; ++k)
-            edges[mb_edge_key(rPieces.mT[t][static_cast<std::size_t>(k)], rPieces.mT[t][static_cast<std::size_t>((k + 1) % 3)])].push_back(t);
+            edges[mb_edge_key(rPieces.mT[t][static_cast<std::size_t>(k)],
+                              rPieces.mT[t][static_cast<std::size_t>((k + 1) % 3)])]
+                .push_back(t);
     rPieces.mPatch.assign(rPieces.mT.size(), -1);
     std::vector<std::size_t> stack;
     for (std::size_t s = 0; s < rPieces.mT.size(); ++s) {
@@ -534,7 +545,9 @@ void mb_patches(MbPieces& rPieces, const std::unordered_set<std::uint64_t>& rCur
             const std::size_t t = stack.back();
             stack.pop_back();
             for (int k = 0; k < 3; ++k) {
-                const std::uint64_t key = mb_edge_key(rPieces.mT[t][static_cast<std::size_t>(k)], rPieces.mT[t][static_cast<std::size_t>((k + 1) % 3)]);
+                const std::uint64_t key =
+                    mb_edge_key(rPieces.mT[t][static_cast<std::size_t>(k)],
+                                rPieces.mT[t][static_cast<std::size_t>((k + 1) % 3)]);
                 if (rCurves.count(key))
                     continue;
                 for (const std::size_t u : edges[key])
@@ -613,8 +626,11 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
             for (const std::int64_t jj : cand[i]) {
                 const auto j = static_cast<std::size_t>(jj);
                 const auto& tb = sb.mT[j];
-                if (tri_tri_intersect(sa.mP[static_cast<std::size_t>(ta[0])].data(), sa.mP[static_cast<std::size_t>(ta[1])].data(), sa.mP[static_cast<std::size_t>(ta[2])].data(),
-                                      sb.mP[static_cast<std::size_t>(tb[0])].data(), sb.mP[static_cast<std::size_t>(tb[1])].data(),
+                if (tri_tri_intersect(sa.mP[static_cast<std::size_t>(ta[0])].data(),
+                                      sa.mP[static_cast<std::size_t>(ta[1])].data(),
+                                      sa.mP[static_cast<std::size_t>(ta[2])].data(),
+                                      sb.mP[static_cast<std::size_t>(tb[0])].data(),
+                                      sb.mP[static_cast<std::size_t>(tb[1])].data(),
                                       sb.mP[static_cast<std::size_t>(tb[2])].data()))
                     pairs.emplace_back(i, j);
             }
@@ -651,9 +667,12 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                                             rS.mP[static_cast<std::size_t>(t[2])]);
             for (int k = 0; k < 3; ++k) {
                 const int o =
-                    sign * mb_orient2d(store[rIds[static_cast<std::size_t>(t[static_cast<std::size_t>(k)])]],
-                                       store[rIds[static_cast<std::size_t>(t[static_cast<std::size_t>((k + 1) % 3)])]],
-                                       store[Id], ax);
+                    sign *
+                    mb_orient2d(
+                        store[rIds[static_cast<std::size_t>(t[static_cast<std::size_t>(k)])]],
+                        store[rIds[static_cast<std::size_t>(
+                            t[static_cast<std::size_t>((k + 1) % 3)])]],
+                        store[Id], ax);
                 if (o < 0)
                     return false;
             }
@@ -664,10 +683,16 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
             const auto& tb = sb.mT[j];
             int s_a[3], s_b[3];
             for (int k = 0; k < 3; ++k) {
-                s_a[k] = mb_sign(orient3d(sb.mP[static_cast<std::size_t>(tb[0])].data(), sb.mP[static_cast<std::size_t>(tb[1])].data(),
-                                          sb.mP[static_cast<std::size_t>(tb[2])].data(), sa.mP[static_cast<std::size_t>(ta[static_cast<std::size_t>(k)])].data()));
-                s_b[k] = mb_sign(orient3d(sa.mP[static_cast<std::size_t>(ta[0])].data(), sa.mP[static_cast<std::size_t>(ta[1])].data(),
-                                          sa.mP[static_cast<std::size_t>(ta[2])].data(), sb.mP[static_cast<std::size_t>(tb[static_cast<std::size_t>(k)])].data()));
+                s_a[k] = mb_sign(orient3d(
+                    sb.mP[static_cast<std::size_t>(tb[0])].data(),
+                    sb.mP[static_cast<std::size_t>(tb[1])].data(),
+                    sb.mP[static_cast<std::size_t>(tb[2])].data(),
+                    sa.mP[static_cast<std::size_t>(ta[static_cast<std::size_t>(k)])].data()));
+                s_b[k] = mb_sign(orient3d(
+                    sa.mP[static_cast<std::size_t>(ta[0])].data(),
+                    sa.mP[static_cast<std::size_t>(ta[1])].data(),
+                    sa.mP[static_cast<std::size_t>(ta[2])].data(),
+                    sb.mP[static_cast<std::size_t>(tb[static_cast<std::size_t>(k)])].data()));
             }
             if (s_a[0] == 0 && s_a[1] == 0 && s_a[2] == 0) {
                 ++r_rep.mNumCoplanarPairs;
@@ -684,7 +709,8 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                     if (pS[k] == 0)
                         id = rIds[static_cast<std::size_t>(rT[static_cast<std::size_t>(k)])];
                     else if (pS[k] * pS[l] < 0)
-                        id = lpi(Mesh_, rS, rT[static_cast<std::size_t>(k)], rT[static_cast<std::size_t>(l)], rO, OTri);
+                        id = lpi(Mesh_, rS, rT[static_cast<std::size_t>(k)],
+                                 rT[static_cast<std::size_t>(l)], rO, OTri);
                     if (id >= 0 && in_tri(id, rO, rOIds, OTri))
                         pts.push_back(id);
                 }
@@ -738,8 +764,10 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                 (void)sign;
                 for (const std::int64_t q : rCut[t].mPoints)
                     for (int k = 0; k < 3; ++k) {
-                        const std::int64_t u = rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>(k)])];
-                        const std::int64_t v = rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>((k + 1) % 3)])];
+                        const std::int64_t u =
+                            rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>(k)])];
+                        const std::int64_t v = rIds[static_cast<std::size_t>(
+                            tri[static_cast<std::size_t>((k + 1) % 3)])];
                         if (q != u && q != v && mb_orient2d(store[u], store[v], store[q], ax) == 0)
                             on_edge[mb_edge_key(u, v)].push_back(q);
                     }
@@ -747,9 +775,10 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
             for (std::size_t t = 0; t < rS.mT.size(); ++t) {
                 const auto& tri = rS.mT[t];
                 for (int k = 0; k < 3; ++k) {
-                    const auto it =
-                        on_edge.find(mb_edge_key(rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>(k)])],
-                                                 rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>((k + 1) % 3)])]));
+                    const auto it = on_edge.find(mb_edge_key(
+                        rIds[static_cast<std::size_t>(tri[static_cast<std::size_t>(k)])],
+                        rIds[static_cast<std::size_t>(
+                            tri[static_cast<std::size_t>((k + 1) % 3)])]));
                     if (it != on_edge.end())
                         rCut[t].mPoints.insert(rCut[t].mPoints.end(), it->second.begin(),
                                                it->second.end());
@@ -846,7 +875,9 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
             std::unordered_map<std::uint64_t, std::vector<std::size_t>> edges;
             for (std::size_t t = 0; t < rP.mT.size(); ++t)
                 for (int k = 0; k < 3; ++k) {
-                    const std::uint64_t key = mb_edge_key(rP.mT[t][static_cast<std::size_t>(k)], rP.mT[t][static_cast<std::size_t>((k + 1) % 3)]);
+                    const std::uint64_t key =
+                        mb_edge_key(rP.mT[t][static_cast<std::size_t>(k)],
+                                    rP.mT[t][static_cast<std::size_t>((k + 1) % 3)]);
                     if (curves.count(key))
                         edges[key].push_back(t);
                 }

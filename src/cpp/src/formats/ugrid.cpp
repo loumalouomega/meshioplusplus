@@ -209,7 +209,8 @@ inline void bulk_read_floats(std::istream& rIn, std::size_t count, NDArray& rDst
             T* d = rDst.As<T>();
             parallel_for_bw(count, [&](std::size_t i) {
                 char tmp[8];
-                std::memcpy(tmp, base + i * static_cast<std::size_t>(float_size), static_cast<std::size_t>(float_size));
+                std::memcpy(tmp, base + i * static_cast<std::size_t>(float_size),
+                            static_cast<std::size_t>(float_size));
                 if (swap)
                     swap_bytes(tmp, float_size);
                 double v;
@@ -516,7 +517,10 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
 
     auto count_of = [&](const char* t) -> std::int64_t {
         auto it = block_of.find(t);
-        return it == block_of.end() ? 0 : static_cast<std::int64_t>(detail::rows(rMesh.Cells(static_cast<std::size_t>(it->second)).Conn()));
+        return it == block_of.end()
+                   ? 0
+                   : static_cast<std::int64_t>(
+                         detail::rows(rMesh.Cells(static_cast<std::size_t>(it->second)).Conn()));
     };
 
     const std::int64_t npoints = static_cast<std::int64_t>(rMesh.NumPoints());
@@ -551,7 +555,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         const detail::DoubleView point_values(points);
         for (std::int64_t i = 0; i < npoints; ++i) {
             for (std::size_t c = 0; c < ncols; ++c) {
-                detail::snprintf_c(fbuf, sizeof(fbuf), "%.16g", point_values[static_cast<std::size_t>(i) * ncols + c]);
+                detail::snprintf_c(fbuf, sizeof(fbuf), "%.16g",
+                                   point_values[static_cast<std::size_t>(i) * ncols + c]);
                 os << fbuf << (c + 1 == ncols ? '\n' : ' ');
             }
         }
@@ -566,7 +571,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
             const detail::Int64View conn(conn_array);
             for (std::int64_t i = 0; i < n; ++i)
                 for (int j = 0; j < k; ++j)
-                    os << (conn[static_cast<std::size_t>(i * k + j)] + 1) << (j + 1 == k ? '\n' : ' ');
+                    os << (conn[static_cast<std::size_t>(i * k + j)] + 1)
+                       << (j + 1 == k ? '\n' : ' ');
         }
         for (int s = 0; s < 2; ++s) {
             const char* t = surf[s].first;
@@ -594,10 +600,12 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
                 if (std::string(t) == "pyramid") {
                     const int perm[5] = {1, 0, 4, 2, 3};  // meshio -> ugrid
                     for (int j = 0; j < 5; ++j)
-                        os << (conn[static_cast<std::size_t>(i * 5 + perm[j])] + 1) << (j + 1 == 5 ? '\n' : ' ');
+                        os << (conn[static_cast<std::size_t>(i * 5 + perm[j])] + 1)
+                           << (j + 1 == 5 ? '\n' : ' ');
                 } else {
                     for (int j = 0; j < k; ++j)
-                        os << (conn[static_cast<std::size_t>(i * k + j)] + 1) << (j + 1 == k ? '\n' : ' ');
+                        os << (conn[static_cast<std::size_t>(i * k + j)] + 1)
+                           << (j + 1 == k ? '\n' : ' ');
                 }
             }
         }

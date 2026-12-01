@@ -1760,7 +1760,8 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
         const std::vector<char> current = std::move(next_seed);
         RefineResult next = refine_once(
             acc.mMesh, selective ? &current : nullptr, effective_closure, rOptions.mRecordLevels,
-            // NOLINTNEXTLINE(bugprone-use-after-move): next_seed is refilled by refine_once before it is read again
+            // NOLINTNEXTLINE(bugprone-use-after-move): next_seed is refilled by refine_once before
+            // it is read again
             rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
         refine_compose_maps(acc, next);     // reads next's maps first
         acc.mMesh = std::move(next.mMesh);  // sequenced after

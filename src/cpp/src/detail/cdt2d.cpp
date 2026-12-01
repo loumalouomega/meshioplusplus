@@ -110,7 +110,8 @@ bool cdt2d_same_ray(const Cdt2d::Vec2& rA, const Cdt2d::Vec2& rB, const Cdt2d::V
     const int k = rA[0] != rB[0] ? 0 : 1;
     if (rD[static_cast<std::size_t>(k)] == rA[static_cast<std::size_t>(k)])
         return false;
-    return (rB[static_cast<std::size_t>(k)] > rA[static_cast<std::size_t>(k)]) == (rD[static_cast<std::size_t>(k)] > rA[static_cast<std::size_t>(k)]);
+    return (rB[static_cast<std::size_t>(k)] > rA[static_cast<std::size_t>(k)]) ==
+           (rD[static_cast<std::size_t>(k)] > rA[static_cast<std::size_t>(k)]);
 }
 
 /// Whether two segments (indices into rPoints) meet anywhere but at an
@@ -275,7 +276,8 @@ Cdt2d::Location Cdt2d::LocateBruteForce(const Vec2& rP) const {
         double o[3];
         bool in = true;
         for (int e = 0; e < 3 && in; ++e) {
-            o[e] = Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], rP);
+            o[e] = Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                          r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], rP);
             in = o[e] >= 0.0;
         }
         if (!in)
@@ -329,7 +331,8 @@ Cdt2d::Location Cdt2d::Locate(const Vec2& rP) {
         double o[3];
         for (int k = 0; k < 3; ++k) {
             const int e = (first + k) % 3;
-            o[e] = Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], rP);
+            o[e] = Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                          r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], rP);
             if (o[e] < 0.0) {
                 if (r_t.mN[static_cast<std::size_t>(e)] < 0)
                     cdt2d_internal("point outside the super triangle");
@@ -357,7 +360,9 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
             const std::int64_t nb = r_t.mN[static_cast<std::size_t>(e)];
             if (nb >= 0 && std::find(rRemoved.begin(), rRemoved.end(), nb) != rRemoved.end())
                 continue;
-            boundary.push_back({r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], nb, r_t.mC[static_cast<std::size_t>(e)]});
+            boundary.push_back({r_t.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                                r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], nb,
+                                r_t.mC[static_cast<std::size_t>(e)]});
         }
     }
     for (const std::int64_t r : rRemoved)
@@ -400,7 +405,8 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
                     continue;
                 auto& r_u = mTris[static_cast<std::size_t>(ids[b])];
                 for (int f = 0; f < 3; ++f) {
-                    if (r_u.mV[static_cast<std::size_t>(cdt2d_next(f))] == y && r_u.mV[static_cast<std::size_t>(cdt2d_prev(f))] == x) {
+                    if (r_u.mV[static_cast<std::size_t>(cdt2d_next(f))] == y &&
+                        r_u.mV[static_cast<std::size_t>(cdt2d_prev(f))] == x) {
                         r_t.mN[static_cast<std::size_t>(e)] = ids[b];
                         r_u.mN[static_cast<std::size_t>(f)] = ids[a];
                         linked = true;
@@ -419,7 +425,8 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
                     auto& r_o = mTris[static_cast<std::size_t>(r_b.mOut)];
                     int g = -1;
                     for (int k = 0; k < 3; ++k)
-                        if (r_o.mV[static_cast<std::size_t>(cdt2d_next(k))] == y && r_o.mV[static_cast<std::size_t>(cdt2d_prev(k))] == x)
+                        if (r_o.mV[static_cast<std::size_t>(cdt2d_next(k))] == y &&
+                            r_o.mV[static_cast<std::size_t>(cdt2d_prev(k))] == x)
                             g = k;
                     if (g < 0)
                         cdt2d_internal("cavity boundary does not match");
@@ -506,7 +513,9 @@ void Cdt2d::Legalize(std::vector<std::pair<std::int64_t, int>>& rStack) {
         if (!FlipCandidate(t, e, u, d))
             continue;
         const auto& r_t = mTris[static_cast<std::size_t>(t)];
-        if (FlipDue(r_t.mV[static_cast<std::size_t>(e)], r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], d)) {
+        if (FlipDue(r_t.mV[static_cast<std::size_t>(e)],
+                    r_t.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                    r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], d)) {
             Flip(t, e);
             rStack.emplace_back(t, 0);
             rStack.emplace_back(u, 0);
@@ -533,7 +542,8 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
     bool side_inside[2] = {Inside, Inside};
     if (rLoc.mKind == 0) {
         for (int e = 0; e < 3; ++e)
-            fresh.push_back({r_t.mV[static_cast<std::size_t>(cdt2d_next(e))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], v});
+            fresh.push_back({r_t.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                             r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))], v});
     } else {
         const int e = rLoc.mIndex;
         split_a = r_t.mV[static_cast<std::size_t>(cdt2d_next(e))];
@@ -637,7 +647,8 @@ bool Cdt2d::IsConstrainedEdge(std::int64_t A, std::int64_t B) const {
         if (!r_t.mAlive)
             continue;
         for (int e = 0; e < 3; ++e)
-            if (r_t.mV[static_cast<std::size_t>(cdt2d_next(e))] == A && r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))] == B)
+            if (r_t.mV[static_cast<std::size_t>(cdt2d_next(e))] == A &&
+                r_t.mV[static_cast<std::size_t>(cdt2d_prev(e))] == B)
                 return r_t.mC[static_cast<std::size_t>(e)];
     }
     return false;
@@ -712,11 +723,13 @@ Cdt2dStatus Cdt2d::InsertSegment(std::int64_t A, std::int64_t B) {
         int edge = ia;
         std::int64_t end = -1;
         for (std::size_t guard = 0; guard < mTris.size() + 3; ++guard) {
-            const std::int64_t u = mTris[static_cast<std::size_t>(cur)].mN[static_cast<std::size_t>(edge)];
+            const std::int64_t u =
+                mTris[static_cast<std::size_t>(cur)].mN[static_cast<std::size_t>(edge)];
             if (u < 0)
                 cdt2d_internal("segment left the triangulation");
             const int f = NeighbourIndex(u, cur);
-            const std::int64_t w = mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(f)];
+            const std::int64_t w =
+                mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(f)];
             crossed.push_back(u);
             if (w == B) {
                 end = B;
@@ -761,7 +774,8 @@ Cdt2dStatus Cdt2d::InsertSegment(std::int64_t A, std::int64_t B) {
         for (const std::int64_t id : ids) {
             for (int e = 0; e < 3 && !marked; ++e) {
                 const auto& r_n = mTris[static_cast<std::size_t>(id)];
-                if (r_n.mV[static_cast<std::size_t>(cdt2d_next(e))] == A && r_n.mV[static_cast<std::size_t>(cdt2d_prev(e))] == end) {
+                if (r_n.mV[static_cast<std::size_t>(cdt2d_next(e))] == A &&
+                    r_n.mV[static_cast<std::size_t>(cdt2d_prev(e))] == end) {
                     SetConstrained(id, e);
                     marked = true;
                 }
@@ -794,7 +808,8 @@ Cdt2dStatus Cdt2d::Classify() {
             const std::int64_t u = r_t.mN[static_cast<std::size_t>(e)];
             if (u < 0)
                 continue;
-            const int want = parity[static_cast<std::size_t>(t)] ^ (r_t.mC[static_cast<std::size_t>(e)] ? 1 : 0);
+            const int want =
+                parity[static_cast<std::size_t>(t)] ^ (r_t.mC[static_cast<std::size_t>(e)] ? 1 : 0);
             int& r_p = parity[static_cast<std::size_t>(u)];
             if (r_p < 0) {
                 r_p = want;
@@ -868,7 +883,8 @@ std::vector<std::int64_t> Cdt2d::Neighbours(std::int64_t V) const {
     std::vector<std::int64_t> out;
     out.reserve(8);
     for (const std::int64_t t : TrianglesAround(V))
-        out.push_back(mTris[static_cast<std::size_t>(t)].mV[static_cast<std::size_t>(cdt2d_next(IndexOf(t, V)))]);
+        out.push_back(mTris[static_cast<std::size_t>(t)]
+                          .mV[static_cast<std::size_t>(cdt2d_next(IndexOf(t, V)))]);
     return out;
 }
 
@@ -911,7 +927,8 @@ bool Cdt2d::FlipEdge(std::int64_t A, std::int64_t B) {
     if (r_t.mC[static_cast<std::size_t>(e)] || u < 0)
         return false;
     const std::int64_t a = r_t.mV[static_cast<std::size_t>(e)];
-    const std::int64_t d = mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(NeighbourIndex(u, t))];
+    const std::int64_t d =
+        mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(NeighbourIndex(u, t))];
     // t = (a, A, B), u = (d, B, A): the new edge (a, d) must cross (A, B).
     if (!(Orient(a, A, d) > 0.0) || !(Orient(a, d, B) > 0.0))
         return false;
@@ -923,7 +940,8 @@ bool Cdt2d::OnConstraint(std::int64_t V) const {
     for (const std::int64_t t : TrianglesAround(V)) {
         const int i = IndexOf(t, V);
         const auto& r_t = mTris[static_cast<std::size_t>(t)];
-        if (r_t.mC[static_cast<std::size_t>(cdt2d_next(i))] || r_t.mC[static_cast<std::size_t>(cdt2d_prev(i))])
+        if (r_t.mC[static_cast<std::size_t>(cdt2d_next(i))] ||
+            r_t.mC[static_cast<std::size_t>(cdt2d_prev(i))])
             return true;
     }
     return false;
@@ -958,7 +976,8 @@ std::int64_t Cdt2d::SplitConstrained(std::int64_t T, int E, const Vec2& rP) {
     const std::int64_t u = r_t.mN[static_cast<std::size_t>(E)];
     if (u < 0 || !(Orient(o, a, rP) > 0.0) || !(Orient(b, o, rP) > 0.0))
         return -1;
-    const std::int64_t w = mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(NeighbourIndex(u, T))];
+    const std::int64_t w =
+        mTris[static_cast<std::size_t>(u)].mV[static_cast<std::size_t>(NeighbourIndex(u, T))];
     if (!(Orient(w, b, rP) > 0.0) || !(Orient(a, w, rP) > 0.0))
         return -1;
     Location loc;
@@ -980,7 +999,8 @@ bool Cdt2d::MoveVertex(std::int64_t V, const Vec2& rP, bool Legalize) {
         const auto& r_t = mTris[static_cast<std::size_t>(t)];
         const int i = IndexOf(t, V);
         // The new place must see every edge of the link strictly inside.
-        if (!(Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(i))], r_t.mV[static_cast<std::size_t>(cdt2d_prev(i))], rP) > 0.0))
+        if (!(Orient(r_t.mV[static_cast<std::size_t>(cdt2d_next(i))],
+                     r_t.mV[static_cast<std::size_t>(cdt2d_prev(i))], rP) > 0.0))
             return false;
     }
     mPoints[static_cast<std::size_t>(V)] = rP;
@@ -1629,7 +1649,8 @@ void Cdt2dRefiner::AfterInsert(std::int64_t V) {
 bool Cdt2dRefiner::SplitAt(std::int64_t A, std::int64_t B, const Vec2& rM) {
     std::int64_t t = -1;
     int e = -1;
-    if (!mC.FindEdge(A, B, t, e) || !mC.mTris[static_cast<std::size_t>(t)].mC[static_cast<std::size_t>(e)])
+    if (!mC.FindEdge(A, B, t, e) ||
+        !mC.mTris[static_cast<std::size_t>(t)].mC[static_cast<std::size_t>(e)])
         return false;
     const std::int64_t s = SegmentOf(A, B);
     const std::int64_t v = mC.SplitConstrained(t, e, rM);
@@ -1806,8 +1827,9 @@ void Cdt2dRefiner::Attempt(const Cdt2dBad& rBad) {
         if (exit < 0)
             exit = forward >= 0 ? forward : any;
         if (r_c.mC[static_cast<std::size_t>(exit)]) {
-            HandleEncroached({{r_c.mV[static_cast<std::size_t>(cdt2d_next(exit))], r_c.mV[static_cast<std::size_t>(cdt2d_prev(exit))]}}, tri,
-                             rBad.mSlot);
+            HandleEncroached({{r_c.mV[static_cast<std::size_t>(cdt2d_next(exit))],
+                               r_c.mV[static_cast<std::size_t>(cdt2d_prev(exit))]}},
+                             tri, rBad.mSlot);
             return;
         }
         prev = cur;
@@ -1823,14 +1845,17 @@ void Cdt2dRefiner::Attempt(const Cdt2dBad& rBad) {
     int zeros = 0;
     int on = -1;
     for (int e = 0; e < 3; ++e)
-        if (mC.Orient(r_r.mV[static_cast<std::size_t>(cdt2d_next(e))], r_r.mV[static_cast<std::size_t>(cdt2d_prev(e))], c) == 0.0) {
+        if (mC.Orient(r_r.mV[static_cast<std::size_t>(cdt2d_next(e))],
+                      r_r.mV[static_cast<std::size_t>(cdt2d_prev(e))], c) == 0.0) {
             ++zeros;
             on = e;
         }
     if (zeros >= 2)
         return;  // on a vertex
     if (zeros == 1 && r_r.mC[static_cast<std::size_t>(on)]) {
-        HandleEncroached({{r_r.mV[static_cast<std::size_t>(cdt2d_next(on))], r_r.mV[static_cast<std::size_t>(cdt2d_prev(on))]}}, tri, rBad.mSlot);
+        HandleEncroached({{r_r.mV[static_cast<std::size_t>(cdt2d_next(on))],
+                           r_r.mV[static_cast<std::size_t>(cdt2d_prev(on))]}},
+                         tri, rBad.mSlot);
         return;
     }
     // The cavity the point would open (triangles whose circumcircle holds
@@ -2038,8 +2063,10 @@ std::vector<std::array<std::int64_t, 2>> cdt2d_find_crossings(
     for (const auto& r_s : rSegments)
         for (const std::int64_t v : r_s)
             for (int k = 0; k < 2; ++k) {
-                lo[k] = std::min(lo[k], rPoints[static_cast<std::size_t>(v)][static_cast<std::size_t>(k)]);
-                hi[k] = std::max(hi[k], rPoints[static_cast<std::size_t>(v)][static_cast<std::size_t>(k)]);
+                lo[k] = std::min(lo[k],
+                                 rPoints[static_cast<std::size_t>(v)][static_cast<std::size_t>(k)]);
+                hi[k] = std::max(hi[k],
+                                 rPoints[static_cast<std::size_t>(v)][static_cast<std::size_t>(k)]);
             }
     // Square cells, about sqrt(n) of them along the longer side; a segment
     // is in every cell its box touches, so two that meet share a cell.
@@ -2309,7 +2336,8 @@ Cdt2dPolygon cdt2d_triangulate_polygon(const std::vector<std::vector<Cdt2d::Vec2
     for (const auto& r_t : cdt.InsideTriangles()) {
         Cdt2d::Tri tri{};
         for (int k = 0; k < 3; ++k)
-            tri[static_cast<std::size_t>(k)] = point_of[static_cast<std::size_t>(r_t[static_cast<std::size_t>(k)])];
+            tri[static_cast<std::size_t>(k)] =
+                point_of[static_cast<std::size_t>(r_t[static_cast<std::size_t>(k)])];
         out.mTriangles.push_back(tri);
     }
     for (const auto& r_s : segments)

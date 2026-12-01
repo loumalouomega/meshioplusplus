@@ -151,7 +151,9 @@ void TetRemeshStore::Build(std::vector<double> Xyz, std::vector<TetCorners> Tets
     for (std::size_t t = 0; t < mTets.size(); ++t)
         for (int k = 0; k < 4; ++k) {
             const auto& f = kTetrmOppositeFace[k];
-            recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])], mTets[t][static_cast<std::size_t>(f[1])], mTets[t][static_cast<std::size_t>(f[2])]),
+            recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])],
+                                    mTets[t][static_cast<std::size_t>(f[1])],
+                                    mTets[t][static_cast<std::size_t>(f[2])]),
                             static_cast<std::int64_t>(t)});
         }
     std::sort(recs.begin(), recs.end(), [](const FaceRec& rA, const FaceRec& rB) {
@@ -246,7 +248,9 @@ void TetRemeshStore::BoundaryFacesOf(std::int64_t V, std::vector<TriKey>& rOut) 
             if (c[static_cast<std::size_t>(k)] == V)
                 continue;  // the face opposite V does not contain it
             const auto& f = kTetrmOppositeFace[k];
-            const TriKey key = tri_key(c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])], c[static_cast<std::size_t>(f[2])]);
+            const TriKey key =
+                tri_key(c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])],
+                        c[static_cast<std::size_t>(f[2])]);
             if (mBoundary.count(key))
                 rOut.push_back(key);
         }
@@ -264,7 +268,9 @@ bool TetRemeshStore::OnBoundary(std::int64_t V) const {
             if (c[static_cast<std::size_t>(k)] == V)
                 continue;
             const auto& f = kTetrmOppositeFace[k];
-            if (mBoundary.count(tri_key(c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])], c[static_cast<std::size_t>(f[2])])))
+            if (mBoundary.count(tri_key(c[static_cast<std::size_t>(f[0])],
+                                        c[static_cast<std::size_t>(f[1])],
+                                        c[static_cast<std::size_t>(f[2])])))
                 return true;
         }
     }
@@ -305,7 +311,8 @@ std::array<std::int64_t, 3> TetRemeshStore::OrientedFace(const TriKey& rKey) con
         for (int k = 0; k < 4; ++k) {
             if (c[static_cast<std::size_t>(k)] == rKey[2])
                 has_c = true;
-            else if (c[static_cast<std::size_t>(k)] != rKey[0] && c[static_cast<std::size_t>(k)] != rKey[1])
+            else if (c[static_cast<std::size_t>(k)] != rKey[0] &&
+                     c[static_cast<std::size_t>(k)] != rKey[1])
                 opposite = k;
         }
         if (!has_c || opposite < 0)
@@ -313,7 +320,8 @@ std::array<std::int64_t, 3> TetRemeshStore::OrientedFace(const TriKey& rKey) con
         if (face && mClass[static_cast<std::size_t>(t)] != face->mClassA)
             continue;
         const auto& f = kTetrmOppositeFace[opposite];
-        return {c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])], c[static_cast<std::size_t>(f[2])]};
+        return {c[static_cast<std::size_t>(f[0])], c[static_cast<std::size_t>(f[1])],
+                c[static_cast<std::size_t>(f[2])]};
     }
     return {rKey[0], rKey[1], rKey[2]};
 }
@@ -392,8 +400,9 @@ TetClassifyReport TetRemeshStore::Classify(double FeatureAngleDeg, double Corner
     erecs.reserve(nf * 3);
     for (std::size_t f = 0; f < nf; ++f)
         for (int e = 0; e < 3; ++e)
-            erecs.push_back(
-                {edge_key64(keys[f][static_cast<std::size_t>(e)], keys[f][static_cast<std::size_t>((e + 1) % 3)]), static_cast<std::int64_t>(f)});
+            erecs.push_back({edge_key64(keys[f][static_cast<std::size_t>(e)],
+                                        keys[f][static_cast<std::size_t>((e + 1) % 3)]),
+                             static_cast<std::int64_t>(f)});
     std::sort(erecs.begin(), erecs.end(), [](const EdgeRec& rA, const EdgeRec& rB) {
         return rA.mKey != rB.mKey ? rA.mKey < rB.mKey : rA.mFace < rB.mFace;
     });
@@ -608,8 +617,10 @@ bool TetRemeshStore::CheckInvariants(std::string& rWhy,
         if (mTetAlive[t])
             for (int k = 0; k < 4; ++k) {
                 const auto& f = kTetrmOppositeFace[k];
-                recs.push_back(
-                    {tri_key(mTets[t][static_cast<std::size_t>(f[0])], mTets[t][static_cast<std::size_t>(f[1])], mTets[t][static_cast<std::size_t>(f[2])]), mClass[t]});
+                recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])],
+                                        mTets[t][static_cast<std::size_t>(f[1])],
+                                        mTets[t][static_cast<std::size_t>(f[2])]),
+                                mClass[t]});
             }
     std::sort(recs.begin(), recs.end(),
               [](const FaceRec& rA, const FaceRec& rB) { return rA.mKey < rB.mKey; });

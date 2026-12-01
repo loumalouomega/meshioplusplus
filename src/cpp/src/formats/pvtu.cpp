@@ -339,7 +339,8 @@ std::vector<NDArray> pvtu_piece_labels(const Mesh& rMesh) {
         ++nregions;
         for (std::size_t i = 0; i < reg.NumEntries(); ++i) {
             const std::int64_t c = reg.Entries()[i];
-            if (c < 0 || static_cast<std::size_t>(c) >= total || label[static_cast<std::size_t>(c)] != -1)
+            if (c < 0 || static_cast<std::size_t>(c) >= total ||
+                label[static_cast<std::size_t>(c)] != -1)
                 return none;
             label[static_cast<std::size_t>(c)] = k;
         }

@@ -323,7 +323,8 @@ std::vector<GmshPeriodicLink> gmsh_read_periodic(GmshCursor& rCur, bool is_ascii
         if (version == 41 || text || affine)
             pairs = rCur.count(size());
         const std::size_t n = static_cast<std::size_t>(pairs);
-        const std::size_t stride = text ? 2 : static_cast<std::size_t>(2 * (version == 41 ? width : 4));
+        const std::size_t stride =
+            text ? 2 : static_cast<std::size_t>(2 * (version == 41 ? width : 4));
         detail::checked_count(n, (rCur.mBuf.size() - rCur.mPos) / stride, "Gmsh $Periodic", "pair");
         link.mNodePairs = NDArray(DType::Int64, {n, 2});
         auto* dst = link.mNodePairs.As<std::int64_t>();
@@ -1003,7 +1004,8 @@ void read_elements(GmshCursor& rCur, bool is_ascii, std::vector<EBlock>& rBlocks
                     tags[static_cast<std::size_t>(j)] = rCur.read_i32();
                 for (std::size_t j = 0; j < n; ++j)
                     nodes[j] = rCur.read_i32();
-                append_element(rBlocks, it->second, n, static_cast<std::size_t>(num_tags), tags.data(), nodes.data());
+                append_element(rBlocks, it->second, n, static_cast<std::size_t>(num_tags),
+                               tags.data(), nodes.data());
             }
             done += nelem;
         }

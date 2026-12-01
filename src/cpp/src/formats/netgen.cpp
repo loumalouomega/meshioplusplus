@@ -222,14 +222,16 @@ void read_cells(LineCursor& rC, const std::string& rSection, std::vector<NetgenR
             detail::need_tokens(
                 data, static_cast<std::size_t>(std::max<std::int64_t>(i_index + 1, pi0 + nump)),
                 "Netgen");
-        std::int64_t index = tit == tmap.end() ? 0 : netgen_integer(data[static_cast<std::size_t>(i_index)]);
+        std::int64_t index =
+            tit == tmap.end() ? 0 : netgen_integer(data[static_cast<std::size_t>(i_index)]);
         if (tit == tmap.end())
             throw ReadError("Netgen: unsupported element with " + std::to_string(nump) + " nodes");
         const std::string& type = tit->second;
 
         std::vector<std::int64_t> pi(static_cast<std::size_t>(nump));
         for (int j = 0; j < nump; ++j)
-            pi[static_cast<std::size_t>(j)] = netgen_integer(data[static_cast<std::size_t>(pi0 + j)]);
+            pi[static_cast<std::size_t>(j)] =
+                netgen_integer(data[static_cast<std::size_t>(pi0 + j)]);
 
         if (rBlocks.empty() || rBlocks.back().mType != type) {
             rBlocks.push_back(NetgenRawBlock{type, {}, {}});
@@ -300,7 +302,8 @@ Mesh read_netgen(const std::string& rPath) {
                     throw ReadError("Netgen: unexpected EOF in points");
                 const auto toks = netgen_split_ws(pl);
                 for (int j = 0; j < 3 && j < static_cast<int>(toks.size()); ++j)
-                    raw_points[static_cast<std::size_t>(i * 3 + j)] = detail::parse_double_prefix(toks[static_cast<std::size_t>(j)]);
+                    raw_points[static_cast<std::size_t>(i * 3 + j)] =
+                        detail::parse_double_prefix(toks[static_cast<std::size_t>(j)]);
             }
         } else if (line == "pointelements" || line == "edgesegments" || line == "edgesegmentsgi" ||
                    line == "surfaceelements" || line == "surfaceelementsgi" ||
@@ -381,7 +384,8 @@ Mesh read_netgen(const std::string& rPath) {
         std::int64_t* dp = data.As<std::int64_t>();
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t j = 0; j < k; ++j)
-                dp[r * k + j] = b.mRows[r][static_cast<std::size_t>(pmap[j])] - 1;  // NOSONAR(cpp:S3519)
+                dp[r * k + j] =
+                    b.mRows[r][static_cast<std::size_t>(pmap[j])] - 1;  // NOSONAR(cpp:S3519)
         mesh.AddCellBlock(b.mType, std::move(data));
 
         NDArray idx(DType::Int64, {n});
@@ -431,7 +435,9 @@ void write_block(std::ostream& rOs, Mesh::CellView cb, const NDArray* pIndex) {
         for (auto v : pre)
             cols.push_back(v);
         for (int j = 0; j < np; ++j)
-            cols.push_back(conn[r * static_cast<std::size_t>(np) + static_cast<std::size_t>(pmap[static_cast<std::size_t>(j)])] + 1);
+            cols.push_back(conn[r * static_cast<std::size_t>(np) +
+                                static_cast<std::size_t>(pmap[static_cast<std::size_t>(j)])] +
+                           1);
         for (auto v : post)
             cols.push_back(v);
         if (index_values)
@@ -522,7 +528,9 @@ void write_netgen(const std::string& rPath, const Mesh& rMesh, const std::string
     const detail::DoubleView point_values(points);
     for (std::size_t i = 0; i < npts; ++i) {
         for (int j = 0; j < 3; ++j) {
-            double v = (j < dimension) ? point_values[i * static_cast<std::size_t>(dimension) + static_cast<std::size_t>(j)] : 0.0;
+            double v = (j < dimension) ? point_values[i * static_cast<std::size_t>(dimension) +
+                                                      static_cast<std::size_t>(j)]
+                                       : 0.0;
             detail::snprintf_c(buf, sizeof(buf), fmt.c_str(), v);
             f << buf << (j == 2 ? '\n' : ' ');
         }

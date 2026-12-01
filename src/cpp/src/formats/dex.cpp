@@ -184,7 +184,9 @@ void write_dex(const std::string& rPath, const Mesh& rMesh) {
     const detail::DoubleView arr_values(arr);
     for (std::size_t r = 0; r < n; ++r) {
         for (int c = 0; c < kDim; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[r * pdim + static_cast<std::size_t>(c)] : 0.0;
+            double v = c < static_cast<int>(pdim)
+                           ? point_values[r * pdim + static_cast<std::size_t>(c)]
+                           : 0.0;
             detail::snprintf_c(buf, sizeof(buf), "%.16g", v);
             f << buf << (c + 1 < kDim ? " " : "");
         }

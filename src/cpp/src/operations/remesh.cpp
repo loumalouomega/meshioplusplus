@@ -848,8 +848,10 @@ void remesh_commit(RemeshState& rSt, std::vector<std::int64_t>& rClusters,
     rSt.mSrho[ut] += rArea[Item];
     rSt.mSrho[uf] -= rArea[Item];
     for (int d = 0; d < 3; ++d) {
-        rSt.mSgamma[ut * 3 + static_cast<std::size_t>(d)] += rWeighted[Item * 3 + static_cast<std::size_t>(d)];
-        rSt.mSgamma[uf * 3 + static_cast<std::size_t>(d)] -= rWeighted[Item * 3 + static_cast<std::size_t>(d)];
+        rSt.mSgamma[ut * 3 + static_cast<std::size_t>(d)] +=
+            rWeighted[Item * 3 + static_cast<std::size_t>(d)];
+        rSt.mSgamma[uf * 3 + static_cast<std::size_t>(d)] -=
+            rWeighted[Item * 3 + static_cast<std::size_t>(d)];
     }
     switch (Metric) {
         case RemeshMetric::Isotropic:
@@ -1086,7 +1088,8 @@ std::vector<double> remesh_final_positions(const std::vector<std::int64_t>& rClu
         const std::size_t c = static_cast<std::size_t>(rClusters[i]);
         srho[c] += rArea[i];
         for (int d = 0; d < 3; ++d)
-            sgamma[c * 3 + static_cast<std::size_t>(d)] += rWeighted[i * 3 + static_cast<std::size_t>(d)];
+            sgamma[c * 3 + static_cast<std::size_t>(d)] +=
+                rWeighted[i * 3 + static_cast<std::size_t>(d)];
         if (needs_quad)
             for (int k = 0; k < 10; ++k)
                 quad[c * 10 + static_cast<std::size_t>(k)] +=
@@ -1135,8 +1138,8 @@ std::vector<double> remesh_cluster_normals(const RemeshSurface& rS,
         const double e1[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
         const auto c = detail::MathUtils::Cross(e0, e1);
         for (int k = 0; k < 3; ++k) {
-            const std::size_t uc = static_cast<std::size_t>(
-                rClusters[static_cast<std::size_t>(rS.mCorners[f * 3 + static_cast<std::size_t>(k)])]);
+            const std::size_t uc = static_cast<std::size_t>(rClusters[static_cast<std::size_t>(
+                rS.mCorners[f * 3 + static_cast<std::size_t>(k)])]);
             for (int d = 0; d < 3; ++d)
                 nrm[uc * 3 + static_cast<std::size_t>(d)] += c[static_cast<std::size_t>(d)];
         }
@@ -1197,7 +1200,8 @@ std::vector<std::int64_t> remesh_dual_faces(const RemeshSurface& rS,
         double ref[3] = {0.0, 0.0, 0.0};
         for (int k = 0; k < 3; ++k)
             for (int d = 0; d < 3; ++d)
-                ref[d] += rNormals[static_cast<std::size_t>(t[static_cast<std::size_t>(k)]) * 3 + static_cast<std::size_t>(d)];
+                ref[d] += rNormals[static_cast<std::size_t>(t[static_cast<std::size_t>(k)]) * 3 +
+                                   static_cast<std::size_t>(d)];
 
         const double* a = rPositions.data() + static_cast<std::size_t>(t[0]) * 3;
         const double* b = rPositions.data() + static_cast<std::size_t>(t[1]) * 3;
@@ -1275,7 +1279,9 @@ std::vector<std::uint8_t> remesh_detect_nonmanifold_vertices(
     std::vector<std::vector<std::pair<std::int64_t, std::int64_t>>> incident(n_clus);
     for (const auto& t : rKeys) {
         for (int k = 0; k < 3; ++k) {
-            const std::int64_t v = t[static_cast<std::size_t>(k)], a = t[static_cast<std::size_t>((k + 1) % 3)], b = t[static_cast<std::size_t>((k + 2) % 3)];
+            const std::int64_t v = t[static_cast<std::size_t>(k)],
+                               a = t[static_cast<std::size_t>((k + 1) % 3)],
+                               b = t[static_cast<std::size_t>((k + 2) % 3)];
             incident[static_cast<std::size_t>(v)].push_back({a, b});
         }
     }

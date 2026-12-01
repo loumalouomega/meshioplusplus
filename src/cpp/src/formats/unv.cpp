@@ -1563,7 +1563,8 @@ Mesh unv_build(const UnvFile& rFile, UnvInfo& rInfo, const ReadOptions& rOpts,
             std::vector<double> buf(nc);
             auto fill = [&](const std::vector<double>& rVals) {
                 for (std::size_t c = 0; c < nc; ++c)
-                    buf[c] = res.mComplex ? rVals[2 * c + static_cast<std::size_t>(part)] : rVals[c];
+                    buf[c] =
+                        res.mComplex ? rVals[2 * c + static_cast<std::size_t>(part)] : rVals[c];
                 unv_tensor_to_meshio(res.mDataChar, nc, buf.data());
             };
             if (res.mLocation == 1) {
@@ -1809,7 +1810,9 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
         std::snprintf(buf, sizeof(buf), "%10zu%10d%10d%10d\n", k + 1, 1, 1, 11);
         f << buf;
         for (int c = 0; c < 3; ++c) {
-            double inner_v = c < static_cast<int>(pdim) ? point_values[k * pdim + static_cast<std::size_t>(c)] : 0.0;
+            double inner_v = c < static_cast<int>(pdim)
+                                 ? point_values[k * pdim + static_cast<std::size_t>(c)]
+                                 : 0.0;
             detail::snprintf_c(buf, sizeof(buf), "%25.16E", inner_v);
             f << buf;
         }
@@ -2014,7 +2017,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::vector<double> keep_flat;
             for (std::size_t r = 0; r < rLabels.size(); ++r) {
                 const double* row = rFlat.data() + r * row_vals;
-                if (std::all_of(row, row + row_vals, [](double inner_v) { return std::isnan(inner_v); }))
+                if (std::all_of(row, row + row_vals,
+                                [](double inner_v) { return std::isnan(inner_v); }))
                     continue;
                 keep_labels.push_back(rLabels[r]);
                 keep_flat.insert(keep_flat.end(), row, row + row_vals);

@@ -287,7 +287,8 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iy > 0 && iz > 0) {
                 out.mTripleIdx.push_back({ix, iy, iz});
                 out.mTripleName.push_back(name.substr(0, name.size() - 1));
-                accounted[static_cast<std::size_t>(ix)] = accounted[static_cast<std::size_t>(iy)] = accounted[static_cast<std::size_t>(iz)] = true;
+                accounted[static_cast<std::size_t>(ix)] = accounted[static_cast<std::size_t>(iy)] =
+                    accounted[static_cast<std::size_t>(iz)] = true;
             } else {
                 out.mSingle.emplace_back(name, ix);
                 accounted[static_cast<std::size_t>(ix)] = true;
@@ -298,7 +299,8 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iz > 0) {
                 out.mDoubleIdx.push_back({ir, iz});
                 out.mDoubleName.push_back(name.substr(0, name.size() - 2));
-                accounted[static_cast<std::size_t>(ir)] = accounted[static_cast<std::size_t>(iz)] = true;
+                accounted[static_cast<std::size_t>(ir)] = accounted[static_cast<std::size_t>(iz)] =
+                    true;
             } else {
                 out.mSingle.emplace_back(name, ir);
                 accounted[static_cast<std::size_t>(ir)] = true;
@@ -829,7 +831,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                 if (count < 0 || at + static_cast<std::size_t>(count) > nodes.size())
                     throw ReadError("Exodus: fbepecnt" + std::to_string(j) +
                                     " does not add up to fbconn" + std::to_string(j));
-                face_rows.emplace_back(nodes.begin() + static_cast<std::int64_t>(at), nodes.begin() + static_cast<std::int64_t>(at) + count);
+                face_rows.emplace_back(nodes.begin() + static_cast<std::int64_t>(at),
+                                       nodes.begin() + static_cast<std::int64_t>(at) + count);
                 at += static_cast<std::size_t>(count);
             }
         }
@@ -854,7 +857,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                     if (count < 0 || at + static_cast<std::size_t>(count) > block.mFlat.size())
                         throw ReadError("Exodus: ebepecnt" + std::to_string(blk) +
                                         " does not add up to connect" + std::to_string(blk));
-                    out.mFlat.insert(out.mFlat.end(), block.mFlat.begin() + static_cast<std::int64_t>(at),
+                    out.mFlat.insert(out.mFlat.end(),
+                                     block.mFlat.begin() + static_cast<std::int64_t>(at),
                                      block.mFlat.begin() + static_cast<std::int64_t>(at) + count);
                     at += static_cast<std::size_t>(count);
                     out.mRowOffsets.push_back(static_cast<std::int64_t>(out.mFlat.size()));

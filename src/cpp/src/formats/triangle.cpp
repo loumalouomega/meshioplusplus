@@ -436,7 +436,8 @@ void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
         if (!seg_ref.empty() && ci < rMesh.CellDataNumBlocks(seg_ref))
             seg_values.emplace(rMesh.CellData(seg_ref, ci));
         for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++ << " " << conn[static_cast<std::size_t>(i * 2)] << " " << conn[static_cast<std::size_t>(i * 2 + 1)];
+            fh << id++ << " " << conn[static_cast<std::size_t>(i * 2)] << " "
+               << conn[static_cast<std::size_t>(i * 2 + 1)];
             if (!seg_ref.empty()) {
                 fh << " ";
                 if (seg_values)

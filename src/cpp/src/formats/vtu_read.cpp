@@ -671,7 +671,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                         continue;
                     NDArray arr = vtu_read_data_array(da, ctx, nc);
                     if (nc > 1)
-                        arr.Reshape({arr.Size() / static_cast<std::size_t>(nc), static_cast<std::size_t>(nc)});
+                        arr.Reshape({arr.Size() / static_cast<std::size_t>(nc),
+                                     static_cast<std::size_t>(nc)});
                     auto& rParts = rTarget[name];
                     if (rParts.size() == k)  // one per piece; a repeat keeps the first
                         rParts.push_back(std::move(arr));

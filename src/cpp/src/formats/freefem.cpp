@@ -86,7 +86,8 @@ Mesh read_freefem(const std::string& rPath) {
             throw ReadError("FreeFem: truncated vertices");
         detail::need_tokens(tok, static_cast<std::size_t>(dim) + 1, "FreeFem");
         for (int c = 0; c < dim; ++c)
-            pts.As<double>()[i * dim + c] = detail::parse_double_prefix(tok[static_cast<std::size_t>(c)]);
+            pts.As<double>()[i * dim + c] =
+                detail::parse_double_prefix(tok[static_cast<std::size_t>(c)]);
         pref.As<std::int64_t>()[i] = detail::strtoll_token(tok[static_cast<std::size_t>(dim)]);
     }
     mesh.AssignPoints(std::move(pts));
@@ -178,7 +179,9 @@ void write_freefem(const std::string& rPath, const Mesh& rMesh) {
         point_refs.emplace(*pref);
     for (std::size_t i = 0; i < nver; ++i) {
         for (int c = 0; c < dim; ++c) {
-            detail::snprintf_c(buf, sizeof(buf), "%.16e", point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
+            detail::snprintf_c(
+                buf, sizeof(buf), "%.16e",
+                point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
             f << buf << " ";
         }
         f << (point_refs ? (*point_refs)[i] : 0) << "\n";

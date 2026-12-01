@@ -292,7 +292,8 @@ std::vector<char> sel_grow(const SelFacets& rF, const std::vector<double>& rXyz,
         detail::ring_unit_normal(rXyz.data(), ring.data() + s, k, normal.data() + 3 * f);
         for (std::size_t i = 0; i < k; ++i)
             for (int d = 0; d < 3; ++d)
-                centroid[3 * f + static_cast<std::size_t>(d)] += rXyz[3 * static_cast<std::size_t>(ring[s + i]) + static_cast<std::size_t>(d)];
+                centroid[3 * f + static_cast<std::size_t>(d)] +=
+                    rXyz[3 * static_cast<std::size_t>(ring[s + i]) + static_cast<std::size_t>(d)];
         for (int d = 0; d < 3; ++d)
             centroid[3 * f + static_cast<std::size_t>(d)] /= static_cast<double>(k);
     });
@@ -303,7 +304,8 @@ std::vector<char> sel_grow(const SelFacets& rF, const std::vector<double>& rXyz,
     for (std::size_t f = 0; f < n; ++f) {
         double d2 = 0.0;
         for (int d = 0; d < 3; ++d) {
-            const double t = centroid[3 * f + static_cast<std::size_t>(d)] - rOpt.mSeedPoint[static_cast<std::size_t>(d)];
+            const double t = centroid[3 * f + static_cast<std::size_t>(d)] -
+                             rOpt.mSeedPoint[static_cast<std::size_t>(d)];
             d2 += t * t;
         }
         if (d2 < best) {

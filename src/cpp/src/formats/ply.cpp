@@ -508,10 +508,12 @@ void write_ply(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
         // Interleaved vertex records: coords then scalar point data.
         for (std::size_t i = 0; i < num_points; ++i) {
             for (std::size_t k = 0; k < ncoord; ++k)
-                os.write(reinterpret_cast<const char*>(points.Data()) + (i * dim + k) * pisz, static_cast<std::streamsize>(pisz));
+                os.write(reinterpret_cast<const char*>(points.Data()) + (i * dim + k) * pisz,
+                         static_cast<std::streamsize>(pisz));
             for (auto& p : pd) {
                 std::size_t isz = dtype_size(p.second->Dtype());
-                os.write(reinterpret_cast<const char*>(p.second->Data()) + i * isz, static_cast<std::streamsize>(isz));
+                os.write(reinterpret_cast<const char*>(p.second->Data()) + i * isz,
+                         static_cast<std::streamsize>(isz));
             }
         }
         for (const auto cb : rMesh.CellRange()) {

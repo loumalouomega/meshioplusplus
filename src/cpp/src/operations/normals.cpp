@@ -297,7 +297,8 @@ NormalsResult compute_normals(const Mesh& rMesh, const NormalsOptions& rOptions)
                 entries[e] = detail::read_int(r.mEntries, e);
             const std::size_t original = entries.size();
             for (std::size_t k = 0; k < n_added; ++k)
-                if (std::binary_search(entries.begin(), entries.begin() + static_cast<std::int64_t>(original),
+                if (std::binary_search(entries.begin(),
+                                       entries.begin() + static_cast<std::int64_t>(original),
                                        parent_of_new[k]))
                     entries.push_back(static_cast<std::int64_t>(n + k));
             meshioplusplus::Region nr = r;

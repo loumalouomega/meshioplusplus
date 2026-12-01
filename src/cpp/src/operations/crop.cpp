@@ -124,7 +124,8 @@ CropResult crop_bbox(const Mesh& rMesh, const double* pLo, const double* pHi, Cr
     const std::array<double, 3> hi = {pHi[0], pHi[1], pHi[2]};
     auto mask = crop_point_mask(rMesh, [&](const Vec3& p) {
         for (int d = 0; d < 3; ++d)
-            if (p[static_cast<std::size_t>(d)] < lo[static_cast<std::size_t>(d)] || p[static_cast<std::size_t>(d)] > hi[static_cast<std::size_t>(d)])
+            if (p[static_cast<std::size_t>(d)] < lo[static_cast<std::size_t>(d)] ||
+                p[static_cast<std::size_t>(d)] > hi[static_cast<std::size_t>(d)])
                 return false;
         return true;
     });
