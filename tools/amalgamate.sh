@@ -91,7 +91,9 @@ int main() {
 }
 EOF
     echo "amalgamate: smoke-compiling (decls-only, implementation, two-TU link)..."
-    STD="-std=c++20"
+    # A consumer's strict build must not break on the header (roadmap 3.6.5); set
+    # MESHIOPLUSPLUS_SMOKE_WARNINGS="" to compile without the warning flags.
+    STD="-std=c++20 ${MESHIOPLUSPLUS_SMOKE_WARNINGS--Wall -Wextra -Werror}"
     INCS="-I$INCDIR -I$PUGI"
     "$CXX" $STD $INCS -fsyntax-only "$WORK/decl_a.cpp"
     "$CXX" $STD $INCS -c "$WORK/impl.cpp" -o "$WORK/impl.o"

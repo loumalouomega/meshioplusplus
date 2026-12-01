@@ -46345,6 +46345,13 @@ inline bool is_special_cell(const std::string& rMeshioType) {
 
 #ifdef MESHIOPLUSPLUS_IMPLEMENTATION
 // ================= IMPLEMENTATION =================
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsubobject-linkage"
+#if __GNUC__ < 14
+#pragma GCC diagnostic ignored "-Wdangling-reference"
+#endif
+#endif
 // ===== begin src/cpp/providers/mmg/mmg_provider.hpp =====
 
 namespace meshioplusplus::providers {
@@ -346252,4 +346259,7 @@ extern "C" void meshioplusplus_register_plugin(void) {
 
 #endif  // MESHIOPLUSPLUS_HAS_SCOTCH
 // ===== end src/cpp/providers/scotch/scotch_provider.cpp =====
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #endif  // MESHIOPLUSPLUS_IMPLEMENTATION

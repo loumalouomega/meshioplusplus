@@ -2035,6 +2035,15 @@ jobs:
           python-version: "3.12"
       - name: Regenerate + smoke-compile the single header
         run: ./tools/amalgamate.sh --smoke
+      # The smoke compile above is -Wall -Wextra -Werror with GCC; repeat it with Clang and
+      # compile every installed header on its own the same way, for each mesh backend
+      # (roadmap 3.6.5): a consumer's strict build must not break on our headers.
+      - name: Smoke-compile the single header with Clang
+        run: CXX=clang++ ./tools/amalgamate.sh --smoke
+      - name: Compile every installed header under -Werror
+        run: |
+          python tools/check_headers.py --cxx g++
+          python tools/check_headers.py --cxx clang++
       - name: Fail if the committed single header is stale
         run: |
           git diff --exit-code src/single_include/ \

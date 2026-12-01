@@ -94,6 +94,14 @@ What remains at the top is mostly structure the report cannot tell apart from co
 
 The `lint` job runs `tools/check_api_changes.py` against the merge base: a name removed from `__all__` or changing kind, a parameter removed, renamed or made required, a changed default, and the same for a class's public methods, count as incompatible and need a line containing `**Breaking:**` in `CHANGELOG.md`. Additions, including a new parameter with a default, pass.
 
+## Compiler warnings
+
+`MESHIOPLUSPLUS_WARNINGS=ON` (`--warnings` in `build/configure.sh`) compiles the library, the C API, the CLI, the tests, the benchmarks and the Python bindings with `-Wall -Wextra` (`/W4` on MSVC) and, on Clang, `-Wthread-safety`. The flags are PRIVATE to each target, so none reaches the exported `INTERFACE_COMPILE_OPTIONS` (`tests/consumer` fails when one does), and `pugixml.cpp` and the gidpost sources are compiled with `-w`. `MESHIOPLUSPLUS_WARNINGS_AS_ERRORS=ON` (`--warnings-as-errors`) adds `-Werror` (`/WX`); CI sets it in the `cpp-tests` MESHIO/OPENMP leg (GCC) and in `cpp-sanitize` (Clang), and the advisory `warnings` job records the counts of both compilers.
+
+The library targets (not the tests, benchmarks or Python bindings) add `-Wshadow -Wold-style-cast -Wformat -Wformat-security -Wimplicit-fallthrough -Wconversion -Wno-sign-conversion`, the set that finds defects in parsing code. `MESHIOPLUSPLUS_WARNINGS_SIGN_CONVERSION=ON` adds `-Wsign-conversion` (823 findings on GCC 13 at the time of writing). A new local that shadows another is named `inner_<name>`; an explicit `static_cast` replaces a C-style cast. GCC 13 false positives are switched off in `meshioplusplus_target_warnings` with the reason beside each: `-Wdangling-reference`, `-Warray-bounds` and `-Wfree-nonheap-object` (below GCC 14), and `-Wmissing-field-initializers` (designated initializers of the option structs).
+
+A consumer's strict build must not break on the headers: `tools/check_headers.py` compiles each installed header on its own with `-Wall -Wextra -Werror` for each mesh backend, `tools/amalgamate.sh --smoke` does the same for the single header (set `MESHIOPLUSPLUS_SMOKE_WARNINGS=""` to drop the flags), and the `amalgamation` job runs both with GCC and Clang.
+
 ## Clang-Tidy
 
 `.clang-tidy` enables, beside the include gate, the `bugprone-*`, `cert-*`, `misc-*`, `performance-*` and `modernize-*` families, `cppcoreguidelines-init-variables`, `-slicing` and `-pro-type-member-init`, and `readability-identifier-naming` configured for the house style (PascalCase types and methods, `m` members, `p` pointer parameters, `snake_case` free functions, locals and namespaces). Each check it disables carries its reason in the file's header. `cppcoreguidelines-narrowing-conversions` is not listed because it is an alias of the enabled `bugprone-narrowing-conversions`, and the ownership and bounds families stay off because they fight the `NDArray` views.

@@ -82,6 +82,13 @@ if(MESHIOPLUSPLUS_CONSUMER_NO_STD_SPAN)
   target_compile_definitions(consumer_smoketest PRIVATE MESHIOPLUSPLUS_NO_STD_SPAN)
 endif()
 
+# A consumer's strict build must not break on the installed headers (roadmap 3.6.5):
+# the smoke test compiles with warnings as errors. MSVC's /W4 /WX joins once a
+# Windows run shows the headers clean there.
+if(NOT MSVC)
+  target_compile_options(consumer_smoketest PRIVATE -Wall -Wextra -Werror)
+endif()
+
 # Both components in one binary, on purpose: proving they coexist is part of what
 # this test is for.
 target_link_libraries(consumer_smoketest
