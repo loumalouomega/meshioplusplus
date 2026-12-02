@@ -223360,7 +223360,8 @@ void write_pyfr(const std::string& rPath, const Mesh& rMesh) {
             for (const auto& wb : written) {
                 if (gcid >= wb.mGlobalStart && gcid < wb.mGlobalStart + wb.mNumElems) {
                     BconDiskRow row{};
-                    std::strncpy(row.f0, wb.mEtype.c_str(), sizeof(row.f0));
+                    std::memcpy(row.f0, wb.mEtype.data(),
+                                std::min(wb.mEtype.size(), sizeof(row.f0)));
                     row.f1 = static_cast<std::int32_t>(gcid - wb.mGlobalStart);
                     row.f2 = static_cast<std::int8_t>(fidx);
                     row.f3 = 0;
