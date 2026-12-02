@@ -5835,26 +5835,28 @@ SEXP R_mio_bake_texture(SEXP mesh, SEXP array, SEXP width, SEXP height, SEXP cma
         opts.has_vmax = 1;
     }
     opts.component = (int64_t)mio_r_double(component, "component");
-    uint8_t *raw = NULL;
+    uint8_t* raw = NULL;
     size_t nbytes = 0;
     if (opts.width > 0 && opts.height > 0 && opts.width <= 16384 && opts.height <= 16384) {
         nbytes = (size_t)opts.width * (size_t)opts.height * 4u;
-        raw = (uint8_t *)R_alloc(nbytes, 1);
+        raw = (uint8_t*)R_alloc(nbytes, 1);
     }
     mio_bake_texture_report r;
-    mio_mesh *out = mio_bake_texture(mio_r_mesh(mesh), &opts, raw, &r);
-    if (out == NULL) mio_r_fail("bake_texture");
+    mio_mesh* out = mio_bake_texture(mio_r_mesh(mesh), &opts, raw, &r);
+    if (out == NULL)
+        mio_r_fail("bake_texture");
     SEXP mo = PROTECT(mio_r_wrap_mesh(out));
     SEXP img = PROTECT(Rf_allocVector(INTSXP, (R_xlen_t)nbytes));
-    int *dst = INTEGER(img);
-    for (size_t i = 0; i < nbytes; ++i) dst[i] = (int)raw[i];
+    int* dst = INTEGER(img);
+    for (size_t i = 0; i < nbytes; ++i)
+        dst[i] = (int)raw[i];
     SEXP dim = PROTECT(Rf_allocVector(INTSXP, 3));
     INTEGER(dim)[0] = 4;
     INTEGER(dim)[1] = (int)opts.width;
     INTEGER(dim)[2] = (int)opts.height;
     Rf_setAttrib(img, R_DimSymbol, dim);
     SEXP warns = PROTECT(mio_r_getbuffer(mio_bake_texture_warnings, "bake_texture"));
-    const char *names[] = {"mesh", "image", "vmin", "vmax", "covered_pixels", "warnings"};
+    const char* names[] = {"mesh", "image", "vmin", "vmax", "covered_pixels", "warnings"};
     const SEXP values[] = {mo, img, NULL, NULL, NULL, warns};
     const double numbers[] = {r.vmin, r.vmax, (double)r.covered_pixels};
     SEXP res = mio_r_report_list(6, names, values, numbers);

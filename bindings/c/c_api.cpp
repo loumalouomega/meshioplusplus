@@ -14192,7 +14192,8 @@ mio_mesh* mio_bake_texture(const mio_mesh* mesh, const mio_bake_texture_opts* op
                            mio_bake_texture_report* report) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!mesh || !opts || !opts->array || !opts->array[0])
-            throw std::invalid_argument("meshio++: bake_texture: mesh, opts and opts->array are required");
+            throw std::invalid_argument(
+                "meshio++: bake_texture: mesh, opts and opts->array are required");
         meshioplusplus::BakeTextureOptions bopts;
         bopts.mArray = opts->array;
         bopts.mWidth = opts->width;

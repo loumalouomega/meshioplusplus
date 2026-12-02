@@ -1800,7 +1800,8 @@ void GltfSeriesWriter::Write(double Time, const Mesh& rMesh) {
         for (std::size_t c = 0; c < std::min<std::size_t>(dim, 3); ++c) {
             const double v = pv[i * dim + c];
             if (!std::isfinite(v))
-                throw WriteError(std::string(kGltfPrefix) + "non-finite point coordinate in series");
+                throw WriteError(std::string(kGltfPrefix) +
+                                 "non-finite point coordinate in series");
             pts[i * 3 + c] = v;
         }
     }

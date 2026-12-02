@@ -10152,16 +10152,16 @@ MIO_API void mio_clear_progress_callback(void);
 /** Options for mio_bake_texture (roadmap 2.4.8). Initialize through
  *  mio_bake_texture_opts_init(). Size: 96 bytes. */
 typedef struct mio_bake_texture_opts {
-    const char* array;    /**< required point_data or cell_data array name */
-    int64_t width;        /**< texture width in pixels (default 512) */
-    int64_t height;       /**< texture height in pixels (default 512) */
-    const char* cmap;     /**< colormap name (NULL -> "viridis") */
-    double vmin;          /**< lower range bound when has_vmin != 0 */
-    double vmax;          /**< upper range bound when has_vmax != 0 */
-    int64_t component;    /**< 0-based component, or -1 for magnitude (default -1) */
-    int32_t has_vmin;     /**< non-zero to use vmin */
-    int32_t has_vmax;     /**< non-zero to use vmax */
-    int64_t reserved[4];  /**< zero; reserved for future options */
+    const char* array;   /**< required point_data or cell_data array name */
+    int64_t width;       /**< texture width in pixels (default 512) */
+    int64_t height;      /**< texture height in pixels (default 512) */
+    const char* cmap;    /**< colormap name (NULL -> "viridis") */
+    double vmin;         /**< lower range bound when has_vmin != 0 */
+    double vmax;         /**< upper range bound when has_vmax != 0 */
+    int64_t component;   /**< 0-based component, or -1 for magnitude (default -1) */
+    int32_t has_vmin;    /**< non-zero to use vmin */
+    int32_t has_vmax;    /**< non-zero to use vmax */
+    int64_t reserved[4]; /**< zero; reserved for future options */
 } mio_bake_texture_opts;
 
 /** Report for mio_bake_texture. Size: 56 bytes. */

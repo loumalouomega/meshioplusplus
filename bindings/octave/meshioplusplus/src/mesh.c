@@ -216,14 +216,15 @@ static mxArray *O_mio_med_read_named(const mxArray **a) {
     return mio_o_wrap_mesh(mesh);
 }
 
-static mxArray *O_mio_openfoam_read_cloud(const mxArray **a) {
+static mxArray* O_mio_openfoam_read_cloud(const mxArray** a) {
     mio_read_opts opts;
     mio_read_opts_init(&opts);
     opts.time_step = mio_o_int64(a[2], "time_step");
     opts.lenient = mio_o_bool(a[3], "lenient");
-    mio_mesh *mesh =
+    mio_mesh* mesh =
         mio_openfoam_read_cloud(mio_o_string(a[0], "path"), mio_o_string(a[1], "cloud"), &opts);
-    if (mesh == NULL) mio_o_fail("openfoam_read_cloud");
+    if (mesh == NULL)
+        mio_o_fail("openfoam_read_cloud");
     return mio_o_wrap_mesh(mesh);
 }
 

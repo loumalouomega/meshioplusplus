@@ -153,8 +153,8 @@ std::vector<std::string> nek_split_ws(const std::string& rText) {
     std::vector<std::string> tokens;
     std::size_t i = 0;
     while (i < rText.size()) {
-        while (i < rText.size() && (std::isspace(static_cast<unsigned char>(rText[i])) ||
-                                    rText[i] == '\0'))
+        while (i < rText.size() &&
+               (std::isspace(static_cast<unsigned char>(rText[i])) || rText[i] == '\0'))
             ++i;
         const std::size_t j = i;
         while (i < rText.size() && !std::isspace(static_cast<unsigned char>(rText[i])) &&
@@ -321,8 +321,9 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
         num_scalars = (rdcode[spos + 1] - '0') * 10 + (rdcode[spos + 2] - '0');
     }
     if (!has_x)
-        throw ReadError("meshio++: nek5000: .fld file does not contain coordinates ('X' absent "
-                        "from rdcode)");
+        throw ReadError(
+            "meshio++: nek5000: .fld file does not contain coordinates ('X' absent "
+            "from rdcode)");
 
     const bool swap = nek_detect_swap(rIn);
     // Skip element mapping (int32[nel]).
@@ -334,9 +335,8 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     if (nx == ny && (ndim == 2 || nx == nz)) {
         const int order = nx - 1;
         for (std::size_t idx = 0; idx < npts_el; ++idx)
-            lex_to_vtk[idx] =
-                static_cast<std::size_t>(lagrange::vtk_tensor_index(
-                    static_cast<int>(idx), order, ndim));
+            lex_to_vtk[idx] = static_cast<std::size_t>(
+                lagrange::vtk_tensor_index(static_cast<int>(idx), order, ndim));
     } else {
         for (std::size_t idx = 0; idx < npts_el; ++idx)
             lex_to_vtk[idx] = idx;
@@ -366,9 +366,9 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
     const std::string ctype =
-        (ndim == 2) ? (npts_el == 4 ? std::string("quad") : "quad" + std::to_string(npts_el))
-                    : (npts_el == 8 ? std::string("hexahedron")
-                                    : "hexahedron" + std::to_string(npts_el));
+        (ndim == 2)
+            ? (npts_el == 4 ? std::string("quad") : "quad" + std::to_string(npts_el))
+            : (npts_el == 8 ? std::string("hexahedron") : "hexahedron" + std::to_string(npts_el));
     mesh.AddCellBlock(ctype, std::move(conn));
 
     NDArray t_arr(DType::Float64, {1});
@@ -465,11 +465,13 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
         const std::string t = cb.Type();
         if (t == "quad") {
             if (ndim == 3)
-                throw WriteError("meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
             ndim = 2;
         } else if (t == "hexahedron") {
             if (ndim == 2)
-                throw WriteError("meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
             ndim = 3;
         } else {
             throw WriteError("meshio++: nek5000: unsupported cell type '" + t +

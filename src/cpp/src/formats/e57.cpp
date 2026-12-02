@@ -41,7 +41,8 @@ namespace meshioplusplus {
 #ifdef MESHIOPLUSPLUS_HAS_E57
 namespace {
 
-std::array<double, 3> e57_apply_pose(double X, double Y, double Z, const e57::RigidBodyTransform& rP) {
+std::array<double, 3> e57_apply_pose(double X, double Y, double Z,
+                                     const e57::RigidBodyTransform& rP) {
     const double qw = rP.rotation.w;
     const double qx = rP.rotation.x;
     const double qy = rP.rotation.y;
@@ -195,8 +196,9 @@ Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options,
     (void)rPath;
     (void)rE57Options;
     (void)rOptions;
-    throw Unsupported("meshio++: e57: reading E57 requires libE57Format "
-                      "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+    throw Unsupported(
+        "meshio++: e57: reading E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
 #endif
 }
 
@@ -248,8 +250,9 @@ void write_e57(const std::string& rPath, const Mesh& rMesh) {
 #else
     (void)rPath;
     (void)rMesh;
-    throw Unsupported("meshio++: e57: writing E57 requires libE57Format "
-                      "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+    throw Unsupported(
+        "meshio++: e57: writing E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
 #endif
 }
 

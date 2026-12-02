@@ -578,7 +578,7 @@ static mxArray *O_mio_colorize(const mxArray **a) {
 
 /* bake_texture(mesh, array, width, height, cmap, vmin, vmax, component);
  * component is 0-based here (-1: the magnitude). */
-static mxArray *O_mio_bake_texture(const mxArray **a) {
+static mxArray* O_mio_bake_texture(const mxArray** a) {
     mio_bake_texture_opts opts;
     mio_bake_texture_opts_init(&opts);
     opts.array = mio_o_string(a[1], "array");
@@ -594,21 +594,22 @@ static mxArray *O_mio_bake_texture(const mxArray **a) {
         opts.has_vmax = 1;
     }
     opts.component = (int64_t)mio_o_double(a[7], "component");
-    uint8_t *raw = NULL;
+    uint8_t* raw = NULL;
     size_t nbytes = 0;
     if (opts.width > 0 && opts.height > 0 && opts.width <= 16384 && opts.height <= 16384) {
         nbytes = (size_t)opts.width * (size_t)opts.height * 4u;
-        raw = (uint8_t *)mxCalloc(nbytes, 1);
+        raw = (uint8_t*)mxCalloc(nbytes, 1);
     }
     mio_bake_texture_report r;
-    mio_mesh *out = mio_bake_texture(mio_o_mesh(a[0]), &opts, raw, &r);
+    mio_mesh* out = mio_bake_texture(mio_o_mesh(a[0]), &opts, raw, &r);
     if (out == NULL) {
-        if (raw) mxFree(raw);
+        if (raw)
+            mxFree(raw);
         mio_o_fail("bake_texture");
     }
     mwSize dims[3] = {(mwSize)opts.height, (mwSize)opts.width, 4};
-    mxArray *img = mxCreateNumericArray(3, dims, mxUINT8_CLASS, mxREAL);
-    uint8_t *dst = (uint8_t *)mxGetData(img);
+    mxArray* img = mxCreateNumericArray(3, dims, mxUINT8_CLASS, mxREAL);
+    uint8_t* dst = (uint8_t*)mxGetData(img);
     if (raw) {
         const size_t w = (size_t)opts.width;
         const size_t h = (size_t)opts.height;
@@ -618,10 +619,14 @@ static mxArray *O_mio_bake_texture(const mxArray **a) {
                     dst[y + h * (x + w * c)] = raw[(y * w + x) * 4 + c];
         mxFree(raw);
     }
-    mxArray *warns = mio_o_getbuffer(mio_bake_texture_warnings, "bake_texture");
-    const char *names[] = {"mesh", "image", "vmin", "vmax", "covered_pixels", "warnings"};
-    mxArray *v[] = {mio_o_wrap_mesh(out), img, mio_o_scalar(r.vmin), mio_o_scalar(r.vmax),
-                    mio_o_scalar((double)r.covered_pixels), warns};
+    mxArray* warns = mio_o_getbuffer(mio_bake_texture_warnings, "bake_texture");
+    const char* names[] = {"mesh", "image", "vmin", "vmax", "covered_pixels", "warnings"};
+    mxArray* v[] = {mio_o_wrap_mesh(out),
+                    img,
+                    mio_o_scalar(r.vmin),
+                    mio_o_scalar(r.vmax),
+                    mio_o_scalar((double)r.covered_pixels),
+                    warns};
     return mio_o_struct(6, names, v);
 }
 

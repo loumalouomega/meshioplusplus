@@ -272,8 +272,8 @@ UgFile ug_scan(int Ncid) {
     const std::string vol_dim = ug_att(Ncid, topo, "volume_dimension");
     const std::string vols = ug_att(Ncid, topo, "volume_node_connectivity");
     if (!vols.empty())
-        f.mVolumeDim = vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0)
-                                       : ug_dimid(Ncid, vol_dim);
+        f.mVolumeDim =
+            vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0) : ug_dimid(Ncid, vol_dim);
     const std::string face_dim = ug_att(Ncid, topo, "face_dimension");
     const std::string faces = ug_att(Ncid, topo, "face_node_connectivity");
     if (!faces.empty())
@@ -331,26 +331,25 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
             case 0:
                 if (NodeCount != 4)
                     throw ReadError("meshio++: ugrid_nc: tetrahedron volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "tetra";
             case 1:
                 if (NodeCount != 6)
-                    throw ReadError("meshio++: ugrid_nc: wedge volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                    throw ReadError("meshio++: ugrid_nc: wedge volume " + std::to_string(RowIndex) +
+                                    " has " + std::to_string(NodeCount) + " nodes");
                 return "wedge";
             case 2:
                 if (NodeCount != 8)
                     throw ReadError("meshio++: ugrid_nc: hexahedron volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "hexahedron";
             case 3:
                 if (NodeCount != 5)
                     throw ReadError("meshio++: ugrid_nc: pyramid volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "pyramid";
             default:
                 throw ReadError("meshio++: ugrid_nc: unsupported volume_shape_type " +
@@ -359,10 +358,14 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
         }
     }
     switch (NodeCount) {
-        case 4: return "tetra";
-        case 5: return "pyramid";
-        case 6: return "wedge";
-        case 8: return "hexahedron";
+        case 4:
+            return "tetra";
+        case 5:
+            return "pyramid";
+        case 6:
+            return "wedge";
+        case 8:
+            return "hexahedron";
         default:
             throw ReadError("meshio++: ugrid_nc: volume " + std::to_string(RowIndex) + " has " +
                             std::to_string(NodeCount) +
@@ -744,8 +747,8 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     const int fill = -1, zero = 0;
     if (!out.mVolumeBlocks.empty()) {
         ug_check(nc_def_dim(Ncid, "nmesh_volume", num_volumes, &out.mVolumeDim), "def_dim", true);
-        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim),
-                 "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim), "def_dim",
+                 true);
         const int vdims[2] = {out.mVolumeDim, max_vol_dim};
         ug_check(nc_def_var(Ncid, "mesh_volume_nodes", NC_INT, 2, vdims, &vol_var), "def_var",
                  true);
@@ -765,11 +768,10 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     }
     if (!out.mFaceBlocks.empty()) {
         ug_check(nc_def_dim(Ncid, "nmesh_face", num_faces, &out.mFaceDim), "def_dim", true);
-        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim),
-                 "def_dim", true);
-        const int fdims[2] = {out.mFaceDim, max_face_dim};
-        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var",
+        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim), "def_dim",
                  true);
+        const int fdims[2] = {out.mFaceDim, max_face_dim};
+        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
         ug_check(nc_def_var_fill(Ncid, face_var, 0, &fill), "def_var_fill", true);
         text(face_var, "cf_role", "face_node_connectivity");
         ug_check(nc_put_att_int(Ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
@@ -781,8 +783,7 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
         ug_check(nc_def_dim(Ncid, "nmesh_edge", num_edges, &out.mEdgeDim), "def_dim", true);
         ug_check(nc_def_dim(Ncid, "Two", 2, &two_dim), "def_dim", true);
         const int edims[2] = {out.mEdgeDim, two_dim};
-        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var",
-                 true);
+        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
         text(edge_var, "cf_role", "edge_node_connectivity");
         ug_check(nc_put_att_int(Ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
@@ -970,7 +971,8 @@ void UgridNcSeriesWriter::WritePointsCells(const Mesh& rMesh) {
         throw WriteError("meshio++: ugrid_nc: WritePointsCells has already been called");
     ug_check(nc_create(mImpl->mPath.c_str(), NC_CLOBBER | NC_NETCDF4, &mImpl->mNcid), "create",
              true);
-    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time", true);
+    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time",
+             true);
     ug_check(nc_def_var(mImpl->mNcid, "time", NC_DOUBLE, 1, &mImpl->mTimeDim, &mImpl->mTimeVar),
              "def_var time", true);
     ug_check(nc_put_att_text(mImpl->mNcid, mImpl->mTimeVar, "standard_name", 4, "time"),
@@ -987,8 +989,8 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
     ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray arr = rMesh.PointData(name);
-        const int vid = mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node",
-                                                  mImpl->mTopo.mNodeDim, arr);
+        const int vid =
+            mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
         mImpl->WriteStepSlice(vid, step, arr);
     }
     for (const std::string& name : rMesh.CellDataNames()) {
@@ -1009,9 +1011,9 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
         }
         if (!fparts.empty()) {
             const NDArray arr = ug_concat(fparts);
-            const int vid = mImpl->GetOrDefineStepVar(
-                name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"), "face",
-                mImpl->mTopo.mFaceDim, arr);
+            const int vid =
+                mImpl->GetOrDefineStepVar(name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"),
+                                          "face", mImpl->mTopo.mFaceDim, arr);
             mImpl->WriteStepSlice(vid, step, arr);
         }
         if (!eparts.empty()) {
@@ -1030,11 +1032,17 @@ void UgridNcSeriesWriter::WriteStep(double Time, const Mesh& rMesh) {
     WriteData(Time, rMesh);
 }
 
-void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) { WriteStep(Time, rMesh); }
+void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    WriteStep(Time, rMesh);
+}
 
-void UgridNcSeriesWriter::Finalize() { Close(); }
+void UgridNcSeriesWriter::Finalize() {
+    Close();
+}
 
-void UgridNcSeriesWriter::Close() { mImpl->Close(); }
+void UgridNcSeriesWriter::Close() {
+    mImpl->Close();
+}
 
 }  // namespace meshioplusplus
 

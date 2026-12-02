@@ -4393,13 +4393,14 @@ std::vector<std::array<double, 3>> foam_cloud_barycentric_to_cartesian(
         if (nf < 3 || pi < 1 || static_cast<std::size_t>(pi) >= nf - 1)
             throw ReadError("OpenFOAM: cloud particle tetPti out of range");
         std::size_t base = 0;
-        if (static_cast<std::size_t>(fi) < base_pts.size() && base_pts[static_cast<std::size_t>(fi)] >= 0)
+        if (static_cast<std::size_t>(fi) < base_pts.size() &&
+            base_pts[static_cast<std::size_t>(fi)] >= 0)
             base = static_cast<std::size_t>(base_pts[static_cast<std::size_t>(fi)]) % nf;
         const std::size_t i1 = base;
         const std::size_t i2 = (base + static_cast<std::size_t>(pi)) % nf;
         const std::size_t i3 = (base + static_cast<std::size_t>(pi) + 1) % nf;
-        const bool is_owner =
-            static_cast<std::size_t>(fi) < raw.mOwner.size() && raw.mOwner[static_cast<std::size_t>(fi)] == ci;
+        const bool is_owner = static_cast<std::size_t>(fi) < raw.mOwner.size() &&
+                              raw.mOwner[static_cast<std::size_t>(fi)] == ci;
         const auto& v0 = cc[static_cast<std::size_t>(ci)];
         const auto& v1 = raw.mPoints[static_cast<std::size_t>(face[i1])];
         const auto& v2 = raw.mPoints[static_cast<std::size_t>(face[is_owner ? i2 : i3])];
@@ -4427,8 +4428,8 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
         for (std::size_t i = 0; i < count; ++i)
             for (std::size_t c = 0; c < 4; ++c) {
                 const char* src = p + (i * 4 + c) * sb;
-                out[i][c] = sb == 4 ? static_cast<double>(read_le<float>(src))
-                                    : read_le<double>(src);
+                out[i][c] =
+                    sb == 4 ? static_cast<double>(read_le<float>(src)) : read_le<double>(src);
             }
         return out;
     }
@@ -4556,9 +4557,9 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
     if (!foam_file_exists(rCloudDir / "tetFacei") || !foam_file_exists(rCloudDir / "tetPti"))
         throw ReadError("OpenFOAM: barycentric `positions` in cloud '" + rCloud +
                         "' require sibling `tetFacei` and `tetPti` files");
-    return foam_cloud_barycentric_to_cartesian(
-        rCaseRoot, bary, celli, read_int_list(rCloudDir / "tetFacei"),
-        read_int_list(rCloudDir / "tetPti"));
+    return foam_cloud_barycentric_to_cartesian(rCaseRoot, bary, celli,
+                                               read_int_list(rCloudDir / "tetFacei"),
+                                               read_int_list(rCloudDir / "tetPti"));
 }
 
 }  // namespace

@@ -501,13 +501,18 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 joined += (i ? " " : "") + toks[i];
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
-            static constexpr std::string_view kKinds[] = {
-                "scalar per node:",           "vector per node:",
-                "tensor symm per node:",      "tensor asym per node:",
-                "scalar per element:",        "vector per element:",
-                "tensor symm per element:",   "tensor asym per element:",
-                "scalar per measured node:",  "vector per measured node:",
-                "tensor symm per measured node:", "tensor asym per measured node:"};
+            static constexpr std::string_view kKinds[] = {"scalar per node:",
+                                                          "vector per node:",
+                                                          "tensor symm per node:",
+                                                          "tensor asym per node:",
+                                                          "scalar per element:",
+                                                          "vector per element:",
+                                                          "tensor symm per element:",
+                                                          "tensor asym per element:",
+                                                          "scalar per measured node:",
+                                                          "vector per measured node:",
+                                                          "tensor symm per measured node:",
+                                                          "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
@@ -1199,7 +1204,8 @@ std::vector<double> ensight_read_measured_geo(const std::string& rPath,
         (void)rCur.NextRecord();  // description line
         const std::string hdr = rCur.NextRecord();
         if (hdr.find("particle coordinates") == std::string::npos)
-            throw ReadError("EnSight: measured geometry file missing 'particle coordinates' header");
+            throw ReadError(
+                "EnSight: measured geometry file missing 'particle coordinates' header");
         const std::int64_t raw_n = rCur.NextInt();
         if (raw_n < 0 || raw_n > 100000000LL)
             throw ReadError("EnSight: invalid measured particle count");
@@ -1374,9 +1380,11 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                 if (geo_path != first) {
                     EnsightEncoding moved_encoding = encoding;
                     Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
-                    if (moved.NumPoints() != mesh.NumPoints() || moved.PointDim() != mesh.PointDim())
+                    if (moved.NumPoints() != mesh.NumPoints() ||
+                        moved.PointDim() != mesh.PointDim())
                         throw ReadError(
-                            "EnSight: a change_coords_only geometry file holds a different number of "
+                            "EnSight: a change_coords_only geometry file holds a different number "
+                            "of "
                             "points than the first");
                     mesh.AssignPoints(moved.Points());
                 }
@@ -1401,7 +1409,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             }
             meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
         }
-        const std::vector<double> meas_pts = ensight_read_measured_geo(meas_path, measured_encoding);
+        const std::vector<double> meas_pts =
+            ensight_read_measured_geo(meas_path, measured_encoding);
         measured_npts = meas_pts.size() / 3;
         if (measured_npts > 0) {
             NDArray all_pts(DType::Float64, {model_npts + measured_npts, std::size_t{3}});
@@ -1474,7 +1483,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             if (measured_npts == 0)
                 continue;
             std::vector<double> mvals;
-            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp, mvals);
+            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp,
+                                           mvals);
             if (tensor_symm)
                 ensight_swap_tensor_symm_last_two(mvals.data(), measured_npts);
             NDArray arr = ncomp == 1 ? NDArray(DType::Float64, {total_npts})

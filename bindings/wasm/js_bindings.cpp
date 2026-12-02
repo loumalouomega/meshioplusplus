@@ -10988,9 +10988,8 @@ val bake_texture_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
         meshioplusplus::BakeTextureOptions o;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
-            check_settings_keys(
-                rOptions, "the bakeTexture options",
-                {"array", "width", "height", "cmap", "vmin", "vmax", "component"});
+            check_settings_keys(rOptions, "the bakeTexture options",
+                                {"array", "width", "height", "cmap", "vmin", "vmax", "component"});
             if (rOptions.hasOwnProperty("array"))
                 o.mArray = rOptions["array"].as<std::string>();
             if (rOptions.hasOwnProperty("width"))

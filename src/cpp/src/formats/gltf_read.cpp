@@ -1017,7 +1017,8 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
                     const std::string name = "gltf:feature_id:" + label;
                     if (const JsonValue* attr = gltfr_get(fid, "attribute")) {
                         const std::string akey =
-                            "_FEATURE_ID_" + std::to_string(gltfr_uint(*attr, "featureId.attribute"));
+                            "_FEATURE_ID_" +
+                            std::to_string(gltfr_uint(*attr, "featureId.attribute"));
                         consumed_attrs.insert(akey);
                         const JsonValue* aref = attrs.Find(akey);
                         if (aref == nullptr)
@@ -1375,7 +1376,8 @@ std::vector<double> gltfr_sm_read_transform(const JsonValue* pProp, const JsonVa
     if (v->IsNumber())
         return std::vector<double>(TotalComp, v->mNumber);
     if (v->IsArray()) {
-        const auto nums = gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
+        const auto nums =
+            gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
         return nums;
     }
     gltfr_fail(std::string("EXT_structural_metadata ") + pKey + " must be a number or array");
@@ -1406,7 +1408,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
     const JsonValue& classes = gltfr_object(classes_val, "schema.classes");
 
     for (std::size_t ti = 0; ti < tables.size(); ++ti) {
-        const JsonValue& table = gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
+        const JsonValue& table =
+            gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
         const JsonValue* cls_val = gltfr_get(table, "class");
         if (cls_val == nullptr || !cls_val->IsString())
             gltfr_fail("EXT_structural_metadata propertyTable has no class");
@@ -1445,7 +1448,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
             if (pdef_val == nullptr)
                 continue;
             const JsonValue& pdef = gltfr_object(pdef_val, "class.properties." + prop_name);
-            const JsonValue& pval = gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
+            const JsonValue& pval =
+                gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
             const JsonValue* type_val = gltfr_get(pdef, "type");
             if (type_val == nullptr || !type_val->IsString())
                 gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no type");
@@ -1478,9 +1482,9 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                 std::uint64_t stride = 0;
                 const unsigned char* src =
                     gltfr_span(rFile, rBuffers, val_view, 0, 1, nbytes, stride, false);
-                std::vector<std::size_t> shape =
-                    arr_len == 1 ? std::vector<std::size_t>{count}
-                                 : std::vector<std::size_t>{count, arr_len};
+                std::vector<std::size_t> shape = arr_len == 1
+                                                     ? std::vector<std::size_t>{count}
+                                                     : std::vector<std::size_t>{count, arr_len};
                 NDArray out(DType::UInt8, shape);
                 auto* dst = out.As<std::uint8_t>();
                 for (std::size_t i = 0; i < total; ++i)
@@ -1577,9 +1581,9 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
             std::uint64_t stride = 0;
             const unsigned char* src =
                 gltfr_span(rFile, rBuffers, val_view, 0, elem_bytes, count, stride, false);
-            std::vector<std::size_t> shape =
-                total_comp == 1 ? std::vector<std::size_t>{count}
-                                : std::vector<std::size_t>{count, total_comp};
+            std::vector<std::size_t> shape = total_comp == 1
+                                                 ? std::vector<std::size_t>{count}
+                                                 : std::vector<std::size_t>{count, total_comp};
             const JsonValue* norm_j = gltfr_get(pdef, "normalized");
             const bool normalized =
                 norm_j != nullptr && norm_j->IsBool() && norm_j->mBool && !info.mFloat;

@@ -16940,8 +16940,7 @@ struct E57ReadOptions {
 };
 
 /** @brief Read an E57 terrestrial LiDAR point cloud. */
-MESHIOPLUSPLUS_API Mesh read_e57(const std::string& rPath,
-                                 const E57ReadOptions& rE57Options = {},
+MESHIOPLUSPLUS_API Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options = {},
                                  const ReadOptions& rOptions = {});
 
 /** @brief Write a mesh's points as an E57 file (one data3D scan). */
@@ -154673,7 +154672,8 @@ namespace meshioplusplus {
 #ifdef MESHIOPLUSPLUS_HAS_E57
 namespace {
 
-std::array<double, 3> e57_apply_pose(double X, double Y, double Z, const e57::RigidBodyTransform& rP) {
+std::array<double, 3> e57_apply_pose(double X, double Y, double Z,
+                                     const e57::RigidBodyTransform& rP) {
     const double qw = rP.rotation.w;
     const double qx = rP.rotation.x;
     const double qy = rP.rotation.y;
@@ -154827,8 +154827,9 @@ Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options,
     (void)rPath;
     (void)rE57Options;
     (void)rOptions;
-    throw Unsupported("meshio++: e57: reading E57 requires libE57Format "
-                      "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+    throw Unsupported(
+        "meshio++: e57: reading E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
 #endif
 }
 
@@ -154880,8 +154881,9 @@ void write_e57(const std::string& rPath, const Mesh& rMesh) {
 #else
     (void)rPath;
     (void)rMesh;
-    throw Unsupported("meshio++: e57: writing E57 requires libE57Format "
-                      "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+    throw Unsupported(
+        "meshio++: e57: writing E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
 #endif
 }
 
@@ -156682,13 +156684,18 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 joined += (i ? " " : "") + toks[i];
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
-            static constexpr std::string_view kKinds[] = {
-                "scalar per node:",           "vector per node:",
-                "tensor symm per node:",      "tensor asym per node:",
-                "scalar per element:",        "vector per element:",
-                "tensor symm per element:",   "tensor asym per element:",
-                "scalar per measured node:",  "vector per measured node:",
-                "tensor symm per measured node:", "tensor asym per measured node:"};
+            static constexpr std::string_view kKinds[] = {"scalar per node:",
+                                                          "vector per node:",
+                                                          "tensor symm per node:",
+                                                          "tensor asym per node:",
+                                                          "scalar per element:",
+                                                          "vector per element:",
+                                                          "tensor symm per element:",
+                                                          "tensor asym per element:",
+                                                          "scalar per measured node:",
+                                                          "vector per measured node:",
+                                                          "tensor symm per measured node:",
+                                                          "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
@@ -157380,7 +157387,8 @@ std::vector<double> ensight_read_measured_geo(const std::string& rPath,
         (void)rCur.NextRecord();  // description line
         const std::string hdr = rCur.NextRecord();
         if (hdr.find("particle coordinates") == std::string::npos)
-            throw ReadError("EnSight: measured geometry file missing 'particle coordinates' header");
+            throw ReadError(
+                "EnSight: measured geometry file missing 'particle coordinates' header");
         const std::int64_t raw_n = rCur.NextInt();
         if (raw_n < 0 || raw_n > 100000000LL)
             throw ReadError("EnSight: invalid measured particle count");
@@ -157555,9 +157563,11 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                 if (geo_path != first) {
                     EnsightEncoding moved_encoding = encoding;
                     Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
-                    if (moved.NumPoints() != mesh.NumPoints() || moved.PointDim() != mesh.PointDim())
+                    if (moved.NumPoints() != mesh.NumPoints() ||
+                        moved.PointDim() != mesh.PointDim())
                         throw ReadError(
-                            "EnSight: a change_coords_only geometry file holds a different number of "
+                            "EnSight: a change_coords_only geometry file holds a different number "
+                            "of "
                             "points than the first");
                     mesh.AssignPoints(moved.Points());
                 }
@@ -157582,7 +157592,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             }
             meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
         }
-        const std::vector<double> meas_pts = ensight_read_measured_geo(meas_path, measured_encoding);
+        const std::vector<double> meas_pts =
+            ensight_read_measured_geo(meas_path, measured_encoding);
         measured_npts = meas_pts.size() / 3;
         if (measured_npts > 0) {
             NDArray all_pts(DType::Float64, {model_npts + measured_npts, std::size_t{3}});
@@ -157655,7 +157666,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             if (measured_npts == 0)
                 continue;
             std::vector<double> mvals;
-            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp, mvals);
+            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp,
+                                           mvals);
             if (tensor_symm)
                 ensight_swap_tensor_symm_last_two(mvals.data(), measured_npts);
             NDArray arr = ncomp == 1 ? NDArray(DType::Float64, {total_npts})
@@ -171477,7 +171489,8 @@ void GltfSeriesWriter::Write(double Time, const Mesh& rMesh) {
         for (std::size_t c = 0; c < std::min<std::size_t>(dim, 3); ++c) {
             const double v = pv[i * dim + c];
             if (!std::isfinite(v))
-                throw WriteError(std::string(kGltfPrefix) + "non-finite point coordinate in series");
+                throw WriteError(std::string(kGltfPrefix) +
+                                 "non-finite point coordinate in series");
             pts[i * 3 + c] = v;
         }
     }
@@ -172527,7 +172540,8 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
                     const std::string name = "gltf:feature_id:" + label;
                     if (const JsonValue* attr = gltfr_get(fid, "attribute")) {
                         const std::string akey =
-                            "_FEATURE_ID_" + std::to_string(gltfr_uint(*attr, "featureId.attribute"));
+                            "_FEATURE_ID_" +
+                            std::to_string(gltfr_uint(*attr, "featureId.attribute"));
                         consumed_attrs.insert(akey);
                         const JsonValue* aref = attrs.Find(akey);
                         if (aref == nullptr)
@@ -172885,7 +172899,8 @@ std::vector<double> gltfr_sm_read_transform(const JsonValue* pProp, const JsonVa
     if (v->IsNumber())
         return std::vector<double>(TotalComp, v->mNumber);
     if (v->IsArray()) {
-        const auto nums = gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
+        const auto nums =
+            gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
         return nums;
     }
     gltfr_fail(std::string("EXT_structural_metadata ") + pKey + " must be a number or array");
@@ -172916,7 +172931,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
     const JsonValue& classes = gltfr_object(classes_val, "schema.classes");
 
     for (std::size_t ti = 0; ti < tables.size(); ++ti) {
-        const JsonValue& table = gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
+        const JsonValue& table =
+            gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
         const JsonValue* cls_val = gltfr_get(table, "class");
         if (cls_val == nullptr || !cls_val->IsString())
             gltfr_fail("EXT_structural_metadata propertyTable has no class");
@@ -172955,7 +172971,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
             if (pdef_val == nullptr)
                 continue;
             const JsonValue& pdef = gltfr_object(pdef_val, "class.properties." + prop_name);
-            const JsonValue& pval = gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
+            const JsonValue& pval =
+                gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
             const JsonValue* type_val = gltfr_get(pdef, "type");
             if (type_val == nullptr || !type_val->IsString())
                 gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no type");
@@ -172988,9 +173005,9 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                 std::uint64_t stride = 0;
                 const unsigned char* src =
                     gltfr_span(rFile, rBuffers, val_view, 0, 1, nbytes, stride, false);
-                std::vector<std::size_t> shape =
-                    arr_len == 1 ? std::vector<std::size_t>{count}
-                                 : std::vector<std::size_t>{count, arr_len};
+                std::vector<std::size_t> shape = arr_len == 1
+                                                     ? std::vector<std::size_t>{count}
+                                                     : std::vector<std::size_t>{count, arr_len};
                 NDArray out(DType::UInt8, shape);
                 auto* dst = out.As<std::uint8_t>();
                 for (std::size_t i = 0; i < total; ++i)
@@ -173087,9 +173104,9 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
             std::uint64_t stride = 0;
             const unsigned char* src =
                 gltfr_span(rFile, rBuffers, val_view, 0, elem_bytes, count, stride, false);
-            std::vector<std::size_t> shape =
-                total_comp == 1 ? std::vector<std::size_t>{count}
-                                : std::vector<std::size_t>{count, total_comp};
+            std::vector<std::size_t> shape = total_comp == 1
+                                                 ? std::vector<std::size_t>{count}
+                                                 : std::vector<std::size_t>{count, total_comp};
             const JsonValue* norm_j = gltfr_get(pdef, "normalized");
             const bool normalized =
                 norm_j != nullptr && norm_j->IsBool() && norm_j->mBool && !info.mFloat;
@@ -178447,8 +178464,9 @@ void write_laz(const std::string& rPath, const Mesh& rMesh) {
 #else
     (void)rPath;
     (void)rMesh;
-    throw Unsupported("meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
-                      "or meshioplusplus[laz]");
+    throw Unsupported(
+        "meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
+        "or meshioplusplus[laz]");
 #endif
 }
 
@@ -211500,8 +211518,8 @@ std::vector<std::string> nek_split_ws(const std::string& rText) {
     std::vector<std::string> tokens;
     std::size_t i = 0;
     while (i < rText.size()) {
-        while (i < rText.size() && (std::isspace(static_cast<unsigned char>(rText[i])) ||
-                                    rText[i] == '\0'))
+        while (i < rText.size() &&
+               (std::isspace(static_cast<unsigned char>(rText[i])) || rText[i] == '\0'))
             ++i;
         const std::size_t j = i;
         while (i < rText.size() && !std::isspace(static_cast<unsigned char>(rText[i])) &&
@@ -211668,8 +211686,9 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
         num_scalars = (rdcode[spos + 1] - '0') * 10 + (rdcode[spos + 2] - '0');
     }
     if (!has_x)
-        throw ReadError("meshio++: nek5000: .fld file does not contain coordinates ('X' absent "
-                        "from rdcode)");
+        throw ReadError(
+            "meshio++: nek5000: .fld file does not contain coordinates ('X' absent "
+            "from rdcode)");
 
     const bool swap = nek_detect_swap(rIn);
     // Skip element mapping (int32[nel]).
@@ -211681,9 +211700,8 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     if (nx == ny && (ndim == 2 || nx == nz)) {
         const int order = nx - 1;
         for (std::size_t idx = 0; idx < npts_el; ++idx)
-            lex_to_vtk[idx] =
-                static_cast<std::size_t>(lagrange::vtk_tensor_index(
-                    static_cast<int>(idx), order, ndim));
+            lex_to_vtk[idx] = static_cast<std::size_t>(
+                lagrange::vtk_tensor_index(static_cast<int>(idx), order, ndim));
     } else {
         for (std::size_t idx = 0; idx < npts_el; ++idx)
             lex_to_vtk[idx] = idx;
@@ -211713,9 +211731,9 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
     const std::string ctype =
-        (ndim == 2) ? (npts_el == 4 ? std::string("quad") : "quad" + std::to_string(npts_el))
-                    : (npts_el == 8 ? std::string("hexahedron")
-                                    : "hexahedron" + std::to_string(npts_el));
+        (ndim == 2)
+            ? (npts_el == 4 ? std::string("quad") : "quad" + std::to_string(npts_el))
+            : (npts_el == 8 ? std::string("hexahedron") : "hexahedron" + std::to_string(npts_el));
     mesh.AddCellBlock(ctype, std::move(conn));
 
     NDArray t_arr(DType::Float64, {1});
@@ -211812,11 +211830,13 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
         const std::string t = cb.Type();
         if (t == "quad") {
             if (ndim == 3)
-                throw WriteError("meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
             ndim = 2;
         } else if (t == "hexahedron") {
             if (ndim == 2)
-                throw WriteError("meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
             ndim = 3;
         } else {
             throw WriteError("meshio++: nek5000: unsupported cell type '" + t +
@@ -217761,13 +217781,14 @@ std::vector<std::array<double, 3>> foam_cloud_barycentric_to_cartesian(
         if (nf < 3 || pi < 1 || static_cast<std::size_t>(pi) >= nf - 1)
             throw ReadError("OpenFOAM: cloud particle tetPti out of range");
         std::size_t base = 0;
-        if (static_cast<std::size_t>(fi) < base_pts.size() && base_pts[static_cast<std::size_t>(fi)] >= 0)
+        if (static_cast<std::size_t>(fi) < base_pts.size() &&
+            base_pts[static_cast<std::size_t>(fi)] >= 0)
             base = static_cast<std::size_t>(base_pts[static_cast<std::size_t>(fi)]) % nf;
         const std::size_t i1 = base;
         const std::size_t i2 = (base + static_cast<std::size_t>(pi)) % nf;
         const std::size_t i3 = (base + static_cast<std::size_t>(pi) + 1) % nf;
-        const bool is_owner =
-            static_cast<std::size_t>(fi) < raw.mOwner.size() && raw.mOwner[static_cast<std::size_t>(fi)] == ci;
+        const bool is_owner = static_cast<std::size_t>(fi) < raw.mOwner.size() &&
+                              raw.mOwner[static_cast<std::size_t>(fi)] == ci;
         const auto& v0 = cc[static_cast<std::size_t>(ci)];
         const auto& v1 = raw.mPoints[static_cast<std::size_t>(face[i1])];
         const auto& v2 = raw.mPoints[static_cast<std::size_t>(face[is_owner ? i2 : i3])];
@@ -217795,8 +217816,8 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
         for (std::size_t i = 0; i < count; ++i)
             for (std::size_t c = 0; c < 4; ++c) {
                 const char* src = p + (i * 4 + c) * sb;
-                out[i][c] = sb == 4 ? static_cast<double>(read_le<float>(src))
-                                    : read_le<double>(src);
+                out[i][c] =
+                    sb == 4 ? static_cast<double>(read_le<float>(src)) : read_le<double>(src);
             }
         return out;
     }
@@ -217924,9 +217945,9 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
     if (!foam_file_exists(rCloudDir / "tetFacei") || !foam_file_exists(rCloudDir / "tetPti"))
         throw ReadError("OpenFOAM: barycentric `positions` in cloud '" + rCloud +
                         "' require sibling `tetFacei` and `tetPti` files");
-    return foam_cloud_barycentric_to_cartesian(
-        rCaseRoot, bary, celli, read_int_list(rCloudDir / "tetFacei"),
-        read_int_list(rCloudDir / "tetPti"));
+    return foam_cloud_barycentric_to_cartesian(rCaseRoot, bary, celli,
+                                               read_int_list(rCloudDir / "tetFacei"),
+                                               read_int_list(rCloudDir / "tetPti"));
 }
 
 }  // namespace
@@ -222910,9 +222931,9 @@ void pyfr_write_scalar_string(hid_t File, const std::string& rName, const std::s
     H5Tset_size(dtype, std::max<std::size_t>(1, rText.size()));
     H5Tset_strpad(dtype, H5T_STR_NULLPAD);
     h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
-    h5::Hid dset(H5Dcreate2(File, rName.c_str(), dtype, space, H5P_DEFAULT, H5P_DEFAULT,
-                            H5P_DEFAULT),
-                 H5Dclose);
+    h5::Hid dset(
+        H5Dcreate2(File, rName.c_str(), dtype, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+        H5Dclose);
     if (!dset.Valid())
         throw WriteError("meshio++: pyfr: cannot create string dataset '" + rName + "'");
     const std::string padded = rText.empty() ? std::string(1, '\0') : rText;
@@ -223016,8 +223037,8 @@ std::string pyfr_trim(std::string s) {
     return s;
 }
 
-void pyfr_parse_stats(const std::string& rStats, std::vector<std::string>& rFields,
-                      bool& rHasTime, double& rTime) {
+void pyfr_parse_stats(const std::string& rStats, std::vector<std::string>& rFields, bool& rHasTime,
+                      double& rTime) {
     rFields.clear();
     rHasTime = false;
     rTime = 0.0;
@@ -223164,8 +223185,7 @@ Mesh read_pyfr(const std::string& rPath, const PyfrReadOptions& rPyfrOptions,
                 continue;
             if (row.mElem < 0 || static_cast<std::size_t>(row.mElem) >= it->second.second)
                 continue;
-            sides.push_back(
-                {static_cast<std::int64_t>(it->second.first) + row.mElem, row.mFace});
+            sides.push_back({static_cast<std::int64_t>(it->second.first) + row.mElem, row.mFace});
         }
     }
     for (const auto& [bc_name, sides] : bc_sides) {
@@ -223349,8 +223369,8 @@ void write_pyfr(const std::string& rPath, const Mesh& rMesh) {
             const hsize_t dim = rows.size();
             h5::Hid space(H5Screate_simple(1, &dim, nullptr), H5Sclose);
             const std::string dname = "bcon_" + reg.mName + "_p" + std::to_string(part);
-            h5::Hid dset(H5Dcreate2(file, dname.c_str(), bcon_type, space, H5P_DEFAULT,
-                                    H5P_DEFAULT, H5P_DEFAULT),
+            h5::Hid dset(H5Dcreate2(file, dname.c_str(), bcon_type, space, H5P_DEFAULT, H5P_DEFAULT,
+                                    H5P_DEFAULT),
                          H5Dclose);
             if (!dset.Valid() ||
                 H5Dwrite(dset, bcon_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, rows.data()) < 0)
@@ -236845,8 +236865,8 @@ UgFile ug_scan(int Ncid) {
     const std::string vol_dim = ug_att(Ncid, topo, "volume_dimension");
     const std::string vols = ug_att(Ncid, topo, "volume_node_connectivity");
     if (!vols.empty())
-        f.mVolumeDim = vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0)
-                                       : ug_dimid(Ncid, vol_dim);
+        f.mVolumeDim =
+            vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0) : ug_dimid(Ncid, vol_dim);
     const std::string face_dim = ug_att(Ncid, topo, "face_dimension");
     const std::string faces = ug_att(Ncid, topo, "face_node_connectivity");
     if (!faces.empty())
@@ -236904,26 +236924,25 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
             case 0:
                 if (NodeCount != 4)
                     throw ReadError("meshio++: ugrid_nc: tetrahedron volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "tetra";
             case 1:
                 if (NodeCount != 6)
-                    throw ReadError("meshio++: ugrid_nc: wedge volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                    throw ReadError("meshio++: ugrid_nc: wedge volume " + std::to_string(RowIndex) +
+                                    " has " + std::to_string(NodeCount) + " nodes");
                 return "wedge";
             case 2:
                 if (NodeCount != 8)
                     throw ReadError("meshio++: ugrid_nc: hexahedron volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "hexahedron";
             case 3:
                 if (NodeCount != 5)
                     throw ReadError("meshio++: ugrid_nc: pyramid volume " +
-                                    std::to_string(RowIndex) + " has " +
-                                    std::to_string(NodeCount) + " nodes");
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
                 return "pyramid";
             default:
                 throw ReadError("meshio++: ugrid_nc: unsupported volume_shape_type " +
@@ -236932,10 +236951,14 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
         }
     }
     switch (NodeCount) {
-        case 4: return "tetra";
-        case 5: return "pyramid";
-        case 6: return "wedge";
-        case 8: return "hexahedron";
+        case 4:
+            return "tetra";
+        case 5:
+            return "pyramid";
+        case 6:
+            return "wedge";
+        case 8:
+            return "hexahedron";
         default:
             throw ReadError("meshio++: ugrid_nc: volume " + std::to_string(RowIndex) + " has " +
                             std::to_string(NodeCount) +
@@ -237317,8 +237340,8 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     const int fill = -1, zero = 0;
     if (!out.mVolumeBlocks.empty()) {
         ug_check(nc_def_dim(Ncid, "nmesh_volume", num_volumes, &out.mVolumeDim), "def_dim", true);
-        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim),
-                 "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim), "def_dim",
+                 true);
         const int vdims[2] = {out.mVolumeDim, max_vol_dim};
         ug_check(nc_def_var(Ncid, "mesh_volume_nodes", NC_INT, 2, vdims, &vol_var), "def_var",
                  true);
@@ -237338,11 +237361,10 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     }
     if (!out.mFaceBlocks.empty()) {
         ug_check(nc_def_dim(Ncid, "nmesh_face", num_faces, &out.mFaceDim), "def_dim", true);
-        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim),
-                 "def_dim", true);
-        const int fdims[2] = {out.mFaceDim, max_face_dim};
-        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var",
+        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim), "def_dim",
                  true);
+        const int fdims[2] = {out.mFaceDim, max_face_dim};
+        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
         ug_check(nc_def_var_fill(Ncid, face_var, 0, &fill), "def_var_fill", true);
         text(face_var, "cf_role", "face_node_connectivity");
         ug_check(nc_put_att_int(Ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
@@ -237354,8 +237376,7 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
         ug_check(nc_def_dim(Ncid, "nmesh_edge", num_edges, &out.mEdgeDim), "def_dim", true);
         ug_check(nc_def_dim(Ncid, "Two", 2, &two_dim), "def_dim", true);
         const int edims[2] = {out.mEdgeDim, two_dim};
-        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var",
-                 true);
+        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
         text(edge_var, "cf_role", "edge_node_connectivity");
         ug_check(nc_put_att_int(Ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
@@ -237543,7 +237564,8 @@ void UgridNcSeriesWriter::WritePointsCells(const Mesh& rMesh) {
         throw WriteError("meshio++: ugrid_nc: WritePointsCells has already been called");
     ug_check(nc_create(mImpl->mPath.c_str(), NC_CLOBBER | NC_NETCDF4, &mImpl->mNcid), "create",
              true);
-    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time", true);
+    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time",
+             true);
     ug_check(nc_def_var(mImpl->mNcid, "time", NC_DOUBLE, 1, &mImpl->mTimeDim, &mImpl->mTimeVar),
              "def_var time", true);
     ug_check(nc_put_att_text(mImpl->mNcid, mImpl->mTimeVar, "standard_name", 4, "time"),
@@ -237560,8 +237582,8 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
     ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray arr = rMesh.PointData(name);
-        const int vid = mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node",
-                                                  mImpl->mTopo.mNodeDim, arr);
+        const int vid =
+            mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
         mImpl->WriteStepSlice(vid, step, arr);
     }
     for (const std::string& name : rMesh.CellDataNames()) {
@@ -237582,9 +237604,9 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
         }
         if (!fparts.empty()) {
             const NDArray arr = ug_concat(fparts);
-            const int vid = mImpl->GetOrDefineStepVar(
-                name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"), "face",
-                mImpl->mTopo.mFaceDim, arr);
+            const int vid =
+                mImpl->GetOrDefineStepVar(name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"),
+                                          "face", mImpl->mTopo.mFaceDim, arr);
             mImpl->WriteStepSlice(vid, step, arr);
         }
         if (!eparts.empty()) {
@@ -237603,11 +237625,17 @@ void UgridNcSeriesWriter::WriteStep(double Time, const Mesh& rMesh) {
     WriteData(Time, rMesh);
 }
 
-void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) { WriteStep(Time, rMesh); }
+void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    WriteStep(Time, rMesh);
+}
 
-void UgridNcSeriesWriter::Finalize() { Close(); }
+void UgridNcSeriesWriter::Finalize() {
+    Close();
+}
 
-void UgridNcSeriesWriter::Close() { mImpl->Close(); }
+void UgridNcSeriesWriter::Close() {
+    mImpl->Close();
+}
 
 }  // namespace meshioplusplus
 
@@ -306948,13 +306976,12 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                    rOp == "PointDataToCellData" || rOp == "CellDataToPointData" ||
                    rOp == "Gradient" || rOp == "Hessian" || rOp == "TensorInvariants" ||
                    rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
-                   rOp == "Transform" ||
-                   rOp == "Regions" || rOp == "Quality" || rOp == "FvmQuality" ||
-                   rOp == "CheckConformity" || rOp == "CheckTetrahedra" || rOp == "EstimateError" ||
-                   rOp == "ErrorSize" || rOp == "SurfaceDistance" || rOp == "Deviation" ||
-                   rOp == "Thickness" || rOp == "ComputeCurvature" || rOp == "ComputeNormals" ||
-                   rOp == "ComputePointNormals" || rOp == "CriticalPoints" || rOp == "Eigenmodes" ||
-                   rOp == "SpectralDescriptors";
+                   rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
+                   rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
+                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
+                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
+                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
+                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
         };
         if (!pipe_preserves_structured(step.mOp)) {
             std::vector<std::string> drop_keys;
@@ -326816,17 +326843,19 @@ bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy)
         rFormat == "femap" || rFormat == "frd" || rFormat == "radioss_th" ||
         rFormat == "nastran_op2" || rFormat == "lsdyna_binout" || rFormat == "abaqus_fil" ||
         rFormat == "nastran_h5" || rFormat == "radioss_anim" || rFormat == "xplt" ||
-        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" ||
-        rFormat == "ansys_rst" || rFormat == "lsdyna_d3plot" || rFormat == "openfoam" ||
-        rFormat == "unv" || rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot" ||
-        rFormat == "gltf") {
+        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" || rFormat == "ansys_rst" ||
+        rFormat == "lsdyna_d3plot" || rFormat == "openfoam" || rFormat == "unv" ||
+        rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot" || rFormat == "gltf") {
         rWhy.clear();
         return true;
     }
-    rWhy = "meshio++: sequence: format '" + rFormat +
-           "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
-           "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', 'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', 'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med', 'gltf', 'ugrid_nc' and 'exodus' can); "
-           "write one file per step with an Output path containing '{step}' instead";
+    rWhy =
+        "meshio++: sequence: format '" + rFormat +
+        "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
+        "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', "
+        "'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', "
+        "'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med', 'gltf', 'ugrid_nc' and 'exodus' can); "
+        "write one file per step with an Output path containing '{step}' instead";
     return false;
 }
 

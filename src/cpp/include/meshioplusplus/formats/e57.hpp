@@ -44,8 +44,7 @@ struct E57ReadOptions {
 };
 
 /** @brief Read an E57 terrestrial LiDAR point cloud. */
-MESHIOPLUSPLUS_API Mesh read_e57(const std::string& rPath,
-                                 const E57ReadOptions& rE57Options = {},
+MESHIOPLUSPLUS_API Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options = {},
                                  const ReadOptions& rOptions = {});
 
 /** @brief Write a mesh's points as an E57 file (one data3D scan). */

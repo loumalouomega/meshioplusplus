@@ -226,9 +226,9 @@ void pyfr_write_scalar_string(hid_t File, const std::string& rName, const std::s
     H5Tset_size(dtype, std::max<std::size_t>(1, rText.size()));
     H5Tset_strpad(dtype, H5T_STR_NULLPAD);
     h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
-    h5::Hid dset(H5Dcreate2(File, rName.c_str(), dtype, space, H5P_DEFAULT, H5P_DEFAULT,
-                            H5P_DEFAULT),
-                 H5Dclose);
+    h5::Hid dset(
+        H5Dcreate2(File, rName.c_str(), dtype, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+        H5Dclose);
     if (!dset.Valid())
         throw WriteError("meshio++: pyfr: cannot create string dataset '" + rName + "'");
     const std::string padded = rText.empty() ? std::string(1, '\0') : rText;
@@ -332,8 +332,8 @@ std::string pyfr_trim(std::string s) {
     return s;
 }
 
-void pyfr_parse_stats(const std::string& rStats, std::vector<std::string>& rFields,
-                      bool& rHasTime, double& rTime) {
+void pyfr_parse_stats(const std::string& rStats, std::vector<std::string>& rFields, bool& rHasTime,
+                      double& rTime) {
     rFields.clear();
     rHasTime = false;
     rTime = 0.0;
@@ -480,8 +480,7 @@ Mesh read_pyfr(const std::string& rPath, const PyfrReadOptions& rPyfrOptions,
                 continue;
             if (row.mElem < 0 || static_cast<std::size_t>(row.mElem) >= it->second.second)
                 continue;
-            sides.push_back(
-                {static_cast<std::int64_t>(it->second.first) + row.mElem, row.mFace});
+            sides.push_back({static_cast<std::int64_t>(it->second.first) + row.mElem, row.mFace});
         }
     }
     for (const auto& [bc_name, sides] : bc_sides) {
@@ -665,8 +664,8 @@ void write_pyfr(const std::string& rPath, const Mesh& rMesh) {
             const hsize_t dim = rows.size();
             h5::Hid space(H5Screate_simple(1, &dim, nullptr), H5Sclose);
             const std::string dname = "bcon_" + reg.mName + "_p" + std::to_string(part);
-            h5::Hid dset(H5Dcreate2(file, dname.c_str(), bcon_type, space, H5P_DEFAULT,
-                                    H5P_DEFAULT, H5P_DEFAULT),
+            h5::Hid dset(H5Dcreate2(file, dname.c_str(), bcon_type, space, H5P_DEFAULT, H5P_DEFAULT,
+                                    H5P_DEFAULT),
                          H5Dclose);
             if (!dset.Valid() ||
                 H5Dwrite(dset, bcon_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, rows.data()) < 0)

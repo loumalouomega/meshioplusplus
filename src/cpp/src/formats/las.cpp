@@ -547,8 +547,9 @@ void write_laz(const std::string& rPath, const Mesh& rMesh) {
 #else
     (void)rPath;
     (void)rMesh;
-    throw Unsupported("meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
-                      "or meshioplusplus[laz]");
+    throw Unsupported(
+        "meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
+        "or meshioplusplus[laz]");
 #endif
 }
 

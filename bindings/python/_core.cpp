@@ -9362,17 +9362,16 @@ PYBIND11_MODULE(_core, m) {
     m.attr("__has_laz__") = false;
 #endif
     core_def_write(m, "e57_write", &meshioplusplus::write_e57);
-    m.def(
-        "e57_read",
-        guard_read("e57",
-                   [](const std::string& path, int scan, bool apply_pose) {
-                       meshioplusplus::E57ReadOptions eopts;
-                       eopts.mScan = scan;
-                       eopts.mApplyPose = apply_pose;
-                       return meshioplusplus_py::mesh_to_py(core_nogil(
-                           [&] { return meshioplusplus::read_e57(path, eopts); }));
-                   }),
-        py::arg("path"), py::arg("scan") = -1, py::arg("apply_pose") = true);
+    m.def("e57_read",
+          guard_read("e57",
+                     [](const std::string& path, int scan, bool apply_pose) {
+                         meshioplusplus::E57ReadOptions eopts;
+                         eopts.mScan = scan;
+                         eopts.mApplyPose = apply_pose;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_e57(path, eopts); }));
+                     }),
+          py::arg("path"), py::arg("scan") = -1, py::arg("apply_pose") = true);
 #ifdef MESHIOPLUSPLUS_HAS_E57
     m.attr("__has_e57__") = true;
 #else
@@ -11081,16 +11080,15 @@ finalizes.
         py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
         py::arg("time_step") = 0);
     core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
-    m.def(
-        "pyfr_read",
-        guard_read("pyfr",
-                   [](const std::string& path, const std::string& solution) {
-                       meshioplusplus::PyfrReadOptions popts;
-                       popts.mSolution = solution;
-                       return meshioplusplus_py::mesh_to_py(core_nogil(
-                           [&] { return meshioplusplus::read_pyfr(path, popts); }));
-                   }),
-        py::arg("path"), py::arg("solution") = "");
+    m.def("pyfr_read",
+          guard_read("pyfr",
+                     [](const std::string& path, const std::string& solution) {
+                         meshioplusplus::PyfrReadOptions popts;
+                         popts.mSolution = solution;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_pyfr(path, popts); }));
+                     }),
+          py::arg("path"), py::arg("solution") = "");
 
     // Transient (time-series) VTKHDF -- the C++ `VtkhdfTimeSeriesWriter`, exposed
     // explicitly like `XdmfTimeSeriesWriter` above (no shim swap under the Python
@@ -11481,10 +11479,11 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     // Nek5000 / NekRS binary .re2 mesh and #std .fld field format.
     core_def_write(m, "nek5000_write", &meshioplusplus::write_nek5000);
     m.def("nek5000_read",
-          guard_read("nek5000", [](const std::string& path) {
-              return meshioplusplus_py::mesh_to_py(
-                  core_nogil([&] { return meshioplusplus::read_nek5000(path); }));
-          }),
+          guard_read("nek5000",
+                     [](const std::string& path) {
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_nek5000(path); }));
+                     }),
           py::arg("path"));
 
     // Ansys/Fluent writer / reader (.msh, ascii + binary).
@@ -11820,18 +11819,17 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     // glTF reader: a general glTF 2.0 / GLB reader; `weld` merges the vertices
     // the writer split per smooth fan.
     m.def("gltf_read",
-          guard_read(
-              "gltf",
-              [](const std::string& path, bool points_only, py::object arrays, bool weld,
-                 int time_step) {
-                  meshioplusplus::GltfReadOptions gopts;
-                  gopts.mWeld = weld;
-                  return meshioplusplus_py::mesh_to_py(core_nogil(
-                      [&, opts = core_read_options(points_only, arrays, time_step, py::none(),
-                                                   false)] {
-                          return meshioplusplus::read_gltf(path, gopts, opts);
-                      }));
-              }),
+          guard_read("gltf",
+                     [](const std::string& path, bool points_only, py::object arrays, bool weld,
+                        int time_step) {
+                         meshioplusplus::GltfReadOptions gopts;
+                         gopts.mWeld = weld;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&, opts = core_read_options(points_only, arrays, time_step,
+                                                                     py::none(), false)] {
+                                 return meshioplusplus::read_gltf(path, gopts, opts);
+                             }));
+                     }),
           py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
           py::arg("weld") = false, py::arg("time_step") = 0);
 
