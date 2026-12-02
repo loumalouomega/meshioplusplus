@@ -11011,9 +11011,8 @@ val bake_texture_js(const val& rMeshObj, const val& rOptions) {
         out.set("mesh", mesh_to_val(r.mMesh));
         val img = val::global("Uint8ClampedArray").new_(static_cast<std::size_t>(r.mImage.Size()));
         if (r.mImage.Size() > 0) {
-            img.call<void>("set", val(emscripten::typed_memory_view(
-                                      r.mImage.Size(),
-                                      reinterpret_cast<const std::uint8_t*>(r.mImage.RawData()))));
+            img.call<void>("set", val(emscripten::typed_memory_view(r.mImage.Size(),
+                                                                    r.mImage.As<std::uint8_t>())));
         }
         out.set("image", img);
         out.set("width", static_cast<double>(o.mWidth));
