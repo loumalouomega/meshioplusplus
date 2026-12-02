@@ -1113,6 +1113,7 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 }
                 curve = st.Ent(
                     "B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) + ",(" +
+                    // NOLINTNEXTLINE(performance-inefficient-string-concatenation): one STEP line built once per curve; clarity over a chain of appends
                     pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots + "),.UNSPECIFIED.)");
                 // Between two network faces, the curve with its p-curve on
                 // each (v17.12.0): a SURFACE_CURVE, the 3-D curve the master.

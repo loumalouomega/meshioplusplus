@@ -281,6 +281,7 @@ void ts_recursive_lattice(const TsType& rType, std::int64_t Levels, TsLattice& r
     const auto corners = ts_reference_corners(rType.mBase);
     const int nc = rType.mNumCorners;
     std::vector<int> cells;
+    cells.reserve(static_cast<std::size_t>(nc));
     for (int i = 0; i < nc; ++i)
         cells.push_back(get_index(corners[static_cast<std::size_t>(i)]));
     for (std::int64_t level = 0; level < Levels; ++level) {

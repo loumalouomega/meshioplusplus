@@ -2086,6 +2086,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::snprintf(buf, sizeof(buf), "%10zu%10zu", ints.size(), reals.size());
             f << buf;
             for (std::int64_t inner_v : ints) {
+                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
@@ -2143,6 +2144,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                     break;
             }
             for (std::int64_t inner_v : r10) {
+                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }

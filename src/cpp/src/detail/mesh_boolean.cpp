@@ -366,6 +366,7 @@ public:
                         Orient(c, d, A) * Orient(c, d, B) >= 0)
                         continue;
                     // The triangle across (c, d): (d, c, y).
+                    // NOLINTNEXTLINE(modernize-loop-convert): the loop also writes the element it indexes
                     for (std::size_t inner_u = 0; inner_u < mT.size(); ++inner_u) {
                         int y = -1;
                         for (int f = 0; f < 3; ++f)

@@ -55117,8 +55117,8 @@ template <int D>
 MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambient, double& rDet,
                                             double* pK) {
     static_assert(D >= 1 && D <= 3, "a segment, a triangle or a tetrahedron");
-    constexpr auto kDim = static_cast<std::size_t>(D);
-    double g[kDim][kDim];
+    constexpr auto dim_size = static_cast<std::size_t>(D);
+    double g[dim_size][dim_size];
     for (int i = 0; i < D; ++i)
         for (int j = 0; j < D; ++j) {
             double s = 0.0;
@@ -55127,7 +55127,7 @@ MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambien
                      pE[static_cast<std::size_t>(3 * j) + a];
             g[i][j] = s;
         }
-    double inv[kDim][kDim];
+    double inv[dim_size][dim_size];
     double det = 0.0;
     if constexpr (D == 1) {
         det = g[0][0];
@@ -110308,6 +110308,7 @@ public:
                         Orient(c, d, A) * Orient(c, d, B) >= 0)
                         continue;
                     // The triangle across (c, d): (d, c, y).
+                    // NOLINTNEXTLINE(modernize-loop-convert): the loop also writes the element it indexes
                     for (std::size_t inner_u = 0; inner_u < mT.size(); ++inner_u) {
                         int y = -1;
                         for (int f = 0; f < 3; ++f)
@@ -127212,6 +127213,7 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 }
                 curve = st.Ent(
                     "B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) + ",(" +
+                    // NOLINTNEXTLINE(performance-inefficient-string-concatenation): one STEP line built once per curve; clarity over a chain of appends
                     pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots + "),.UNSPECIFIED.)");
                 // Between two network faces, the curve with its p-curve on
                 // each (v17.12.0): a SURFACE_CURVE, the 3-D curve the master.
@@ -135900,6 +135902,7 @@ void vtub_decode_groups_window(const std::array<int8_t, 256>& rInv, const char* 
         unsigned n = 0;
         int got = 0;
         while (got < 4 && at < len) {
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
             const int v = rInv[static_cast<unsigned char>(pS[at++])];
             if (v < 0)
                 continue;
@@ -136331,6 +136334,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::uint64_t total = read_uint_le(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
+    // NOLINTNEXTLINE(modernize-return-braced-init-list): the named vector type states the byte element type
     return std::vector<unsigned char>(
         all.begin() + static_cast<std::int64_t>(hsz),
         all.begin() + static_cast<std::int64_t>(hsz) + static_cast<std::int64_t>(total));
@@ -159027,7 +159031,7 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         std::size_t total_faces = 0;
         for (const auto& fb : face_blocks)
             total_faces += fb.second.size();
-        int inner_d_blk, d_face;
+        int inner_d_blk = 0, d_face = 0;
         check(nc_def_dim(ncid, "num_fa_blk", face_blocks.size(), &inner_d_blk), "num_fa_blk", true);
         check(nc_def_dim(ncid, "num_face", total_faces, &d_face), "num_face", true);
         for (std::size_t j = 0; j < face_blocks.size(); ++j) {
@@ -163168,6 +163172,7 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
                     order
                         ? static_cast<std::size_t>(order->mFromMeshio[static_cast<std::size_t>(j)])
                         : std::size_t(j);
+                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
                 std::snprintf(
                     buf, sizeof(buf), "%8lld",
                     static_cast<long long>(indices[r * static_cast<std::size_t>(lnn) + src] + 1));
@@ -182199,10 +182204,12 @@ public:
                         {mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
                 } else if (family == kD3wSolid && type == "hexahedron20") {
                     nodes.assign(row, row + 8);
+                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
                     mExtra20.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 20)});
                 } else if (family == kD3wSolid && type == "hexahedron27") {
                     nodes.assign(row, row + 8);
+                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
                     mExtra27.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 27)});
                 } else if (family == kD3wSolid || family == kD3wTshell) {
@@ -224288,6 +224295,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             std::array<double, 3> n{};
             if (nrm) {
                 for (int c = 0; c < 3; ++c)
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
                     n[static_cast<std::size_t>(c)] = (*nrm)[r * 3 + static_cast<std::size_t>(c)];
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
@@ -230877,6 +230885,7 @@ void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
             if (!seg_ref.empty()) {
                 fh << " ";
                 if (seg_values)
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
                     detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
                 else
                     fh << "0";
@@ -234341,6 +234350,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::snprintf(buf, sizeof(buf), "%10zu%10zu", ints.size(), reals.size());
             f << buf;
             for (std::int64_t inner_v : ints) {
+                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
@@ -234398,6 +234408,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                     break;
             }
             for (std::int64_t inner_v : r10) {
+                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
@@ -242006,6 +242017,7 @@ void translate_mixed(const NDArray& rFlat, Mesh& rMesh) {
                             detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
                     else
                         dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
                             static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
                 }
             });
@@ -247573,6 +247585,7 @@ void AdvRemesher::ReadTags(
             lists[detail::tri_key(t[static_cast<std::size_t>(f[0])],
                                   t[static_cast<std::size_t>(f[1])],
                                   t[static_cast<std::size_t>(f[2])])]
+                // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
                 .push_back(
                     {static_cast<std::int32_t>(r), rClassOfCell[static_cast<std::size_t>(cell)]});
         }
@@ -330357,6 +330370,7 @@ void ts_recursive_lattice(const TsType& rType, std::int64_t Levels, TsLattice& r
     const auto corners = ts_reference_corners(rType.mBase);
     const int nc = rType.mNumCorners;
     std::vector<int> cells;
+    cells.reserve(static_cast<std::size_t>(nc));
     for (int i = 0; i < nc; ++i)
         cells.push_back(get_index(corners[static_cast<std::size_t>(i)]));
     for (std::int64_t level = 0; level < Levels; ++level) {

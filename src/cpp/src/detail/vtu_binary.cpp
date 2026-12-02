@@ -133,6 +133,7 @@ void vtub_decode_groups_window(const std::array<int8_t, 256>& rInv, const char* 
         unsigned n = 0;
         int got = 0;
         while (got < 4 && at < len) {
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
             const int v = rInv[static_cast<unsigned char>(pS[at++])];
             if (v < 0)
                 continue;
@@ -564,6 +565,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::uint64_t total = read_uint_le(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
+    // NOLINTNEXTLINE(modernize-return-braced-init-list): the named vector type states the byte element type
     return std::vector<unsigned char>(
         all.begin() + static_cast<std::int64_t>(hsz),
         all.begin() + static_cast<std::int64_t>(hsz) + static_cast<std::int64_t>(total));

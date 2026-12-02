@@ -441,6 +441,7 @@ void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
             if (!seg_ref.empty()) {
                 fh << " ";
                 if (seg_values)
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
                     detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
                 else
                     fh << "0";

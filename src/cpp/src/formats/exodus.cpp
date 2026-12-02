@@ -1548,7 +1548,7 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         std::size_t total_faces = 0;
         for (const auto& fb : face_blocks)
             total_faces += fb.second.size();
-        int inner_d_blk, d_face;
+        int inner_d_blk = 0, d_face = 0;
         check(nc_def_dim(ncid, "num_fa_blk", face_blocks.size(), &inner_d_blk), "num_fa_blk", true);
         check(nc_def_dim(ncid, "num_face", total_faces, &d_face), "num_face", true);
         for (std::size_t j = 0; j < face_blocks.size(); ++j) {

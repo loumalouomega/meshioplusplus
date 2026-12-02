@@ -2250,10 +2250,12 @@ public:
                         {mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
                 } else if (family == kD3wSolid && type == "hexahedron20") {
                     nodes.assign(row, row + 8);
+                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
                     mExtra20.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 20)});
                 } else if (family == kD3wSolid && type == "hexahedron27") {
                     nodes.assign(row, row + 8);
+                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
                     mExtra27.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 27)});
                 } else if (family == kD3wSolid || family == kD3wTshell) {
