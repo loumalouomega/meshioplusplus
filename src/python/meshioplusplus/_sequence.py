@@ -134,6 +134,7 @@ _SERIES_WRITERS = (
     "tecplot",
     "med",
     "gltf",
+    "ugrid_nc",
 )
 
 # The formats whose step COUNT can be discovered, so a bare `convert in.X
@@ -233,6 +234,7 @@ _TIME_CAPABLE_READERS = (
     "vtx",
     "szplt",
     "gltf",
+    "ugrid_nc",
 )
 
 # Formats whose "file" is a DIRECTORY. A glob must keep those entries, which
@@ -1092,6 +1094,14 @@ def write_sequence(path, steps, *, file_format=None, **write_kwargs):
         with SeriesWriter(path, **write_kwargs) as writer:
             for time, mesh in steps:
                 writer.write(time, mesh)
+        return [str(path)]
+
+    if fmt == "ugrid_nc":
+        from .ugrid_nc import SeriesWriter
+
+        with SeriesWriter(path) as writer:
+            for time, mesh in steps:
+                writer.write_step(time, mesh)
         return [str(path)]
 
     if fmt == "gid":

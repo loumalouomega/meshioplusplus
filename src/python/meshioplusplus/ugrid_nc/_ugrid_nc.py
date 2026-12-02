@@ -116,17 +116,16 @@ def _scan(nc):
             "file is not a UGRID mesh"
         )
     tvar = nc.variables[topo]
-    if _int_att(tvar, "topology_dimension", 2) == 3:
-        raise ReadError(
-            f"meshio++: ugrid_nc: '{topo}' is a volume (3-D) topology; meshio++ reads "
-            "1-D and 2-D UGRID meshes"
-        )
     coords = (_att(tvar, "node_coordinates") or "").split()
     if len(coords) < 2:
         raise ReadError(
             f"meshio++: ugrid_nc: '{topo}' needs at least two node_coordinates"
         )
     node_dim = _var(nc, coords[0]).dimensions[0]
+    vols = _att(tvar, "volume_node_connectivity")
+    vol_dim = None
+    if vols:
+        vol_dim = _att(tvar, "volume_dimension") or _var(nc, vols).dimensions[0]
     faces = _att(tvar, "face_node_connectivity")
     face_dim = None
     if faces:
@@ -141,7 +140,7 @@ def _scan(nc):
             continue
         _named_dims(vname, var)
         dims = var.dimensions
-        if len(dims) >= 2 and dims[0] not in (node_dim, face_dim, edge_dim):
+        if len(dims) >= 2 and dims[0] not in (node_dim, vol_dim, face_dim, edge_dim):
             time_dim = dims[0]
             break
     times = []
@@ -153,7 +152,35 @@ def _scan(nc):
             ]
         else:
             times = [float(k) for k in range(n)]
-    return topo, coords, node_dim, face_dim, edge_dim, time_dim, times
+    return topo, coords, node_dim, vol_dim, face_dim, edge_dim, time_dim, times
+
+
+def _volume_cell_type(node_count, shape_code, row_index):
+    if shape_code is not None:
+        table = {
+            0: ("tetra", 4),
+            1: ("wedge", 6),
+            2: ("hexahedron", 8),
+            3: ("pyramid", 5),
+        }
+        if shape_code not in table:
+            raise ReadError(
+                f"meshio++: ugrid_nc: unsupported volume_shape_type {shape_code} at "
+                f"volume {row_index}"
+            )
+        ctype, expected = table[shape_code]
+        if node_count != expected:
+            raise ReadError(
+                f"meshio++: ugrid_nc: {ctype} volume {row_index} has {node_count} nodes"
+            )
+        return ctype
+    by_count = {4: "tetra", 5: "pyramid", 6: "wedge", 8: "hexahedron"}
+    if node_count not in by_count:
+        raise ReadError(
+            f"meshio++: ugrid_nc: volume {row_index} has {node_count} nodes "
+            "(expected 4, 5, 6, or 8 for tetra/pyramid/wedge/hexahedron)"
+        )
+    return by_count[node_count]
 
 
 def _grid_mapping_crs(nc, coord):
@@ -199,7 +226,7 @@ def _pad(like, rows):
 def time_values(filename):
     nc4 = _netcdf4()
     with nc4.Dataset(str(filename), "r") as nc:
-        return _scan(nc)[6]
+        return _scan(nc)[7]
 
 
 def read(filename, time_step=0):
@@ -211,7 +238,7 @@ def read(filename, time_step=0):
             f"meshio++: ugrid_nc: cannot open '{filename}': {exc}"
         ) from None
     with nc:
-        topo, coords, node_dim, face_dim, edge_dim, time_dim, times = _scan(nc)
+        topo, coords, node_dim, vol_dim, face_dim, edge_dim, time_dim, times = _scan(nc)
         tvar = nc.variables[topo]
         nn = len(nc.dimensions[node_dim])
         points = np.zeros((nn, 3))
@@ -225,7 +252,33 @@ def read(filename, time_step=0):
                     f"mesh needs {nn}"
                 )
             points[:, c] = values
-        cells, face_blocks = [], []
+        cells, vol_blocks, face_blocks = [], [], []
+        vols = _att(tvar, "volume_node_connectivity")
+        if vols:
+            vrows = _connectivity(nc, vols, vol_dim, nn)
+            shape_var = _att(tvar, "volume_shape_type")
+            shape_codes = None
+            if shape_var and vrows:
+                sv = _var(nc, shape_var)
+                sv.set_auto_mask(False)
+                shape_codes = np.asarray(sv[:], dtype=np.int64).reshape(-1)
+                if len(shape_codes) != len(vrows):
+                    raise ReadError(
+                        f"meshio++: ugrid_nc: '{shape_var}' holds {len(shape_codes)} "
+                        f"values, expected {len(vrows)}"
+                    )
+            by_type = {}
+            for r, row in enumerate(vrows):
+                code = int(shape_codes[r]) if shape_codes is not None else None
+                ctype = _volume_cell_type(len(row), code, r)
+                by_type.setdefault(ctype, []).append(r)
+            for ctype in ("tetra", "pyramid", "wedge", "hexahedron"):
+                idx = by_type.get(ctype)
+                if not idx:
+                    continue
+                data = np.asarray([vrows[r] for r in idx], dtype=np.int64)
+                cells.append(CellBlock(ctype, data))
+                vol_blocks.append(np.asarray(idx, dtype=np.int64))
         faces = _att(tvar, "face_node_connectivity")
         rows = _connectivity(nc, faces, face_dim, nn) if faces else []
         by_count = {}
@@ -259,8 +312,19 @@ def read(filename, time_step=0):
             ).copy()
         if times:
             field_data["meshio:time"] = np.array([times[step]])
-        point_data, face_data, edge_data = {}, {}, {}
-        locations = {"node": node_dim, "face": face_dim, "edge": edge_dim}
+        point_data, vol_data, face_data, edge_data = {}, {}, {}, {}
+        locations = {
+            "node": node_dim,
+            "volume": vol_dim,
+            "face": face_dim,
+            "edge": edge_dim,
+        }
+        buckets = {
+            "node": point_data,
+            "volume": vol_data,
+            "face": face_data,
+            "edge": edge_data,
+        }
         for vname, var in nc.variables.items():
             if _att(var, "mesh") != topo:
                 continue
@@ -284,14 +348,20 @@ def read(filename, time_step=0):
             data = (
                 data.reshape(data.shape[0]) if width == 1 else data.reshape(-1, width)
             )
-            {"node": point_data, "face": face_data, "edge": edge_data}[location][
-                name
-            ] = data
+            buckets[location][name] = data
         cell_data = {}
-        names = list(face_data) + [n for n in edge_data if n not in face_data]
-        for name in sorted(names):
-            like = face_data[name] if name in face_data else edge_data[name]
+        names = sorted(set(vol_data) | set(face_data) | set(edge_data))
+        for name in names:
+            like = (
+                vol_data[name]
+                if name in vol_data
+                else face_data[name] if name in face_data else edge_data[name]
+            )
             blocks = [
+                vol_data[name][idx] if name in vol_data else _pad(like, len(idx))
+                for idx in vol_blocks
+            ]
+            blocks += [
                 face_data[name][idx] if name in face_data else _pad(like, len(idx))
                 for idx in face_blocks
             ]
@@ -313,84 +383,123 @@ def _sanitize(name):
     return out
 
 
-def write(filename, mesh):
-    nc4 = _netcdf4()
-    face_blocks, line_blocks = [], []
+_VOLUME_SHAPE_CODES = {"tetra": 0, "wedge": 1, "hexahedron": 2, "pyramid": 3}
+
+
+def _write_topology(nc, mesh):
+    vol_blocks, face_blocks, line_blocks = [], [], []
     for b, block in enumerate(mesh.cells):
-        if block.type in ("triangle", "quad", "polygon"):
+        if block.type in _VOLUME_SHAPE_CODES:
+            vol_blocks.append(b)
+        elif block.type in ("triangle", "quad", "polygon"):
             face_blocks.append(b)
         elif block.type == "line":
             line_blocks.append(b)
         else:
             raise WriteError(
-                f"meshio++: ugrid_nc: a '{block.type}' block has no UGRID 1-D or 2-D "
-                "topology; write triangles, quads, polygons and lines"
+                f"meshio++: ugrid_nc: a '{block.type}' block has no UGRID topology; "
+                "write tetra/pyramid/wedge/hexahedron, triangles, quads, polygons and lines"
             )
+    vol_rows, vol_shapes = [], []
+    for b in vol_blocks:
+        code = _VOLUME_SHAPE_CODES[mesh.cells[b].type]
+        for r in mesh.cells[b].data:
+            vol_rows.append(np.asarray(r, dtype=np.int64))
+            vol_shapes.append(code)
     face_rows = []
     for b in face_blocks:
         data = mesh.cells[b].data
         face_rows += [np.asarray(r, dtype=np.int64) for r in data]
     edge_rows = [np.asarray(mesh.cells[b].data, dtype=np.int64) for b in line_blocks]
     points = np.asarray(mesh.points, dtype=np.float64)
-    with_z = points.shape[1] > 2 and bool(np.any(points[:, 2] != 0.0))
-    with nc4.Dataset(str(filename), "w", format="NETCDF4") as nc:
-        nc.Conventions = "CF-1.8 UGRID-1.0"
-        nc.createDimension("nmesh_node", len(points))
-        topo = nc.createVariable("mesh", "i4")
-        crs = mesh_crs(mesh)
+    with_z = bool(vol_blocks) or (
+        points.shape[1] > 2 and bool(np.any(points[:, 2] != 0.0))
+    )
+    nc.Conventions = "CF-1.8 UGRID-1.0"
+    nc.createDimension("nmesh_node", len(points))
+    topo = nc.createVariable("mesh", "i4")
+    crs = mesh_crs(mesh)
+    if crs:
+        # The mesh's CRS as a CF grid_mapping variable (roadmap 9.10.2).
+        gm = nc.createVariable("mesh_crs", "i4")
+        if "[" in crs:
+            gm.crs_wkt = crs
+        else:
+            gm.epsg_code = crs
+            if crs.startswith("EPSG:") and crs[5:].isdigit():
+                gm.epsg = np.int32(int(crs[5:]))
+    topo.cf_role = "mesh_topology"
+    topo.long_name = "Topology data of the mesh"
+    topo.topology_dimension = np.int32(3 if vol_blocks else 2 if face_blocks else 1)
+    topo.node_coordinates = (
+        "mesh_node_x mesh_node_y mesh_node_z" if with_z else "mesh_node_x mesh_node_y"
+    )
+    for c, axis in enumerate("xyz"):
+        if axis == "z" and not with_z:
+            break
+        v = nc.createVariable(f"mesh_node_{axis}", "f8", ("nmesh_node",))
+        v.standard_name = f"projection_{axis}_coordinate"
         if crs:
-            # The mesh's CRS as a CF grid_mapping variable (roadmap 9.10.2).
-            gm = nc.createVariable("mesh_crs", "i4")
-            if "[" in crs:
-                gm.crs_wkt = crs
-            else:
-                gm.epsg_code = crs
-                if crs.startswith("EPSG:") and crs[5:].isdigit():
-                    gm.epsg = np.int32(int(crs[5:]))
-        topo.cf_role = "mesh_topology"
-        topo.long_name = "Topology data of the mesh"
-        topo.topology_dimension = np.int32(2 if face_blocks else 1)
-        topo.node_coordinates = (
-            "mesh_node_x mesh_node_y mesh_node_z"
-            if with_z
-            else "mesh_node_x mesh_node_y"
+            v.grid_mapping = "mesh_crs"
+        v[:] = points[:, c] if c < points.shape[1] else 0.0
+    if vol_blocks:
+        max_vol = max(len(r) for r in vol_rows)
+        nc.createDimension("nmesh_volume", len(vol_rows))
+        nc.createDimension("nmesh_volume_max_nodes", max_vol)
+        vv = nc.createVariable(
+            "mesh_volume_nodes",
+            "i4",
+            ("nmesh_volume", "nmesh_volume_max_nodes"),
+            fill_value=np.int32(-1),
         )
-        for c, axis in enumerate("xyz"):
-            if axis == "z" and not with_z:
-                break
-            v = nc.createVariable(f"mesh_node_{axis}", "f8", ("nmesh_node",))
-            v.standard_name = f"projection_{axis}_coordinate"
-            if crs:
-                v.grid_mapping = "mesh_crs"
-            v[:] = points[:, c] if c < points.shape[1] else 0.0
-        if face_blocks:
-            max_nodes = max(len(r) for r in face_rows)
-            nc.createDimension("nmesh_face", len(face_rows))
-            nc.createDimension("nmesh_face_max_nodes", max_nodes)
-            fv = nc.createVariable(
-                "mesh_face_nodes",
-                "i4",
-                ("nmesh_face", "nmesh_face_max_nodes"),
-                fill_value=np.int32(-1),
-            )
-            fv.cf_role = "face_node_connectivity"
-            fv.start_index = np.int32(0)
-            conn = np.full((len(face_rows), max_nodes), -1, dtype=np.int32)
-            for r, row in enumerate(face_rows):
-                conn[r, : len(row)] = row
-            fv[:] = conn
-            topo.face_node_connectivity = "mesh_face_nodes"
-            topo.face_dimension = "nmesh_face"
-        if line_blocks:
-            edges = np.concatenate(edge_rows)
-            nc.createDimension("nmesh_edge", len(edges))
-            nc.createDimension("Two", 2)
-            ev = nc.createVariable("mesh_edge_nodes", "i4", ("nmesh_edge", "Two"))
-            ev.cf_role = "edge_node_connectivity"
-            ev.start_index = np.int32(0)
-            ev[:] = edges.astype(np.int32)
-            topo.edge_node_connectivity = "mesh_edge_nodes"
-            topo.edge_dimension = "nmesh_edge"
+        vv.cf_role = "volume_node_connectivity"
+        vv.start_index = np.int32(0)
+        conn = np.full((len(vol_rows), max_vol), -1, dtype=np.int32)
+        for r, row in enumerate(vol_rows):
+            conn[r, : len(row)] = row
+        vv[:] = conn
+        sv = nc.createVariable("mesh_volume_shape_type", "i4", ("nmesh_volume",))
+        sv.flag_values = np.array([0, 1, 2, 3], dtype=np.int32)
+        sv.flag_meanings = "tetrahedron wedge hexahedron pyramid"
+        sv[:] = np.asarray(vol_shapes, dtype=np.int32)
+        topo.volume_node_connectivity = "mesh_volume_nodes"
+        topo.volume_dimension = "nmesh_volume"
+        topo.volume_shape_type = "mesh_volume_shape_type"
+    if face_blocks:
+        max_nodes = max(len(r) for r in face_rows)
+        nc.createDimension("nmesh_face", len(face_rows))
+        nc.createDimension("nmesh_face_max_nodes", max_nodes)
+        fv = nc.createVariable(
+            "mesh_face_nodes",
+            "i4",
+            ("nmesh_face", "nmesh_face_max_nodes"),
+            fill_value=np.int32(-1),
+        )
+        fv.cf_role = "face_node_connectivity"
+        fv.start_index = np.int32(0)
+        conn = np.full((len(face_rows), max_nodes), -1, dtype=np.int32)
+        for r, row in enumerate(face_rows):
+            conn[r, : len(row)] = row
+        fv[:] = conn
+        topo.face_node_connectivity = "mesh_face_nodes"
+        topo.face_dimension = "nmesh_face"
+    if line_blocks:
+        edges = np.concatenate(edge_rows)
+        nc.createDimension("nmesh_edge", len(edges))
+        nc.createDimension("Two", 2)
+        ev = nc.createVariable("mesh_edge_nodes", "i4", ("nmesh_edge", "Two"))
+        ev.cf_role = "edge_node_connectivity"
+        ev.start_index = np.int32(0)
+        ev[:] = edges.astype(np.int32)
+        topo.edge_node_connectivity = "mesh_edge_nodes"
+        topo.edge_dimension = "nmesh_edge"
+    return vol_blocks, face_blocks, line_blocks
+
+
+def write(filename, mesh):
+    nc4 = _netcdf4()
+    with nc4.Dataset(str(filename), "w", format="NETCDF4") as nc:
+        vol_blocks, face_blocks, line_blocks = _write_topology(nc, mesh)
 
         def define(name, var_name, location, dim, array):
             array = np.asarray(array)
@@ -417,17 +526,147 @@ def write(filename, mesh):
             arrays = mesh.cell_data[name]
             if len(arrays) != len(mesh.cells):
                 continue
+            vparts = [np.asarray(arrays[b]) for b in vol_blocks]
             fparts = [np.asarray(arrays[b]) for b in face_blocks]
             eparts = [np.asarray(arrays[b]) for b in line_blocks]
+            if vparts:
+                define(
+                    name,
+                    _sanitize(name),
+                    "volume",
+                    "nmesh_volume",
+                    np.concatenate(vparts),
+                )
             if fparts:
                 define(
-                    name, _sanitize(name), "face", "nmesh_face", np.concatenate(fparts)
+                    name,
+                    _sanitize(name) + ("_face" if vparts else ""),
+                    "face",
+                    "nmesh_face",
+                    np.concatenate(fparts),
                 )
             if eparts:
                 define(
                     name,
-                    _sanitize(name) + ("_edge" if fparts else ""),
+                    _sanitize(name) + ("_edge" if (vparts or fparts) else ""),
                     "edge",
                     "nmesh_edge",
                     np.concatenate(eparts),
                 )
+
+
+class SeriesWriter:
+    """Pure-Python netCDF4 time-series writer for UGRID NetCDF."""
+
+    def __init__(self, filename):
+        self._filename = str(filename)
+        self._nc = None
+        self._time_var = None
+        self._step = 0
+        self._vol_blocks = []
+        self._face_blocks = []
+        self._line_blocks = []
+        self._num_blocks = 0
+        self._vars = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def write_points_cells(self, mesh):
+        if self._nc is not None:
+            raise WriteError(
+                "meshio++: ugrid_nc: write_points_cells has already been called"
+            )
+        nc4 = _netcdf4()
+        self._nc = nc4.Dataset(self._filename, "w", format="NETCDF4")
+        self._nc.createDimension("time", None)
+        self._time_var = self._nc.createVariable("time", "f8", ("time",))
+        self._time_var.standard_name = "time"
+        self._vol_blocks, self._face_blocks, self._line_blocks = _write_topology(
+            self._nc, mesh
+        )
+        self._num_blocks = len(mesh.cells)
+
+    def _get_or_define(self, name, var_name, location, dim, array):
+        array = np.asarray(array)
+        if array.ndim > 1:
+            width = int(np.prod(array.shape[1:]))
+            array = array.reshape(len(array), width)
+            if width == 1:
+                array = array.reshape(-1)
+        if var_name not in self._vars:
+            dims = ("time", dim)
+            if array.ndim > 1:
+                comp = f"n{var_name}_comp"
+                self._nc.createDimension(comp, array.shape[1])
+                dims = ("time", dim, comp)
+            v = self._nc.createVariable(var_name, array.dtype, dims)
+            v.mesh = "mesh"
+            v.location = location
+            if var_name != name:
+                setattr(v, NAME_ATT, name)
+            self._vars[var_name] = v
+        return self._vars[var_name], array
+
+    def write_data(self, time, point_data=None, cell_data=None):
+        if self._nc is None:
+            raise WriteError(
+                "meshio++: ugrid_nc: call write_points_cells before write_data"
+            )
+        step = self._step
+        self._step += 1
+        self._time_var[step] = float(time)
+        if point_data:
+            for name in sorted(point_data):
+                v, arr = self._get_or_define(
+                    name, _sanitize(name), "node", "nmesh_node", point_data[name]
+                )
+                v[step] = arr
+        if cell_data:
+            for name in sorted(cell_data):
+                arrays = cell_data[name]
+                if len(arrays) != self._num_blocks:
+                    continue
+                vparts = [np.asarray(arrays[b]) for b in self._vol_blocks]
+                fparts = [np.asarray(arrays[b]) for b in self._face_blocks]
+                eparts = [np.asarray(arrays[b]) for b in self._line_blocks]
+                if vparts:
+                    v, arr = self._get_or_define(
+                        name,
+                        _sanitize(name),
+                        "volume",
+                        "nmesh_volume",
+                        np.concatenate(vparts),
+                    )
+                    v[step] = arr
+                if fparts:
+                    v, arr = self._get_or_define(
+                        name,
+                        _sanitize(name) + ("_face" if vparts else ""),
+                        "face",
+                        "nmesh_face",
+                        np.concatenate(fparts),
+                    )
+                    v[step] = arr
+                if eparts:
+                    v, arr = self._get_or_define(
+                        name,
+                        _sanitize(name) + ("_edge" if (vparts or fparts) else ""),
+                        "edge",
+                        "nmesh_edge",
+                        np.concatenate(eparts),
+                    )
+                    v[step] = arr
+
+    def write_step(self, time, mesh):
+        if self._nc is None:
+            self.write_points_cells(mesh)
+        self.write_data(time, point_data=mesh.point_data, cell_data=mesh.cell_data)
+
+    def close(self):
+        if self._nc is not None:
+            self._nc.close()
+            self._nc = None

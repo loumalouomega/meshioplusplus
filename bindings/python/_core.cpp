@@ -11411,6 +11411,30 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                 [&] { return meshioplusplus::read_ugrid_nc_metadata(path, {}).mTimeValues; });
         },
         py::arg("path"));
+    py::class_<meshioplusplus::UgridNcSeriesWriter>(m, "UgridNcSeriesWriter")
+        .def(py::init<const std::string&>(), py::arg("path"))
+        .def("write_points_cells",
+             [](meshioplusplus::UgridNcSeriesWriter& self, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WritePointsCells(cpp); });
+             })
+        .def("write_data",
+             [](meshioplusplus::UgridNcSeriesWriter& self, double time, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WriteData(time, cpp); });
+             })
+        .def("write_step",
+             [](meshioplusplus::UgridNcSeriesWriter& self, double time, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WriteStep(time, cpp); });
+             })
+        .def("close", [](meshioplusplus::UgridNcSeriesWriter& self) { self.Close(); });
 #endif
 
     // DOLFIN XML writer / reader (.xml).

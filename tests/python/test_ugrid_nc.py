@@ -137,11 +137,92 @@ def test_round_trip(tmp_path, writer):
         ]
 
 
-def test_volume_cells_are_refused(tmp_path):
-    mesh = mio.Mesh(np.eye(4, 3), [("tetra", np.array([[0, 1, 2, 3]]))])
+def test_volume_topology_round_trip(tmp_path):
+    """3-D volume topologies (tetra, pyramid, wedge, hexahedron) round-trip in both engines."""
+    pts = np.array(
+        [
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+            [1, 0, 1],
+            [1, 1, 1],
+            [0, 1, 1],
+        ],
+        dtype=float,
+    )
+    mesh = mio.Mesh(
+        pts,
+        [
+            ("tetra", np.array([[0, 1, 2, 4]], dtype=np.int64)),
+            ("hexahedron", np.array([[0, 1, 2, 3, 4, 5, 6, 7]], dtype=np.int64)),
+        ],
+        point_data={"u": np.arange(8, dtype=float)},
+        cell_data={"mat": [np.array([1.0]), np.array([2.0])]},
+    )
+    mio.set_mesh_crs(mesh, "EPSG:4326")
+    for wname, write in (("core", mio.ugrid_nc.write), ("py", _ugrid_nc.write)):
+        path = tmp_path / f"vol_{wname}.nc"
+        write(path, mesh)
+        for read in (mio.ugrid_nc.read, _ugrid_nc.read):
+            back = read(path)
+            assert [c.type for c in back.cells] == ["tetra", "hexahedron"]
+            np.testing.assert_allclose(back.points, pts)
+            np.testing.assert_array_equal(back.cells[0].data, [[0, 1, 2, 4]])
+            np.testing.assert_array_equal(
+                back.cells[1].data, [[0, 1, 2, 3, 4, 5, 6, 7]]
+            )
+            np.testing.assert_allclose(back.point_data["u"], np.arange(8, dtype=float))
+            np.testing.assert_allclose(back.cell_data["mat"][0], [1.0])
+            np.testing.assert_allclose(back.cell_data["mat"][1], [2.0])
+            assert mio.mesh_crs(back) == "EPSG:4326"
+
+
+def test_ugrid_nc_series_writer_and_sequence(tmp_path):
+    """UGRID NetCDF SeriesWriter and write_sequence/read_sequence work in both engines."""
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float)
+    cells = [("quad", np.array([[0, 1, 2, 3]], dtype=np.int64))]
+    steps = []
+    for k, t in enumerate([0.0, 0.5, 1.5]):
+        m = mio.Mesh(
+            pts,
+            cells,
+            point_data={"h": np.full(4, float(k + 1))},
+            cell_data={"c": [np.array([float(10 * k)])]},
+        )
+        mio.set_mesh_crs(m, "EPSG:3857")
+        steps.append((t, m))
+
+    for tag, writer_cls in (
+        ("core", mio.ugrid_nc.SeriesWriter),
+        ("py", _ugrid_nc.SeriesWriter),
+    ):
+        path = tmp_path / f"series_{tag}.nc"
+        with writer_cls(path) as w:
+            for t, m in steps:
+                w.write_step(t, m)
+        assert mio.ugrid_nc.time_values(path) == pytest.approx([0.0, 0.5, 1.5])
+        assert _ugrid_nc.time_values(path) == pytest.approx([0.0, 0.5, 1.5])
+        for read in (mio.ugrid_nc.read, _ugrid_nc.read):
+            s2 = read(path, time_step=2)
+            assert s2.field_data["meshio:time"][0] == pytest.approx(1.5)
+            np.testing.assert_allclose(s2.point_data["h"], np.full(4, 3.0))
+            np.testing.assert_allclose(s2.cell_data["c"][0], [20.0])
+            assert mio.mesh_crs(s2) == "EPSG:3857"
+
+    seq_path = tmp_path / "seq.nc"
+    mio.write_sequence(seq_path, steps, file_format="ugrid_nc")
+    back = list(mio.read_sequence(seq_path, file_format="ugrid_nc"))
+    assert [t for t, _ in back] == pytest.approx([0.0, 0.5, 1.5])
+    np.testing.assert_allclose(back[1][1].point_data["h"], np.full(4, 2.0))
+
+
+def test_unsupported_cell_type_is_refused(tmp_path):
+    mesh = mio.Mesh(np.zeros((1, 3)), [("vertex", np.array([[0]]))])
     for write in (mio.ugrid_nc.write, _ugrid_nc.write):
-        with pytest.raises(mio.WriteError, match="tetra"):
-            write(tmp_path / "t.nc", mesh)
+        with pytest.raises(mio.WriteError, match="vertex"):
+            write(tmp_path / "v.nc", mesh)
 
 
 def test_xugrid_reads_what_we_write_and_the_reverse(tmp_path):
