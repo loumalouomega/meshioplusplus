@@ -19,6 +19,9 @@
 
 using meshioplusplus::Mesh;
 
+// The Exodus reader and writer need netCDF.
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+
 namespace {
 
 /// Two quads sharing an edge, as two Nemesis members of one cell each with their
@@ -70,3 +73,5 @@ TEST(Nemesis, AMemberReadsTheFamilyMergedByGlobalId) {
     std::filesystem::remove(dir / "mesh.e.2.0");
     EXPECT_THROW(meshioplusplus::read_exodus(member), meshioplusplus::ReadError);
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_NETCDF

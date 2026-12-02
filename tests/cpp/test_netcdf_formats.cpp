@@ -376,8 +376,6 @@ TEST(Exodus, IsAnOptionsAwareReader) {
     EXPECT_TRUE(meshioplusplus::registry_reader_supports_options("exodus"));
 }
 
-#endif  // MESHIOPLUSPLUS_HAS_NETCDF
-
 TEST(Exodus, InfoAndQaRecordsRoundTripWithoutGrowing) {
     meshioplusplus::ExodusInfo info;
     info.mInfoRecords = {"a note", std::string(90, 'n')};
@@ -420,3 +418,5 @@ TEST(Exodus, AssembliesRoundTripByMemberName) {
     EXPECT_EQ(back.mAssemblies[1].mMembers, (std::vector<std::string>{"core"}));
     std::filesystem::remove(path);
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_NETCDF

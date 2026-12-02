@@ -998,8 +998,6 @@ TEST(Vtkhdf, ResolvePieceCountsFromTheEndAndNamesTheCount) {
     }
 }
 
-#endif  // MESHIOPLUSPLUS_HAS_HDF5
-
 TEST(VtkhdfImageData, WritesALatticeAsVtkDoesAndRefusesAnythingElse) {
     meshioplusplus::detail::LatticeSpec spec;
     spec.mOrigin = {1.0, 2.0, 3.0};
@@ -1074,3 +1072,5 @@ TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
     EXPECT_EQ(blanked.As<std::uint8_t>()[1], 1);
     EXPECT_EQ(mesh.CellData("vtkhdf:amr:level", 1).As<std::int64_t>()[0], 1);
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5

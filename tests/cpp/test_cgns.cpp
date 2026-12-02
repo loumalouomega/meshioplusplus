@@ -1438,8 +1438,6 @@ TEST(CgnsPoly, AFaceBasedFileDeclaresCgns40) {
     EXPECT_LT(version_of(mt::tet_mesh()), 4.0f);
 }
 
-#endif  // MESHIOPLUSPLUS_HAS_HDF5
-
 TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
     meshioplusplus::Mesh mesh =
         mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "tetra", {{0, 1, 2, 3}});
@@ -1465,3 +1463,5 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
     ASSERT_TRUE(back.HasRegion("inlet"));
     std::filesystem::remove(path);
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
