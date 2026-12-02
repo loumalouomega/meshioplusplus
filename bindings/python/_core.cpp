@@ -11005,6 +11005,8 @@ finalizes.
                 type = meshioplusplus::VtkhdfType::PartitionedDataSetCollection;
             else if (dataset_type == "MultiBlockDataSet")
                 type = meshioplusplus::VtkhdfType::MultiBlockDataSet;
+            else if (dataset_type == "ImageData")
+                type = meshioplusplus::VtkhdfType::ImageData;
             else
                 throw meshioplusplus::WriteError("meshio++: vtkhdf: unknown dataset_type '" +
                                                  dataset_type + "'");

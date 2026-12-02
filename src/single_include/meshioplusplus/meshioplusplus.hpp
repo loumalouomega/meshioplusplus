@@ -24590,6 +24590,10 @@ enum class VtkhdfType {
     PolyData,
     PartitionedDataSetCollection,
     MultiBlockDataSet,
+    /// A regular lattice (`WholeExtent`, `Origin`, `Spacing`, `Direction`), as VTK's
+    /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
+    /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
+    ImageData,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */
@@ -236373,6 +236377,8 @@ const char* vtkhdf_type_name(VtkhdfType Type) {
             return "PartitionedDataSetCollection";
         case VtkhdfType::MultiBlockDataSet:
             return "MultiBlockDataSet";
+        case VtkhdfType::ImageData:
+            return "ImageData";
     }
     return "UnstructuredGrid";
 }
@@ -237774,6 +237780,62 @@ void vtkhdf_write_polydata_group(hid_t Grp, const Mesh& rMesh, int Gzip,
     vtkhdf_write_data_groups(Grp, rMesh, cells, bases, nullptr, Gzip);
 }
 
+/// A double array attribute (`Origin`, `Spacing`, `Direction`).
+void vtkhdf_put_attr_doubles(hid_t Loc, const char* pName, const std::vector<double>& rValues) {
+    const hsize_t n = rValues.size();
+    Hid space(H5Screate_simple(1, &n, nullptr), H5Sclose);
+    Hid attr(H5Acreate2(Loc, pName, H5T_IEEE_F64LE, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    if (attr.Get() < 0 || H5Awrite(attr, H5T_NATIVE_DOUBLE, rValues.data()) < 0)
+        throw WriteError(std::string("meshio++: vtkhdf: cannot write the ") + pName + " attribute");
+}
+
+/// `rArr` (one row per point or cell of the lattice, x fastest) as VTK stores an
+/// `ImageData` array: shaped `(nz, ny, nx[, components])`. No copy.
+NDArray vtkhdf_image_view(const NDArray& rArr, const std::array<std::int64_t, 3>& rN) {
+    std::vector<std::size_t> shape = {static_cast<std::size_t>(rN[2]),
+                                      static_cast<std::size_t>(rN[1]),
+                                      static_cast<std::size_t>(rN[0])};
+    for (std::size_t i = 1; i < rArr.Shape().size(); ++i)
+        shape.push_back(rArr.Shape()[i]);
+    return NDArray::MakeView(rArr.Dtype(), shape, const_cast<std::byte*>(rArr.Data()));
+}
+
+/// An `ImageData` group, the layout of VTK's `vtkHDFWriter`: the lattice's attributes
+/// and its point and cell arrays shaped `(nz, ny, nx[, c])`. Twin of `_write_image`.
+void vtkhdf_write_image_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<int, int> Version) {
+    detail::LatticeSpec spec;
+    if (!detail::lattice_from_mesh(rMesh, spec))
+        throw WriteError(
+            "meshio++: vtkhdf: ImageData is a regular lattice, and this mesh is not one: it "
+            "needs exactly one hexahedron block whose points tile an axis-aligned box with "
+            "uniform spacing; write it as an UnstructuredGrid instead");
+    vtkhdf_write_type_and_version(Grp, "ImageData", Version);
+    h5::write_attr_int_array(Grp, "WholeExtent",
+                             {0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]});
+    vtkhdf_put_attr_doubles(Grp, "Origin", {spec.mOrigin.begin(), spec.mOrigin.end()});
+    vtkhdf_put_attr_doubles(Grp, "Spacing", {spec.mSpacing.begin(), spec.mSpacing.end()});
+    vtkhdf_put_attr_doubles(Grp, "Direction", {1, 0, 0, 0, 1, 0, 0, 0, 1});
+    const std::array<std::int64_t, 3> points{spec.mDims[0] + 1, spec.mDims[1] + 1,
+                                             spec.mDims[2] + 1};
+    Hid pd = h5::create_group(Grp, "PointData");
+    for (const auto& name : rMesh.PointDataNames()) {
+        vtkhdf_check_name(name, "point_data");
+        vtkhdf_put(pd, name, vtkhdf_image_view(rMesh.PointData(name), points), Gzip);
+    }
+    Hid cd = h5::create_group(Grp, "CellData");
+    for (const auto& name : rMesh.CellDataNames()) {
+        vtkhdf_check_name(name, "cell_data");
+        if (rMesh.CellDataNumBlocks(name) == 0)
+            continue;
+        vtkhdf_put(cd, name, vtkhdf_image_view(rMesh.CellData(name, 0), spec.mDims), Gzip);
+    }
+    Hid fd = h5::create_group(Grp, "FieldData");
+    for (const auto& name : rMesh.FieldDataNames()) {
+        vtkhdf_check_name(name, "field_data");
+        vtkhdf_put(fd, name, vtkhdf_flat_view(rMesh.FieldData(name)), Gzip);
+    }
+}
+
 // VTKHDF's composite carving is now the shared detail::carve_by_region (roadmap
 // §1.1, adopted so EnSight Gold's multi-part writer does not reimplement the same
 // region-vs-block fallback). `detail::MeshPart` is VTKHDF's own former `VtkhdfPiece`
@@ -237832,6 +237894,8 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
         vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver);
     } else if (Type == VtkhdfType::PolyData) {
         vtkhdf_write_polydata_group(root, rMesh, GzipLevel, ver);
+    } else if (Type == VtkhdfType::ImageData) {
+        vtkhdf_write_image_group(root, rMesh, GzipLevel, ver);
     } else {
         const std::vector<VtkhdfPiece> pieces = vtkhdf_carve(rMesh);
         vtkhdf_write_type_and_version(root, vtkhdf_type_name(Type), ver);
@@ -237944,48 +238008,125 @@ std::vector<double> vtkhdf_attr_doubles(hid_t Loc, const char* pName) {
     return out;
 }
 
-// A static `ImageData` file as its lattice: the points (x fastest, at `Origin + Direction *
+// An `ImageData` file as its lattice: the points (x fastest, at `Origin + Direction *
 // (Spacing * index)`), the hexahedra (quads or lines when a direction has one point) and the
-// `PointData`/`CellData` datasets, one row per point or cell. The twin of the Python
-// `_read_image_data`.
-Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts) {
-    if (h5::exists(Root, "Steps"))
-        throw ReadError("meshio++: vtkhdf: a transient ImageData file is not supported");
-    if (rOpts.mTimeStep != 0 && rOpts.mTimeStep != -1)
-        throw ReadError("meshio++: vtkhdf: time step " + std::to_string(rOpts.mTimeStep) +
-                        " is out of range; the file has 1 step");
-    if (!h5::has_attr(Root, "WholeExtent"))
-        throw ReadError("meshio++: vtkhdf: ImageData has no WholeExtent attribute");
-    const std::vector<std::int64_t> ext = h5::read_attr_int_array(Root, "WholeExtent");
-    if (ext.size() != 6)
-        throw ReadError("meshio++: vtkhdf: WholeExtent needs six integers");
-    const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
-    const std::vector<double> spacing = vtkhdf_attr_doubles(Root, "Spacing");
-    if (origin.size() != 3 || spacing.size() != 3)
-        throw ReadError("meshio++: vtkhdf: Origin and Spacing need three numbers");
-    std::vector<double> dir = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    if (h5::has_attr(Root, "Direction")) {
-        dir = vtkhdf_attr_doubles(Root, "Direction");
-        if (dir.size() != 9)
-            throw ReadError("meshio++: vtkhdf: Direction needs nine numbers");
-    }
-    const std::int64_t ni = ext[1] - ext[0] + 1, nj = ext[3] - ext[2] + 1, nk = ext[5] - ext[4] + 1;
-    if (ni < 1 || nj < 1 || nk < 1)
-        throw ReadError("meshio++: vtkhdf: WholeExtent holds no points");
-    const std::size_t num_points = static_cast<std::size_t>(ni * nj * nk);
+// `PointData`/`CellData` datasets, one row per point or cell. A transient file (a `Steps`
+// group, as VTK's `vtkHDFWriter` writes one) stacks the images of a temporal array on a
+// leading axis, `Steps/<Point|Cell>DataOffsets/<name>` giving each step's image; an array
+// without offsets is static. The twin of the Python `_read_image_data`.
+// The points and point counts of a `StructuredGrid` (`Points` shaped `(nk, nj, ni, 3)`) or
+// `RectilinearGrid` (`X/Y/ZCoordinates`) group, whose `Dimensions` attribute holds the
+// point counts, as VTK's `vtkHDFWriter` writes them. Twin of `_structured_points`.
+NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
+                                 std::array<std::int64_t, 3>& rN) {
+    if (!h5::has_attr(Root, "Dimensions"))
+        throw ReadError("meshio++: vtkhdf: " + rKind + " has no Dimensions attribute");
+    const std::vector<std::int64_t> dims = h5::read_attr_int_array(Root, "Dimensions");
+    if (dims.size() != 3 || *std::min_element(dims.begin(), dims.end()) < 1)
+        throw ReadError("meshio++: vtkhdf: Dimensions needs three positive integers");
+    rN = {dims[0], dims[1], dims[2]};
+    const auto num_points = static_cast<std::size_t>(dims[0] * dims[1] * dims[2]);
     NDArray pts(DType::Float64, {num_points, 3});
     double* pp = pts.As<double>();
+    if (rKind == "StructuredGrid") {
+        if (!h5::exists(Root, "Points"))
+            throw ReadError("meshio++: vtkhdf: StructuredGrid has no Points dataset");
+        const NDArray raw = h5::read_dataset(Root, "Points");
+        if (raw.Size() != num_points * 3)
+            throw ReadError("meshio++: vtkhdf: Points holds " + std::to_string(raw.Size() / 3) +
+                            " points, not the " + std::to_string(num_points) + " of Dimensions");
+        const detail::DoubleView view(raw);
+        for (std::size_t i = 0; i < num_points * 3; ++i)
+            pp[i] = view[i];
+        return pts;
+    }
+    std::array<std::vector<double>, 3> axes;
+    static constexpr const char* kAxes[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (!h5::exists(Root, kAxes[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") + kAxes[a] +
+                            " dataset");
+        const NDArray raw = h5::read_dataset(Root, kAxes[a]);
+        if (raw.Size() != static_cast<std::size_t>(rN[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: ") + kAxes[a] + " holds " +
+                            std::to_string(raw.Size()) + " values, not " + std::to_string(rN[a]));
+        const detail::DoubleView view(raw);
+        for (std::size_t i = 0; i < raw.Size(); ++i)
+            axes[a].push_back(view[i]);
+    }
     std::size_t at = 0;
-    for (std::int64_t k = 0; k < nk; ++k)
-        for (std::int64_t j = 0; j < nj; ++j)
-            for (std::int64_t i = 0; i < ni; ++i, ++at) {
-                const double idx[3] = {static_cast<double>(ext[0] + i) * spacing[0],
-                                       static_cast<double>(ext[2] + j) * spacing[1],
-                                       static_cast<double>(ext[4] + k) * spacing[2]};
-                for (std::size_t r = 0; r < 3; ++r)
-                    pp[at * 3 + r] = origin[r] + dir[r * 3] * idx[0] + dir[r * 3 + 1] * idx[1] +
-                                     dir[r * 3 + 2] * idx[2];
+    for (std::int64_t k = 0; k < rN[2]; ++k)
+        for (std::int64_t j = 0; j < rN[1]; ++j)
+            for (std::int64_t i = 0; i < rN[0]; ++i, ++at) {
+                pp[(at * 3) + 0] = axes[0][static_cast<std::size_t>(i)];
+                pp[(at * 3) + 1] = axes[1][static_cast<std::size_t>(j)];
+                pp[(at * 3) + 2] = axes[2][static_cast<std::size_t>(k)];
             }
+    return pts;
+}
+
+Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
+                            const std::string& rKind = "ImageData") {
+    std::int64_t num_steps = 1;
+    const bool transient = h5::exists(Root, "Steps");
+    if (transient) {
+        h5::Hid steps = h5::open_group(Root, "Steps");
+        if (!h5::has_attr(steps, "NSteps"))
+            throw ReadError("meshio++: vtkhdf: '/VTKHDF/Steps' has no NSteps");
+        num_steps = h5::read_attr_int(steps, "NSteps");
+        if (num_steps < 1)
+            throw ReadError("meshio++: vtkhdf: NSteps is zero; the file has no data");
+    }
+    const std::int64_t step = rOpts.mTimeStep < 0 ? rOpts.mTimeStep + num_steps : rOpts.mTimeStep;
+    if (step < 0 || step >= num_steps)
+        throw ReadError("meshio++: vtkhdf: time_step " + std::to_string(rOpts.mTimeStep) +
+                        " is out of range; the file has " + std::to_string(num_steps) + " step(s)");
+    std::int64_t ni = 0, nj = 0, nk = 0;
+    NDArray pts;
+    if (rKind != "ImageData") {
+        if (transient)
+            throw ReadError("meshio++: vtkhdf: a transient " + rKind + " file is not read yet");
+        std::array<std::int64_t, 3> n{};
+        pts = vtkhdf_structured_points(Root, rKind, n);
+        ni = n[0];
+        nj = n[1];
+        nk = n[2];
+    } else {
+        if (!h5::has_attr(Root, "WholeExtent"))
+            throw ReadError("meshio++: vtkhdf: ImageData has no WholeExtent attribute");
+        const std::vector<std::int64_t> ext = h5::read_attr_int_array(Root, "WholeExtent");
+        if (ext.size() != 6)
+            throw ReadError("meshio++: vtkhdf: WholeExtent needs six integers");
+        const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
+        const std::vector<double> spacing = vtkhdf_attr_doubles(Root, "Spacing");
+        if (origin.size() != 3 || spacing.size() != 3)
+            throw ReadError("meshio++: vtkhdf: Origin and Spacing need three numbers");
+        std::vector<double> dir = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (h5::has_attr(Root, "Direction")) {
+            dir = vtkhdf_attr_doubles(Root, "Direction");
+            if (dir.size() != 9)
+                throw ReadError("meshio++: vtkhdf: Direction needs nine numbers");
+        }
+        ni = ext[1] - ext[0] + 1;
+        nj = ext[3] - ext[2] + 1;
+        nk = ext[5] - ext[4] + 1;
+        if (ni < 1 || nj < 1 || nk < 1)
+            throw ReadError("meshio++: vtkhdf: WholeExtent holds no points");
+        pts = NDArray(DType::Float64, {static_cast<std::size_t>(ni * nj * nk), 3});
+        double* pp = pts.As<double>();
+        std::size_t at = 0;
+        for (std::int64_t k = 0; k < nk; ++k)
+            for (std::int64_t j = 0; j < nj; ++j)
+                for (std::int64_t i = 0; i < ni; ++i, ++at) {
+                    const double idx[3] = {static_cast<double>(ext[0] + i) * spacing[0],
+                                           static_cast<double>(ext[2] + j) * spacing[1],
+                                           static_cast<double>(ext[4] + k) * spacing[2]};
+                    for (std::size_t r = 0; r < 3; ++r)
+                        pp[at * 3 + r] = origin[r] + dir[r * 3] * idx[0] + dir[r * 3 + 1] * idx[1] +
+                                         dir[r * 3 + 2] * idx[2];
+                }
+    }
+    const std::size_t num_points = static_cast<std::size_t>(ni * nj * nk);
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
     std::string type;
@@ -238008,6 +238149,25 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts) {
                 continue;
             h5::Hid g = h5::open_group(Root, pGroup);
             NDArray data = h5::read_dataset(g, name);
+            const std::string offsets = std::string(Point ? "Point" : "Cell") + "DataOffsets";
+            if (transient && h5::exists(Root, "Steps/" + offsets + "/" + name)) {
+                // This step's image off the leading (time) axis.
+                h5::Hid table = h5::open_group(Root, "Steps/" + offsets);
+                const NDArray starts = h5::read_dataset(table, name);
+                const std::size_t images = data.Shape().empty() ? 0 : data.Shape()[0];
+                if (static_cast<std::size_t>(step) >= starts.Size() || images == 0)
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
+                                    " has no entry for step " + std::to_string(step));
+                const std::int64_t first = detail::read_int(starts, static_cast<std::size_t>(step));
+                if (first < 0 || static_cast<std::size_t>(first) >= images)
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
+                                    " points outside its dataset");
+                const std::size_t bytes = data.Nbytes() / images;
+                NDArray one = NDArray::Uninit(data.Dtype(), {bytes / dtype_size(data.Dtype())});
+                std::memcpy(one.Data(), data.Data() + (static_cast<std::size_t>(first) * bytes),
+                            bytes);
+                data = std::move(one);
+            }
             if (Rows == 0 || data.Size() % Rows != 0)
                 throw ReadError(std::string("meshio++: vtkhdf: ") + pGroup + "/" + name +
                                 " does not hold " + std::to_string(Rows) + " values");
@@ -238036,8 +238196,8 @@ Mesh read_vtkhdf(const std::string& rPath, const ReadOptions& rOpts) {
     Hid f = vtkhdf_open(rPath, root, kind);
     if (vtkhdf_is_composite(kind))
         return vtkhdf_read_composite(root, kind, rOpts);
-    if (kind == "ImageData")
-        return vtkhdf_read_image_data(root, rOpts);
+    if (kind == "ImageData" || kind == "StructuredGrid" || kind == "RectilinearGrid")
+        return vtkhdf_read_image_data(root, rOpts, kind);
     if (!vtkhdf_is_leaf(kind))
         throw ReadError("meshio++: vtkhdf: Type '" + kind +
                         "' is not supported; this build reads UnstructuredGrid, PolyData, "
@@ -238068,7 +238228,7 @@ MeshMetadata read_vtkhdf_metadata(const std::string& rPath, const ReadOptions& r
     std::string kind;
     Hid f = vtkhdf_open(rPath, root, kind);
     std::vector<double> times;
-    if (vtkhdf_is_leaf(kind))
+    if (vtkhdf_is_leaf(kind) || kind == "ImageData")
         times = VtkhdfSteps(root).Values();
 
     MeshMetadata meta;

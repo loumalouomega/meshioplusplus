@@ -33,6 +33,7 @@
 
 #include <hdf5.h>
 
+#include "meshioplusplus/detail/grid_lattice.hpp"
 #include "meshioplusplus/detail/hdf5_util.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -992,3 +993,33 @@ TEST(Vtkhdf, ResolvePieceCountsFromTheEndAndNamesTheCount) {
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5
+
+TEST(VtkhdfImageData, WritesALatticeAsVtkDoesAndRefusesAnythingElse) {
+    meshioplusplus::detail::LatticeSpec spec;
+    spec.mOrigin = {1.0, 2.0, 3.0};
+    spec.mSpacing = {0.5, 0.25, 2.0};
+    spec.mDims = {3, 2, 1};
+    meshioplusplus::Mesh mesh = meshioplusplus::detail::lattice_build_mesh(spec);
+    std::vector<double> u(mesh.NumPoints());
+    std::iota(u.begin(), u.end(), 0.0);
+    mesh.AddPointData("u", mt::data_array(u));
+    const std::string path = mt::temp_path(".vtkhdf");
+    meshioplusplus::write_vtkhdf(path, mesh, 4, meshioplusplus::VtkhdfType::ImageData);
+    {
+        namespace h5 = meshioplusplus::h5;
+        h5::Hid f = h5::open_file_read(path);
+        h5::Hid root = h5::open_group(f, "VTKHDF");
+        EXPECT_EQ(h5::read_attr_string(root, "Type"), "ImageData");
+        EXPECT_EQ(h5::read_attr_int_array(root, "WholeExtent"),
+                  (std::vector<std::int64_t>{0, 3, 0, 2, 0, 1}));
+        h5::Hid pd = h5::open_group(root, "PointData");
+        EXPECT_EQ(h5::dataset_shape(pd, "u"), (std::vector<std::size_t>{2, 3, 4}));  // nz, ny, nx
+    }
+    const meshioplusplus::Mesh back = meshioplusplus::read_vtkhdf(path);
+    ASSERT_EQ(back.NumPoints(), mesh.NumPoints());
+    EXPECT_EQ(back.PointData("u").As<double>()[5], 5.0);
+    EXPECT_THROW(meshioplusplus::write_vtkhdf(path, mt::tet_mesh(), 4,
+                                              meshioplusplus::VtkhdfType::ImageData),
+                 meshioplusplus::WriteError);
+    std::filesystem::remove(path);
+}

@@ -81,7 +81,9 @@ TEST(PvtkStructured, PiecesArePlacedByTheirExtent) {
     ASSERT_EQ(mesh.NumRegions(), 2U);
     EXPECT_EQ(mesh.Region(1).mName, "piece_1");
     // The registry reads it by extension, and one piece is its own reader's.
-    EXPECT_EQ(meshioplusplus::registry_read(path, "", meshioplusplus::ReadOptions{}).NumPoints(),
+    EXPECT_EQ(meshioplusplus::registry_read(path, meshioplusplus::resolve_format(path, ""),
+                                            meshioplusplus::ReadOptions{})
+                  .NumPoints(),
               20U);
     meshioplusplus::ReadOptions one;
     one.mPiece = -1;

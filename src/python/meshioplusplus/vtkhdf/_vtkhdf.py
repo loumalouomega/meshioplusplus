@@ -62,6 +62,10 @@ POLY_DATA = "PolyData"
 PDC = "PartitionedDataSetCollection"
 MULTIBLOCK = "MultiBlockDataSet"
 _LEAF_TYPES = (UNSTRUCTURED_GRID, POLY_DATA)
+IMAGE_DATA = "ImageData"
+STRUCTURED_GRID = "StructuredGrid"
+RECTILINEAR_GRID = "RectilinearGrid"
+_LATTICE_TYPES = (IMAGE_DATA, STRUCTURED_GRID, RECTILINEAR_GRID)
 _COMPOSITE_TYPES = (PDC, MULTIBLOCK)
 _CATEGORIES = ("Vertices", "Lines", "Polygons", "Strips")
 
@@ -782,20 +786,62 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     return out
 
 
-def _read_image_data(g, time_step, points_only, arrays):
-    """A static ``ImageData`` file: ``WholeExtent``, ``Origin``, ``Spacing`` and
+def _structured_points(g, kind):
+    """``(points, (ni, nj, nk))`` of a ``StructuredGrid`` (``Points`` shaped
+    ``(nk, nj, ni, 3)``) or ``RectilinearGrid`` (``X/Y/ZCoordinates``) group, whose
+    ``Dimensions`` attribute holds the point counts, as VTK's ``vtkHDFWriter``
+    writes them."""
+    if "Dimensions" not in g.attrs:
+        raise ReadError(f"meshio++: vtkhdf: {kind} has no Dimensions attribute")
+    dims = np.asarray(g.attrs["Dimensions"], dtype=np.int64).reshape(-1)
+    if dims.size != 3 or dims.min() < 1:
+        raise ReadError("meshio++: vtkhdf: Dimensions needs three positive integers")
+    ni, nj, nk = (int(v) for v in dims)
+    if kind == STRUCTURED_GRID:
+        if "Points" not in g:
+            raise ReadError("meshio++: vtkhdf: StructuredGrid has no Points dataset")
+        points = np.asarray(g["Points"][()], dtype=np.float64).reshape(-1, 3)
+        if len(points) != ni * nj * nk:
+            raise ReadError(
+                f"meshio++: vtkhdf: Points holds {len(points)} points, not the "
+                f"{ni * nj * nk} of Dimensions"
+            )
+        return points, (ni, nj, nk)
+    axes = []
+    for name, n in (("XCoordinates", ni), ("YCoordinates", nj), ("ZCoordinates", nk)):
+        if name not in g:
+            raise ReadError(f"meshio++: vtkhdf: RectilinearGrid has no {name} dataset")
+        values = np.asarray(g[name][()], dtype=np.float64).reshape(-1)
+        if values.size != n:
+            raise ReadError(
+                f"meshio++: vtkhdf: {name} holds {values.size} values, not {n}"
+            )
+        axes.append(values)
+    z, y, x = np.meshgrid(axes[2], axes[1], axes[0], indexing="ij")
+    return np.stack([x.ravel(), y.ravel(), z.ravel()], axis=1), (ni, nj, nk)
+
+
+def _read_image_data(g, time_step, points_only, arrays, kind="ImageData"):
+    """An ``ImageData`` file: ``WholeExtent``, ``Origin``, ``Spacing`` and
     ``Direction`` attributes with ``PointData``/``CellData`` groups, expanded the way
     a ``.vti`` is: the lattice's points (x fastest, placed by ``Origin + Direction *
     (Spacing * index)``) and its hexahedra (quads or lines when a dimension has one
-    point). The Python engine only: the core refuses the type by name."""
-    from .._grid import lattice_cells
+    point). A transient file (a ``Steps`` group, as VTK's ``vtkHDFWriter`` writes
+    one) stacks the images of a temporal array on a leading axis, with
+    ``Steps/<Point|Cell>DataOffsets/<name>`` naming each step's image; an array
+    without offsets is static. ``StructuredGrid`` and ``RectilinearGrid`` (static)
+    take their points from ``Points`` or the three coordinate arrays instead. Twin of
+    ``vtkhdf_read_image_data``."""
 
-    if "Steps" in g:
-        raise ReadError("meshio++: vtkhdf: a transient ImageData file is not supported")
-    if time_step not in (0, -1):
-        raise ReadError(
-            f"meshio++: vtkhdf: time step {time_step} is out of range; the file has 1 step"
-        )
+    steps = _Steps(g)
+    k = steps.resolve(time_step)
+    if kind != IMAGE_DATA:
+        if steps.transient:
+            raise ReadError(
+                f"meshio++: vtkhdf: a transient {kind} file is not read yet"
+            )
+        points, (ni, nj, nk) = _structured_points(g, kind)
+        return _lattice_with_data(g, points, ni, nj, nk, steps, k, points_only, arrays)
     for need in ("WholeExtent", "Origin", "Spacing"):
         if need not in g.attrs:
             raise ReadError(f"meshio++: vtkhdf: ImageData has no {need} attribute")
@@ -820,6 +866,14 @@ def _read_image_data(g, time_step, points_only, arrays):
     )
     index = np.stack([gx.reshape(-1), gy.reshape(-1), gz.reshape(-1)], axis=1)
     points = origin + (index * spacing) @ direction.T
+    return _lattice_with_data(g, points, ni, nj, nk, steps, k, points_only, arrays)
+
+
+def _lattice_with_data(g, points, ni, nj, nk, steps, k, points_only, arrays):
+    """The lattice's cells and the group's ``PointData``/``CellData`` arrays (one row
+    per point or cell, step ``k`` of a temporal array) on ``points``."""
+    from .._grid import lattice_cells
+
     cell_type, conn = lattice_cells(ni, nj, nk)
     num_points, num_cells = ni * nj * nk, len(conn)
 
@@ -829,6 +883,15 @@ def _read_image_data(g, time_step, points_only, arrays):
             return out
         for key in _wanted(list(g[name]), arrays, points_only):
             data = np.asarray(g[name][key][()])
+            start = steps.data_start(name[: -len("Data")], key, k)
+            if start is not None:
+                # This step's image off the leading (time) axis.
+                if not 0 <= start < len(data):
+                    raise ReadError(
+                        f"meshio++: vtkhdf: Steps/{name[:-4]}DataOffsets/{key} "
+                        "points outside its dataset"
+                    )
+                data = data[start]
             flat = data.reshape(rows, -1) if data.size != rows else data.reshape(rows)
             if data.size % rows:
                 raise ReadError(
@@ -837,12 +900,15 @@ def _read_image_data(g, time_step, points_only, arrays):
             out[key] = flat
         return out
 
-    return Mesh(
+    mesh = Mesh(
         points,
         [(cell_type, conn)] if num_cells else [],
         point_data=groups("PointData", num_points),
-        cell_data={k: [v] for k, v in groups("CellData", num_cells).items()},
+        cell_data={key: [v] for key, v in groups("CellData", num_cells).items()},
     )
+    if steps.transient and steps.values is not None:
+        mesh.time_values = [float(v) for v in steps.values]
+    return mesh
 
 
 def read(
@@ -888,8 +954,8 @@ def read(
             return _read_composite(
                 g, kind, time_step, piece, points_only, arrays, lenient
             )
-        if kind == "ImageData":
-            return _read_image_data(g, time_step, points_only, arrays)
+        if kind in _LATTICE_TYPES:
+            return _read_image_data(g, time_step, points_only, arrays, kind)
         if kind not in _LEAF_TYPES:
             raise ReadError(
                 f"meshio++: vtkhdf: Type '{kind}' is not supported; this build reads "
@@ -1210,6 +1276,53 @@ def _write_polydata(grp, mesh, gzip):
     return _raw_cell_data(mesh, order)
 
 
+def _write_image(grp, mesh, gzip, version):
+    """An ``ImageData`` group, the layout of VTK's ``vtkHDFWriter``: the lattice's
+    attributes and its point and cell arrays shaped ``(nz, ny, nx[, c])``. Twin of
+    ``vtkhdf_write_image_group``."""
+    from .._grid import lattice_from_mesh
+
+    spec = lattice_from_mesh(mesh)
+    if spec is None:
+        raise WriteError(
+            "meshio++: vtkhdf: ImageData is a regular lattice, and this mesh is not "
+            "one: it needs exactly one hexahedron block whose points tile an "
+            "axis-aligned box with uniform spacing; write it as an UnstructuredGrid "
+            "instead"
+        )
+    dims, origin, spacing = spec
+    dims = [int(v) for v in dims]
+    grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
+    _write_type_attr(grp, IMAGE_DATA)
+    grp.attrs.create(
+        "WholeExtent", np.asarray([0, dims[0], 0, dims[1], 0, dims[2]], dtype="<i8")
+    )
+    grp.attrs.create("Origin", np.asarray(origin, dtype="<f8"))
+    grp.attrs.create("Spacing", np.asarray(spacing, dtype="<f8"))
+    grp.attrs.create("Direction", np.eye(3, dtype="<f8").reshape(-1))
+
+    def image(arr, n, what, name):
+        a = _data_array(name, arr, what)
+        return a.reshape((n[2], n[1], n[0]) + a.shape[1:])
+
+    points = [d + 1 for d in dims]
+    pd = grp.create_group("PointData")
+    for name, arr in mesh.point_data.items():
+        _ds(pd, name, image(arr, points, "point_data", name), gzip)
+    cd = grp.create_group("CellData")
+    for name, arrs in mesh.cell_data.items():
+        if len(arrs):
+            _ds(cd, name, image(arrs[0], dims, "cell_data", name), gzip)
+    fd = grp.create_group("FieldData")
+    for name, arr in mesh.field_data.items():
+        try:
+            a = _data_array(name, arr, "field_data")
+        except WriteError as exc:
+            warn(f"{exc}; skipping it.")
+            continue
+        _ds(fd, name, a, gzip)
+
+
 def _write_leaf(grp, mesh, kind, gzip, version):
     grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
     _write_type_attr(grp, kind)
@@ -1353,6 +1466,7 @@ def write(
     :param compression: ``"gzip"`` or ``None``.
     :param compression_opts: gzip level 0-9.
     :param dataset_type: ``"UnstructuredGrid"`` (default), ``"PolyData"``,
+        ``"ImageData"`` (a mesh that is a lattice only, as VTK writes one),
         ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``. PolyData is
         never chosen automatically and refuses any cell that is not a vertex,
         line, triangle, quad or polygon. The composite types write one block per
@@ -1364,10 +1478,11 @@ def write(
     """
     import h5py
 
-    if dataset_type not in _LEAF_TYPES + _COMPOSITE_TYPES:
+    writable = _LEAF_TYPES + (IMAGE_DATA,) + _COMPOSITE_TYPES
+    if dataset_type not in writable:
         raise WriteError(
             f"meshio++: vtkhdf: unknown dataset_type '{dataset_type}'; expected one "
-            f"of {', '.join(_LEAF_TYPES + _COMPOSITE_TYPES)}"
+            f"of {', '.join(writable)}"
         )
     if compression not in (None, "gzip"):
         raise WriteError(
@@ -1387,6 +1502,8 @@ def write(
             root.attrs.create("Version", np.asarray(ver, dtype="<i8"))
             _write_type_attr(root, dataset_type)
             _write_composite(root, mesh, dataset_type, gzip, ver)
+        elif dataset_type == IMAGE_DATA:
+            _write_image(root, mesh, gzip, ver)
         else:
             _write_leaf(root, mesh, dataset_type, gzip, ver)
         if provenance:
