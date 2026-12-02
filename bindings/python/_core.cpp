@@ -112,6 +112,7 @@
 #include "meshioplusplus/formats/nastran_h5.hpp"
 #include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/nastran_op2.hpp"
+#include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
@@ -11452,6 +11453,15 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     // DOLFIN XML writer / reader (.xml).
     core_def_write(m, "dolfin_write", &meshioplusplus::write_dolfin);
     core_def_read(m, "dolfin_read", "dolfin", &meshioplusplus::read_dolfin);
+
+    // Nek5000 / NekRS binary .re2 mesh and #std .fld field format.
+    core_def_write(m, "nek5000_write", &meshioplusplus::write_nek5000);
+    m.def("nek5000_read",
+          guard_read("nek5000", [](const std::string& path) {
+              return meshioplusplus_py::mesh_to_py(
+                  core_nogil([&] { return meshioplusplus::read_nek5000(path); }));
+          }),
+          py::arg("path"));
 
     // Ansys/Fluent writer / reader (.msh, ascii + binary).
     m.def("ansys_write", [](const std::string& path, py::object pymesh, bool binary) {

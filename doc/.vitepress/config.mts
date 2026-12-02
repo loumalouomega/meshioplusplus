@@ -427,6 +427,7 @@ export default defineConfig({
           { text: "ugrid", link: "/formats/ugrid" },
           { text: "ugrid_nc", link: "/formats/ugrid_nc" },
           { text: "pyfr", link: "/formats/pyfr" },
+          { text: "nek5000", link: "/formats/nek5000" },
           { text: "unv", link: "/formats/unv" },
           { text: "usd", link: "/formats/usd" },
           { text: "vti", link: "/formats/vti" },

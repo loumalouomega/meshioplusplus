@@ -99,6 +99,7 @@
 #include "meshioplusplus/formats/nastran.hpp"
 #include "meshioplusplus/formats/nastran_op2.hpp"
 #include "meshioplusplus/formats/nastran_h5.hpp"
+#include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
@@ -759,6 +760,13 @@ const std::vector<RegistryRow>& registry_rows() {
         {.mName = "xyz",
          .mRead = [](const std::string& path) { return meshioplusplus::read_xyz(path); },
          .mWrite = [](const std::string& p, const Mesh& mm) { meshioplusplus::write_xyz(p, mm); }},
+        {.mName = "nek5000",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_nek5000(path); },
+         .mWrite = meshioplusplus::write_nek5000,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_nek5000(path, opts);
+             }},
         // Side-channel info (cell-tag family names) is not carried by the flat
         // bindings -- v1 limitation, see doc/wasm.md and doc/c_api.md. Ansys
         // components travel as regions since v16.3.0, so they survive here.
@@ -1125,6 +1133,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".med", "med"},
         {".h5", "nastran_h5"},
         {".pyfrm", "pyfr"},
+        {".re2", "nek5000"},
+        {".fld", "nek5000"},
         {".bp", "vtx"},
         {".szplt", "szplt"},
         {".e", "exodus"},

@@ -102,6 +102,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`ugrid`](./formats/ugrid.md) | `.ugrid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#ugrid) |
 | [`ugrid_nc`](./formats/ugrid_nc.md) | `.nc` | ✓ (UGRID 1-D/2-D/3-D topologies, data by location, time steps) | ✓ | netCDF (core), `netCDF4` (Python) | [3/8 cells · data PC](./conformance.md#ugrid-nc) |
 | [`pyfr`](./formats/pyfr.md) | `.pyfrm` | ✓ (PyFR shape points, `bcon_*` side regions, companion `.pyfrs` solutions) | ✓ | HDF5 (core), `h5py` (Python) | [6/8 cells · regions S](./conformance.md#pyfr) |
+| [`nek5000`](./formats/nek5000.md) | `.re2`, `.fld` | ✓ (`.re2` `#v002`/`#v004` meshes + side BCs; `#std` `.fld` spectral-element fields) | ✓ | — | [2/8 cells · regions S](./conformance.md#nek5000) |
 | [`unv`](./formats/unv.md) | `.unv`, `.uff` | ✓ | ✓ | — | [7/8 cells · data PC · regions CP](./conformance.md#unv) |
 | [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data](./conformance.md#usd) |
 | [`vti`](./formats/vti.md) | `.vti` | ✓ | ✓ | — | [fails](./conformance.md#vti) |

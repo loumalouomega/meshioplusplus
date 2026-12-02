@@ -8467,6 +8467,9 @@
   "nastran_op2": {
    "kind": "module"
   },
+  "nek5000": {
+   "kind": "module"
+  },
   "netgen": {
    "kind": "module"
   },

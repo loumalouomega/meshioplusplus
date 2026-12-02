@@ -1711,6 +1711,15 @@ SPEC: dict[str, dict] = {
         "regions": ["side"],
         "note": "PyFR .pyfrm holds shape points and bcon_<name>_p<n> side boundary conditions; solutions live in companion .pyfrs files.",
     },
+    "nek5000": {
+        "cells": {"quad": "exact", "hexahedron": "exact"},
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
+        "field_data": False,
+        "regions": ["side"],
+        "note": "Nek5000 .re2 holds 2-D quad or 3-D hexahedron meshes and side BC tags; #std .fld files carry high-order GLL spectral-element fields.",
+    },
     "ugrid_nc": {
         "cells": {"line": "exact", "triangle": "exact", "quad": "exact"},
         "points": "exact",
