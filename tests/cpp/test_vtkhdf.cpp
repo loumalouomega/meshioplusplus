@@ -810,21 +810,27 @@ TEST(Vtkhdf, EmptyCompositeIsRefused) {
         meshioplusplus::WriteError);
 }
 
-TEST(Vtkhdf, TransientCompositesAreRefusedByName) {
+TEST(Vtkhdf, CompositeBlocksWithDifferentStepCountsAreRefused) {
     VtkhdfTempFile f;
     meshioplusplus::write_vtkhdf(f.mPath, vtkhdf_test_region_mesh(), 4,
                                  meshioplusplus::VtkhdfType::PartitionedDataSetCollection);
     {
         h5::Hid file(H5Fopen(f.mPath.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
-        h5::Hid z = h5::open_group(file, "VTKHDF/zeta");
-        h5::Hid s = h5::create_group(z, "Steps");
-        h5::write_attr_int(s, "NSteps", 3);
+        h5::Hid root = h5::open_group(file, "VTKHDF");
+        std::int64_t count = 3;
+        for (const std::string& name : h5::group_links(root)) {
+            if (name == "Assembly" || count < 2)
+                continue;
+            h5::Hid block = h5::open_group(root, name);
+            h5::Hid s = h5::create_group(block, "Steps");
+            h5::write_attr_int(s, "NSteps", count--);
+        }
     }
     try {
         meshioplusplus::read_vtkhdf(f.mPath);
         FAIL();
     } catch (const meshioplusplus::ReadError& e) {
-        EXPECT_NE(std::string(e.what()).find("transient composite"), std::string::npos);
+        EXPECT_NE(std::string(e.what()).find("different numbers of time steps"), std::string::npos);
     }
 }
 

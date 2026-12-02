@@ -712,10 +712,37 @@ def _check_no_time(g, where):
     return steps
 
 
+def _composite_step_count(blocks):
+    """``(count, values)``: the blocks' common step count (a one-step block is
+    static) and the first transient block's times. Twin of
+    ``vtkhdf_composite_steps``."""
+    count, values, first = 1, None, None
+    for name, bg in blocks:
+        steps = _Steps(bg)
+        if steps.count <= 1:
+            continue
+        if count > 1 and steps.count != count:
+            raise ReadError(
+                f"meshio++: vtkhdf: blocks '{first}' and '{name}' carry different "
+                f"numbers of time steps ({count} and {steps.count})"
+            )
+        if count == 1:
+            count, values, first = steps.count, steps.values, name
+    return count, values
+
+
 def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     blocks = _composite_blocks(g, kind)
     root_steps = _check_no_time(g, ROOT)
-    root_steps.resolve(time_step)  # 0 / -1 are the only valid steps of a static file
+    # A transient composite (VTK 9.7's vtkHDFWriter writes one) keeps a Steps group
+    # per block; every block is read at the requested step, a static one at 0.
+    count, values = _composite_step_count(blocks)
+    step = time_step + count if time_step < 0 else time_step
+    if not 0 <= step < count:
+        raise ReadError(
+            f"meshio++: vtkhdf: time_step {time_step} is out of range; the file has "
+            f"{count} step(s)"
+        )
     plan = []
     for name, bg in blocks:
         btype = _text_attr(bg, "Type")
@@ -724,8 +751,18 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
                 f"meshio++: vtkhdf: composite block '{name}' has Type "
                 f"'{btype}'; only UnstructuredGrid and PolyData blocks are supported"
             )
-        steps = _check_no_time(bg, f"block '{name}'")
-        plan.append((name, bg, btype, steps, _ints(bg, "NumberOfPoints").size))
+        steps = _Steps(bg)
+        k = step if steps.count > 1 else 0
+        plan.append(
+            (
+                name,
+                bg,
+                btype,
+                steps,
+                steps.parts(k, _ints(bg, "NumberOfPoints").size)[1],
+                k,
+            )
+        )
 
     fd = {}
     if "FieldData" in g:
@@ -739,19 +776,19 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
                 f"meshio++: vtkhdf: piece {piece} is out of range; the file has "
                 f"{total} piece(s) across {len(plan)} block(s)"
             )
-        for name, bg, btype, steps, nparts in plan:
+        for name, bg, btype, steps, nparts, k in plan:
             if flat < nparts:
                 mesh, _, _ = _read_dataset(
-                    bg, btype, 0, steps, flat, points_only, arrays, lenient
+                    bg, btype, k, steps, flat, points_only, arrays, lenient
                 )
                 mesh.field_data.update(fd)
                 return mesh
             flat -= nparts
 
     read = []
-    for name, bg, btype, steps, nparts in plan:
+    for name, bg, btype, steps, nparts, k in plan:
         mesh, piece_of_cell, perm = _read_dataset(
-            bg, btype, 0, steps, None, points_only, arrays, lenient
+            bg, btype, k, steps, None, points_only, arrays, lenient
         )
         read.append((name, mesh, piece_of_cell, perm, nparts))
     out = _concat_meshes([r[1] for r in read])
@@ -783,6 +820,8 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
             )
             tag += 1
         cell_start += n
+    if values is not None:
+        out.time_values = [float(v) for v in values]
     return out
 
 

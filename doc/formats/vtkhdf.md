@@ -41,8 +41,8 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 |---|---|---|---|
 | `UnstructuredGrid` | ✓ | ✓ | polyhedra, partitions, time |
 | `PolyData` | ✓ | ✓ | `Vertices`/`Lines`/`Polygons`/`Strips`; never chosen automatically on write |
-| `PartitionedDataSetCollection` | ✓ | ✓ | blocks are `UnstructuredGrid`/`PolyData`; no time |
-| `MultiBlockDataSet` | ✓ | ✓ | nesting is flattened; no time |
+| `PartitionedDataSetCollection` | ✓ | ✓ | blocks are `UnstructuredGrid`/`PolyData`; read with time, written static |
+| `MultiBlockDataSet` | ✓ | ✓ | nesting is flattened; read with time, written static |
 | `ImageData` | ✓ | ✓ | read as its lattice, transient too; written from a lattice mesh |
 | `StructuredGrid`, `RectilinearGrid` | ✓ | — | static; read as their lattice |
 | `OverlappingAMR`, `HyperTreeGrid`, `Table` | — | — | refused by name |
@@ -95,7 +95,7 @@ A static mesh is written **once**: every step's `PartOffsets`, `PointOffsets`, `
 
 Offsets are read tolerantly: the data offset tables may hold `NSteps` or `NSteps + 1` entries (VTK writes the latter), `CellOffsets` may be `(N,)` or `(N, 1)` for an unstructured grid and is `(N, 4)` for `PolyData`, and `Values` may be `float32` or `float64`. For polyhedra the face-level starts are derived from the `NumberOf*` counters rather than from `FaceConnectivityOffsets` and its siblings, because VTK's writer leaves the last piece out of those tables for partitioned steps.
 
-**A transient composite is not supported.** A `PartitionedDataSetCollection`/`MultiBlockDataSet` (or a block) carrying a `Steps` group with more than one step is refused by name, because its layout could not be measured: `vtkHDFWriter` in VTK 9.7 crashes on it. Only `UnstructuredGrid`, `PolyData` and `ImageData` files are read as transient.
+**A transient composite is read one step at a time.** VTK 9.7's `vtkHDFWriter` writes a temporal `PartitionedDataSetCollection`/`MultiBlockDataSet` with a `Steps` group in each block, laid out as a transient leaf's; both engines read every block at the requested `time_step` (a block with one step is static and read at every step), and `read_metadata` reports the times. Blocks that disagree on their step count are refused by name. Checked against a composite VTK wrote over three steps; VTK 9.7's writer crashes on a composite whose data change between steps, so no such file could be produced to check against. A temporal composite is not written.
 
 ## Polyhedra
 

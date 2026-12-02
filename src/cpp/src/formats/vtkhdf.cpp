@@ -995,6 +995,31 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
     return blocks;
 }
 
+/// A composite's step count: the blocks' common count (a block with one step is
+/// static, read at every step); blocks that disagree are refused by name. Twin of
+/// `_composite_step_count`.
+std::size_t vtkhdf_composite_steps(const std::vector<VtkhdfBlock>& rBlocks,
+                                   std::vector<double>* pValues) {
+    std::size_t count = 1;
+    std::string first;
+    for (const auto& b : rBlocks) {
+        const VtkhdfSteps steps(b.mGroup);
+        if (steps.Count() <= 1)
+            continue;
+        if (count > 1 && steps.Count() != count)
+            throw ReadError("meshio++: vtkhdf: blocks '" + first + "' and '" + b.mName +
+                            "' carry different numbers of time steps (" + std::to_string(count) +
+                            " and " + std::to_string(steps.Count()) + ")");
+        if (count == 1) {
+            count = steps.Count();
+            first = b.mName;
+            if (pValues)
+                *pValues = steps.Values();
+        }
+    }
+    return count;
+}
+
 VtkhdfSteps vtkhdf_check_no_time(hid_t G, const std::string& rWhere) {
     VtkhdfSteps steps(G);
     if (steps.Count() > 1)
@@ -1095,7 +1120,9 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
     std::vector<std::string> empty_groups;
     std::vector<VtkhdfBlock> blocks = vtkhdf_composite_blocks(G, rKind, &empty_groups);
     const VtkhdfSteps root_steps = vtkhdf_check_no_time(G, kVtkhdfRoot);
-    (void)rOpts.ResolveTimeStep(root_steps.Count());  // 0 / -1 are the only steps of a static file
+    // A transient composite (VTK 9.7's vtkHDFWriter writes one) keeps a Steps group
+    // per block; every block is read at the requested step, a static one at 0.
+    const std::size_t step = rOpts.ResolveTimeStep(vtkhdf_composite_steps(blocks, nullptr));
 
     struct Planned {
         std::string mType;
@@ -1108,8 +1135,10 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
         if (!vtkhdf_is_leaf(btype))
             throw ReadError("meshio++: vtkhdf: composite block '" + b.mName + "' has Type '" +
                             btype + "'; only UnstructuredGrid and PolyData blocks are supported");
-        (void)vtkhdf_check_no_time(b.mGroup, "block '" + b.mName + "'");
-        plan.push_back({btype, vtkhdf_ints(b.mGroup, "NumberOfPoints").size()});
+        const VtkhdfSteps steps(b.mGroup);
+        const std::size_t k = steps.Count() > 1 ? step : 0;
+        plan.push_back(
+            {btype, steps.Parts(k, vtkhdf_ints(b.mGroup, "NumberOfPoints").size()).second});
     }
 
     VtkhdfLeaf root_fd;
@@ -1123,7 +1152,8 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
         for (std::size_t i = 0; i < plan.size(); ++i) {
             if (flat < plan[i].mNumParts) {
                 const VtkhdfSteps steps(blocks[i].mGroup);
-                VtkhdfLeaf leaf = vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps, 0,
+                VtkhdfLeaf leaf = vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps,
+                                                   steps.Count() > 1 ? step : 0,
                                                    static_cast<std::int64_t>(flat), rOpts);
                 for (auto& kv : root_fd.mFieldData)
                     leaf.mFieldData.emplace(kv.first, std::move(kv.second));
@@ -1138,7 +1168,8 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
     std::vector<std::string> piece_names;
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         const VtkhdfSteps steps(blocks[i].mGroup);
-        leaves.push_back(vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps, 0, -1, rOpts));
+        leaves.push_back(vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps,
+                                          steps.Count() > 1 ? step : 0, -1, rOpts));
         for (std::size_t j = 0; j < plan[i].mNumParts; ++j)
             piece_names.push_back(plan[i].mNumParts == 1
                                       ? blocks[i].mName
@@ -2014,6 +2045,8 @@ MeshMetadata read_vtkhdf_metadata(const std::string& rPath, const ReadOptions& r
     std::vector<double> times;
     if (vtkhdf_is_leaf(kind) || kind == "ImageData")
         times = VtkhdfSteps(root).Values();
+    else if (vtkhdf_is_composite(kind))
+        (void)vtkhdf_composite_steps(vtkhdf_composite_blocks(root, kind, nullptr), &times);
 
     MeshMetadata meta;
     bool native = false;

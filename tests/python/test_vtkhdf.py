@@ -782,15 +782,18 @@ def test_composite_piece_selection(tmp_path):
         meshioplusplus.vtkhdf.read(p, piece=2)
 
 
-def test_transient_composites_are_refused_by_name(tmp_path):
+def test_composite_blocks_with_different_step_counts_are_refused(tmp_path):
     p = tmp_path / "tc.vtkhdf"
     meshioplusplus.vtkhdf.write(
         p, _region_mesh(), dataset_type="PartitionedDataSetCollection"
     )
     with h5py.File(p, "r+") as f:
-        s = f["VTKHDF/zeta"].create_group("Steps")
-        s.attrs["NSteps"] = 3
-    with pytest.raises(meshioplusplus.ReadError, match="transient composite"):
+        blocks = [k for k in f["VTKHDF"] if k != "Assembly"]
+        for name, count in zip(blocks, (3, 2)):
+            f[f"VTKHDF/{name}"].create_group("Steps").attrs["NSteps"] = count
+    with pytest.raises(
+        meshioplusplus.ReadError, match="different numbers of time steps"
+    ):
         meshioplusplus.vtkhdf.read(p)
 
 
@@ -1246,3 +1249,53 @@ def test_vtk_written_structured_and_rectilinear_grids(tmp_path, read, kind):
     assert len(mesh.cells[0].data) == grid.GetNumberOfCells()
     np.testing.assert_array_equal(mesh.point_data["u"], np.arange(24.0))
     np.testing.assert_array_equal(mesh.cell_data["c"][0], np.arange(6) * 5)
+
+
+def _vtk_temporal_composite(path):
+    """A two-block PartitionedDataSetCollection over three steps, written by VTK's
+    own vtkHDFWriter (each block keeps a Steps group). VTK 9.7 writes one from
+    vtkGenerateTimeSteps; its writer crashes on a composite whose data change from
+    step to step, so the steps carry one geometry."""
+    vtk = pytest.importorskip("vtk")
+    if not hasattr(vtk, "vtkGenerateTimeSteps"):
+        pytest.skip("this VTK has no vtkGenerateTimeSteps")
+    pdc = vtk.vtkPartitionedDataSetCollection()
+    for b in range(2):
+        grid = vtk.vtkUnstructuredGrid()
+        points = vtk.vtkPoints()
+        for p in ([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]):
+            points.InsertNextPoint(p[0] + 10 * b, p[1], p[2])
+        grid.SetPoints(points)
+        grid.InsertNextCell(vtk.VTK_TETRA, 4, [0, 1, 2, 3])
+        part = vtk.vtkPartitionedDataSet()
+        part.SetPartition(0, grid)
+        pdc.SetPartitionedDataSet(b, part)
+    times = [0.0, 0.5, 2.0]
+    steps = vtk.vtkGenerateTimeSteps()
+    steps.SetInputData(pdc)
+    for t in times:
+        steps.AddTimeStepValue(t)
+    writer = vtk.vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputConnection(steps.GetOutputPort())
+    writer.SetWriteAllTimeSteps(True)
+    assert writer.Write() == 1
+    return times
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_written_transient_composite_reads_each_step(tmp_path, read):
+    path = tmp_path / "c.vtkhdf"
+    times = _vtk_temporal_composite(path)
+    import h5py
+
+    with h5py.File(path) as f:
+        assert int(f["VTKHDF/Block0/Steps"].attrs["NSteps"]) == 3
+    for k in (0, 1, 2, -1):
+        mesh = read(path, time_step=k)
+        assert len(mesh.points) == 8
+        np.testing.assert_allclose(mesh.points[4], [10, 0, 0])
+        assert sorted(r.name for r in mesh.regions) == ["Block0", "Block1"]
+    with pytest.raises(meshioplusplus.ReadError, match="out of range"):
+        read(path, time_step=3)
+    assert meshioplusplus.read_metadata(path)["time_values"] == times
