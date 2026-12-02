@@ -9354,6 +9354,12 @@ PYBIND11_MODULE(_core, m) {
         },
         py::arg("path"));
     core_def_write(m, "las_write", &meshioplusplus::write_las);
+    core_def_write(m, "laz_write", &meshioplusplus::write_laz);
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+    m.attr("__has_laz__") = true;
+#else
+    m.attr("__has_laz__") = false;
+#endif
     m.def("las_read",
           guard_read(
               "las",

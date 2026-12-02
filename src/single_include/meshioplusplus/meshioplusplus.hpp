@@ -19292,6 +19292,9 @@ MESHIOPLUSPLUS_API Mesh read_las(const std::string& rPath, const ReadOptions& rO
 /** @brief Write a mesh's points as LAS 1.4 (point format 6, 7 or 8). */
 MESHIOPLUSPLUS_API void write_las(const std::string& rPath, const Mesh& rMesh);
 
+/** @brief Write a mesh's points as LAZ-compressed LAS 1.4 (requires lazperf). */
+MESHIOPLUSPLUS_API void write_laz(const std::string& rPath, const Mesh& rMesh);
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/las.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/libmesh.hpp =====
@@ -177653,6 +177656,10 @@ void write_ip(const std::string& rPath, const Mesh& rMesh) {
 // ===== end src/cpp/src/formats/ip.cpp =====
 // ===== begin src/cpp/src/formats/las.cpp =====
 #include <algorithm>
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+#include <lazperf/readers.hpp>
+#include <lazperf/writers.hpp>
+#endif
 #include <array>
 #include <bit>
 #include <cmath>
@@ -177903,9 +177910,13 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     const std::size_t offset = las_get<std::uint32_t>(d, 96);
     const std::size_t nvlr = las_get<std::uint32_t>(d, 100);
     const int format = static_cast<unsigned char>(d[104]) & 0x3F;  // bits 6-7: LAZ compression
-    if (static_cast<unsigned char>(d[104]) & 0xC0)
-        throw ReadError("meshio++: las: '" + rPath +
-                        "' is LAZ-compressed; meshio++ reads uncompressed LAS (LAZ needs LASzip)");
+    const bool compressed = (static_cast<unsigned char>(d[104]) & 0xC0) != 0;
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (compressed)
+        throw Unsupported("meshio++: las: '" + rPath +
+                          "' is LAZ-compressed; rebuild with -DMESHIOPLUSPLUS_WITH_LAZ=ON "
+                          "(lazperf) or install meshioplusplus[laz]");
+#endif
     if (format > 10)
         throw ReadError("meshio++: las: point format " + std::to_string(format) + " is not read");
     const std::size_t record = las_get<std::uint16_t>(d, 105);
@@ -177922,10 +177933,26 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     }
     if (header > d.size() || offset > d.size() || offset < header)
         throw ReadError("meshio++: las: the header size or point offset is out of range");
-    if (count > (d.size() - offset) / record)
+    std::string decompressed;
+    const char* point_base = d.data() + offset;
+    if (compressed) {
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        try {
+            lazperf::reader::named_file reader(rPath);
+            count = reader.pointCount();
+            decompressed.resize(static_cast<std::size_t>(count) * record);
+            for (std::uint64_t i = 0; i < count; ++i)
+                reader.readPoint(decompressed.data() + static_cast<std::size_t>(i) * record);
+            point_base = decompressed.data();
+        } catch (const std::exception& rEx) {
+            throw ReadError("meshio++: laz: failed decoding '" + rPath + "': " + rEx.what());
+        }
+#endif
+    } else if (count > (d.size() - offset) / record) {
         throw ReadError("meshio++: las: the header promises " + std::to_string(count) +
                         " points but the file holds " +
                         std::to_string((d.size() - offset) / record));
+    }
     // The VLRs, verbatim.
     std::size_t at = header;
     for (std::size_t k = 0; k < nvlr; ++k) {
@@ -177948,7 +177975,7 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
         values.emplace_back(f.mType, std::vector<std::size_t>{wanted.back() ? n : 0});
     }
     for (std::size_t i = 0; i < n; ++i) {
-        const char* p = d.data() + offset + i * every * record;
+        const char* p = point_base + i * every * record;
         for (std::size_t c = 0; c < 3; ++c)
             pts.As<double>()[i * 3 + c] =
                 las_get<std::int32_t>(std::string_view(p, 12), 4 * c) * scale[c] + origin[c];
@@ -178119,6 +178146,40 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     os.write(out.data(), static_cast<std::streamsize>(out.size()));
     if (!os)
         throw WriteError("meshio++: las: failed writing " + rPath);
+}
+
+void write_laz(const std::string& rPath, const Mesh& rMesh) {
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+    // Encode uncompressed LAS 1.4 bytes first, then compress through lazperf.
+    const std::string tmp = rPath + ".tmp.las";
+    write_las(tmp, rMesh);
+    try {
+        const detail::FileSource src =
+            detail::open_source(tmp, "meshio++: laz: could not reopen temp LAS: " + tmp);
+        const std::string_view d = src.View();
+        const int format = static_cast<unsigned char>(d[104]) & 0x3F;
+        const std::size_t record = las_get<std::uint16_t>(d, 105);
+        const std::size_t offset = las_get<std::uint32_t>(d, 96);
+        const std::uint64_t count = las_get<std::uint64_t>(d, 247);
+        lazperf::writer::named_file::config cfg;
+        cfg.scale = {las_get<double>(d, 131), las_get<double>(d, 139), las_get<double>(d, 147)};
+        cfg.offset = {las_get<double>(d, 155), las_get<double>(d, 163), las_get<double>(d, 171)};
+        cfg.pdrf = format;
+        lazperf::writer::named_file writer(rPath, cfg);
+        for (std::uint64_t i = 0; i < count; ++i)
+            writer.writePoint(d.data() + offset + static_cast<std::size_t>(i) * record);
+        writer.close();
+        std::remove(tmp.c_str());
+    } catch (const std::exception& rEx) {
+        std::remove(tmp.c_str());
+        throw WriteError("meshio++: laz: failed encoding '" + rPath + "': " + rEx.what());
+    }
+#else
+    (void)rPath;
+    (void)rMesh;
+    throw Unsupported("meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
+                      "or meshioplusplus[laz]");
+#endif
 }
 
 }  // namespace meshioplusplus
@@ -343167,6 +343228,15 @@ const std::vector<RegistryRow>& registry_rows() {
              [](const std::string& rPath, const ReadOptions& rOpts) {
                  return meshioplusplus::read_las(rPath, rOpts);
              }},
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        {.mName = "laz",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_las(rPath); },
+         .mWrite = meshioplusplus::write_laz,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_las(rPath, rOpts);
+             }},
+#endif
         {.mName = "selafin",
          .mRead = [](const std::string& rPath) { return meshioplusplus::read_selafin(rPath); },
          .mWrite = meshioplusplus::write_selafin,
@@ -343644,6 +343714,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
+        {".laz", "laz"},
         {".pial", "freesurfer"},
         {".white", "freesurfer"},
         {".inflated", "freesurfer"},
@@ -343953,6 +344024,10 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_TECIO
     if (rFormat == "szplt")
         return "TecIO";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (rFormat == "laz")
+        return "lazperf";
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so

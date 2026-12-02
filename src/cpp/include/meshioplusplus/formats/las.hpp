@@ -70,4 +70,7 @@ MESHIOPLUSPLUS_API Mesh read_las(const std::string& rPath, const ReadOptions& rO
 /** @brief Write a mesh's points as LAS 1.4 (point format 6, 7 or 8). */
 MESHIOPLUSPLUS_API void write_las(const std::string& rPath, const Mesh& rMesh);
 
+/** @brief Write a mesh's points as LAZ-compressed LAS 1.4 (requires lazperf). */
+MESHIOPLUSPLUS_API void write_laz(const std::string& rPath, const Mesh& rMesh);
+
 }  // namespace meshioplusplus

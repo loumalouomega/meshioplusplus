@@ -594,6 +594,15 @@ const std::vector<RegistryRow>& registry_rows() {
              [](const std::string& rPath, const ReadOptions& rOpts) {
                  return meshioplusplus::read_las(rPath, rOpts);
              }},
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        {.mName = "laz",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_las(rPath); },
+         .mWrite = meshioplusplus::write_laz,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_las(rPath, rOpts);
+             }},
+#endif
         {.mName = "selafin",
          .mRead = [](const std::string& rPath) { return meshioplusplus::read_selafin(rPath); },
          .mWrite = meshioplusplus::write_selafin,
@@ -1071,6 +1080,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
+        {".laz", "laz"},
         {".pial", "freesurfer"},
         {".white", "freesurfer"},
         {".inflated", "freesurfer"},
@@ -1380,6 +1390,10 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_TECIO
     if (rFormat == "szplt")
         return "TecIO";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (rFormat == "laz")
+        return "lazperf";
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so

@@ -174,10 +174,20 @@ def read(filename, every=1, arrays=None, points_only=False):
         )
     header, offset, nvlr = struct.unpack_from("<HII", d, 94)
     if d[104] & 0xC0:
-        raise ReadError(
-            f"meshio++: las: '{filename}' is LAZ-compressed; meshio++ reads uncompressed "
-            "LAS (LAZ needs LASzip)"
-        )
+        try:
+            import io
+
+            import laspy
+        except ImportError:
+            raise ReadError(
+                f"meshio++: las: '{filename}' is LAZ-compressed; install "
+                "meshioplusplus[laz] (laspy[lazrs]) or build with -DMESHIOPLUSPLUS_WITH_LAZ=ON"
+            ) from None
+        las_obj = laspy.read(io.BytesIO(d))
+        buf = io.BytesIO()
+        las_obj.write(buf, do_compress=False)
+        d = buf.getvalue()
+        header, offset, nvlr = struct.unpack_from("<HII", d, 94)
     fmt = d[104] & 0x3F
     if fmt > 10:
         raise ReadError(f"meshio++: las: point format {fmt} is not read")
@@ -352,5 +362,26 @@ def write(filename, mesh):
         + struct.pack("<QQIQ", 0, 0, 0, n)
         + struct.pack("<15Q", *[int(c) for c in by_return])
     )
-    with open(filename, "wb") as f:
-        f.write(head + vlrs + rec.tobytes())
+    payload = head + vlrs + rec.tobytes()
+    if hasattr(filename, "write"):
+        filename.write(payload)
+    else:
+        with open(filename, "wb") as f:
+            f.write(payload)
+
+
+def write_laz(filename, mesh):
+    try:
+        import io
+
+        import laspy
+    except ImportError:
+        raise WriteError(
+            "meshio++: laz: writing LAZ requires meshioplusplus[laz] (laspy[lazrs]) "
+            "or building with -DMESHIOPLUSPLUS_WITH_LAZ=ON"
+        ) from None
+    buf = io.BytesIO()
+    write(buf, mesh)
+    buf.seek(0)
+    las_obj = laspy.read(buf)
+    las_obj.write(str(filename), do_compress=True)

@@ -6,10 +6,11 @@ from .._fallback import core_declined
 from .._helpers import register_format
 from ._las import read as _py_read
 from ._las import write as _py_write
+from ._las import write_laz as _py_write_laz
 
 
 def read(filename, every=1, arrays=None, points_only=False):
-    """Read a LAS 1.2-1.4 file, point formats 0-10: the points in one ``vertex``
+    """Read a LAS/LAZ 1.2-1.4 file, point formats 0-10: the points in one ``vertex``
     block, the point fields as point data under laspy's names, the VLRs verbatim in
     ``field_data["las:vlrs"]``. ``every`` keeps every n-th point; ``arrays`` picks
     the fields; ``points_only`` drops them all."""
@@ -29,6 +30,8 @@ def read(filename, every=1, arrays=None, points_only=False):
 def write(filename, mesh):
     """Write a mesh's points as LAS 1.4, point format 6 (7 with ``red``/``green``/
     ``blue``, 8 with ``nir`` too)."""
+    if str(filename).lower().endswith(".laz"):
+        return write_laz(filename, mesh)
     try:
         _core.las_write(str(filename), mesh)
         return
@@ -38,6 +41,19 @@ def write(filename, mesh):
     _py_write(filename, mesh)
 
 
-register_format("las", [".las"], read, {"las": write})
+def write_laz(filename, mesh):
+    """Write a mesh's points as LAZ-compressed LAS 1.4 (uses lazperf in core or
+    ``laspy[lazrs]`` in Python)."""
+    if hasattr(_core, "laz_write"):
+        try:
+            _core.laz_write(str(filename), mesh)
+            return
+        except Exception as exc:
+            if not core_declined(exc, "laz", "write", filename):
+                raise
+    _py_write_laz(filename, mesh)
 
-__all__ = ["read", "write"]
+
+register_format("las", [".las", ".laz"], read, {"las": write, "laz": write_laz})
+
+__all__ = ["read", "write", "write_laz"]

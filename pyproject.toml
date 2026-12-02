@@ -110,6 +110,8 @@ mcp = ["mcp>=1.2,<3"]
 # borrowed from the SDK's own dependency list. Same Python floor and same
 # NOT-in-`all` reasoning as [mcp].
 dashboard = ["mcp>=1.2,<3", "starlette>=0.27", "uvicorn>=0.31"]
+# LAZ-compressed ASPRS LAS point clouds (roadmap 2.4.6.2) via laspy + lazrs.
+laz = ["laspy[lazrs]>=2.5"]
 # OpenUSD, for the `usd` format (src/python/meshioplusplus/usd/). `usd-core` is
 # Pixar's self-contained PyPI build of USD -- no Omniverse install -- and it is
 # a ~30 MB wheel, so it stays out of `all` like every other interop-sized
