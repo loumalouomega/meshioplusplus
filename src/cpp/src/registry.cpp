@@ -79,6 +79,7 @@
 #include "meshioplusplus/formats/ensight.hpp"
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/ugrid_nc.hpp"
+#include "meshioplusplus/formats/e57.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
 #include "meshioplusplus/formats/flux.hpp"
@@ -603,6 +604,15 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_las(rPath, rOpts);
              }},
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_E57
+        {.mName = "e57",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_e57(rPath); },
+         .mWrite = meshioplusplus::write_e57,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_e57(rPath, {}, rOpts);
+             }},
+#endif
         {.mName = "selafin",
          .mRead = [](const std::string& rPath) { return meshioplusplus::read_selafin(rPath); },
          .mWrite = meshioplusplus::write_selafin,
@@ -1081,6 +1091,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".3mf", "3mf"},
         {".las", "las"},
         {".laz", "laz"},
+        {".e57", "e57"},
         {".pial", "freesurfer"},
         {".white", "freesurfer"},
         {".inflated", "freesurfer"},
@@ -1394,6 +1405,10 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_LAZ
     if (rFormat == "laz")
         return "lazperf";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_E57
+    if (rFormat == "e57")
+        return "libE57Format";
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so

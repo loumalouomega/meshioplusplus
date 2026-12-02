@@ -5264,6 +5264,9 @@
   "dxf": {
    "kind": "module"
   },
+  "e57": {
+   "kind": "module"
+  },
   "edge_index": {
    "kind": "function",
    "signature": {

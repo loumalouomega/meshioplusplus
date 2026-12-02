@@ -88,6 +88,7 @@
 #endif
 #include "meshioplusplus/formats/dex.hpp"
 #include "meshioplusplus/formats/dxf.hpp"
+#include "meshioplusplus/formats/e57.hpp"
 #include "meshioplusplus/formats/plot3d.hpp"
 #include "meshioplusplus/formats/adcirc.hpp"
 #include "meshioplusplus/formats/gifti.hpp"
@@ -9359,6 +9360,23 @@ PYBIND11_MODULE(_core, m) {
     m.attr("__has_laz__") = true;
 #else
     m.attr("__has_laz__") = false;
+#endif
+    core_def_write(m, "e57_write", &meshioplusplus::write_e57);
+    m.def(
+        "e57_read",
+        guard_read("e57",
+                   [](const std::string& path, int scan, bool apply_pose) {
+                       meshioplusplus::E57ReadOptions eopts;
+                       eopts.mScan = scan;
+                       eopts.mApplyPose = apply_pose;
+                       return meshioplusplus_py::mesh_to_py(core_nogil(
+                           [&] { return meshioplusplus::read_e57(path, eopts); }));
+                   }),
+        py::arg("path"), py::arg("scan") = -1, py::arg("apply_pose") = true);
+#ifdef MESHIOPLUSPLUS_HAS_E57
+    m.attr("__has_e57__") = true;
+#else
+    m.attr("__has_e57__") = false;
 #endif
     m.def("las_read",
           guard_read(

@@ -1720,6 +1720,15 @@ SPEC: dict[str, dict] = {
         "regions": ["side"],
         "note": "Nek5000 .re2 holds 2-D quad or 3-D hexahedron meshes and side BC tags; #std .fld files carry high-order GLL spectral-element fields.",
     },
+    "e57": {
+        "cells": {"vertex": "exact"},
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
+        "field_data": False,
+        "regions": [],
+        "note": "E57 is a terrestrial LiDAR point-cloud format: every node is kept as a vertex, with optional intensity and RGB point data.",
+    },
     "ugrid_nc": {
         "cells": {"line": "exact", "triangle": "exact", "quad": "exact"},
         "points": "exact",

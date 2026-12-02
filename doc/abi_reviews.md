@@ -12,6 +12,7 @@ If the change edited the *body* of an existing inline function or template, or m
 
 | ABI | releases | headers changed | why it is additive |
 | --- | --- | --- | --- |
+| 47 | v20.2.0 (roadmap 2.4.6.3) | `formats/e57.hpp` | An **entirely new header**, which nothing existing includes: declares `E57ReadOptions`, `read_e57` and `write_e57`. No existing declaration, layout, default argument or inline body changes, so `MESHIOPLUSPLUS_ABI_VERSION` stays 47. |
 | 47 | v20.2.0 (roadmap 2.4.6.2) | `formats/las.hpp` | Pure addition: declares the exported free function `write_laz(const std::string&, const Mesh&)`. Existing `LasReadOptions`, `read_las` and `write_las` layouts, signatures and defaults are unchanged, so `MESHIOPLUSPLUS_ABI_VERSION` stays 47. |
 | 47 | v20.2.0 (roadmap 2.4.9.2) | `formats/nek5000.hpp` | An **entirely new header**, which nothing existing includes: declares `read_nek5000` and `write_nek5000`. No existing declaration, layout, default argument or inline body changes, so `MESHIOPLUSPLUS_ABI_VERSION` stays 47. |
 | 47 | v20.2.0 (roadmap 2.4.9.1) | `formats/pyfr.hpp` | An **entirely new header**, which nothing existing includes: declares `PyfrReadOptions`, `read_pyfr` and `write_pyfr`. No existing declaration, layout, default argument or inline body changes, so `MESHIOPLUSPLUS_ABI_VERSION` stays 47. |
