@@ -172232,9 +172232,14 @@ GmshEntities41 read_entities_41(GmshCursor& rCur, bool is_ascii, int data_size,
     return out;
 }
 
+/// `rParams` gets the parametric coordinates of the nodes of parametric blocks (`u`
+/// on a curve, `u v` on a surface, `u v w` in a volume: as many as the entity's
+/// dimension), three per node in file order, NaN where a node has fewer; it stays
+/// empty when no block is parametric.
 void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoints,
                    std::vector<std::int64_t>& rTags,
-                   std::vector<std::array<std::int64_t, 2>>& rDimTags, bool version40) {
+                   std::vector<std::array<std::int64_t, 2>>& rDimTags, bool version40,
+                   std::vector<double>& rParams) {
     auto rd_size = [&]() -> std::int64_t {
         return is_ascii ? rCur.next_int() : static_cast<std::int64_t>(rCur.read_uint(data_size));
     };
@@ -172269,14 +172274,47 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
             if (dim < 0 || dim > 3)
                 throw ReadError("Gmsh: node entity dimension outside 0..3");
         }
-        int parametric = rd_int();
-        if (parametric != 0)
-            throw ReadError("parametric Gmsh nodes not supported");
+        const int parametric = rd_int();
+        if (parametric != 0 && parametric != 1)
+            throw ReadError("Gmsh: a node block's parametric flag is not 0 or 1");
+        if (parametric && version40)
+            throw ReadError("Gmsh: parametric nodes are read in MSH 4.1 files, not 4.0");
+        // A parametric node carries as many parameters as its entity's dimension.
+        const std::size_t nparam = parametric ? static_cast<std::size_t>(dim) : 0;
+        if (nparam > 3)
+            throw ReadError("Gmsh: node entity dimension outside 0..3");
         std::int64_t nb = rCur.count(rd_size());
         const std::size_t nbz = static_cast<std::size_t>(nb);
         if (idx + nbz > static_cast<std::size_t>(num_nodes))
             throw ReadError("Gmsh: $Nodes blocks hold more nodes than declared");
-        if (version40) {
+        const auto rd_params = [&](std::size_t Node) {
+            if (rParams.empty())
+                rParams.assign(static_cast<std::size_t>(num_nodes) * 3,
+                               std::numeric_limits<double>::quiet_NaN());
+            for (std::size_t c = 0; c < nparam; ++c)
+                rParams[(Node * 3) + c] = rd_dbl();
+        };
+        if (nparam > 0) {
+            // Parametric blocks go through the serial reads: each node's record is
+            // longer than the bulk paths below assume.
+            if (!is_ascii)
+                rCur.need(nbz * ((version40 ? 4 : static_cast<std::size_t>(data_size)) +
+                                 ((3 + nparam) * 8)));
+            if (!version40)
+                for (std::size_t i = 0; i < nbz; ++i)
+                    rTags[idx + i] = rd_size() - 1;
+            for (std::size_t i = 0; i < nbz; ++i) {
+                if (version40) {
+                    const std::int64_t tag = rd_int();
+                    if (tag < 1)
+                        throw ReadError("Gmsh: a node tag below 1");
+                    rTags[idx + i] = tag - 1;
+                }
+                for (std::size_t c = 0; c < 3; ++c)
+                    pp[(idx + i) * 3 + c] = rd_dbl();
+                rd_params(idx + i);
+            }
+        } else if (version40) {
             // 4.0 interleaves int32 tags with coordinates, rather than
             // storing the two separate lists introduced by 4.1.
             if (!is_ascii)
@@ -172486,6 +172524,7 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
     NDArray points(DType::Float64, {0, 3});
     std::vector<std::int64_t> point_tags;
     std::vector<std::array<std::int64_t, 2>> dim_tags;
+    std::vector<double> params;  // gmsh:parametric, when a node block is parametric
     std::vector<E41> eblocks;
     GmshEntities41 entities;
     bool have_entities = false;
@@ -172507,7 +172546,8 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             entities = read_entities_41(rCur, is_ascii, data_size, version40);
             have_entities = true;
         } else if (env == "Nodes")
-            read_nodes_41(rCur, is_ascii, data_size, points, point_tags, dim_tags, version40);
+            read_nodes_41(rCur, is_ascii, data_size, points, point_tags, dim_tags, version40,
+                          params);
         else if (env == "Elements")
             read_elements_41(rCur, is_ascii, data_size, eblocks,
                              have_entities ? &entities : nullptr, version40);
@@ -172588,6 +172628,12 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             dt.As<std::int64_t>()[i * 2 + 1] = dim_tags[i][1];
         });
         mesh.AddPointData("gmsh:dim_tags", std::move(dt));
+    }
+    // The parametric coordinates of the nodes of parametric blocks (Mesh.SaveParametric).
+    if (!params.empty() && rOpts.WantsAnyData() && rOpts.WantsArray("gmsh:parametric")) {
+        NDArray pa(DType::Float64, {params.size() / 3, 3});
+        std::memcpy(pa.Data(), params.data(), params.size() * sizeof(double));
+        mesh.AddPointData("gmsh:parametric", std::move(pa));
     }
 
     // Every element node must name a node the file defined.
@@ -172733,13 +172779,15 @@ void gmsh_scan_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, GmshMeta
     // Binary: advance by the exact payload size instead of scanning, since raw
     // bytes could otherwise contain anything that looks like a terminator.
     for (std::int64_t b = 0; b < num_blocks; ++b) {
-        rCur.read_i32();  // dim
+        const int dim = rCur.read_i32();
         rCur.read_i32();  // entity tag
-        rCur.read_i32();  // parametric
+        const int parametric = rCur.read_i32();
+        const std::size_t nparam =
+            parametric == 1 && dim >= 0 && dim <= 3 ? static_cast<std::size_t>(dim) : 0;
         const auto in_block = static_cast<std::size_t>(
             rCur.count(static_cast<std::int64_t>(rCur.read_uint(data_size))));
         rCur.skip(in_block * static_cast<std::size_t>(data_size));
-        rCur.skip(in_block * 3u * 8u);
+        rCur.skip(in_block * (3u + nparam) * 8u);
     }
     rCur.skip_to_end("Nodes");
 }

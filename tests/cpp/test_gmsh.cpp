@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -831,4 +832,26 @@ TEST(Gmsh, ShortCellDataIsAReadError) {
         EXPECT_NE(std::string(e.what()).find("fewer values"), std::string::npos) << e.what();
     }
     std::remove(path.c_str());
+}
+
+TEST(Gmsh41, ParametricNodesAreRead) {
+    const std::string path = mt::temp_path(".msh");
+    {
+        std::ofstream out(path);
+        out << "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$Nodes\n3 3 1 3\n"
+               "0 1 0 1\n1\n0 0 0\n"
+               "1 1 1 1\n2\n0.5 0 0 0.25\n"
+               "2 1 1 1\n3\n0.5 0.5 0 0.5 0.75\n$EndNodes\n"
+               "$Elements\n1 1 1 1\n2 1 2 1\n1 1 2 3\n$EndElements\n";
+    }
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path);
+    ASSERT_EQ(mesh.NumPoints(), 3U);
+    ASSERT_TRUE(mesh.HasPointData("gmsh:parametric"));
+    const double* p = mesh.PointData("gmsh:parametric").As<double>();
+    EXPECT_TRUE(std::isnan(p[0]));
+    EXPECT_EQ(p[3], 0.25);
+    EXPECT_TRUE(std::isnan(p[4]));
+    EXPECT_EQ(p[6], 0.5);
+    EXPECT_EQ(p[7], 0.75);
+    EXPECT_EQ(mesh.Points().As<double>()[7], 0.5);  // y of node 3
 }
