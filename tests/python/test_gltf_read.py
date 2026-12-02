@@ -630,3 +630,151 @@ def test_draco_compressed_primitives(tmp_path, points_only):
         np.testing.assert_allclose(
             m.point_data["gltf:color"] * 255.0, colors[src], atol=1e-9
         )
+
+
+def test_ext_mesh_features_and_structural_metadata(tmp_path):
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype="<f4")
+    fids = np.array([0, 1, 0], dtype="<u1")
+    heights = np.array([10.5, 25.0], dtype="<f4")
+    norm_u8 = np.array([0, 255], dtype="<u1")
+    flags = np.array([0b01], dtype="<u1")
+    mats = np.array([1, 0], dtype="<u1")
+    names = b"alphabeta"
+    str_offs = np.array([0, 5, 9], dtype="<u4")
+    vecs = np.array([[1, 2], [3, 4]], dtype="<i2")
+
+    parts = [
+        pts.tobytes(),
+        fids.tobytes(),
+        heights.tobytes(),
+        norm_u8.tobytes(),
+        flags.tobytes(),
+        mats.tobytes(),
+        names,
+        str_offs.tobytes(),
+        vecs.tobytes(),
+    ]
+    blob = bytearray()
+    bvs = []
+    for p in parts:
+        while len(blob) % 4:
+            blob.append(0)
+        bvs.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(p)})
+        blob.extend(p)
+
+    doc = {
+        "extensionsUsed": ["EXT_mesh_features", "EXT_structural_metadata"],
+        "meshes": [
+            {
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": 0, "_FEATURE_ID_0": 1},
+                        "extensions": {
+                            "EXT_mesh_features": {
+                                "featureIds": [
+                                    {
+                                        "featureCount": 2,
+                                        "label": "building",
+                                        "attribute": 0,
+                                        "propertyTable": 0,
+                                        "nullFeatureId": 255,
+                                    },
+                                    {"featureCount": 3, "label": "vid"},
+                                ]
+                            }
+                        },
+                    }
+                ]
+            }
+        ],
+        "nodes": [{"mesh": 0}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5121, "count": 3, "type": "SCALAR"},
+        ],
+        "bufferViews": bvs,
+        "extensions": {
+            "EXT_structural_metadata": {
+                "schema": {
+                    "id": "s",
+                    "enums": {
+                        "Mat": {
+                            "valueType": "UINT8",
+                            "values": [
+                                {"name": "A", "value": 0},
+                                {"name": "B", "value": 1},
+                            ],
+                        }
+                    },
+                    "classes": {
+                        "bldg": {
+                            "properties": {
+                                "height": {
+                                    "type": "SCALAR",
+                                    "componentType": "FLOAT32",
+                                },
+                                "score": {
+                                    "type": "SCALAR",
+                                    "componentType": "UINT8",
+                                    "normalized": True,
+                                    "scale": 10.0,
+                                    "offset": 1.0,
+                                },
+                                "active": {"type": "BOOLEAN"},
+                                "mat": {"type": "ENUM", "enumType": "Mat"},
+                                "name": {"type": "STRING"},
+                                "pair": {
+                                    "type": "SCALAR",
+                                    "componentType": "INT16",
+                                    "array": True,
+                                    "count": 2,
+                                },
+                            }
+                        }
+                    },
+                },
+                "propertyTables": [
+                    {
+                        "name": "buildings",
+                        "class": "bldg",
+                        "count": 2,
+                        "properties": {
+                            "height": {"values": 2},
+                            "score": {"values": 3},
+                            "active": {"values": 4},
+                            "mat": {"values": 5},
+                            "name": {"values": 6, "stringOffsets": 7},
+                            "pair": {"values": 8},
+                        },
+                    }
+                ],
+            }
+        },
+    }
+    path = _doc_file(tmp_path, doc, [bytes(blob)])
+    m = both(path)
+    assert "FEATURE_ID_0" not in m.point_data
+    np.testing.assert_array_equal(m.point_data["gltf:feature_id:building"], [0, 1, 0])
+    np.testing.assert_array_equal(m.point_data["gltf:feature_id:vid"], [0, 1, 2])
+    np.testing.assert_array_equal(
+        m.field_data["gltf:feature_id:building:property_table"], [0]
+    )
+    np.testing.assert_array_equal(m.field_data["gltf:feature_id:building:null"], [255])
+    assert m.field_data["gltf:metadata:buildings:height"].dtype == np.float32
+    np.testing.assert_allclose(
+        m.field_data["gltf:metadata:buildings:height"], [10.5, 25.0]
+    )
+    np.testing.assert_allclose(
+        m.field_data["gltf:metadata:buildings:score"], [1.0, 11.0]
+    )
+    assert m.field_data["gltf:metadata:buildings:active"].dtype == np.bool_
+    np.testing.assert_array_equal(
+        m.field_data["gltf:metadata:buildings:active"], [True, False]
+    )
+    assert m.field_data["gltf:metadata:buildings:mat"].dtype == np.uint8
+    np.testing.assert_array_equal(m.field_data["gltf:metadata:buildings:mat"], [1, 0])
+    assert m.field_data["gltf:metadata:buildings:name"] == ["alpha", "beta"]
+    assert m.field_data["gltf:metadata:buildings:pair"].dtype == np.int16
+    np.testing.assert_array_equal(
+        m.field_data["gltf:metadata:buildings:pair"], [[1, 2], [3, 4]]
+    )

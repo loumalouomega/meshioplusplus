@@ -695,3 +695,116 @@ TEST(GltfRead, DecodesDracoPrimitives) {
     std::remove(path.c_str());
 #endif
 }
+
+TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
+    // 3 vertices forming 1 triangle, with _FEATURE_ID_0 = [0, 1, 0], implicit feature IDs,
+    // and an EXT_structural_metadata propertyTable with SCALAR, VEC2, BOOLEAN, ENUM, STRING.
+    const float pts[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::uint8_t fids[3] = {0, 1, 0};
+    const float heights[2] = {10.5F, 25.0F};
+    const std::uint8_t norm_u8[2] = {0, 255};
+    const std::uint8_t flags[1] = {0b01};  // [true, false]
+    const std::uint8_t mats[2] = {1, 0};
+    const std::string names = "alpha" "beta";
+    const std::uint32_t str_offs[3] = {0, 5, 9};
+
+    std::string bin;
+    auto append = [&](const void* pData, std::size_t N) {
+        while (bin.size() % 4 != 0)
+            bin.push_back('\0');
+        const std::size_t off = bin.size();
+        bin.append(reinterpret_cast<const char*>(pData), N);
+        return std::pair<std::size_t, std::size_t>{off, N};
+    };
+    const auto bv_pos = append(pts, sizeof(pts));
+    const auto bv_fid = append(fids, sizeof(fids));
+    const auto bv_h = append(heights, sizeof(heights));
+    const auto bv_n = append(norm_u8, sizeof(norm_u8));
+    const auto bv_b = append(flags, sizeof(flags));
+    const auto bv_e = append(mats, sizeof(mats));
+    const auto bv_s = append(names.data(), names.size());
+    const auto bv_so = append(str_offs, sizeof(str_offs));
+
+    auto bv_json = [](std::pair<std::size_t, std::size_t> p) {
+        return "{\"buffer\":0,\"byteOffset\":" + std::to_string(p.first) +
+               ",\"byteLength\":" + std::to_string(p.second) + "}";
+    };
+    const std::string body =
+        "\"extensionsUsed\":[\"EXT_mesh_features\",\"EXT_structural_metadata\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"_FEATURE_ID_0\":1},"
+        "\"extensions\":{\"EXT_mesh_features\":{\"featureIds\":["
+        "{\"featureCount\":2,\"label\":\"building\",\"attribute\":0,\"propertyTable\":0,"
+        "\"nullFeatureId\":255},"
+        "{\"featureCount\":3,\"label\":\"vid\"}"
+        "]}}}]}],"
+        "\"nodes\":[{\"mesh\":0}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}"
+        "],"
+        "\"bufferViews\":[" +
+        bv_json(bv_pos) + "," + bv_json(bv_fid) + "," + bv_json(bv_h) + "," + bv_json(bv_n) + "," +
+        bv_json(bv_b) + "," + bv_json(bv_e) + "," + bv_json(bv_s) + "," + bv_json(bv_so) +
+        "],"
+        "\"extensions\":{\"EXT_structural_metadata\":{"
+        "\"schema\":{\"id\":\"s\",\"enums\":{\"Mat\":{\"valueType\":\"UINT8\","
+        "\"values\":[{\"name\":\"A\",\"value\":0},{\"name\":\"B\",\"value\":1}]}},"
+        "\"classes\":{\"bldg\":{\"properties\":{"
+        "\"height\":{\"type\":\"SCALAR\",\"componentType\":\"FLOAT32\"},"
+        "\"score\":{\"type\":\"SCALAR\",\"componentType\":\"UINT8\",\"normalized\":true,"
+        "\"scale\":10.0,\"offset\":1.0},"
+        "\"active\":{\"type\":\"BOOLEAN\"},"
+        "\"mat\":{\"type\":\"ENUM\",\"enumType\":\"Mat\"},"
+        "\"name\":{\"type\":\"STRING\"}"
+        "}}}},"
+        "\"propertyTables\":[{\"name\":\"buildings\",\"class\":\"bldg\",\"count\":2,"
+        "\"properties\":{"
+        "\"height\":{\"values\":2},\"score\":{\"values\":3},\"active\":{\"values\":4},"
+        "\"mat\":{\"values\":5},\"name\":{\"values\":6,\"stringOffsets\":7}"
+        "}}]}}";
+    const std::string path = write_gltf_doc(bin, body, "");
+    const Mesh r = read_gltf(path);
+    ASSERT_TRUE(r.HasPointData("gltf:feature_id:building"));
+    EXPECT_FALSE(r.HasPointData("FEATURE_ID_0"));
+    ASSERT_TRUE(r.HasPointData("gltf:feature_id:vid"));
+    const double* bid = r.PointData("gltf:feature_id:building").As<double>();
+    EXPECT_EQ(bid[0], 0.0);
+    EXPECT_EQ(bid[1], 1.0);
+    EXPECT_EQ(bid[2], 0.0);
+    const double* vid = r.PointData("gltf:feature_id:vid").As<double>();
+    EXPECT_EQ(vid[0], 0.0);
+    EXPECT_EQ(vid[1], 1.0);
+    EXPECT_EQ(vid[2], 2.0);
+    ASSERT_TRUE(r.HasFieldData("gltf:feature_id:building:property_table"));
+    EXPECT_EQ(r.FieldData("gltf:feature_id:building:property_table").As<std::int64_t>()[0], 0);
+    ASSERT_TRUE(r.HasFieldData("gltf:feature_id:building:null"));
+    EXPECT_EQ(r.FieldData("gltf:feature_id:building:null").As<std::int64_t>()[0], 255);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:height"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:height").Dtype(), DType::Float32);
+    EXPECT_FLOAT_EQ(r.FieldData("gltf:metadata:buildings:height").As<float>()[0], 10.5F);
+    EXPECT_FLOAT_EQ(r.FieldData("gltf:metadata:buildings:height").As<float>()[1], 25.0F);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:score"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:score").Dtype(), DType::Float64);
+    EXPECT_NEAR(r.FieldData("gltf:metadata:buildings:score").As<double>()[0], 1.0, 1e-12);
+    EXPECT_NEAR(r.FieldData("gltf:metadata:buildings:score").As<double>()[1], 11.0, 1e-12);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:active"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:active").As<std::uint8_t>()[0], 1u);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:active").As<std::uint8_t>()[1], 0u);
+    EXPECT_TRUE(r.HasFieldData("meshio:bool:field:gltf:metadata:buildings:active"));
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:mat"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").Dtype(), DType::UInt8);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").As<std::uint8_t>()[0], 1u);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").As<std::uint8_t>()[1], 0u);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name"));
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name:offsets"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[0], 0);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[1], 5);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[2], 9);
+    std::remove(path.c_str());
+}
+

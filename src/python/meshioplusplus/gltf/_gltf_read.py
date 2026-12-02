@@ -596,6 +596,7 @@ class _State:
         self.cell_counts = [0, 0, 0]
         self.regions = {}  # name -> ([tri ids], [line ids], [vertex ids])
         self.fields = {}  # name -> [ncomp, [chunks], dropped]
+        self.feature_meta = {}
         self.warned = set()
         self.morph_weights = []  # the first morphed mesh's default weights
         self.morph_nodes = set()  # the nodes whose mesh has that many targets
@@ -676,9 +677,54 @@ def _primitive(ctx, prim, world, offset, region, state):
     state.npoints += nv
 
     local = {}
+    consumed_attrs = set()
     if state.want_data:
+        pext = prim.get("extensions")
+        if isinstance(pext, dict) and "EXT_mesh_features" in pext:
+            mf_obj = _object(pext["EXT_mesh_features"], "EXT_mesh_features")
+            for fi, fid_raw in enumerate(_list(mf_obj, "featureIds")):
+                fid = _object(fid_raw, "EXT_mesh_features.featureIds")
+                if "featureCount" not in fid:
+                    _fail("EXT_mesh_features.featureIds entry has no featureCount")
+                _uint(fid["featureCount"], "featureId.featureCount")
+                lb = fid.get("label")
+                label = lb if isinstance(lb, str) and lb else str(fi)
+                name = f"gltf:feature_id:{label}"
+                if "attribute" in fid:
+                    akey = (
+                        f"_FEATURE_ID_{_uint(fid['attribute'], 'featureId.attribute')}"
+                    )
+                    consumed_attrs.add(akey)
+                    if akey not in attrs:
+                        _fail(f"EXT_mesh_features names missing attribute {akey}")
+                    if state.wants(name):
+                        acc = accessor(akey, attrs[akey])
+                        if acc.count != nv or acc.ncomp != 1:
+                            _fail(
+                                f"EXT_mesh_features attribute {akey} "
+                                "must be one SCALAR per vertex"
+                            )
+                        local[name] = acc.values
+                elif "texture" in fid:
+                    if "ext_mf_tex" not in state.warned:
+                        state.warned.add("ext_mf_tex")
+                        warn("gltf: EXT_mesh_features texture feature IDs are skipped.")
+                    continue
+                else:
+                    if state.wants(name):
+                        local[name] = np.arange(nv, dtype=np.float64).reshape(-1, 1)
+                if "propertyTable" in fid:
+                    state.feature_meta.setdefault(
+                        f"{name}:property_table",
+                        int(_uint(fid["propertyTable"], "featureId.propertyTable")),
+                    )
+                if "nullFeatureId" in fid:
+                    state.feature_meta.setdefault(
+                        f"{name}:null",
+                        int(_uint(fid["nullFeatureId"], "featureId.nullFeatureId")),
+                    )
         for key, ref in attrs.items():
-            if key == "POSITION" or isinstance(ref, bool):
+            if key == "POSITION" or key in consumed_attrs or isinstance(ref, bool):
                 continue
             if not isinstance(ref, (int, float)):
                 continue
@@ -948,6 +994,11 @@ def read(filename, points_only=False, arrays=None, weld=False):
         entries = np.concatenate(ids) if ids else np.zeros(0, dtype=np.int64)
         regions.append(Region(name, "cell", entries))
     field_data = _texture(ctx, directory) if state.want_data else {}
+    if state.want_data:
+        for k, v in state.feature_meta.items():
+            if state.wants(k):
+                field_data[k] = np.array([v], dtype=np.int64)
+        _structural_metadata(ctx, state, field_data)
     if state.want_data and state.morph_nodes:
         field_data["gltf:morph:weights"] = np.asarray(
             state.morph_weights, dtype=np.float64
@@ -962,6 +1013,233 @@ def read(filename, points_only=False, arrays=None, weld=False):
         field_data=field_data or None,
         regions=regions or None,
     )
+
+
+_SM_COMP = {
+    "INT8": (np.dtype("<i1"), 1, True, False, 127.0),
+    "UINT8": (np.dtype("<u1"), 1, False, False, 255.0),
+    "INT16": (np.dtype("<i2"), 2, True, False, 32767.0),
+    "UINT16": (np.dtype("<u2"), 2, False, False, 65535.0),
+    "INT32": (np.dtype("<i4"), 4, True, False, 2147483647.0),
+    "UINT32": (np.dtype("<u4"), 4, False, False, 4294967295.0),
+    "INT64": (np.dtype("<i8"), 8, True, False, 9223372036854775807.0),
+    "UINT64": (np.dtype("<u8"), 8, False, False, 18446744073709551615.0),
+    "FLOAT32": (np.dtype("<f4"), 4, True, True, 1.0),
+    "FLOAT64": (np.dtype("<f8"), 8, True, True, 1.0),
+}
+
+_SM_TYPE_COMP = {
+    "SCALAR": 1,
+    "VEC2": 2,
+    "VEC3": 3,
+    "VEC4": 4,
+    "MAT2": 4,
+    "MAT3": 9,
+    "MAT4": 16,
+}
+
+
+def _sm_transform(pval, pdef, key, total_comp, default):
+    v = pval.get(key)
+    if v is None:
+        v = pdef.get(key)
+    if v is None:
+        return np.full(total_comp, default, dtype=np.float64), False
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return np.full(total_comp, float(v), dtype=np.float64), True
+    if isinstance(v, list):
+        return (
+            np.asarray(
+                _numbers(v, total_comp, f"EXT_structural_metadata.{key}"),
+                dtype=np.float64,
+            ),
+            True,
+        )
+    _fail(f"EXT_structural_metadata {key} must be a number or array")
+
+
+def _structural_metadata(ctx, state, field_data):
+    root_ext = ctx.root.get("extensions")
+    if not isinstance(root_ext, dict) or "EXT_structural_metadata" not in root_ext:
+        return
+    sm_obj = _object(root_ext["EXT_structural_metadata"], "EXT_structural_metadata")
+    schema_val = sm_obj.get("schema")
+    if schema_val is None:
+        if "schemaUri" in sm_obj and "ext_sm_uri" not in state.warned:
+            state.warned.add("ext_sm_uri")
+            warn("gltf: EXT_structural_metadata external schemaUri is skipped.")
+        return
+    schema = _object(schema_val, "EXT_structural_metadata.schema")
+    classes_val = schema.get("classes")
+    enums_val = schema.get("enums")
+    tables = _list(sm_obj, "propertyTables")
+    if not tables or classes_val is None:
+        return
+    classes = _object(classes_val, "schema.classes")
+
+    for ti, tbl_raw in enumerate(tables):
+        table = _object(tbl_raw, "EXT_structural_metadata.propertyTables")
+        cls_name = table.get("class")
+        if not isinstance(cls_name, str):
+            _fail("EXT_structural_metadata propertyTable has no class")
+        if "count" not in table:
+            _fail("EXT_structural_metadata propertyTable has no count")
+        count = int(_uint(table["count"], "propertyTable.count"))
+        if count > _MAX_COUNT:
+            _fail("EXT_structural_metadata propertyTable count is too large")
+        if cls_name not in classes:
+            _fail(
+                f"EXT_structural_metadata propertyTable references unknown class '{cls_name}'"
+            )
+        cls_def = _object(classes[cls_name], f"schema.classes.{cls_name}")
+        cls_props_val = cls_def.get("properties")
+        tbl_props_val = table.get("properties")
+        if cls_props_val is None or tbl_props_val is None:
+            continue
+        cls_props = _object(cls_props_val, "class.properties")
+        tbl_props = _object(tbl_props_val, "propertyTable.properties")
+        nm = table.get("name")
+        table_label = nm if isinstance(nm, str) and nm else str(ti)
+
+        for prop_name, pval_raw in tbl_props.items():
+            field_key = f"gltf:metadata:{table_label}:{prop_name}"
+            if not state.wants(field_key) or prop_name not in cls_props:
+                continue
+            pdef = _object(cls_props[prop_name], f"class.properties.{prop_name}")
+            pval = _object(pval_raw, f"propertyTable.properties.{prop_name}")
+            ptype = pdef.get("type")
+            if not isinstance(ptype, str):
+                _fail(f"EXT_structural_metadata property '{prop_name}' has no type")
+            is_array = bool(pdef.get("array")) and isinstance(pdef.get("array"), bool)
+            arr_len = 1
+            if is_array:
+                if "count" not in pdef:
+                    if "ext_sm_vararr" not in state.warned:
+                        state.warned.add("ext_sm_vararr")
+                        warn(
+                            "gltf: EXT_structural_metadata variable-length array "
+                            "properties are skipped."
+                        )
+                    continue
+                arr_len = int(_uint(pdef["count"], "property.count"))
+                if arr_len == 0 or arr_len > 1024:
+                    _fail("EXT_structural_metadata fixed array count is out of range")
+            if "values" not in pval:
+                _fail(f"EXT_structural_metadata property '{prop_name}' has no values")
+            val_view = _uint(pval["values"], "property.values")
+
+            if ptype == "BOOLEAN":
+                total = count * arr_len
+                nbytes = (total + 7) // 8
+                buf, off, _ = _span(ctx, val_view, 0, 1, nbytes, False)
+                raw = np.frombuffer(buf, dtype=np.uint8, count=nbytes, offset=off)
+                bits = np.unpackbits(raw, bitorder="little")[:total].astype(bool)
+                field_data[field_key] = (
+                    bits if arr_len == 1 else bits.reshape(count, arr_len)
+                )
+                continue
+
+            if ptype == "STRING":
+                if is_array:
+                    if "ext_sm_strarr" not in state.warned:
+                        state.warned.add("ext_sm_strarr")
+                        warn(
+                            "gltf: EXT_structural_metadata string-array properties "
+                            "are skipped."
+                        )
+                    continue
+                if "stringOffsets" not in pval:
+                    _fail(
+                        f"EXT_structural_metadata STRING property '{prop_name}' "
+                        "has no stringOffsets"
+                    )
+                off_view = _uint(pval["stringOffsets"], "property.stringOffsets")
+                ot = pval.get("stringOffsetType")
+                off_type = ot if isinstance(ot, str) else "UINT32"
+                if off_type not in _SM_COMP:
+                    _fail(
+                        f"EXT_structural_metadata unsupported stringOffsetType '{off_type}'"
+                    )
+                odtype, osize, osigned, ofloat, _ = _SM_COMP[off_type]
+                if osigned or ofloat:
+                    _fail(
+                        f"EXT_structural_metadata unsupported stringOffsetType '{off_type}'"
+                    )
+                obuf, ooff, _ = _span(ctx, off_view, 0, osize, count + 1, False)
+                offsets = np.frombuffer(
+                    obuf, dtype=odtype, count=count + 1, offset=ooff
+                )
+                if np.any(np.diff(offsets.astype(np.int64)) < 0):
+                    _fail("EXT_structural_metadata stringOffsets are not monotonic")
+                total_bytes = int(offsets[-1])
+                vbuf, voff, _ = _span(ctx, val_view, 0, 1, total_bytes, False)
+                raw_bytes = bytes(vbuf[voff : voff + total_bytes])
+                field_data[field_key] = [
+                    raw_bytes[int(offsets[i]) : int(offsets[i + 1])].decode(
+                        "utf-8", errors="replace"
+                    )
+                    for i in range(count)
+                ]
+                continue
+
+            if ptype == "ENUM":
+                ncomp = 1
+                comp_type = "UINT16"
+                et = pdef.get("enumType")
+                if (
+                    isinstance(et, str)
+                    and isinstance(enums_val, dict)
+                    and et in enums_val
+                ):
+                    vt = enums_val[et].get("valueType")
+                    if isinstance(vt, str):
+                        comp_type = vt
+            else:
+                ncomp = _SM_TYPE_COMP.get(ptype, 0)
+                if ncomp == 0:
+                    _fail(
+                        f"EXT_structural_metadata unsupported property type '{ptype}'"
+                    )
+                ct = pdef.get("componentType")
+                if not isinstance(ct, str):
+                    _fail(
+                        f"EXT_structural_metadata property '{prop_name}' has no componentType"
+                    )
+                comp_type = ct
+
+            if comp_type not in _SM_COMP:
+                _fail(
+                    f"EXT_structural_metadata unsupported componentType '{comp_type}'"
+                )
+            dtype, csize, signed, is_float, norm_denom = _SM_COMP[comp_type]
+            total_comp = ncomp * arr_len
+            elem_bytes = total_comp * csize
+            buf, off, _ = _span(ctx, val_view, 0, elem_bytes, count, False)
+            arr = np.frombuffer(
+                buf, dtype=dtype, count=count * total_comp, offset=off
+            ).copy()
+            shape = (count,) if total_comp == 1 else (count, total_comp)
+            arr = arr.reshape(shape)
+            normalized = (
+                isinstance(pdef.get("normalized"), bool)
+                and pdef["normalized"]
+                and not is_float
+            )
+            scale, has_scale = _sm_transform(pval, pdef, "scale", total_comp, 1.0)
+            offset, has_offset = _sm_transform(pval, pdef, "offset", total_comp, 0.0)
+            if not normalized and not has_scale and not has_offset:
+                field_data[field_key] = arr.astype(
+                    arr.dtype.newbyteorder("="), copy=False
+                )
+            else:
+                out = arr.astype(np.float64)
+                if normalized:
+                    out = out / norm_denom
+                    if signed:
+                        out = np.maximum(out, -1.0)
+                s = scale[0] if total_comp == 1 else scale
+                o = offset[0] if total_comp == 1 else offset
+                field_data[field_key] = out * s + o
 
 
 def _weights_animation(ctx, state):
