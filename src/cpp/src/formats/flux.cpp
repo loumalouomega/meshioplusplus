@@ -301,7 +301,8 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
                     order
                         ? static_cast<std::size_t>(order->mFromMeshio[static_cast<std::size_t>(j)])
                         : std::size_t(j);
-                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
                 std::snprintf(
                     buf, sizeof(buf), "%8lld",
                     static_cast<long long>(indices[r * static_cast<std::size_t>(lnn) + src] + 1));

@@ -349,7 +349,8 @@ void translate_mixed(const NDArray& rFlat, Mesh& rMesh) {
                             detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
                     else
                         dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
-                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
+                            // a small signed code, never a character
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
                             static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
                 }
             });

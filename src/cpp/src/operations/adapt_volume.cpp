@@ -432,7 +432,8 @@ void AdvRemesher::ReadTags(
             lists[detail::tri_key(t[static_cast<std::size_t>(f[0])],
                                   t[static_cast<std::size_t>(f[1])],
                                   t[static_cast<std::size_t>(f[2])])]
-                // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
+                // brace-initialises an aggregate
+                // NOLINTNEXTLINE(modernize-use-emplace)
                 .push_back(
                     {static_cast<std::int32_t>(r), rClassOfCell[static_cast<std::size_t>(cell)]});
         }

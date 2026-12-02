@@ -4719,14 +4719,16 @@ namespace {
 
 // Shared option assembly for mio_partition / mio_partition_labels. NULL strings
 // mean "auto" / "eco" / unweighted (the *_from_name parsers accept "").
-// NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
-static meshioplusplus::PartitionOptions partition_options_from_c(int nparts, const char* method,
-                                                                 // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
-                                                                 double imbalance, const char* mode,
-                                                                 int seed, int record_ids,
-                                                                 int ghost_layers,
-                                                                 // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
-                                                                 const char* weights_key) {
+static meshioplusplus::PartitionOptions partition_options_from_c(
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    int nparts, const char* method,
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    double imbalance, const char* mode, int seed, int record_ids, int ghost_layers,
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    const char* weights_key) {
     meshioplusplus::PartitionOptions options;
     options.mNParts = nparts;
     // By name, as Python does: a registered graph partitioner ("metis",
@@ -6408,7 +6410,8 @@ int64_t mio_med_mesh_count(const char* path) {
 }
 
 int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
-                          // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+                          // C API parameter names mirror the header
+                          // NOLINTNEXTLINE(readability-identifier-naming)
                           [[maybe_unused]] char* buf, [[maybe_unused]] int64_t buflen) {
     return capi_guarded_count([&]() -> int64_t {
         if (!path)
@@ -6424,9 +6427,11 @@ int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
     });
 }
 
-// NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+// C API parameter names mirror the header
+// NOLINTNEXTLINE(readability-identifier-naming)
 mio_mesh* mio_med_read_named(const char* path, const char* name,
-                             // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+                             // C API parameter names mirror the header
+                             // NOLINTNEXTLINE(readability-identifier-naming)
                              [[maybe_unused]] const mio_read_opts* opts) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!path || !name)
@@ -6442,9 +6447,11 @@ mio_mesh* mio_med_read_named(const char* path, const char* name,
 }
 
 mio_status mio_med_write_multi(const char* path, const mio_mesh* const* meshes,
-                               // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
                                const char* const* names, int64_t count,
-                               // NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
                                [[maybe_unused]] const char* version) {
     return guarded([&]() -> mio_status {
         if (!path || !meshes || !names || count <= 0)
@@ -8860,7 +8867,8 @@ void mio_cut_opts_init(mio_cut_opts* opts) {
 }
 
 namespace {
-// NOLINTNEXTLINE(readability-identifier-naming): C API parameter names mirror the documented header
+// C API parameter names mirror the header
+// NOLINTNEXTLINE(readability-identifier-naming)
 static meshioplusplus::CutOptions capi_cut_options(const mio_cut_opts* opts) {
     mio_cut_opts o;
     mio_cut_opts_init(&o);

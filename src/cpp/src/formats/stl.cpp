@@ -355,7 +355,8 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             std::array<double, 3> n{};
             if (nrm) {
                 for (int c = 0; c < 3; ++c)
-                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
+                    // guarded by the enclosing if
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     n[static_cast<std::size_t>(c)] = (*nrm)[r * 3 + static_cast<std::size_t>(c)];
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};

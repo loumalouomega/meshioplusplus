@@ -110308,7 +110308,8 @@ public:
                         Orient(c, d, A) * Orient(c, d, B) >= 0)
                         continue;
                     // The triangle across (c, d): (d, c, y).
-                    // NOLINTNEXTLINE(modernize-loop-convert): the loop also writes the element it indexes
+                    // the loop also writes the element
+                    // NOLINTNEXTLINE(modernize-loop-convert)
                     for (std::size_t inner_u = 0; inner_u < mT.size(); ++inner_u) {
                         int y = -1;
                         for (int f = 0; f < 3; ++f)
@@ -127213,7 +127214,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 }
                 curve = st.Ent(
                     "B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) + ",(" +
-                    // NOLINTNEXTLINE(performance-inefficient-string-concatenation): one STEP line built once per curve; clarity over a chain of appends
+                    // one STEP line, built once
+                    // NOLINTNEXTLINE(performance-inefficient-string-concatenation)
                     pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots + "),.UNSPECIFIED.)");
                 // Between two network faces, the curve with its p-curve on
                 // each (v17.12.0): a SURFACE_CURVE, the 3-D curve the master.
@@ -135902,7 +135904,8 @@ void vtub_decode_groups_window(const std::array<int8_t, 256>& rInv, const char* 
         unsigned n = 0;
         int got = 0;
         while (got < 4 && at < len) {
-            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
+            // a small signed code, never a character
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
             const int v = rInv[static_cast<unsigned char>(pS[at++])];
             if (v < 0)
                 continue;
@@ -136334,7 +136337,8 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::uint64_t total = read_uint_le(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
-    // NOLINTNEXTLINE(modernize-return-braced-init-list): the named vector type states the byte element type
+    // the type names the byte element
+    // NOLINTNEXTLINE(modernize-return-braced-init-list)
     return std::vector<unsigned char>(
         all.begin() + static_cast<std::int64_t>(hsz),
         all.begin() + static_cast<std::int64_t>(hsz) + static_cast<std::int64_t>(total));
@@ -163172,7 +163176,8 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
                     order
                         ? static_cast<std::size_t>(order->mFromMeshio[static_cast<std::size_t>(j)])
                         : std::size_t(j);
-                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
                 std::snprintf(
                     buf, sizeof(buf), "%8lld",
                     static_cast<long long>(indices[r * static_cast<std::size_t>(lnn) + src] + 1));
@@ -182204,12 +182209,14 @@ public:
                         {mRows[static_cast<std::size_t>(family)].size(), {row[8], row[9]}});
                 } else if (family == kD3wSolid && type == "hexahedron20") {
                     nodes.assign(row, row + 8);
-                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
+                    // brace-initialises an aggregate
+                    // NOLINTNEXTLINE(modernize-use-emplace)
                     mExtra20.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 20)});
                 } else if (family == kD3wSolid && type == "hexahedron27") {
                     nodes.assign(row, row + 8);
-                    // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
+                    // brace-initialises an aggregate
+                    // NOLINTNEXTLINE(modernize-use-emplace)
                     mExtra27.push_back({mRows[static_cast<std::size_t>(family)].size(),
                                         std::vector<std::int64_t>(row + 8, row + 27)});
                 } else if (family == kD3wSolid || family == kD3wTshell) {
@@ -224295,7 +224302,8 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             std::array<double, 3> n{};
             if (nrm) {
                 for (int c = 0; c < 3; ++c)
-                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
+                    // guarded by the enclosing if
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     n[static_cast<std::size_t>(c)] = (*nrm)[r * 3 + static_cast<std::size_t>(c)];
             } else {
                 double a[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
@@ -230885,7 +230893,8 @@ void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
             if (!seg_ref.empty()) {
                 fh << " ";
                 if (seg_values)
-                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): guarded by the enclosing if; the checker loses it inside the loop
+                    // guarded by the enclosing if
+                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
                     detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
                 else
                     fh << "0";
@@ -234350,7 +234359,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::snprintf(buf, sizeof(buf), "%10zu%10zu", ints.size(), reals.size());
             f << buf;
             for (std::int64_t inner_v : ints) {
-                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
@@ -234408,7 +234418,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                     break;
             }
             for (std::int64_t inner_v : r10) {
-                // NOLINTNEXTLINE(cert-err33-c): the buffer fits the format; the count is not needed
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
@@ -242017,7 +242028,8 @@ void translate_mixed(const NDArray& rFlat, Mesh& rMesh) {
                             detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
                     else
                         dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
-                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a small signed code (-1 marks invalid), never a character
+                            // a small signed code, never a character
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
                             static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
                 }
             });
@@ -247585,7 +247597,8 @@ void AdvRemesher::ReadTags(
             lists[detail::tri_key(t[static_cast<std::size_t>(f[0])],
                                   t[static_cast<std::size_t>(f[1])],
                                   t[static_cast<std::size_t>(f[2])])]
-                // NOLINTNEXTLINE(modernize-use-emplace): brace-initialises an aggregate, which emplace_back cannot
+                // brace-initialises an aggregate
+                // NOLINTNEXTLINE(modernize-use-emplace)
                 .push_back(
                     {static_cast<std::int32_t>(r), rClassOfCell[static_cast<std::size_t>(cell)]});
         }
