@@ -110,6 +110,7 @@
 #include "meshioplusplus/formats/mphtxt.hpp"
 #include "meshioplusplus/formats/nastran.hpp"
 #include "meshioplusplus/formats/nastran_h5.hpp"
+#include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/nastran_op2.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
@@ -11054,6 +11055,17 @@ finalizes.
                    }),
         py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
         py::arg("time_step") = 0);
+    core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
+    m.def(
+        "pyfr_read",
+        guard_read("pyfr",
+                   [](const std::string& path, const std::string& solution) {
+                       meshioplusplus::PyfrReadOptions popts;
+                       popts.mSolution = solution;
+                       return meshioplusplus_py::mesh_to_py(core_nogil(
+                           [&] { return meshioplusplus::read_pyfr(path, popts); }));
+                   }),
+        py::arg("path"), py::arg("solution") = "");
 
     // Transient (time-series) VTKHDF -- the C++ `VtkhdfTimeSeriesWriter`, exposed
     // explicitly like `XdmfTimeSeriesWriter` above (no shim swap under the Python

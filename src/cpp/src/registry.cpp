@@ -104,6 +104,7 @@
 #include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/formats/pcd.hpp"
 #include "meshioplusplus/formats/permas.hpp"
+#include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/ply.hpp"
 #include "meshioplusplus/formats/stl.hpp"
 #include "meshioplusplus/formats/su2.hpp"
@@ -858,6 +859,13 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "pyfr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
+         .mWrite = meshioplusplus::write_pyfr,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_pyfr(path, {}, opts);
+             }},
         {.mName = "med",
          .mRead =
              [](const std::string& path) {
@@ -1116,6 +1124,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".hdf", "vtkhdf"},
         {".med", "med"},
         {".h5", "nastran_h5"},
+        {".pyfrm", "pyfr"},
         {".bp", "vtx"},
         {".szplt", "szplt"},
         {".e", "exodus"},
@@ -1347,7 +1356,7 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF

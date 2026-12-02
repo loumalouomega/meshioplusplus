@@ -9655,6 +9655,9 @@
   "pvtu": {
    "kind": "module"
   },
+  "pyfr": {
+   "kind": "module"
+  },
   "radioss": {
    "kind": "module"
   },

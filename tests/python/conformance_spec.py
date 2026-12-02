@@ -1695,6 +1695,22 @@ SPEC: dict[str, dict] = {
         "note": "Triangle reads and writes 2-D triangulations only, so this row is observed "
         "on the planar part of the canonical mesh.",
     },
+    "pyfr": {
+        "cells": {
+            "triangle": "exact",
+            "quad": "exact",
+            "tetra": "exact",
+            "hexahedron": "exact",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
+        "field_data": False,
+        "regions": ["side"],
+        "note": "PyFR .pyfrm holds shape points and bcon_<name>_p<n> side boundary conditions; solutions live in companion .pyfrs files.",
+    },
     "ugrid_nc": {
         "cells": {"line": "exact", "triangle": "exact", "quad": "exact"},
         "points": "exact",
