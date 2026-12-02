@@ -20,28 +20,129 @@
 // System includes
 #include <ctime>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 // Project includes
 #include "../detail/library_lock.hpp"
 #include "meshioplusplus/formats/h5m.hpp"
+#include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/hdf5_util.hpp"
+#include "meshioplusplus/detail/node_order.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/log.hpp"
 #include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
 namespace {
 
-const std::unordered_map<std::string, std::string>& h5m_to_meshio() {
-    static const std::unordered_map<std::string, std::string> m = {
-        {"Edge2", "line"}, {"Hex8", "hexahedron"}, {"Prism6", "wedge"}, {"Pyramid5", "pyramid"},
-        {"Quad4", "quad"}, {"Tri3", "triangle"},   {"Tet4", "tetra"}};
-    return m;
+// An element group of a MOAB file: MOAB names it after its entity type and node
+// count (`WriteHDF5`'s "%s%d"), and tags it with the type's enum value.
+struct H5mType {
+    const char* mGroup;
+    const char* mMeshio;
+    int mEnum;
+};
+// Twin of `_TYPES` in h5m/_h5m.py.
+constexpr H5mType kH5mTypes[] = {
+    {"Edge2", "line", 1},         {"Edge3", "line3", 1},        {"Tri3", "triangle", 2},
+    {"Tri6", "triangle6", 2},     {"Tri7", "triangle7", 2},     {"Quad4", "quad", 3},
+    {"Quad8", "quad8", 3},        {"Quad9", "quad9", 3},        {"Tet4", "tetra", 5},
+    {"Tet10", "tetra10", 5},      {"Pyramid5", "pyramid", 6},   {"Pyramid13", "pyramid13", 6},
+    {"Prism6", "wedge", 7},       {"Prism15", "wedge15", 7},    {"Hex8", "hexahedron", 9},
+    {"Hex20", "hexahedron20", 9}, {"Hex27", "hexahedron27", 9},
+};
+
+const H5mType* h5m_type_of_group(const std::string& rGroup) {
+    for (const H5mType& t : kH5mTypes)
+        if (rGroup == t.mGroup)
+            return &t;
+    return nullptr;
+}
+
+const H5mType* h5m_type_of_meshio(std::string_view Type) {
+    for (const H5mType& t : kH5mTypes)
+        if (Type == t.mMeshio)
+            return &t;
+    return nullptr;
+}
+
+/// `rConn` (any integer dtype) shifted by @p Shift and gathered through @p pOrder
+/// (`nullptr`: unchanged), in the same dtype.
+NDArray h5m_shift_conn(const NDArray& rConn, std::int64_t Shift, const std::vector<int>* pOrder,
+                       bool Reading) {
+    NDArray out(rConn.Dtype(), rConn.Shape());
+    const std::size_t k = rConn.Ndim() >= 2 ? rConn.Shape()[1] : 1;
+    const std::size_t n = k ? rConn.Size() / k : 0;
+    const auto run = [&]<class T>() {
+        const T* src = rConn.As<T>();
+        T* dst = out.As<T>();
+        for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t c = 0; c < k; ++c) {
+                const std::size_t from = pOrder ? static_cast<std::size_t>((*pOrder)[c]) : c;
+                dst[(r * k) + c] =
+                    static_cast<T>(static_cast<std::int64_t>(src[(r * k) + from]) + Shift);
+            }
+    };
+    if (rConn.Size() == 0)
+        return out;
+    switch (rConn.Dtype()) {
+        case DType::Int32:
+            run.template operator()<std::int32_t>();
+            break;
+        case DType::Int64:
+            run.template operator()<std::int64_t>();
+            break;
+        case DType::UInt32:
+            run.template operator()<std::uint32_t>();
+            break;
+        case DType::UInt64:
+            run.template operator()<std::uint64_t>();
+            break;
+        default:
+            if (Reading)
+                throw ReadError("H5M: unexpected connectivity dtype");
+            throw WriteError("H5M: unexpected connectivity dtype");
+    }
+    return out;
+}
+
+/// The registry entry `tstt/tags/<name>` of a dense tag: its committed datatype and
+/// `class = 2` (mhdf_DENSE_TYPE). A tag written on nodes and elements has one entry.
+void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& rArr) {
+    if (h5::exists(TsttTags, rName))
+        return;
+    h5::Hid g = h5::create_group(TsttTags, rName);
+    h5::Hid t = [&]() -> h5::Hid {
+        if (rArr.Ndim() >= 2) {
+            hsize_t k = rArr.Shape()[1];
+            return h5::Hid(H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose);
+        }
+        return h5::Hid(H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose);
+    }();
+    H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    h5::write_attr_int(g, "class", 2);
+}
+
+/// A zero-filled array of @p Rows rows of @p Dt, each row shaped as @p Shape's
+/// trailing dimensions.
+NDArray h5m_zero_rows(DType Dt, std::vector<std::size_t> Shape, std::size_t Rows) {
+    if (Shape.empty())
+        Shape.push_back(Rows);
+    else
+        Shape[0] = Rows;
+    NDArray out(Dt, Shape);
+    if (out.Size() > 0)
+        std::memset(out.Data(), 0, out.Nbytes());
+    return out;
 }
 
 // The MOAB element-type enum (h5py's special_dtype(enum=...)).
@@ -134,35 +235,72 @@ Mesh read_h5m(const std::string& rPath) {
 
     if (h5::exists(tstt, "elements")) {
         h5::Hid elements = h5::open_group(tstt, "elements");
-        for (const std::string& h5m_type : h5::group_links(elements)) {
-            auto it = h5m_to_meshio().find(h5m_type);
-            if (it == h5m_to_meshio().end())
-                throw ReadError("H5M: unknown element type " + h5m_type);
-            h5::Hid g = h5::open_group(elements, h5m_type);
-            NDArray conn = h5::read_dataset(g, "connectivity");
+        // Dense element tags, per block in block order: a tag one block lacks is
+        // zero there (MOAB's default value is not read).
+        std::vector<std::map<std::string, NDArray>> block_tags;
+        std::vector<std::size_t> block_rows;
+        std::map<std::string, std::pair<DType, std::vector<std::size_t>>> first_of;
+        // Blocks in MOAB's handle order (each connectivity's start_id), which is the
+        // order a writer gave them; a group without one comes last, by name.
+        std::vector<std::pair<std::int64_t, std::string>> groups;
+        for (const std::string& group : h5::group_links(elements)) {
+            std::int64_t start = std::numeric_limits<std::int64_t>::max();
+            h5::Hid g = h5::open_group(elements, group);
+            if (h5::exists(g, "connectivity")) {
+                h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+                if (h5::has_attr(d, "start_id"))
+                    start = h5::read_attr_int(d, "start_id");
+            }
+            groups.emplace_back(start, group);
+        }
+        std::stable_sort(groups.begin(), groups.end(),
+                         [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+        for (const auto& [start, group] : groups) {
+            const H5mType* type = h5m_type_of_group(group);
+            if (!type)
+                throw ReadError("H5M: unknown element type " + group);
+            h5::Hid g = h5::open_group(elements, group);
+            const NDArray raw = h5::read_dataset(g, "connectivity");
+            const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+            if (raw.Ndim() != 2 || raw.Shape()[1] != static_cast<std::size_t>(cell_type_num_nodes(
+                                                         cell_type_from_name(type->mMeshio))))
+                throw ReadError("H5M: " + group + "/connectivity has the wrong shape");
             // h5m indices are 1-based.
-            for (std::size_t i = 0; i < conn.Size(); ++i) {
-                switch (conn.Dtype()) {
-                    case DType::Int32:
-                        conn.As<std::int32_t>()[i] -= 1;
-                        break;
-                    case DType::Int64:
-                        conn.As<std::int64_t>()[i] -= 1;
-                        break;
-                    case DType::UInt32:
-                        conn.As<std::uint32_t>()[i] -= 1;
-                        break;
-                    case DType::UInt64:
-                        conn.As<std::uint64_t>()[i] -= 1;
-                        break;
-                    default:
-                        throw ReadError("H5M: unexpected connectivity dtype");
+            mesh.AddCellBlock(type->mMeshio,
+                              h5m_shift_conn(raw, -1, order ? &order->mToMeshio : nullptr, true));
+            block_rows.push_back(raw.Shape()[0]);
+            block_tags.emplace_back();
+            if (h5::exists(g, "tags")) {
+                h5::Hid tags = h5::open_group(g, "tags");
+                for (const std::string& name : h5::group_links(tags)) {
+                    NDArray arr = h5::read_dataset(tags, name);
+                    if (arr.Ndim() == 0 || arr.Shape()[0] != raw.Shape()[0])
+                        throw ReadError("H5M: element tag " + name + " of " + group +
+                                        " does not have a value per element");
+                    block_tags.back().emplace(name, std::move(arr));
                 }
             }
-            mesh.AddCellBlock(it->second, std::move(conn));
+        }
+        for (const auto& tags : block_tags)
+            for (const auto& [name, arr] : tags)
+                first_of.emplace(name, std::make_pair(arr.Dtype(), arr.Shape()));
+        for (const auto& [name, like] : first_of) {
+            std::vector<NDArray> per_block;
+            for (std::size_t b = 0; b < block_tags.size(); ++b) {
+                auto it = block_tags[b].find(name);
+                if (it == block_tags[b].end()) {
+                    per_block.push_back(h5m_zero_rows(like.first, like.second, block_rows[b]));
+                } else {
+                    if (it->second.Dtype() != like.first)
+                        throw ReadError("H5M: element tag " + name +
+                                        " has different types in different element groups");
+                    per_block.push_back(std::move(it->second));
+                }
+            }
+            mesh.AddCellData(name, std::move(per_block));
         }
     }
-    // Element tags (cell data) and sets are not read (matching the Python reader).
+    // Sets (tstt/sets) are not read.
 
     return mesh;
 }
@@ -202,18 +340,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
         h5::Hid tags = h5::create_group(nodes, "tags");
         for (const auto& kv : pd) {
             write_tag_dataset(tags, kv.first, *kv.second, gzip_level);
-            // Global tag entry: committed datatype + dense-class attribute.
-            h5::Hid g = h5::create_group(tstt_tags, kv.first);
-            h5::Hid t = [&]() -> h5::Hid {
-                if (kv.second->Ndim() >= 2) {
-                    hsize_t k = kv.second->Shape()[1];
-                    return h5::Hid(H5Tarray_create2(h5::file_type(kv.second->Dtype()), 1, &k),
-                                   H5Tclose);
-                }
-                return h5::Hid(H5Tcopy(h5::file_type(kv.second->Dtype())), H5Tclose);
-            }();
-            H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-            h5::write_attr_int(g, "class", 2);
+            h5m_register_tag(tstt_tags, kv.first, *kv.second);
         }
     }
 
@@ -224,63 +351,50 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
 
     write_history(tstt, gzip_level);
 
-    struct H5mType {
-        const char* mName;
-        int mType;
-    };
-    static const std::unordered_map<std::string, H5mType> meshio_to_h5m = {
-        {"line", {"Edge2", 1}}, {"triangle", {"Tri3", 2}}, {"tetra", {"Tet4", 5}}};
-
-    for (const auto cb : rMesh.CellRange()) {
-        auto it = meshio_to_h5m.find(cb.Type());
-        if (it == meshio_to_h5m.end())
-            continue;  // unsupported type: skipped with a warning in Python
-        h5::Hid g = h5::create_group(elements, it->second.mName);
+    const std::vector<std::string> cell_names = rMesh.CellDataNames();
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const H5mType* type = h5m_type_of_meshio(cb.Type());
+        if (!type) {
+            log::warn("Unsupported H5M element type '{}'. Skipping.", std::string(cb.Type()));
+            continue;
+        }
+        if (h5::exists(elements, type->mGroup))
+            throw WriteError(std::string("H5M: two cell blocks of type ") + type->mMeshio +
+                             "; merge them first, a file has one element group per type");
+        h5::Hid g = h5::create_group(elements, type->mGroup);
         {
             h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
             h5::Hid a(H5Acreate2(g, "element_type", elem_dt, space, H5P_DEFAULT, H5P_DEFAULT),
                       H5Aclose);
-            int v = it->second.mType;
+            int v = type->mEnum;
             H5Awrite(a, elem_dt, &v);
         }
-        // 1-based connectivity, preserving the integer dtype.
-        const NDArray& cconn = cb.Conn();
-        NDArray conn(cconn.Dtype(), cconn.Shape());
-        // One dtype switch per block: each element is read as read_int reads it,
-        // shifted to 1-based and stored back in the same dtype.
-        const auto shift = [&]<class T>() {
-            const T* src = cconn.As<T>();
-            T* dst = conn.As<T>();
-            for (std::size_t i = 0; i < cconn.Size(); ++i)
-                dst[i] = static_cast<T>(static_cast<std::int64_t>(src[i]) + 1);
-        };
-        if (cconn.Size() > 0) {
-            switch (cconn.Dtype()) {
-                case DType::Int32:
-                    shift.template operator()<std::int32_t>();
-                    break;
-                case DType::Int64:
-                    shift.template operator()<std::int64_t>();
-                    break;
-                case DType::UInt32:
-                    shift.template operator()<std::uint32_t>();
-                    break;
-                case DType::UInt64:
-                    shift.template operator()<std::uint64_t>();
-                    break;
-                default:
-                    throw WriteError("H5M: unexpected connectivity dtype");
-            }
-        }
-        h5::write_dataset(g, "connectivity", conn, gzip_level);
+        // 1-based connectivity in MOAB's node order, preserving the integer dtype.
+        const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+        h5::write_dataset(
+            g, "connectivity",
+            h5m_shift_conn(cb.Conn(), 1, order ? &order->mFromMeshio : nullptr, false), gzip_level);
         {
             h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
             h5::write_attr_int(d, "start_id", global_id);
         }
         global_id += static_cast<std::int64_t>(cb.NumCells());
+        // Cell data as dense element tags of this group.
+        bool any = false;
+        for (const std::string& name : cell_names)
+            any = any || b < rMesh.CellDataNumBlocks(name);
+        if (!any)
+            continue;
+        h5::Hid tags = h5::create_group(g, "tags");
+        for (const std::string& name : cell_names) {
+            if (b >= rMesh.CellDataNumBlocks(name))
+                continue;
+            const NDArray& arr = rMesh.CellData(name, b);
+            write_tag_dataset(tags, name, arr, gzip_level);
+            h5m_register_tag(tstt_tags, name, arr);
+        }
     }
-    // Cell data is not written: the Python writer's cell-data path is broken
-    // upstream (iterates a list as a dict) and the reader ignores element tags.
 
     // empty set group -- MOAB wants this
     h5::Hid sets = h5::create_group(tstt, "sets");

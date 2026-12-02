@@ -119,8 +119,10 @@ def test_qa_records_do_not_fail_the_read(reader, seacas_file):
     assert len(mesh.points) == 12
     assert [cb.type for cb in mesh.cells] == ["hexahedron", "hexahedron"]
     # Provenance is preserved, not silently dropped -- it rides the ExodusInfo
-    # side channel on the C++ path (NDArray has no string dtype).
-    assert list(mesh.info) == QA_RECORD
+    # side channel on the C++ path (NDArray has no string dtype). QA records have
+    # their own slot, so they do not end up in (and grow) `info`.
+    assert list(mesh.info) == []
+    assert mesh.qa_records == [QA_RECORD]
 
 
 @pytest.mark.parametrize("reader", _readers())
@@ -220,6 +222,7 @@ def test_cpp_matches_python(seacas_file):
             assert np.array_equal(a.data, b.data)
         assert np.allclose(cpp.point_data["temperature"], py.point_data["temperature"])
         assert list(cpp.info) == list(py.info)
+        assert cpp.qa_records == py.qa_records
 
         # Regions are compared as a set: AddRegion canonicalizes entries, but
         # the two readers build the list in a different order (blocks first vs
@@ -455,7 +458,10 @@ def test_perilab_reference_file(reader, perilab_file):
     assert all(len(r.entries) == 36 for r in point_regions)
 
     # qa_records/info_records: real provenance, the thing that used to throw.
-    assert any("PeriLab" in line for line in mesh.info)
+    assert any(
+        "PeriLab" in line
+        for line in list(mesh.info) + [f for r in mesh.qa_records for f in r]
+    )
 
 
 @pytest.mark.parametrize("reader", _readers())
@@ -488,6 +494,7 @@ def test_perilab_reference_file_cpp_matches_python(perilab_file):
     for name in cpp.point_data:
         assert np.array_equal(cpp.point_data[name], py.point_data[name])
     assert list(cpp.info) == list(py.info)
+    assert cpp.qa_records == py.qa_records
 
     def key(regions):
         return sorted(
@@ -763,6 +770,46 @@ def test_info_records_are_written_back(tmp_path):
 
     with netCDF4.Dataset(path) as nc:
         assert "info_records" in nc.variables
+
+
+def _writers():
+    writers = [pytest.param(py_exodus.write, id="python")]
+    if _HAS_CPP:
+        writers.append(
+            pytest.param(lambda p, m: _core.exodus_write(str(p), m), id="cpp")
+        )
+    return writers
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_qa_and_info_records_round_trip_without_growing(
+    tmp_path, seacas_file, reader, writer
+):
+    mesh = reader(seacas_file)
+    mesh.info = ["a note"]
+    for k in range(2):
+        path = tmp_path / f"r{k}.e"
+        writer(path, mesh)
+        mesh = reader(path)
+        assert list(mesh.info) == ["a note"]
+        assert mesh.qa_records == [QA_RECORD]
+    import netCDF4
+
+    with netCDF4.Dataset(path) as nc:
+        assert nc.variables["qa_records"].shape == (1, 4, 33)
+
+
+@pytest.mark.parametrize("writer", _writers())
+def test_qa_strings_are_cut_to_32_bytes_and_a_bad_record_is_refused(tmp_path, writer):
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    mesh = meshioplusplus.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))])
+    mesh.qa_records = [["x" * 40, "1", "2026/12/02", "08:00:00"]]
+    writer(tmp_path / "q.e", mesh)
+    assert py_exodus.read(tmp_path / "q.e").qa_records[0][0] == "x" * 32
+    mesh.qa_records = [["only", "three", "fields"]]
+    with pytest.raises((ValueError, meshioplusplus.WriteError), match="four strings"):
+        writer(tmp_path / "bad.e", mesh)
 
 
 # --- number maps as the global ids of doc/ghosts.md ---------------------------

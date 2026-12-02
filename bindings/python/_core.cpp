@@ -11289,7 +11289,27 @@ data. Usable as a context manager; ``__exit__`` finalizes.
         // accepted (copied out of their Python lists).
         const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
             pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
-        core_nogil([&] { return meshioplusplus::write_exodus(path, cpp); });
+        // `mesh.info` and `mesh.qa_records` (the reader's side channel) as the
+        // file's info and QA records.
+        meshioplusplus::ExodusInfo info;
+        const py::object pyinfo = py::getattr(pymesh, "info", py::none());
+        if (!pyinfo.is_none())
+            for (const py::handle line : pyinfo)
+                info.mInfoRecords.push_back(py::str(line).cast<std::string>());
+        const py::object pyqa = py::getattr(pymesh, "qa_records", py::none());
+        if (!pyqa.is_none()) {
+            for (const py::handle record : pyqa) {
+                const auto fields = py::cast<std::vector<py::object>>(record);
+                if (fields.size() != 4)
+                    throw py::value_error(
+                        "Exodus: a QA record holds four strings (code, version, date, time)");
+                info.mQaRecords.push_back({py::str(fields[0]).cast<std::string>(),
+                                           py::str(fields[1]).cast<std::string>(),
+                                           py::str(fields[2]).cast<std::string>(),
+                                           py::str(fields[3]).cast<std::string>()});
+            }
+        }
+        core_nogil([&] { return meshioplusplus::write_exodus(path, cpp, info); });
     });
     m.def("exodus_read",
           guard_read("exodus",
@@ -11303,6 +11323,11 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                          // they ride the ExodusInfo side channel and land here, so the C++
                          // path produces the same `mesh.info` the Python reference does.
                          pymesh.attr("info") = py::cast(info.mInfoRecords);
+                         py::list qa;
+                         for (const auto& record : info.mQaRecords)
+                             qa.append(
+                                 py::cast(std::vector<std::string>(record.begin(), record.end())));
+                         pymesh.attr("qa_records") = qa;
                          return pymesh;
                      }),
           py::arg("path"), py::arg("time_step") = 0);

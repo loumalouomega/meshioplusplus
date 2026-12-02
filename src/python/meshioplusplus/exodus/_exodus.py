@@ -223,6 +223,7 @@ def read(filename, time_step=0):  # noqa: C901
         side_elems = {}
         side_sides = {}
         info = []
+        qa_records = []
         # Per-element attributes, keyed by the block number `connect{k}` uses.
         # `block_keys` runs parallel to `cells`, since the two are collected in
         # netCDF variable order rather than by block number.
@@ -266,9 +267,16 @@ def read(filename, time_step=0):  # noqa: C901
                         # https://github.com/nschloe/meshio/issues/983
                         pass
             elif key == "qa_records":
+                # (num_qa_rec, four, len_string): their own side slot, so a
+                # round trip does not grow `info`.
                 value.set_auto_mask(False)
                 for val in value:
-                    info += [b"".join(c).decode("UTF-8") for c in val[:]]
+                    qa_records.append(
+                        [
+                            b"".join(c).decode("UTF-8", "replace").rstrip("\x00")
+                            for c in val[:]
+                        ]
+                    )
             elif _block_suffix(key, "attrib_name") is not None:
                 # Tested before "attrib", which is its prefix.
                 value.set_auto_mask(False)
@@ -502,6 +510,8 @@ def read(filename, time_step=0):  # noqa: C901
     # and has nowhere else to learn the file's full time-series -- the
     # returned mesh itself only ever holds the one requested step.
     mesh.time_values = [float(v) for v in time_values]
+    # Like `info`, a side channel the writers return to the file.
+    mesh.qa_records = qa_records
     return mesh
 
 
@@ -1168,6 +1178,7 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
                 node_data[0] = data
 
         _write_info_records(rootgrp, mesh)
+        _write_qa_records(rootgrp, mesh)
         if emit_step:
             _write_globals(rootgrp, mesh)
 
@@ -1239,6 +1250,31 @@ def _write_info_records(rootgrp, mesh):
     for k, record in enumerate(records):
         encoded = record.encode("utf-8")[:80]
         var[k, : len(encoded)] = np.frombuffer(encoded, dtype="S1")
+
+
+def _write_qa_records(rootgrp, mesh):
+    """``mesh.qa_records`` (``[code, version, date, time]`` each, as the reader
+    returns them) as ``qa_records``, each string cut to 32 bytes; no record of
+    meshio++'s own is added. Twin of ``exo_write_records``."""
+    records = getattr(mesh, "qa_records", None) or []
+    if not records:
+        return
+    width = min(32, len(rootgrp.dimensions["len_string"]) - 1)
+    rootgrp.createDimension("num_qa_rec", len(records))
+    var = rootgrp.createVariable(
+        "qa_records", "S1", ("num_qa_rec", "four", "len_string")
+    )
+    var.set_auto_mask(False)
+    for k, record in enumerate(records):
+        fields = [str(v) for v in record]
+        if len(fields) != 4:
+            raise WriteError(
+                "Exodus: a QA record holds four strings (code, version, date, time)"
+            )
+        for c, field in enumerate(fields):
+            encoded = field.encode("utf-8")[:width]
+            if encoded:
+                var[k, c, : len(encoded)] = np.frombuffer(encoded, dtype="S1")
 
 
 def _write_set_variables(rootgrp, mesh, node_sets, side_sets):

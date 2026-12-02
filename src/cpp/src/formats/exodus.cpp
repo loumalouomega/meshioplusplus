@@ -615,13 +615,18 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
         std::string key(namebuf);
         std::vector<std::size_t> dims = var_dims(ncid, varid);
 
-        if (key == "info_records" || key == "qa_records") {
+        if (key == "info_records") {
             // Provenance strings. NDArray has no string dtype, so these ride the
             // ExodusInfo side channel (MedInfo's pattern) rather than the mesh.
             // Reading them used to throw, which made every file SEACAS/Cubit/
             // Sierra writes unreadable wherever no Python fallback exists.
             std::vector<std::string> recs = read_names(ncid, varid);
             rInfo.mInfoRecords.insert(rInfo.mInfoRecords.end(), recs.begin(), recs.end());
+        } else if (key == "qa_records") {
+            // (num_qa_rec, four, len_string): four strings per record.
+            const std::vector<std::string> recs = read_names(ncid, varid);
+            for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
+                rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
         } else if (key == "eb_names") {
             eb_names = read_names(ncid, varid);
         } else if (key == "ns_names") {
@@ -1263,7 +1268,42 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
     }
 }
 
-void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime) {
+/// `info_records` (80 bytes each) and `qa_records` (four strings of at most 32
+/// bytes each); nothing is defined when there are none. Twin of
+/// `_write_info_records` and `_write_qa_records`.
+void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::size_t StringSize,
+                       const ExodusInfo& rInfo) {
+    const auto put = [&](int Var, std::size_t Row, std::size_t Col, const std::string& rText,
+                         std::size_t Max, bool Qa) {
+        const std::size_t n = std::min(rText.size(), Max);
+        if (n == 0)
+            return;
+        std::size_t start[3] = {Row, Qa ? Col : 0, 0};
+        std::size_t count[3] = {1, Qa ? 1 : n, n};
+        check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
+    };
+    if (!rInfo.mInfoRecords.empty()) {
+        int dim, var;
+        check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
+        int dims[2] = {dim, LineDim};
+        check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
+        for (std::size_t k = 0; k < rInfo.mInfoRecords.size(); ++k)
+            put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
+    }
+    if (!rInfo.mQaRecords.empty()) {
+        int dim, var;
+        check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
+        int dims[3] = {dim, FourDim, StringDim};
+        check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);
+        for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+            for (std::size_t c = 0; c < 4; ++c)
+                put(var, k, c, rInfo.mQaRecords[k][c], std::min<std::size_t>(32, StringSize - 1),
+                    true);
+    }
+}
+
+void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
+                    const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
@@ -1794,6 +1834,9 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         }
     }
 
+    if (pInfo)
+        exo_write_records(ncid, d_line, d_four, d_str, string_size, *pInfo);
+
     // Global variables: `field_data` entries named `exodus:global:<name>`.
     if (EmitStep) {
         static const std::string kGlobalPrefix = "exodus:global:";
@@ -1960,6 +2003,11 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 void write_exodus(const std::string& rPath, const Mesh& rMesh) {
     detail::LibraryLock lock;
     exo_write_file(rPath, rMesh, true, false);
+}
+
+void write_exodus(const std::string& rPath, const Mesh& rMesh, const ExodusInfo& rInfo) {
+    detail::LibraryLock lock;
+    exo_write_file(rPath, rMesh, true, false, &rInfo);
 }
 
 struct ExodusTimeSeriesWriter::Impl {

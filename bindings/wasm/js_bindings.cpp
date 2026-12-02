@@ -1940,6 +1940,10 @@ val exodus_info_to_val(const meshioplusplus::ExodusInfo& rInfo) {
     val out = val::object();
     out.set("format", std::string("exodus"));
     out.set("infoRecords", string_vec_to_val(rInfo.mInfoRecords));
+    val qa = val::array();
+    for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+        qa.set(k, string_vec_to_val({rInfo.mQaRecords[k].begin(), rInfo.mQaRecords[k].end()}));
+    out.set("qaRecords", qa);
     return out;
 }
 

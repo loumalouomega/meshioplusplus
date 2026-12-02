@@ -271,6 +271,10 @@ _SOURCES = [
         _VERTICALS_FIRST_HEX20 + [23, 24, 25, 26, 21, 22, 20],
     ),
     ("exodus", "wedge15", _TO, _VERTICALS_FIRST_WEDGE15),
+    # MOAB `.h5m`: MOAB's canonical numbering (detail/node_order.cpp).
+    ("h5m", "wedge15", _TO, _VERTICALS_FIRST_WEDGE15),
+    ("h5m", "hexahedron20", _TO, _VERTICALS_FIRST_HEX20),
+    ("h5m", "hexahedron27", _TO, _VERTICALS_FIRST_HEX20 + [23, 21, 20, 22, 24, 25, 26]),
 ]
 
 

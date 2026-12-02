@@ -17212,6 +17212,7 @@ private:
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 // System includes
+#include <array>
 #include <string>
 #include <memory>
 #include <vector>
@@ -17238,13 +17239,19 @@ namespace meshioplusplus {
  */
 struct ExodusInfo {
     /**
-     * @brief `info_records` followed by `qa_records`, flattened.
+     * @brief `info_records`: one free-form line each (80 characters in a file).
      *
-     * The order reproduces the Python reference reader's exactly (it appends to
-     * one `info` list in netCDF variable order, four strings per QA record), so
-     * `mesh.info` is identical whichever path produced it.
+     * The Python binding returns them as `mesh.info`. Until ABI 47 the QA
+     * records were appended here, four strings each, so a round trip grew the
+     * list; they have their own member now.
      */
     std::vector<std::string> mInfoRecords;
+    /**
+     * @brief `qa_records`: per producing code, its name, version, date and time
+     *        (32 characters each in a file). The Python binding returns them as
+     *        `mesh.qa_records`, a list of four-string lists.
+     */
+    std::vector<std::array<std::string, 4>> mQaRecords;
 };
 
 /**
@@ -17285,6 +17292,21 @@ inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
  * explicit ids and empty groups. Invalid memberships and duplicate ids throw.
  */
 MESHIOPLUSPLUS_API void write_exodus(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Write an Exodus II file with its info and QA records.
+ *
+ * As `write_exodus(rPath, rMesh)`, and `rInfo.mInfoRecords` as `info_records`
+ * (each cut to 80 bytes) and `rInfo.mQaRecords` as `qa_records` (each string
+ * cut to 32 bytes), written as given: no record of meshio++'s own is added, so
+ * a file read and written back carries the same records.
+ *
+ * @param rPath filesystem path to write
+ * @param rMesh the mesh to write
+ * @param rInfo the records to write
+ */
+MESHIOPLUSPLUS_API void write_exodus(const std::string& rPath, const Mesh& rMesh,
+                                     const ExodusInfo& rInfo);
 
 /** Stateful, bounded-memory Exodus writer. Write the fixed geometry, sets and
  * exodus:attr:* arrays once, then append point/cell fields with WriteData.
@@ -113443,6 +113465,17 @@ const std::vector<NodeOrderSource>& node_order_sources() {
                                                  9,  10, 11, 16, 17, 18, 19, 12, 13,
                                                  14, 15, 23, 24, 25, 26, 21, 22, 20}},
         {"exodus", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        // MOAB `.h5m`: MOAB's canonical numbering (CN, `MBCNArrays.hpp`) lists the
+        // corners, then a node per edge in its edge order, then per face, then the
+        // body: the vertical edges of a prism or hexahedron before the top ring, and
+        // `Hex27`'s face centres y-, x+, y+, x-, z-, z+. Edge3, Tri6/7, Quad8/9,
+        // Tet10 and Pyramid13 are VTK's order.
+        {"h5m", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        {"h5m", "hexahedron20", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                              10, 11, 16, 17, 18, 19, 12, 13, 14, 15}},
+        {"h5m", "hexahedron27", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,
+                                              9,  10, 11, 16, 17, 18, 19, 12, 13,
+                                              14, 15, 23, 21, 20, 22, 24, 25, 26}},
     };
     return sources;
 }
@@ -158102,13 +158135,18 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
         std::string key(namebuf);
         std::vector<std::size_t> dims = var_dims(ncid, varid);
 
-        if (key == "info_records" || key == "qa_records") {
+        if (key == "info_records") {
             // Provenance strings. NDArray has no string dtype, so these ride the
             // ExodusInfo side channel (MedInfo's pattern) rather than the mesh.
             // Reading them used to throw, which made every file SEACAS/Cubit/
             // Sierra writes unreadable wherever no Python fallback exists.
             std::vector<std::string> recs = read_names(ncid, varid);
             rInfo.mInfoRecords.insert(rInfo.mInfoRecords.end(), recs.begin(), recs.end());
+        } else if (key == "qa_records") {
+            // (num_qa_rec, four, len_string): four strings per record.
+            const std::vector<std::string> recs = read_names(ncid, varid);
+            for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
+                rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
         } else if (key == "eb_names") {
             eb_names = read_names(ncid, varid);
         } else if (key == "ns_names") {
@@ -158750,7 +158788,42 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
     }
 }
 
-void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime) {
+/// `info_records` (80 bytes each) and `qa_records` (four strings of at most 32
+/// bytes each); nothing is defined when there are none. Twin of
+/// `_write_info_records` and `_write_qa_records`.
+void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::size_t StringSize,
+                       const ExodusInfo& rInfo) {
+    const auto put = [&](int Var, std::size_t Row, std::size_t Col, const std::string& rText,
+                         std::size_t Max, bool Qa) {
+        const std::size_t n = std::min(rText.size(), Max);
+        if (n == 0)
+            return;
+        std::size_t start[3] = {Row, Qa ? Col : 0, 0};
+        std::size_t count[3] = {1, Qa ? 1 : n, n};
+        check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
+    };
+    if (!rInfo.mInfoRecords.empty()) {
+        int dim, var;
+        check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
+        int dims[2] = {dim, LineDim};
+        check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
+        for (std::size_t k = 0; k < rInfo.mInfoRecords.size(); ++k)
+            put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
+    }
+    if (!rInfo.mQaRecords.empty()) {
+        int dim, var;
+        check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
+        int dims[3] = {dim, FourDim, StringDim};
+        check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);
+        for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+            for (std::size_t c = 0; c < 4; ++c)
+                put(var, k, c, rInfo.mQaRecords[k][c], std::min<std::size_t>(32, StringSize - 1),
+                    true);
+    }
+}
+
+void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
+                    const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
@@ -159281,6 +159354,9 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         }
     }
 
+    if (pInfo)
+        exo_write_records(ncid, d_line, d_four, d_str, string_size, *pInfo);
+
     // Global variables: `field_data` entries named `exodus:global:<name>`.
     if (EmitStep) {
         static const std::string kGlobalPrefix = "exodus:global:";
@@ -159447,6 +159523,11 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 void write_exodus(const std::string& rPath, const Mesh& rMesh) {
     detail::LibraryLock lock;
     exo_write_file(rPath, rMesh, true, false);
+}
+
+void write_exodus(const std::string& rPath, const Mesh& rMesh, const ExodusInfo& rInfo) {
+    detail::LibraryLock lock;
+    exo_write_file(rPath, rMesh, true, false, &rInfo);
 }
 
 struct ExodusTimeSeriesWriter::Impl {
@@ -174366,8 +174447,12 @@ void GmshSeriesWriter::Finalize() {
 // System includes
 #include <ctime>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -174377,11 +174462,105 @@ namespace meshioplusplus {
 
 namespace {
 
-const std::unordered_map<std::string, std::string>& h5m_to_meshio() {
-    static const std::unordered_map<std::string, std::string> m = {
-        {"Edge2", "line"}, {"Hex8", "hexahedron"}, {"Prism6", "wedge"}, {"Pyramid5", "pyramid"},
-        {"Quad4", "quad"}, {"Tri3", "triangle"},   {"Tet4", "tetra"}};
-    return m;
+// An element group of a MOAB file: MOAB names it after its entity type and node
+// count (`WriteHDF5`'s "%s%d"), and tags it with the type's enum value.
+struct H5mType {
+    const char* mGroup;
+    const char* mMeshio;
+    int mEnum;
+};
+// Twin of `_TYPES` in h5m/_h5m.py.
+constexpr H5mType kH5mTypes[] = {
+    {"Edge2", "line", 1},         {"Edge3", "line3", 1},        {"Tri3", "triangle", 2},
+    {"Tri6", "triangle6", 2},     {"Tri7", "triangle7", 2},     {"Quad4", "quad", 3},
+    {"Quad8", "quad8", 3},        {"Quad9", "quad9", 3},        {"Tet4", "tetra", 5},
+    {"Tet10", "tetra10", 5},      {"Pyramid5", "pyramid", 6},   {"Pyramid13", "pyramid13", 6},
+    {"Prism6", "wedge", 7},       {"Prism15", "wedge15", 7},    {"Hex8", "hexahedron", 9},
+    {"Hex20", "hexahedron20", 9}, {"Hex27", "hexahedron27", 9},
+};
+
+const H5mType* h5m_type_of_group(const std::string& rGroup) {
+    for (const H5mType& t : kH5mTypes)
+        if (rGroup == t.mGroup)
+            return &t;
+    return nullptr;
+}
+
+const H5mType* h5m_type_of_meshio(std::string_view Type) {
+    for (const H5mType& t : kH5mTypes)
+        if (Type == t.mMeshio)
+            return &t;
+    return nullptr;
+}
+
+/// `rConn` (any integer dtype) shifted by @p Shift and gathered through @p pOrder
+/// (`nullptr`: unchanged), in the same dtype.
+NDArray h5m_shift_conn(const NDArray& rConn, std::int64_t Shift, const std::vector<int>* pOrder,
+                       bool Reading) {
+    NDArray out(rConn.Dtype(), rConn.Shape());
+    const std::size_t k = rConn.Ndim() >= 2 ? rConn.Shape()[1] : 1;
+    const std::size_t n = k ? rConn.Size() / k : 0;
+    const auto run = [&]<class T>() {
+        const T* src = rConn.As<T>();
+        T* dst = out.As<T>();
+        for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t c = 0; c < k; ++c) {
+                const std::size_t from = pOrder ? static_cast<std::size_t>((*pOrder)[c]) : c;
+                dst[(r * k) + c] =
+                    static_cast<T>(static_cast<std::int64_t>(src[(r * k) + from]) + Shift);
+            }
+    };
+    if (rConn.Size() == 0)
+        return out;
+    switch (rConn.Dtype()) {
+        case DType::Int32:
+            run.template operator()<std::int32_t>();
+            break;
+        case DType::Int64:
+            run.template operator()<std::int64_t>();
+            break;
+        case DType::UInt32:
+            run.template operator()<std::uint32_t>();
+            break;
+        case DType::UInt64:
+            run.template operator()<std::uint64_t>();
+            break;
+        default:
+            if (Reading)
+                throw ReadError("H5M: unexpected connectivity dtype");
+            throw WriteError("H5M: unexpected connectivity dtype");
+    }
+    return out;
+}
+
+/// The registry entry `tstt/tags/<name>` of a dense tag: its committed datatype and
+/// `class = 2` (mhdf_DENSE_TYPE). A tag written on nodes and elements has one entry.
+void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& rArr) {
+    if (h5::exists(TsttTags, rName))
+        return;
+    h5::Hid g = h5::create_group(TsttTags, rName);
+    h5::Hid t = [&]() -> h5::Hid {
+        if (rArr.Ndim() >= 2) {
+            hsize_t k = rArr.Shape()[1];
+            return h5::Hid(H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose);
+        }
+        return h5::Hid(H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose);
+    }();
+    H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    h5::write_attr_int(g, "class", 2);
+}
+
+/// A zero-filled array of @p Rows rows of @p Dt, each row shaped as @p Shape's
+/// trailing dimensions.
+NDArray h5m_zero_rows(DType Dt, std::vector<std::size_t> Shape, std::size_t Rows) {
+    if (Shape.empty())
+        Shape.push_back(Rows);
+    else
+        Shape[0] = Rows;
+    NDArray out(Dt, Shape);
+    if (out.Size() > 0)
+        std::memset(out.Data(), 0, out.Nbytes());
+    return out;
 }
 
 // The MOAB element-type enum (h5py's special_dtype(enum=...)).
@@ -174474,35 +174653,72 @@ Mesh read_h5m(const std::string& rPath) {
 
     if (h5::exists(tstt, "elements")) {
         h5::Hid elements = h5::open_group(tstt, "elements");
-        for (const std::string& h5m_type : h5::group_links(elements)) {
-            auto it = h5m_to_meshio().find(h5m_type);
-            if (it == h5m_to_meshio().end())
-                throw ReadError("H5M: unknown element type " + h5m_type);
-            h5::Hid g = h5::open_group(elements, h5m_type);
-            NDArray conn = h5::read_dataset(g, "connectivity");
+        // Dense element tags, per block in block order: a tag one block lacks is
+        // zero there (MOAB's default value is not read).
+        std::vector<std::map<std::string, NDArray>> block_tags;
+        std::vector<std::size_t> block_rows;
+        std::map<std::string, std::pair<DType, std::vector<std::size_t>>> first_of;
+        // Blocks in MOAB's handle order (each connectivity's start_id), which is the
+        // order a writer gave them; a group without one comes last, by name.
+        std::vector<std::pair<std::int64_t, std::string>> groups;
+        for (const std::string& group : h5::group_links(elements)) {
+            std::int64_t start = std::numeric_limits<std::int64_t>::max();
+            h5::Hid g = h5::open_group(elements, group);
+            if (h5::exists(g, "connectivity")) {
+                h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+                if (h5::has_attr(d, "start_id"))
+                    start = h5::read_attr_int(d, "start_id");
+            }
+            groups.emplace_back(start, group);
+        }
+        std::stable_sort(groups.begin(), groups.end(),
+                         [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+        for (const auto& [start, group] : groups) {
+            const H5mType* type = h5m_type_of_group(group);
+            if (!type)
+                throw ReadError("H5M: unknown element type " + group);
+            h5::Hid g = h5::open_group(elements, group);
+            const NDArray raw = h5::read_dataset(g, "connectivity");
+            const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+            if (raw.Ndim() != 2 || raw.Shape()[1] != static_cast<std::size_t>(cell_type_num_nodes(
+                                                         cell_type_from_name(type->mMeshio))))
+                throw ReadError("H5M: " + group + "/connectivity has the wrong shape");
             // h5m indices are 1-based.
-            for (std::size_t i = 0; i < conn.Size(); ++i) {
-                switch (conn.Dtype()) {
-                    case DType::Int32:
-                        conn.As<std::int32_t>()[i] -= 1;
-                        break;
-                    case DType::Int64:
-                        conn.As<std::int64_t>()[i] -= 1;
-                        break;
-                    case DType::UInt32:
-                        conn.As<std::uint32_t>()[i] -= 1;
-                        break;
-                    case DType::UInt64:
-                        conn.As<std::uint64_t>()[i] -= 1;
-                        break;
-                    default:
-                        throw ReadError("H5M: unexpected connectivity dtype");
+            mesh.AddCellBlock(type->mMeshio,
+                              h5m_shift_conn(raw, -1, order ? &order->mToMeshio : nullptr, true));
+            block_rows.push_back(raw.Shape()[0]);
+            block_tags.emplace_back();
+            if (h5::exists(g, "tags")) {
+                h5::Hid tags = h5::open_group(g, "tags");
+                for (const std::string& name : h5::group_links(tags)) {
+                    NDArray arr = h5::read_dataset(tags, name);
+                    if (arr.Ndim() == 0 || arr.Shape()[0] != raw.Shape()[0])
+                        throw ReadError("H5M: element tag " + name + " of " + group +
+                                        " does not have a value per element");
+                    block_tags.back().emplace(name, std::move(arr));
                 }
             }
-            mesh.AddCellBlock(it->second, std::move(conn));
+        }
+        for (const auto& tags : block_tags)
+            for (const auto& [name, arr] : tags)
+                first_of.emplace(name, std::make_pair(arr.Dtype(), arr.Shape()));
+        for (const auto& [name, like] : first_of) {
+            std::vector<NDArray> per_block;
+            for (std::size_t b = 0; b < block_tags.size(); ++b) {
+                auto it = block_tags[b].find(name);
+                if (it == block_tags[b].end()) {
+                    per_block.push_back(h5m_zero_rows(like.first, like.second, block_rows[b]));
+                } else {
+                    if (it->second.Dtype() != like.first)
+                        throw ReadError("H5M: element tag " + name +
+                                        " has different types in different element groups");
+                    per_block.push_back(std::move(it->second));
+                }
+            }
+            mesh.AddCellData(name, std::move(per_block));
         }
     }
-    // Element tags (cell data) and sets are not read (matching the Python reader).
+    // Sets (tstt/sets) are not read.
 
     return mesh;
 }
@@ -174542,18 +174758,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
         h5::Hid tags = h5::create_group(nodes, "tags");
         for (const auto& kv : pd) {
             write_tag_dataset(tags, kv.first, *kv.second, gzip_level);
-            // Global tag entry: committed datatype + dense-class attribute.
-            h5::Hid g = h5::create_group(tstt_tags, kv.first);
-            h5::Hid t = [&]() -> h5::Hid {
-                if (kv.second->Ndim() >= 2) {
-                    hsize_t k = kv.second->Shape()[1];
-                    return h5::Hid(H5Tarray_create2(h5::file_type(kv.second->Dtype()), 1, &k),
-                                   H5Tclose);
-                }
-                return h5::Hid(H5Tcopy(h5::file_type(kv.second->Dtype())), H5Tclose);
-            }();
-            H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-            h5::write_attr_int(g, "class", 2);
+            h5m_register_tag(tstt_tags, kv.first, *kv.second);
         }
     }
 
@@ -174564,63 +174769,50 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
 
     write_history(tstt, gzip_level);
 
-    struct H5mType {
-        const char* mName;
-        int mType;
-    };
-    static const std::unordered_map<std::string, H5mType> meshio_to_h5m = {
-        {"line", {"Edge2", 1}}, {"triangle", {"Tri3", 2}}, {"tetra", {"Tet4", 5}}};
-
-    for (const auto cb : rMesh.CellRange()) {
-        auto it = meshio_to_h5m.find(cb.Type());
-        if (it == meshio_to_h5m.end())
-            continue;  // unsupported type: skipped with a warning in Python
-        h5::Hid g = h5::create_group(elements, it->second.mName);
+    const std::vector<std::string> cell_names = rMesh.CellDataNames();
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const H5mType* type = h5m_type_of_meshio(cb.Type());
+        if (!type) {
+            log::warn("Unsupported H5M element type '{}'. Skipping.", std::string(cb.Type()));
+            continue;
+        }
+        if (h5::exists(elements, type->mGroup))
+            throw WriteError(std::string("H5M: two cell blocks of type ") + type->mMeshio +
+                             "; merge them first, a file has one element group per type");
+        h5::Hid g = h5::create_group(elements, type->mGroup);
         {
             h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
             h5::Hid a(H5Acreate2(g, "element_type", elem_dt, space, H5P_DEFAULT, H5P_DEFAULT),
                       H5Aclose);
-            int v = it->second.mType;
+            int v = type->mEnum;
             H5Awrite(a, elem_dt, &v);
         }
-        // 1-based connectivity, preserving the integer dtype.
-        const NDArray& cconn = cb.Conn();
-        NDArray conn(cconn.Dtype(), cconn.Shape());
-        // One dtype switch per block: each element is read as read_int reads it,
-        // shifted to 1-based and stored back in the same dtype.
-        const auto shift = [&]<class T>() {
-            const T* src = cconn.As<T>();
-            T* dst = conn.As<T>();
-            for (std::size_t i = 0; i < cconn.Size(); ++i)
-                dst[i] = static_cast<T>(static_cast<std::int64_t>(src[i]) + 1);
-        };
-        if (cconn.Size() > 0) {
-            switch (cconn.Dtype()) {
-                case DType::Int32:
-                    shift.template operator()<std::int32_t>();
-                    break;
-                case DType::Int64:
-                    shift.template operator()<std::int64_t>();
-                    break;
-                case DType::UInt32:
-                    shift.template operator()<std::uint32_t>();
-                    break;
-                case DType::UInt64:
-                    shift.template operator()<std::uint64_t>();
-                    break;
-                default:
-                    throw WriteError("H5M: unexpected connectivity dtype");
-            }
-        }
-        h5::write_dataset(g, "connectivity", conn, gzip_level);
+        // 1-based connectivity in MOAB's node order, preserving the integer dtype.
+        const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+        h5::write_dataset(
+            g, "connectivity",
+            h5m_shift_conn(cb.Conn(), 1, order ? &order->mFromMeshio : nullptr, false), gzip_level);
         {
             h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
             h5::write_attr_int(d, "start_id", global_id);
         }
         global_id += static_cast<std::int64_t>(cb.NumCells());
+        // Cell data as dense element tags of this group.
+        bool any = false;
+        for (const std::string& name : cell_names)
+            any = any || b < rMesh.CellDataNumBlocks(name);
+        if (!any)
+            continue;
+        h5::Hid tags = h5::create_group(g, "tags");
+        for (const std::string& name : cell_names) {
+            if (b >= rMesh.CellDataNumBlocks(name))
+                continue;
+            const NDArray& arr = rMesh.CellData(name, b);
+            write_tag_dataset(tags, name, arr, gzip_level);
+            h5m_register_tag(tstt_tags, name, arr);
+        }
     }
-    // Cell data is not written: the Python writer's cell-data path is broken
-    // upstream (iterates a list as a dict) and the reader ignores element tags.
 
     // empty set group -- MOAB wants this
     h5::Hid sets = h5::create_group(tstt, "sets");
@@ -177317,7 +177509,18 @@ constexpr std::int64_t lsd_max_std_id = 99999999;
 enum class LsdFamily { Solid, TShell, Shell, Beam, Discrete, Mass, Node, Part, Segment };
 
 // Meshio++ cell types an LS-DYNA element card can produce, in a fixed order.
-enum class LsdType { Vertex, Line, Triangle, Quad, Tetra, Pyramid, Wedge, Hexahedron, Tetra10 };
+enum class LsdType {
+    Vertex,
+    Line,
+    Triangle,
+    Quad,
+    Tetra,
+    Pyramid,
+    Wedge,
+    Hexahedron,
+    Tetra10,
+    Hexahedron20
+};
 
 const char* lsd_type_name(LsdType Type) {
     switch (Type) {
@@ -177339,6 +177542,8 @@ const char* lsd_type_name(LsdType Type) {
             return "hexahedron";
         case LsdType::Tetra10:
             return "tetra10";
+        case LsdType::Hexahedron20:
+            return "hexahedron20";
     }
     return "";
 }
@@ -177363,6 +177568,8 @@ std::size_t lsd_type_nodes(LsdType Type) {
             return 8;
         case LsdType::Tetra10:
             return 10;
+        case LsdType::Hexahedron20:
+            return 20;
     }
     return 0;
 }
@@ -177493,7 +177700,7 @@ struct LsdElement {
     std::int64_t mEid;
     std::int64_t mPid;
     LsdType mType;
-    std::array<std::int64_t, 10> mNodes;
+    std::array<std::int64_t, 20> mNodes;
     int mGroup;  // one per element keyword, so blocks follow the deck's sections
 };
 
@@ -177646,7 +177853,8 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())),
         tokens.end());
     std::size_t extras = 0;
-    if (kind == "SOLID" && opts.empty()) {
+    const bool h20 = kind == "SOLID" && opts.size() == 1 && opts[0] == "H20";
+    if ((kind == "SOLID" && opts.empty()) || h20) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
         extras = 2;
     } else if (kind == "SOLID" && !opts.empty() &&
@@ -177706,7 +177914,27 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         auto f = detail::split_card_view(line.mText, lsd_layout_element(), rCtx.mMode);
         el.mEid = lsd_int(f, 0, where);
         el.mPid = lsd_int(f, 1, where);
-        if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
+        if (h20) {
+            // *ELEMENT_SOLID_H20: "eid pid", then n1..n10 and n11..n20 on two
+            // cards, in LS-DYNA's edge order (1-2, 2-3, 3-4, 4-1, 5-6 ... 8-5,
+            // 1-5 ... 4-8), which is VTK's.
+            for (std::size_t c = 0; c < 2; ++c) {
+                if (j >= rBlock.size())
+                    throw ReadError("LS-DYNA: truncated *ELEMENT_SOLID_H20 card" + where);
+                const auto g =
+                    detail::split_card_view(rBlock[j].mText, lsd_layout_element(), rCtx.mMode);
+                ++j;
+                for (std::size_t k = 0; k < 10; ++k) {
+                    const std::int64_t n = lsd_int(g, k, where);
+                    if (n == 0)
+                        throw ReadError("LS-DYNA: *ELEMENT_SOLID_H20 element " +
+                                        std::to_string(el.mEid) + " has fewer than 20 nodes" +
+                                        where);
+                    el.mNodes[(c * 10) + k] = n;
+                }
+            }
+            el.mType = LsdType::Hexahedron20;
+        } else if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
             bool two_line = false;
             if (family == LsdFamily::Solid) {
                 two_line = true;
@@ -178255,7 +178483,7 @@ std::optional<LsdFamily> lsd_type_family(const std::string& rType) {
     if (rType == "triangle" || rType == "quad")
         return LsdFamily::Shell;
     if (rType == "tetra" || rType == "pyramid" || rType == "wedge" || rType == "hexahedron" ||
-        rType == "tetra10")
+        rType == "tetra10" || rType == "hexahedron20")
         return LsdFamily::Solid;
     return std::nullopt;
 }
@@ -178277,6 +178505,8 @@ LsdType lsd_type_of(const std::string& rType) {
         return LsdType::Wedge;
     if (rType == "tetra10")
         return LsdType::Tetra10;
+    if (rType == "hexahedron20")
+        return LsdType::Hexahedron20;
     return LsdType::Hexahedron;
 }
 
@@ -178471,10 +178701,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 throw WriteError("LS-DYNA writer: unsupported cell type '" + type + "'");
             const LsdFamily family = *fam_opt;
             const LsdType ltype = lsd_type_of(type);
-            const bool two_line = ltype == LsdType::Tetra10;
+            const bool h20 = ltype == LsdType::Hexahedron20;
+            const bool two_line = ltype == LsdType::Tetra10 || h20;
             const detail::Int64View conn(cb.Conn());
             const std::size_t k = cb.NodesPerCell();
-            out += std::string("*") + lsd_family_keyword(family) + "\n";
+            out += std::string("*") + lsd_family_keyword(family) + (h20 ? "_H20\n" : "\n");
             for (std::size_t r = 0; r < cb.NumCells(); ++r, ++g) {
                 std::vector<std::int64_t> row(k);
                 for (std::size_t c = 0; c < k; ++c)
@@ -178506,8 +178737,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 lsd_put_int(out, pid, 8);
                 if (two_line)
                     out += '\n';
-                for (std::int64_t v : nodes)
-                    lsd_put_int(out, v + 1, 8);
+                for (std::size_t c = 0; c < nodes.size(); ++c) {
+                    if (h20 && c == 10)
+                        out += '\n';  // n11..n20 on a third card
+                    lsd_put_int(out, nodes[c] + 1, 8);
+                }
                 out += '\n';
             }
             os << out;
@@ -191075,14 +191309,14 @@ namespace {
 
 /// The `rKey` point data (a row per vertex, NaN where none) as the keyword `pRows` and its
 /// `pAt` pairs; nothing when every row is NaN or the array is absent.
-void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
-                                const char* pRows, const char* pAt) {
-    if (!rMesh.HasPointData(pKey))
-        return;
-    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
-    const NDArray& array = rMesh.PointData(pKey);
-    const detail::DoubleView nv(array);
+/// The vertices whose row of point data @p pKey (a row per vertex, NaN where none)
+/// has no NaN: the rows the ASCII and binary writers emit, in vertex order.
+std::vector<std::size_t> medit_vertex_vector_rows(const Mesh& rMesh, const char* pKey) {
     std::vector<std::size_t> present;
+    if (!rMesh.HasPointData(pKey))
+        return present;
+    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     for (std::size_t i = 0; i < n; ++i) {
         bool ok = true;
         for (std::size_t c = 0; c < d; ++c)
@@ -191090,8 +191324,16 @@ void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char
         if (ok)
             present.push_back(i);
     }
+    return present;
+}
+
+void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
+                                const char* pRows, const char* pAt) {
+    const std::vector<std::size_t> present = medit_vertex_vector_rows(rMesh, pKey);
     if (present.empty())
         return;
+    const std::size_t d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     const detail::CNumber num;
     std::string buf = std::string("\n") + pRows + "\n" + std::to_string(present.size()) + "\n";
     for (const std::size_t i : present) {
@@ -191218,6 +191460,12 @@ namespace {
 constexpr int kMbEnd = 54;
 constexpr int kMbMaxCode = 198;
 constexpr int kMbVertices = 4;
+// GmfNormals and GmfTangents (rows of the mesh's dimension), GmfNormalAtVertices and
+// GmfTangentAtVertices (vertex, row pairs), as libMeshb numbers them.
+constexpr int kMbNormalAtVertices = 20;
+constexpr int kMbTangents = 59;
+constexpr int kMbNormals = 60;
+constexpr int kMbTangentAtVertices = 61;
 
 bool medit_is_reserved(int Code) {
     return Code == 0 || Code == 2 || Code == 11 || Code == 12 || Code == 51;
@@ -191398,6 +191646,8 @@ Mesh read_medit_binary(const std::string& rPath) {
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>> id_lists;
     std::vector<MeditStagedBlock> blocks;
     std::unordered_map<std::string, std::vector<int>> perms;
+    std::vector<double> normals, tangents;
+    std::vector<std::int64_t> normal_at, tangent_at;
     const DType fdtype = version == 1 ? DType::Float32 : DType::Float64;
 
     std::int64_t kw = 0, next = 0;
@@ -191460,6 +191710,21 @@ Mesh read_medit_binary(const std::string& rPath) {
             for (std::int64_t& v : tuples)
                 v = c.Int(isize);
             perms[ordering->mType] = medit_ordering_permutation(*ordering, tuples);
+        } else if (kw == kMbNormals || kw == kMbTangents) {
+            const auto d = static_cast<std::size_t>(dim);
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (d * fsize), "Medit", "vector");
+            std::vector<double>& rows = kw == kMbNormals ? normals : tangents;
+            rows.resize(n * d);
+            for (double& x : rows)
+                x = c.Real(fsize);
+        } else if (kw == kMbNormalAtVertices || kw == kMbTangentAtVertices) {
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (2 * isize), "Medit", "pair");
+            std::vector<std::int64_t>& at = kw == kMbNormalAtVertices ? normal_at : tangent_at;
+            at.resize(n * 2);
+            for (std::int64_t& x : at)
+                x = c.Int(isize);
         } else if (idl) {
             const std::size_t n =
                 detail::checked_count(c.Int(isize), c.Left() / isize, "Medit", "entry");
@@ -191473,7 +191738,8 @@ Mesh read_medit_binary(const std::string& rPath) {
         }
     }
 
-    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists);
+    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists,
+                             normals, normal_at, tangents, tangent_at);
 }
 
 void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
@@ -191483,9 +191749,13 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         throw WriteError("Medit: a binary file holds 2-D or 3-D points, not " + std::to_string(d) +
                          "-D");
     const NDArray* vlabels = pick_first_int(rMesh);
-    if (vlabels && rMesh.PointDataNames().size() > 1)
+    const std::size_t vector_arrays = (rMesh.HasPointData("medit:normal") ? 1U : 0U) +
+                                      (rMesh.HasPointData("medit:tangent") ? 1U : 0U);
+    if (vlabels && rMesh.PointDataNames().size() > 1 + vector_arrays)
         log::warn("Medit can only write one point data array. Picking the first integer one.");
     const std::string clabel_key = pick_first_int_cell(rMesh);
+    const std::vector<std::size_t> normal_rows = medit_vertex_vector_rows(rMesh, "medit:normal");
+    const std::vector<std::size_t> tangent_rows = medit_vertex_vector_rows(rMesh, "medit:tangent");
 
     // Which blocks are written, and does everything fit 32-bit integers?
     struct Block {
@@ -191594,6 +191864,26 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         for (const std::int64_t id : ids)
             medit_put_int(out, id + 1, isize);
     }
+    // `medit:normal` and `medit:tangent` as the ASCII writer emits them: the rows of
+    // the vertices that have one, then the (vertex, row) pairs.
+    const auto vectors = [&](const char* pKey, const std::vector<std::size_t>& rRows, int RowsCode,
+                             int AtCode) {
+        if (rRows.empty())
+            return;
+        const detail::DoubleView nv(rMesh.PointData(pKey));
+        const auto count = static_cast<std::int64_t>(rRows.size());
+        header(RowsCode, count, static_cast<std::int64_t>(rRows.size() * d * 8));
+        for (const std::size_t i : rRows)
+            for (std::size_t c = 0; c < d; ++c)
+                medit_put_double(out, nv[i * d + c]);
+        header(AtCode, count, static_cast<std::int64_t>(rRows.size() * 2 * isize));
+        for (std::size_t k = 0; k < rRows.size(); ++k) {
+            medit_put_int(out, static_cast<std::int64_t>(rRows[k] + 1), isize);
+            medit_put_int(out, static_cast<std::int64_t>(k + 1), isize);
+        }
+    };
+    vectors("medit:normal", normal_rows, kMbNormals, kMbNormalAtVertices);
+    vectors("medit:tangent", tangent_rows, kMbTangents, kMbTangentAtVertices);
     medit_put_int(out, kMbEnd, 4);
     medit_put_int(out, 0, psize);
 
@@ -338070,12 +338360,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mMetadata = meshioplusplus::read_med_metadata},
 #endif
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-        // Explicit lambda, not `&read_exodus`: the overload set now also holds
-        // the ExodusInfo form, and taking its address would be ambiguous. The
-        // provenance strings are dropped here, as MedInfo's are.
+        // Explicit lambdas, not `&read_exodus`/`&write_exodus`: both overload sets
+        // also hold the ExodusInfo form, and taking their address would be
+        // ambiguous. The provenance strings are dropped here, as MedInfo's are.
         {.mName = "exodus",
          .mRead = [](const std::string& path) { return meshioplusplus::read_exodus(path); },
-         .mWrite = meshioplusplus::write_exodus,
+         .mWrite = [](const std::string& path,
+                      const Mesh& mesh) { meshioplusplus::write_exodus(path, mesh); },
          // Exodus honours mTimeStep rather than the narrowing options -- being
          // "options-aware" is not one capability but several, and a time series
          // is the one this format has. IWYU pragma: keep

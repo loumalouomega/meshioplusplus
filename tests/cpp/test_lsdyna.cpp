@@ -122,6 +122,7 @@ TEST(Lsdyna, RoundTripsTheStandardMeshes) {
     mt::roundtrip(write, read, mt::tet_mesh(), ".k", 1e-8);
     mt::roundtrip(write, read, mt::tet10_mesh(), ".k", 1e-8);
     mt::roundtrip(write, read, mt::hex_mesh(), ".k", 1e-8);
+    mt::roundtrip(write, read, mt::hex20_mesh(), ".k", 1e-8);
     mt::roundtrip(write, read, mt::wedge_mesh(), ".k", 1e-8);
 }
 
@@ -315,6 +316,28 @@ TEST(Lsdyna, TwoLineTetra10) {
     ASSERT_EQ(mesh.NumCellBlocks(), 1u);
     EXPECT_EQ(std::string(mesh.Cells(0).Type()), "tetra10");
     EXPECT_EQ(row_of(mesh, 0, 0), (V{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+}
+
+TEST(Lsdyna, SolidH20) {
+    std::string nodes = "*NODE\n";
+    for (int i = 1; i <= 20; ++i)
+        nodes += std_node(i, std::to_string(i).c_str(), std::to_string(i * i % 7).c_str(),
+                          std::to_string(i % 3).c_str());
+    const std::string head =
+        "*ELEMENT_SOLID_H20\n" + ints({1, 1}) + ints({1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+    const Mesh mesh = meshioplusplus::read_lsdyna(
+        write_deck(".k", nodes + head + ints({11, 12, 13, 14, 15, 16, 17, 18, 19, 20})));
+    ASSERT_EQ(mesh.NumCellBlocks(), 1u);
+    EXPECT_EQ(std::string(mesh.Cells(0).Type()), "hexahedron20");
+    V expect(20);
+    for (std::int64_t i = 0; i < 20; ++i)
+        expect[static_cast<std::size_t>(i)] = i;
+    EXPECT_EQ(row_of(mesh, 0, 0), expect);
+    // A blank twentieth node and a missing third card are errors.
+    EXPECT_THROW(meshioplusplus::read_lsdyna(
+                     write_deck(".k", nodes + head + ints({11, 12, 13, 14, 15, 16, 17, 18, 19}))),
+                 ReadError);
+    EXPECT_THROW(meshioplusplus::read_lsdyna(write_deck(".k", nodes + head)), ReadError);
 }
 
 TEST(Lsdyna, FortranRealSpellings) {

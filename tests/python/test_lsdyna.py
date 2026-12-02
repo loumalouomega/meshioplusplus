@@ -211,6 +211,7 @@ def test_engines_agree(tmp_path):
         helpers.tet_mesh,
         helpers.tet10_mesh,
         helpers.hex_mesh,
+        helpers.hex20_mesh,
         helpers.wedge_mesh,
         helpers.pyramid_mesh,
     ],
@@ -236,6 +237,13 @@ def test_engines_write_the_same_bytes(tmp_path):
     py_lsdyna.write(b, mesh)
     assert a.read_bytes() == b.read_bytes()
     assert b"Written by meshio++" in a.read_bytes()
+
+
+def test_engines_write_the_same_h20_bytes(tmp_path):
+    a, b = tmp_path / "a.k", tmp_path / "b.k"
+    meshioplusplus.lsdyna.write(a, helpers.hex20_mesh)
+    py_lsdyna.write(b, helpers.hex20_mesh)
+    assert a.read_bytes() == b.read_bytes()
 
 
 def test_round_trip_keeps_regions(engine, tmp_path):
@@ -465,6 +473,47 @@ class TestCardFormats:
         mesh = engine.read(write_deck(tmp_path / "t10.k", lines))
         assert mesh.cells[0].type == "tetra10"
         assert mesh.cells[0].data.tolist() == [list(range(10))]
+
+    def test_solid_h20(self, engine, tmp_path):
+        lines = ["*NODE"] + [std_node(i, i, i * i % 7, i % 3) for i in range(1, 21)]
+        lines += [
+            "*ELEMENT_SOLID_H20",
+            fmt([1, 1], [8, 8]),
+            fmt(range(1, 11), [8] * 10),
+            fmt(range(11, 21), [8] * 10),
+            fmt([2, 1], [8, 8]),
+            fmt(range(20, 10, -1), [8] * 10),
+            fmt(range(10, 0, -1), [8] * 10),
+        ]
+        mesh = engine.read(write_deck(tmp_path / "h20.k", lines))
+        assert [c.type for c in mesh.cells] == ["hexahedron20"]
+        assert mesh.cells[0].data.tolist() == [
+            list(range(20)),
+            list(range(19, -1, -1)),
+        ]
+
+    def test_solid_h20_needs_twenty_nodes(self, engine, tmp_path):
+        lines = ["*NODE"] + [std_node(i, i, 0, 0) for i in range(1, 21)]
+        lines += [
+            "*ELEMENT_SOLID_H20",
+            fmt([1, 1], [8, 8]),
+            fmt(range(1, 11), [8] * 10),
+            fmt(range(11, 20), [8] * 9),
+        ]
+        with pytest.raises(ReadError, match="fewer than 20 nodes"):
+            engine.read(write_deck(tmp_path / "h19.k", lines))
+        # A missing third card: a blank line reads as a card of zeros.
+        with pytest.raises(ReadError, match="truncated|fewer than 20 nodes"):
+            engine.read(write_deck(tmp_path / "h10.k", lines[:-1]))
+
+    def test_written_h20_uses_three_cards(self, engine, tmp_path):
+        path = tmp_path / "h20.k"
+        engine.write(path, helpers.hex20_mesh)
+        text = path.read_text().splitlines()
+        k = text.index("*ELEMENT_SOLID_H20")
+        assert text[k + 1] == fmt([1, 1], [8, 8])
+        assert text[k + 2] == fmt(range(1, 11), [8] * 10)
+        assert text[k + 3] == fmt(range(11, 21), [8] * 10)
 
     def test_variant_cards_with_extra_lines(self, engine, tmp_path):
         lines = [

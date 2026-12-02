@@ -21,12 +21,7 @@ def read(filename):
 
 def write(filename, mesh, add_global_ids=True, compression="gzip", compression_opts=4):
     """Write a MOAB h5m file (C++ core when built with HDF5, Python/h5py fallback)."""
-    if (
-        _HAS_HDF5
-        and compression in (None, "gzip")
-        and not mesh.cell_data
-        and not is_buffer(filename, "w")
-    ):
+    if _HAS_HDF5 and compression in (None, "gzip") and not is_buffer(filename, "w"):
         gzip_level = -1 if compression is None else int(compression_opts or 4)
         try:
             _core.h5m_write(str(filename), mesh, bool(add_global_ids), gzip_level)

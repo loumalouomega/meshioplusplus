@@ -59,7 +59,48 @@ TEST(H5m, LineTriangleTetra) {
         mt::roundtrip(w, r, mt::line_mesh(), ".h5m");
         mt::roundtrip(w, r, mt::tri_mesh(), ".h5m");
         mt::roundtrip(w, r, mt::tet_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::quad_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::hex_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::wedge_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::triangle6_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::quad8_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::tet10_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::hex20_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::wedge15_mesh(), ".h5m");
+        mt::roundtrip(w, r, mt::pyramid13_mesh(), ".h5m");
     }
+}
+
+TEST(H5m, CellDataAreElementTagsAndHex20IsInMoabOrder) {
+    const std::string path = mt::temp_path(".h5m");
+    // Cell data per block, in block order (the groups are read by start_id).
+    meshioplusplus::write_h5m(path, mt::data_mesh(), true, 4);
+    const mt::Mesh back = meshioplusplus::read_h5m(path);
+    ASSERT_EQ(back.NumCellBlocks(), 2U);
+    EXPECT_EQ(std::string(back.Cells(0).Type()), "triangle");
+    EXPECT_EQ(std::string(back.Cells(1).Type()), "quad");
+    ASSERT_TRUE(back.HasCellData("mat"));
+    EXPECT_EQ(back.CellData("mat", 0).As<double>()[1], 2.0);
+    EXPECT_EQ(back.CellData("mat", 1).As<double>()[0], 3.0);
+    ASSERT_TRUE(back.HasCellData("tag"));
+    {
+        h5::Hid f = h5::open_file_read(path);
+        h5::Hid reg = h5::open_group(f, "tstt/tags/mat");
+        EXPECT_EQ(h5::read_attr_int(reg, "class"), 2);
+    }
+    // MOAB lists the vertical mid-edges of a Hex20 before the top ring.
+    meshioplusplus::write_h5m(path, mt::hex20_mesh(), false, -1);
+    h5::Hid f = h5::open_file_read(path);
+    h5::Hid g = h5::open_group(f, "tstt/elements/Hex20");
+    const NDArray conn = h5::read_dataset(g, "connectivity");
+    const std::vector<std::int64_t> want = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                            10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
+    const mt::Mesh hex = mt::hex20_mesh();
+    const auto src = hex.Cells(0).Conn();
+    for (std::size_t j = 0; j < 20; ++j)
+        EXPECT_EQ(meshioplusplus::detail::read_int(conn, j) - 1,
+                  meshioplusplus::detail::read_int(src, static_cast<std::size_t>(want[j])))
+            << j;
 }
 
 TEST(Hmf, Basic) {

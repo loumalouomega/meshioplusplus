@@ -47,6 +47,7 @@ A `-` suffix (`*NODE-`) puts one keyword back to standard inside a long file. A 
 | Card | meshio++ cell | Notes |
 |---|---|---|
 | `*ELEMENT_SOLID` | `hexahedron`, `wedge`, `pyramid`, `tetra`, `tetra10` | see the collapse table; one card (`eid pid n1..n8`) or two lines (`eid pid`, then up to ten nodes) |
+| `*ELEMENT_SOLID_H20` | `hexahedron20` | three cards: `eid pid`, then `n1..n10` and `n11..n20`; LS-DYNA numbers the edge nodes 1-2, 2-3, 3-4, 4-1, 5-6 ... 8-5, 1-5 ... 4-8, which is meshio++'s (VTK's) order, so no permutation is applied (the same order as the [d3plot](./lsdyna_d3plot.md) reader's 20-node solids); a blank node is an error |
 | `*ELEMENT_SHELL` | `triangle`, `quad` | `n4 == n3` or blank is a triangle; `n5..n8` (mid-side nodes) are ignored with a warning |
 | `*ELEMENT_TSHELL` | as `*ELEMENT_SOLID` | thick shells are hexahedra |
 | `*ELEMENT_BEAM` | `line` | the orientation node `n3` is dropped; an optional second card is skipped |
@@ -108,7 +109,6 @@ A cell block is one cell type of one element keyword, so blocks follow the secti
 | `*END` | stops reading the file it appears in |
 | `*PARAMETER` substitution (`&name` in a mesh card) | the card is skipped; one warning reports how many |
 | PGP-encrypted blocks | skipped with a warning |
-| 20-node hexahedra (a third element line) | not supported |
 
 ## Writing
 
@@ -116,7 +116,7 @@ The writer emits `*KEYWORD`, the provenance comment, `*NODE`, one `*ELEMENT_*` k
 
 - **Parts.** A cell region with a dimension (`dim >= 0`) is a part when none of its cells is already in an earlier part; its tag is the `pid` when that is positive and unused, otherwise the next free number. Every other cell region is written as a set, so no region is lost. Cells that no part claims form one part per cell block, named after the cell type. Every part gets the placeholder section and material ids `1`, `1`.
 - **Sets.** A cell region that spans several element families is written as one set per family, with a warning. Point regions become `*SET_NODE_LIST_TITLE`, side regions `*SET_SEGMENT_TITLE` (the facet's corner nodes; a triangle repeats its last node).
-- **Cell types.** `vertex`, `line`, `triangle`, `quad`, `tetra`, `pyramid`, `wedge`, `hexahedron` and `tetra10` are written; anything else is a `WriteError` that names the type.
+- **Cell types.** `vertex`, `line`, `triangle`, `quad`, `tetra`, `pyramid`, `wedge`, `hexahedron` and `tetra10` are written under `*ELEMENT_SOLID`, `hexahedron20` under `*ELEMENT_SOLID_H20`; anything else is a `WriteError` that names the type.
 - A region name that starts with `*` or `$` is written with a leading space so it is not read back as a keyword or a comment.
 
 ## Quirks & limitations

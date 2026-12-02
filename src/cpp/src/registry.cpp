@@ -882,12 +882,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mMetadata = meshioplusplus::read_med_metadata},
 #endif
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-        // Explicit lambda, not `&read_exodus`: the overload set now also holds
-        // the ExodusInfo form, and taking its address would be ambiguous. The
-        // provenance strings are dropped here, as MedInfo's are.
+        // Explicit lambdas, not `&read_exodus`/`&write_exodus`: both overload sets
+        // also hold the ExodusInfo form, and taking their address would be
+        // ambiguous. The provenance strings are dropped here, as MedInfo's are.
         {.mName = "exodus",
          .mRead = [](const std::string& path) { return meshioplusplus::read_exodus(path); },
-         .mWrite = meshioplusplus::write_exodus,
+         .mWrite = [](const std::string& path,
+                      const Mesh& mesh) { meshioplusplus::write_exodus(path, mesh); },
          // Exodus honours mTimeStep rather than the narrowing options -- being
          // "options-aware" is not one capability but several, and a time series
          // is the one this format has. IWYU pragma: keep

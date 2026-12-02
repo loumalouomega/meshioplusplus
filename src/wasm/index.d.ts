@@ -1392,6 +1392,8 @@ export interface MfemInfo {
 export interface ExodusInfo {
   format: 'exodus';
   infoRecords: string[];
+  /** One `[code name, version, date, time]` per producing code. */
+  qaRecords: string[][];
 }
 
 /**

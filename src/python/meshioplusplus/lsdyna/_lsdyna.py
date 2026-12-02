@@ -249,7 +249,8 @@ class _Deck:
         kind = tokens[0]
         opts = tokens[1:]
         extras = 0
-        if kind == "SOLID" and not opts:
+        h20 = kind == "SOLID" and opts == ["H20"]
+        if (kind == "SOLID" and not opts) or h20:
             pass
         elif kind == "SOLID" and opts == ["ORTHO"]:
             extras = 2
@@ -298,7 +299,29 @@ class _Deck:
             f = split_card(raw, _cards.ELEMENT, mode)
             eid = to_int(f[0], where)
             pid = to_int(f[1], where)
-            if family in ("solid", "tshell"):
+            if h20:
+                # *ELEMENT_SOLID_H20: "eid pid", then n1..n10 and n11..n20 on two
+                # cards, in LS-DYNA's edge order (1-2, 2-3, 3-4, 4-1, 5-6 ... 8-5,
+                # 1-5 ... 4-8), which is VTK's.
+                nodes = []
+                for _ in range(2):
+                    if j >= len(block):
+                        raise ReadError(
+                            f"LS-DYNA: truncated *ELEMENT_SOLID_H20 card{where}"
+                        )
+                    g = split_card(block[j][1], _cards.ELEMENT, mode)
+                    j += 1
+                    g = g + [""] * (10 - len(g))
+                    for v in g[:10]:
+                        n = to_int(v, where)
+                        if n == 0:
+                            raise ReadError(
+                                f"LS-DYNA: *ELEMENT_SOLID_H20 element {eid} has fewer "
+                                f"than 20 nodes{where}"
+                            )
+                        nodes.append(n)
+                ctype = "hexahedron20"
+            elif family in ("solid", "tshell"):
                 if family == "solid" and not any(f[2:10]):
                     # Two-line layout: "eid pid" then up to ten node fields.
                     if j >= len(block):
@@ -587,7 +610,7 @@ def _face_map(mesh):
 
 # -- writing ---------------------------------------------------------------------
 
-_SOLID_TYPES = {"tetra", "pyramid", "wedge", "hexahedron", "tetra10"}
+_SOLID_TYPES = {"tetra", "pyramid", "wedge", "hexahedron", "tetra10", "hexahedron20"}
 _TYPE_FAMILY = {
     "vertex": "mass",
     "line": "beam",
@@ -598,6 +621,7 @@ _TYPE_FAMILY = {
     "wedge": "solid",
     "hexahedron": "solid",
     "tetra10": "solid",
+    "hexahedron20": "solid",
 }
 _KEYWORD_OF_FAMILY = {
     "solid": "ELEMENT_SOLID",
@@ -681,8 +705,10 @@ def write(filename, mesh: Mesh) -> None:
         g = 0
         for cb in mesh.cells:
             family = _TYPE_FAMILY[cb.type]
-            two_line = cb.type == "tetra10"
-            f.write(f"*{_KEYWORD_OF_FAMILY[family]}\n")
+            h20 = cb.type == "hexahedron20"
+            two_line = cb.type == "tetra10" or h20
+            suffix = "_H20" if h20 else ""
+            f.write(f"*{_KEYWORD_OF_FAMILY[family]}{suffix}\n")
             for row in np.asarray(cb.data):
                 eid = g + 1
                 pid = pid_of[g]
@@ -697,6 +723,8 @@ def write(filename, mesh: Mesh) -> None:
                 else:
                     nodes = list(row)
                 ids = "".join(f"{int(v) + 1:>8}" for v in nodes)
+                if h20:  # n11..n20 on a third card
+                    ids = ids[:80] + "\n" + ids[80:]
                 if two_line:
                     f.write(f"{eid:>8}{pid:>8}\n{ids}\n")
                 else:
