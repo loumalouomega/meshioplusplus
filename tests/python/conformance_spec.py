@@ -146,6 +146,7 @@ _EXTENSION = {
     "dolfin-xml": ".xml",
     "elmer": "",
     "gmsh22": ".msh",
+    "laz": ".laz",
     "lsdyna": ".k",
     "openfoam": "",
     "vtk42": ".vtk",
@@ -153,7 +154,7 @@ _EXTENSION = {
     "z88": "",
 }
 # Writers whose files the registry reads under another name.
-_READ_AS = {"vtk42": "vtk", "vtk51": "vtk", "gmsh22": "gmsh"}
+_READ_AS = {"vtk42": "vtk", "vtk51": "vtk", "gmsh22": "gmsh", "laz": "las"}
 
 
 def _target(tmp: pathlib.Path, fmt: str) -> pathlib.Path:
@@ -1212,6 +1213,24 @@ SPEC: dict[str, dict] = {
         "regions": [],
         "note": "A LAS file is a point cloud with a fixed set of per-point fields (intensity, returns, classification, GPS time, colour); every node is kept as a vertex, and other arrays have no field to go in.",
     },
+    "laz": {
+        "cells": {
+            "vertex": "exact",
+            "line": "as vertex",
+            "triangle": "as vertex",
+            "quad": "as vertex",
+            "tetra": "as vertex",
+            "hexahedron": "as vertex",
+            "wedge": "as vertex",
+            "pyramid": "as vertex",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
+        "field_data": False,
+        "regions": [],
+        "note": "A LAZ file is a compressed LAS point cloud with a fixed set of per-point fields (intensity, returns, classification, GPS time, colour); every node is kept as a vertex, and other arrays have no field to go in.",
+    },
     "pcd": {
         "cells": {
             "vertex": "exact",
@@ -1712,22 +1731,18 @@ SPEC: dict[str, dict] = {
         "note": "PyFR .pyfrm holds shape points and bcon_<name>_p<n> side boundary conditions; solutions live in companion .pyfrs files.",
     },
     "nek5000": {
-        "cells": {"quad": "exact", "hexahedron": "exact"},
-        "points": "exact",
-        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
-        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
-        "field_data": False,
-        "regions": ["side"],
-        "note": "Nek5000 .re2 holds 2-D quad or 3-D hexahedron meshes and side BC tags; #std .fld files carry high-order GLL spectral-element fields.",
+        "cells": {"quad": "?", "hexahedron": "?"},
+        "error": "WriteError",
+        "note": "Nek5000 .re2 holds 2-D quad or 3-D hexahedron meshes and side BC tags, one element type per file, so the mixed canonical mesh is refused; #std .fld files carry high-order GLL spectral-element fields.",
     },
     "e57": {
         "cells": {"vertex": "exact"},
-        "points": "exact",
+        "points": "approx",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
         "regions": [],
-        "note": "E57 is a terrestrial LiDAR point-cloud format: every node is kept as a vertex, with optional intensity and RGB point data.",
+        "note": "E57 is a terrestrial LiDAR point-cloud format: every node is kept as a vertex, with optional intensity and RGB point data; the pye57 twin stores coordinates in single precision.",
     },
     "ugrid_nc": {
         "cells": {"line": "exact", "triangle": "exact", "quad": "exact"},

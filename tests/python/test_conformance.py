@@ -7,6 +7,7 @@ declarations also render doc/conformance.md and the "Round trip" column of
 doc/formats.md; the last test fails when those pages are stale.
 """
 
+import importlib.util
 import pathlib
 import re
 import subprocess
@@ -156,6 +157,11 @@ def test_round_trip_matches_the_declaration(fmt):
         flag = None
     if flag:
         pytest.skip(f"{fmt}: this build is without {flag}")
+    if fmt == "laz" and not (
+        getattr(meshioplusplus._core, "__has_laz__", False)
+        or importlib.util.find_spec("lazrs")
+    ):
+        pytest.skip("laz: neither a core built with lazperf nor laspy[lazrs]")
     declared = {k: v for k, v in spec.items() if k != "note"}
     cells = list(declared["cells"]) if "cells" in declared else None
     observed = cs.observe(fmt, cells, planar=declared.get("input") == "2d")

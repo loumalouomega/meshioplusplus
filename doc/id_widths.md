@@ -31,6 +31,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `dex` | double | dropped |
 | `dolfin-xml` | exact int64 | exact int64 |
 | `dxf` | dropped | dropped |
+| `e57` | dropped | dropped |
 | `elmer` | dropped | dropped |
 | `ensight` | rounded | rounded |
 | `exodus` | exact int64 | exact int64 |
@@ -50,6 +51,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `hmf` | exact int64 | exact int64 |
 | `ip` | double | dropped |
 | `las` | dropped | dropped |
+| `laz` | dropped | dropped |
 | `libmesh` | dropped | dropped |
 | `lsdyna` | dropped | dropped |
 | `lsdyna_binout` | error (WriteError) | error (WriteError) |
@@ -68,6 +70,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `nastran` | dropped | dropped |
 | `nastran_h5` | double | dropped |
 | `nastran_op2` | dropped | dropped |
+| `nek5000` | error (WriteError) | error (WriteError) |
 | `netgen` | error (WriteError) | error (WriteError) |
 | `neuroglancer` | dropped | dropped |
 | `obj` | dropped | dropped |
@@ -81,6 +84,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `pvd` | exact int64 | exact int64 |
 | `pvtp` | exact int64 | exact int64 |
 | `pvtu` | exact int64 | exact int64 |
+| `pyfr` | dropped | dropped |
 | `radioss` | dropped | dropped |
 | `radioss_anim` | rounded | rounded |
 | `radioss_th` | dropped | dropped |
