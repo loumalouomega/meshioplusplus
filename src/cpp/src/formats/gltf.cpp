@@ -229,6 +229,13 @@ private:
 // The binary chunk: little-endian whatever the host is.
 /// The field-data key of an embedded texture (PNG bytes), read and written.
 constexpr const char* kGltfTextureKey = "texture:png";
+/// Morph targets: `point_data["gltf:morph:<k>"]` (k = 0, 1, ...) are the
+/// targets' POSITION displacements; the field-data entries below their default
+/// weights and a LINEAR weights animation.
+constexpr const char* kGltfMorphPrefix = "gltf:morph:";
+constexpr const char* kGltfMorphWeights = "gltf:morph:weights";
+constexpr const char* kGltfMorphTimes = "gltf:morph:times";
+constexpr const char* kGltfMorphAnimation = "gltf:morph:animation";
 
 class GltfBin {
 public:
@@ -669,6 +676,92 @@ std::string gltf_available_arrays(const Mesh& rMesh) {
     return out.empty() ? "none" : out;
 }
 
+struct GltfMorph {
+    std::vector<std::vector<float>> mTargets;  // per target, 3 per input point
+    std::vector<float> mWeights;               // one per target
+    std::vector<float> mTimes;                 // the animation's key times
+    std::vector<float> mAnimation;             // times x targets
+};
+
+// The morph targets of @p rMesh (see kGltfMorphPrefix); @p rUsed marks the
+// exported points, whose displacements must be finite.
+GltfMorph gltf_morph(const Mesh& rMesh, const std::vector<char>& rUsed) {
+    GltfMorph out;
+    const std::size_t n = rMesh.NumPoints();
+    for (std::size_t k = 0;; ++k) {
+        const std::string name = kGltfMorphPrefix + std::to_string(k);
+        if (!rMesh.HasPointData(name))
+            break;
+        const NDArray& arr = rMesh.PointData(name);
+        bool ok = arr.Shape().size() == 2 && arr.Shape()[0] == n && arr.Shape()[1] == 3;
+        std::vector<float> delta;
+        if (ok) {
+            const detail::DoubleView values(arr);
+            delta.resize(n * 3);
+            for (std::size_t i = 0; i < n * 3; ++i) {
+                delta[i] = static_cast<float>(values[i]);
+                ok = ok && (!rUsed[i / 3] || std::isfinite(delta[i]));
+            }
+        }
+        if (!ok) {
+            log::warn(
+                "gltf: point_data '{}' is not a finite (n, 3) displacement; morph targets "
+                "omitted.",
+                name);
+            return {};
+        }
+        out.mTargets.push_back(std::move(delta));
+    }
+    const std::size_t nt = out.mTargets.size();
+    if (nt == 0)
+        return out;
+    out.mWeights.assign(nt, 0.0F);
+    if (rMesh.HasFieldData(kGltfMorphWeights)) {
+        const NDArray& arr = rMesh.FieldData(kGltfMorphWeights);
+        const detail::DoubleView values(arr);
+        bool ok = arr.Size() == nt;
+        for (std::size_t i = 0; ok && i < nt; ++i)
+            ok = std::isfinite(values[i]);
+        if (ok)
+            for (std::size_t i = 0; i < nt; ++i)
+                out.mWeights[i] = static_cast<float>(values[i]);
+        else
+            log::warn("gltf: field_data '{}' is not {} finite weights; zero weights written.",
+                      kGltfMorphWeights, nt);
+    }
+    if (rMesh.HasFieldData(kGltfMorphTimes) || rMesh.HasFieldData(kGltfMorphAnimation)) {
+        bool ok = rMesh.HasFieldData(kGltfMorphTimes) && rMesh.HasFieldData(kGltfMorphAnimation);
+        if (ok) {
+            const NDArray& times = rMesh.FieldData(kGltfMorphTimes);
+            const NDArray& anim = rMesh.FieldData(kGltfMorphAnimation);
+            const std::size_t steps = times.Size();
+            ok = steps > 0 && anim.Size() == steps * nt;
+            if (ok) {
+                const detail::DoubleView t(times);
+                const detail::DoubleView w(anim);
+                for (std::size_t i = 0; ok && i < steps; ++i) {
+                    out.mTimes.push_back(static_cast<float>(t[i]));
+                    ok = std::isfinite(out.mTimes.back()) && out.mTimes.back() >= 0.0F &&
+                         (i == 0 || out.mTimes[i - 1] < out.mTimes[i]);
+                }
+                for (std::size_t i = 0; ok && i < steps * nt; ++i) {
+                    out.mAnimation.push_back(static_cast<float>(w[i]));
+                    ok = std::isfinite(out.mAnimation.back());
+                }
+            }
+        }
+        if (!ok) {
+            log::warn(
+                "gltf: field_data '{}' and '{}' are not increasing non-negative key times "
+                "and a (times, {}) weight table; the animation is omitted.",
+                kGltfMorphTimes, kGltfMorphAnimation, nt);
+            out.mTimes.clear();
+            out.mAnimation.clear();
+        }
+    }
+    return out;
+}
+
 struct GltfField {
     std::string mName;
     std::string mAttr;
@@ -712,10 +805,10 @@ struct GltfAccessor {
     std::size_t mCount = 0;
     std::size_t mNumComp = 1;
     bool mMinMax = false;
-    std::array<double, 3> mMin{0, 0, 0};
-    std::array<double, 3> mMax{0, 0, 0};
+    std::array<double, 4> mMin{0, 0, 0, 0};
+    std::array<double, 4> mMax{0, 0, 0, 0};
     std::string mName;
-    int mTarget = kGltfTargetArray;
+    int mTarget = kGltfTargetArray;  // 0: no buffer-view target (animation data)
     std::size_t mOffset = 0;
     std::size_t mLength = 0;
 };
@@ -724,6 +817,7 @@ struct GltfPrimOut {
     int mMode = kGltfModeTriangles;
     int mIndices = -1;
     std::vector<std::pair<std::string, int>> mAttrs;
+    std::vector<int> mTargets;  // one POSITION displacement accessor per morph target
 };
 
 struct GltfNodeOut {
@@ -975,7 +1069,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     if (rOpt.mFields) {
         std::vector<std::string> taken;
         for (const std::string& name : rMesh.PointDataNames()) {
-            if (name == "normals" || (name == "uv" && !texcoord.empty()))
+            if (name == "normals" || (name == "uv" && !texcoord.empty()) ||
+                name.starts_with(kGltfMorphPrefix))
                 continue;
             const NDArray& arr = rMesh.PointData(name);
             const std::vector<std::size_t>& shape = arr.Shape();
@@ -1018,6 +1113,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         }
     }
 
+    const GltfMorph morph = gltf_morph(rMesh, used);
+
     // Point normals, for a POINTS primitive.
     std::vector<Vec3> point_normals;
     std::vector<char> point_normal_ok;
@@ -1051,13 +1148,13 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         a.mOffset = bin.Size();
         a.mLength = rData.size() * 4;
         if (MinMax && a.mCount > 0) {
-            for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t k = 0; k < NumComp; ++k) {
                 a.mMin[k] = rData[k];
                 a.mMax[k] = rData[k];
             }
             for (std::size_t v = 1; v < a.mCount; ++v)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    const double x = rData[v * 3 + k];
+                for (std::size_t k = 0; k < NumComp; ++k) {
+                    const double x = rData[v * NumComp + k];
                     a.mMin[k] = x < a.mMin[k] ? x : a.mMin[k];
                     a.mMax[k] = x > a.mMax[k] ? x : a.mMax[k];
                 }
@@ -1103,6 +1200,15 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                     position[v * 3 + k] = static_cast<float>(p[k] - center[k]);
             }
             po.mAttrs.emplace_back("POSITION", add_floats(position, 3, true, ""));
+            for (const std::vector<float>& delta : morph.mTargets) {
+                std::vector<float> d(nv * 3);
+                for (std::size_t v = 0; v < nv; ++v) {
+                    const std::size_t p = static_cast<std::size_t>(pb->mVertices[v].mPoint);
+                    for (std::size_t k = 0; k < 3; ++k)
+                        d[v * 3 + k] = delta[p * 3 + k];
+                }
+                po.mTargets.push_back(add_floats(d, 3, true, ""));
+            }
 
             if (pb->mMode == kGltfModeTriangles && rOpt.mNormals) {
                 std::vector<float> normal(nv * 3);
@@ -1170,6 +1276,14 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         log::warn(
             "gltf: nothing to export (no surface, line or vertex cells); writing an empty "
             "scene.");
+    // The weights animation: its key times and its weights, one row per time.
+    int anim_input = -1, anim_output = -1;
+    if (!out_nodes.empty() && !morph.mTimes.empty()) {
+        anim_input = add_floats(morph.mTimes, 1, true, "");
+        accessors[static_cast<std::size_t>(anim_input)].mTarget = 0;
+        anim_output = add_floats(morph.mAnimation, 1, false, "");
+        accessors[static_cast<std::size_t>(anim_output)].mTarget = 0;
+    }
 
     // ---- the root transform ----
     GltfUpAxis up = rOpt.mUpAxis;
@@ -1321,9 +1435,27 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                 js.Int(0);
                 js.Key("mode");
                 js.Int(po.mMode);
+                if (!po.mTargets.empty()) {
+                    js.Key("targets");
+                    js.BeginArray();
+                    for (int t : po.mTargets) {
+                        js.BeginObject();
+                        js.Key("POSITION");
+                        js.Int(t);
+                        js.EndObject();
+                    }
+                    js.EndArray();
+                }
                 js.EndObject();
             }
             js.EndArray();
+            if (!morph.mTargets.empty()) {
+                js.Key("weights");
+                js.BeginArray();
+                for (float w : morph.mWeights)
+                    js.Num(w);
+                js.EndArray();
+            }
             js.EndObject();
         }
         js.EndArray();
@@ -1368,6 +1500,43 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         js.EndObject();
         js.EndArray();
 
+        if (anim_input >= 0) {
+            js.Key("animations");
+            js.BeginArray();
+            js.BeginObject();
+            js.Key("name");
+            js.Str("gltf:morph:animation");
+            js.Key("channels");
+            js.BeginArray();
+            for (std::size_t i = 0; i < out_nodes.size(); ++i) {
+                js.BeginObject();
+                js.Key("sampler");
+                js.Int(0);
+                js.Key("target");
+                js.BeginObject();
+                js.Key("node");
+                js.Int(static_cast<std::int64_t>(i + 1));
+                js.Key("path");
+                js.Str("weights");
+                js.EndObject();
+                js.EndObject();
+            }
+            js.EndArray();
+            js.Key("samplers");
+            js.BeginArray();
+            js.BeginObject();
+            js.Key("input");
+            js.Int(anim_input);
+            js.Key("interpolation");
+            js.Str("LINEAR");
+            js.Key("output");
+            js.Int(anim_output);
+            js.EndObject();
+            js.EndArray();
+            js.EndObject();
+            js.EndArray();
+        }
+
         js.Key("accessors");
         js.BeginArray();
         for (std::size_t i = 0; i < accessors.size(); ++i) {
@@ -1384,13 +1553,13 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
             if (a.mMinMax) {
                 js.Key("max");
                 js.BeginArray();
-                for (double v : a.mMax)
-                    js.Num(v);
+                for (std::size_t k = 0; k < a.mNumComp; ++k)
+                    js.Num(a.mMax[k]);
                 js.EndArray();
                 js.Key("min");
                 js.BeginArray();
-                for (double v : a.mMin)
-                    js.Num(v);
+                for (std::size_t k = 0; k < a.mNumComp; ++k)
+                    js.Num(a.mMin[k]);
                 js.EndArray();
             }
             if (!a.mName.empty()) {
@@ -1411,8 +1580,10 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
             js.Int(static_cast<std::int64_t>(a.mOffset));
             js.Key("byteLength");
             js.Int(static_cast<std::int64_t>(a.mLength));
-            js.Key("target");
-            js.Int(a.mTarget);
+            if (a.mTarget != 0) {
+                js.Key("target");
+                js.Int(a.mTarget);
+            }
             js.EndObject();
         }
         if (textured) {

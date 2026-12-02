@@ -43,7 +43,11 @@ def write(
     is ``"angle"`` or ``"area"``, and ``normals=False`` writes none.
 
     Every one-to-four component ``point_data`` array is exported raw as
-    ``_NAME`` (``fields=False`` skips them). ``color_by`` names a ``point_data``
+    ``_NAME`` (``fields=False`` skips them), except ``gltf:morph:<k>``, the
+    ``POSITION`` displacements of morph target ``k``, written as ``targets``
+    with ``field_data["gltf:morph:weights"]`` as the default weights and
+    ``field_data["gltf:morph:times"]`` with ``["gltf:morph:animation"]`` as a
+    ``LINEAR`` weights animation. ``color_by`` names a ``point_data``
     or ``cell_data`` array to bake into ``COLOR_0`` through ``cmap``
     (``viridis``, ``coolwarm``, ``turbo``, ``magma``, ``inferno``,
     ``plasma``, ``grey`` or ``synthwave``, or a reversed ``_r`` variant) over ``vmin``..``vmax`` (default:
@@ -148,8 +152,12 @@ def read(filename, points_only=False, arrays=None, weld=False):
     ``weld=True`` merges vertices with identical positions (the writer splits
     one per smooth fan). The first image's bytes become
     ``field_data["texture:png"]`` (``texture:jpeg`` for a JPEG), undecoded. Draco
-    and meshopt compression are refused; morph targets, skins, animations and
-    further images are skipped with a warning.
+    and meshopt compression are refused. Morph targets become
+    ``point_data["gltf:morph:<k>"]`` (``POSITION`` displacements) with
+    ``field_data["gltf:morph:weights"]``, and a weights animation
+    ``field_data["gltf:morph:times"]`` and ``["gltf:morph:animation"]``, the
+    names the writer takes; skins, other animations and further images are
+    skipped with a warning.
     """
     if not is_buffer(filename, "r"):
         try:

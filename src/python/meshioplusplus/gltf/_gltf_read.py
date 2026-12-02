@@ -439,6 +439,8 @@ class _State:
         self.regions = {}  # name -> ([tri ids], [line ids], [vertex ids])
         self.fields = {}  # name -> [ncomp, [chunks], dropped]
         self.warned = set()
+        self.morph_weights = []  # the first morphed mesh's default weights
+        self.morph_nodes = set()  # the nodes whose mesh has that many targets
         self.want_data = want_data
         self.arrays = arrays
 
@@ -523,6 +525,19 @@ def _primitive(ctx, prim, world, offset, region, state):
                 values = values.astype(np.float64, copy=True)
                 values[:, 1] = 1.0 - values[:, 1]
             local[name] = values
+        # morph targets: POSITION displacements, turned like directions
+        targets = prim.get("targets")
+        if targets is not None and not isinstance(targets, list):
+            _fail("primitive.targets is not an array")
+        for k, target in enumerate(targets or []):
+            target = _object(target, "primitive.targets")
+            name = f"gltf:morph:{k}"
+            if "POSITION" not in target or not state.wants(name):
+                continue
+            acc = _read_accessor(ctx, _uint(target["POSITION"], "targets.POSITION"))
+            if acc.ncomp != 3 or acc.count != nv:
+                _fail("a morph target's POSITION is not one VEC3 per vertex")
+            local[name] = acc.values @ world[:3, :3].T + 0.0
     for name, values in local.items():
         entry = state.fields.get(name)
         if entry is None:
@@ -604,12 +619,28 @@ def _walk(ctx, node_index, parent, offset, visited, state):
         m = _object(meshes[mi], f"meshes[{mi}]")
         name = node.get("name")
         region = name if isinstance(name, str) else ""
+        targets = 0
         for prim in _list(m, "primitives"):
             prim = _object(prim, "primitive")
-            if "targets" in prim and "morph" not in state.warned:
-                state.warned.add("morph")
-                warn("gltf: morph targets are skipped.")
+            targets = max(targets, len(_list(prim, "targets")))
             _primitive(ctx, prim, world, offset, region, state)
+        if targets and (not state.morph_nodes or len(state.morph_weights) == targets):
+            # The node's weights override the mesh's; both default to zero.
+            w = node.get("weights", m.get("weights"))
+            weights = [0.0] * targets
+            if w is not None:
+                weights = _numbers(w, targets, "mesh.weights")
+            if not state.morph_nodes:
+                state.morph_weights = list(weights)
+            elif list(weights) != state.morph_weights and "weights" not in state.warned:
+                state.warned.add("weights")
+                warn(
+                    "gltf: meshes disagree on their morph weights; the first are kept."
+                )
+            state.morph_nodes.add(node_index)
+        elif targets and "ntargets" not in state.warned:
+            state.warned.add("ntargets")
+            warn("gltf: meshes disagree on their number of morph targets.")
     children = node.get("children")
     if children is not None:
         if not isinstance(children, list):
@@ -634,12 +665,6 @@ def read(filename, points_only=False, arrays=None, weld=False):
     state = _State(not points_only and arrays != [], arrays)
     if arrays is not None:
         state.arrays = set(arrays)
-
-    skipped = [k for k in ("animations", "skins") if _list(root, k)]
-    if len(_list(root, "images")) > 1:
-        skipped.append("images beyond the first")
-    if skipped:
-        warn("gltf: " + ", ".join(skipped) + " are skipped.")
 
     nodes = _list(root, "nodes")
     scenes = _list(root, "scenes")
@@ -671,6 +696,15 @@ def read(filename, points_only=False, arrays=None, weld=False):
                 _walk(ctx, _uint(c, "node.children"), np.eye(4), offset, visited, state)
         else:
             _walk(ctx, r, np.eye(4), zero, visited, state)
+
+    times, table, other_channels = _weights_animation(ctx, state)
+    skipped = ["animations"] if other_channels else []
+    if _list(root, "skins"):
+        skipped.append("skins")
+    if len(_list(root, "images")) > 1:
+        skipped.append("images beyond the first")
+    if skipped:
+        warn("gltf: " + ", ".join(skipped) + " are skipped.")
 
     n = state.npoints
     points = np.vstack(state.points) if state.points else np.zeros((0, 3))
@@ -722,6 +756,13 @@ def read(filename, points_only=False, arrays=None, weld=False):
         entries = np.concatenate(ids) if ids else np.zeros(0, dtype=np.int64)
         regions.append(Region(name, "cell", entries))
     field_data = _texture(ctx, directory) if state.want_data else {}
+    if state.want_data and state.morph_nodes:
+        field_data["gltf:morph:weights"] = np.asarray(
+            state.morph_weights, dtype=np.float64
+        )
+        if times is not None:
+            field_data["gltf:morph:times"] = times
+            field_data["gltf:morph:animation"] = table
     return Mesh(
         points,
         blocks,
@@ -729,6 +770,55 @@ def read(filename, points_only=False, arrays=None, weld=False):
         field_data=field_data or None,
         regions=regions or None,
     )
+
+
+def _weights_animation(ctx, state):
+    """The first sampler driving a morphed node's weights, as (times, table)."""
+    times = table = None
+    other = False
+    for anim in _list(ctx.root, "animations"):
+        a = _object(anim, "animation")
+        for ch in _list(a, "channels"):
+            channel = _object(ch, "animation.channel")
+            target = _object(channel.get("target"), "channel.target")
+            node = target.get("node")
+            weights = (
+                target.get("path") == "weights"
+                and node is not None
+                and _uint(node, "channel.target.node") in state.morph_nodes
+            )
+            if not weights or not state.want_data:
+                other = True
+                continue
+            if times is not None:
+                continue
+            if "sampler" not in channel:
+                _fail("an animation channel has no sampler")
+            samplers = _list(a, "samplers")
+            si = _uint(channel["sampler"], "channel.sampler")
+            if si >= len(samplers):
+                _fail("an animation sampler index is out of range")
+            sampler = _object(samplers[si], "animation.sampler")
+            if "input" not in sampler or "output" not in sampler:
+                _fail("an animation sampler has no input or output")
+            how = sampler.get("interpolation")
+            how = how if isinstance(how, str) else "LINEAR"
+            ti = _read_accessor(ctx, _uint(sampler["input"], "sampler.input"))
+            to = _read_accessor(ctx, _uint(sampler["output"], "sampler.output"))
+            nk = len(state.morph_weights)
+            per = 3 if how == "CUBICSPLINE" else 1
+            if ti.ncomp != 1 or to.ncomp != 1 or to.count != ti.count * nk * per:
+                _fail(
+                    "a weights animation does not hold one weight per target and key time"
+                )
+            if how != "LINEAR":
+                warn(f"gltf: a {how} weights animation is read as its key values.")
+            values = np.asarray(to.values[:, 0], dtype=np.float64)
+            values = values.reshape(ti.count, per, nk)[:, 1 if per == 3 else 0, :]
+            if ti.count:
+                times = np.asarray(ti.values[:, 0], dtype=np.float64)
+                table = np.ascontiguousarray(values)
+    return times, table, other
 
 
 def _texture(ctx, directory):

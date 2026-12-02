@@ -509,3 +509,45 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     EXPECT_THROW(read_gltf(bad), ReadError);
     std::remove(bad.c_str());
 }
+
+TEST(GltfRead, RoundTripsMorphTargetsAndTheirWeightsAnimation) {
+    Mesh m = make_mesh({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0.5, 0.5, 1}}, "triangle",
+                       {{0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}});
+    const std::vector<double> d0 = {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0.25, 0, 0};
+    NDArray t0(DType::Float64, {5, 3});
+    std::copy(d0.begin(), d0.end(), t0.As<double>());
+    m.AddPointData("gltf:morph:0", std::move(t0));
+    m.AddFieldData("gltf:morph:weights", f64({0.75}));
+    m.AddFieldData("gltf:morph:times", f64({0.0, 1.0, 2.0}));
+    m.AddFieldData("gltf:morph:animation", f64({0.0, 1.0, 0.5}));
+    for (GltfUpAxis up : {GltfUpAxis::Z, GltfUpAxis::Y, GltfUpAxis::X}) {
+        const std::string path = mt::temp_path(".glb");
+        GltfWriteOptions opt;
+        opt.mUpAxis = up;
+        opt.mScale = 0.5;
+        write_gltf(path, m, opt);
+        GltfReadOptions weld;
+        weld.mWeld = true;
+        const Mesh r = read_gltf(path, weld);
+        ASSERT_EQ(r.NumPoints(), 5u);
+        ASSERT_TRUE(r.HasPointData("gltf:morph:0"));
+        const double* p = r.Points().As<double>();
+        const double* d = r.PointData("gltf:morph:0").As<double>();
+        const double* src = m.Points().As<double>();
+        for (std::size_t i = 0; i < 5; ++i) {
+            std::size_t j = 0;  // the source point this one came from
+            while (std::abs(src[j * 3] - p[i * 3]) + std::abs(src[j * 3 + 1] - p[i * 3 + 1]) +
+                       std::abs(src[j * 3 + 2] - p[i * 3 + 2]) >
+                   1e-5)
+                ++j;
+            for (std::size_t k = 0; k < 3; ++k)
+                EXPECT_NEAR(d[i * 3 + k], d0[j * 3 + k], 1e-6);
+        }
+        EXPECT_EQ(r.FieldData("gltf:morph:weights").As<double>()[0], 0.75);
+        ASSERT_EQ(r.FieldData("gltf:morph:times").Size(), 3u);
+        EXPECT_EQ(r.FieldData("gltf:morph:times").As<double>()[2], 2.0);
+        ASSERT_EQ(r.FieldData("gltf:morph:animation").Shape(), (std::vector<std::size_t>{3, 1}));
+        EXPECT_EQ(r.FieldData("gltf:morph:animation").As<double>()[1], 1.0);
+        std::remove(path.c_str());
+    }
+}

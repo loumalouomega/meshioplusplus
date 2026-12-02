@@ -287,3 +287,144 @@ def test_container_and_file_errors(tmp_path):
     cycle = {"nodes": [{"children": [0]}], "scenes": [{"nodes": [0]}]}
     with pytest.raises(ReadError):
         mio.gltf.read(str(_bad(tmp_path, cycle, "cycle.gltf")))
+
+
+def _morph_mesh():
+    pts = CUBE_POINTS * [2.0, 3.0, 5.0] + [10.0, 0.0, 0.0]
+    mesh = mio.Mesh(pts, [("quad", CUBE_QUADS.copy()), ("line", np.array([[0, 6]]))])
+    rng = np.random.default_rng(3)
+    mesh.point_data["gltf:morph:0"] = rng.random((8, 3)).round(3)
+    mesh.point_data["gltf:morph:1"] = rng.random((8, 3)).round(3)
+    mesh.field_data["gltf:morph:weights"] = np.array([0.25, 0.5])
+    mesh.field_data["gltf:morph:times"] = np.array([0.0, 0.5, 1.5])
+    mesh.field_data["gltf:morph:animation"] = np.array([[0, 0], [1, 0.5], [0, 1.0]])
+    return mesh
+
+
+@pytest.mark.parametrize("up", ["z", "y", "x"])
+def test_morph_targets_and_their_animation_round_trip(tmp_path, up):
+    from meshioplusplus.gltf import _gltf
+
+    mesh = _morph_mesh()
+    core, twin = tmp_path / "core.glb", tmp_path / "twin.glb"
+    mio.gltf.write(str(core), mesh, up_axis=up, scale=0.5)
+    _gltf.write(str(twin), mesh, up_axis=up, scale=0.5)
+    assert core.read_bytes() == twin.read_bytes()
+    for path in (core, twin):
+        back = both(path, weld=True)
+        assert "gltf:morph:0" in back.point_data
+        # match the welded points back to the source ones
+        order = [
+            int(np.argmin(np.abs(mesh.points - p).sum(axis=1))) for p in back.points
+        ]
+        for k in (0, 1):
+            np.testing.assert_allclose(
+                back.point_data[f"gltf:morph:{k}"],
+                mesh.point_data[f"gltf:morph:{k}"][order],
+                atol=1e-6,
+            )
+        twin_back = _gltf_read.read(str(path))
+        for name in ("weights", "times", "animation"):
+            key = "gltf:morph:" + name
+            np.testing.assert_allclose(back.field_data[key], mesh.field_data[key])
+            np.testing.assert_array_equal(
+                back.field_data[key], twin_back.field_data[key]
+            )
+    doc = json.loads(
+        core.read_bytes()[20 : 20 + struct.unpack("<I", core.read_bytes()[12:16])[0]]
+    )
+    assert doc["animations"][0]["samplers"][0]["interpolation"] == "LINEAR"
+    assert all(p["targets"] for m in doc["meshes"] for p in m["primitives"])
+    # morph displacements are not also written as custom attributes
+    assert not any(
+        a.startswith("_GLTF")
+        for m in doc["meshes"]
+        for p in m["primitives"]
+        for a in p["attributes"]
+    )
+
+
+def test_bad_morph_inputs_are_dropped_with_a_warning(tmp_path, capfd):
+    mesh = _morph_mesh()
+    mesh.field_data["gltf:morph:times"] = np.array([0.0, 2.0, 1.0])
+    path = tmp_path / "m.glb"
+    mio.gltf.write(str(path), mesh)
+    assert "animation is omitted" in " ".join(capfd.readouterr().err.split())
+    back = both(path)
+    assert "gltf:morph:times" not in back.field_data
+    np.testing.assert_allclose(back.field_data["gltf:morph:weights"], [0.25, 0.5])
+    mesh.point_data["gltf:morph:1"] = np.zeros((8, 2))
+    mio.gltf.write(str(path), mesh)
+    assert "morph targets omitted" in " ".join(capfd.readouterr().err.split())
+    assert not any(k.startswith("gltf:morph") for k in both(path).point_data)
+
+
+def test_morph_targets_under_a_node_transform_and_a_cubic_spline(tmp_path, capfd):
+    # one triangle, one target, a node rotated 90 degrees about z and scaled by 2
+    pos = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype="<f4")
+    delta = np.array([[1, 0, 0], [0, 0, 0], [0, 0, 1]], dtype="<f4")
+    times = np.array([0.0, 1.0], dtype="<f4")
+    # CUBICSPLINE: in-tangent, value, out-tangent per key
+    out = np.array([9, 0.25, 9, 9, 0.75, 9], dtype="<f4")
+    binary = pos.tobytes() + delta.tobytes() + times.tobytes() + out.tobytes()
+    q = float(np.sqrt(0.5))
+    path = gltf_file(
+        tmp_path,
+        binary,
+        {
+            "nodes": [{"mesh": 0, "rotation": [0, 0, q, q], "scale": [2, 2, 2]}],
+            "meshes": [
+                {
+                    "primitives": [
+                        {"attributes": {"POSITION": 0}, "targets": [{"POSITION": 1}]}
+                    ],
+                    "weights": [0.5],
+                }
+            ],
+            "animations": [
+                {
+                    "channels": [
+                        {"sampler": 0, "target": {"node": 0, "path": "weights"}},
+                        {"sampler": 0, "target": {"node": 0, "path": "scale"}},
+                    ],
+                    "samplers": [
+                        {"input": 2, "output": 3, "interpolation": "CUBICSPLINE"}
+                    ],
+                }
+            ],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": 3,
+                    "type": "VEC3",
+                    "min": [0, 0, 0],
+                    "max": [1, 1, 0],
+                },
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR"},
+                {"bufferView": 3, "componentType": 5126, "count": 6, "type": "SCALAR"},
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 72, "byteLength": 8},
+                {"buffer": 0, "byteOffset": 80, "byteLength": 24},
+            ],
+        },
+    )
+    mesh = both(path)
+    err = " ".join(capfd.readouterr().err.split())
+    assert "CUBICSPLINE weights animation" in err and "animations are skipped" in err
+    np.testing.assert_allclose(
+        mesh.point_data["gltf:morph:0"], [[0, 2, 0], [0, 0, 0], [0, 0, 2]], atol=1e-6
+    )
+    np.testing.assert_allclose(mesh.field_data["gltf:morph:weights"], [0.5])
+    np.testing.assert_allclose(mesh.field_data["gltf:morph:times"], [0, 1])
+    np.testing.assert_allclose(
+        mesh.field_data["gltf:morph:animation"], [[0.25], [0.75]]
+    )
+    twin = _gltf_read.read(str(path))
+    np.testing.assert_allclose(
+        twin.field_data["gltf:morph:animation"], [[0.25], [0.75]]
+    )

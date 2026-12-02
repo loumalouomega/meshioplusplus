@@ -774,6 +774,19 @@ def test_the_khronos_validator_accepts_an_empty_scene(tmp_path):
     _validate(path)
 
 
+@pytest.mark.parametrize("suffix", [".glb", ".gltf"])
+def test_the_khronos_validator_accepts_morph_targets(tmp_path, suffix):
+    _require_validator()
+    mesh = mio.Mesh(CUBE_POINTS.copy(), [("quad", CUBE_QUADS)])
+    mesh.point_data["gltf:morph:0"] = CUBE_POINTS * 0.5
+    mesh.field_data["gltf:morph:weights"] = np.array([0.5])
+    mesh.field_data["gltf:morph:times"] = np.array([0.0, 1.0])
+    mesh.field_data["gltf:morph:animation"] = np.array([[0.0], [1.0]])
+    path = tmp_path / f"m{suffix}"
+    mio.gltf.write(str(path), mesh)
+    _validate(path)
+
+
 def test_trimesh_loads_the_output(tmp_path):
     trimesh = pytest.importorskip("trimesh")
     path = tmp_path / "t.glb"

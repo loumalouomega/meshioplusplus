@@ -620,6 +620,8 @@ struct GltfrState {
     std::map<std::string, std::array<std::vector<std::int64_t>, 3>> mRegions;
     std::map<std::string, GltfrField> mFields;
     std::set<std::string> mWarned;
+    std::vector<double> mMorphWeights;  // the first morphed mesh's default weights
+    std::set<std::size_t> mMorphNodes;  // the nodes whose mesh has that many targets
     bool mWantData = true;
     const ReadOptions* mpRead = nullptr;
 };
@@ -719,6 +721,30 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
             if (!local.emplace(name, GltfrField{acc.mNumComp, std::move(values), false}).second &&
                 rState.mWarned.insert("dup:" + name).second)
                 log::warn("gltf: two attributes map to '{}'; the first is kept.", name);
+        }
+    }
+    // morph targets: POSITION displacements, turned like directions
+    if (rState.mWantData) {
+        const JsonValue* targets = gltfr_get(rPrim, "targets");
+        if (targets != nullptr && !targets->IsArray())
+            gltfr_fail("primitive.targets is not an array");
+        for (std::size_t k = 0; targets != nullptr && k < targets->mItems.size(); ++k) {
+            const JsonValue& target = gltfr_object(&targets->mItems[k], "primitive.targets");
+            const std::string name = "gltf:morph:" + std::to_string(k);
+            const JsonValue* tp = target.Find("POSITION");
+            if (tp == nullptr || !rState.mpRead->WantsArray(name))
+                continue;
+            const GltfrAccessor acc =
+                gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*tp, "targets.POSITION"));
+            if (acc.mNumComp != 3 || acc.mCount != nv)
+                gltfr_fail("a morph target's POSITION is not one VEC3 per vertex");
+            std::vector<double> delta(nv * 3);
+            for (std::size_t i = 0; i < nv; ++i)
+                for (std::size_t r = 0; r < 3; ++r)
+                    delta[i * 3 + r] = rWorld[r] * acc.mValues[i * 3] +
+                                       rWorld[4 + r] * acc.mValues[i * 3 + 1] +
+                                       rWorld[8 + r] * acc.mValues[i * 3 + 2] + 0.0;
+            local.emplace(name, GltfrField{3, std::move(delta), false});
         }
     }
     for (auto& [name, field] : local) {
@@ -824,11 +850,27 @@ void gltfr_walk(const GltfrFile& rFile, const GltfrBuffers& rBuffers, std::size_
         const JsonValue& m = gltfr_object(&meshes[mi], "meshes[" + std::to_string(mi) + "]");
         const JsonValue* name = gltfr_get(node, "name");
         const std::string region = name && name->IsString() ? name->mString : std::string();
+        std::size_t targets = 0;
         for (const JsonValue& prim : gltfr_list(m, "primitives")) {
-            if (gltfr_get(prim, "targets") != nullptr && rState.mWarned.insert("morph").second)
-                log::warn("gltf: morph targets are skipped.");
+            targets = std::max(targets, gltfr_list(prim, "targets").size());
             gltfr_primitive(rFile, rBuffers, gltfr_object(&prim, "primitive"), world, rOffset,
                             region, rState);
+        }
+        if (targets > 0 && (rState.mMorphNodes.empty() || rState.mMorphWeights.size() == targets)) {
+            // The node's weights override the mesh's; both default to zero.
+            const JsonValue* w = gltfr_get(node, "weights");
+            if (w == nullptr)
+                w = gltfr_get(m, "weights");
+            std::vector<double> weights(targets, 0.0);
+            if (w != nullptr)
+                weights = gltfr_numbers(*w, targets, "mesh.weights");
+            if (rState.mMorphNodes.empty())
+                rState.mMorphWeights = weights;
+            else if (weights != rState.mMorphWeights && rState.mWarned.insert("weights").second)
+                log::warn("gltf: meshes disagree on their morph weights; the first are kept.");
+            rState.mMorphNodes.insert(NodeIndex);
+        } else if (targets > 0 && rState.mWarned.insert("ntargets").second) {
+            log::warn("gltf: meshes disagree on their number of morph targets.");
         }
     }
     if (const JsonValue* children = gltfr_get(node, "children")) {
@@ -856,19 +898,6 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
     GltfrState state;
     state.mWantData = rReadOptions.WantsAnyData();
     state.mpRead = &rReadOptions;
-
-    std::vector<std::string> skipped;
-    for (const char* key : {"animations", "skins"})
-        if (!gltfr_list(file.mRoot, key).empty())
-            skipped.emplace_back(key);
-    if (gltfr_list(file.mRoot, "images").size() > 1)
-        skipped.emplace_back("images beyond the first");
-    if (!skipped.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < skipped.size(); ++i)
-            joined += (i ? ", " : "") + skipped[i];
-        log::warn("gltf: {} are skipped.", joined);
-    }
 
     // The scene's roots.
     const auto& nodes = gltfr_list(file.mRoot, "nodes");
@@ -908,6 +937,72 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         } else {
             gltfr_walk(file, buffers, root, gltfr_identity(), offset, visited, state);
         }
+    }
+
+    // The morph weights animation: the first sampler driving a morphed node's
+    // weights; every other channel (node transforms, skins) is skipped.
+    std::vector<double> anim_times, anim_weights;
+    bool other_channels = false;
+    for (const JsonValue& anim : gltfr_list(file.mRoot, "animations")) {
+        const JsonValue& a = gltfr_object(&anim, "animation");
+        for (const JsonValue& ch : gltfr_list(a, "channels")) {
+            const JsonValue& channel = gltfr_object(&ch, "animation.channel");
+            const JsonValue& target = gltfr_object(gltfr_get(channel, "target"), "channel.target");
+            const JsonValue* path = gltfr_get(target, "path");
+            const JsonValue* node = gltfr_get(target, "node");
+            const bool weights = path != nullptr && path->IsString() &&
+                                 path->mString == "weights" && node != nullptr &&
+                                 state.mMorphNodes.count(static_cast<std::size_t>(
+                                     gltfr_uint(*node, "channel.target.node"))) > 0;
+            if (!weights || !state.mWantData) {
+                other_channels = true;
+                continue;
+            }
+            if (!anim_times.empty())
+                continue;
+            const JsonValue* sv = gltfr_get(channel, "sampler");
+            if (sv == nullptr)
+                gltfr_fail("an animation channel has no sampler");
+            const auto& samplers = gltfr_list(a, "samplers");
+            const std::uint64_t si = gltfr_uint(*sv, "channel.sampler");
+            if (si >= samplers.size())
+                gltfr_fail("an animation sampler index is out of range");
+            const JsonValue& sampler = gltfr_object(&samplers[si], "animation.sampler");
+            const JsonValue* in = gltfr_get(sampler, "input");
+            const JsonValue* out = gltfr_get(sampler, "output");
+            if (in == nullptr || out == nullptr)
+                gltfr_fail("an animation sampler has no input or output");
+            const JsonValue* interp = gltfr_get(sampler, "interpolation");
+            const std::string how =
+                interp != nullptr && interp->IsString() ? interp->mString : std::string("LINEAR");
+            const GltfrAccessor ti =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*in, "sampler.input"));
+            const GltfrAccessor to =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*out, "sampler.output"));
+            const std::size_t nk = state.mMorphWeights.size();
+            const std::size_t per = how == "CUBICSPLINE" ? 3 : 1;
+            if (ti.mNumComp != 1 || to.mNumComp != 1 || to.mCount != ti.mCount * nk * per)
+                gltfr_fail("a weights animation does not hold one weight per target and key time");
+            if (how != "LINEAR")
+                log::warn("gltf: a {} weights animation is read as its key values.", how);
+            anim_times = ti.mValues;
+            for (std::size_t i = 0; i < ti.mCount; ++i)
+                for (std::size_t k = 0; k < nk; ++k)
+                    anim_weights.push_back(to.mValues[(i * per + (per == 3 ? 1 : 0)) * nk + k]);
+        }
+    }
+    std::vector<std::string> skipped;
+    if (other_channels)
+        skipped.emplace_back("animations");
+    if (!gltfr_list(file.mRoot, "skins").empty())
+        skipped.emplace_back("skins");
+    if (gltfr_list(file.mRoot, "images").size() > 1)
+        skipped.emplace_back("images beyond the first");
+    if (!skipped.empty()) {
+        std::string joined;
+        for (std::size_t i = 0; i < skipped.size(); ++i)
+            joined += (i ? ", " : "") + skipped[i];
+        log::warn("gltf: {} are skipped.", joined);
     }
 
     // Welding.
@@ -980,6 +1075,20 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
     }
     if (state.mWantData)
         gltfr_add_texture(file, buffers, mesh);
+    if (state.mWantData && !state.mMorphNodes.empty()) {
+        const std::size_t nk = state.mMorphWeights.size();
+        NDArray weights(DType::Float64, {nk});
+        std::copy(state.mMorphWeights.begin(), state.mMorphWeights.end(), weights.As<double>());
+        mesh.AddFieldData("gltf:morph:weights", std::move(weights));
+        if (!anim_times.empty()) {
+            NDArray times(DType::Float64, {anim_times.size()});
+            std::copy(anim_times.begin(), anim_times.end(), times.As<double>());
+            mesh.AddFieldData("gltf:morph:times", std::move(times));
+            NDArray table(DType::Float64, {anim_times.size(), nk});
+            std::copy(anim_weights.begin(), anim_weights.end(), table.As<double>());
+            mesh.AddFieldData("gltf:morph:animation", std::move(table));
+        }
+    }
     return mesh;
 }
 

@@ -56,7 +56,7 @@ meshioplusplus.gltf.write(
 - **Transforms**: node TRS or `matrix`, applied down the hierarchy into world space (glTF's Y-up). The root node `meshio++` as this writer emits it (up-axis rotation, uniform scale, recentring translation) is undone, so a file written from Z-up data reads back Z-up, within `float32` precision. A node reached twice is an error.
 - **Structure**: a node name becomes a cell region (`unassigned` and `mesh`, the writer's names for "no region", give none); the `_NAME` attributes become `point_data` under the accessor's `name` (or the attribute name without its underscore); `COLOR_0` becomes `gltf:color`; the `NORMAL` of a `POINTS` primitive becomes `normals` (the normals of triangles are derived, so they are not kept). A field present on only some primitives is `NaN` elsewhere.
 - **`weld=True`** merges vertices with identical world positions across the file, undoing the per-fan split of the writer's normals; the first vertex's attributes win. Positions are compared by value, so `-0.0` and `+0.0` are one position and a position holding a NaN merges with none (the C++ core matches the Python twin's `points + 0.0` here since roadmap 5.7.3; before, the two zeros met only when their hashes happened to collide).
-- **Refused**: Draco (`KHR_draco_mesh_compression`) and meshopt (`EXT_meshopt_compression`) by name. **Skipped with one warning**: morph targets, skins, animations and images beyond the first (materials are ignored silently); `TEXCOORD_0` is read as `uv`, and the first image's bytes, undecoded, as `field_data["texture:png"]` (`texture:jpeg` for a JPEG) from a buffer view or a `uri`. Malformed input — a bad index, an accessor past its buffer view, a truncated GLB, invalid JSON — is a `ReadError`.
+- **Refused**: Draco (`KHR_draco_mesh_compression`) and meshopt (`EXT_meshopt_compression`) by name. **Morph targets** become `point_data["gltf:morph:<k>"]`, each target's `POSITION` displacements turned into world space like a direction (a primitive without that target holds `NaN`), and the mesh's (or node's) default weights `field_data["gltf:morph:weights"]`; the first animation sampler driving a morphed node's `weights` becomes `field_data["gltf:morph:times"]` and the `(times, targets)` table `field_data["gltf:morph:animation"]` (a `STEP` or `CUBICSPLINE` sampler is read as its key values, with a warning). **Skipped with one warning**: skins, every other animation channel and images beyond the first (materials are ignored silently); `TEXCOORD_0` is read as `uv`, and the first image's bytes, undecoded, as `field_data["texture:png"]` (`texture:jpeg` for a JPEG) from a buffer view or a `uri`. Malformed input — a bad index, an accessor past its buffer view, a truncated GLB, invalid JSON — is a `ReadError`.
 - Volume cells came out of the writer as their skin, so the round trip is `→ tri` in the [conformance](../conformance.md#gltf) matrix.
 
 ## What is exported
@@ -69,6 +69,10 @@ Everything is reduced to a surface, in this order:
 * **`vertex` cells** as `POINTS`; and a mesh with **no cells at all** — which is how a `.pcd` or `.xyz` [point cloud](./pcd.md) arrives — as one `POINTS` primitive over every point, so those formats get a web output for free.
 
 Triangles with a repeated point id are dropped. Other cell types (for example the `VTK_LAGRANGE_*` families) have no glTF equivalent: they are skipped with a warning and a provenance note.
+
+## Morph targets
+
+`point_data["gltf:morph:0"]`, `["gltf:morph:1"]`, … (consecutive from 0, each `(n, 3)`) are written as every primitive's `targets`, `POSITION` displacements in the source coordinates (the root node's scale and up-axis rotation apply to them as to the positions), and are not also written as `_GLTF_MORPH_*` attributes. `field_data["gltf:morph:weights"]` (one per target, zero by default) becomes each mesh's `weights`. `field_data["gltf:morph:times"]` (increasing, non-negative seconds) with `field_data["gltf:morph:animation"]` (`(times, targets)`) becomes one animation, `gltf:morph:animation`, whose `LINEAR` sampler drives every mesh node's `weights`, so a browser plays the deformation. A target that is not a finite `(n, 3)` array drops all targets, and a bad animation drops the animation, each with a warning. The reader gives the same names back, so the round trip keeps them; the Khronos validator reports no errors or warnings on the output.
 
 ## Normals
 
@@ -124,4 +128,4 @@ The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/g
 
 ## Not supported
 
-Draco or meshopt compression (the reader refuses them by name); textures other than one base-colour PNG; transient results as morph targets (a plausible follow-up); `EXT_structural_metadata`, the principled carrier of typed fields, if a consumer asks; point and side regions.
+Draco or meshopt compression (the reader refuses them by name); textures other than one base-colour PNG; a time series written as morph targets in one call, and read back as steps (roadmap 2.3.9.1); `EXT_structural_metadata`, the principled carrier of typed fields, if a consumer asks; point and side regions.
