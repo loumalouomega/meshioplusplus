@@ -866,3 +866,54 @@ def test_identity_number_maps_are_not_kept(reader, writer, tmp_path):
     back = reader(str(path))
     assert "global:node_id" not in back.point_data
     assert "global:cell_id" not in back.cell_data
+
+
+def _assembly_mesh():
+    from meshioplusplus._regions import Region
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1.0]])
+    mesh = meshioplusplus.Mesh(
+        pts, [("tetra", np.array([[0, 1, 2, 3]])), ("tetra", np.array([[1, 2, 3, 4]]))]
+    )
+    mesh.regions = [
+        Region("fuel", "cell", np.array([0]), dim=3, tag=10),
+        Region("clad", "cell", np.array([1]), dim=3, tag=20),
+        Region("inlet", "point", np.array([0, 1]), tag=5),
+    ]
+    mesh.exodus_assemblies = [
+        {"name": "core", "id": 100, "type": 1, "members": ["fuel", "clad"]},
+        {"name": "top", "id": 200, "type": 16, "members": ["core"]},
+        {"name": "bcs", "id": 300, "type": 2, "members": ["inlet"]},
+    ]
+    return mesh
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_assemblies_round_trip(tmp_path, reader, writer):
+    import netCDF4
+
+    mesh = _assembly_mesh()
+    path = tmp_path / "a.e"
+    writer(path, mesh)
+    with netCDF4.Dataset(path) as nc:
+        var = nc.variables["assembly_entity100"]
+        assert var.getncattr("_type") == 1
+        assert var.getncattr("_typename").rstrip("\0") == "element block"
+        assert len(var[:]) == 2
+    back = reader(path)
+    assert back.exodus_assemblies == mesh.exodus_assemblies
+
+
+@pytest.mark.parametrize("writer", _writers())
+def test_an_assembly_member_the_mesh_lacks_is_dropped(tmp_path, writer, capfd):
+    mesh = _assembly_mesh()
+    mesh.exodus_assemblies[0]["members"].append("ghost")
+    mesh.exodus_assemblies.append(
+        {"name": "empty", "id": 400, "type": 3, "members": ["x"]}
+    )
+    writer(tmp_path / "a.e", mesh)
+    back = py_exodus.read(tmp_path / "a.e")
+    assert back.exodus_assemblies[0]["members"] == ["fuel", "clad"]
+    assert "empty" not in [a["name"] for a in back.exodus_assemblies]
+    assert "dropped" in capfd.readouterr().err

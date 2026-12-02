@@ -11329,6 +11329,19 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                                            py::str(fields[3]).cast<std::string>()});
             }
         }
+        const py::object pyasm = py::getattr(pymesh, "exodus_assemblies", py::none());
+        if (!pyasm.is_none()) {
+            for (const py::handle item : pyasm) {
+                const py::dict d = py::reinterpret_borrow<py::dict>(item);
+                meshioplusplus::ExodusAssembly a;
+                a.mName = py::str(d["name"]).cast<std::string>();
+                a.mId = d["id"].cast<std::int64_t>();
+                a.mType = d["type"].cast<int>();
+                for (const py::handle m : d["members"])
+                    a.mMembers.push_back(py::str(m).cast<std::string>());
+                info.mAssemblies.push_back(std::move(a));
+            }
+        }
         core_nogil([&] { return meshioplusplus::write_exodus(path, cpp, info); });
     });
     m.def("exodus_read",
@@ -11353,6 +11366,16 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                              qa.append(
                                  py::cast(std::vector<std::string>(record.begin(), record.end())));
                          pymesh.attr("qa_records") = qa;
+                         py::list assemblies;
+                         for (const auto& a : info.mAssemblies) {
+                             py::dict d;
+                             d["name"] = a.mName;
+                             d["id"] = a.mId;
+                             d["type"] = a.mType;
+                             d["members"] = py::cast(a.mMembers);
+                             assemblies.append(d);
+                         }
+                         pymesh.attr("exodus_assemblies") = assemblies;
                          return pymesh;
                      }),
           py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());

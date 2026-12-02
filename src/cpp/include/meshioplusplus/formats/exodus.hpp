@@ -37,6 +37,7 @@
 
 // System includes
 #include <array>
+#include <cstdint>
 #include <string>
 #include <memory>
 #include <vector>
@@ -65,6 +66,23 @@ namespace meshioplusplus {
  * unsupported construct made the format unreadable wherever there is no Python
  * fallback to defer to -- which is to say, all of WASM.
  */
+/**
+ * @brief One Exodus assembly (`assembly_entity<id>`): a named group of element
+ *        blocks, node sets, side sets or other assemblies.
+ *
+ * Members are held by the names of the regions the reader makes of them (an
+ * element block, node set or side set's region name, an assembly's name), not
+ * by the file's ids, which a write renumbers.
+ */
+struct ExodusAssembly {
+    std::string mName;
+    std::int64_t mId = 0;
+    /// The members' entity type, as Exodus codes it: 1 element block, 2 node
+    /// set, 3 side set, 16 assembly.
+    int mType = 1;
+    std::vector<std::string> mMembers;
+};
+
 struct ExodusInfo {
     /**
      * @brief `info_records`: one free-form line each (80 characters in a file).
@@ -80,6 +98,12 @@ struct ExodusInfo {
      *        `mesh.qa_records`, a list of four-string lists.
      */
     std::vector<std::array<std::string, 4>> mQaRecords;
+    /**
+     * @brief The file's assemblies (Exodus 8). The Python binding returns them as
+     *        `mesh.exodus_assemblies`, a list of `{"name", "id", "type",
+     *        "members"}` dictionaries, and takes them back on write.
+     */
+    std::vector<ExodusAssembly> mAssemblies;
 };
 
 /**

@@ -399,3 +399,24 @@ TEST(Exodus, InfoAndQaRecordsRoundTripWithoutGrowing) {
     }
     std::filesystem::remove(path);
 }
+
+TEST(Exodus, AssembliesRoundTripByMemberName) {
+    meshioplusplus::Mesh mesh = mt::tet_mesh();
+    meshioplusplus::NDArray all(meshioplusplus::DType::Int64, {mesh.Cells(0).NumCells()});
+    for (std::size_t i = 0; i < all.Size(); ++i)
+        all.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+    mesh.AddRegion(
+        meshioplusplus::Region("fuel", meshioplusplus::RegionKind::Cell, 3, 10, std::move(all)));
+    meshioplusplus::ExodusInfo info;
+    info.mAssemblies = {{"core", 100, 1, {"fuel", "missing"}}, {"top", 200, 16, {"core"}}};
+    const std::string path = mt::temp_path(".e");
+    meshioplusplus::write_exodus(path, mesh, info);
+    meshioplusplus::ExodusInfo back;
+    meshioplusplus::read_exodus(path, back);
+    ASSERT_EQ(back.mAssemblies.size(), 2U);
+    EXPECT_EQ(back.mAssemblies[0].mName, "core");
+    EXPECT_EQ(back.mAssemblies[0].mMembers, (std::vector<std::string>{"fuel"}));
+    EXPECT_EQ(back.mAssemblies[1].mType, 16);
+    EXPECT_EQ(back.mAssemblies[1].mMembers, (std::vector<std::string>{"core"}));
+    std::filesystem::remove(path);
+}

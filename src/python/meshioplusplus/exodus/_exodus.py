@@ -212,6 +212,7 @@ def read(filename, time_step=0, piece=None):
     mesh = merge_by_global_id(pieces, "Exodus")
     mesh.info = list(getattr(pieces[0], "info", None) or [])
     mesh.qa_records = getattr(pieces[0], "qa_records", [])
+    mesh.exodus_assemblies = getattr(pieces[0], "exodus_assemblies", [])
     mesh.time_values = getattr(pieces[0], "time_values", [])
     return mesh
 
@@ -245,6 +246,7 @@ def _read_one(filename, time_step=0):  # noqa: C901
         eb_ids = []
         ns_ids = []
         ss_ids = []
+        raw_assemblies = []
         ns = []
         side_elems = {}
         side_sides = {}
@@ -408,6 +410,20 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 if idx not in cd:
                     cd[idx] = {}
                 cd[idx][block] = _slice_step(value, key)
+            elif key.startswith("assembly_entity"):
+                # An assembly: its members' ids and `_id`, `_type`, `_name`.
+                attrs = {a: value.getncattr(a) for a in value.ncattrs()}
+                name = attrs.get("_name", "")
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", "replace")
+                raw_assemblies.append(
+                    (
+                        str(name).split("\0", 1)[0],
+                        int(np.asarray(attrs.get("_id", 0)).ravel()[0]),
+                        int(np.asarray(attrs.get("_type", 1)).ravel()[0]),
+                        np.asarray(value[:]).ravel().astype(np.int64).tolist(),
+                    )
+                )
             elif key == "ns_names":
                 value.set_auto_mask(False)
                 ns_names = [b"".join(c).decode("UTF-8") for c in value[:]]
@@ -538,7 +554,107 @@ def _read_one(filename, time_step=0):  # noqa: C901
     mesh.time_values = [float(v) for v in time_values]
     # Like `info`, a side channel the writers return to the file.
     mesh.qa_records = qa_records
+    mesh.exodus_assemblies = _resolve_assemblies(
+        raw_assemblies, eb_names, eb_ids, ns_names, ns_ids, ss_names, ss_ids
+    )
     return mesh
+
+
+def _resolve_assemblies(raw, eb_names, eb_ids, ns_names, ns_ids, ss_names, ss_ids):
+    """Assemblies with their members as the names of the regions the reader makes
+    of them. Twin of ``exo_resolve_assemblies``."""
+
+    def label(name, aid):
+        return name or f"Assembly {aid}"
+
+    out, dropped = [], 0
+    tables = {
+        1: (eb_ids, eb_names, "Block"),
+        2: (ns_ids, ns_names, "Nodeset"),
+        3: (ss_ids, ss_names, "Sideset"),
+    }
+    for name, aid, kind, members in raw:
+        names = []
+        for mid in members:
+            found = ""
+            if kind in tables:
+                ids, labels, prefix = tables[kind]
+                for k, i in enumerate(ids):
+                    if int(i) == mid:
+                        found = _group_name(labels, ids, k, prefix)
+                        break
+            elif kind == 16:
+                for other in raw:
+                    if other[1] == mid:
+                        found = label(other[0], other[1])
+            if found:
+                names.append(found)
+            else:
+                dropped += 1
+        out.append(
+            {"name": label(name, aid), "id": aid, "type": kind, "members": names}
+        )
+    if dropped:
+        warn(
+            f"Exodus: {dropped} assembly member(s) name an entity the file does not "
+            "define; dropped"
+        )
+    return sorted(out, key=lambda a: a["id"])
+
+
+_TYPE_NAMES = {1: "element block", 2: "node set", 3: "side set", 16: "assembly"}
+
+
+def _write_assemblies(rootgrp, mesh, node_sets, side_sets):
+    """``mesh.exodus_assemblies`` as ``assembly_entity<id>`` variables, their members
+    mapped to the ids this write gives the blocks and sets. Twin of
+    ``exo_put_assemblies``."""
+    assemblies = getattr(mesh, "exodus_assemblies", None) or []
+    if not assemblies:
+        return
+    blocks = _block_names_from_regions(mesh)
+    dropped = 0
+    for a in assemblies:
+        kind = int(a["type"])
+        ids = []
+        for m in a["members"]:
+            found = None
+            if kind == 1:
+                found = next((k for k, b in enumerate(blocks) if b == m), None)
+            elif kind in (2, 3):
+                found = next(
+                    (
+                        s[1]
+                        for s in (node_sets if kind == 2 else side_sets)
+                        if s[0] == m
+                    ),
+                    None,
+                )
+            elif kind == 16:
+                found = next((int(o["id"]) for o in assemblies if o["name"] == m), None)
+            if found is None:
+                dropped += 1
+            else:
+                ids.append(int(found))
+        if not ids:
+            warn(
+                f"Exodus: assembly '{a['name']}' has no member this mesh holds; not written"
+            )
+            continue
+        aid = int(a["id"])
+        dim = f"num_entity_assembly{aid}"
+        rootgrp.createDimension(dim, len(ids))
+        var = rootgrp.createVariable(f"assembly_entity{aid}", "i8", (dim,))
+        var.setncattr("_id", np.int64(aid))
+        var.setncattr("_type", np.int32(kind))
+        var.setncattr("_name", str(a["name"]) + "\0")  # with its NUL, as SEACAS
+        var.setncattr("_typename", _TYPE_NAMES.get(kind, "unknown") + "\0")
+        var[:] = np.asarray(ids, dtype=np.int64)
+    if dropped:
+        warn(
+            f"Exodus: {dropped} assembly member(s) name no block or set of this mesh; "
+            "dropped"
+        )
 
 
 def _number_map(values, count):
@@ -1209,6 +1325,7 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
             _write_globals(rootgrp, mesh)
 
         _write_sets(rootgrp, node_sets)
+        _write_assemblies(rootgrp, mesh, node_sets, side_sets)
         _write_sets(rootgrp, side_sets, side=True)
         if emit_step:
             _write_set_variables(rootgrp, mesh, node_sets, side_sets)

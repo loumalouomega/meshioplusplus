@@ -187,12 +187,12 @@ A CFD mesh arrives without its boundary conditions, its zone interfaces or its s
 
 #### 2.3.2 Exodus II
 
-Assemblies. Consumers: Cubit and Sierra, whose assemblies group blocks and sets, and ParaView's IOSS reader. **S**
+Assemblies: a SEACAS-written check, the flat bindings and the hierarchy. Consumers: Cubit and Sierra, whose assemblies group blocks and sets, and ParaView's IOSS reader. **S**
 
 - **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, and the info and QA records (`mesh.info`, `mesh.qa_records`) are read and written by both engines. Assemblies are not read.
 - **Reuse.** The file-local netCDF helpers `read_var`, `var_dims`, `read_names`, `read_att_text`, `read_ints`, `exo_time_values` (`exodus.cpp`), which 2.4.3 moves to a shared header; `ExodusTimeSeriesWriter` (`exodus.hpp`); the [polyhedron kernel](./polyhedra.md) for `NFACED`.
 - **Steps.**
-  - **2.3.2.4 Assemblies.** Exodus 8 `assembly` groups name a tree of blocks and sets: *verify first* how they are stored in a file (the variables and groups SEACAS writes) and read them into the hierarchy convention 8.5 decides; until then keep the tree in `ExodusInfo` so the writer returns it. **S**
+  - **2.3.2.4 Assemblies: remaining.** Read and written by both engines as `mesh.exodus_assemblies` / `ExodusInfo::mAssemblies`, members by region name, in SEACAS's layout ([Exodus](./formats/exodus.md#assemblies)). Still open: a read of a file SEACAS wrote, the flat bindings (WASM's `info` included), and the hierarchy convention of 8.5. **S**
 - **Tests and fixtures.** `tests/python/test_exodus.py`, `test_exodus_writer_parity.py`, `tests/cpp/test_netcdf_formats.cpp`. Fixtures: generate with `netCDF4` in `tests/python/exodus_fixture.py` for 2.3.2.1 and 2.3.2.3; a MOOSE polyhedral output or a file from SEACAS' test data (BSD†) for 2.3.2.2.
 - **Done when.** `ncdump -h` of a file written back lists the same global and set variable names as the source. `exodiff`† (SEACAS) reports no difference between a file and its round trip.
 
