@@ -576,6 +576,55 @@ static mxArray *O_mio_colorize(const mxArray **a) {
     return mio_o_struct(4, names, v);
 }
 
+/* bake_texture(mesh, array, width, height, cmap, vmin, vmax, component);
+ * component is 0-based here (-1: the magnitude). */
+static mxArray *O_mio_bake_texture(const mxArray **a) {
+    mio_bake_texture_opts opts;
+    mio_bake_texture_opts_init(&opts);
+    opts.array = mio_o_string(a[1], "array");
+    opts.width = (int64_t)mio_o_double(a[2], "width");
+    opts.height = (int64_t)mio_o_double(a[3], "height");
+    opts.cmap = mio_o_opt_string(a[4]);
+    if (!mxIsEmpty(a[5])) {
+        opts.vmin = mio_o_double(a[5], "vmin");
+        opts.has_vmin = 1;
+    }
+    if (!mxIsEmpty(a[6])) {
+        opts.vmax = mio_o_double(a[6], "vmax");
+        opts.has_vmax = 1;
+    }
+    opts.component = (int64_t)mio_o_double(a[7], "component");
+    uint8_t *raw = NULL;
+    size_t nbytes = 0;
+    if (opts.width > 0 && opts.height > 0 && opts.width <= 16384 && opts.height <= 16384) {
+        nbytes = (size_t)opts.width * (size_t)opts.height * 4u;
+        raw = (uint8_t *)mxCalloc(nbytes, 1);
+    }
+    mio_bake_texture_report r;
+    mio_mesh *out = mio_bake_texture(mio_o_mesh(a[0]), &opts, raw, &r);
+    if (out == NULL) {
+        if (raw) mxFree(raw);
+        mio_o_fail("bake_texture");
+    }
+    mwSize dims[3] = {(mwSize)opts.height, (mwSize)opts.width, 4};
+    mxArray *img = mxCreateNumericArray(3, dims, mxUINT8_CLASS, mxREAL);
+    uint8_t *dst = (uint8_t *)mxGetData(img);
+    if (raw) {
+        const size_t w = (size_t)opts.width;
+        const size_t h = (size_t)opts.height;
+        for (size_t y = 0; y < h; ++y)
+            for (size_t x = 0; x < w; ++x)
+                for (size_t c = 0; c < 4; ++c)
+                    dst[y + h * (x + w * c)] = raw[(y * w + x) * 4 + c];
+        mxFree(raw);
+    }
+    mxArray *warns = mio_o_getbuffer(mio_bake_texture_warnings, "bake_texture");
+    const char *names[] = {"mesh", "image", "vmin", "vmax", "covered_pixels", "warnings"};
+    mxArray *v[] = {mio_o_wrap_mesh(out), img, mio_o_scalar(r.vmin), mio_o_scalar(r.vmax),
+                    mio_o_scalar((double)r.covered_pixels), warns};
+    return mio_o_struct(6, names, v);
+}
+
 static mxArray *O_mio_has_netgen(const mxArray **a) {
     (void)a;
     return mio_o_logical(mio_has_netgen() != 0);
@@ -1643,6 +1692,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_deviation_regions, 5),
     MIO_O_ENTRY(mio_exaggerate, 5),
     MIO_O_ENTRY(mio_colorize, 9),
+    MIO_O_ENTRY(mio_bake_texture, 8),
     MIO_O_ENTRY(mio_has_netgen, 0),
     MIO_O_ENTRY(mio_tetrahedralize_backends, 0),
     MIO_O_ENTRY(mio_remesh_quads, 9),

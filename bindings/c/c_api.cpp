@@ -143,6 +143,7 @@
 #include "meshioplusplus/operations/mass_properties.hpp"
 #include "meshioplusplus/formats/med.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
+#include "meshioplusplus/operations/bake_texture.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 #include "meshioplusplus/operations/decimate_volume.hpp"
 #include "meshioplusplus/operations/conservative_interpolate.hpp"
@@ -14153,6 +14154,80 @@ void mio_clear_progress_callback(void) {
     gCapiProgressSlot.mUserData = nullptr;
     gCapiProgressSlot.mCtx = meshioplusplus::ProgressContext{};
     meshioplusplus::set_progress_context(nullptr);
+}
+
+static_assert(sizeof(mio_bake_texture_opts) == 96,
+              "mio_bake_texture_opts layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_bake_texture_opts, reserved) == 64,
+              "mio_bake_texture_opts: the reserved tail moved");
+static_assert(sizeof(mio_bake_texture_report) == 56,
+              "mio_bake_texture_report layout changed: update the size in meshioplusplus.h");
+static_assert(offsetof(mio_bake_texture_report, reserved) == 24,
+              "mio_bake_texture_report: the reserved tail moved");
+
+}  // extern "C"
+
+namespace {
+std::string& capi_bake_texture_warnings() {
+    thread_local std::string warnings;
+    return warnings;
+}
+}  // namespace
+
+extern "C" {
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+void mio_bake_texture_opts_init(mio_bake_texture_opts* opts) {
+    if (!opts)
+        return;
+    std::memset(opts, 0, sizeof(*opts));
+    opts->width = 512;
+    opts->height = 512;
+    opts->component = -1;
+}
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+mio_mesh* mio_bake_texture(const mio_mesh* mesh, const mio_bake_texture_opts* opts, uint8_t* image,
+                           // NOLINTNEXTLINE(readability-identifier-naming)
+                           mio_bake_texture_report* report) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        if (!mesh || !opts || !opts->array || !opts->array[0])
+            throw std::invalid_argument("meshio++: bake_texture: mesh, opts and opts->array are required");
+        meshioplusplus::BakeTextureOptions bopts;
+        bopts.mArray = opts->array;
+        bopts.mWidth = opts->width;
+        bopts.mHeight = opts->height;
+        if (opts->cmap && opts->cmap[0])
+            bopts.mCmap = opts->cmap;
+        if (opts->has_vmin)
+            bopts.mVMin = opts->vmin;
+        if (opts->has_vmax)
+            bopts.mVMax = opts->vmax;
+        bopts.mComponent = opts->component;
+        meshioplusplus::BakeTextureResult r = meshioplusplus::bake_texture(mesh->mMesh, bopts);
+        std::string joined;
+        for (std::size_t i = 0; i < r.mWarnings.size(); ++i)
+            joined += (i ? "\n" : "") + r.mWarnings[i];
+        capi_bake_texture_warnings() = std::move(joined);
+        if (image && r.mImage.Size() > 0)
+            std::memcpy(image, r.mImage.Data(), r.mImage.Size());
+        if (report) {
+            std::memset(report, 0, sizeof(*report));
+            report->vmin = r.mVMin;
+            report->vmax = r.mVMax;
+            report->covered_pixels = r.mCoveredPixels;
+        }
+        return new mio_mesh{std::move(r.mMesh)};
+    });
+}
+
+// NOLINTNEXTLINE(readability-identifier-naming)
+int64_t mio_bake_texture_warnings(char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() {
+        if (buflen < 0)
+            throw std::invalid_argument("meshio++: negative warnings buffer length");
+        return copy_string(capi_bake_texture_warnings(), buf, buflen);
+    });
 }
 
 }  // extern "C"

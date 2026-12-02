@@ -32,6 +32,7 @@ import numpy as np
 from . import _pipeline_table, _primitives
 from ._adapt_volume import adapt_volume
 from ._agglomerate import agglomerate
+from ._bake_texture import bake_texture
 from ._check_conformity import check_conformity
 from ._check_tetrahedra import check_tetrahedra
 from ._clean import clean
@@ -168,6 +169,7 @@ _STRUCTURED_PRESERVING_OPS = frozenset(
         "TensorInvariants",
         "SmoothField",
         "Colorize",
+        "BakeTexture",
         "Transform",
         "Regions",
         "Quality",
@@ -2172,6 +2174,27 @@ def _apply_step(mesh, step, steps, warnings):
         )
         entry["VMin"] = float(rep["vmin"])
         entry["VMax"] = float(rep["vmax"])
+    elif op == "BakeTexture":
+        comp = int(_number(step, "Component", -1.0))
+        vmin = _number(step, "VMin", 0.0) if "VMin" in step else None
+        vmax = _number(step, "VMax", 0.0) if "VMax" in step else None
+        mesh, _img, rep = bake_texture(
+            mesh,
+            _text(step, "Array", ""),
+            size=(
+                int(_number(step, "Width", 512.0)),
+                int(_number(step, "Height", 512.0)),
+            ),
+            cmap=_text(step, "Cmap", "viridis"),
+            vmin=vmin,
+            vmax=vmax,
+            component=None if comp < 0 else comp,
+            return_report=True,
+        )
+        warnings.extend(rep["warnings"])
+        entry["VMin"] = float(rep["vmin"])
+        entry["VMax"] = float(rep["vmax"])
+        entry["CoveredPixels"] = float(rep["covered_pixels"])
     elif op == "EditRegions":
         kind = _text(step, "Kind", "") or None
         edit = {

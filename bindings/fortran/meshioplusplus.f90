@@ -92,6 +92,7 @@ module meshioplusplus
     public :: mio_deviation_regions, mio_deviation_regions_report, mio_deviation_region_info
     public :: mio_deviation_region
     public :: mio_exaggerate, mio_exaggerate_report, mio_colorize, mio_colorize_report
+    public :: mio_bake_texture, mio_bake_texture_report
     public :: mio_tetrahedralize, mio_tetrahedralize_report, mio_has_netgen
     public :: mio_tet_mesher_count, mio_tet_mesher_name, mio_tetrahedralize_backend_name
     public :: mio_remesh_quads, mio_remesh_quads_report, mio_quad_remesher_count
@@ -1141,6 +1142,28 @@ module meshioplusplus
         real(c_double) :: vmax = 0.0_c_double
         integer(c_int32_t) :: location = 0
         integer(c_int32_t) :: reserved32 = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> `mio_bake_texture_opts` (96 bytes).
+    type, bind(c) :: mio_bake_texture_opts_t
+        type(c_ptr) :: array = c_null_ptr
+        integer(c_int64_t) :: width = 512_c_int64_t
+        integer(c_int64_t) :: height = 512_c_int64_t
+        type(c_ptr) :: cmap = c_null_ptr
+        real(c_double) :: vmin = 0.0_c_double
+        real(c_double) :: vmax = 0.0_c_double
+        integer(c_int64_t) :: component = -1_c_int64_t
+        integer(c_int32_t) :: has_vmin = 0
+        integer(c_int32_t) :: has_vmax = 0
+        integer(c_int64_t) :: reserved(4) = 0
+    end type
+
+    !> `mio_bake_texture_report` (56 bytes).
+    type, bind(c) :: mio_bake_texture_report
+        real(c_double) :: vmin = 0.0_c_double
+        real(c_double) :: vmax = 0.0_c_double
+        integer(c_int64_t) :: covered_pixels = 0_c_int64_t
         integer(c_int64_t) :: reserved(4) = 0
     end type
 
@@ -7271,6 +7294,16 @@ module meshioplusplus
             type(c_ptr), value :: mesh
             type(mio_colorize_opts_t), intent(in) :: opts
             type(mio_colorize_report), intent(out) :: report
+            type(c_ptr) :: h
+        end function
+
+        function c_mio_bake_texture(mesh, opts, image, report) &
+                bind(c, name="mio_bake_texture") result(h)
+            import :: c_ptr, mio_bake_texture_opts_t, mio_bake_texture_report
+            type(c_ptr), value :: mesh
+            type(mio_bake_texture_opts_t), intent(in) :: opts
+            type(c_ptr), value :: image
+            type(mio_bake_texture_report), intent(out) :: report
             type(c_ptr) :: h
         end function
 
@@ -20287,6 +20320,73 @@ contains
         if (.not. c_associated(out%handle)) then
             call handle_failure('colorize', mio_error_message(), stat, errmsg)
             return
+        end if
+        if (present(report)) report = rep
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Bake a field into a UV-mapped PNG texture (`field_data["texture:png"]`).
+    function mio_bake_texture(mesh, array, width, height, cmap, vmin, vmax, component, &
+                              image, report, stat, errmsg) result(out)
+        type(mio_mesh), intent(in) :: mesh
+        character(*), intent(in) :: array
+        integer, intent(in), optional :: width, height, component
+        character(*), intent(in), optional :: cmap
+        real(real64), intent(in), optional :: vmin, vmax
+        integer, allocatable, intent(out), optional :: image(:, :, :)
+        type(mio_bake_texture_report), intent(out), optional :: report
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(mio_bake_texture_opts_t) :: opts
+        type(mio_bake_texture_report) :: rep
+        character(kind=c_char, len=STRBUF_LEN), target :: buf_a, buf_c
+        integer(c_int8_t), allocatable, target :: raw(:)
+        type(c_ptr) :: img_ptr
+        integer(c_int64_t) :: w, h, ix, iy, ic, idx
+        if (c_sizeof(opts) /= 96_c_size_t .or. c_sizeof(rep) /= 56_c_size_t) then
+            write (error_unit, '(a)') 'meshio++: bake_texture layout mismatch'
+            error stop 1
+        end if
+        buf_a = trim(array)//c_null_char
+        opts%array = c_loc(buf_a(1:1))
+        if (present(width)) opts%width = int(width, c_int64_t)
+        if (present(height)) opts%height = int(height, c_int64_t)
+        if (present(cmap)) then
+            buf_c = trim(cmap)//c_null_char
+            opts%cmap = c_loc(buf_c(1:1))
+        end if
+        if (present(vmin)) then
+            opts%vmin = real(vmin, c_double)
+            opts%has_vmin = 1
+        end if
+        if (present(vmax)) then
+            opts%vmax = real(vmax, c_double)
+            opts%has_vmax = 1
+        end if
+        if (present(component)) opts%component = int(component, c_int64_t)
+        w = opts%width
+        h = opts%height
+        img_ptr = c_null_ptr
+        if (present(image) .and. w > 0_c_int64_t .and. h > 0_c_int64_t) then
+            allocate(raw(w * h * 4_c_int64_t))
+            img_ptr = c_loc(raw(1))
+        end if
+        out%handle = c_mio_bake_texture(mesh%handle, opts, img_ptr, rep)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('bake_texture', mio_error_message(), stat, errmsg)
+            return
+        end if
+        if (present(image) .and. allocated(raw)) then
+            allocate(image(4, w, h))
+            do iy = 1, h
+                do ix = 1, w
+                    do ic = 1, 4
+                        idx = ((iy - 1_c_int64_t) * w + (ix - 1_c_int64_t)) * 4_c_int64_t + ic
+                        image(ic, ix, iy) = iand(int(raw(idx)), 255)
+                    end do
+                end do
+            end do
         end if
         if (present(report)) report = rep
         call clear_status(stat, errmsg)

@@ -432,6 +432,15 @@ OP_TABLE = {
         "NanColor",
         "Component",
     ),
+    "BakeTexture": (
+        "Array",
+        "Width",
+        "Height",
+        "Cmap",
+        "VMin",
+        "VMax",
+        "Component",
+    ),
     "Snapshot": (
         "Path",
         "Width",
@@ -1601,6 +1610,13 @@ KEY_DEFAULTS = {
         ("Symmetric", "flag", False),
         ("Steps", "number", 0.0),
         ("NanColor", "text", "#808080"),
+        ("Component", "number", -1.0),
+    ),
+    "BakeTexture": (
+        ("Array", "text", ""),
+        ("Width", "number", 512.0),
+        ("Height", "number", 512.0),
+        ("Cmap", "text", "viridis"),
         ("Component", "number", -1.0),
     ),
     "Snapshot": (

@@ -327,7 +327,7 @@ Reopened: [`compute_sdf`](./sdf.md), [`voxelize`](./voxelize.md) and [`octree`](
 
 #### 2.4.8 Materials and textures: remaining
 
-A texture travels as `field_data["texture:png"]` through glTF (embedded as `baseColorTexture`, read back from the first image) and OBJ (`usemtl` groups as regions, `.mtl` `Kd` and `map_Kd`), and [`bake_texture`](./bake_texture.md) makes one from a field (core, Python, both CLIs, MCP), all in both engines. Still open: `bake_texture` in the C API, the flat bindings and the pipeline (checklist O steps 3, 4 and 6), and a `gltf-validator` and Blender check of a baked `.glb`. **S**
+A texture travels as `field_data["texture:png"]` through glTF (embedded as `baseColorTexture`, read back from the first image) and OBJ (`usemtl` groups as regions, `.mtl` `Kd` and `map_Kd`), and [`bake_texture`](./bake_texture.md) makes one from a field (core, Python, C API, Fortran, Julia, R, Octave/MATLAB, WASM, pipeline, both CLIs, MCP), all in both engines. Still open: a `gltf-validator` and Blender check of a baked `.glb`. **XS**
 
 #### 2.4.9 High-order spectral-element and flux-reconstruction formats (PyFR and Nek5000/NekRS)
 

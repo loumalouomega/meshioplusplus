@@ -234,6 +234,7 @@
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
+#include "meshioplusplus/operations/bake_texture.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"
@@ -10983,6 +10984,52 @@ val colorize_js(const val& rMeshObj, const val& rOptions) {
     });
 }
 
+val bake_texture_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::BakeTextureOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(
+                rOptions, "the bakeTexture options",
+                {"array", "width", "height", "cmap", "vmin", "vmax", "component"});
+            if (rOptions.hasOwnProperty("array"))
+                o.mArray = rOptions["array"].as<std::string>();
+            if (rOptions.hasOwnProperty("width"))
+                o.mWidth = static_cast<std::int64_t>(rOptions["width"].as<double>());
+            if (rOptions.hasOwnProperty("height"))
+                o.mHeight = static_cast<std::int64_t>(rOptions["height"].as<double>());
+            if (rOptions.hasOwnProperty("cmap"))
+                o.mCmap = rOptions["cmap"].as<std::string>();
+            if (rOptions.hasOwnProperty("vmin"))
+                o.mVMin = rOptions["vmin"].as<double>();
+            if (rOptions.hasOwnProperty("vmax"))
+                o.mVMax = rOptions["vmax"].as<double>();
+            if (rOptions.hasOwnProperty("component"))
+                o.mComponent = static_cast<std::int64_t>(rOptions["component"].as<double>());
+        }
+        meshioplusplus::BakeTextureResult r =
+            meshioplusplus::bake_texture(val_to_mesh(rMeshObj), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        val img = val::global("Uint8ClampedArray").new_(static_cast<std::size_t>(r.mImage.Size()));
+        if (r.mImage.Size() > 0) {
+            img.call<void>("set", val(emscripten::typed_memory_view(
+                                      r.mImage.Size(),
+                                      reinterpret_cast<const std::uint8_t*>(r.mImage.RawData()))));
+        }
+        out.set("image", img);
+        out.set("width", static_cast<double>(o.mWidth));
+        out.set("height", static_cast<double>(o.mHeight));
+        out.set("vmin", r.mVMin);
+        out.set("vmax", r.mVMax);
+        out.set("coveredPixels", static_cast<double>(r.mCoveredPixels));
+        val warns = val::array();
+        for (const std::string& w : r.mWarnings)
+            warns.call<void>("push", w);
+        out.set("warnings", warns);
+        return out;
+    });
+}
+
 // thickness (roadmap 3.1.4): wall thickness or clearance per facet by a ray
 // along its normal; options {other, direction ("auto" | "inward" |
 // "outward"), maxDistance, threshold, region, regionOther}, all optional.
@@ -12260,6 +12307,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("deviationRegions", &deviation_regions_js);
     emscripten::function("exaggerate", &exaggerate_js);
     emscripten::function("colorize", &colorize_js);
+    emscripten::function("bakeTexture", &bake_texture_js);
     emscripten::function("tetrahedralize", &tetrahedralize_js);
     emscripten::function("hasNetgen", &has_netgen_js);
     emscripten::function("hasMmg", &has_mmg_js);

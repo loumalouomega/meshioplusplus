@@ -1815,6 +1815,35 @@ function colorize(m::Mesh, field::AbstractString; cmap::AbstractString="viridis"
     (mesh=out, vmin=r.vmin, vmax=r.vmax, location=r.location == 1 ? "cell" : "point")
 end
 
+"""Bake a point or cell field into a UV-mapped PNG texture (`field_data["texture:png"]`)."""
+function bake_texture(m::Mesh, array::AbstractString; width::Integer=512, height::Integer=512,
+                      cmap::AbstractString="viridis", vmin=nothing, vmax=nothing, component=nothing)
+    w, h = Int64(width), Int64(height)
+    report = Ref{_CBakeTextureReport}()
+    ab = Vector{UInt8}(codeunits(String(array) * "\0"))
+    cb = Vector{UInt8}(codeunits(String(cmap) * "\0"))
+    image = w > 0 && h > 0 ? Array{UInt8,3}(undef, 4, w, h) : Array{UInt8,3}(undef, 4, 0, 0)
+    ptr = GC.@preserve ab cb image begin
+        opts = _CBakeTextureOpts(Cstring(pointer(ab)), w, h, Cstring(pointer(cb)),
+                                 vmin === nothing ? 0.0 : Float64(vmin),
+                                 vmax === nothing ? 0.0 : Float64(vmax),
+                                 component === nothing ? Int64(-1) : Int64(component),
+                                 vmin === nothing ? Int32(0) : Int32(1),
+                                 vmax === nothing ? Int32(0) : Int32(1), (0, 0, 0, 0))
+        img_ptr = isempty(image) ? Ptr{UInt8}(C_NULL) : pointer(image)
+        ccall(_sym(:mio_bake_texture), Ptr{Cvoid},
+              (Ptr{Cvoid}, Ref{_CBakeTextureOpts}, Ptr{UInt8}, Ref{_CBakeTextureReport}),
+              _handle(m), Ref(opts), img_ptr, report)
+    end
+    out = Mesh(_check_ptr(ptr))
+    r = report[]
+    ws = _getstring((buf, len) -> ccall(_sym(:mio_bake_texture_warnings), Int64,
+                                        (Ptr{UInt8}, Int64), buf, len))
+    warnings = isempty(ws) ? String[] : split(ws, '\n')
+    (mesh=out, image=image, vmin=r.vmin, vmax=r.vmax, covered_pixels=r.covered_pixels,
+     warnings=warnings)
+end
+
 """
     has_netgen() -> Bool
 

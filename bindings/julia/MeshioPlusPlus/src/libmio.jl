@@ -1292,6 +1292,28 @@ struct _CColorizeReport
     reserved::NTuple{4,Int64}
 end
 
+"""Mirror of C `mio_bake_texture_opts` (96 bytes)."""
+struct _CBakeTextureOpts
+    array::Cstring
+    width::Int64
+    height::Int64
+    cmap::Cstring
+    vmin::Cdouble
+    vmax::Cdouble
+    component::Int64
+    has_vmin::Int32
+    has_vmax::Int32
+    reserved::NTuple{4,Int64}
+end
+
+"""Mirror of C `mio_bake_texture_report` (56 bytes)."""
+struct _CBakeTextureReport
+    vmin::Cdouble
+    vmax::Cdouble
+    covered_pixels::Int64
+    reserved::NTuple{4,Int64}
+end
+
 """Mirror of C `mio_mirror_opts` (roadmap 3.2.5)."""
 struct _CMirrorOpts
     origin::NTuple{3,Cdouble}
@@ -3010,6 +3032,8 @@ function _check_abi_layout()
         error("meshio++: mio_exaggerate_opts / mio_colorize_opts layout mismatch")
     (sizeof(_CExaggerateReport) == 64 && sizeof(_CColorizeReport) == 56) ||
         error("meshio++: mio_exaggerate_report / mio_colorize_report layout mismatch")
+    (sizeof(Ptr{Cvoid}) != 8 || (sizeof(_CBakeTextureOpts) == 96 && sizeof(_CBakeTextureReport) == 56)) ||
+        error("meshio++: mio_bake_texture_opts / mio_bake_texture_report layout mismatch")
     (sizeof(_CDeviationReport) == 176 && fieldoffset(_CDeviationReport, 14) == 136) ||
         error("meshio++: mio_deviation_report layout mismatch ($(sizeof(_CDeviationReport)) bytes)")
     (sizeof(Ptr{Cvoid}) != 8 || (sizeof(_CTetrahedralizeOpts) == 80 &&

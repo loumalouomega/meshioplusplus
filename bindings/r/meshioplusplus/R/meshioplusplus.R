@@ -4400,6 +4400,21 @@ mio_colorize <- function(mesh, field, cmap = "viridis", vmin = NULL, vmax = NULL
         if (is.null(component)) -1 else as.numeric(component) - 1)
 }
 
+#' Bake a point or cell field into a UV-mapped PNG texture (`field_data["texture:png"]`).
+#' @export
+mio_bake_texture <- function(mesh, array, width = 512, height = 512,
+                             cmap = "viridis", vmin = NULL, vmax = NULL,
+                             component = NULL) {
+  comp <- if (is.null(component)) -1 else as.numeric(component) - 1
+  res <- .Call(R_mio_bake_texture, mesh, as.character(array),
+               as.numeric(width), as.numeric(height), as.character(cmap),
+               if (is.null(vmin)) NULL else as.numeric(vmin),
+               if (is.null(vmax)) NULL else as.numeric(vmax),
+               as.numeric(comp))
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
 mio_split_warnings_ <- function(text) {
   if (nzchar(text)) strsplit(text, "\n", fixed = TRUE)[[1]] else character(0)
 }

@@ -4554,6 +4554,7 @@ export interface MeshioPlusPlusModule {
    * @throws {Error} on a missing field, an unknown colormap or a bad option.
    */
   colorize(mesh: Mesh, options: ColorizeOptions): ColorizeResult;
+  bakeTexture(mesh: Mesh, options: { array: string; width?: number; height?: number; cmap?: string; vmin?: number; vmax?: number; component?: number }): { mesh: Mesh; image: Uint8ClampedArray; width: number; height: number; vmin: number; vmax: number; coveredPixels: number; warnings: string[] };
 
   /**
    * Fill a closed, manifold, consistently oriented triangle surface with
