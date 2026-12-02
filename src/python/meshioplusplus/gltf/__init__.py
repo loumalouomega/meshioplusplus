@@ -152,7 +152,10 @@ def read(filename, points_only=False, arrays=None, weld=False):
     ``weld=True`` merges vertices with identical positions (the writer splits
     one per smooth fan). The first image's bytes become
     ``field_data["texture:png"]`` (``texture:jpeg`` for a JPEG), undecoded. Draco
-    and meshopt compression are refused. Morph targets become
+    and meshopt compression are decoded by a core built with
+    ``MESHIOPLUSPLUS_WITH_DRACO`` / ``MESHIOPLUSPLUS_WITH_MESHOPT`` or, in the
+    Python twin, with the ``DracoPy`` / ``meshoptimizer`` packages, and refused
+    by name otherwise. Morph targets become
     ``point_data["gltf:morph:<k>"]`` (``POSITION`` displacements) with
     ``field_data["gltf:morph:weights"]``, and a weights animation
     ``field_data["gltf:morph:times"]`` and ``["gltf:morph:animation"]``, the

@@ -428,3 +428,194 @@ def test_morph_targets_under_a_node_transform_and_a_cubic_spline(tmp_path, capfd
     np.testing.assert_allclose(
         twin.field_data["gltf:morph:animation"], [[0.25], [0.75]]
     )
+
+
+# --------------------------------------------------------------------------- #
+# Draco and meshopt (files built at test time with each library's encoder)    #
+# --------------------------------------------------------------------------- #
+GRID_N = 6
+
+
+def _grid():
+    x, y = np.meshgrid(np.linspace(0, 1, GRID_N), np.linspace(0, 2, GRID_N))
+    z = 0.1 * np.sin(6 * x) * np.cos(4 * y)
+    pts = np.c_[x.ravel(), y.ravel(), z.ravel()].astype("<f4")
+    tris = []
+    for j in range(GRID_N - 1):
+        for i in range(GRID_N - 1):
+            a, b = j * GRID_N + i, j * GRID_N + i + 1
+            c, d = (j + 1) * GRID_N + i + 1, (j + 1) * GRID_N + i
+            tris += [[a, b, c], [a, c, d]]
+    return pts, np.asarray(tris, dtype="<u4")
+
+
+def _doc_file(tmp_path, doc, blobs, name="m.gltf"):
+    doc = {"asset": {"version": "2.0"}, **doc}
+    doc.setdefault("buffers", [])
+    for blob in blobs:
+        uri = "data:application/octet-stream;base64," + base64.b64encode(blob).decode()
+        doc["buffers"].append({"byteLength": len(blob), "uri": uri})
+    path = tmp_path / name
+    path.write_text(json.dumps(doc))
+    return path
+
+
+@pytest.mark.parametrize("index_mode", ["TRIANGLES", "INDICES"])
+@pytest.mark.parametrize("index_size", [2, 4])
+def test_meshopt_compressed_buffer_views(tmp_path, index_mode, index_size):
+    meshoptimizer = pytest.importorskip("meshoptimizer")
+    pts, tris = _grid()
+    field = np.linspace(-1, 1, len(pts)).astype("<f4")
+    encode = (
+        meshoptimizer.encode_index_buffer
+        if index_mode == "TRIANGLES"
+        else meshoptimizer.encode_index_sequence
+    )
+    vb = meshoptimizer.encode_vertex_buffer(pts, len(pts), 12)
+    fb = meshoptimizer.encode_vertex_buffer(field.reshape(-1, 1), len(pts), 4)
+    ib = encode(tris.reshape(-1), tris.size, len(pts))
+    blob, at = b"", []
+    for part in (vb, fb, ib):
+        at.append(len(blob))
+        blob += part + b"\0" * (-len(part) % 4)
+    n, ni = len(pts), tris.size
+
+    def view(offset, length, stride, at_, size, count, mode):
+        v = {"buffer": 0, "byteOffset": offset, "byteLength": length}
+        if mode == "ATTRIBUTES":
+            v["byteStride"] = stride
+        v["extensions"] = {
+            "EXT_meshopt_compression": {
+                "buffer": 1,
+                "byteOffset": at_,
+                "byteLength": size,
+                "byteStride": stride,
+                "count": count,
+                "mode": mode,
+            }
+        }
+        return v
+
+    doc = {
+        "extensionsUsed": ["EXT_meshopt_compression"],
+        "extensionsRequired": ["EXT_meshopt_compression"],
+        "meshes": [
+            {
+                "primitives": [
+                    {"attributes": {"POSITION": 0, "_TEMP": 1}, "indices": 2, "mode": 4}
+                ]
+            }
+        ],
+        "nodes": [{"mesh": 0}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": n, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5126, "count": n, "type": "SCALAR"},
+            {
+                "bufferView": 2,
+                "componentType": 5123 if index_size == 2 else 5125,
+                "count": ni,
+                "type": "SCALAR",
+            },
+        ],
+        "bufferViews": [
+            view(0, 12 * n, 12, at[0], len(vb), n, "ATTRIBUTES"),
+            view(12 * n, 4 * n, 4, at[1], len(fb), n, "ATTRIBUTES"),
+            view(16 * n, index_size * ni, index_size, at[2], len(ib), ni, index_mode),
+        ],
+        "buffers": [
+            {
+                "byteLength": 16 * n + index_size * ni,
+                "extensions": {"EXT_meshopt_compression": {"fallback": True}},
+            }
+        ],
+    }
+    path = _doc_file(tmp_path, doc, [blob])
+    if not getattr(mio._core, "__has_meshopt__", False):
+        twin = _gltf_read.read(str(path))
+        np.testing.assert_array_equal(twin.points, pts)
+        return
+    mesh = both(path)
+    np.testing.assert_array_equal(mesh.points, pts)
+    np.testing.assert_array_equal(mesh.cells[0].data, tris)
+    np.testing.assert_array_equal(mesh.point_data["TEMP"], field)
+
+
+def test_a_meshopt_fallback_buffer_is_never_read(tmp_path):
+    doc = {
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "nodes": [{"mesh": 0}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3"}
+        ],
+        "bufferViews": [{"buffer": 0, "byteLength": 12}],
+        "buffers": [
+            {
+                "byteLength": 12,
+                "extensions": {"EXT_meshopt_compression": {"fallback": True}},
+            }
+        ],
+    }
+    path = _doc_file(tmp_path, doc, [])
+    for reader in (mio.gltf.read, _gltf_read.read):
+        with pytest.raises(ReadError, match="fallback"):
+            reader(str(path))
+
+
+@pytest.mark.parametrize("points_only", [False, True])
+def test_draco_compressed_primitives(tmp_path, points_only):
+    DracoPy = pytest.importorskip("DracoPy")
+    pts, tris = _grid()
+    colors = (np.linspace(0, 255, len(pts) * 3) % 256).astype("u1").reshape(-1, 3)
+    if points_only:
+        blob = DracoPy.encode(pts, colors=colors, quantization_bits=14)
+    else:
+        blob = DracoPy.encode(pts, tris, colors=colors, quantization_bits=14)
+    decoded = DracoPy.decode(blob)
+    ids = {a["attribute_type"]: a["unique_id"] for a in decoded.attributes}
+    npts = len(np.asarray(decoded.points).reshape(-1, 3))
+    prim = {
+        "attributes": {"POSITION": 0, "COLOR_0": 1},
+        "mode": 0 if points_only else 4,
+        "extensions": {
+            "KHR_draco_mesh_compression": {
+                "bufferView": 0,
+                "attributes": {"POSITION": ids[0], "COLOR_0": ids[2]},
+            }
+        },
+    }
+    if not points_only:
+        prim["indices"] = 2
+    doc = {
+        "extensionsUsed": ["KHR_draco_mesh_compression"],
+        "extensionsRequired": ["KHR_draco_mesh_compression"],
+        "meshes": [{"primitives": [prim]}],
+        "nodes": [{"mesh": 0}],
+        "accessors": [
+            {"componentType": 5126, "count": npts, "type": "VEC3"},
+            {"componentType": 5121, "normalized": True, "count": npts, "type": "VEC3"},
+            {"componentType": 5125, "count": tris.size, "type": "SCALAR"},
+        ],
+        "bufferViews": [{"buffer": 0, "byteLength": len(blob)}],
+    }
+    path = _doc_file(tmp_path, doc, [blob])
+    mesh = both(path) if getattr(mio._core, "__has_draco__", False) else None
+    twin = _gltf_read.read(str(path))
+    for m in [twin] + ([mesh] if mesh is not None else []):
+        if points_only:
+            assert m.cells[0].type == "vertex" and len(m.cells[0].data) == npts
+        else:
+            assert m.cells[0].type == "triangle" and len(m.cells[0].data) == len(tris)
+            # the triangles are the source ones, up to Draco's point order
+            got = np.sort(
+                np.sort(m.points[m.cells[0].data].reshape(-1, 9), axis=1), axis=0
+            )
+            want = np.sort(np.sort(pts[tris].reshape(-1, 9), axis=1), axis=0)
+            np.testing.assert_allclose(got, want, atol=1e-3)
+        np.testing.assert_allclose(
+            np.sort(m.points, axis=0), np.sort(pts, axis=0), atol=1e-3
+        )
+        # normalized uint8 colours, each on the point it was encoded with
+        src = [int(np.argmin(((pts - p) ** 2).sum(axis=1))) for p in m.points]
+        np.testing.assert_allclose(
+            m.point_data["gltf:color"] * 255.0, colors[src], atol=1e-9
+        )

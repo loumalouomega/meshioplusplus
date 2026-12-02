@@ -2278,6 +2278,16 @@ PYBIND11_MODULE(_core, m) {
 #else
     m.attr("__has_lzma__") = false;
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+    m.attr("__has_draco__") = true;
+#else
+    m.attr("__has_draco__") = false;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    m.attr("__has_meshopt__") = true;
+#else
+    m.attr("__has_meshopt__") = false;
+#endif
 #ifdef MESHIOPLUSPLUS_HAS_KAHIP
     m.attr("__has_kahip__") = true;
 #else

@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,15 @@
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/region.hpp"
 #include "mesh_fixtures.hpp"
+
+// External includes (the optional glTF decoders, whose encoders build the inputs)
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+#include <draco/compression/encode.h>
+#include <draco/mesh/triangle_soup_mesh_builder.h>
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+#include <meshoptimizer.h>
+#endif
 
 using namespace meshioplusplus;
 
@@ -550,4 +560,137 @@ TEST(GltfRead, RoundTripsMorphTargetsAndTheirWeightsAnimation) {
         EXPECT_EQ(r.FieldData("gltf:morph:animation").As<double>()[1], 1.0);
         std::remove(path.c_str());
     }
+}
+
+namespace {
+
+// A text .gltf whose buffers are @p rBuffersJson, the first holding @p rBin.
+std::string write_gltf_doc(const std::string& rBin, const std::string& rBody,
+                           const std::string& rExtraBuffers) {
+    const std::string uri =
+        "data:application/octet-stream;base64," +
+        detail::b64encode(reinterpret_cast<const unsigned char*>(rBin.data()), rBin.size());
+    const std::string path = mt::temp_path(".gltf");
+    std::ofstream f(path, std::ios::binary);
+    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody << ",\"buffers\":[{\"byteLength\":"
+      << rBin.size() << ",\"uri\":\"" << uri << "\"}" << rExtraBuffers << "]}";
+    return path;
+}
+
+}  // namespace
+
+TEST(GltfRead, DecodesMeshoptBufferViews) {
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+    GTEST_SKIP() << "build has no meshoptimizer";
+#else
+    const std::vector<float> pts = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0.5F};
+    const std::vector<unsigned int> idx = {0, 1, 2, 0, 2, 3};
+    const std::vector<float> field = {0.125F, -3.5F, 1000.0F, 0.0F};
+    std::vector<unsigned char> filtered(16);
+    meshopt_encodeFilterExp(filtered.data(), 4, 4, 15, field.data(), meshopt_EncodeExpSeparate);
+    auto encode_vertices = [](const void* pData, std::size_t Count, std::size_t Size) {
+        std::vector<unsigned char> out(meshopt_encodeVertexBufferBound(Count, Size));
+        out.resize(meshopt_encodeVertexBuffer(out.data(), out.size(), pData, Count, Size));
+        return std::string(out.begin(), out.end());
+    };
+    const std::string vb = encode_vertices(pts.data(), 4, 12);
+    const std::string fb = encode_vertices(filtered.data(), 4, 4);
+    std::vector<unsigned char> ibv(meshopt_encodeIndexBufferBound(6, 4));
+    ibv.resize(meshopt_encodeIndexBuffer(ibv.data(), ibv.size(), idx.data(), 6));
+    const std::string ib(ibv.begin(), ibv.end());
+    std::string bin;
+    std::vector<std::size_t> at;
+    for (const std::string* part : {&vb, &fb, &ib}) {
+        at.push_back(bin.size());
+        bin += *part;
+        bin.append((4 - bin.size() % 4) % 4, '\0');
+    }
+    auto view = [&](int Offset, int Length, int Stride, std::size_t At, std::size_t Size,
+                    int Count, const char* pMode, const char* pFilter, bool Attr) {
+        std::ostringstream v;
+        v << "{\"buffer\":1,\"byteOffset\":" << Offset << ",\"byteLength\":" << Length;
+        if (Attr)
+            v << ",\"byteStride\":" << Stride;
+        v << ",\"extensions\":{\"EXT_meshopt_compression\":{\"buffer\":0,\"byteOffset\":" << At
+          << ",\"byteLength\":" << Size << ",\"byteStride\":" << Stride << ",\"count\":" << Count
+          << ",\"mode\":\"" << pMode << "\",\"filter\":\"" << pFilter << "\"}}}";
+        return v.str();
+    };
+    const std::string body =
+        "\"extensionsRequired\":[\"EXT_meshopt_compression\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"_F\":1},"
+        "\"indices\":2}]}],\"nodes\":[{\"mesh\":0}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":"
+        "\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":"
+        "\"SCALAR\"},{\"bufferView\":2,\"componentType\":5125,\"count\":6,\"type\":"
+        "\"SCALAR\"}],\"bufferViews\":[" +
+        view(0, 48, 12, at[0], vb.size(), 4, "ATTRIBUTES", "NONE", true) + "," +
+        view(48, 16, 4, at[1], fb.size(), 4, "ATTRIBUTES", "EXPONENTIAL", true) + "," +
+        view(64, 24, 4, at[2], ib.size(), 6, "TRIANGLES", "NONE", false) + "]";
+    const std::string path = write_gltf_doc(
+        bin, body,
+        ",{\"byteLength\":88,\"extensions\":{\"EXT_meshopt_compression\":{\"fallback\":true}}}");
+    const Mesh r = read_gltf(path);
+    ASSERT_EQ(r.NumPoints(), 4u);
+    for (std::size_t i = 0; i < 12; ++i)
+        EXPECT_EQ(r.Points().As<double>()[i], static_cast<double>(pts[i]));
+    ASSERT_EQ(r.NumCellBlocks(), 1u);
+    for (std::size_t i = 0; i < 6; ++i)
+        EXPECT_EQ(r.Cells(0).Data().As<std::int64_t>()[i], static_cast<std::int64_t>(idx[i]));
+    ASSERT_TRUE(r.HasPointData("F"));
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_NEAR(r.PointData("F").As<double>()[i], field[i], 1e-3 * (1 + std::abs(field[i])));
+    std::remove(path.c_str());
+#endif
+}
+
+TEST(GltfRead, DecodesDracoPrimitives) {
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+    GTEST_SKIP() << "build has no Draco";
+#else
+    const float p[4][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0.5F}};
+    const int tris[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    draco::TriangleSoupMeshBuilder builder;
+    builder.Start(2);
+    const int pos = builder.AddAttribute(draco::GeometryAttribute::POSITION, 3, draco::DT_FLOAT32);
+    for (int f = 0; f < 2; ++f)
+        builder.SetAttributeValuesForFace(pos, draco::FaceIndex(f), p[tris[f][0]], p[tris[f][1]],
+                                          p[tris[f][2]]);
+    const std::unique_ptr<draco::Mesh> mesh = builder.Finalize();
+    ASSERT_NE(mesh, nullptr);
+    draco::Encoder encoder;
+    encoder.SetAttributeQuantization(draco::GeometryAttribute::POSITION, 16);
+    draco::EncoderBuffer buffer;
+    ASSERT_TRUE(encoder.EncodeMeshToBuffer(*mesh, &buffer).ok());
+    const std::string bin(buffer.data(), buffer.size());
+    const unsigned uid = mesh->attribute(pos)->unique_id();
+    const std::string body =
+        "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,"
+        "\"extensions\":{\"KHR_draco_mesh_compression\":{\"bufferView\":0,\"attributes\":{"
+        "\"POSITION\":" +
+        std::to_string(uid) +
+        "}}}}]}],\"nodes\":[{\"mesh\":0}],\"accessors\":[{\"componentType\":5126,\"count\":4,"
+        "\"type\":\"VEC3\"},{\"componentType\":5125,\"count\":6,\"type\":\"SCALAR\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":" +
+        std::to_string(bin.size()) + "}]";
+    const std::string path = write_gltf_doc(bin, body, "");
+    GltfReadOptions weld;
+    weld.mWeld = true;
+    const Mesh r = read_gltf(path, weld);
+    ASSERT_EQ(r.NumPoints(), 4u);
+    ASSERT_EQ(r.NumCellBlocks(), 1u);
+    EXPECT_EQ(r.Cells(0).Type(), "triangle");
+    EXPECT_EQ(r.Cells(0).NumCells(), 2u);
+    // every source point comes back, within the 16-bit quantization
+    const double* q = r.Points().As<double>();
+    for (const auto& src : p) {
+        bool found = false;
+        for (std::size_t i = 0; i < 4 && !found; ++i)
+            found = std::abs(q[i * 3] - src[0]) < 1e-4 && std::abs(q[i * 3 + 1] - src[1]) < 1e-4 &&
+                    std::abs(q[i * 3 + 2] - src[2]) < 1e-4;
+        EXPECT_TRUE(found);
+    }
+    std::remove(path.c_str());
+#endif
 }

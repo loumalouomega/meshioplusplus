@@ -197,6 +197,11 @@ def _buffers(root, binary, directory):
         b = _object(b, f"buffers[{i}]")
         length = _uint_or(b, "byteLength", 0, "buffer")
         uri = b.get("uri")
+        ext = b.get("extensions")
+        mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+        if uri is None and isinstance(mx, dict) and mx.get("fallback") is True:
+            out.append(None)  # a meshopt fallback buffer: no bytes
+            continue
         if uri is None:
             if i != 0 or binary is None:
                 _fail(f"buffer {i} has no uri and no GLB BIN chunk")
@@ -220,15 +225,21 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
         _fail("a bufferView index is out of range")
     v = _object(views[view], f"bufferViews[{view}]")
     ext = v.get("extensions")
-    if isinstance(ext, dict) and "EXT_meshopt_compression" in ext:
-        _fail("EXT_meshopt_compression is not supported")
-    buffer = _uint_or(v, "buffer", -1, "bufferView")
-    if buffer < 0 or buffer >= len(ctx.buffers):
-        _fail("a bufferView names a buffer that does not exist")
-    offset = _uint_or(v, "byteOffset", 0, "bufferView")
-    length = _uint_or(v, "byteLength", 0, "bufferView")
-    if offset + length > len(ctx.buffers[buffer]):
-        _fail("a bufferView runs past the end of its buffer")
+    mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+    if mx is not None:
+        data = _meshopt_view(ctx, view, _object(mx, "EXT_meshopt_compression"))
+        offset, length = 0, len(data)
+    else:
+        buffer = _uint_or(v, "buffer", -1, "bufferView")
+        if buffer < 0 or buffer >= len(ctx.buffers):
+            _fail("a bufferView names a buffer that does not exist")
+        data = ctx.buffers[buffer]
+        if data is None:
+            _fail("a bufferView reads a meshopt fallback buffer, which holds no data")
+        offset = _uint_or(v, "byteOffset", 0, "bufferView")
+        length = _uint_or(v, "byteLength", 0, "bufferView")
+        if offset + length > len(data):
+            _fail("a bufferView runs past the end of its buffer")
     stride = elem_size
     if use_view_stride:
         s = _uint_or(v, "byteStride", 0, "bufferView")
@@ -238,7 +249,154 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
             stride = s
     if count > 0 and byte_offset + (count - 1) * stride + elem_size > length:
         _fail("an accessor runs past the end of its bufferView")
-    return ctx.buffers[buffer], offset + byte_offset, stride
+    return data, offset + byte_offset, stride
+
+
+def _meshopt_view(ctx, view, ext):
+    """A buffer view compressed with EXT_meshopt_compression, decoded once.
+
+    Uses the ``meshoptimizer`` package (twin of ``gltfr_meshopt_view``); only
+    its float32 vertex path and its uint32 index buffers, whose allocations
+    hold the decoded bytes, are called.
+    """
+    if view in ctx.decoded:
+        return ctx.decoded[view]
+    try:
+        import meshoptimizer
+    except ImportError:
+        _fail(
+            "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+            "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
+        )
+    buffer = _uint_or(ext, "buffer", -1, "EXT_meshopt_compression")
+    if buffer < 0 or buffer >= len(ctx.buffers) or ctx.buffers[buffer] is None:
+        _fail("a meshopt buffer view names no buffer with data")
+    offset = _uint_or(ext, "byteOffset", 0, "EXT_meshopt_compression")
+    length = _uint_or(ext, "byteLength", 0, "EXT_meshopt_compression")
+    stride = _uint_or(ext, "byteStride", 0, "EXT_meshopt_compression")
+    count = _uint_or(ext, "count", 0, "EXT_meshopt_compression")
+    src = ctx.buffers[buffer]
+    if offset > len(src) or length > len(src) - offset:
+        _fail("a meshopt buffer view runs past the end of its buffer")
+    if count > _MAX_COUNT or stride == 0 or stride > 256:
+        _fail("a meshopt buffer view has a count or byteStride out of range")
+    mode = ext.get("mode")
+    mode = mode if isinstance(mode, str) else ""
+    filt = ext.get("filter")
+    filt = filt if isinstance(filt, str) else "NONE"
+    data = bytes(src[offset : offset + length])
+    try:
+        if mode == "ATTRIBUTES":
+            if stride % 4:
+                _fail("a meshopt ATTRIBUTES byteStride is not a multiple of 4")
+            out = np.zeros(count * stride, dtype=np.uint8)
+            if count:
+                out = meshoptimizer.decode_vertex_buffer(count, stride, data)
+                out = np.ascontiguousarray(out).view(np.uint8).reshape(-1)
+        elif mode in ("TRIANGLES", "INDICES"):
+            if stride not in (2, 4):
+                _fail("a meshopt index byteStride is not 2 or 4")
+            if mode == "TRIANGLES" and count % 3:
+                _fail("a meshopt TRIANGLES count is not a multiple of 3")
+            out = np.zeros(count * stride, dtype=np.uint8)
+            if count:
+                fn = (
+                    meshoptimizer.decode_index_buffer
+                    if mode == "TRIANGLES"
+                    else meshoptimizer.decode_index_sequence
+                )
+                idx = np.ascontiguousarray(fn(count, stride, data), dtype=np.uint32)
+                # the decoder packs 2-byte indices at the start of its buffer
+                out = idx.view(np.uint8)[: count * stride].copy()
+        else:
+            _fail(f"unknown meshopt mode '{mode}'")
+        if filt != "NONE":
+            if mode != "ATTRIBUTES":
+                _fail("a meshopt filter on index data")
+            if filt == "OCTAHEDRAL" and stride in (4, 8):
+                out = meshoptimizer.decode_filter_oct(out, count, stride)
+            elif filt == "QUATERNION" and stride == 8:
+                out = meshoptimizer.decode_filter_quat(out, count, stride)
+            elif filt == "EXPONENTIAL":
+                out = meshoptimizer.decode_filter_exp(out, count, stride)
+            else:
+                _fail(f"meshopt filter '{filt}' does not fit a byteStride of {stride}")
+    except (RuntimeError, ValueError) as exc:
+        if isinstance(exc, ReadError):
+            raise
+        _fail("a meshopt buffer view does not decode")
+    ctx.decoded[view] = out.tobytes()
+    return ctx.decoded[view]
+
+
+def _draco(ctx, ext, attrs):
+    """A KHR_draco_mesh_compression primitive, decoded with DracoPy.
+
+    Returns (number of points, triangle list or None, {semantic: _Accessor});
+    twin of ``gltfr_draco``.
+    """
+    try:
+        import DracoPy
+    except ImportError:
+        _fail(
+            "KHR_draco_mesh_compression needs the DracoPy package (or a core built "
+            "with MESHIOPLUSPLUS_WITH_DRACO)"
+        )
+    if "bufferView" not in ext:
+        _fail("KHR_draco_mesh_compression has no bufferView")
+    vi = _uint(ext["bufferView"], "KHR_draco_mesh_compression.bufferView")
+    views = _list(ctx.root, "bufferViews")
+    if vi >= len(views):
+        _fail("a bufferView index is out of range")
+    length = _uint_or(_object(views[vi], "bufferView"), "byteLength", 0, "bufferView")
+    buf, offset, _ = _span(ctx, vi, 0, 1, length, False)
+    try:
+        cloud = DracoPy.decode(bytes(buf[offset : offset + length]))
+    except Exception as exc:  # DracoPy raises its own failure types
+        _fail(f"a Draco buffer does not decode: {exc}")
+    npoints = len(np.asarray(cloud.points).reshape(-1, 3))
+    if npoints > _MAX_COUNT:
+        _fail("a Draco buffer holds too many points")
+    faces = getattr(cloud, "faces", None)
+    index = np.asarray(faces, dtype=np.int64).reshape(-1) if faces is not None else None
+    out = {}
+    accessors = _list(ctx.root, "accessors")
+    ids = _object(ext.get("attributes"), "KHR_draco_mesh_compression.attributes")
+    for key, uid in ids.items():
+        if key not in attrs:
+            continue
+        attr = cloud.get_attribute_by_unique_id(_uint(uid, "Draco attribute id"))
+        if attr is None:
+            _fail(f"the Draco buffer has no attribute for {key}")
+        ai = _uint(attrs[key], key)
+        if ai >= len(accessors):
+            _fail("an accessor index is out of range")
+        a = _object(accessors[ai], "accessor")
+        kind = a.get("type")
+        if not isinstance(kind, str):
+            _fail("an accessor has no type")
+        if kind not in _TYPES:
+            _fail(f"unknown accessor type '{kind}'")
+        acc = _Accessor()
+        acc.ncomp = _TYPES[kind]
+        acc.component_type = _uint_or(a, "componentType", 0, "accessor")
+        if acc.component_type not in _DTYPES:
+            _fail(f"unknown componentType {acc.component_type}")
+        name = a.get("name")
+        acc.name = name if isinstance(name, str) else ""
+        if attr["num_components"] != acc.ncomp:
+            _fail(
+                f"the Draco attribute for {key} has {attr['num_components']} "
+                f"components, its accessor {acc.ncomp}"
+            )
+        raw = np.asarray(attr["data"])
+        acc.count = npoints
+        values = raw.astype(np.float64).reshape(npoints, acc.ncomp)
+        if a.get("normalized") is True and raw.dtype.kind != "f":
+            values = _normalize(values, acc.component_type)
+        acc.values = values
+        out[key] = acc
+    return npoints, index, out
 
 
 def _normalize(values, component_type):
@@ -461,9 +619,6 @@ def _field_name(attr, accessor, mode):
 
 
 def _primitive(ctx, prim, world, offset, region, state):
-    ext = prim.get("extensions")
-    if isinstance(ext, dict) and "KHR_draco_mesh_compression" in ext:
-        _fail("KHR_draco_mesh_compression is not supported")
     mode = _uint_or(prim, "mode", 4, "primitive")
     if mode > 6:
         _fail(f"unknown primitive mode {mode}")
@@ -473,7 +628,20 @@ def _primitive(ctx, prim, world, offset, region, state):
             state.warned.add("noposition")
             warn("gltf: a primitive without POSITION is skipped.")
         return
-    pos = _read_accessor(ctx, _uint(attrs["POSITION"], "POSITION"))
+    # A Draco primitive decodes its own points, triangles and attributes.
+    draco = None
+    ext = prim.get("extensions")
+    if isinstance(ext, dict) and "KHR_draco_mesh_compression" in ext:
+        if mode not in (0, 4, 5):
+            _fail("a Draco primitive is not POINTS, TRIANGLES or TRIANGLE_STRIP")
+        draco = _draco(ctx, _object(ext["KHR_draco_mesh_compression"], "draco"), attrs)
+
+    def accessor(key, ref):
+        if draco is not None and key in draco[2]:
+            return draco[2][key]
+        return _read_accessor(ctx, _uint(ref, key))
+
+    pos = accessor("POSITION", attrs["POSITION"])
     if pos.ncomp != 3:
         _fail("POSITION is not VEC3")
     nv = pos.count
@@ -481,7 +649,16 @@ def _primitive(ctx, prim, world, offset, region, state):
     if base + nv > _MAX_COUNT:
         _fail("the file holds too many vertices")
 
-    if "indices" in prim:
+    if draco is not None and mode != 0:
+        if draco[1] is None:
+            _fail("a Draco TRIANGLES primitive decodes to a point cloud")
+        index = draco[1]
+        if index.size and index.max() >= nv:
+            _fail("an index is out of range")
+        mode = 4  # Draco gives a triangle list
+    elif draco is not None:
+        index = np.arange(nv, dtype=np.int64)
+    elif "indices" in prim:
         acc = _read_accessor(ctx, _uint(prim["indices"], "indices"))
         if acc.ncomp != 1 or acc.component_type not in (5121, 5123, 5125):
             _fail("indices must be unsigned SCALAR")
@@ -509,7 +686,7 @@ def _primitive(ctx, prim, world, offset, region, state):
                 key[0] != "_" and key not in ("COLOR_0", "NORMAL", "TEXCOORD_0")
             ):
                 continue
-            acc = _read_accessor(ctx, _uint(ref, key))
+            acc = accessor(key, ref)
             if acc.count != nv:
                 _fail(f"attribute {key} does not have one value per vertex")
             name = _field_name(key, acc, mode)
@@ -649,18 +826,33 @@ def _walk(ctx, node_index, parent, offset, visited, state):
             _walk(ctx, _uint(c, "node.children"), world, offset, visited, state)
 
 
+def _importable(module):
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
 class _Ctx:
     def __init__(self, root, buffers):
         self.root = root
         self.buffers = buffers
+        self.decoded = {}  # meshopt buffer views, by index
 
 
 def read(filename, points_only=False, arrays=None, weld=False):
     """Read a glTF 2.0 / GLB file (the Python twin of ``read_gltf``)."""
     root, binary, directory = _load(filename)
     for ext in _list(root, "extensionsRequired"):
-        if ext in ("KHR_draco_mesh_compression", "EXT_meshopt_compression"):
-            _fail(f"{ext} is not supported")
+        if ext == "KHR_draco_mesh_compression" and not _importable("DracoPy"):
+            _fail(
+                "KHR_draco_mesh_compression needs the DracoPy package (or a core "
+                "built with MESHIOPLUSPLUS_WITH_DRACO)"
+            )
+        if ext == "EXT_meshopt_compression" and not _importable("meshoptimizer"):
+            _fail(
+                "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+                "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
+            )
     ctx = _Ctx(root, _buffers(root, binary, directory))
     state = _State(not points_only and arrays != [], arrays)
     if arrays is not None:
