@@ -1880,6 +1880,195 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
     return pts;
 }
 
+/// Floor division (an AMR box's cell index can be negative).
+std::int64_t vtkhdf_floor_div(std::int64_t A, std::int64_t B) {
+    const std::int64_t q = A / B;
+    return (A % B != 0 && ((A < 0) != (B < 0))) ? q - 1 : q;
+}
+
+// An `OverlappingAMR` file, as vtkHDFReader reads it: per `Level<k>` group its `Spacing`
+// and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a
+// lattice at `Origin + lo * Spacing` with its own nodes, and the level's arrays
+// concatenated box after box. One block per level, `vtkhdf:amr:level` per cell and the
+// `vtkhdf:amr:blanked` mask (uint8) of the cells a finer level's box covers. Twin of the
+// Python `_read_amr`.
+Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
+    if (h5::exists(Root, "Steps"))
+        throw ReadError("meshio++: vtkhdf: a transient OverlappingAMR file is not read");
+    if (rOpts.mTimeStep != 0 && rOpts.mTimeStep != -1)
+        throw ReadError("meshio++: vtkhdf: time_step " + std::to_string(rOpts.mTimeStep) +
+                        " is out of range; the file has 1 step(s)");
+    if (!h5::has_attr(Root, "Origin"))
+        throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Origin attribute");
+    const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
+    struct Level {
+        std::string mName;
+        std::vector<std::array<std::int64_t, 6>> mBoxes;
+        std::vector<double> mSpacing;
+    };
+    std::vector<Level> levels;
+    while (h5::exists(Root, "Level" + std::to_string(levels.size()))) {
+        Level lv;
+        lv.mName = "Level" + std::to_string(levels.size());
+        h5::Hid g = h5::open_group(Root, lv.mName);
+        if (!h5::has_attr(g, "Spacing") || !h5::exists(g, "AMRBox"))
+            throw ReadError("meshio++: vtkhdf: " + lv.mName +
+                            " needs a Spacing attribute and an AMRBox dataset");
+        lv.mSpacing = vtkhdf_attr_doubles(g, "Spacing");
+        const NDArray raw = h5::read_dataset(g, "AMRBox");
+        if (raw.Size() % 6 != 0 || lv.mSpacing.size() != 3)
+            throw ReadError("meshio++: vtkhdf: " + lv.mName + "/AMRBox is not a multiple of 6");
+        for (std::size_t b = 0; b < raw.Size() / 6; ++b) {
+            std::array<std::int64_t, 6> box{};
+            for (std::size_t c = 0; c < 6; ++c)
+                box[c] = detail::read_int(raw, (b * 6) + c);
+            lv.mBoxes.push_back(box);
+        }
+        levels.push_back(std::move(lv));
+    }
+    if (levels.empty() || origin.size() != 3)
+        throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin");
+
+    std::vector<double> pts;
+    Mesh mesh;
+    std::vector<NDArray> level_of, blanked;
+    std::map<std::string, std::map<std::size_t, NDArray>> point_arrays, cell_arrays;
+    std::vector<std::size_t> nodes_per_level, cells_per_level;
+    std::int64_t offset = 0;
+    std::vector<std::pair<std::string, std::vector<std::int64_t>>> blocks;
+    std::vector<std::size_t> block_width;
+    for (std::size_t L = 0; L < levels.size(); ++L) {
+        const Level& lv = levels[L];
+        std::array<std::int64_t, 3> ratio{1, 1, 1};
+        if (L + 1 < levels.size())
+            for (std::size_t a = 0; a < 3; ++a)
+                ratio[a] = std::max<std::int64_t>(
+                    std::llround(lv.mSpacing[a] / levels[L + 1].mSpacing[a]), 1);
+        std::string type;
+        std::vector<std::int64_t> conn;
+        std::vector<std::uint8_t> mask;
+        std::size_t width = 0, nodes_here = 0;
+        for (const auto& box : lv.mBoxes) {
+            std::array<std::int64_t, 3> lo{box[0], box[2], box[4]}, cells{}, nodes{};
+            for (std::size_t a = 0; a < 3; ++a) {
+                cells[a] = std::max<std::int64_t>(box[(2 * a) + 1] - box[2 * a] + 1, 0);
+                nodes[a] = cells[a] + 1;
+            }
+            for (std::int64_t k = 0; k < nodes[2]; ++k)
+                for (std::int64_t j = 0; j < nodes[1]; ++j)
+                    for (std::int64_t i = 0; i < nodes[0]; ++i) {
+                        const std::int64_t idx[3] = {i, j, k};
+                        for (std::size_t a = 0; a < 3; ++a)
+                            pts.push_back(origin[a] +
+                                          static_cast<double>(lo[a] + idx[a]) * lv.mSpacing[a]);
+                    }
+            std::string box_type;
+            std::vector<std::int64_t> box_conn;
+            std::size_t npc = 0;
+            detail::lattice_cells(nodes[0], nodes[1], nodes[2], box_type, box_conn, npc);
+            if (!type.empty() && box_type != type)
+                throw ReadError("meshio++: vtkhdf: " + lv.mName +
+                                " mixes boxes of different dimensions");
+            type = box_type;
+            width = npc;
+            for (const std::int64_t c : box_conn)
+                conn.push_back(c + offset);
+            const std::int64_t box_nodes = nodes[0] * nodes[1] * nodes[2];
+            offset += box_nodes;
+            nodes_here += static_cast<std::size_t>(box_nodes);
+            const std::array<std::int64_t, 3> cn{std::max<std::int64_t>(cells[0], 1),
+                                                 std::max<std::int64_t>(cells[1], 1),
+                                                 std::max<std::int64_t>(cells[2], 1)};
+            for (std::int64_t k = 0; k < cn[2]; ++k)
+                for (std::int64_t j = 0; j < cn[1]; ++j)
+                    for (std::int64_t i = 0; i < cn[0]; ++i) {
+                        const std::int64_t c[3] = {lo[0] + i, lo[1] + j, lo[2] + k};
+                        bool covered = false;
+                        if (L + 1 < levels.size())
+                            for (const auto& fine : levels[L + 1].mBoxes) {
+                                bool in = true;
+                                for (std::size_t a = 0; a < 3 && in; ++a) {
+                                    const std::int64_t flo =
+                                        vtkhdf_floor_div(fine[2 * a], ratio[a]);
+                                    const std::int64_t fhi =
+                                        vtkhdf_floor_div(fine[(2 * a) + 1], ratio[a]);
+                                    in = c[a] >= flo && c[a] <= fhi;
+                                }
+                                covered = covered || in;
+                            }
+                        mask.push_back(covered ? 1 : 0);
+                    }
+        }
+        const std::size_t ncells = width ? conn.size() / width : 0;
+        blocks.emplace_back(type.empty() ? "hexahedron" : type, std::move(conn));
+        block_width.push_back(width ? width : 8);
+        nodes_per_level.push_back(nodes_here);
+        cells_per_level.push_back(ncells);
+        NDArray lvl(DType::Int64, {ncells});
+        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(L));
+        level_of.push_back(std::move(lvl));
+        NDArray bl(DType::UInt8, {mask.size()});
+        std::copy(mask.begin(), mask.end(), bl.As<std::uint8_t>());
+        blanked.push_back(std::move(bl));
+        h5::Hid g = h5::open_group(Root, lv.mName);
+        for (const auto& [group, rows] : {std::make_pair(std::string("PointData"), nodes_here),
+                                          std::make_pair(std::string("CellData"), ncells)}) {
+            if (!rOpts.WantsAnyData() || !h5::exists(g, group))
+                continue;
+            for (const auto& name : vtkhdf_dataset_names(g, group)) {
+                if (!rOpts.WantsArray(name))
+                    continue;
+                h5::Hid sub = h5::open_group(g, group);
+                NDArray data = h5::read_dataset(sub, name);
+                if (data.Shape().empty() || data.Shape()[0] != rows)
+                    throw ReadError("meshio++: vtkhdf: " + lv.mName + "/" + group + "/" + name +
+                                    " does not hold a value per " +
+                                    (group == "PointData" ? "node" : "cell") + " of its boxes");
+                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(L,
+                                                                                  std::move(data));
+            }
+        }
+    }
+    NDArray points(DType::Float64, {pts.size() / 3, 3});
+    std::copy(pts.begin(), pts.end(), points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    for (std::size_t L = 0; L < blocks.size(); ++L) {
+        const std::size_t w = block_width[L];
+        NDArray c(DType::Int64, {blocks[L].second.size() / w, w});
+        std::copy(blocks[L].second.begin(), blocks[L].second.end(), c.As<std::int64_t>());
+        mesh.AddCellBlock(blocks[L].first, std::move(c));
+    }
+    const auto fill = [](std::map<std::size_t, NDArray>& rPer, std::size_t L, std::size_t Rows) {
+        auto it = rPer.find(L);
+        if (it != rPer.end())
+            return std::move(it->second);
+        const NDArray& like = rPer.begin()->second;
+        std::vector<std::size_t> shape = like.Shape();
+        shape[0] = Rows;
+        return NDArray(like.Dtype(), shape);
+    };
+    for (auto& [name, per] : point_arrays) {
+        std::vector<NDArray> parts;
+        for (std::size_t L = 0; L < levels.size(); ++L)
+            parts.push_back(fill(per, L, nodes_per_level[L]));
+        std::vector<const NDArray*> ptrs;
+        for (const NDArray& p : parts)
+            ptrs.push_back(&p);
+        mesh.AddPointData(name, vtkhdf_concat_rows(ptrs, name));
+    }
+    for (auto& [name, per] : cell_arrays) {
+        std::vector<NDArray> parts;
+        for (std::size_t L = 0; L < levels.size(); ++L)
+            parts.push_back(fill(per, L, cells_per_level[L]));
+        mesh.AddCellData(name, std::move(parts));
+    }
+    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:level"))
+        mesh.AddCellData("vtkhdf:amr:level", std::move(level_of));
+    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:blanked"))
+        mesh.AddCellData("vtkhdf:amr:blanked", std::move(blanked));
+    return mesh;
+}
+
 Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
                             const std::string& rKind = "ImageData") {
     std::int64_t num_steps = 1;
@@ -2013,6 +2202,8 @@ Mesh read_vtkhdf(const std::string& rPath, const ReadOptions& rOpts) {
         return vtkhdf_read_composite(root, kind, rOpts);
     if (kind == "ImageData" || kind == "StructuredGrid" || kind == "RectilinearGrid")
         return vtkhdf_read_image_data(root, rOpts, kind);
+    if (kind == "OverlappingAMR")
+        return vtkhdf_read_amr(root, rOpts);
     if (!vtkhdf_is_leaf(kind))
         throw ReadError("meshio++: vtkhdf: Type '" + kind +
                         "' is not supported; this build reads UnstructuredGrid, PolyData, "

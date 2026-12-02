@@ -12,6 +12,8 @@ The one ParaView-native format that puts time, partitions and fields in a single
 
 **`ImageData`** is read and written by both engines. On read, the `WholeExtent`, `Origin`, `Spacing` and `Direction` attributes become the lattice's points (x fastest, at `Origin + Direction · (Spacing × index)`) and hexahedra (quads or lines when a dimension has one point), and the `PointData` and `CellData` datasets, which VTK shapes `(nz, ny, nx[, components])`, are flattened to one row per point or cell. A transient image, as VTK's `vtkHDFWriter` writes one (a `Steps` group; each temporal array stacks its images on a leading axis, `Steps/PointDataOffsets/<name>` and `CellDataOffsets` naming each step's), is read one step at a time (`time_step`), its times in `read_metadata`; an array without offsets is static. On write, `dataset_type="ImageData"` accepts only a mesh that is a lattice (one hexahedron block whose points tile an axis-aligned box with uniform spacing, as `.vti` asks) and writes it in VTK's own layout, which `vtkHDFReader` reads back; anything else is a `WriteError`. The writer is static, and the mesh does not remember it was an image (8.6).
 
+**`OverlappingAMR`** (static) is read by both engines in the layout `vtkHDFReader` reads: per `Level<k>`, its `Spacing` and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a lattice at `Origin + lo · Spacing` with its own nodes, and the level's `PointData`/`CellData` arrays concatenated box after box. The mesh has one hexahedral block per level (quads or lines for a lower-dimensional AMR), `cell_data["vtkhdf:amr:level"]` and a `uint8` `cell_data["vtkhdf:amr:blanked"]` flagging each coarse cell a finer level's box covers (VTK's own blanking: equal, cell for cell, to the hidden cells `vtkHDFReader` reports). Boxes are not welded and no hanging-node closure is made. A transient AMR file is refused by name, and AMR is not written: VTK 9.7's `vtkHDFWriter` cannot write one either, so the checks build files from VTK's `vtkAMRGaussianPulseSource` and confirm them with `vtkHDFReader`.
+
 **`StructuredGrid` and `RectilinearGrid`** (VTKHDF 2.x, as VTK 9.7's `vtkHDFWriter` writes them: a `Dimensions` attribute of point counts, `Points` shaped `(nz, ny, nx, 3)` or `XCoordinates`/`YCoordinates`/`ZCoordinates`, and data arrays shaped as `ImageData`'s) are read by both engines, static files only, as their lattice of points and hexahedra; neither is written.
 
 ## Reading & writing
@@ -45,7 +47,8 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 | `MultiBlockDataSet` | ✓ | ✓ | nesting is flattened; read with time, written static |
 | `ImageData` | ✓ | ✓ | read as its lattice, transient too; written from a lattice mesh |
 | `StructuredGrid`, `RectilinearGrid` | ✓ | — | static; read as their lattice |
-| `OverlappingAMR`, `HyperTreeGrid`, `Table` | — | — | refused by name |
+| `OverlappingAMR` | ✓ | — | static; one block per level, blanking as a mask |
+| `HyperTreeGrid`, `Table` | — | — | refused by name |
 
 ## The mesh side of the deal
 

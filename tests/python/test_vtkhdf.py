@@ -415,9 +415,7 @@ def test_not_an_hdf5_file(tmp_path):
         meshioplusplus.vtkhdf.read(p)
 
 
-@pytest.mark.parametrize(
-    "unsupported", ["ImageData", "OverlappingAMR", "HyperTreeGrid", "Table"]
-)
+@pytest.mark.parametrize("unsupported", ["ImageData", "HyperTreeGrid", "Table"])
 def test_unsupported_types_are_named(unsupported, tmp_path):
     p = tmp_path / "u.vtkhdf"
     with h5py.File(p, "w") as f:
@@ -1299,3 +1297,100 @@ def test_vtk_written_transient_composite_reads_each_step(tmp_path, read):
     with pytest.raises(meshioplusplus.ReadError, match="out of range"):
         read(path, time_step=3)
     assert meshioplusplus.read_metadata(path)["time_values"] == times
+
+
+def _amr_file(path):
+    """Two levels by hand: a 2 x 2 x 1 coarse box (spacing 1) and a finer box
+    (spacing 0.5) over the coarse cell (1, 0, 0), in vtkHDFReader's layout."""
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 2], np.int64)
+        g.attrs["Type"] = np.bytes_("OverlappingAMR")
+        g.attrs["Origin"] = np.array([1.0, 0.0, 0.0])
+        l0 = g.create_group("Level0")
+        l0.attrs["Spacing"] = np.array([1.0, 1.0, 1.0])
+        l0.create_dataset("AMRBox", data=np.array([[0, 1, 0, 1, 0, 0]], np.int32))
+        l0.create_group("CellData").create_dataset("c", data=np.arange(4.0))
+        l1 = g.create_group("Level1")
+        l1.attrs["Spacing"] = np.array([0.5, 0.5, 0.5])
+        l1.create_dataset("AMRBox", data=np.array([[2, 3, 0, 1, 0, 1]], np.int32))
+        l1.create_group("CellData").create_dataset("c", data=np.arange(10.0, 18.0))
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_overlapping_amr_levels_and_blanking(tmp_path, read):
+    path = tmp_path / "amr.vtkhdf"
+    _amr_file(path)
+    mesh = read(path)
+    assert [(c.type, len(c.data)) for c in mesh.cells] == [
+        ("hexahedron", 4),
+        ("hexahedron", 8),
+    ]
+    assert len(mesh.points) == 18 + 27  # each box keeps its own nodes
+    np.testing.assert_allclose(mesh.points[18], [2.0, 0, 0])  # Origin + 2 * 0.5
+    assert [a.tolist() for a in mesh.cell_data["vtkhdf:amr:level"]] == [
+        [0] * 4,
+        [1] * 8,
+    ]
+    assert mesh.cell_data["vtkhdf:amr:blanked"][0].tolist() == [0, 1, 0, 0]
+    assert mesh.cell_data["c"][1].tolist() == list(range(10, 18))
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_amr_reads_as_vtk_reads_it(tmp_path, read):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    source = vtk.vtkAMRGaussianPulseSource()
+    source.SetDimension(3)
+    source.SetNumberOfLevels(2)
+    source.SetRefinementRatio(2)
+    source.Update()
+    amr = source.GetOutput()
+    path = tmp_path / "pulse.vtkhdf"
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 2], np.int64)
+        g.attrs["Type"] = np.bytes_("OverlappingAMR")
+        lo0, hi0 = [0, 0, 0], [0, 0, 0]
+        amr.GetAMRBox(0, 0).GetDimensions(lo0, hi0)
+        first = amr.GetDataSetAsImageData(0, 0)
+        g.attrs["Origin"] = np.asarray(first.GetOrigin()) - np.asarray(
+            lo0
+        ) * np.asarray(first.GetSpacing())
+        for level in range(amr.GetNumberOfLevels()):
+            lg = g.create_group(f"Level{level}")
+            lg.attrs["Spacing"] = np.asarray(
+                amr.GetDataSetAsImageData(level, 0).GetSpacing()
+            )
+            boxes, pulse = [], []
+            for i in range(amr.GetNumberOfBlocks(level)):
+                lo, hi = [0, 0, 0], [0, 0, 0]
+                amr.GetAMRBox(level, i).GetDimensions(lo, hi)
+                boxes.append([lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]])
+                data = amr.GetDataSetAsImageData(level, i).GetCellData()
+                pulse.append(vtk_to_numpy(data.GetArray("Gaussian-Pulse")))
+            lg.create_dataset("AMRBox", data=np.asarray(boxes, np.int32))
+            lg.create_group("CellData").create_dataset(
+                "Gaussian-Pulse", data=np.concatenate(pulse)
+            )
+    reader = vtk.vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    out = reader.GetOutput()
+    grids = [
+        out.GetDataSetAsImageData(lv, i)
+        for lv in range(out.GetNumberOfLevels())
+        for i in range(out.GetNumberOfBlocks(lv))
+    ]
+    mesh = read(path)
+    points = np.array(
+        [g.GetPoint(p) for g in grids for p in range(g.GetNumberOfPoints())]
+    )
+    np.testing.assert_allclose(mesh.points, points)
+    hidden = np.concatenate(
+        [vtk_to_numpy(g.GetCellData().GetArray("vtkGhostType")) & 8 != 0 for g in grids]
+    )
+    blanked = np.concatenate(mesh.cell_data["vtkhdf:amr:blanked"]).astype(bool)
+    np.testing.assert_array_equal(blanked, hidden)
+    assert hidden.any()

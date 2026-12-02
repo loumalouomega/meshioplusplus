@@ -10,6 +10,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **Added (roadmap 2.3.7.2, narrowing it):** VTKHDF `OverlappingAMR` (static) is read by both engines: one block per level, the boxes' own nodes, `cell_data["vtkhdf:amr:level"]` and the `uint8` `vtkhdf:amr:blanked` mask of coarse cells under finer boxes; it was refused by name. Points and blanking equal `vtkHDFReader`'s.
 - **Added (roadmap 2.3.7.5, narrowing it):** a transient VTKHDF `PartitionedDataSetCollection`/`MultiBlockDataSet` (a `Steps` group per block, as VTK 9.7 writes it) is read one step at a time in both engines, with its times in `read_metadata`; it used to be refused by name. Blocks with different step counts are still refused.
 - **Added (roadmap 2.3.2.4, narrowing it; batched in unreleased C++ ABI 47):** Exodus 8 assemblies are read and written by both engines as `mesh.exodus_assemblies` (`ExodusInfo::mAssemblies`, the new `ExodusAssembly`), members held by region name so a write's block renumbering keeps them, in SEACAS's `assembly_entity<id>` layout.
 - **Added (roadmap 2.3.1.2, narrowing it):** CGNS boundary conditions are written back as `BC_t` nodes under `ZoneBC` (a point or cell region with a `field_data["cgns:bc_type:<region>"]` entry, the type as the node's value, `GridLocation` from the cells' dimension), in both engines; a BC read from a file used to come back as a `ZoneSubRegion_t` that kept its type only as field data. Checked with `cgnscheck`.

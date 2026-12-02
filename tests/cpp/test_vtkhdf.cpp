@@ -1029,3 +1029,48 @@ TEST(VtkhdfImageData, WritesALatticeAsVtkDoesAndRefusesAnythingElse) {
                  meshioplusplus::WriteError);
     std::filesystem::remove(path);
 }
+
+namespace {
+
+void vtkhdf_test_put_doubles(hid_t Loc, const char* pName, std::vector<double> Values) {
+    const hsize_t n = Values.size();
+    h5::Hid space(H5Screate_simple(1, &n, nullptr), H5Sclose);
+    h5::Hid a(H5Acreate2(Loc, pName, H5T_IEEE_F64LE, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    H5Awrite(a, H5T_NATIVE_DOUBLE, Values.data());
+}
+
+meshioplusplus::NDArray vtkhdf_test_ints(std::vector<std::int32_t> Values,
+                                         std::vector<std::size_t> Shape) {
+    meshioplusplus::NDArray a(meshioplusplus::DType::Int32, Shape);
+    std::copy(Values.begin(), Values.end(), a.As<std::int32_t>());
+    return a;
+}
+
+}  // namespace
+
+TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        h5::write_attr_int_array(g, "Version", {2, 2});
+        h5::write_attr_string_fixed(g, "Type", "OverlappingAMR");
+        vtkhdf_test_put_doubles(g, "Origin", {1, 0, 0});
+        h5::Hid l0 = h5::create_group(g, "Level0");
+        vtkhdf_test_put_doubles(l0, "Spacing", {1, 1, 1});
+        h5::write_dataset(l0, "AMRBox", vtkhdf_test_ints({0, 1, 0, 1, 0, 0}, {1, 6}));
+        h5::Hid l1 = h5::create_group(g, "Level1");
+        vtkhdf_test_put_doubles(l1, "Spacing", {0.5, 0.5, 0.5});
+        h5::write_dataset(l1, "AMRBox", vtkhdf_test_ints({2, 3, 0, 1, 0, 1}, {1, 6}));
+    }
+    const mt::Mesh mesh = meshioplusplus::read_vtkhdf(f.mPath);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2U);
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 4U);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 8U);
+    EXPECT_EQ(mesh.NumPoints(), 45U);
+    EXPECT_EQ(mesh.Points().As<double>()[18 * 3], 2.0);
+    const meshioplusplus::NDArray& blanked = mesh.CellData("vtkhdf:amr:blanked", 0);
+    EXPECT_EQ(blanked.As<std::uint8_t>()[0], 0);
+    EXPECT_EQ(blanked.As<std::uint8_t>()[1], 1);
+    EXPECT_EQ(mesh.CellData("vtkhdf:amr:level", 1).As<std::int64_t>()[0], 1);
+}
