@@ -211675,7 +211675,8 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
         throw ReadError("meshio++: nek5000: invalid #std dimensions or element count");
     const int ndim = (nz == 1) ? 2 : 3;
     const std::size_t nel = static_cast<std::size_t>(nel_i);
-    const std::size_t npts_el = static_cast<std::size_t>(nx) * ny * nz;
+    const std::size_t npts_el =
+        static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny) * static_cast<std::size_t>(nz);
 
     const bool has_x = rdcode.find('X') != std::string::npos;
     const bool has_u = rdcode.find('U') != std::string::npos;
@@ -211721,7 +211722,7 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
         for (int c = 0; c < ndim; ++c) {
             nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld coordinates");
             for (std::size_t k = 0; k < npts_el; ++k)
-                pptr[(base + lex_to_vtk[k]) * 3 + c] = buf[k];
+                pptr[(base + lex_to_vtk[k]) * 3 + static_cast<std::size_t>(c)] = buf[k];
         }
         if (ndim == 2) {
             for (std::size_t k = 0; k < npts_el; ++k)
@@ -211755,7 +211756,7 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
             for (int c = 0; c < ndim; ++c) {
                 nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld velocity");
                 for (std::size_t k = 0; k < npts_el; ++k)
-                    vptr[(base + lex_to_vtk[k]) * 3 + c] = buf[k];
+                    vptr[(base + lex_to_vtk[k]) * 3 + static_cast<std::size_t>(c)] = buf[k];
             }
         }
         if (rOptions.WantsArray("velocity"))
