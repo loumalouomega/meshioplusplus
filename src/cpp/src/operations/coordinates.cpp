@@ -222,7 +222,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
         return coord_convert_crs(rMesh, rOptions);
 
-    CoordFrame frame{};
+    CoordFrame frame;
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
@@ -240,7 +240,17 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
             break;
         }
     }
+    // The axis is checked nonzero above, so x or y always qualifies and mE1 is set; GCC 13
+    // cannot see that. Zero-initialising the frame (or mE1) moves this row's instruction
+    // count by 3%, so the warning is silenced here instead.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
     frame.mE2 = detail::vec3_cross(frame.mAxis, frame.mE1);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
     // Positions: the points, and the cell centroids (distinct nodes).
     const std::size_t n = rMesh.NumPoints();
