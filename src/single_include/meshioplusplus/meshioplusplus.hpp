@@ -172096,6 +172096,7 @@ struct GltfrDraco {
     std::map<std::string, GltfrAccessor> mAttrs;
 };
 
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
 // glTF's integer normalization (as gltfr_component applies it) of @p Value.
 double gltfr_normalized(double Value, std::uint64_t Type) {
     switch (Type) {
@@ -172111,6 +172112,8 @@ double gltfr_normalized(double Value, std::uint64_t Type) {
             return Value;
     }
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_DRACO
 
 GltfrDraco gltfr_draco(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const JsonValue& rExt,
                        const JsonValue& rAttrs) {
