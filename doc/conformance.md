@@ -45,7 +45,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="gltf">`gltf`</span> | ✓ | ✓ | ✓ | → tri | → tri | → tri | → tri | → tri | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | — | — | cell |
 | <span id="gmsh">`gmsh`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | ✓ | cell |
 | <span id="gmsh22">`gmsh22`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | ✓ | cell |
-| <span id="h5m">`h5m`</span> |  | ✓ | ✓ |  | ✓ |  |  |  | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | — | — | — |
+| <span id="h5m">`h5m`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="hmf">`hmf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="ip">`ip`</span> | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | exact | `p_f64` float64, `p_i32` float64 | — | — | — |
 | <span id="las">`las`</span> | ✓ | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | exact | — | — | — | — |

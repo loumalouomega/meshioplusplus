@@ -134,6 +134,7 @@
 #include "meshioplusplus/formats/vtr.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/formats/pvtp.hpp"
+#include "meshioplusplus/formats/pvtk_structured.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
@@ -2581,6 +2582,23 @@ PYBIND11_MODULE(_core, m) {
     // plus one .vtu/.vtp piece per part. allow_ragged=true like vtm -- a piece is a
     // standalone file that may hold jagged blocks. `write_pieces_codec` takes the
     // list `partition` returns; `ghosts` is "keep" or "drop".
+    // Parallel indexes of structured data (.pvti / .pvtr / .pvts), read only:
+    // every piece placed by its Extent in the WholeExtent lattice.
+    for (const auto& [name, format, fn] :
+         {std::tuple{"pvti_read", "pvti", &meshioplusplus::read_pvti},
+          std::tuple{"pvtr_read", "pvtr", &meshioplusplus::read_pvtr},
+          std::tuple{"pvts_read", "pvts", &meshioplusplus::read_pvts}}) {
+        m.def(name,
+              guard_read(format,
+                         [fn](const std::string& path, bool points_only, py::object arrays,
+                              py::object piece) {
+                             return meshioplusplus_py::mesh_to_py(core_nogil(
+                                 [&, opts = core_read_options(points_only, arrays, 0, piece, false,
+                                                              "keep")] { return fn(path, opts); }));
+                         }),
+              py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
+              py::arg("piece") = py::none());
+    }
     core_def_parallel_xml(m, "pvtu", &meshioplusplus::write_pvtu_codec,
                           &meshioplusplus::write_pvtu_pieces_codec, &meshioplusplus::read_pvtu);
     core_def_parallel_xml(m, "pvtp", &meshioplusplus::write_pvtp_codec,

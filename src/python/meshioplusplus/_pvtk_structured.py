@@ -6,7 +6,7 @@ a standalone ``.vti``, ``.vtr`` or ``.vts`` file. Reading places every piece by 
 ``Extent`` in the ``WholeExtent`` lattice, so the points of a plane two pieces share
 become one layer of points (nothing is welded: the placement is the weld), and the
 cells are the whole lattice's. Writing writes one piece holding the whole lattice.
-Python only.
+The core reads them too (``formats/pvtk_structured.cpp``); this is its twin.
 """
 
 from __future__ import annotations
@@ -89,6 +89,23 @@ def _local_to_global(ext, whole, per_axis_cells):
         indexing="ij",
     )
     return (i + n[0] * (j + n[1] * k)).reshape(-1)
+
+
+def read_with_core(filename, kind, piece=None):
+    """The core's reader (``_core.<kind>_read``), the twin below when the core
+    declines or was built without it."""
+    from . import _core
+    from ._fallback import core_declined
+    from ._files import is_buffer
+
+    core_read = getattr(_core, f"{kind}_read", None)
+    if core_read is not None and not is_buffer(filename, "r"):
+        try:
+            return core_read(str(filename), piece=piece)
+        except Exception as exc:
+            if not core_declined(exc, kind, "read", filename):
+                raise
+    return read(filename, kind, piece=piece)
 
 
 def read(filename, kind, piece=None):

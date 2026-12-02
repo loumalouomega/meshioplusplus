@@ -119,6 +119,7 @@
 #include "meshioplusplus/formats/vtr.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/formats/pvtp.hpp"
+#include "meshioplusplus/formats/pvtk_structured.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/formats/vtkhdf.hpp"
 #include "meshioplusplus/formats/vtx.hpp"
@@ -168,7 +169,8 @@ detail::Compression registry_compression(const std::string& rPath) {
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
     static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam"};
+                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
+                                         "pvti",   "pvtr",     "pvts"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -695,6 +697,17 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_pvtu,
          .mMetadata = meshioplusplus::read_pvtu_metadata},
+        // Parallel indexes of structured data: read only (a general mesh is not
+        // a lattice; write the whole lattice as a .vti/.vtr/.vts).
+        {.mName = "pvti",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
+         .mReadEx = meshioplusplus::read_pvti},
+        {.mName = "pvtr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
+         .mReadEx = meshioplusplus::read_pvtr},
+        {.mName = "pvts",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
+         .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },
          .mWrite =
@@ -1075,6 +1088,9 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vtr", "vtr"},
         {".vtm", "vtm"},
         {".pvd", "pvd"},
+        {".pvti", "pvti"},
+        {".pvtr", "pvtr"},
+        {".pvts", "pvts"},
         {".pvtu", "pvtu"},
         {".pvtp", "pvtp"},
         {".vtp", "vtp"},

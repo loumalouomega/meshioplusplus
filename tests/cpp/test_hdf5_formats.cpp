@@ -92,7 +92,7 @@ TEST(H5m, CellDataAreElementTagsAndHex20IsInMoabOrder) {
     meshioplusplus::write_h5m(path, mt::hex20_mesh(), false, -1);
     h5::Hid f = h5::open_file_read(path);
     h5::Hid g = h5::open_group(f, "tstt/elements/Hex20");
-    const NDArray conn = h5::read_dataset(g, "connectivity");
+    const meshioplusplus::NDArray conn = h5::read_dataset(g, "connectivity");
     const std::vector<std::int64_t> want = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
                                             10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
     const mt::Mesh hex = mt::hex20_mesh();

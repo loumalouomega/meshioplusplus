@@ -46,7 +46,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`gifti`](./formats/gifti.md) | `.gii` | ✓ | ✓ | — | [1/8 cells · data P](./conformance.md#gifti) |
 | [`gltf`](./formats/gltf.md) | `.glb`, `.gltf` | ✓ | ✓ | — | [3/8 cells · data P · regions C](./conformance.md#gltf) |
 | [`gmsh` / `gmsh22`](./formats/gmsh.md) | `.msh` | ✓ | ✓ | — | [8/8 cells · data PCF · regions C](./conformance.md#gmsh) |
-| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [3/8 cells · data P](./conformance.md#h5m) |
+| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC](./conformance.md#h5m) |
 | [`hmf`](./formats/hmf.md) | `.hmf` | ✓ | ✓ | `h5py` | [8/8 cells · data PC](./conformance.md#hmf) |
 | [`iges`](./formats/iges.md) | `.igs`, `.iges` | ✓ (OpenCASCADE) | — | OpenCASCADE | [read-only](./conformance.md#iges) |
 | [`ip`](./formats/ip.md) | `.ip` | ✓ | ✓ | — | [0/8 cells · data P](./conformance.md#ip) |

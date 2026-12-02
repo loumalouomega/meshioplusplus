@@ -46,7 +46,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `gltf` | rounded | dropped |
 | `gmsh` | double | double |
 | `gmsh22` | double | double |
-| `h5m` | exact int64 | dropped |
+| `h5m` | exact int64 | exact int64 |
 | `hmf` | exact int64 | exact int64 |
 | `ip` | double | dropped |
 | `las` | dropped | dropped |

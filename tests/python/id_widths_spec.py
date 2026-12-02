@@ -88,7 +88,7 @@ EXPECTED = {
     "gltf": {"cell": "dropped", "point": "rounded"},
     "gmsh": {"cell": "double", "point": "double"},
     "gmsh22": {"cell": "double", "point": "double"},
-    "h5m": {"cell": "dropped", "point": "exact int64"},
+    "h5m": {"cell": "exact int64", "point": "exact int64"},
     "hmf": {"cell": "exact int64", "point": "exact int64"},
     "ip": {"cell": "dropped", "point": "double"},
     "las": {"cell": "dropped", "point": "dropped"},
