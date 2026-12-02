@@ -149625,6 +149625,33 @@ double cgns_read_dimensional_units(hid_t loc) {
     return 0.0;
 }
 
+constexpr const char* kCgnsBcTypePrefix = "cgns:bc_type:";
+
+/// The boundary-condition type a point or cell region is written with (its
+/// `field_data["cgns:bc_type:<name>"]`, as read from a `BC_t`), or empty for a
+/// region written as a `ZoneSubRegion_t`. Twin of `_bc_type`.
+std::string cgns_bc_type(const Mesh& rMesh, const Region& rRegion) {
+    const std::string key = kCgnsBcTypePrefix + rRegion.mName;
+    if (rRegion.mKind == RegionKind::Side || !rMesh.HasFieldData(key))
+        return {};
+    const NDArray& a = rMesh.FieldData(key);
+    std::string out(a.Size(), '\0');
+    for (std::size_t i = 0; i < a.Size(); ++i)
+        out[i] = static_cast<char>(detail::read_int(a, i));
+    return out;
+}
+
+/// Whether `field_data` entry @p rName is a BC type that rides its `BC_t` node.
+bool cgns_is_written_bc_type(const Mesh& rMesh, const std::string& rName) {
+    if (rName.rfind(kCgnsBcTypePrefix, 0) != 0)
+        return false;
+    const std::string region = rName.substr(std::string(kCgnsBcTypePrefix).size());
+    for (std::size_t k = 0; k < rMesh.NumRegions(); ++k)
+        if (rMesh.Region(k).mName == region && rMesh.Region(k).mKind != RegionKind::Side)
+            return true;
+    return false;
+}
+
 /// `field_data` as `DataArray_t` children of a `UserDefinedData_t` node; the arrays keep their
 /// shape and are stored as I4/I8/R4/R8. `pSkip`, when set, names an array left out.
 void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nullptr) {
@@ -149633,6 +149660,8 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
     for (const std::string& name : rMesh.FieldDataNames()) {
         if (pSkip && name == pSkip)
             continue;
+        if (cgns_is_written_bc_type(rMesh, name))
+            continue;  // the BC_t node's own value
         // A solution array's unit travels as its SIDS DimensionalExponents.
         if (name.rfind(unit_prefix, 0) == 0) {
             const std::string array = name.substr(unit_prefix.size());
@@ -149711,6 +149740,11 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                         const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints) {
     std::set<std::string> used;
     std::size_t sides = 0;
+    int zone_dim = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        zone_dim = std::max(
+            zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
+    h5::Hid zone_bc;  // created with the first BC
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k) {
         const Region& region = rMesh.Region(k);
         if (region.mKind == RegionKind::Side) {
@@ -149752,6 +149786,37 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 list.As<std::int64_t>()[i] = ids[i];
             else
                 list.As<std::int32_t>()[i] = static_cast<std::int32_t>(ids[i]);
+        }
+        const std::string bc_type = cgns_bc_type(rMesh, region);
+        if (!bc_type.empty()) {
+            // A boundary condition read from a BC_t goes back as one: its type as the
+            // node's value, GridLocation from the cells' dimension against the zone's.
+            if (!zone_bc.Valid()) {
+                zone_bc = cgns_create_group(zone, "ZoneBC");
+                cgns_write_node_attrs(zone_bc, "ZoneBC", "ZoneBC_t", "MT");
+            }
+            std::string location = "Vertex";
+            if (region.mKind == RegionKind::Cell) {
+                int dim = region.mDim;
+                if (dim < 0 && region.NumEntries() > 0) {
+                    const std::int64_t e = region.Entries()[0];
+                    for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
+                        if (rStarts[b] <= e && e < rStarts[b + 1])
+                            dim = cell_type_dimension(
+                                cell_type_from_name(std::string(rMesh.Cells(b).Type())));
+                }
+                location = dim == zone_dim - 1 ? (zone_dim == 3 ? "FaceCenter" : "EdgeCenter")
+                           : dim == 1 && zone_dim == 3 ? "EdgeCenter"
+                                                       : "CellCenter";
+            }
+            h5::Hid bc = cgns_create_group(zone_bc, node_name);
+            cgns_write_node_attrs(bc, node_name, "BC_t", "C1");
+            h5::write_dataset(bc, " data", cgns_padded_int8(bc_type, bc_type.size()));
+            cgns_write_c1_node(bc, "GridLocation", "GridLocation_t", location);
+            h5::Hid pl = cgns_create_group(bc, "PointList");
+            cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
+            h5::write_dataset(pl, " data", list);
+            continue;
         }
         h5::Hid g = cgns_create_group(zone, node_name);
         cgns_write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4");

@@ -924,3 +924,54 @@ def test_series_writer_refuses_both_kinds_of_data(tmp_path):
         with pytest.raises(WriteError):
             writer.write(0.0, mesh)
         writer.write(0.0, _series_mesh(1.0))
+
+
+def _bc_mesh():
+    from meshioplusplus._regions import Region
+
+    mesh = meshioplusplus.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1.0]]),
+        [("tetra", [[0, 1, 2, 3]]), ("triangle", [[0, 2, 1]])],
+    )
+    mesh.regions = [
+        Region("inlet", "cell", np.array([1]), dim=2),
+        Region("wall_pts", "point", np.array([0, 1])),
+        Region("probe", "point", np.array([3])),
+    ]
+    mesh.field_data = {
+        "cgns:bc_type:inlet": np.frombuffer(b"BCInflow", np.uint8).copy(),
+        "cgns:bc_type:wall_pts": np.frombuffer(b"BCWall", np.uint8).copy(),
+    }
+    return mesh
+
+
+def _bc_writers():
+    from meshioplusplus import _core
+    from meshioplusplus.cgns import _cgns
+
+    out = [pytest.param(_cgns.write, id="python")]
+    if hasattr(_core, "cgns_write"):
+        out.append(pytest.param(lambda p, m: _core.cgns_write(str(p), m, 4), id="core"))
+    return out
+
+
+@pytest.mark.parametrize("write", _bc_writers())
+def test_boundary_conditions_are_written_back_as_bc_t(tmp_path, write):
+    import h5py
+
+    path = tmp_path / "bc.cgns"
+    write(path, _bc_mesh())
+    with h5py.File(path) as f:
+        zone_bc = f["Base/Zone1/ZoneBC"]
+        assert sorted(zone_bc) == ["inlet", "wall_pts"]
+        assert zone_bc["inlet"].attrs["label"].tobytes().rstrip(b"\0") == b"BC_t"
+        assert bytes(zone_bc["inlet/ data"][()].tobytes()) == b"BCInflow"
+        assert bytes(zone_bc["inlet/GridLocation/ data"][()].tobytes()) == b"FaceCenter"
+        assert "probe" in f["Base/Zone1"]  # a plain region stays a ZoneSubRegion_t
+        assert "cgns:bc_type:inlet" not in f["Base/Zone1"].get("FieldData", {})
+    back = meshioplusplus.read(path)
+    regions = {r.name: r for r in back.regions}
+    assert regions["inlet"].entries.tolist() == [1]
+    assert regions["wall_pts"].entries.tolist() == [0, 1]
+    assert bytes(back.field_data["cgns:bc_type:inlet"]) == b"BCInflow"
+    assert bytes(back.field_data["cgns:bc_type:wall_pts"]) == b"BCWall"
