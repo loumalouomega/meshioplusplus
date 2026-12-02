@@ -132,7 +132,6 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
     const std::vector<double>& xyz = shell.mXyz;
     const std::vector<std::int64_t>& start = shell.mStart;
     const std::vector<std::int64_t>& nodes = shell.mNodes;
-    const std::vector<double>& normals = shell.mNormals;
     const std::size_t nf = shell.NumFacets();
 
     // The edges, and the edge-connected pieces (one solid each).

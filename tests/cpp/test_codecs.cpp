@@ -121,7 +121,7 @@ TEST(Codecs, ZlibFilesRoundTripRegardlessOfOptionalCodecs) {
 namespace {
 
 /** @brief Write with @p codec, read back, and compare against the source. */
-void codec_expect_roundtrip(VtkCodec codec, const char* pCompressor) {
+[[maybe_unused]] void codec_expect_roundtrip(VtkCodec codec, const char* pCompressor) {
     const Mesh source = mt::data_mesh();
     const std::string path = mt::temp_path(".vtu");
     write_vtu_codec(path, source, /*binary=*/true, codec);

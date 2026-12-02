@@ -209,7 +209,8 @@ inline void bulk_read_floats(std::istream& rIn, std::size_t count, NDArray& rDst
             T* d = rDst.As<T>();
             parallel_for_bw(count, [&](std::size_t i) {
                 char tmp[8];
-                std::memcpy(tmp, base + i * float_size, static_cast<std::size_t>(float_size));
+                std::memcpy(tmp, base + i * static_cast<std::size_t>(float_size),
+                            static_cast<std::size_t>(float_size));
                 if (swap)
                     swap_bytes(tmp, float_size);
                 double v;
@@ -269,7 +270,7 @@ inline void bulk_read_ints(std::istream& rIn, std::size_t nrows, std::size_t k, 
                 for (std::size_t j = 0; j < k; ++j) {
                     std::size_t sc = pPerm ? static_cast<std::size_t>(pPerm[j]) : j;
                     char tmp[8];
-                    std::memcpy(tmp, base + (r * k + sc) * int_size,
+                    std::memcpy(tmp, base + (r * k + sc) * static_cast<std::size_t>(int_size),
                                 static_cast<std::size_t>(int_size));
                     if (swap)
                         swap_bytes(tmp, int_size);
@@ -516,7 +517,10 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
 
     auto count_of = [&](const char* t) -> std::int64_t {
         auto it = block_of.find(t);
-        return it == block_of.end() ? 0 : detail::rows(rMesh.Cells(it->second).Conn());
+        return it == block_of.end()
+                   ? 0
+                   : static_cast<std::int64_t>(
+                         detail::rows(rMesh.Cells(static_cast<std::size_t>(it->second)).Conn()));
     };
 
     const std::int64_t npoints = static_cast<std::int64_t>(rMesh.NumPoints());
@@ -551,7 +555,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         const detail::DoubleView point_values(points);
         for (std::int64_t i = 0; i < npoints; ++i) {
             for (std::size_t c = 0; c < ncols; ++c) {
-                detail::snprintf_c(fbuf, sizeof(fbuf), "%.16g", point_values[i * ncols + c]);
+                detail::snprintf_c(fbuf, sizeof(fbuf), "%.16g",
+                                   point_values[static_cast<std::size_t>(i) * ncols + c]);
                 os << fbuf << (c + 1 == ncols ? '\n' : ' ');
             }
         }
@@ -559,14 +564,15 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         for (int s = 0; s < 2; ++s) {
             if (count_of(surf[s].first) == 0)
                 continue;
-            const auto cb = rMesh.Cells(block_of[surf[s].first]);
+            const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[surf[s].first]));
             const NDArray& conn_array = cb.Conn();
             int k = surf[s].second;
-            std::int64_t n = detail::rows(conn_array);
+            std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
             const detail::Int64View conn(conn_array);
             for (std::int64_t i = 0; i < n; ++i)
                 for (int j = 0; j < k; ++j)
-                    os << (conn[i * k + j] + 1) << (j + 1 == k ? '\n' : ' ');
+                    os << (conn[static_cast<std::size_t>(i * k + j)] + 1)
+                       << (j + 1 == k ? '\n' : ' ');
         }
         for (int s = 0; s < 2; ++s) {
             const char* t = surf[s].first;
@@ -577,27 +583,29 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
             std::optional<detail::Int64View> lab;
             if (!labels_name.empty() &&
                 static_cast<std::size_t>(bi) < rMesh.CellDataNumBlocks(labels_name))
-                lab.emplace(rMesh.CellData(labels_name, bi));
+                lab.emplace(rMesh.CellData(labels_name, static_cast<std::size_t>(bi)));
             for (std::int64_t i = 0; i < n; ++i)
-                os << (lab ? (*lab)[i] : 1) << '\n';
+                os << (lab ? (*lab)[static_cast<std::size_t>(i)] : 1) << '\n';
         }
         for (int vi = 0; vi < 4; ++vi) {
             const char* t = kVolume[vi].mType;
             if (count_of(t) == 0)
                 continue;
-            const auto cb = rMesh.Cells(block_of[t]);
+            const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[t]));
             const NDArray& conn_array = cb.Conn();
             int k = kVolume[vi].mNverts;
-            std::int64_t n = detail::rows(conn_array);
+            std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
             const detail::Int64View conn(conn_array);
             for (std::int64_t i = 0; i < n; ++i) {
                 if (std::string(t) == "pyramid") {
                     const int perm[5] = {1, 0, 4, 2, 3};  // meshio -> ugrid
                     for (int j = 0; j < 5; ++j)
-                        os << (conn[i * 5 + perm[j]] + 1) << (j + 1 == 5 ? '\n' : ' ');
+                        os << (conn[static_cast<std::size_t>(i * 5 + perm[j])] + 1)
+                           << (j + 1 == 5 ? '\n' : ' ');
                 } else {
                     for (int j = 0; j < k; ++j)
-                        os << (conn[i * k + j] + 1) << (j + 1 == k ? '\n' : ' ');
+                        os << (conn[static_cast<std::size_t>(i * k + j)] + 1)
+                           << (j + 1 == k ? '\n' : ' ');
                 }
             }
         }
@@ -648,7 +656,7 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         std::int64_t n = count_of(surf[s].first);
         if (n == 0)
             continue;
-        const auto cb = rMesh.Cells(block_of[surf[s].first]);
+        const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[surf[s].first]));
         const NDArray& conn = cb.Conn();
         const std::size_t k = static_cast<std::size_t>(surf[s].second);
         bulk_write_ints(out.data() + off, conn, static_cast<std::size_t>(n), k, nullptr,
@@ -663,7 +671,7 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         int bi = block_of[t];
         const NDArray* lab = (!labels_name.empty() &&
                               static_cast<std::size_t>(bi) < rMesh.CellDataNumBlocks(labels_name))
-                                 ? &rMesh.CellData(labels_name, bi)
+                                 ? &rMesh.CellData(labels_name, static_cast<std::size_t>(bi))
                                  : nullptr;
         char* base = out.data() + off;
         const std::size_t nz = static_cast<std::size_t>(n);
@@ -688,7 +696,7 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         std::int64_t n = count_of(t);
         if (n == 0)
             continue;
-        const auto cb = rMesh.Cells(block_of[t]);
+        const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[t]));
         const NDArray& conn = cb.Conn();
         const std::size_t k = static_cast<std::size_t>(kVolume[vi].mNverts);
         const int* perm = (std::strcmp(t, "pyramid") == 0) ? pyramid_perm_w : nullptr;

@@ -1685,32 +1685,35 @@ public:
                     // once, in the order its facets first list them (the reader's order).
                     const auto& facets = g == 3 ? mSurfaces : mEdges;
                     const std::vector<double> all = xw_values(rMesh.PointData(v.mName));
-                    for (std::size_t k = 0; k < facets.size(); ++k) {
+                    for (std::size_t inner_k = 0; inner_k < facets.size(); ++inner_k) {
                         std::vector<double> values;
                         std::set<std::int64_t> seen;
-                        for (const auto& facet : facets[k].mFacets)
+                        for (const auto& facet : facets[inner_k].mFacets)
                             for (const std::int64_t node : facet.second)
                                 if (seen.insert(node).second)
                                     values.insert(
                                         values.end(),
-                                        all.begin() + static_cast<std::ptrdiff_t>(node * v.mWidth),
                                         all.begin() +
-                                            static_cast<std::ptrdiff_t>((node + 1) * v.mWidth));
+                                            static_cast<std::ptrdiff_t>(
+                                                static_cast<std::size_t>(node) * v.mWidth),
+                                        all.begin() +
+                                            static_cast<std::ptrdiff_t>(
+                                                (static_cast<std::size_t>(node + 1)) * v.mWidth));
                         if (values.empty() || std::all_of(values.begin(), values.end(),
                                                           [](double D) { return std::isnan(D); }))
                             continue;
                         std::string bytes;
                         for (const double d : values)
                             xw_f32(bytes, d);
-                        payload += xw_chunk(static_cast<std::uint32_t>(k + 1), bytes);
+                        payload += xw_chunk(static_cast<std::uint32_t>(inner_k + 1), bytes);
                     }
                 } else {
                     // Region k is surface (edge) k: its facets' values in order; none
                     // for a surface that holds nothing but NaN.
                     const auto& sources = mSources[g - 3];
-                    for (std::size_t k = 0; k < sources.size(); ++k) {
+                    for (std::size_t inner_k = 0; inner_k < sources.size(); ++inner_k) {
                         std::vector<double> values;
-                        for (const std::size_t b : sources[k]) {
+                        for (const std::size_t b : sources[inner_k]) {
                             const std::vector<double> part = xw_values(rMesh.CellData(v.mName, b));
                             values.insert(values.end(), part.begin(), part.end());
                         }
@@ -1720,7 +1723,7 @@ public:
                         std::string bytes;
                         for (const double d : values)
                             xw_f32(bytes, d);
-                        payload += xw_chunk(static_cast<std::uint32_t>(k + 1), bytes);
+                        payload += xw_chunk(static_cast<std::uint32_t>(inner_k + 1), bytes);
                     }
                 }
                 variables += xw_chunk(0x02020001, xw_u32_chunk(0x02020002,

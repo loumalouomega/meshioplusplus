@@ -295,8 +295,9 @@ TEST(Tetrahedralize, TheSphereIsFilledKeepingItsSkin) {
         EXPECT_EQ(f.at(k), 1) << c;
     }
     for (const auto& [k, n] : f)
-        if (!surface.count(k))
+        if (!surface.count(k)) {
             EXPECT_EQ(n, 2);
+        }
     EXPECT_EQ(digest(mio::tetrahedralize(s, o).mMesh), digest(r.mMesh));
     // A smaller size gives more tetrahedra.
     o.mMaxSize = 0.1;

@@ -420,9 +420,10 @@ TEST(ComputeSdf, TheOctreeIsTwoToOneBalanced) {
         }
     }
     for (std::size_t n = 0; n < np; ++n)
-        if (hi[n] >= 0)
+        if (hi[n] >= 0) {
             EXPECT_LE(hi[n] - lo[n], 1)
                 << "node " << n << " joins levels " << lo[n] << " and " << hi[n];
+        }
 }
 
 TEST(ComputeSdf, OctreeRejectsAVoxelSizingRequest) {

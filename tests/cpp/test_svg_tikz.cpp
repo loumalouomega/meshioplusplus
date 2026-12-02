@@ -610,7 +610,7 @@ double point_at(const mt::Mesh& rMesh, std::size_t i, std::size_t axis) {
     return meshioplusplus::detail::read_double(rMesh.Points(), i * rMesh.PointDim() + axis);
 }
 
-std::int64_t cell_node(const mt::Mesh& rMesh, std::size_t block, std::size_t cell,
+[[maybe_unused]] std::int64_t cell_node(const mt::Mesh& rMesh, std::size_t block, std::size_t cell,
                        std::size_t node) {
     const auto cb = rMesh.Cells(block);
     return meshioplusplus::detail::read_int(cb.Conn(), cell * cb.NodesPerCell() + node);

@@ -143,7 +143,6 @@ FeatureEdgeResult feature_edges(const Mesh& rMesh, const FeatureEdgeOptions& rOp
     fe_rings(rMesh, selected, start, nodes);
 
     // Flat coordinates, padded to 3-D.
-    const std::size_t n = rMesh.NumPoints();
     const std::vector<double> xyz = detail::surface_xyz(rMesh);
     const std::size_t nf = start.size() - 1;
     std::vector<double> normals(nf * 3);

@@ -580,7 +580,7 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
     verify_chunks(d, rName);
     Hid space(H5Dget_space(d), H5Sclose);
     int ndim = H5Sget_simple_extent_ndims(space);
-    std::vector<hsize_t> hdims(ndim > 0 ? ndim : 0);
+    std::vector<hsize_t> hdims(ndim > 0 ? static_cast<std::size_t>(ndim) : 0);
     if (ndim > 0)
         H5Sget_simple_extent_dims(space, hdims.data(), nullptr);
     Hid dt(H5Dget_type(d), H5Tclose);
@@ -594,7 +594,7 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
         Hid base(H5Tget_super(dt), H5Tclose);
         mdt = dtype_from_h5(base);
         int arank = H5Tget_array_ndims(dt);
-        std::vector<hsize_t> adims(arank > 0 ? arank : 0);
+        std::vector<hsize_t> adims(arank > 0 ? static_cast<std::size_t>(arank) : 0);
         if (arank > 0)
             H5Tget_array_dims2(dt, adims.data());
         for (hsize_t ad : adims)
@@ -611,10 +611,11 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
         // type; for scalar types the plain native type suffices.
         if (H5Tget_class(dt) == H5T_ARRAY) {
             int arank = H5Tget_array_ndims(dt);
-            std::vector<hsize_t> adims(arank > 0 ? arank : 0);
+            std::vector<hsize_t> adims(arank > 0 ? static_cast<std::size_t>(arank) : 0);
             if (arank > 0)
                 H5Tget_array_dims2(dt, adims.data());
-            Hid mem(H5Tarray_create2(native_type(mdt), arank, adims.data()), H5Tclose);
+            Hid mem(H5Tarray_create2(native_type(mdt), static_cast<unsigned>(arank), adims.data()),
+                    H5Tclose);
             if (H5Dread(d, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, out.Data()) < 0)
                 throw ReadError("HDF5: failed reading dataset '" + rName + "'");
         } else {
@@ -768,7 +769,8 @@ void write_attr_string_fixed(hid_t loc, const std::string& rName, const std::str
     if (rValue.empty())
         throw WriteError("HDF5: fixed-length string attribute '" + rName +
                          "' cannot be empty (HDF5 has no zero-size string type)");
-    for (unsigned char c : rValue) {
+    for (const char raw_char : rValue) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         if (c > 0x7F)
             throw WriteError("HDF5: attribute '" + rName + "' must be ASCII");
     }
@@ -820,7 +822,7 @@ std::vector<std::size_t> dataset_shape(hid_t loc, const std::string& rName) {
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
     const int ndim = H5Sget_simple_extent_ndims(space);
-    std::vector<hsize_t> dims(ndim > 0 ? ndim : 0);
+    std::vector<hsize_t> dims(ndim > 0 ? static_cast<std::size_t>(ndim) : 0);
     if (ndim > 0)
         H5Sget_simple_extent_dims(space, dims.data(), nullptr);
     std::vector<std::size_t> shape(dims.begin(), dims.end());

@@ -141,8 +141,10 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     std::vector<std::vector<std::int64_t>> surf_adj(np);
     auto link = [&](const std::array<std::int64_t, 3>& rF) {
         for (int e = 0; e < 3; ++e) {
-            surf_adj[static_cast<std::size_t>(rF[e])].push_back(rF[(e + 1) % 3]);
-            surf_adj[static_cast<std::size_t>(rF[(e + 1) % 3])].push_back(rF[e]);
+            surf_adj[static_cast<std::size_t>(rF[static_cast<std::size_t>(e)])].push_back(
+                rF[static_cast<std::size_t>((e + 1) % 3)]);
+            surf_adj[static_cast<std::size_t>(rF[static_cast<std::size_t>((e + 1) % 3)])].push_back(
+                rF[static_cast<std::size_t>(e)]);
         }
     };
     for (std::size_t i = 0; i < faces.size();) {

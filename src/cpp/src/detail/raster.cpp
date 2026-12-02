@@ -423,7 +423,9 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
                         const std::uint64_t a = row[sx * 4 + 3];
                         sum_a += a;
                         for (int c = 0; c < 3; ++c)
-                            sum_c[c] += static_cast<std::uint64_t>(row[sx * 4 + c]) * a;
+                            sum_c[c] += static_cast<std::uint64_t>(
+                                            row[sx * 4 + static_cast<std::size_t>(c)]) *
+                                        a;
                     }
                 }
                 std::uint8_t* out = rRgba.data() + (oy * out_w + ox) * 4;

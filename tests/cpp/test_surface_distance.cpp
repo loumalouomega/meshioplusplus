@@ -77,7 +77,7 @@ Mesh prism(const std::vector<std::array<double, 2>>& rFootprint, double Lo, doub
         pts.push_back({rFootprint[i][0], rFootprint[i][1], Hi});
 
     std::vector<std::vector<std::int64_t>> tris;
-    const auto b = [n](std::size_t i) { return static_cast<std::int64_t>(i); };
+    const auto b = [](std::size_t i) { return static_cast<std::int64_t>(i); };
     const auto t = [n](std::size_t i) { return static_cast<std::int64_t>(n + i); };
     for (std::size_t k = 1; k + 1 < n; ++k) {
         tris.push_back({b(0), b(k + 1), b(k)});  // bottom: reversed, so -z is out
@@ -348,8 +348,9 @@ TEST(SurfaceDistance, SphereDistanceMatchesTheAnalyticFieldWithinTessellationErr
     for (std::size_t i = 0; i < queries.size(); ++i) {
         const double want = d::vec3_norm(queries[i]) - r;
         EXPECT_NEAR(v[i], want, tol) << "at index " << i;
-        if (std::fabs(want) > tol)
+        if (std::fabs(want) > tol) {
             EXPECT_EQ(v[i] < 0.0, want < 0.0) << "sign at index " << i;
+        }
     }
 }
 

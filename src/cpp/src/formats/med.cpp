@@ -142,7 +142,9 @@ NDArray flatten_f(const NDArray& rA, std::int64_t shift, const std::vector<int>*
             // (n,k) row-major -> (n,k) col-major = Eigen storage-order convert.
             using RM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
             using CM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-            Eigen::Map<CM>(dst, n, k) = Eigen::Map<const RM>(src, n, k);
+            const auto rows = static_cast<Eigen::Index>(n);
+            const auto cols = static_cast<Eigen::Index>(k);
+            Eigen::Map<CM>(dst, rows, cols) = Eigen::Map<const RM>(src, rows, cols);
             return;
         }
 #endif
@@ -174,7 +176,9 @@ NDArray unflatten_f(const NDArray& rFlat, std::size_t n, std::size_t k, std::int
         if (!p && shift == 0) {
             using RM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
             using CM = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
-            Eigen::Map<RM>(dst, n, k) = Eigen::Map<const CM>(src, n, k);
+            const auto rows = static_cast<Eigen::Index>(n);
+            const auto cols = static_cast<Eigen::Index>(k);
+            Eigen::Map<RM>(dst, rows, cols) = Eigen::Map<const CM>(src, rows, cols);
             return;
         }
 #endif
@@ -600,7 +604,8 @@ void read_families(hid_t fas_group, std::map<std::int64_t, std::vector<std::stri
         for (std::int64_t i = 0; i < n_subsets; ++i) {
             std::string s;
             for (int c = 0; c < 80; ++c) {
-                char ch = static_cast<char>(detail::read_int(nom, i * 80 + c));
+                char ch =
+                    static_cast<char>(detail::read_int(nom, static_cast<std::size_t>(i * 80 + c)));
                 if (ch == '\0')
                     break;
                 s += ch;
@@ -1430,9 +1435,9 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
                     throw bad();
                 static thread_local std::vector<std::int64_t> uniq;
                 uniq.clear();
-                for (std::int64_t f = f0; f < f1; ++f) {
-                    const std::int64_t na = inn_v[static_cast<std::size_t>(f)] - 1;
-                    const std::int64_t nb = inn_v[static_cast<std::size_t>(f) + 1] - 1;
+                for (std::int64_t inner_f = f0; inner_f < f1; ++inner_f) {
+                    const std::int64_t na = inn_v[static_cast<std::size_t>(inner_f)] - 1;
+                    const std::int64_t nb = inn_v[static_cast<std::size_t>(inner_f) + 1] - 1;
                     if (na < 0 || nb < na || static_cast<std::uint64_t>(nb) > nod.Size())
                         throw bad();
                     for (std::int64_t j = na; j < nb; ++j)
@@ -1472,9 +1477,9 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
                     const std::int64_t f0 = ind_v[c] - 1;
                     std::int64_t node = node_at[k];
                     std::int64_t row = face_offsets[k];
-                    for (std::int64_t f = f0; f < f0 + nfaces[c]; ++f) {
-                        const std::int64_t na = inn_v[static_cast<std::size_t>(f)] - 1;
-                        const std::int64_t nb = inn_v[static_cast<std::size_t>(f) + 1] - 1;
+                    for (std::int64_t inner_f = f0; inner_f < f0 + nfaces[c]; ++inner_f) {
+                        const std::int64_t na = inn_v[static_cast<std::size_t>(inner_f)] - 1;
+                        const std::int64_t nb = inn_v[static_cast<std::size_t>(inner_f) + 1] - 1;
                         for (std::int64_t j = na; j < nb; ++j)
                             flat[static_cast<std::size_t>(node++)] =
                                 nod_v[static_cast<std::size_t>(j)] - 1;
@@ -1988,8 +1993,8 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             for (std::size_t bi : idxs) {
                 const auto cb = rMesh.Cells(bi);
                 for (std::size_t i = 0; i < cb.NumCells(); ++i) {
-                    for (std::size_t f = 0; f < cb.NumFaces(i); ++f) {
-                        const auto face = cb.Face(i, f);
+                    for (std::size_t inner_f = 0; inner_f < cb.NumFaces(i); ++inner_f) {
+                        const auto face = cb.Face(i, inner_f);
                         for (std::size_t j = 0; j < face.second; ++j)
                             nod.push_back(face.first[j] + 1);
                         inn.push_back(inn.back() + static_cast<std::int64_t>(face.second));

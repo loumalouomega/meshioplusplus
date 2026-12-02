@@ -443,15 +443,15 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     {
         const detail::Vec3 first = scoord(0, 0);
         for (int d = 0; d < 3; ++d)
-            lo[d] = hi[d] = first[d];
+            lo[d] = hi[d] = first[static_cast<std::size_t>(d)];
         for (std::size_t s = 0; s < nsrc; ++s)
             for (std::size_t k = 0; k < nv; ++k) {
                 const detail::Vec3 p = scoord(s, k);
                 for (int d = 0; d < 3; ++d) {
-                    if (p[d] < lo[d])
-                        lo[d] = p[d];
-                    if (p[d] > hi[d])
-                        hi[d] = p[d];
+                    if (p[static_cast<std::size_t>(d)] < lo[d])
+                        lo[d] = p[static_cast<std::size_t>(d)];
+                    if (p[static_cast<std::size_t>(d)] > hi[d])
+                        hi[d] = p[static_cast<std::size_t>(d)];
                 }
             }
     }
@@ -473,10 +473,10 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
         for (std::size_t k = 1; k < nv; ++k) {
             const detail::Vec3 p = scoord(s, k);
             for (int d = 0; d < 3; ++d) {
-                if (p[d] < blo[d])
-                    blo[d] = p[d];
-                if (p[d] > bhi[d])
-                    bhi[d] = p[d];
+                if (p[static_cast<std::size_t>(d)] < blo[static_cast<std::size_t>(d)])
+                    blo[static_cast<std::size_t>(d)] = p[static_cast<std::size_t>(d)];
+                if (p[static_cast<std::size_t>(d)] > bhi[static_cast<std::size_t>(d)])
+                    bhi[static_cast<std::size_t>(d)] = p[static_cast<std::size_t>(d)];
             }
         }
         box_lo[s] = detail::bucket_key(blo.data(), cell);
@@ -486,17 +486,17 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // Narrow phase, independent per target simplex -> parallel-safe.
     parallel_for(ntgt, [&](std::size_t t) {
-        detail::Vec3 t_corners[4];
+        detail::Vec3 t_corners[4] = {};
         for (std::size_t k = 0; k < nv; ++k)
             t_corners[k] = tcoord(t, k);
         detail::Vec3 tblo = t_corners[0];
         detail::Vec3 tbhi = t_corners[0];
         for (std::size_t k = 1; k < nv; ++k)
             for (int d = 0; d < 3; ++d) {
-                if (t_corners[k][d] < tblo[d])
-                    tblo[d] = t_corners[k][d];
-                if (t_corners[k][d] > tbhi[d])
-                    tbhi[d] = t_corners[k][d];
+                if (t_corners[k][static_cast<std::size_t>(d)] < tblo[static_cast<std::size_t>(d)])
+                    tblo[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
+                if (t_corners[k][static_cast<std::size_t>(d)] > tbhi[static_cast<std::size_t>(d)])
+                    tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
             }
 
         std::vector<std::int64_t> cand;

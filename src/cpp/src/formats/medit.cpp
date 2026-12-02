@@ -654,7 +654,7 @@ Mesh read_medit_ascii(const std::string& rPath) {
             if (dim < 1 || dim > 3)
                 throw ReadError("Medit: cannot tell the dimension from the Vertices rows");
             NDArray pts(coord_dtype, {static_cast<std::size_t>(n), static_cast<std::size_t>(dim)});
-            point_ref.resize(n);
+            point_ref.resize(static_cast<std::size_t>(n));
             // A row is `dim` coordinates and a reference. A token taken whole
             // by `parse_double_token` is the value `next_double` gives it; a
             // reference `checked_integer` would reject sends the read back to
@@ -679,8 +679,9 @@ Mesh read_medit_ascii(const std::string& rPath) {
                 });
             for (std::int64_t i = 0; !parsed && i < n; ++i) {
                 for (int c = 0; c < dim; ++c)
-                    store_coord(pts, i * dim + c, tok.next_double());
-                point_ref[i] = detail::checked_integer<std::int64_t>(tok.next_double(), "Medit");
+                    store_coord(pts, static_cast<std::size_t>(i * dim + c), tok.next_double());
+                point_ref[static_cast<std::size_t>(i)] =
+                    detail::checked_integer<std::int64_t>(tok.next_double(), "Medit");
             }
             mesh.AssignPoints(std::move(pts));
             have_points = true;
@@ -1132,9 +1133,11 @@ Mesh read_medit_binary(const std::string& rPath) {
                 for (std::int64_t d = 0; d < dim; ++d) {
                     const double v = c.Real(fsize);
                     if (fdtype == DType::Float32)
-                        pts.As<float>()[i * dim + d] = static_cast<float>(v);
+                        pts.As<float>()[i * static_cast<std::size_t>(dim) +
+                                        static_cast<std::size_t>(d)] = static_cast<float>(v);
                     else
-                        pts.As<double>()[i * dim + d] = v;
+                        pts.As<double>()[i * static_cast<std::size_t>(dim) +
+                                         static_cast<std::size_t>(d)] = v;
                 }
                 point_ref[i] = c.Int(isize);
             }

@@ -76,9 +76,6 @@ thread_local const double* tecplot_series_time = nullptr;
 std::string tecplot_upper(std::string s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
-std::string tecplot_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kBlanks);
-}
 /// Data tokens as views into @p Line (appended to @p rOut, cleared first):
 /// blanks and commas separate values, as replacing the commas with blanks
 /// and splitting on whitespace did.
@@ -626,11 +623,12 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
                         q = rhs.size();
                     rVariables.push_back(rhs.substr(p + 1, q - p - 1));
                     p = q + 1;
-                } else if (std::isspace((unsigned char)rhs[p]) || rhs[p] == ',') {
+                } else if (std::isspace(static_cast<unsigned char>(rhs[p])) || rhs[p] == ',') {
                     ++p;
                 } else {
                     std::size_t q = p;
-                    while (q < rhs.size() && !std::isspace((unsigned char)rhs[q]) && rhs[q] != ',')
+                    while (q < rhs.size() && !std::isspace(static_cast<unsigned char>(rhs[q])) &&
+                           rhs[q] != ',')
                         ++q;
                     rVariables.push_back(rhs.substr(p, q - p));
                     p = q;
@@ -1276,7 +1274,7 @@ void tecplot_plt_scan_data(detail::ByteCursor& rCur, int Version,
         }
         std::size_t owned = 0;
         for (std::size_t v = 0; v < nv; ++v)
-            owned += z.Owns(v) ? 1 : 0;
+            owned += z.Owns(v) ? 1U : 0U;
         if (Version > 102)
             rCur.Skip(owned * 2 * 8);  // min/max pairs
         for (std::size_t v = 0; v < nv; ++v) {

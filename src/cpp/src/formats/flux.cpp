@@ -139,10 +139,11 @@ Mesh read_flux(const std::string& rPath) {
         std::string mtype = desc3_to_meshio(desc3);
         if (mtype.empty())
             throw ReadError("pf3: unknown element descriptor " + std::to_string(desc3));
-        std::vector<std::int64_t> nodes(lnn);
+        std::vector<std::int64_t> nodes(static_cast<std::size_t>(lnn));
         for (int j = 0; j < lnn; ++j)
-            nodes[j] = detail::strtoll_token(etok[pos + j]);
-        pos += lnn;
+            nodes[static_cast<std::size_t>(j)] =
+                detail::strtoll_token(etok[pos + static_cast<std::size_t>(j)]);
+        pos += static_cast<std::size_t>(lnn);
         auto it = gindex.find(mtype);
         if (it == gindex.end()) {
             gindex[mtype] = groups.size();
@@ -297,9 +298,14 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
             f << buf;
             for (int j = 0; j < lnn; ++j) {
                 const std::size_t src =
-                    order ? static_cast<std::size_t>(order->mFromMeshio[j]) : std::size_t(j);
-                std::snprintf(buf, sizeof(buf), "%8lld",
-                              static_cast<long long>(indices[r * lnn + src] + 1));
+                    order
+                        ? static_cast<std::size_t>(order->mFromMeshio[static_cast<std::size_t>(j)])
+                        : std::size_t(j);
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
+                std::snprintf(
+                    buf, sizeof(buf), "%8lld",
+                    static_cast<long long>(indices[r * static_cast<std::size_t>(lnn) + src] + 1));
                 f << buf;
             }
             f << "\n";
@@ -313,7 +319,9 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
         std::snprintf(buf, sizeof(buf), "%8zu", i + 1);
         f << buf;
         for (int j = 0; j < dim; ++j) {
-            detail::snprintf_c(buf, sizeof(buf), " %.16g", point_values[i * dim + j]);
+            detail::snprintf_c(
+                buf, sizeof(buf), " %.16g",
+                point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(j)]);
             f << buf;
         }
         f << "\n";

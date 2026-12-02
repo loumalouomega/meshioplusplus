@@ -770,7 +770,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                 // Solved together, both sides would each turn to the other's
                 // present plane and swap: the coupled solve aims both at the
                 // plane between them instead.
-                PatchVec target = g.mNormal;
+                PatchVec inner_target = g.mNormal;
                 if (AllPoles) {
                     PatchVec own =
                         vec3_cross({e.mSu[0], e.mSu[1], e.mSu[2]}, {e.mSv[0], e.mSv[1], e.mSv[2]});
@@ -781,7 +781,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                                    own[2] / ol + sg * g.mNormal[2]};
                         const double ml = vec3_norm(m);
                         if (ml > 0.0)
-                            target = {m[0] / ml, m[1] / ml, m[2] / ml};
+                            inner_target = {m[0] / ml, m[1] / ml, m[2] / ml};
                     }
                 }
                 rc.clear();
@@ -796,7 +796,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                             continue;
                         const std::size_t pole = pi + nu * pj;
                         for (std::size_t c = 0; c < 3; ++c) {
-                            const double v = coef * target[c] / dl;
+                            const double v = coef * inner_target[c] / dl;
                             const std::ptrdiff_t x = unknown(pole, c);
                             if (x < 0) {
                                 rhs -= v * s.mPoles[3 * pole + c];

@@ -250,7 +250,6 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
     ConvertCellsResult prep =
         convert_cells(rMesh, {ConvertCellsMode::Simplexify, /*mRecordParentIds=*/true});
     const Mesh& simp = prep.mMesh;
-    const std::size_t nblocks = simp.NumCellBlocks();
     const std::size_t dim = simp.PointDim();
 
     // --- phase 1: flat buffers + incidence (parallel fills, serial dedups) ---

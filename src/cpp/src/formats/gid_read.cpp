@@ -1671,7 +1671,7 @@ Mesh gid_read_binary(const std::string& rBytes, const ReadOptions& rOptions) {
 }
 #endif  // MESHIOPLUSPLUS_HAS_ZLIB
 
-std::string gid_missing_flavour_message(GidMode mode) {
+[[maybe_unused]] std::string gid_missing_flavour_message(GidMode mode) {
     if (mode == GidMode::Hdf5)
         return "meshio++: reading the 'gid' HDF5 flavour needs a build with "
                "-DMESHIOPLUSPLUS_WITH_HDF5=ON";

@@ -425,7 +425,6 @@ IfProjection if_project_facet(const Mesh& rMesh, const detail::Vec3& rPoint,
                 best.mPoint = hit.mPoint;
                 best.mDistanceSq = hit.mDistanceSq;
                 const auto ab = detail::vec3_sub(b, a);
-                const auto ac = detail::vec3_sub(c, a);
                 const auto ap = detail::vec3_sub(hit.mPoint, a);
                 switch (hit.mFeature) {
                     case detail::TriangleFeature::VertexA:
@@ -525,10 +524,11 @@ public:
             for (std::int64_t node : rFacets[t].mNodes) {
                 const auto p = ra_point(rMesh.Points(), rMesh.PointDim(), node);
                 for (int d = 0; d < 3; ++d) {
-                    if (!std::isfinite(p[d]))
+                    if (!std::isfinite(p[static_cast<std::size_t>(d)]))
                         return;
-                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d), p[d]);
-                    scale = std::max(scale, std::fabs(p[d]));
+                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d),
+                                                         p[static_cast<std::size_t>(d)]);
+                    scale = std::max(scale, std::fabs(p[static_cast<std::size_t>(d)]));
                 }
             }
         }
@@ -540,16 +540,18 @@ public:
         for (detail::FlatBox& rBox : box) {
             double extent = 0.0;
             for (int d = 0; d < 3; ++d) {
-                rBox[d] -= grow;
-                rBox[3 + d] += grow;
-                extent = std::max(extent, rBox[3 + d] - rBox[d]);
+                rBox[static_cast<std::size_t>(d)] -= grow;
+                rBox[static_cast<std::size_t>(3 + d)] += grow;
+                extent = std::max(extent, rBox[static_cast<std::size_t>(3 + d)] -
+                                              rBox[static_cast<std::size_t>(d)]);
             }
             detail::BoundingBoxUtils::MergeFlat(all, rBox);
             extent_sum += extent;
         }
         double diag = 0.0;
         for (int d = 0; d < 3; ++d)
-            diag += (all[3 + d] - all[d]) * (all[3 + d] - all[d]);
+            diag += (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]) *
+                    (all[static_cast<std::size_t>(3 + d)] - all[static_cast<std::size_t>(d)]);
         diag = std::sqrt(diag);
         // Sized by the grown boxes' mean extent, never finer than 1/256 of
         // the diagonal, so a large facet among small ones spans a bounded
@@ -1634,7 +1636,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        std::vector<std::int64_t> key(full_nodes.begin(), full_nodes.begin() + corners);
+        std::vector<std::int64_t> key(full_nodes.begin(),
+                                      full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())
@@ -1797,8 +1800,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);
             std::vector<std::int64_t> key(
                 selected_nodes.begin(),
-                selected_nodes.begin() +
-                    if_facet_corner_count(selected_type, selected_nodes.size()));
+                selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
+                                             selected_type, selected_nodes.size())));
             std::sort(key.begin(), key.end());
             const std::size_t group = facets.Find(key);
             for (std::size_t oi = facets.mOwnerAt[group]; oi < facets.mOwnerAt[group + 1]; ++oi) {
@@ -1817,8 +1820,9 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                     throw std::invalid_argument(
                         "meshio++: split_interface: cohesive cells support only line, triangle and "
                         "quad facets");
-                std::vector<std::int64_t> a(selected_nodes.begin(),
-                                            selected_nodes.begin() + corners);
+                std::vector<std::int64_t> a(
+                    selected_nodes.begin(),
+                    selected_nodes.begin() + static_cast<std::int64_t>(corners));
                 const auto other_full =
                     facets.mFull.begin() + static_cast<std::ptrdiff_t>(other.mFullStart);
                 std::vector<std::int64_t> other_corners(
@@ -1904,7 +1908,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::map<std::string, std::vector<std::size_t>> cohesive_by_type;
     for (std::size_t i = 0; i < cohesive.size(); ++i)
         cohesive_by_type[cohesive[i].mType].push_back(i);
-    for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+    for (const std::string type : {"line", "wedge", "hexahedron"}) {
         const auto it = cohesive_by_type.find(type);
         if (it == cohesive_by_type.end())
             continue;
@@ -1932,7 +1936,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         arrays.reserve(out.NumCellBlocks());
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(detail::data_owned_copy(rMesh.CellData(name, b)));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const std::size_t n =
                 cohesive_by_type.count(type) ? cohesive_by_type.at(type).size() : 0;
             if (n == 0)
@@ -1947,7 +1951,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         std::vector<NDArray> arrays;
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
             arrays.push_back(if_i64_matrix({}, rMesh.Cells(b).NumCells(), 2, -1));
-        for (const std::string& type : {"line", "wedge", "hexahedron"}) {
+        for (const std::string type : {"line", "wedge", "hexahedron"}) {
             const auto it = cohesive_by_type.find(type);
             if (it == cohesive_by_type.end())
                 continue;

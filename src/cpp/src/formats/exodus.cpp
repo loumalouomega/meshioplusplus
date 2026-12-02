@@ -117,7 +117,7 @@ NDArray exo_gather_columns(const NDArray& rIn, const std::vector<int>& rPerm) {
 
 using detail::nc::nc_type_of;
 
-DType dtype_of(nc_type t) {
+[[maybe_unused]] DType dtype_of(nc_type t) {
     return detail::nc::dtype_of(t, "Exodus");
 }
 
@@ -287,10 +287,11 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iy > 0 && iz > 0) {
                 out.mTripleIdx.push_back({ix, iy, iz});
                 out.mTripleName.push_back(name.substr(0, name.size() - 1));
-                accounted[ix] = accounted[iy] = accounted[iz] = true;
+                accounted[static_cast<std::size_t>(ix)] = accounted[static_cast<std::size_t>(iy)] =
+                    accounted[static_cast<std::size_t>(iz)] = true;
             } else {
                 out.mSingle.emplace_back(name, ix);
-                accounted[ix] = true;
+                accounted[static_cast<std::size_t>(ix)] = true;
             }
         } else if (name.size() >= 2 && name.compare(name.size() - 2, 2, "_R") == 0) {
             int ir = static_cast<int>(k);
@@ -298,10 +299,11 @@ Categorized categorize(const std::vector<std::string>& rNames) {
             if (iz > 0) {
                 out.mDoubleIdx.push_back({ir, iz});
                 out.mDoubleName.push_back(name.substr(0, name.size() - 2));
-                accounted[ir] = accounted[iz] = true;
+                accounted[static_cast<std::size_t>(ir)] = accounted[static_cast<std::size_t>(iz)] =
+                    true;
             } else {
                 out.mSingle.emplace_back(name, ir);
-                accounted[ir] = true;
+                accounted[static_cast<std::size_t>(ir)] = true;
             }
         } else {
             out.mSingle.emplace_back(name, static_cast<int>(k));
@@ -829,7 +831,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                 if (count < 0 || at + static_cast<std::size_t>(count) > nodes.size())
                     throw ReadError("Exodus: fbepecnt" + std::to_string(j) +
                                     " does not add up to fbconn" + std::to_string(j));
-                face_rows.emplace_back(nodes.begin() + at, nodes.begin() + at + count);
+                face_rows.emplace_back(nodes.begin() + static_cast<std::int64_t>(at),
+                                       nodes.begin() + static_cast<std::int64_t>(at) + count);
                 at += static_cast<std::size_t>(count);
             }
         }
@@ -854,8 +857,9 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
                     if (count < 0 || at + static_cast<std::size_t>(count) > block.mFlat.size())
                         throw ReadError("Exodus: ebepecnt" + std::to_string(blk) +
                                         " does not add up to connect" + std::to_string(blk));
-                    out.mFlat.insert(out.mFlat.end(), block.mFlat.begin() + at,
-                                     block.mFlat.begin() + at + count);
+                    out.mFlat.insert(out.mFlat.end(),
+                                     block.mFlat.begin() + static_cast<std::int64_t>(at),
+                                     block.mFlat.begin() + static_cast<std::int64_t>(at) + count);
                     at += static_cast<std::size_t>(count);
                     out.mRowOffsets.push_back(static_cast<std::int64_t>(out.mFlat.size()));
                 }
@@ -1544,8 +1548,8 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         std::size_t total_faces = 0;
         for (const auto& fb : face_blocks)
             total_faces += fb.second.size();
-        int d_blk, d_face;
-        check(nc_def_dim(ncid, "num_fa_blk", face_blocks.size(), &d_blk), "num_fa_blk", true);
+        int inner_d_blk = 0, d_face = 0;
+        check(nc_def_dim(ncid, "num_fa_blk", face_blocks.size(), &inner_d_blk), "num_fa_blk", true);
         check(nc_def_dim(ncid, "num_face", total_faces, &d_face), "num_face", true);
         for (std::size_t j = 0; j < face_blocks.size(); ++j) {
             const auto& faces = face_blocks[j].second;

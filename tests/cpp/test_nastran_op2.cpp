@@ -553,10 +553,12 @@ TEST(NastranOp2Writer, ResultsComeBackByElementAndPoint) {
     ASSERT_EQ(back.NumCellBlocks(), 3u);
     for (std::size_t b = 0; b < 3; ++b) {
         const std::string type = back.Cells(b).Type();
-        if (type == "line")
+        if (type == "line") {
             EXPECT_EQ(back.CellData("STRESS:A", b).As<double>()[0], 11.0);
-        if (type == "quad")
+        }
+        if (type == "quad") {
             EXPECT_EQ(back.CellData("STRESS:X1", b).As<double>()[0], 7.0);
+        }
     }
     const double* d = back.PointData("DISPLACEMENT").As<double>();
     for (int i = 0; i < 18; ++i)

@@ -83,8 +83,8 @@ std::vector<CreaseEdgeUse> crease_edge_uses(const std::vector<std::int64_t>& rSt
         for (std::int64_t k = 0; k < s; ++k)
             c += rNodes[static_cast<std::size_t>(b + k)] !=
                          rNodes[static_cast<std::size_t>(b + (k + 1) % s)]
-                     ? 1
-                     : 0;
+                     ? 1U
+                     : 0U;
         count[f] = s >= 2 ? c : 0;
     });
     std::vector<std::uint64_t> at(nf);

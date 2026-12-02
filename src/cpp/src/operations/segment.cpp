@@ -154,11 +154,8 @@ SegmentResult segment(const Mesh& rMesh, const SegmentOptions& rOptions) {
 
     const detail::PrimitiveGrowSurface surf = detail::build_primitive_grow_surface(
         rMesh, selected, rOptions.mFeatureAngleDeg, kSegPrefix);
-    const std::vector<std::int64_t>& start = surf.mRings.mStart;
-    const std::vector<std::int64_t>& nodes = surf.mRings.mNodes;
     const std::vector<std::int64_t>& cell_of = surf.mRings.mCell;
     const std::size_t nf = surf.NumFaces();
-    const std::vector<double>& xyz = surf.mXyz;
     const std::vector<double>& normals = surf.mNormals;
     const std::vector<double>& centroid = surf.mCentroid;
     const std::vector<detail::PrimitiveGrowPair>& pairs = surf.mPairs;

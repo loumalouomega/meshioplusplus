@@ -223,8 +223,9 @@ TEST(TetToPoly, KuhnBoxIsConformingAndConservesVolume) {
         }
         EXPECT_EQ(polyhedron_references(r.mMesh, 0, c, v), on_boundary >= 2) << "vertex " << v;
         for (std::int64_t u = 0; u < 64; ++u)
-            if (u != v)
+            if (u != v) {
                 EXPECT_FALSE(polyhedron_references(r.mMesh, 0, c, u));
+            }
     }
 }
 
@@ -368,8 +369,9 @@ TEST(TetToPoly, DataRegionsAndTriangleBlocks) {
     ASSERT_NE(r.mMesh.FindRegion("apex", RegionKind::Point), Mesh::npos);
     EXPECT_EQ(r.mMesh.Region(r.mMesh.FindRegion("apex", RegionKind::Point)).NumEntries(), 1u);
     const std::size_t both = r.mMesh.FindRegion("both", RegionKind::Cell);
-    if (both != Mesh::npos)
+    if (both != Mesh::npos) {
         EXPECT_EQ(r.mMesh.Region(both).NumEntries(), 0u);
+    }
     EXPECT_NEAR(dual_volume(r.mMesh), tet_volume_sum(m), 1e-14);
 }
 

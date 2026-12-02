@@ -534,13 +534,13 @@ Mesh read_radioss_anim(const std::string& rPath) {
                 if (families[fi].mKey != kKeys[slot - 1])
                     continue;
                 for (const auto& [index, text] : th_items[slot]) {
-                    const auto c = cell_of.find({fi, static_cast<std::size_t>(index)});
-                    if (index < 0 || c == cell_of.end())
+                    const auto inner_c = cell_of.find({fi, static_cast<std::size_t>(index)});
+                    if (index < 0 || inner_c == cell_of.end())
                         continue;
                     const std::string name = label(text);
                     if (cells.try_emplace(name).second)
                         cell_order.push_back(name);
-                    cells[name].insert(c->second);
+                    cells[name].insert(inner_c->second);
                 }
             }
         }
@@ -554,8 +554,8 @@ Mesh read_radioss_anim(const std::string& rPath) {
             region(name, RegionKind::Point, nodes[name], -1);
         for (const std::string& name : cell_order) {
             int dim = -1;
-            for (const std::int64_t c : cells[name])
-                dim = std::max(dim, cell_dim[static_cast<std::size_t>(c)]);
+            for (const std::int64_t inner_c : cells[name])
+                dim = std::max(dim, cell_dim[static_cast<std::size_t>(inner_c)]);
             region(name, RegionKind::Cell, cells[name], dim);
         }
     };
@@ -729,17 +729,17 @@ Mesh read_radioss_anim(const std::string& rPath) {
         if (fresh)
             order.push_back(key);
         for (std::int64_t i = p.mStart; i < p.mEnd; ++i) {
-            const auto c = cell_of.find({p.mFamily, static_cast<std::size_t>(i)});
-            if (c != cell_of.end())
-                it->second.push_back(c->second);
+            const auto inner_c = cell_of.find({p.mFamily, static_cast<std::size_t>(i)});
+            if (inner_c != cell_of.end())
+                it->second.push_back(inner_c->second);
         }
     }
     for (const auto& key : order) {
         std::vector<std::int64_t>& ids = regions[key];
         std::sort(ids.begin(), ids.end());
         int dim = -1;
-        for (std::int64_t c : ids)
-            dim = std::max(dim, cell_dim[static_cast<std::size_t>(c)]);
+        for (std::int64_t inner_c : ids)
+            dim = std::max(dim, cell_dim[static_cast<std::size_t>(inner_c)]);
         NDArray a(DType::Int64, {ids.size()});
         std::copy(ids.begin(), ids.end(), a.As<std::int64_t>());
         mesh.AddRegion(Region(key.first, RegionKind::Cell, dim, key.second, std::move(a)));

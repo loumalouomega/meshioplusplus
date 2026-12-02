@@ -1008,8 +1008,10 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     }
                 bspline_project(bs, p.data(), bu, bv);
                 const auto snap = [](double X, double Lo, double Hi) {
-                    const double eps = 1e-9 * (Hi - Lo);
-                    return std::fabs(X - Lo) <= eps ? Lo : (std::fabs(X - Hi) <= eps ? Hi : X);
+                    const double inner_eps = 1e-9 * (Hi - Lo);
+                    return std::fabs(X - Lo) <= inner_eps
+                               ? Lo
+                               : (std::fabs(X - Hi) <= inner_eps ? Hi : X);
                 };
                 uv[e][0] = snap(bu, bs.U0(), bs.U1());
                 uv[e][1] = snap(bv, bs.V0(), bs.V1());
@@ -1085,38 +1087,41 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 ++res.mNumCircleEdges;
             } else if (s.mKind == 3) {
                 // The piece of the shared curve, from vertex a to vertex b.
-                const BsplineCurve piece =
+                const BsplineCurve inner_piece =
                     bspline_curve_segment((*rOptions.mEdgeCurves)[s.mCurve].mCurve, s.mT0, s.mT1);
                 std::string pts, mults, knots;
-                for (std::size_t i = 0; i < piece.mPoles.size(); ++i) {
-                    const double q[3] = {piece.mPoles[i][0], piece.mPoles[i][1],
-                                         piece.mPoles[i][2]};
+                for (std::size_t i = 0; i < inner_piece.mPoles.size(); ++i) {
+                    const double q[3] = {inner_piece.mPoles[i][0], inner_piece.mPoles[i][1],
+                                         inner_piece.mPoles[i][2]};
                     // The ends are the vertices' points exactly.
                     const double* at = i == 0 ? &pos[static_cast<std::size_t>(a) * 3]
-                                              : (i + 1 == piece.mPoles.size()
+                                              : (i + 1 == inner_piece.mPoles.size()
                                                      ? &pos[static_cast<std::size_t>(b) * 3]
                                                      : q);
                     const std::int64_t p =
                         st.Ent("CARTESIAN_POINT(''," + StepStream::Triple(at) + ")");
                     pts += (i == 0 ? "" : ",") + StepStream::Ref(p);
                 }
-                for (std::size_t i = 0; i < piece.mKnots.size();) {
+                for (std::size_t i = 0; i < inner_piece.mKnots.size();) {
                     std::size_t j = i;
-                    while (j < piece.mKnots.size() && piece.mKnots[j] == piece.mKnots[i])
+                    while (j < inner_piece.mKnots.size() &&
+                           inner_piece.mKnots[j] == inner_piece.mKnots[i])
                         ++j;
                     mults += (i == 0 ? "" : ",") + std::to_string(j - i);
-                    knots += (i == 0 ? "" : ",") + step_real(piece.mKnots[i]);
+                    knots += (i == 0 ? "" : ",") + step_real(inner_piece.mKnots[i]);
                     i = j;
                 }
-                curve = st.Ent("B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(piece.mDegree) +
-                               ",(" + pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots +
-                               "),.UNSPECIFIED.)");
+                curve = st.Ent(
+                    "B_SPLINE_CURVE_WITH_KNOTS(''," + std::to_string(inner_piece.mDegree) + ",(" +
+                    // one STEP line, built once
+                    // NOLINTNEXTLINE(performance-inefficient-string-concatenation)
+                    pts + "),.UNSPECIFIED.,.F.,.F.,(" + mults + "),(" + knots + "),.UNSPECIFIED.)");
                 // Between two network faces, the curve with its p-curve on
                 // each (v17.12.0): a SURFACE_CURVE, the 3-D curve the master.
                 const SbChain& ch = chains[s.mChain];
                 if (network_group(ch.mFwd) && network_group(ch.mBwd)) {
-                    const std::int64_t p1 = network_pcurve(ch.mFwd, piece);
-                    const std::int64_t p2 = p1 != 0 ? network_pcurve(ch.mBwd, piece) : 0;
+                    const std::int64_t p1 = network_pcurve(ch.mFwd, inner_piece);
+                    const std::int64_t p2 = p1 != 0 ? network_pcurve(ch.mBwd, inner_piece) : 0;
                     if (p1 != 0 && p2 != 0) {
                         curve = st.Ent("SURFACE_CURVE(''," + StepStream::Ref(curve) + ",(" +
                                        StepStream::Ref(p1) + "," + StepStream::Ref(p2) +
@@ -1387,13 +1392,14 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                     };
                     seg_curve[si] = brep_curve_arc(c, ex, ey, r, a0, a0 + sweep);
                 } else if (sg.mKind == 3) {
-                    BsplineCurve piece = bspline_curve_segment(
+                    BsplineCurve inner_piece = bspline_curve_segment(
                         (*rOptions.mEdgeCurves)[sg.mCurve].mCurve, sg.mT0, sg.mT1);
-                    seg_at[si] = [piece](double T) {
-                        return bspline_curve_eval(piece,
-                                                  piece.T0() + (piece.T1() - piece.T0()) * T);
+                    seg_at[si] = [inner_piece](double T) {
+                        return bspline_curve_eval(
+                            inner_piece,
+                            inner_piece.T0() + (inner_piece.T1() - inner_piece.T0()) * T);
                     };
-                    BsplineCurve ends = piece;
+                    BsplineCurve ends = inner_piece;
                     ends.mPoles.front() = pa;
                     ends.mPoles.back() = pb;
                     seg_curve[si] = brep_curve_bspline(ends);

@@ -317,7 +317,8 @@ RepairOrientation repair_orient(const std::vector<RepairTri>& rTris, const Repai
                 const RepairHalfEdge& other = &mine == &r0 ? r1 : r0;
                 if (other.mTri == t)
                     continue;  // the same triangle on both sides: nothing to propagate
-                const std::uint8_t mine_fwd = mine.mForward ^ flip[static_cast<std::size_t>(t)];
+                const auto mine_fwd =
+                    static_cast<std::uint8_t>(mine.mForward ^ flip[static_cast<std::size_t>(t)]);
                 // Agree iff opposite directions: other must end up != mine_fwd.
                 const std::int8_t want = other.mForward == mine_fwd ? 1 : 0;
                 std::int8_t& of = flip[static_cast<std::size_t>(other.mTri)];

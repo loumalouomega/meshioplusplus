@@ -139,7 +139,8 @@ std::int64_t interp_nearest(const detail::BucketTable& rGrid, TCoord&& coord,
                 const detail::Vec3 q = coord(id);
                 double d2 = 0.0;
                 for (int d = 0; d < 3; ++d) {
-                    const double delta = rP[d] - q[d];
+                    const double delta =
+                        rP[static_cast<std::size_t>(d)] - q[static_cast<std::size_t>(d)];
                     d2 += delta * delta;
                 }
                 if (d2 < best_d2 || (d2 == best_d2 && id < best)) {

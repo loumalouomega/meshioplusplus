@@ -85,8 +85,9 @@ TEST(Exodus, SetsAndStatefulSeriesPreserveEmptyGroupsAndFacetNumbers) {
             EXPECT_EQ(region.Entries()[1], 0);
             EXPECT_EQ(region.mTag, 91);
         }
-        if (region.mName == "empty")
+        if (region.mName == "empty") {
             EXPECT_EQ(region.NumEntries(), 0u);
+        }
     }
     auto metadata = read_exodus_metadata(path);
     ASSERT_EQ(metadata.mTimeValues.size(), 2u);

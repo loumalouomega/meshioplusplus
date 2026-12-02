@@ -218,10 +218,30 @@ def main(argv=None):
 
     amalg.out.append("\n#ifdef MESHIOPLUSPLUS_IMPLEMENTATION\n")
     amalg.out.append("// ================= IMPLEMENTATION =================\n")
+    # A consumer's -Wall -Wextra -Werror build must not stop on the implementation
+    # (roadmap 3.6.5). GCC reports -Wsubobject-linkage for the pimpl classes of the
+    # series writers because the classes sit in an included file and their members
+    # have anonymous-namespace types, which is harmless: the implementation is one
+    # translation unit by construction. GCC < 14 also reports -Wdangling-reference
+    # on calls that return a reference derived from one argument beside a temporary.
+    amalg.out.append(
+        "#if defined(__GNUC__) && !defined(__clang__)\n"
+        "#pragma GCC diagnostic push\n"
+        '#pragma GCC diagnostic ignored "-Wsubobject-linkage"\n'
+        "#if __GNUC__ < 14\n"
+        '#pragma GCC diagnostic ignored "-Wdangling-reference"\n'
+        "#endif\n"
+        "#endif\n"
+    )
     for h in prelude:
         amalg.emit_toplevel(h)
     for s in sources:
         amalg.emit_toplevel(s)
+    amalg.out.append(
+        "#if defined(__GNUC__) && !defined(__clang__)\n"
+        "#pragma GCC diagnostic pop\n"
+        "#endif\n"
+    )
     amalg.out.append("#endif  // MESHIOPLUSPLUS_IMPLEMENTATION\n")
 
     out_path = Path(args.output)

@@ -680,7 +680,8 @@ struct GltfField {
 // numeric suffix when two names collapse onto one.
 std::string gltf_attr_name(const std::string& rName, std::vector<std::string>& rTaken) {
     std::string base = "_";
-    for (unsigned char c : rName) {
+    for (const char raw_char : rName) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         if (c >= 'a' && c <= 'z')
             c = static_cast<unsigned char>(c - 'a' + 'A');
         const bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
@@ -1471,10 +1472,6 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     return out;
 }
 
-std::string gltf_lower(std::string Text) {
-    return meshioplusplus::detail::TextUtils::Lower(Text);
-}
-
 bool gltf_has_suffix(const std::string& rText, const char* pSuffix) {
     return meshioplusplus::detail::TextUtils::EndsWithLowered(rText, pSuffix);
 }
@@ -1485,7 +1482,8 @@ std::string gltf_bin_uri(const std::string& rBinPath) {
     const std::size_t cut = rBinPath.find_last_of("/\\");
     const std::string name = cut == std::string::npos ? rBinPath : rBinPath.substr(cut + 1);
     std::string out;
-    for (unsigned char c : name) {
+    for (const char raw_char : name) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                           (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
         if (keep) {

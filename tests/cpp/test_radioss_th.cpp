@@ -330,10 +330,11 @@ TEST(RadiossThWriter, ReadsBackWhatTheOracleFileHolds) {
         const auto& b = written.FieldData(name);
         EXPECT_EQ(a.Dtype(), b.Dtype()) << name;
         EXPECT_EQ(a.Shape(), b.Shape()) << name;
-        if (a.Size() > 0)
+        if (a.Size() > 0) {
             EXPECT_EQ(0, std::memcmp(a.Data(), b.Data(),
                                      a.Size() * meshioplusplus::dtype_size(a.Dtype())))
                 << name;
+        }
     }
 }
 

@@ -315,9 +315,10 @@ TEST(Decimate, RefinedCubeKeepsCornersAndCreases) {
         for (int d = 0; d < 3; ++d)
             if (p[d] == 0.0 || p[d] == 1.0)
                 ++extreme;
-        if (extreme >= 2)
+        if (extreme >= 2) {
             EXPECT_TRUE(has_point(res.mMesh, p[0], p[1], p[2]))
                 << "(" << p[0] << ", " << p[1] << ", " << p[2] << ")";
+        }
     }
     expect_manifold(res.mMesh);
 }

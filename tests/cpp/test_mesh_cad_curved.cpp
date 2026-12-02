@@ -204,9 +204,10 @@ TEST(MeshCadCurved, AreaAndVolumeConvergeFasterThanLinear) {
                             std::log2(prev[3] / err[3]));
             std::printf("\n");
             for (int k = 0; k < 4; ++k) {
-                if (prev[k] > 0.0)
+                if (prev[k] > 0.0) {
                     EXPECT_GT(std::log2(prev[k] / err[k]), order == 1 ? 1.8 : 3.5)
                         << "order " << order << ", h " << h << ", measure " << k;
+                }
                 prev[k] = err[k];
             }
             errors[{order, step++}] = {err[0], err[1], err[2], err[3]};

@@ -602,6 +602,8 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 mb.mType = "polyhedron";
                 mb.mIsRagged = true;
                 mb.mIsPolyhedron = true;
+                // NOLINTNEXTLINE(bugprone-use-after-move): merged_cells is moved once, guarded by
+                // merged_emitted
                 mb.mPolyhedronCells = std::move(merged_cells);
                 if (!mb.mPolyhedronCells.empty()) {
                     agg_emit_block(out, mb);

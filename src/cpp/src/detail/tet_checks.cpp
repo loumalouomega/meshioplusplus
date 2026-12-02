@@ -41,11 +41,12 @@ std::pair<double, double> tet_volume_and_tolerance(const std::vector<Vec3>& rPoi
     double longest_sq = 0.0;
     double largest_coordinate = 0.0;
     for (int i = 0; i < 4; ++i) {
-        for (const double c : point(rTet[i]))
+        for (const double c : point(rTet[static_cast<std::size_t>(i)]))
             largest_coordinate = std::max(largest_coordinate, std::abs(c));
         for (int j = i + 1; j < 4; ++j)
-            longest_sq =
-                std::max(longest_sq, vec3_norm_sq(vec3_sub(point(rTet[j]), point(rTet[i]))));
+            longest_sq = std::max(longest_sq,
+                                  vec3_norm_sq(vec3_sub(point(rTet[static_cast<std::size_t>(j)]),
+                                                        point(rTet[static_cast<std::size_t>(i)]))));
     }
     const double longest = std::sqrt(longest_sq);
     // The arithmetic of the octree volume fix this was lifted from (the operations'
@@ -73,7 +74,9 @@ std::int64_t count_tet_overlaps(const std::vector<Vec3>& rPoints,
         if (pSkip && (*pSkip)[t])
             continue;
         for (const auto& facet : kFaces) {
-            std::array<Index, 3> key{rTets[t][facet[0]], rTets[t][facet[1]], rTets[t][facet[2]]};
+            std::array<Index, 3> key{rTets[t][static_cast<std::size_t>(facet[0])],
+                                     rTets[t][static_cast<std::size_t>(facet[1])],
+                                     rTets[t][static_cast<std::size_t>(facet[2])]};
             std::sort(key.begin(), key.end());
             // The node of the tetrahedron which is not on the face.
             Index opposite = -1;

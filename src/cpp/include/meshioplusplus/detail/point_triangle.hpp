@@ -56,7 +56,7 @@
  *
  * Header-only and inline: this runs once per (query, candidate triangle) pair,
  * which is the hottest loop in the whole feature. `detail::` helpers are exempt
- * from the unique-prefix rule that `src/cpp/src/**.cpp` follows.
+ * from the unique-prefix rule that every `.cpp` under `src/cpp/src/` follows.
  */
 
 // System includes

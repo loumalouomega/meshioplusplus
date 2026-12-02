@@ -240,9 +240,10 @@ TEST(RefineTemplates, PromoteIsAClosureOperatorOntoAdmissibleMasks) {
             EXPECT_EQ(d::refine_promote_mask(type, p, false), p) << "promotion must be idempotent";
             // The least such superset: nothing admissible sits strictly between.
             for (std::uint16_t a : admissible_masks(type)) {
-                if ((a & mask) == mask)
+                if ((a & mask) == mask) {
                     EXPECT_EQ(a & p, p)
                         << "found an admissible superset smaller than the promotion";
+                }
             }
         }
     }

@@ -212,7 +212,9 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
         if (!rInside[t])
             continue;
         for (const auto& f : kFace) {
-            std::array<std::int64_t, 3> k{rTets[t][f[0]], rTets[t][f[1]], rTets[t][f[2]]};
+            std::array<std::int64_t, 3> k{rTets[t][static_cast<std::size_t>(f[0])],
+                                          rTets[t][static_cast<std::size_t>(f[1])],
+                                          rTets[t][static_cast<std::size_t>(f[2])]};
             std::sort(k.begin(), k.end());
             faces.push_back(k);
         }

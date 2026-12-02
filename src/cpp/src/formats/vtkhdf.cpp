@@ -529,7 +529,8 @@ NDArray vtkhdf_read_span(hid_t G, const std::string& rKind, const std::string& r
     if (static_cast<std::size_t>(start) + Count > shape[0])
         throw ReadError("meshio++: vtkhdf: " + path + " has " + std::to_string(shape[0]) +
                         " rows; step " + std::to_string(K) + " needs rows [" +
-                        std::to_string(start) + ", " + std::to_string(start + Count) + ")");
+                        std::to_string(start) + ", " +
+                        std::to_string(static_cast<std::size_t>(start) + Count) + ")");
     return h5::read_dataset_rows(G, path, static_cast<std::size_t>(start), Count);
 }
 

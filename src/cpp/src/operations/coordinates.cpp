@@ -240,7 +240,17 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
             break;
         }
     }
+    // The axis is checked nonzero above, so x or y always qualifies and mE1 is set; GCC 13
+    // cannot see that. Zero-initialising the frame (or mE1) moves this row's instruction
+    // count by 3%, so the warning is silenced here instead.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
     frame.mE2 = detail::vec3_cross(frame.mAxis, frame.mE1);
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
     // Positions: the points, and the cell centroids (distinct nodes).
     const std::size_t n = rMesh.NumPoints();
@@ -312,8 +322,9 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
             std::size_t block = 0;
             for (const auto cb : rMesh.CellRange()) {
                 const std::size_t count = cb.NumCells();
-                const std::vector<Vec3> slice(positions.begin() + base,
-                                              positions.begin() + base + count);
+                const std::vector<Vec3> slice(positions.begin() + static_cast<std::int64_t>(base),
+                                              positions.begin() + static_cast<std::int64_t>(base) +
+                                                  static_cast<std::int64_t>(count));
                 blocks.push_back(
                     coord_convert_array(rMesh.CellData(name, block), name, slice, frame, rOptions));
                 base += count;

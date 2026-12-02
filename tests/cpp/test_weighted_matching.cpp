@@ -152,8 +152,9 @@ TEST(WeightedMatching, AgreesWithBruteForce) {
             Score best;
             std::vector<char> used(static_cast<std::size_t>(n), 0);
             brute(e, 0, used, {}, max_card, best);
-            if (max_card)
+            if (max_card) {
                 EXPECT_EQ(got.mCount, best.mCount) << trial;
+            }
             EXPECT_EQ(got.mWeight, best.mWeight) << trial << " " << max_card;
         }
     }

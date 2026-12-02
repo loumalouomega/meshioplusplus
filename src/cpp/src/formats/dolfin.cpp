@@ -99,7 +99,8 @@ Mesh read_dolfin(const std::string& rPath) {
         if (k >= nverts)
             throw ReadError("DOLFIN: vertex index out of range");
         for (int c = 0; c < dim; ++c)
-            pp[k * dim + c] = v.attribute(coord[c]).as_double();  // NOSONAR(cpp:S3519)
+            pp[k * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)] =
+                v.attribute(coord[c]).as_double();  // NOSONAR(cpp:S3519)
     }
     mesh.AssignPoints(std::move(pts));
 
@@ -120,8 +121,11 @@ Mesh read_dolfin(const std::string& rPath) {
             char tag[16];  // "v" + up to 11 digits (INT_MIN) + '\0'; GCC's static
                            // format-truncation analysis cannot prove j is small
             std::snprintf(tag, sizeof(tag), "v%d", j);
-            dp[k * npc + j] = c.attribute(tag).as_llong();
-            if (dp[k * npc + j] < 0 || static_cast<std::size_t>(dp[k * npc + j]) >= nverts)
+            dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] =
+                c.attribute(tag).as_llong();
+            if (dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] < 0 ||
+                static_cast<std::size_t>(
+                    dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)]) >= nverts)
                 throw ReadError("DOLFIN: cell references a vertex out of range");
         }
     }
@@ -303,7 +307,7 @@ void write_dolfin(const std::string& rPath, const Mesh& rMesh) {
         const char* type = is_float ? "float" : "int";
         cf << "<dolfin><mesh_function type=\"" << type << "\" dim=\"" << Dim << "\" size=\"" << sz
            << "\">";
-        std::size_t idx = 0;
+        std::size_t inner_idx = 0;
         for (const NDArray* pArr : rBlocks) {
             const std::size_t n = pArr->Shape().empty() ? 0 : pArr->Shape()[0];
             std::optional<detail::DoubleView> reals;
@@ -312,8 +316,8 @@ void write_dolfin(const std::string& rPath, const Mesh& rMesh) {
                 reals.emplace(*pArr);
             else
                 ints.emplace(*pArr);
-            for (std::size_t k = 0; k < n; ++k, ++idx) {
-                cf << "<entity index=\"" << idx << "\" value=\"";
+            for (std::size_t k = 0; k < n; ++k, ++inner_idx) {
+                cf << "<entity index=\"" << inner_idx << "\" value=\"";
                 if (is_float) {
                     detail::snprintf_c(buf, sizeof(buf), "%.17g", (*reals)[k]);
                     cf << buf;

@@ -301,8 +301,10 @@ CurvedTriangleCheck curved_triangle_check(int Order, const CurvedVec3* pNodes,
     const auto& r_ref = Order == 3 ? kP3 : kP2;
     out.mMinNodal = curved_triangle_jacobian(Order, pNodes, rNormal, 0.0, 0.0);
     for (int i = 0; i < n; ++i)
-        out.mMinNodal = std::min(out.mMinNodal, curved_triangle_jacobian(Order, pNodes, rNormal,
-                                                                         r_ref[i][0], r_ref[i][1]));
+        out.mMinNodal = std::min(
+            out.mMinNodal,
+            curved_triangle_jacobian(Order, pNodes, rNormal, r_ref[static_cast<std::size_t>(i)][0],
+                                     r_ref[static_cast<std::size_t>(i)][1]));
     if (!(out.mMinNodal > 0.0)) {
         out.mValid = false;
         return out;

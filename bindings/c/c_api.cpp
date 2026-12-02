@@ -959,7 +959,7 @@ mio_mesh* mio_read(const char* path, const char* format) {
 namespace {
 
 /** @brief Resolve a read format, falling back to a content sniff. */
-std::string capi_resolve_read_format(const char* pPath, const char* pFormat) {
+static std::string capi_resolve_read_format(const char* pPath, const char* pFormat) {
     try {
         return meshioplusplus::resolve_format(pPath, format_or_empty(pFormat));
     } catch (const meshioplusplus::ReadError&) {
@@ -972,7 +972,7 @@ std::string capi_resolve_read_format(const char* pPath, const char* pFormat) {
 }
 
 /** @brief `mio_read_opts` -> `ReadOptions`; NULL means the defaults. */
-meshioplusplus::ReadOptions capi_read_options(const mio_read_opts* pOpts) {
+static meshioplusplus::ReadOptions capi_read_options(const mio_read_opts* pOpts) {
     meshioplusplus::ReadOptions out;
     if (!pOpts)
         return out;
@@ -1014,8 +1014,8 @@ meshioplusplus::ReadOptions capi_read_options(const mio_read_opts* pOpts) {
 }
 
 /** @brief The name list for a `mio_data_location`. */
-const std::vector<std::string>& capi_metadata_names(const meshioplusplus::MeshMetadata& rMeta,
-                                                    int location) {
+static const std::vector<std::string>& capi_metadata_names(
+    const meshioplusplus::MeshMetadata& rMeta, int location) {
     switch (location) {
         case MIO_DATA_POINT:
             return rMeta.mPointDataNames;
@@ -1583,7 +1583,7 @@ void mio_format_info_free(mio_format_info* info) {
 }
 
 namespace {
-const meshioplusplus::GmshInfo& capi_gmsh(const mio_format_info* pInfo) {
+static const meshioplusplus::GmshInfo& capi_gmsh(const mio_format_info* pInfo) {
     if (!pInfo)
         throw std::invalid_argument("meshio++: format info handle is NULL");
     const auto* info = std::get_if<meshioplusplus::GmshInfo>(&pInfo->mInfo);
@@ -1645,7 +1645,7 @@ mio_status mio_gmsh_info_array(const mio_format_info* info, int32_t section, int
 namespace {
 
 /// The NurbsInfo behind a handle, or a throw naming what it is instead.
-const meshioplusplus::NurbsInfo& capi_nurbs(const mio_format_info* pInfo) {
+static const meshioplusplus::NurbsInfo& capi_nurbs(const mio_format_info* pInfo) {
     if (!pInfo)
         throw std::invalid_argument("meshio++: format info handle is NULL");
     const auto* info = std::get_if<meshioplusplus::NurbsInfo>(&pInfo->mInfo);
@@ -1674,7 +1674,7 @@ bool capi_nurbs_in_range(const meshioplusplus::NurbsInfo& rInfo, int Section, st
            static_cast<std::size_t>(Index) < capi_nurbs_count(rInfo, Section);
 }
 
-std::string capi_nurbs_bad_field(int Section, int Field) {
+static std::string capi_nurbs_bad_field(int Section, int Field) {
     return "meshio++: NURBS side-channel section " + std::to_string(Section) +
            " has no such field " + std::to_string(Field);
 }
@@ -1775,7 +1775,7 @@ int64_t mio_nurbs_info_string(const mio_format_info* info, int32_t section, int6
 namespace {
 
 /// The BrepInfo (and its index) behind a handle, or a throw naming what it is.
-const meshioplusplus::BrepInfo& capi_brep(const mio_format_info* pInfo) {
+static const meshioplusplus::BrepInfo& capi_brep(const mio_format_info* pInfo) {
     if (!pInfo)
         throw std::invalid_argument("meshio++: format info handle is NULL");
     const auto* info = std::get_if<meshioplusplus::BrepInfo>(&pInfo->mInfo);
@@ -1834,13 +1834,13 @@ const meshioplusplus::BrepCurve* capi_brep_curve(const mio_format_info* pInfo, i
     return nullptr;
 }
 
-meshioplusplus::NDArray capi_doubles_view(const std::vector<double>& rV) {
+static meshioplusplus::NDArray capi_doubles_view(const std::vector<double>& rV) {
     return meshioplusplus::NDArray::MakeView(
         meshioplusplus::DType::Float64, {rV.size()},
         reinterpret_cast<std::byte*>(const_cast<double*>(rV.data())));
 }
 
-meshioplusplus::NDArray capi_int64s_view(const std::vector<std::int64_t>& rV) {
+static meshioplusplus::NDArray capi_int64s_view(const std::vector<std::int64_t>& rV) {
     return meshioplusplus::NDArray::MakeView(
         meshioplusplus::DType::Int64, {rV.size()},
         reinterpret_cast<std::byte*>(const_cast<std::int64_t*>(rV.data())));
@@ -2026,7 +2026,7 @@ int64_t mio_brep_info_string(const mio_format_info* info, int32_t section, int64
 namespace {
 
 /// The MdpaInfo behind a handle, or a throw naming what it is instead.
-const meshioplusplus::MdpaInfo& capi_mdpa(const mio_format_info* pInfo) {
+static const meshioplusplus::MdpaInfo& capi_mdpa(const mio_format_info* pInfo) {
     if (!pInfo)
         throw std::invalid_argument("meshio++: format info handle is NULL");
     const auto* p_mdpa = std::get_if<meshioplusplus::MdpaInfo>(&pInfo->mInfo);
@@ -2077,7 +2077,7 @@ std::size_t capi_mdpa_index(const meshioplusplus::MdpaInfo& rInfo, int32_t Secti
 }
 
 /// The key/value entries of item @p Index of a section that has them.
-const std::vector<meshioplusplus::PropertyValue>& capi_mdpa_data(
+static const std::vector<meshioplusplus::PropertyValue>& capi_mdpa_data(
     const meshioplusplus::MdpaInfo& rInfo, int32_t Section, int64_t Index) {
     const std::size_t i = capi_mdpa_index(rInfo, Section, Index);
     switch (Section) {
@@ -2095,9 +2095,9 @@ const std::vector<meshioplusplus::PropertyValue>& capi_mdpa_data(
     }
 }
 
-const meshioplusplus::PropertyValue& capi_mdpa_entry(const meshioplusplus::MdpaInfo& rInfo,
-                                                     int32_t Section, int64_t Index,
-                                                     int64_t Entry) {
+static const meshioplusplus::PropertyValue& capi_mdpa_entry(const meshioplusplus::MdpaInfo& rInfo,
+                                                            int32_t Section, int64_t Index,
+                                                            int64_t Entry) {
     const auto& data = capi_mdpa_data(rInfo, Section, Index);
     if (Entry < 0 || static_cast<std::size_t>(Entry) >= data.size())
         throw std::out_of_range("meshio++: mdpa data entry " + std::to_string(Entry) +
@@ -2291,7 +2291,8 @@ namespace {
 /// needed for the identical reason: a C caller's begin/end calls are two
 /// separate ABI crossings, so something has to keep the scope alive between
 /// them rather than relying on C++ RAII across the boundary.
-std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>>& provenance_scope_stack() {
+static std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>>&
+provenance_scope_stack() {
     thread_local std::vector<std::unique_ptr<meshioplusplus::detail::ProvenanceScope>> stack;
     return stack;
 }
@@ -2440,8 +2441,8 @@ namespace {
 /// extra pins", the empty-mask case every `mFrozen`-accepting options struct
 /// treats as unset. Mirrors bindings/python/_core.cpp's identical id-list ->
 /// mask conversion.
-std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t* pFrozen,
-                                           int64_t numFrozen, const char* pOp) {
+static std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t* pFrozen,
+                                                  int64_t numFrozen, const char* pOp) {
     std::vector<std::uint8_t> mask;
     if (pFrozen == nullptr || numFrozen <= 0)
         return mask;
@@ -2458,8 +2459,8 @@ std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t*
 }
 
 /// The shared MMG parameters of the C API (roadmap 3.2).
-meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh, const mio_mmg_params& rIn,
-                                              const char* pOp) {
+static meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh,
+                                                     const mio_mmg_params& rIn, const char* pOp) {
     meshioplusplus::MmgParameters p;
     p.mHmin = rIn.hmin;
     p.mHmax = rIn.hmax;
@@ -2726,8 +2727,8 @@ void mio_adapt_volume_opts_init(mio_adapt_volume_opts* opts) {
 namespace {
 
 /// The core options of a flat mio_adapt_volume_opts (NULL: the defaults).
-meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(const mio_mesh* pMesh,
-                                                             const mio_adapt_volume_opts* pOpts) {
+static meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(
+    const mio_mesh* pMesh, const mio_adapt_volume_opts* pOpts) {
     mio_adapt_volume_opts defaults;
     mio_adapt_volume_opts_init(&defaults);
     const mio_adapt_volume_opts& o = pOpts ? *pOpts : defaults;
@@ -3371,8 +3372,8 @@ int64_t mio_profile_features_from_text(const char* text, mio_profile_feature* ou
             r_o.angle_deg = feats[k].mAngleDeg;
             r_o.radius = feats[k].mRadius;
             for (int c = 0; c < 3; ++c) {
-                r_o.axis_origin[c] = feats[k].mAxisOrigin[c];
-                r_o.axis_direction[c] = feats[k].mAxisDirection[c];
+                r_o.axis_origin[c] = feats[k].mAxisOrigin[static_cast<std::size_t>(c)];
+                r_o.axis_direction[c] = feats[k].mAxisDirection[static_cast<std::size_t>(c)];
             }
         }
         return static_cast<int64_t>(feats.size());
@@ -3402,8 +3403,8 @@ mio_mesh* mio_profile_solid(const mio_mesh* sketch, const mio_profile_feature* f
             f.mAngleDeg = r_f.angle_deg;
             f.mRadius = r_f.radius;
             for (int c = 0; c < 3; ++c) {
-                f.mAxisOrigin[c] = r_f.axis_origin[c];
-                f.mAxisDirection[c] = r_f.axis_direction[c];
+                f.mAxisOrigin[static_cast<std::size_t>(c)] = r_f.axis_origin[c];
+                f.mAxisDirection[static_cast<std::size_t>(c)] = r_f.axis_direction[c];
             }
             o.mFeatures.push_back(f);
         }
@@ -3842,7 +3843,7 @@ namespace {
 
 /// Translate the flat option struct into the core's RemeshOptions -- the
 /// mio_refine_opts precedent (capi_refine_options).
-meshioplusplus::RemeshOptions capi_remesh_options(const mio_remesh_opts& rOpts) {
+static meshioplusplus::RemeshOptions capi_remesh_options(const mio_remesh_opts& rOpts) {
     meshioplusplus::RemeshOptions options;
     options.mNumClusters = rOpts.num_clusters;
     options.mSubdivide = rOpts.subdivide;
@@ -4324,7 +4325,7 @@ void mio_refine_opts_init(mio_refine_opts* opts) {
 namespace {
 
 /// Translate the flat option struct into the core's RefineOptions.
-meshioplusplus::RefineOptions capi_refine_options(const mio_refine_opts& rOpts) {
+static meshioplusplus::RefineOptions capi_refine_options(const mio_refine_opts& rOpts) {
     meshioplusplus::RefineOptions options;
     options.mLevels = rOpts.levels;
     options.mRecordParentIds = rOpts.record_parent_ids != 0;
@@ -4718,11 +4719,16 @@ namespace {
 
 // Shared option assembly for mio_partition / mio_partition_labels. NULL strings
 // mean "auto" / "eco" / unweighted (the *_from_name parsers accept "").
-meshioplusplus::PartitionOptions partition_options_from_c(int nparts, const char* method,
-                                                          double imbalance, const char* mode,
-                                                          int seed, int record_ids,
-                                                          int ghost_layers,
-                                                          const char* weights_key) {
+static meshioplusplus::PartitionOptions partition_options_from_c(
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    int nparts, const char* method,
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    double imbalance, const char* mode, int seed, int record_ids, int ghost_layers,
+    // C API parameter names mirror the header
+    // NOLINTNEXTLINE(readability-identifier-naming)
+    const char* weights_key) {
     meshioplusplus::PartitionOptions options;
     options.mNParts = nparts;
     // By name, as Python does: a registered graph partitioner ("metis",
@@ -4953,7 +4959,7 @@ namespace {
 
 /* Turn the (names, count) pair the ABI uses into a vector, rejecting a NULL
  * entry rather than dereferencing it. */
-std::vector<std::string> data_name_list(const char* const* pNames, int64_t count) {
+static std::vector<std::string> data_name_list(const char* const* pNames, int64_t count) {
     if (count < 0)
         throw meshioplusplus::ReadError("meshio++: name count is negative");
     if (count > 0 && !pNames)
@@ -6403,7 +6409,10 @@ int64_t mio_med_mesh_count(const char* path) {
     });
 }
 
-int64_t mio_med_mesh_name(const char* path, int64_t index, char* buf, int64_t buflen) {
+int64_t mio_med_mesh_name(const char* path, [[maybe_unused]] int64_t index,
+                          // C API parameter names mirror the header
+                          // NOLINTNEXTLINE(readability-identifier-naming)
+                          [[maybe_unused]] char* buf, [[maybe_unused]] int64_t buflen) {
     return capi_guarded_count([&]() -> int64_t {
         if (!path)
             throw std::invalid_argument("MED: path is NULL");
@@ -6418,7 +6427,12 @@ int64_t mio_med_mesh_name(const char* path, int64_t index, char* buf, int64_t bu
     });
 }
 
-mio_mesh* mio_med_read_named(const char* path, const char* name, const mio_read_opts* opts) {
+// C API parameter names mirror the header
+// NOLINTNEXTLINE(readability-identifier-naming)
+mio_mesh* mio_med_read_named(const char* path, const char* name,
+                             // C API parameter names mirror the header
+                             // NOLINTNEXTLINE(readability-identifier-naming)
+                             [[maybe_unused]] const mio_read_opts* opts) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         if (!path || !name)
             throw std::invalid_argument("MED: path/name is NULL");
@@ -6433,7 +6447,12 @@ mio_mesh* mio_med_read_named(const char* path, const char* name, const mio_read_
 }
 
 mio_status mio_med_write_multi(const char* path, const mio_mesh* const* meshes,
-                               const char* const* names, int64_t count, const char* version) {
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
+                               const char* const* names, int64_t count,
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
+                               [[maybe_unused]] const char* version) {
     return guarded([&]() -> mio_status {
         if (!path || !meshes || !names || count <= 0)
             return fail(MIO_ERR_INVALID_ARG, "MED: provide path, meshes, names and positive count");
@@ -6516,7 +6535,7 @@ void mio_pipeline_report_free(mio_pipeline_report* report) {
 namespace {
 
 /// mio_sequence_opts -> SequenceInput, shared by the three open* entry points.
-meshioplusplus::SequenceInput seq_input_from_opts(const mio_sequence_opts* pOpts) {
+static meshioplusplus::SequenceInput seq_input_from_opts(const mio_sequence_opts* pOpts) {
     meshioplusplus::SequenceInput in;
     if (!pOpts)
         return in;
@@ -6552,7 +6571,7 @@ mio_sequence* seq_open(meshioplusplus::SequenceInput in) {
     return out.release();
 }
 
-const meshioplusplus::SequenceEntry& seq_entry(const mio_sequence* pSeq, int64_t Index) {
+static const meshioplusplus::SequenceEntry& seq_entry(const mio_sequence* pSeq, int64_t Index) {
     capi_require(pSeq, "meshio++: sequence is NULL");
     if (Index < 0 || static_cast<std::size_t>(Index) >= pSeq->mEntries.size())
         throw meshioplusplus::ReadError("meshio++: sequence entry index out of range");
@@ -6861,7 +6880,7 @@ static_assert(sizeof(mio_surface_quality) == 72,
               "mio_surface_quality grew outside its reserved tail");
 
 /// Translate the flat option struct into the core's SurfaceDistanceOptions.
-meshioplusplus::SurfaceDistanceOptions capi_sdf_options(const mio_sdf_opts& rOpts) {
+static meshioplusplus::SurfaceDistanceOptions capi_sdf_options(const mio_sdf_opts& rOpts) {
     meshioplusplus::SurfaceDistanceOptions options;
     options.mSign = capi_checked_enum<meshioplusplus::SdfSign>(rOpts.sign, MIO_SDF_WINDING_NUMBER,
                                                                "sdf", "sign");
@@ -6882,7 +6901,7 @@ meshioplusplus::SurfaceDistanceOptions capi_sdf_options(const mio_sdf_opts& rOpt
 }
 
 /// Translate the flat option struct into the core's VoxelOptions.
-meshioplusplus::VoxelOptions capi_voxel_options(const mio_voxel_opts& rOpts) {
+static meshioplusplus::VoxelOptions capi_voxel_options(const mio_voxel_opts& rOpts) {
     meshioplusplus::VoxelOptions options;
     capi_grid_extent(options, rOpts);
     options.mFill = capi_checked_enum<meshioplusplus::VoxelFill>(rOpts.fill, MIO_VOXEL_INSIDE,
@@ -6899,7 +6918,7 @@ meshioplusplus::VoxelOptions capi_voxel_options(const mio_voxel_opts& rOpts) {
 }
 
 /// Translate the flat option struct into the core's OctreeOptions.
-meshioplusplus::OctreeOptions capi_octree_options(const mio_octree_opts& rOpts) {
+static meshioplusplus::OctreeOptions capi_octree_options(const mio_octree_opts& rOpts) {
     meshioplusplus::OctreeOptions options;
     if (rOpts.root_cells != nullptr)
         options.mRootCells = std::array<std::int64_t, 3>{
@@ -6934,7 +6953,8 @@ meshioplusplus::OctreeOptions capi_octree_options(const mio_octree_opts& rOpts) 
 }
 
 /// Translate the flat option struct into the core's OctreeMeshOptions.
-meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(const mio_octree_mesh_opts& rOpts) {
+static meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(
+    const mio_octree_mesh_opts& rOpts) {
     meshioplusplus::OctreeMeshOptions options;
     options.mOutput = capi_checked_enum<meshioplusplus::OctreeMeshOutput>(
         rOpts.output, MIO_OCTREE_MESH_HEX, "octree_mesh", "output");
@@ -6993,7 +7013,7 @@ meshioplusplus::OctreeMeshOptions capi_octree_mesh_options(const mio_octree_mesh
 }
 
 /// The warnings of this thread's last mio_octree_mesh call.
-std::string& capi_octree_mesh_warnings() {
+static std::string& capi_octree_mesh_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
@@ -7007,13 +7027,13 @@ struct CapiOctreeMeshExtras {
     std::vector<std::int64_t> mLeavesPerLevel;
 };
 
-CapiOctreeMeshExtras& capi_octree_mesh_extras() {
+static CapiOctreeMeshExtras& capi_octree_mesh_extras() {
     thread_local CapiOctreeMeshExtras extras;
     return extras;
 }
 
 /// Translate the flat option struct into the core's SdfOptions.
-meshioplusplus::SdfOptions capi_compute_sdf_options(const mio_compute_sdf_opts& rOpts) {
+static meshioplusplus::SdfOptions capi_compute_sdf_options(const mio_compute_sdf_opts& rOpts) {
     meshioplusplus::SdfOptions options;
     options.mStructure = capi_checked_enum<meshioplusplus::SdfStructure>(
         rOpts.structure, MIO_SDF_OCTREE, "sdf", "structure");
@@ -7028,7 +7048,7 @@ meshioplusplus::SdfOptions capi_compute_sdf_options(const mio_compute_sdf_opts& 
 }
 
 /// Translate the flat option struct into the core's RemeshVolumeOptions.
-meshioplusplus::RemeshVolumeOptions capi_remesh_volume_options(
+static meshioplusplus::RemeshVolumeOptions capi_remesh_volume_options(
     const mio_remesh_volume_opts& rOpts) {
     meshioplusplus::RemeshVolumeOptions options;
     capi_grid_extent(options, rOpts);
@@ -7242,8 +7262,9 @@ namespace {
 // The spelling of a generator's cell type, or its default when the options leave
 // it unset. A value the shape does not build is an error by name, not a silent
 // default.
-std::string capi_gen_cell(const mio_gen_opts& rOpts, const char* pShape, const char* pDefault,
-                          std::initializer_list<std::pair<int, const char*>> Allowed) {
+static std::string capi_gen_cell(const mio_gen_opts& rOpts, const char* pShape,
+                                 const char* pDefault,
+                                 std::initializer_list<std::pair<int, const char*>> Allowed) {
     if (rOpts.cell_type == MIO_GEN_DEFAULT)
         return pDefault;
     for (const auto& [value, name] : Allowed)
@@ -7438,12 +7459,12 @@ double capi_gen_or(double Value, double Default) {
     return Value == 0.0 ? Default : Value;
 }
 
-std::string capi_gen_surface_cell(const mio_gen_opts& rOpts, const char* pShape) {
+static std::string capi_gen_surface_cell(const mio_gen_opts& rOpts, const char* pShape) {
     return capi_gen_cell(rOpts, pShape, "quad",
                          {{MIO_GEN_QUAD, "quad"}, {MIO_GEN_TRIANGLE, "triangle"}});
 }
 
-std::string capi_gen_solid_cell(const mio_gen_opts& rOpts, const char* pShape) {
+static std::string capi_gen_solid_cell(const mio_gen_opts& rOpts, const char* pShape) {
     return capi_gen_cell(rOpts, pShape, "hexahedron",
                          {{MIO_GEN_HEXAHEDRON, "hexahedron"}, {MIO_GEN_TETRA, "tetra"}});
 }
@@ -8682,7 +8703,7 @@ mio_mesh* mio_estimate_normals(const mio_mesh* mesh, const mio_point_normals_opt
                     "MIO_NORMALS_VIEWPOINT or MIO_NORMALS_NONE");
         }
         for (int a = 0; a < 3; ++a)
-            options.mViewpoint[a] = o.viewpoint[a];
+            options.mViewpoint[static_cast<std::size_t>(a)] = o.viewpoint[a];
         options.mRecordVariation = o.record_variation != 0;
         meshioplusplus::PointNormalsResult r =
             meshioplusplus::estimate_normals(mesh->mMesh, options);
@@ -8846,7 +8867,9 @@ void mio_cut_opts_init(mio_cut_opts* opts) {
 }
 
 namespace {
-meshioplusplus::CutOptions capi_cut_options(const mio_cut_opts* opts) {
+// C API parameter names mirror the header
+// NOLINTNEXTLINE(readability-identifier-naming)
+static meshioplusplus::CutOptions capi_cut_options(const mio_cut_opts* opts) {
     mio_cut_opts o;
     mio_cut_opts_init(&o);
     if (opts)
@@ -8997,9 +9020,9 @@ mio_mesh* mio_convert_coordinates(const mio_mesh* mesh, const mio_coordinate_opt
                               ? meshioplusplus::CoordinateSystem::Spherical
                               : meshioplusplus::CoordinateSystem::Cylindrical;
         for (int k = 0; k < 3; ++k) {
-            options.mAxis[k] = opts->axis[k];
-            options.mOrigin[k] = opts->origin[k];
-            options.mReference[k] = opts->reference[k];
+            options.mAxis[static_cast<std::size_t>(k)] = opts->axis[k];
+            options.mOrigin[static_cast<std::size_t>(k)] = opts->origin[k];
+            options.mReference[static_cast<std::size_t>(k)] = opts->reference[k];
         }
         for (int64_t i = 0; i < opts->num_arrays; ++i) {
             if (!opts->arrays[i])
@@ -9590,7 +9613,7 @@ void mio_refine_patches_opts_init(mio_refine_patches_opts* opts) {
 namespace {
 
 // The C refine options as the C++ ones; a NULL or "" prefix keeps "patch".
-meshioplusplus::RefinePatchesOptions capi_refine_patches_options(
+static meshioplusplus::RefinePatchesOptions capi_refine_patches_options(
     const mio_refine_patches_opts& rOpts) {
     meshioplusplus::RefinePatchesOptions options;
     options.mTolerance = rOpts.tolerance;
@@ -10393,7 +10416,7 @@ static_assert(offsetof(mio_project_to_cad_report, num_on_curves) == 64,
 
 namespace {
 
-std::vector<std::int64_t>& capi_project_to_cad_outside() {
+static std::vector<std::int64_t>& capi_project_to_cad_outside() {
     thread_local std::vector<std::int64_t> outside;
     return outside;
 }
@@ -12386,11 +12409,11 @@ meshioplusplus::RenderColor render_color(std::uint32_t Rgba) {
             static_cast<std::uint8_t>(Rgba >> 8), static_cast<std::uint8_t>(Rgba)};
 }
 
-std::string render_string(const char* pText) {
+static std::string render_string(const char* pText) {
     return pText ? std::string(pText) : std::string();
 }
 
-meshioplusplus::RenderOptions render_options_from_c(const mio_render_opts* pOpts) {
+static meshioplusplus::RenderOptions render_options_from_c(const mio_render_opts* pOpts) {
     mio_render_opts defaults;
     if (!pOpts) {
         mio_render_opts_init(&defaults);
@@ -12524,7 +12547,7 @@ meshioplusplus::RenderOptions render_options_from_c(const mio_render_opts* pOpts
     return o;
 }
 
-meshioplusplus::TextOptions text_options_from_c(const mio_text_opts* pOpts) {
+static meshioplusplus::TextOptions text_options_from_c(const mio_text_opts* pOpts) {
     mio_text_opts defaults;
     if (!pOpts) {
         mio_text_opts_init(&defaults);
@@ -12555,7 +12578,7 @@ meshioplusplus::TextOptions text_options_from_c(const mio_text_opts* pOpts) {
     return t;
 }
 
-const meshioplusplus::Frame& frame_of(const mio_frame* pFrame) {
+static const meshioplusplus::Frame& frame_of(const mio_frame* pFrame) {
     if (!pFrame)
         throw std::invalid_argument("meshio++: frame is NULL");
     return pFrame->mFrame;
@@ -12950,8 +12973,8 @@ int64_t mio_mass_report_count(const mio_mass_report* report) {
 }
 
 namespace {
-const meshioplusplus::MassProperties& capi_mass_entry(const mio_mass_report* pReport,
-                                                      int64_t Index) {
+static const meshioplusplus::MassProperties& capi_mass_entry(const mio_mass_report* pReport,
+                                                             int64_t Index) {
     capi_require(pReport, "meshio++: report is NULL");
     if (Index < 0 || static_cast<std::size_t>(Index) > pReport->mReport.mRegions.size())
         throw meshioplusplus::ReadError("meshio++: mass entry index out of range");
@@ -13238,7 +13261,7 @@ static_assert(offsetof(mio_filter_points_opts, reserved) == 56,
               "mio_filter_points_opts: the reserved tail moved");
 
 namespace {
-std::string& capi_filter_points_warnings() {
+static std::string& capi_filter_points_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
@@ -13299,7 +13322,7 @@ static_assert(offsetof(mio_subsample_points_opts, reserved) == 96,
               "mio_subsample_points_opts: the reserved tail moved");
 
 namespace {
-std::string& capi_subsample_points_warnings() {
+static std::string& capi_subsample_points_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
@@ -13357,11 +13380,11 @@ static_assert(offsetof(mio_subdivide_surface_opts, reserved) == 32,
               "mio_subdivide_surface_opts: the reserved tail moved");
 
 namespace {
-std::string& capi_subdivide_surface_warnings() {
+static std::string& capi_subdivide_surface_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
-std::string& capi_convert_units_warnings() {
+static std::string& capi_convert_units_warnings() {
     thread_local std::string warnings;
     return warnings;
 }

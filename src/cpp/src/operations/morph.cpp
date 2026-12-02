@@ -195,7 +195,7 @@ void mph_simplex_stiffness(const std::vector<Vec3>& rXyz, const std::int64_t* pN
     double edges[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
     for (int k = 0; k < D; ++k)
         for (std::size_t a = 0; a < 3; ++a)
-            edges[3 * k + a] = e[k][a];
+            edges[static_cast<std::size_t>(3 * k) + a] = e[k][a];
     double det = 0.0;
     double k[16];
     const bool ok = D == 2 ? detail::simplex_p1_stiffness<2>(edges, 3, det, k)

@@ -59,8 +59,9 @@ void adj_expect_simple_symmetric(const Adjacency& rG) {
     for (std::size_t i = 0; i + 1 < ptr.size(); ++i)
         for (std::int64_t k = ptr[i]; k < ptr[i + 1]; ++k) {
             EXPECT_NE(idx[k], static_cast<std::int64_t>(i));
-            if (k > ptr[i])
+            if (k > ptr[i]) {
                 EXPECT_LT(idx[k - 1], idx[k]);  // sorted, no duplicates
+            }
             pairs.emplace(static_cast<std::int64_t>(i), idx[k]);
         }
     for (const auto& [a, b] : pairs)

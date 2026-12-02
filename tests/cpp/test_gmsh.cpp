@@ -628,8 +628,9 @@ TEST(Gmsh, MixedMeshWithoutDimTagsWritesAnEntityPerBlock) {
         for (bool binary : {false, true}) {
             const std::string path = mt::temp_path(".msh");
             meshioplusplus::write_gmsh41(path, mesh, binary);
-            if (!binary)
+            if (!binary) {
                 EXPECT_NE(gmsh_slurp(path).find("$Entities"), std::string::npos);
+            }
 
             const meshioplusplus::Mesh back = meshioplusplus::read_gmsh(path);
             ASSERT_EQ(back.NumPoints(), mesh.NumPoints());

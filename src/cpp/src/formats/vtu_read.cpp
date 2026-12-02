@@ -573,7 +573,7 @@ void vtu_read_field_data(const pugi::xml_node& rNode, const VtuContext& rCtx,
         int nc = 0;
         NDArray arr = vtu_read_data_array(da, rCtx, nc);
         if (nc > 1)
-            arr.Reshape({arr.Size() / nc, static_cast<std::size_t>(nc)});
+            arr.Reshape({arr.Size() / static_cast<std::size_t>(nc), static_cast<std::size_t>(nc)});
         rOut.emplace_back(name, std::move(arr));
     }
 }
@@ -671,7 +671,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                         continue;
                     NDArray arr = vtu_read_data_array(da, ctx, nc);
                     if (nc > 1)
-                        arr.Reshape({arr.Size() / nc, static_cast<std::size_t>(nc)});
+                        arr.Reshape({arr.Size() / static_cast<std::size_t>(nc),
+                                     static_cast<std::size_t>(nc)});
                     auto& rParts = rTarget[name];
                     if (rParts.size() == k)  // one per piece; a repeat keeps the first
                         rParts.push_back(std::move(arr));

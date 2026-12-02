@@ -1962,8 +1962,9 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             }
             clipped.mFStart.push_back(static_cast<std::int64_t>(clipped.mFNodes.size()));
             clipped.mFIds.push_back(rPrep.mFIds[f]);
-            clipped.mFNormal.insert(clipped.mFNormal.end(), rPrep.mFNormal.begin() + 3 * f,
-                                    rPrep.mFNormal.begin() + 3 * f + 3);
+            clipped.mFNormal.insert(clipped.mFNormal.end(),
+                                    rPrep.mFNormal.begin() + static_cast<std::int64_t>(3 * f),
+                                    rPrep.mFNormal.begin() + static_cast<std::int64_t>(3 * f) + 3);
             clipped.mFValues.push_back(rPrep.mFValues[f]);
             clipped.mCap.push_back(0);
         }
@@ -2238,21 +2239,25 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                 continue;
             for (int k = 0; k < 3; ++k) {
                 const double c = xyz[3 * i + static_cast<std::size_t>(k)];
-                lo[k] = seen ? std::min(lo[k], c) : c;
-                hi[k] = seen ? std::max(hi[k], c) : c;
+                lo[static_cast<std::size_t>(k)] =
+                    seen ? std::min(lo[static_cast<std::size_t>(k)], c) : c;
+                hi[static_cast<std::size_t>(k)] =
+                    seen ? std::max(hi[static_cast<std::size_t>(k)], c) : c;
             }
             seen = true;
         }
         std::array<double, 3> centre;
         for (int k = 0; k < 3; ++k)
-            centre[k] = 0.5 * (lo[k] + hi[k]);
+            centre[static_cast<std::size_t>(k)] =
+                0.5 * (lo[static_cast<std::size_t>(k)] + hi[static_cast<std::size_t>(k)]);
         double radius = 0.0;
         for (std::size_t i = 0; i < nv; ++i) {
             if (!used[i])
                 continue;
             double d2 = 0.0;
             for (int k = 0; k < 3; ++k) {
-                const double d = xyz[3 * i + static_cast<std::size_t>(k)] - centre[k];
+                const double d =
+                    xyz[3 * i + static_cast<std::size_t>(k)] - centre[static_cast<std::size_t>(k)];
                 d2 += d * d;
             }
             radius = std::max(radius, std::sqrt(d2));
@@ -2262,7 +2267,8 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         const double distance = radius / std::sin(rOpt.mFovDeg * 3.141592653589793 / 360.0);
         fit_distance = distance;
         for (int k = 0; k < 3; ++k)
-            eye[k] = centre[k] + cam.mW[static_cast<std::size_t>(k)] * distance;
+            eye[static_cast<std::size_t>(k)] = centre[static_cast<std::size_t>(k)] +
+                                               cam.mW[static_cast<std::size_t>(k)] * distance;
     }
 
     // Front and back faces, which need the camera.
@@ -2402,8 +2408,10 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     // The light, from camera space into world space.
     std::array<double, 3> light;
     for (int k = 0; k < 3; ++k)
-        light[k] = rOpt.mLightDir[0] * cam.mU[k] + rOpt.mLightDir[1] * cam.mV[k] +
-                   rOpt.mLightDir[2] * cam.mW[k];
+        light[static_cast<std::size_t>(k)] =
+            rOpt.mLightDir[0] * cam.mU[static_cast<std::size_t>(k)] +
+            rOpt.mLightDir[1] * cam.mV[static_cast<std::size_t>(k)] +
+            rOpt.mLightDir[2] * cam.mW[static_cast<std::size_t>(k)];
     const double light_len =
         std::sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
     if (light_len > 0.0)
@@ -2610,10 +2618,12 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             {230, 60, 60, 255}, {60, 180, 75, 255}, {70, 110, 240, 255}};
         int order[3] = {0, 1, 2};
         // Farthest axis first, so the nearer ones are drawn over it.
-        std::stable_sort(order, order + 3, [&](int a, int b) { return cam.mW[a] < cam.mW[b]; });
+        std::stable_sort(order, order + 3, [&](int a, int b) {
+            return cam.mW[static_cast<std::size_t>(a)] < cam.mW[static_cast<std::size_t>(b)];
+        });
         for (int k : order)
-            rnd_line(frame, ox, oy, ox + cam.mU[k] * len, oy - cam.mV[k] * len / aspect,
-                     axis_colors[k]);
+            rnd_line(frame, ox, oy, ox + cam.mU[static_cast<std::size_t>(k)] * len,
+                     oy - cam.mV[static_cast<std::size_t>(k)] * len / aspect, axis_colors[k]);
     }
     if (rOpt.mScaleBar) {
         if (perspective) {

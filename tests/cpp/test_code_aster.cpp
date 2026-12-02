@@ -66,7 +66,7 @@ std::string read_text(const std::string& rPath) {
     return ss.str();
 }
 
-std::string without_comments(const std::string& rText) {
+[[maybe_unused]] std::string without_comments(const std::string& rText) {
     std::istringstream lines(rText);
     std::string line, out;
     while (std::getline(lines, line))

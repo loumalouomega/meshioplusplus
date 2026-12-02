@@ -758,7 +758,7 @@ TEST(SessionFileTest, StrictlyRefusesWhatItDoesNotKnow) {
 
 // --------------------------------------------------------------- the probe
 
-Mesh probe_mesh() {
+[[maybe_unused]] Mesh probe_mesh() {
     Mesh mesh = cube_quads();
     std::vector<std::vector<double>> u;
     for (int i = 0; i < 8; ++i)

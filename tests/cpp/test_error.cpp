@@ -285,8 +285,9 @@ TEST(EstimateError, FractionMarksTheLargestIndicatorsAndTheRightCount) {
         else
             max_unmarked = std::max(max_unmarked, zz[i]);
     }
-    if (expected_count > 0 && expected_count < zz.size())
+    if (expected_count > 0 && expected_count < zz.size()) {
         EXPECT_GE(min_marked, max_unmarked);
+    }
 }
 
 TEST(EstimateError, DorflerMarksTheMinimalBulkPrefix) {
@@ -317,8 +318,9 @@ TEST(EstimateError, DorflerMarksTheMinimalBulkPrefix) {
     for (std::size_t i = 0; i < zz.size(); ++i)
         if (mk[i] != 0)
             min_marked = std::min(min_marked, zz[i]);
-    if (marked_count > 0)
+    if (marked_count > 0) {
         EXPECT_LT(marked_sq - min_marked * min_marked, theta * total_sq - 1e-9);
+    }
 }
 
 TEST(EstimateError, MarkingNoneAttachesNoMarkedArray) {

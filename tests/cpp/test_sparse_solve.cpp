@@ -113,7 +113,7 @@ TEST(SparseSolve, BicgstabSolvesNonSymmetric) {
     // Convection-diffusion: the Laplacian plus an upwind first difference.
     const std::size_t n = 30;
     std::vector<SparseTriplet> t;
-    const auto id = [n](std::size_t I, std::size_t J) { return I + n * J; };
+    const auto id = [](std::size_t I, std::size_t J) { return I + n * J; };
     for (std::size_t j = 0; j < n; ++j)
         for (std::size_t i = 0; i < n; ++i) {
             t.push_back({id(i, j), id(i, j), 4.5});

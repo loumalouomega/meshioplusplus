@@ -100,7 +100,7 @@ Mesh read_mfm(const std::string& rPath) {
     if (nel < 0 || lnv < 1 || nver < 0 || dim < 1 || dim > 3 ||
         static_cast<unsigned long long>(nel) > tok.size() / static_cast<std::size_t>(lnv))
         throw ReadError("MFM: header counts do not match the file");
-    need(static_cast<std::size_t>(nel) * lnv);
+    need(static_cast<std::size_t>(nel) * static_cast<std::size_t>(lnv));
     NDArray data(DType::Int64, {static_cast<std::size_t>(nel), static_cast<std::size_t>(lnv)});
     for (long long i = 0; i < nel * lnv; ++i) {
         const std::int64_t v = detail::zero_based(detail::strtoll_token(tok[pos++]));
@@ -109,20 +109,20 @@ Mesh read_mfm(const std::string& rPath) {
 
     // reference arrays (discarded): nrc (dim==3), nra (dim>=2), nrv
     if (dim == 3) {
-        need(static_cast<std::size_t>(nel) * lnf);
-        pos += nel * lnf;
+        need(static_cast<std::size_t>(nel) * static_cast<std::size_t>(lnf));
+        pos += static_cast<std::uint64_t>(nel * lnf);
     }
     if (dim >= 2) {
-        need(static_cast<std::size_t>(nel) * lne);
-        pos += nel * lne;
+        need(static_cast<std::size_t>(nel) * static_cast<std::size_t>(lne));
+        pos += static_cast<std::uint64_t>(nel * lne);
     }
-    need(static_cast<std::size_t>(nel) * lnv);
-    pos += nel * lnv;
+    need(static_cast<std::size_t>(nel) * static_cast<std::size_t>(lnv));
+    pos += static_cast<std::uint64_t>(nel * lnv);
 
     Mesh mesh;
     if (static_cast<unsigned long long>(nver) > tok.size())
         throw ReadError("MFM: vertex count larger than the file");
-    need(static_cast<std::size_t>(nver) * dim);
+    need(static_cast<std::size_t>(nver) * static_cast<std::size_t>(dim));
     NDArray pts(DType::Float64, {static_cast<std::size_t>(nver), static_cast<std::size_t>(dim)});
     for (long long i = 0; i < nver * dim; ++i)
         pts.As<double>()[i] = detail::parse_double_prefix(tok[pos++]);  // NOSONAR(cpp:S3519)
@@ -215,7 +215,9 @@ void write_mfm(const std::string& rPath, const Mesh& rMesh, const std::string& r
     const detail::DoubleView point_values(points);
     for (std::size_t i = 0; i < nver; ++i)
         for (int c = 0; c < dim; ++c) {
-            detail::snprintf_c(buf, sizeof(buf), fmt.c_str(), point_values[i * dim + c]);
+            detail::snprintf_c(
+                buf, sizeof(buf), fmt.c_str(),
+                point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
             f << buf << (c + 1 == dim ? '\n' : ' ');
         }
     // subdomain

@@ -128,7 +128,8 @@ std::string pcd_lzf_compress(const unsigned char* pSrc, std::size_t n) {
             pSrc[ref + 2] == pSrc[ip + 2]) {
             std::size_t length = 3;
             const std::size_t limit = std::min(kPcdMaxRef, n - ip);
-            while (length < limit && pSrc[ref + length] == pSrc[ip + length])
+            while (length < limit &&
+                   pSrc[static_cast<std::size_t>(ref) + length] == pSrc[ip + length])
                 ++length;
             flush(ip);
             const std::size_t off = ip - static_cast<std::size_t>(ref) - 1;
@@ -660,7 +661,7 @@ Mesh pcd_build_mesh(const PcdHeader& rH, PcdColumns& rColumns, bool drop_invalid
         for (std::size_t i = 0; i < npoints; ++i) {
             bool ok = true;
             for (int a = 0; a < 3; ++a)
-                ok = ok && std::isfinite(coordinates[i * 3 + a]);
+                ok = ok && std::isfinite(coordinates[i * 3 + static_cast<std::size_t>(a)]);
             if (ok)
                 keep.push_back(i);
         }

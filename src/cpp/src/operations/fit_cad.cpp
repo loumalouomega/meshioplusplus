@@ -836,7 +836,7 @@ std::vector<std::vector<std::size_t>> fcn_resegment(const detail::ClosedFacets& 
     std::array<double, 3> mean = {0.0, 0.0, 0.0};
     for (std::size_t i = 0; i < n; ++i)
         for (int j = 0; j < 3; ++j)
-            mean[j] += area[i] * normal(i)[j];
+            mean[static_cast<std::size_t>(j)] += area[i] * normal(i)[j];
     const double len = std::sqrt(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
     if (!(len > 0.0))
         return {};
@@ -891,7 +891,7 @@ std::vector<std::vector<std::size_t>> fcn_resegment(const detail::ClosedFacets& 
             for (std::size_t i = 0; i < n; ++i)
                 if (label[i] == p)
                     for (int j = 0; j < 3; ++j)
-                        s[j] += area[i] * normal(i)[j];
+                        s[static_cast<std::size_t>(j)] += area[i] * normal(i)[j];
             const double l = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
             if (!(l > 0.0))
                 return {};

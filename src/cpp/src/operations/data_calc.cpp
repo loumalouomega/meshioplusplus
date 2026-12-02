@@ -1205,7 +1205,8 @@ void calc_fill_coordinates(std::vector<CalcOperand>& rOperands, std::size_t rows
         if (op.mWidth == 3) {
             parallel_for_bw(rows * 3, [&](std::size_t i) { dst[i] = pXyz[i]; });
         } else {
-            parallel_for_bw(rows, [&](std::size_t r) { dst[r] = pXyz[r * 3 + c]; });
+            parallel_for_bw(
+                rows, [&](std::size_t r) { dst[r] = pXyz[r * 3 + static_cast<std::size_t>(c)]; });
         }
     }
 }

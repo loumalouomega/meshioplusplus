@@ -184,7 +184,7 @@ Mesh pvtu_piece(DType Dt = DType::Float64, const char* pName = "u", std::size_t 
     return m;
 }
 
-std::vector<const Mesh*> pvtu_ptrs(const std::vector<Mesh>& rMeshes) {
+[[maybe_unused]] std::vector<const Mesh*> pvtu_ptrs(const std::vector<Mesh>& rMeshes) {
     std::vector<const Mesh*> out;
     for (const Mesh& m : rMeshes)
         out.push_back(&m);

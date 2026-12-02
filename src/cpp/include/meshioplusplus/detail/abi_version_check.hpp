@@ -29,7 +29,7 @@
  * The failure it catches is the one the version pin in `doc/cpp_api.md` is the
  * only other defence against: a consumer whose translation units were compiled
  * against one meshio++'s headers linking against a different meshio++'s library.
- * `Mesh`, `ModelPart`, every `operations/*` options struct and much else are
+ * `Mesh`, `ModelPart`, every options struct under `operations/` and much else are
  * header-defined, so the two then disagree about layout -- an ODR violation that
  * typically shows up as unrelated memory corruption, never as a diagnosable
  * error. It happens in practice via a relaxed `find_package` version request, a

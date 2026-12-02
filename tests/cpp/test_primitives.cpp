@@ -571,9 +571,10 @@ TEST(Primitives, ReferencePairsShareAFacetAndStayPositive) {
                                                          {"tetra", 3}, {"hexahedron", 4}, {"wedge", 3},
                                                          {"pyramid", 4}};
         EXPECT_EQ(shared, want.at(type)) << type;
-        if (type == "tetra" || type == "hexahedron" || type == "wedge")
+        if (type == "tetra" || type == "hexahedron" || type == "wedge") {
             for (double v : volumes(m, 0))
                 EXPECT_GT(v, 0.0) << type;
+        }
     }
 }
 

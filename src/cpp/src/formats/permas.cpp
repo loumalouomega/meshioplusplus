@@ -231,7 +231,9 @@ void write_permas(const std::string& rPath, const Mesh& rMesh) {
     for (std::size_t i = 0; i < npts; ++i) {
         f << (i + 1);
         for (int c = 0; c < 3; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[i * pdim + c] : 0.0;
+            double v = c < static_cast<int>(pdim)
+                           ? point_values[i * pdim + static_cast<std::size_t>(c)]
+                           : 0.0;
             detail::snprintf_c(buf, sizeof(buf), "%.17g", v);
             f << " " << buf;
         }
@@ -255,7 +257,7 @@ void write_permas(const std::string& rPath, const Mesh& rMesh) {
             f << eid;
             if (reorder) {
                 for (int local : *reorder)
-                    f << " " << (indices[r * ncols + local] + 1);
+                    f << " " << (indices[r * ncols + static_cast<std::size_t>(local)] + 1);
             } else {
                 for (std::size_t j = 0; j < ncols; ++j)
                     f << " " << (indices[r * ncols + j] + 1);

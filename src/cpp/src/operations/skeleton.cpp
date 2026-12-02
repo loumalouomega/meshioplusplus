@@ -69,7 +69,6 @@ void sk_assemble_cot_laplacian(const std::vector<Vec3>& rPts,
         const auto i1 = static_cast<std::size_t>(t[1]);
         const auto i2 = static_cast<std::size_t>(t[2]);
         const Vec3 p[3] = {rPts[i0], rPts[i1], rPts[i2]};
-        const Vec3 e0 = detail::vec3_sub(p[2], p[1]);
         const Vec3 e1 = detail::vec3_sub(p[0], p[2]);
         const Vec3 e2 = detail::vec3_sub(p[1], p[0]);
         const double dbl_area =

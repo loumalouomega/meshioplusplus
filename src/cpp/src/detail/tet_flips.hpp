@@ -127,7 +127,7 @@ inline std::array<std::int64_t, 3> tet_flip_face_ordered(const TetFlipTet& t, in
     int w = 0;
     for (int k = 0; k < 4; ++k)
         if (k != lf)
-            f[w++] = t[k];
+            f[static_cast<std::size_t>(w++)] = t[static_cast<std::size_t>(k)];
     return f;
 }
 
@@ -199,7 +199,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             std::int64_t e = pair[0].first == t ? pair[1].second : pair[0].second;
             if (u == t || u < t || !alive[u])
                 continue;  // process each interior face once, from the lower-id tet
-            const std::int64_t d = rTets[t][lf];
+            const std::int64_t d = rTets[t][static_cast<std::size_t>(lf)];
 
             // Orient the face so (f0,f1,f2,d) is positive; then a valid flip
             // needs e strictly on the far side (svol6 negative). The three new

@@ -145,16 +145,19 @@ std::vector<std::array<double, 3>> ts_node_coords(const TsType& rType) {
     for (const auto& e : detail::cell_refine_edges(rType.mBaseType)) {
         std::array<double, 3> m{};
         for (int a = 0; a < 3; ++a)
-            m[a] = 0.5 * (corners[e[0]][a] + corners[e[1]][a]);
+            m[static_cast<std::size_t>(a)] = 0.5 * (corners[e[0]][static_cast<std::size_t>(a)] +
+                                                    corners[e[1]][static_cast<std::size_t>(a)]);
         out.push_back(m);
     }
     if (rType.mFaces) {
         for (const auto& f : detail::cell_refine_quad_faces(rType.mBaseType)) {
             std::array<double, 3> m{};
             for (int a = 0; a < 3; ++a)
-                m[a] = (((corners[f[0]][a] + corners[f[1]][a]) + corners[f[2]][a]) +
-                        corners[f[3]][a]) /
-                       4.0;
+                m[static_cast<std::size_t>(a)] = (((corners[f[0]][static_cast<std::size_t>(a)] +
+                                                    corners[f[1]][static_cast<std::size_t>(a)]) +
+                                                   corners[f[2]][static_cast<std::size_t>(a)]) +
+                                                  corners[f[3]][static_cast<std::size_t>(a)]) /
+                                                 4.0;
             out.push_back(m);
         }
     }
@@ -163,8 +166,8 @@ std::vector<std::array<double, 3>> ts_node_coords(const TsType& rType) {
         for (int a = 0; a < 3; ++a) {
             double s = 0.0;
             for (const auto& c : corners)
-                s += c[a];
-            m[a] = s / static_cast<double>(corners.size());
+                s += c[static_cast<std::size_t>(a)];
+            m[static_cast<std::size_t>(a)] = s / static_cast<double>(corners.size());
         }
         out.push_back(m);
     }
@@ -198,7 +201,9 @@ void ts_corner_weights(const TsType& rType, const double* pXi, double* pOut) {
     for (int c = 0; c < rType.mNumCorners; ++c) {
         double w = 1.0;
         for (int a = 0; a < dim; ++a)
-            w *= corners[c][a] > 0 ? (1.0 + pXi[a]) * 0.5 : (1.0 - pXi[a]) * 0.5;
+            w *= corners[static_cast<std::size_t>(c)][static_cast<std::size_t>(a)] > 0
+                     ? (1.0 + pXi[a]) * 0.5
+                     : (1.0 - pXi[a]) * 0.5;
         pOut[c] = w;
     }
 }
@@ -210,7 +215,8 @@ void ts_shape_functions(const TsType& rType, const std::vector<std::array<double
     if (rType.mQuad8) {
         const double x = pXi[0], y = pXi[1];
         for (int k = 0; k < 8; ++k) {
-            const double xk = rNodes[k][0], yk = rNodes[k][1];
+            const double xk = rNodes[static_cast<std::size_t>(k)][0],
+                         yk = rNodes[static_cast<std::size_t>(k)][1];
             if (std::fabs(xk) < 0.5)
                 pOut[k] = 0.5 * (1.0 - x * x) * (1.0 + y * yk);
             else if (std::fabs(yk) < 0.5)
@@ -224,11 +230,13 @@ void ts_shape_functions(const TsType& rType, const std::vector<std::array<double
         // The 1-D basis once per axis, then each node's product in axis order.
         std::array<std::array<double, 3>, 3> axis{};
         for (int a = 0; a < dim; ++a)
-            lagrange::nodal_basis_1d(kTsNodes1d.data(), 3, pXi[a], axis[a].data());
+            lagrange::nodal_basis_1d(kTsNodes1d.data(), 3, pXi[a],
+                                     axis[static_cast<std::size_t>(a)].data());
         for (int k = 0; k < rType.mNumNodes; ++k) {
             double w = 1.0;
             for (int a = 0; a < dim; ++a)
-                w *= axis[a][ts_node_slot(rNodes[k][a])];
+                w *= axis[static_cast<std::size_t>(a)][ts_node_slot(
+                    rNodes[static_cast<std::size_t>(k)][static_cast<std::size_t>(a)])];
             pOut[k] = w;
         }
         return;
@@ -237,7 +245,7 @@ void ts_shape_functions(const TsType& rType, const std::vector<std::array<double
     ts_corner_weights(rType, pXi, lam.data());
     const int nc = rType.mNumCorners;
     for (int i = 0; i < nc; ++i)
-        pOut[i] = lam[i] * (2.0 * lam[i] - 1.0);
+        pOut[i] = lam[static_cast<std::size_t>(i)] * (2.0 * lam[static_cast<std::size_t>(i)] - 1.0);
     const auto& edges = detail::cell_refine_edges(rType.mBaseType);
     for (std::size_t k = 0; k < edges.size(); ++k)
         pOut[nc + static_cast<int>(k)] = 4.0 * lam[edges[k][0]] * lam[edges[k][1]];
@@ -256,7 +264,8 @@ void ts_recursive_lattice(const TsType& rType, std::int64_t Levels, TsLattice& r
     auto get_index = [&](const std::array<double, 3>& rP) {
         std::uint64_t key = 0;
         for (int a = 0; a < dim; ++a)
-            key = (key << 21) | static_cast<std::uint64_t>(std::nearbyint(rP[a] * scale));
+            key = (key << 21) | static_cast<std::uint64_t>(
+                                    std::nearbyint(rP[static_cast<std::size_t>(a)] * scale));
         auto it = index_of.find(key);
         if (it != index_of.end())
             return it->second;
@@ -272,14 +281,16 @@ void ts_recursive_lattice(const TsType& rType, std::int64_t Levels, TsLattice& r
     const auto corners = ts_reference_corners(rType.mBase);
     const int nc = rType.mNumCorners;
     std::vector<int> cells;
+    cells.reserve(static_cast<std::size_t>(nc));
     for (int i = 0; i < nc; ++i)
-        cells.push_back(get_index(corners[i]));
+        cells.push_back(get_index(corners[static_cast<std::size_t>(i)]));
     for (std::int64_t level = 0; level < Levels; ++level) {
         std::vector<int> next;
-        for (std::size_t c = 0; c < cells.size(); c += nc) {
-            std::vector<std::array<double, 3>> cp(nc);
+        for (std::size_t c = 0; c < cells.size(); c += static_cast<std::size_t>(nc)) {
+            std::vector<std::array<double, 3>> cp(static_cast<std::size_t>(nc));
             for (int i = 0; i < nc; ++i)
-                cp[i] = points[cells[c + i]];
+                cp[static_cast<std::size_t>(i)] =
+                    points[static_cast<std::size_t>(cells[c + static_cast<std::size_t>(i)])];
             std::vector<std::array<std::array<double, 3>, 4>> children;
             if (rType.mBase == TsBase::Triangle) {
                 const auto m01 = mid(cp[0], cp[1]), m12 = mid(cp[1], cp[2]),
@@ -298,14 +309,15 @@ void ts_recursive_lattice(const TsType& rType, std::int64_t Levels, TsLattice& r
             }
             for (const auto& child : children)
                 for (int i = 0; i < nc; ++i)
-                    next.push_back(get_index(child[i]));
+                    next.push_back(get_index(child[static_cast<std::size_t>(i)]));
         }
         cells = std::move(next);
     }
-    rOut.mXi.resize(points.size() * dim);
+    rOut.mXi.resize(points.size() * static_cast<std::size_t>(dim));
     for (std::size_t p = 0; p < points.size(); ++p)
         for (int a = 0; a < dim; ++a)
-            rOut.mXi[p * dim + a] = points[p][a];
+            rOut.mXi[p * static_cast<std::size_t>(dim) + static_cast<std::size_t>(a)] =
+                points[p][static_cast<std::size_t>(a)];
     rOut.mCells = std::move(cells);
 }
 
@@ -367,12 +379,14 @@ TsLattice ts_build_lattice(const TsType& rType, std::int64_t Levels) {
     }
     const auto nodes = ts_node_coords(rType);
     const std::size_t m = lat.NumPoints();
-    lat.mCornerW.resize(m * rType.mNumCorners);
-    lat.mNodeW.resize(m * rType.mNumNodes);
+    lat.mCornerW.resize(m * static_cast<std::size_t>(rType.mNumCorners));
+    lat.mNodeW.resize(m * static_cast<std::size_t>(rType.mNumNodes));
     for (std::size_t p = 0; p < m; ++p) {
-        const double* xi = lat.mXi.data() + p * lat.mDim;
-        ts_corner_weights(rType, xi, lat.mCornerW.data() + p * rType.mNumCorners);
-        ts_shape_functions(rType, nodes, xi, lat.mNodeW.data() + p * rType.mNumNodes);
+        const double* xi = lat.mXi.data() + p * static_cast<std::size_t>(lat.mDim);
+        ts_corner_weights(rType, xi,
+                          lat.mCornerW.data() + p * static_cast<std::size_t>(rType.mNumCorners));
+        ts_shape_functions(rType, nodes, xi,
+                           lat.mNodeW.data() + p * static_cast<std::size_t>(rType.mNumNodes));
     }
     return lat;
 }
@@ -429,11 +443,11 @@ struct TsPoints {
         const std::int64_t idx = static_cast<std::int64_t>(mKeys.size());
         mIndex.emplace(rKey, idx);
         mKeys.push_back(rKey);
-        mXyz.resize(mXyz.size() + mDim, 0.0);
+        mXyz.resize(mXyz.size() + static_cast<std::size_t>(mDim), 0.0);
         mStencil.resize(mStencil.size() + kTsWidth, -1);
         mWeights.resize(mWeights.size() + kTsWidth, 0.0);
         const std::size_t u = static_cast<std::size_t>(idx);
-        rMake(mXyz.data() + u * mDim, mStencil.data() + u * kTsWidth,
+        rMake(mXyz.data() + u * static_cast<std::size_t>(mDim), mStencil.data() + u * kTsWidth,
               mWeights.data() + u * kTsWidth);
         return idx;
     }
@@ -454,7 +468,8 @@ void ts_fill_point(const TsLattice& rLat, const TsCell& rCell, const double* pW,
     for (int a = 0; a < Dim; ++a) {
         double s = 0.0;
         for (int k = 0; k < nn; ++k)
-            s += pW[k] * rCell.mXyz[static_cast<std::size_t>(k) * Dim + a];
+            s += pW[k] * rCell.mXyz[static_cast<std::size_t>(k) * static_cast<std::size_t>(Dim) +
+                                    static_cast<std::size_t>(a)];
         pXyz[a] = s;
     }
     std::size_t w = 0;
@@ -485,12 +500,12 @@ void ts_canonical_cycle(const std::int64_t* pIds, int N, std::int64_t* pOut) {
 TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell) {
     const TsType& type = rLat.mType;
     const int nc = type.mNumCorners;
-    const double* cw = rLat.mCornerW.data() + Local * nc;
+    const double* cw = rLat.mCornerW.data() + Local * static_cast<std::size_t>(nc);
     std::array<int, 8> nz{};
     int nnz = 0;
     for (int c = 0; c < nc; ++c)
         if (std::fabs(cw[c]) > 1e-9)
-            nz[nnz++] = c;
+            nz[static_cast<std::size_t>(nnz++)] = c;
     const double n = static_cast<double>(rLat.mN);
     const std::int64_t* gid = rCell.pNodes;
     TsKey key;
@@ -525,19 +540,19 @@ TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell
             }
         } else {
             for (int i = 0; i < 3; ++i)
-                order[i] = nz[i];
+                order[static_cast<std::size_t>(i)] = nz[static_cast<std::size_t>(i)];
         }
         std::array<std::int64_t, 4> ids{}, canon{};
         for (int i = 0; i < nnz; ++i)
-            ids[i] = gid[order[i]];
+            ids[static_cast<std::size_t>(i)] = gid[order[static_cast<std::size_t>(i)]];
         ts_canonical_cycle(ids.data(), nnz, canon.data());
         auto w_of = [&](std::int64_t g) {
             // The weight of the corner whose global id is `g` (the last such
             // corner, as the numpy twin's dict keeps).
             double w = 0.0;
             for (int i = 0; i < nnz; ++i)
-                if (gid[order[i]] == g)
-                    w = cw[order[i]];
+                if (gid[order[static_cast<std::size_t>(i)]] == g)
+                    w = cw[order[static_cast<std::size_t>(i)]];
             return w;
         };
         double u, v;
@@ -551,14 +566,14 @@ TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell
         key.Push(2);
         key.Push(nnz);
         for (int i = 0; i < nnz; ++i)
-            key.Push(canon[i]);
+            key.Push(canon[static_cast<std::size_t>(i)]);
         key.Push(ts_quantize(u * n));
         key.Push(ts_quantize(v * n));
     } else {
         key.Push(3);
         key.Push(0);
         key.Push(rCell.mGlobal);
-        const double* xi = rLat.mXi.data() + Local * rLat.mDim;
+        const double* xi = rLat.mXi.data() + Local * static_cast<std::size_t>(rLat.mDim);
         for (int a = 0; a < rLat.mDim; ++a)
             key.Push(ts_quantize(xi[a] * n));
     }
@@ -571,10 +586,12 @@ void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::vector<std::int
                    std::int64_t Apex) {
     int p = 0;
     for (int i = 1; i < 4; ++i)
-        if (rIds[i] < rIds[p])
+        if (rIds[static_cast<std::size_t>(i)] < rIds[static_cast<std::size_t>(p)])
             p = i;
-    const std::int64_t a = rIds[p], b = rIds[(p + 1) % 4], c = rIds[(p + 2) % 4],
-                       d = rIds[(p + 3) % 4];
+    const std::int64_t a = rIds[static_cast<std::size_t>(p)],
+                       b = rIds[static_cast<std::size_t>((p + 1) % 4)],
+                       c = rIds[static_cast<std::size_t>((p + 2) % 4)],
+                       d = rIds[static_cast<std::size_t>((p + 3) % 4)];
     for (std::int64_t v : {a, b, c})
         rOut.push_back(v);
     if (Apex >= 0)
@@ -595,7 +612,8 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
     for (std::size_t i = 0; i < m; ++i) {
         const TsKey key = ts_point_key(rLat, i, rCell);
         resolved[i] = rPoints.Resolve(key, [&](double* pXyz, std::int64_t* pS, double* pW) {
-            ts_fill_point(rLat, rCell, rLat.mNodeW.data() + i * nn, dim, pXyz, pS, pW);
+            ts_fill_point(rLat, rCell, rLat.mNodeW.data() + i * static_cast<std::size_t>(nn), dim,
+                          pXyz, pS, pW);
         });
     }
     const int nc = rLat.mType.mNumCorners;
@@ -605,7 +623,8 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
     if (ts_is_simplex(base)) {
         for (std::size_t c = 0; c < ncells; ++c)
             for (int i = 0; i < nc; ++i)
-                rOut.push_back(resolved[rLat.mCells[c * nc + i]]);
+                rOut.push_back(resolved[static_cast<std::size_t>(
+                    rLat.mCells[c * static_cast<std::size_t>(nc) + static_cast<std::size_t>(i)])]);
         rNumChildren = static_cast<std::int64_t>(ncells);
         return;
     }
@@ -613,14 +632,15 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
         for (std::size_t c = 0; c < ncells; ++c) {
             std::array<std::int64_t, 4> ids{};
             for (int i = 0; i < 4; ++i)
-                ids[i] = resolved[rLat.mCells[c * 4 + i]];
+                ids[static_cast<std::size_t>(i)] = resolved[static_cast<std::size_t>(
+                    rLat.mCells[c * 4 + static_cast<std::size_t>(i)])];
             ts_quad_split(ids, rOut, -1);
         }
         rNumChildren = static_cast<std::int64_t>(2 * ncells);
         return;
     }
     // Hexahedron: 12 tetrahedra per sub-hexahedron around a centroid apex.
-    std::vector<double> apex_w(nn);
+    std::vector<double> apex_w(static_cast<std::size_t>(nn));
     for (std::size_t c = 0; c < ncells; ++c) {
         const int* local = rLat.mCells.data() + c * 8;
         TsKey apex_key;
@@ -631,14 +651,15 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
         for (int a = 0; a < 3; ++a) {
             double s = 0.0;
             for (int i = 0; i < 8; ++i)
-                s += rLat.mXi[static_cast<std::size_t>(local[i]) * 3 + a];
+                s += rLat.mXi[static_cast<std::size_t>(local[i]) * 3 + static_cast<std::size_t>(a)];
             apex_key.Push(ts_quantize(s / 8.0 * static_cast<double>(rLat.mN)));
         }
         for (int k = 0; k < nn; ++k) {
             double s = 0.0;
             for (int i = 0; i < 8; ++i)
-                s += rLat.mNodeW[static_cast<std::size_t>(local[i]) * nn + k];
-            apex_w[k] = s / 8.0;
+                s += rLat.mNodeW[static_cast<std::size_t>(local[i]) * static_cast<std::size_t>(nn) +
+                                 static_cast<std::size_t>(k)];
+            apex_w[static_cast<std::size_t>(k)] = s / 8.0;
         }
         const std::int64_t apex =
             rPoints.Resolve(apex_key, [&](double* pXyz, std::int64_t* pS, double* pW) {
@@ -647,7 +668,8 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
         for (const auto& f : kTsHexFaces) {
             std::array<std::int64_t, 4> ids{};
             for (int i = 0; i < 4; ++i)
-                ids[i] = resolved[local[f[i]]];
+                ids[static_cast<std::size_t>(i)] =
+                    resolved[static_cast<std::size_t>(local[f[static_cast<std::size_t>(i)]])];
             ts_quad_split(ids, rOut, apex);
         }
     }
@@ -681,7 +703,8 @@ TsBlock ts_stage_passthrough(const Mesh::CellView& rBlock, const detail::DoubleV
         key.Push(gid);
         return rTable.Resolve(key, [&](double* pXyz, std::int64_t* pS, double* pW) {
             for (int a = 0; a < dim; ++a)
-                pXyz[a] = rPoints[static_cast<std::size_t>(gid) * dim + a];
+                pXyz[a] = rPoints[static_cast<std::size_t>(gid) * static_cast<std::size_t>(dim) +
+                                  static_cast<std::size_t>(a)];
             pS[0] = gid;
             pW[0] = 1.0;
         });
@@ -757,8 +780,9 @@ void ts_watertight(const Mesh& rOut, TessellateResult& rRes) {
         static constexpr int kFaces[4][3] = {{0, 1, 2}, {0, 1, 3}, {1, 2, 3}, {0, 2, 3}};
         for (std::size_t c = 0; c < cb.NumCells(); ++c)
             for (const auto& f : kFaces) {
-                std::array<std::int64_t, 3> key{conn[c * 4 + f[0]], conn[c * 4 + f[1]],
-                                                conn[c * 4 + f[2]]};
+                std::array<std::int64_t, 3> key{conn[c * 4 + static_cast<std::size_t>(f[0])],
+                                                conn[c * 4 + static_cast<std::size_t>(f[1])],
+                                                conn[c * 4 + static_cast<std::size_t>(f[2])]};
                 std::sort(key.begin(), key.end());
                 facets.push_back(key);
             }
@@ -845,9 +869,9 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
         std::vector<std::int64_t>& dest_src = to_tet ? tet_src : tri_src;
         std::vector<std::int64_t>& dest_sub = to_tet ? tet_sub : tri_sub;
         TsCell cell;
-        cell.mXyz.resize(static_cast<std::size_t>(nn) * dim);
+        cell.mXyz.resize(static_cast<std::size_t>(nn) * static_cast<std::size_t>(dim));
         for (std::size_t c = 0; c < cb.NumCells(); ++c) {
-            cell.pNodes = conn.Data() + c * nn;
+            cell.pNodes = conn.Data() + c * static_cast<std::size_t>(nn);
             cell.mGlobal = bases[b] + static_cast<std::int64_t>(c);
             for (int k = 0; k < nn; ++k) {
                 const std::int64_t g = cell.pNodes[k];
@@ -855,8 +879,10 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
                     throw std::invalid_argument("tessellate: cell node " + std::to_string(g) +
                                                 " is outside the point table");
                 for (int a = 0; a < dim; ++a)
-                    cell.mXyz[static_cast<std::size_t>(k) * dim + a] =
-                        points[static_cast<std::size_t>(g) * dim + a];
+                    cell.mXyz[static_cast<std::size_t>(k) * static_cast<std::size_t>(dim) +
+                              static_cast<std::size_t>(a)] =
+                        points[static_cast<std::size_t>(g) * static_cast<std::size_t>(dim) +
+                               static_cast<std::size_t>(a)];
             }
             std::int64_t nchildren = 0;
             ts_tessellate_cell(lat, cell, table, dest, nchildren);
@@ -888,7 +914,9 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
         res.mWeights.assign(np * kTsWidth, 0.0);
         for (std::size_t i = 0; i < np; ++i) {
             const std::size_t old = static_cast<std::size_t>(order[i]);
-            std::memcpy(dst + i * dim, table.mXyz.data() + old * dim, sizeof(double) * dim);
+            std::memcpy(dst + i * static_cast<std::size_t>(dim),
+                        table.mXyz.data() + old * static_cast<std::size_t>(dim),
+                        sizeof(double) * static_cast<std::size_t>(dim));
             std::memcpy(res.mStencil.data() + i * kTsWidth, table.mStencil.data() + old * kTsWidth,
                         sizeof(std::int64_t) * kTsWidth);
             std::memcpy(res.mWeights.data() + i * kTsWidth, table.mWeights.data() + old * kTsWidth,

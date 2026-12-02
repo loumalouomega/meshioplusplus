@@ -324,9 +324,10 @@ TEST(HexFit, InterfacePillowKeepsEveryHexahedronPositive) {
         EXPECT_GT(det::hex_min_scaled_jacobian(m.mPoints, h), 0.0);
     // The inner hexahedra use no original interface node any more.
     for (std::size_t h = 0; h < before; ++h)
-        if (inner[h])
+        if (inner[h]) {
             for (std::int64_t v : m.mHexes[h])
                 EXPECT_LT(itf.mShell[static_cast<std::size_t>(v)], 0);
+        }
     EXPECT_EQ(det::hex_boundary(m).mNumOpenEdges, 0);
 }
 
@@ -352,8 +353,9 @@ TEST(HexFit, MaskedAndShrinkingRepairs) {
         std::vector<std::uint8_t> masked = kept;
         det::hex_make_manifold(m, masked, score, &allowed);
         for (std::size_t c = 0; c < 64; ++c)
-            if (masked[c] && !kept[c])
+            if (masked[c] && !kept[c]) {
                 EXPECT_TRUE(allowed[c]);
+            }
         det::hex_shrink_manifold(m, s, score);
         for (std::size_t c = 0; c < 64; ++c)
             EXPECT_LE(s[c], kept[c]);

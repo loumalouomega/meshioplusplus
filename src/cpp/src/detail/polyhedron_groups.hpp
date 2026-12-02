@@ -82,8 +82,14 @@ inline std::vector<PolyhedronGroup> group_polyhedra_by_node_count(
         g.mNodeCount = n;
         g.mCells = std::move(groups[n]);
         if (g.mCells.size() == ncells) {
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the
+            // moved-from vectors are read again only in the else branch
             g.mFlat = std::move(Flat);
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the
+            // moved-from vectors are read again only in the else branch
             g.mRowOffsets = std::move(RowOffsets);
+            // NOLINTNEXTLINE(bugprone-use-after-move): only one group can hold every cell, so the
+            // moved-from vectors are read again only in the else branch
             g.mFaceOffsets = std::move(FaceOffsets);
         } else {
             for (const std::size_t c : g.mCells) {

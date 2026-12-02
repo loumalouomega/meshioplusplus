@@ -54,7 +54,7 @@ namespace {
 
 constexpr int kThreads = 8;
 
-mt::Mesh lock_mesh(int Seed) {
+[[maybe_unused]] mt::Mesh lock_mesh(int Seed) {
     mt::Mesh m;
     m.AssignPoints(mt::points_from({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}));
     mt::NDArray conn = mt::NDArray::Uninit(meshioplusplus::DType::Int64, {2, 4});
@@ -66,7 +66,7 @@ mt::Mesh lock_mesh(int Seed) {
     return m;
 }
 
-double first_u(const mt::Mesh& rMesh) {
+[[maybe_unused]] double first_u(const mt::Mesh& rMesh) {
     return meshioplusplus::detail::read_double(rMesh.PointData("u"), 0);
 }
 

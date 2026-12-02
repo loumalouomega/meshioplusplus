@@ -1067,9 +1067,9 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     for (const FilElementField& f : fields) {
         if (f.mLocation == 4) {  // averaged at the nodes: the header names the node
             std::unordered_map<std::int64_t, std::vector<double>> per_node;
-            for (const auto& [label, points] : f.mValues)
-                if (!points.empty())
-                    per_node[label] = points.begin()->second;
+            for (const auto& [label, inner_points] : f.mValues)
+                if (!inner_points.empty())
+                    per_node[label] = inner_points.begin()->second;
             add_point_field(f.mName, per_node);
             continue;
         }
@@ -1087,7 +1087,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
         std::vector<std::vector<const std::map<std::int64_t, std::vector<double>>*>> rows(nblocks);
         for (std::size_t b = 0; b < nblocks; ++b)
             rows[b].assign(block_start[b + 1] - block_start[b], nullptr);
-        for (const auto& [label, points] : f.mValues) {
+        for (const auto& [label, inner_points] : f.mValues) {
             const auto it = element_index.find(label);
             if (it == element_index.end())
                 continue;
@@ -1095,8 +1095,8 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
             const std::size_t b = static_cast<std::size_t>(
                 std::upper_bound(block_start.begin(), block_start.end(), c) - block_start.begin() -
                 1);
-            rows[b][c - block_start[b]] = &points;
-            for (const auto& [pt, v] : points) {
+            rows[b][c - block_start[b]] = &inner_points;
+            for (const auto& [pt, v] : inner_points) {
                 width = std::max(width, v.size());
                 if (f.mLocation == 0)
                     count =

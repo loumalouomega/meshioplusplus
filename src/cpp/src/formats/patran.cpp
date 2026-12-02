@@ -216,9 +216,9 @@ std::vector<std::int64_t> pat_int_fields(std::string_view Line, std::size_t Line
 std::size_t pat_distributed_count(const std::vector<std::int64_t>& rF) {
     std::size_t nc = 0, nn = 0;
     for (std::size_t k = 3; k < 9; ++k)
-        nc += rF[k] ? 1 : 0;
+        nc += rF[k] ? 1U : 0U;
     for (std::size_t k = 9; k < 17; ++k)
-        nn += rF[k] ? 1 : 0;
+        nn += rF[k] ? 1U : 0U;
     return nc * ((rF[1] ? 1 : 0) + nn * (rF[2] ? 1 : 0));
 }
 
@@ -512,7 +512,7 @@ Mesh read_patran(const std::string& rPath, const std::vector<PatranResultFile>& 
                 } else {
                     load.mFlags = pat_int_fields(lines[i], i + 1, frame, 7);
                     for (std::size_t k = 1; k < 7; ++k)
-                        count += load.mFlags[k] ? 1 : 0;
+                        count += load.mFlags[k] ? 1U : 0U;
                 }
                 load.mValues = pat_real_cards(lines, i + 1, kc - 1, count, head_line);
                 loads.push_back(std::move(load));

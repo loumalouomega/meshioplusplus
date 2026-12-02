@@ -219,12 +219,12 @@ TEST(Vti, RefusesAMeshThatIsNotALattice) {
 TEST(Vti, DeclinesTheConstructsItDoesNotImplement) {
     const char* cases[] = {
         // a rotated lattice
-        "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 1 0 1 0 1\" "
-        "Direction=\"0 1 0 -1 0 0 0 0 1\"><Piece Extent=\"0 1 0 1 0 1\"/>"
-        "</ImageData></VTKFile>",
+        ("<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"0 1 0 1 0 1\" "
+         "Direction=\"0 1 0 -1 0 0 0 0 1\"><Piece Extent=\"0 1 0 1 0 1\"/>"
+         "</ImageData></VTKFile>"),
         // an inverted extent
-        "<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"2 0 0 1 0 1\">"
-        "<Piece Extent=\"2 0 0 1 0 1\"/></ImageData></VTKFile>",
+        ("<VTKFile type=\"ImageData\"><ImageData WholeExtent=\"2 0 0 1 0 1\">"
+         "<Piece Extent=\"2 0 0 1 0 1\"/></ImageData></VTKFile>"),
         // the wrong dataset type
         "<VTKFile type=\"UnstructuredGrid\"><UnstructuredGrid/></VTKFile>",
     };

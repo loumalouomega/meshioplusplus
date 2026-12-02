@@ -292,15 +292,17 @@ template <int D>
 MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambient, double& rDet,
                                             double* pK) {
     static_assert(D >= 1 && D <= 3, "a segment, a triangle or a tetrahedron");
-    double g[D][D];
+    constexpr auto dim_size = static_cast<std::size_t>(D);
+    double g[dim_size][dim_size];
     for (int i = 0; i < D; ++i)
         for (int j = 0; j < D; ++j) {
             double s = 0.0;
             for (std::size_t a = 0; a < Ambient; ++a)
-                s += pE[3 * i + a] * pE[3 * j + a];
+                s += pE[static_cast<std::size_t>(3 * i) + a] *
+                     pE[static_cast<std::size_t>(3 * j) + a];
             g[i][j] = s;
         }
-    double inv[D][D];
+    double inv[dim_size][dim_size];
     double det = 0.0;
     if constexpr (D == 1) {
         det = g[0][0];

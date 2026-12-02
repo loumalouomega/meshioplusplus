@@ -45,7 +45,7 @@ namespace {
 
 namespace mio = meshioplusplus;
 
-std::uint64_t digest(const mio::Mesh& rM) {
+[[maybe_unused]] std::uint64_t digest(const mio::Mesh& rM) {
     mio::bench::MeshDigest d;
     d.Of(rM);
     return d.Value();

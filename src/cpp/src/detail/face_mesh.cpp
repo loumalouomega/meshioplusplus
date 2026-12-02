@@ -221,7 +221,7 @@ FmSlots fm_build_slots(const Mesh& rMesh, const std::vector<std::size_t>& rBlock
                 ref_rings.mFaceStart.push_back(0);
                 for (const CellFaceDef& f : faces) {
                     for (int k = 0; k < f.mNumCorners; ++k)
-                        ref_rings.mFaceNodes.push_back(f.mNodes[k]);
+                        ref_rings.mFaceNodes.push_back(f.mNodes[static_cast<std::size_t>(k)]);
                     ref_rings.mFaceStart.push_back(
                         static_cast<std::uint32_t>(ref_rings.mFaceNodes.size()));
                 }
@@ -377,7 +377,8 @@ GlobalFaces build_global_faces(const Mesh& rMesh, const std::vector<std::size_t>
         const std::int64_t fid = seen.mIdOfSlot[s];
         // Positive: stored as this cell wound it (its first use); negative:
         // reversed from stored.
-        const bool first = runs.Head(static_cast<std::size_t>(seen.mRunOfId[fid])) == s;
+        const bool first =
+            runs.Head(static_cast<std::size_t>(seen.mRunOfId[static_cast<std::size_t>(fid)])) == s;
         out.mCellFaces[s] = first ? fid + 1 : -(fid + 1);
     });
     out.mNumNonManifold = parallel_reduce(

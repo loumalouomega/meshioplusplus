@@ -16,7 +16,8 @@ constexpr const char* kPrefix = "meshio++: session: ";
 
 void write_string(std::string& rOut, const std::string& rText) {
     rOut.push_back('"');
-    for (unsigned char c : rText) {
+    for (const char raw_char : rText) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         switch (c) {
             case '"':
                 rOut += "\\\"";

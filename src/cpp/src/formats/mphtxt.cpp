@@ -83,7 +83,8 @@ std::vector<std::uint32_t> comsol_code_points(const std::string& rS) {
             extra = 0;
         std::uint32_t cp = extra == 0 ? c : (c & (0x3F >> extra));
         for (int k = 1; k <= extra; ++k)
-            cp = (cp << 6) | (static_cast<unsigned char>(rS[i + k]) & 0x3F);
+            cp = (cp << 6) |
+                 (static_cast<unsigned char>(rS[i + static_cast<std::size_t>(k)]) & 0x3F);
         out.push_back(cp);
         i += static_cast<std::size_t>(extra) + 1;
     }

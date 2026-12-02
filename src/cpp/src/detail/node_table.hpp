@@ -103,16 +103,17 @@ void node_table_write_rows(std::ostream& rOs, const Mesh& rMesh,
     for (std::int64_t i = 0; i < np; ++i) {
         rOs << i;
         for (int c = 0; c < Dim; ++c) {
-            snprintf_c(fbuf, sizeof(fbuf), "%.16e", point_values[i * Dim + c]);
+            snprintf_c(fbuf, sizeof(fbuf), "%.16e",
+                       point_values[static_cast<std::size_t>(i * Dim + c)]);
             rOs << " " << fbuf;
         }
         for (const auto& attr : attrs) {
-            snprintf_c(fbuf, sizeof(fbuf), "%.16e", (*attr)[i]);
+            snprintf_c(fbuf, sizeof(fbuf), "%.16e", (*attr)[static_cast<std::size_t>(i)]);
             rOs << " " << fbuf;
         }
         for (const auto& ref : refs) {
             rOs << " ";
-            node_table_write_marker(rOs, (*ref)[i]);
+            node_table_write_marker(rOs, (*ref)[static_cast<std::size_t>(i)]);
         }
         rOs << "\n";
     }

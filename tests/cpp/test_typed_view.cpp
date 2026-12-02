@@ -52,10 +52,12 @@ TEST(TypedViews, AllDtypesMatchScalarReadsWithoutMutatingTheInput) {
         const std::vector<std::byte> before(array.Data(), array.Data() + array.Nbytes());
         const tvd::Int64View ints(array);
         const tvd::DoubleView reals(array);
-        if (dtype == DType::Int64)
+        if (dtype == DType::Int64) {
             EXPECT_EQ(ints.Data(), array.As<std::int64_t>());
-        if (dtype == DType::Float64)
+        }
+        if (dtype == DType::Float64) {
             EXPECT_EQ(reals.Data(), array.As<double>());
+        }
         for (std::size_t i = 0; i < array.Size(); ++i) {
             EXPECT_EQ(ints[i], tvd::read_int(array, i));
             EXPECT_EQ(std::bit_cast<std::uint64_t>(reals[i]),
@@ -113,8 +115,9 @@ TEST(TypedViews, DoubleSinkStoresExactlyAsWriteDoubleDoes) {
             tvd::write_double(expected, first + i, input[i]);
 
         tvd::DoubleSink sink(actual, first, n);
-        if (dtype == DType::Float64)
+        if (dtype == DType::Float64) {
             EXPECT_EQ(sink.Data(), actual.As<double>() + first);  // zero-copy
+        }
         for (std::size_t i = 0; i < n; ++i)
             sink.Data()[i] = input[i];
         sink.Commit();

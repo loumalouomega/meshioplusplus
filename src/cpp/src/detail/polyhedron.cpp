@@ -105,7 +105,7 @@ bool cell_rings(const Mesh::CellView& rBlock, std::size_t Cell, const NDArray& r
     for (const CellFaceDef& f : faces) {
         // Corners only, matching every other measure kernel in the repo.
         for (int i = 0; i < f.mNumCorners; ++i)
-            rOut.mFaceNodes.push_back(f.mNodes[i]);
+            rOut.mFaceNodes.push_back(f.mNodes[static_cast<std::size_t>(i)]);
         rOut.mFaceStart.push_back(static_cast<std::uint32_t>(rOut.mFaceNodes.size()));
     }
     return true;
@@ -178,7 +178,7 @@ double cell_volume_from_corners(const Vec3* pCoords, CellType Type) {
         rings.mFaceStart.assign(1, 0);
         for (const CellFaceDef& f : faces) {
             for (int i = 0; i < f.mNumCorners; ++i)
-                rings.mFaceNodes.push_back(f.mNodes[i]);
+                rings.mFaceNodes.push_back(f.mNodes[static_cast<std::size_t>(i)]);
             rings.mFaceStart.push_back(static_cast<std::uint32_t>(rings.mFaceNodes.size()));
         }
         rings_type = Type;
@@ -256,7 +256,7 @@ RingOrientation orient_rings(CellRings& rRings, const Vec3* pCoords) {
             std::size_t j = i;
             std::size_t fwd = 0;
             for (; j < uses.size() && uses[j].mEdge == uses[i].mEdge; ++j)
-                fwd += uses[j].mForward ? 1 : 0;
+                fwd += uses[j].mForward ? 1U : 0U;
             if (2 * fwd != j - i)
                 return RingOrientation::Unorientable;
             i = j;

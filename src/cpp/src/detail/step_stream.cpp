@@ -59,7 +59,8 @@ std::string step_real(double V) {
 
 std::string step_string(const std::string& rText) {
     std::string out;
-    for (unsigned char c : rText) {
+    for (const char raw_char : rText) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
         if (c == '\'')
             out += "''";
         else if (c >= 0x20 && c < 0x7f)

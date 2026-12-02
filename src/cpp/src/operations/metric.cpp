@@ -47,40 +47,46 @@ void mtr_eigen(MtrMat A, int D, std::array<double, 3>& rW, MtrMat& rV) {
     for (int sweep = 0; sweep < 50; ++sweep) {
         double off = 0.0, diag = 0.0;
         for (int i = 0; i < D; ++i) {
-            diag += A[3 * i + i] * A[3 * i + i];
+            diag += A[static_cast<std::size_t>(3 * i + i)] * A[static_cast<std::size_t>(3 * i + i)];
             for (int j = i + 1; j < D; ++j)
-                off += A[3 * i + j] * A[3 * i + j];
+                off +=
+                    A[static_cast<std::size_t>(3 * i + j)] * A[static_cast<std::size_t>(3 * i + j)];
         }
         if (off == 0.0 || off <= 1e-32 * diag)
             break;
         for (int p = 0; p < D; ++p)
             for (int q = p + 1; q < D; ++q) {
-                const double apq = A[3 * p + q];
+                const double apq = A[static_cast<std::size_t>(3 * p + q)];
                 if (apq == 0.0)
                     continue;
-                const double theta = (A[3 * q + q] - A[3 * p + p]) / (2.0 * apq);
+                const double theta = (A[static_cast<std::size_t>(3 * q + q)] -
+                                      A[static_cast<std::size_t>(3 * p + p)]) /
+                                     (2.0 * apq);
                 const double t = (theta >= 0.0 ? 1.0 : -1.0) /
                                  (std::abs(theta) + std::sqrt(theta * theta + 1.0));
                 const double c = 1.0 / std::sqrt(t * t + 1.0), s = t * c;
                 for (int k = 0; k < D; ++k) {
-                    const double akp = A[3 * k + p], akq = A[3 * k + q];
-                    A[3 * k + p] = c * akp - s * akq;
-                    A[3 * k + q] = s * akp + c * akq;
+                    const double akp = A[static_cast<std::size_t>(3 * k + p)],
+                                 akq = A[static_cast<std::size_t>(3 * k + q)];
+                    A[static_cast<std::size_t>(3 * k + p)] = c * akp - s * akq;
+                    A[static_cast<std::size_t>(3 * k + q)] = s * akp + c * akq;
                 }
                 for (int k = 0; k < D; ++k) {
-                    const double apk = A[3 * p + k], aqk = A[3 * q + k];
-                    A[3 * p + k] = c * apk - s * aqk;
-                    A[3 * q + k] = s * apk + c * aqk;
+                    const double apk = A[static_cast<std::size_t>(3 * p + k)],
+                                 aqk = A[static_cast<std::size_t>(3 * q + k)];
+                    A[static_cast<std::size_t>(3 * p + k)] = c * apk - s * aqk;
+                    A[static_cast<std::size_t>(3 * q + k)] = s * apk + c * aqk;
                 }
                 for (int k = 0; k < D; ++k) {
-                    const double vkp = rV[3 * k + p], vkq = rV[3 * k + q];
-                    rV[3 * k + p] = c * vkp - s * vkq;
-                    rV[3 * k + q] = s * vkp + c * vkq;
+                    const double vkp = rV[static_cast<std::size_t>(3 * k + p)],
+                                 vkq = rV[static_cast<std::size_t>(3 * k + q)];
+                    rV[static_cast<std::size_t>(3 * k + p)] = c * vkp - s * vkq;
+                    rV[static_cast<std::size_t>(3 * k + q)] = s * vkp + c * vkq;
                 }
             }
     }
     for (int i = 0; i < 3; ++i)
-        rW[static_cast<std::size_t>(i)] = i < D ? A[3 * i + i] : 0.0;
+        rW[static_cast<std::size_t>(i)] = i < D ? A[static_cast<std::size_t>(3 * i + i)] : 0.0;
 }
 
 /// V diag(w) V^T over the top-left D x D block.
@@ -90,8 +96,9 @@ MtrMat mtr_compose(const MtrMat& rV, const std::array<double, 3>& rW, int D) {
         for (int j = 0; j < D; ++j) {
             double s = 0.0;
             for (int k = 0; k < D; ++k)
-                s += rV[3 * i + k] * rW[static_cast<std::size_t>(k)] * rV[3 * j + k];
-            m[3 * i + j] = s;
+                s += rV[static_cast<std::size_t>(3 * i + k)] * rW[static_cast<std::size_t>(k)] *
+                     rV[static_cast<std::size_t>(3 * j + k)];
+            m[static_cast<std::size_t>(3 * i + j)] = s;
         }
     return m;
 }
@@ -102,8 +109,9 @@ MtrMat mtr_mul(const MtrMat& rA, const MtrMat& rB, int D) {
         for (int j = 0; j < D; ++j) {
             double s = 0.0;
             for (int k = 0; k < D; ++k)
-                s += rA[3 * i + k] * rB[3 * k + j];
-            m[3 * i + j] = s;
+                s += rA[static_cast<std::size_t>(3 * i + k)] *
+                     rB[static_cast<std::size_t>(3 * k + j)];
+            m[static_cast<std::size_t>(3 * i + j)] = s;
         }
     return m;
 }
@@ -188,8 +196,12 @@ double mtr_change(const MtrMat& rA, const MtrMat& rB, int D) {
     double num = 0.0, den = 0.0;
     for (int i = 0; i < D; ++i)
         for (int j = 0; j < D; ++j) {
-            num += (rA[3 * i + j] - rB[3 * i + j]) * (rA[3 * i + j] - rB[3 * i + j]);
-            den += rB[3 * i + j] * rB[3 * i + j];
+            num +=
+                (rA[static_cast<std::size_t>(3 * i + j)] -
+                 rB[static_cast<std::size_t>(3 * i + j)]) *
+                (rA[static_cast<std::size_t>(3 * i + j)] - rB[static_cast<std::size_t>(3 * i + j)]);
+            den +=
+                rB[static_cast<std::size_t>(3 * i + j)] * rB[static_cast<std::size_t>(3 * i + j)];
         }
     return den > 0.0 ? std::sqrt(num / den) : std::sqrt(num);
 }
@@ -331,7 +343,7 @@ PrepareMetricResult prepare_metric(const Mesh& rMesh, const PrepareMetricOptions
             double l2 = 0.0;
             for (int i = 0; i < d; ++i)
                 for (int j = 0; j < d; ++j)
-                    l2 += e[i] * rM[3 * i + j] * e[j];
+                    l2 += e[i] * rM[static_cast<std::size_t>(3 * i + j)] * e[j];
             return std::sqrt(std::max(0.0, l2));
         };
         const auto spread = [&](std::size_t From, std::size_t To) {

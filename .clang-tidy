@@ -1,16 +1,64 @@
-# Include hygiene for the C++ core (see tools/include-cleanup.sh + the
-# `include-cleanup` CI job). Only the include-cleaner check is enabled -- this
-# is an IWYU-style "include exactly what you use" gate, NOT the full clang-tidy
-# lint surface. Formatting stays with .clang-format (SortIncludes: Never, so the
-# hand-maintained // System vs // Project ordering is preserved).
+# Static checks for the C++ core (roadmap 3.5; see doc/static_analysis.md).
+#
+# Gates: `tools/include-cleanup.sh --check` (misc-include-cleaner, unused includes
+# only; it passes that check explicitly, so it is not in Checks below, where its
+# advisory missing-include suggestions would fire on changed lines) and the
+# `tidy-diff` CI job (every check below, findings on changed lines only). `tools/tidy_report.py` audits the whole tree against the per-family
+# baselines in tools/tidy/. Formatting stays with .clang-format (SortIncludes:
+# Never, so the hand-maintained // System vs // Project ordering is preserved).
 #
 # HeaderFilterRegex restricts diagnostics/fixes to our own headers under src/cpp/
 # and bindings/c/ -- src/cpp/third_party (pugixml, eigen) is never touched.
 # Deliberately-"unused"-looking includes (compat shims, guarded optional-dep
 # headers) carry `// IWYU pragma: keep` in the source so include-cleaner leaves
 # them alone.
+#
+# Disabled, with the reason (re-measured in tools/tidy/):
+#  bugprone-easily-swappable-parameters   1000+ hits on (rMesh, rOptions)-style APIs; not a defect
+#  bugprone-misplaced-widening-cast       contradicts -Wsign-conversion: the explicit static_cast<std::size_t>(int-expression)
+#                                         it requires is what this flags (the arithmetic stays in int by design)
+#  cppcoreguidelines-narrowing-conversions  alias of bugprone-narrowing-conversions (enabled)
+#  misc-const-correctness                 style, 1800+ hits
+#  misc-non-private-member-variables-in-classes  public-field option structs are the C++ API
+#  misc-no-recursion                      tree/octree/BVH kernels recurse by design
+#  modernize-use-trailing-return-type     house style is leading return types
+#  modernize-avoid-c-arrays               fixed tables and C-API structs
+#  modernize-use-nodiscard                would touch ~570 installed-header signatures (ABI review)
+#  modernize-use-auto                     explicit types are the house style in readers
+#  performance-enum-size                  changes the layout of installed enums (ABI)
+# Not enabled: the cppcoreguidelines ownership/bounds families (they fight the NDArray views).
 ---
-Checks: '-*,misc-include-cleaner'
+Checks: >
+  -*,
+  bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-misplaced-widening-cast,
+  cert-*,
+  misc-*,-misc-include-cleaner,-misc-const-correctness,-misc-non-private-member-variables-in-classes,-misc-no-recursion,
+  performance-*,-performance-enum-size,
+  cppcoreguidelines-init-variables,cppcoreguidelines-slicing,cppcoreguidelines-pro-type-member-init,
+  modernize-*,-modernize-use-trailing-return-type,-modernize-avoid-c-arrays,-modernize-use-nodiscard,-modernize-use-auto,
+  readability-identifier-naming
 HeaderFilterRegex: '.*/(src/cpp/(include|src)|bindings/c)/.*'
 WarningsAsErrors: ''
 FormatStyle: file
+CheckOptions:
+  # House style (AGENTS.md "C++ core"): types and methods PascalCase, members
+  # mPascalCase (mpX for pointers), pointer parameters pName, free functions, locals
+  # and namespaces snake_case. Parameters and typedefs/aliases stay case-free
+  # (reference parameters are rName, which no check kind can single out; aliases
+  # mirror the standard library's snake_case ones). Python/JS API string names are
+  # never touched.
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.UnionCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.ClassMethodCase: CamelCase
+  readability-identifier-naming.PrivateMemberCase: aNy_CasE
+  readability-identifier-naming.PrivateMemberPrefix: m
+  readability-identifier-naming.ProtectedMemberCase: aNy_CasE
+  readability-identifier-naming.ProtectedMemberPrefix: m
+  readability-identifier-naming.GlobalFunctionCase: lower_case
+  readability-identifier-naming.NamespaceCase: lower_case
+  readability-identifier-naming.LocalVariableCase: lower_case
+  readability-identifier-naming.PointerParameterCase: aNy_CasE
+  readability-identifier-naming.PointerParameterPrefix: p

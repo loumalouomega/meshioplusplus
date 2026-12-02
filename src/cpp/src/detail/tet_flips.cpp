@@ -60,7 +60,9 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
     recs.reserve(nt * 6);
     for (std::size_t t = 0; t < nt; ++t)
         for (auto& ev : kEdges)
-            recs.push_back({tet_flip_edge_key(rTets[t][ev[0]], rTets[t][ev[1]]), t});
+            recs.push_back({tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                              rTets[t][static_cast<std::size_t>(ev[1])]),
+                            t});
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -83,7 +85,7 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
                 too_many = true;
                 break;
             }
-            ring_tets[nr++] = t;
+            ring_tets[static_cast<std::size_t>(nr++)] = t;
         }
         if (too_many || nr != 3)
             continue;
@@ -95,23 +97,24 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
         bool bad = false;
         for (int r = 0; r < 3 && !bad; ++r)
             for (int k = 0; k < 4; ++k) {
-                const std::int64_t nd = rTets[ring_tets[r]][k];
+                const std::int64_t nd =
+                    rTets[ring_tets[static_cast<std::size_t>(r)]][static_cast<std::size_t>(k)];
                 if (nd == uu || nd == vv)
                     continue;
                 int idx = -1;
                 for (int o = 0; o < no; ++o)
-                    if (others[o] == nd)
+                    if (others[static_cast<std::size_t>(o)] == nd)
                         idx = o;
                 if (idx < 0) {
                     if (no >= 3) {
                         bad = true;
                         break;
                     }
-                    others[no] = nd;
-                    ocount[no] = 1;
+                    others[static_cast<std::size_t>(no)] = nd;
+                    ocount[static_cast<std::size_t>(no)] = 1;
                     ++no;
                 } else {
-                    ++ocount[idx];
+                    ++ocount[static_cast<std::size_t>(idx)];
                 }
             }
         if (bad || no != 3 || ocount[0] != 2 || ocount[1] != 2 || ocount[2] != 2)
@@ -136,10 +139,11 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
             continue;
         double old_sum = 0.0;
         for (int r = 0; r < 3; ++r)
-            old_sum += std::fabs(detail::tet_volume6(tet_flip_point(rXyz, rTets[ring_tets[r]][0]),
-                                                     tet_flip_point(rXyz, rTets[ring_tets[r]][1]),
-                                                     tet_flip_point(rXyz, rTets[ring_tets[r]][2]),
-                                                     tet_flip_point(rXyz, rTets[ring_tets[r]][3])));
+            old_sum += std::fabs(detail::tet_volume6(
+                tet_flip_point(rXyz, rTets[ring_tets[static_cast<std::size_t>(r)]][0]),
+                tet_flip_point(rXyz, rTets[ring_tets[static_cast<std::size_t>(r)]][1]),
+                tet_flip_point(rXyz, rTets[ring_tets[static_cast<std::size_t>(r)]][2]),
+                tet_flip_point(rXyz, rTets[ring_tets[static_cast<std::size_t>(r)]][3])));
         const double new_sum = vcap1 + vcap2;
         if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
             continue;  // not a clean tiling -> non-convex / invalid
@@ -148,11 +152,13 @@ std::int64_t tet_flip_pass_32(std::vector<double>& rXyz, std::vector<TetFlipTet>
                                       tet_flip_quality_tet(rXyz, cap2, eps_len));
         double q_old = 1.0;
         for (int r = 0; r < 3; ++r)
-            q_old = std::min(q_old, tet_flip_quality_tet(rXyz, rTets[ring_tets[r]], eps_len));
+            q_old = std::min(
+                q_old,
+                tet_flip_quality_tet(rXyz, rTets[ring_tets[static_cast<std::size_t>(r)]], eps_len));
         if (q_new <= q_old + min_improve)
             continue;
         for (int r = 0; r < 3; ++r)
-            alive[ring_tets[r]] = 0;
+            alive[ring_tets[static_cast<std::size_t>(r)]] = 0;
         new_tets.push_back(cap1);
         new_tets.push_back(cap2);
         ++applied;
@@ -301,7 +307,9 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     recs.reserve(nt * 6);
     for (std::size_t t = 0; t < nt; ++t)
         for (auto& ev : kEdges)
-            recs.push_back({tet_flip_edge_key(rTets[t][ev[0]], rTets[t][ev[1]]), t});
+            recs.push_back({tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
+                                              rTets[t][static_cast<std::size_t>(ev[1])]),
+                            t});
     parallel_sort(recs.begin(), recs.end(), [](const EdgeRec& a, const EdgeRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -473,7 +481,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         for (int lf = 0; lf < 4; ++lf) {
             const auto fo = tet_flip_face_ordered(rTets[t], lf);
             recs[t * 4 + static_cast<std::size_t>(lf)] = {tet_flip_face_key(fo[0], fo[1], fo[2]), t,
-                                                          rTets[t][lf]};
+                                                          rTets[t][static_cast<std::size_t>(lf)]};
         }
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
@@ -483,7 +491,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     for (const TetFlipTet& t : rTets)
         for (int i = 0; i < 4; ++i)
             for (int j = i + 1; j < 4; ++j)
-                edges.push_back(tet_flip_edge_key(t[i], t[j]));
+                edges.push_back(tet_flip_edge_key(t[static_cast<std::size_t>(i)],
+                                                  t[static_cast<std::size_t>(j)]));
     parallel_sort(edges.begin(), edges.end());
     edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
     const auto has_edge = [&](std::int64_t a, std::int64_t b) {

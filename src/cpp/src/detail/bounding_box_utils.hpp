@@ -128,14 +128,14 @@ struct BoundingBoxUtils {
     static void FromCoords(std::size_t N, TCoord&& rCoord, double* pLo, double* pHi) {
         const Vec3 first = rCoord(0);
         for (int d = 0; d < 3; ++d)
-            pLo[d] = pHi[d] = first[d];
+            pLo[d] = pHi[d] = first[static_cast<std::size_t>(d)];
         for (std::size_t i = 1; i < N; ++i) {
             const Vec3 c = rCoord(i);
             for (int d = 0; d < 3; ++d) {
-                if (c[d] < pLo[d])
-                    pLo[d] = c[d];
-                if (c[d] > pHi[d])
-                    pHi[d] = c[d];
+                if (c[static_cast<std::size_t>(d)] < pLo[d])
+                    pLo[d] = c[static_cast<std::size_t>(d)];
+                if (c[static_cast<std::size_t>(d)] > pHi[d])
+                    pHi[d] = c[static_cast<std::size_t>(d)];
             }
         }
     }

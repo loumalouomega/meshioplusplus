@@ -41,7 +41,7 @@
  * `src/cpp/src/detail/data_ops.cpp` instead.
  *
  * These are `detail::` helpers, so they are exempt from the unique-prefix rule
- * the anonymous-namespace helpers in `src/cpp/src/**.cpp` follow for the
+ * the anonymous-namespace helpers in each `.cpp` under `src/cpp/src/` follow for the
  * single-header amalgamation.
  */
 

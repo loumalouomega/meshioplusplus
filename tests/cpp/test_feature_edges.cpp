@@ -102,8 +102,9 @@ TEST(FeatureEdges, CubeHasTwelveSharpEdges) {
     for (std::size_t i = 0; i < 12; ++i) {
         const std::int64_t* e = conn.As<std::int64_t>() + i * 2;
         EXPECT_LT(e[0], e[1]);
-        if (i > 0)
+        if (i > 0) {
             EXPECT_TRUE(e[-2] < e[0] || (e[-2] == e[0] && e[-1] < e[1]));
+        }
     }
 }
 

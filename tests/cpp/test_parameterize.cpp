@@ -72,8 +72,9 @@ void expect_valid_atlas(const Mesh& rIn, const ParameterizeResult& rR) {
         const std::int64_t p = detail::read_int(parents, i);
         ASSERT_GE(p, 0);
         ASSERT_LT(static_cast<std::size_t>(p), rIn.NumPoints());
-        if (i < rIn.NumPoints())
+        if (i < rIn.NumPoints()) {
             EXPECT_EQ(p, static_cast<std::int64_t>(i));  // the first copy keeps its index
+        }
         for (std::size_t k = 0; k < 3; ++k)
             EXPECT_EQ(detail::read_double(m.Points(), 3 * i + k),
                       detail::read_double(rIn.Points(), 3 * static_cast<std::size_t>(p) + k));

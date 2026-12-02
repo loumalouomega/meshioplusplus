@@ -117,10 +117,11 @@ TEST(TriBvh, WindingIsOneInsideAndZeroOutside) {
     for (const Vec3& q : tb_points(400, -2.0, 2.0, 3u)) {
         const double r = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
         const double w = mio::detail::fast_winding(tree, q, 2.0);
-        if (r < 0.95)
+        if (r < 0.95) {
             EXPECT_NEAR(w, 1.0, 1e-2);
-        else if (r > 1.05)
+        } else if (r > 1.05) {
             EXPECT_NEAR(w, 0.0, 1e-2);
+        }
     }
 }
 
@@ -183,8 +184,9 @@ TEST(TriBvh, RaysHitWhatABruteForceHits) {
             }
         }
         EXPECT_EQ(hit.mTriangle, best_t);
-        if (best_t >= 0)
+        if (best_t >= 0) {
             EXPECT_NEAR(hit.mT, best, 1e-9 * (1.0 + best));
+        }
     }
 }
 

@@ -121,7 +121,7 @@ std::vector<std::int16_t> synth_synthwave(const SynthOptions& rOptions) {
 
     const std::size_t spb = synth_samples_per_beat(o);
     const std::size_t bar = 4 * spb;
-    const std::size_t total = o.mBars * bar;
+    const std::size_t total = static_cast<std::size_t>(o.mBars) * bar;
     const std::size_t tail = 6 * spb;
     const int rate = o.mSampleRate;
     const auto& progression = kProgressions[o.mSeed % 4];

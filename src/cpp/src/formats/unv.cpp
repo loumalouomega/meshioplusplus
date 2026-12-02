@@ -834,7 +834,7 @@ void unv_parse_groups(const UnvDataset& rDs, bool Quad, UnvFile& rFile) {
         // The record carries its size: count each kind, then fill.
         std::size_t num_nodes = 0;
         for (std::size_t e = 0; e < static_cast<std::size_t>(r1[7]); ++e)
-            num_nodes += vals[stride * e] == 7 ? 1 : 0;
+            num_nodes += vals[stride * e] == 7 ? 1U : 0U;
         g.mNodes.reserve(num_nodes);
         g.mElements.reserve(static_cast<std::size_t>(r1[7]) - num_nodes);
         for (std::size_t e = 0; e < static_cast<std::size_t>(r1[7]); ++e) {
@@ -886,7 +886,7 @@ void unv_parse_cs(const UnvDataset& rDs, UnvFile& rFile) {
         auto m = unv_take_reals(lines, j, 12, 25);  // 1P3D25.16
         for (int r = 0; r < 4; ++r)
             for (int c = 0; c < 3; ++c)
-                cs.mM[r][c] = m[r * 3 + c];
+                cs.mM[r][c] = m[static_cast<std::size_t>(r * 3 + c)];
         rFile.mCs[r3[0]] = cs;
         k = j;
     }
@@ -1143,7 +1143,7 @@ void unv_parse_function(const UnvDataset& rDs, UnvFile& rFile) {
                         " is not supported");
     fn.mComplex = ord_type == 5 || ord_type == 6;
     const bool dbl = ord_type == 4 || ord_type == 6;
-    const std::size_t per = (fn.mComplex ? 2 : 1) + (even ? 0 : 1);
+    const std::size_t per = (fn.mComplex ? 2U : 1U) + (even ? 0U : 1U);
     const std::size_t count = npts * per;
 
     std::vector<double> values;
@@ -1367,7 +1367,7 @@ Mesh unv_build(const UnvFile& rFile, UnvInfo& rInfo, const ReadOptions& rOpts,
             if (cs.mType == 0) {
                 std::array<double, 3> g;
                 for (int r = 0; r < 3; ++r)
-                    g[r] =
+                    g[static_cast<std::size_t>(r)] =
                         cs.mM[r][0] * x[0] + cs.mM[r][1] * x[1] + cs.mM[r][2] * x[2] + cs.mM[3][r];
                 x = g;
                 if (dim < 3 && (x[2] != 0.0 || (dim < 2 && x[1] != 0.0)))
@@ -1563,7 +1563,8 @@ Mesh unv_build(const UnvFile& rFile, UnvInfo& rInfo, const ReadOptions& rOpts,
             std::vector<double> buf(nc);
             auto fill = [&](const std::vector<double>& rVals) {
                 for (std::size_t c = 0; c < nc; ++c)
-                    buf[c] = res.mComplex ? rVals[2 * c + part] : rVals[c];
+                    buf[c] =
+                        res.mComplex ? rVals[2 * c + static_cast<std::size_t>(part)] : rVals[c];
                 unv_tensor_to_meshio(res.mDataChar, nc, buf.data());
             };
             if (res.mLocation == 1) {
@@ -1809,8 +1810,10 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
         std::snprintf(buf, sizeof(buf), "%10zu%10d%10d%10d\n", k + 1, 1, 1, 11);
         f << buf;
         for (int c = 0; c < 3; ++c) {
-            double v = c < static_cast<int>(pdim) ? point_values[k * pdim + c] : 0.0;
-            detail::snprintf_c(buf, sizeof(buf), "%25.16E", v);
+            double inner_v = c < static_cast<int>(pdim)
+                                 ? point_values[k * pdim + static_cast<std::size_t>(c)]
+                                 : 0.0;
+            detail::snprintf_c(buf, sizeof(buf), "%25.16E", inner_v);
             f << buf;
         }
         f << "\n";
@@ -1863,7 +1866,7 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                 f << "         0         1         1\n";
             // meshio -> UNV order, 1-based, 8 per line
             for (std::size_t j = 0; j < ncols; ++j)
-                unv[j] = conn[r * ncols + (perm ? (*perm)[j] : j)] + 1;
+                unv[j] = conn[r * ncols + (perm ? static_cast<std::size_t>((*perm)[j]) : j)] + 1;
             for (std::size_t j = 0; j < ncols; ++j) {
                 std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(unv[j]));
                 f << buf;
@@ -2014,7 +2017,8 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             std::vector<double> keep_flat;
             for (std::size_t r = 0; r < rLabels.size(); ++r) {
                 const double* row = rFlat.data() + r * row_vals;
-                if (std::all_of(row, row + row_vals, [](double v) { return std::isnan(v); }))
+                if (std::all_of(row, row + row_vals,
+                                [](double inner_v) { return std::isnan(inner_v); }))
                     continue;
                 keep_labels.push_back(rLabels[r]);
                 keep_flat.insert(keep_flat.end(), row, row + row_vals);
@@ -2081,8 +2085,10 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
             }
             std::snprintf(buf, sizeof(buf), "%10zu%10zu", ints.size(), reals.size());
             f << buf;
-            for (std::int64_t v : ints) {
-                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(v));
+            for (std::int64_t inner_v : ints) {
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
+                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
             f << "\n";
@@ -2138,8 +2144,10 @@ void unv_write_impl(const std::string& rPath, const Mesh& rMesh, const UnvInfo& 
                     r12[0] = time;
                     break;
             }
-            for (std::int64_t v : r10) {
-                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(v));
+            for (std::int64_t inner_v : r10) {
+                // the buffer fits the format
+                // NOLINTNEXTLINE(cert-err33-c)
+                std::snprintf(buf, sizeof(buf), "%10lld", static_cast<long long>(inner_v));
                 f << buf;
             }
             f << "\n         0         0\n";

@@ -110,7 +110,7 @@ const std::array<int8_t, 256>& vtub_b64_inverse() {
         t.fill(-1);
         const char* tbl = b64_table();
         for (int i = 0; i < 64; ++i)
-            t[(unsigned char)tbl[i]] = static_cast<int8_t>(i);
+            t[static_cast<unsigned char>(tbl[i])] = static_cast<int8_t>(i);
         return t;
     }();
     return inv;
@@ -133,7 +133,9 @@ void vtub_decode_groups_window(const std::array<int8_t, 256>& rInv, const char* 
         unsigned n = 0;
         int got = 0;
         while (got < 4 && at < len) {
-            const int v = rInv[(unsigned char)pS[at++]];
+            // a small signed code, never a character
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
+            const int v = rInv[static_cast<unsigned char>(pS[at++])];
             if (v < 0)
                 continue;
             n = (n << 6) | static_cast<unsigned>(v);
@@ -184,7 +186,7 @@ VtubB64::VtubB64(const char* pS, std::size_t len) : mpS(pS), mLen(len) {
             const std::size_t hi = std::min(len, lo + kVtubDecodeChunk);
             std::size_t cnt = 0;
             for (std::size_t i = lo; i < hi; ++i)
-                cnt += inv[(unsigned char)pS[i]] >= 0;
+                cnt += inv[static_cast<unsigned char>(pS[i])] >= 0;
             mValid[c + 1] = cnt;
         },
         1);
@@ -216,7 +218,7 @@ void VtubB64::Decode(std::size_t Lo, std::size_t Hi, unsigned char* pOut) const 
                 return;
             std::size_t at = c * kVtubDecodeChunk;
             for (std::size_t skip = first - mValid[c]; skip > 0; ++at)
-                skip -= inv[(unsigned char)mpS[at]] >= 0;
+                skip -= inv[static_cast<unsigned char>(mpS[at])] >= 0;
             vtub_decode_groups_window(inv, mpS, mLen, at, first, last, Lo, Hi, pOut);
         },
         1);
@@ -564,7 +566,11 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::uint64_t total = read_uint_le(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
-    return std::vector<unsigned char>(all.begin() + hsz, all.begin() + hsz + total);
+    // the type names the byte element
+    // NOLINTNEXTLINE(modernize-return-braced-init-list)
+    return std::vector<unsigned char>(
+        all.begin() + static_cast<std::int64_t>(hsz),
+        all.begin() + static_cast<std::int64_t>(hsz) + static_cast<std::int64_t>(total));
 }
 
 namespace {

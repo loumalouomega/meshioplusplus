@@ -633,9 +633,9 @@ UndoGreenResult undo_green(const Mesh& rFine) {
                     int valid = 0;
                     bool all_in = true;
                     for (int k = 0; k < 4; ++k) {
-                        if (ek[k] >= 0) {
+                        if (ek[static_cast<std::size_t>(k)] >= 0) {
                             ++valid;
-                            if (!in_verts(ek[k]))
+                            if (!in_verts(ek[static_cast<std::size_t>(k)]))
                                 all_in = false;
                         }
                     }

@@ -81,9 +81,12 @@ std::array<std::uint8_t, 256> hexfit_valid_table() {
 
 double hexfit_corner(const std::vector<Vec3>& rP, const std::array<std::int64_t, 8>& rH, int C) {
     const Vec3& o = rP[static_cast<std::size_t>(rH[static_cast<std::size_t>(C)])];
-    const Vec3 a = vec3_sub(rP[static_cast<std::size_t>(rH[kHexCornerEdges[C][0]])], o);
-    const Vec3 b = vec3_sub(rP[static_cast<std::size_t>(rH[kHexCornerEdges[C][1]])], o);
-    const Vec3 c = vec3_sub(rP[static_cast<std::size_t>(rH[kHexCornerEdges[C][2]])], o);
+    const Vec3 a = vec3_sub(
+        rP[static_cast<std::size_t>(rH[static_cast<std::size_t>(kHexCornerEdges[C][0])])], o);
+    const Vec3 b = vec3_sub(
+        rP[static_cast<std::size_t>(rH[static_cast<std::size_t>(kHexCornerEdges[C][1])])], o);
+    const Vec3 c = vec3_sub(
+        rP[static_cast<std::size_t>(rH[static_cast<std::size_t>(kHexCornerEdges[C][2])])], o);
     return corner_jacobian_ratio(a, b, c, -1.0);
 }
 
