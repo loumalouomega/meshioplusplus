@@ -156242,6 +156242,9 @@ struct EnsightCaseInfo {
     bool mGeoIsWildcard = false;
     std::string mGeoPattern;  // the `model:` file name, wildcard run unresolved
     bool mChangeCoordsOnly = false;
+    std::string mMeasuredPath;
+    bool mMeasuredIsWildcard = false;
+    std::string mMeasuredPattern;  // the `measured:` file name, wildcard run unresolved
     std::vector<double> mTimeValues;
     long mFileNameStart = 0;
     long mFileNameIncrement = 1;
@@ -156278,6 +156281,7 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     std::string section;
     std::string format_type;
     std::string model_value;
+    std::string measured_value;
     EnsightCaseInfo info;
     bool in_time_values = false;
     bool have_time_set = false;
@@ -156300,6 +156304,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
             format_type = ensight_trim(line.substr(5));
         } else if (section == "GEOMETRY" && ensight_starts_with(line, "model:")) {
             model_value = ensight_trim(line.substr(6));
+        } else if (section == "GEOMETRY" && ensight_starts_with(line, "measured:")) {
+            measured_value = ensight_trim(line.substr(9));
         } else if (section == "VARIABLE" && ensight_starts_with(line, "constant per case:")) {
             // Inline, not a file reference: `[ts] [fs] <name> <value>`.
             const std::vector<std::string> toks =
@@ -156312,9 +156318,12 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
             static constexpr std::string_view kKinds[] = {
-                "scalar per node:",         "vector per node:",        "tensor symm per node:",
-                "tensor asym per node:",    "scalar per element:",     "vector per element:",
-                "tensor symm per element:", "tensor asym per element:"};
+                "scalar per node:",           "vector per node:",
+                "tensor symm per node:",      "tensor asym per node:",
+                "scalar per element:",        "vector per element:",
+                "tensor symm per element:",   "tensor asym per element:",
+                "scalar per measured node:",  "vector per measured node:",
+                "tensor symm per measured node:", "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
@@ -156402,18 +156411,30 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     if (format_type.find("ensight gold") == std::string::npos)
         throw ReadError("EnSight: case file is not 'type: ensight gold' (got '" + format_type +
                         "')");
-    if (model_value.empty())
-        throw ReadError("EnSight: case file has no GEOMETRY 'model:' entry");
+    if (model_value.empty() && measured_value.empty())
+        throw ReadError("EnSight: case file has no GEOMETRY 'model:' or 'measured:' entry");
 
-    const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
-    if (tokens.empty())
-        throw ReadError("EnSight: malformed 'model:' line in case file");
-    const std::string& filename = tokens.front();
-    info.mGeoIsWildcard = filename.find('*') != std::string::npos;
-    info.mGeoPattern = filename;
-    info.mChangeCoordsOnly =
-        std::find(tokens.begin() + 1, tokens.end(), "change_coords_only") != tokens.end();
-    info.mGeoPath = ensight_dirname(rCasePath) + filename;
+    const std::string dir = ensight_dirname(rCasePath);
+    if (!model_value.empty()) {
+        const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
+        if (tokens.empty())
+            throw ReadError("EnSight: malformed 'model:' line in case file");
+        const std::string& filename = tokens.front();
+        info.mGeoIsWildcard = filename.find('*') != std::string::npos;
+        info.mGeoPattern = filename;
+        info.mChangeCoordsOnly =
+            std::find(tokens.begin() + 1, tokens.end(), "change_coords_only") != tokens.end();
+        info.mGeoPath = dir + filename;
+    }
+    if (!measured_value.empty()) {
+        const std::vector<std::string> mtoks = ensight_tokens_after_leading_ints(measured_value);
+        if (mtoks.empty())
+            throw ReadError("EnSight: malformed 'measured:' line in case file");
+        const std::string& mfile = mtoks.front();
+        info.mMeasuredIsWildcard = mfile.find('*') != std::string::npos;
+        info.mMeasuredPattern = mfile;
+        info.mMeasuredPath = dir + mfile;
+    }
 
     return info;
 }
@@ -156983,6 +157004,121 @@ void ensight_swap_tensor_symm_last_two(double* pData, std::size_t Rows) {
         std::swap(pData[r * 6 + 4], pData[r * 6 + 5]);
 }
 
+/// Read an EnSight Gold measured geometry (`particle coordinates`) file
+/// (ASCII, C Binary, or Fortran Binary) into flat `(x, y, z)` coordinates.
+std::vector<double> ensight_read_measured_geo(const std::string& rPath,
+                                              EnsightEncoding& rEncoding) {
+    const detail::FileSource source = ensight_read_whole_file(rPath, "measured geometry file");
+    const std::string_view data = source.View();
+
+    auto parse_binary = [&](EnsightBinaryCursor& rCur) {
+        (void)rCur.NextRecord();  // description line
+        const std::string hdr = rCur.NextRecord();
+        if (hdr.find("particle coordinates") == std::string::npos)
+            throw ReadError("EnSight: measured geometry file missing 'particle coordinates' header");
+        const std::int64_t raw_n = rCur.NextInt();
+        if (raw_n < 0 || raw_n > 100000000LL)
+            throw ReadError("EnSight: invalid measured particle count");
+        const std::size_t n = static_cast<std::size_t>(raw_n);
+        rCur.SkipInts(n);
+        std::vector<double> pts(n * 3);
+        rCur.ReadFloats(n * 3, pts.data());
+        return pts;
+    };
+
+    if (ensight_is_fortran_geometry(data)) {
+        rEncoding = EnsightEncoding::Fortran;
+        const auto unframed = ensight_unframe_fortran(data, "measured geometry file");
+        EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
+        return parse_binary(cur);
+    }
+    if (data.size() >= 80 && ensight_starts_with(data, "C Binary")) {
+        rEncoding = EnsightEncoding::CBinary;
+        EnsightBinaryCursor cur(data);
+        return parse_binary(cur);
+    }
+
+    rEncoding = EnsightEncoding::Ascii;
+    detail::TextStream stream(data);
+    std::string line;
+    if (!getline(stream, line))
+        throw ReadError("EnSight: empty measured geometry file");
+    if (!getline(stream, line) ||
+        ensight_trim(line).find("particle coordinates") == std::string::npos)
+        throw ReadError("EnSight: measured geometry file missing 'particle coordinates' header");
+    if (!getline(stream, line))
+        throw ReadError("EnSight: missing particle count in measured geometry file");
+    long long raw_n = 0;
+    {
+        detail::TextStream cnt(line);
+        if (!(cnt >> raw_n) || raw_n < 0 || raw_n > 100000000LL)
+            throw ReadError("EnSight: invalid particle count in measured geometry file");
+    }
+    const std::size_t n = static_cast<std::size_t>(raw_n);
+    std::vector<double> pts(n * 3);
+    for (std::size_t i = 0; i < n; ++i) {
+        long long pid = 0;
+        double x = 0.0, y = 0.0, z = 0.0;
+        if (!(stream >> pid >> x >> y >> z))
+            throw ReadError("EnSight: truncated ASCII measured particle coordinates");
+        pts[i * 3 + 0] = x;
+        pts[i * 3 + 1] = y;
+        pts[i * 3 + 2] = z;
+    }
+    return pts;
+}
+
+/// Read an EnSight Gold `per measured node` variable file (ASCII, C Binary,
+/// or Fortran Binary) into `rOut` of length `NumMeasured * NumComp`.
+void ensight_read_measured_variable(const std::string& rPath, EnsightEncoding Preferred,
+                                    std::size_t NumMeasured, std::size_t NumComp,
+                                    std::vector<double>& rOut) {
+    const detail::FileSource source = ensight_read_whole_file(rPath, "measured variable file");
+    const std::string_view data = source.View();
+    const std::size_t total = NumMeasured * NumComp;
+    rOut.assign(total, 0.0);
+
+    auto read_binary = [&](std::string_view rPayload, std::size_t Offset, bool Swap) {
+        EnsightBinaryCursor cur(rPayload, Offset, Swap);
+        cur.ReadFloats(total, rOut.data());
+    };
+
+    if (Preferred == EnsightEncoding::Fortran || ensight_is_fortran_geometry(data)) {
+        try {
+            const auto unframed = ensight_unframe_fortran(data, "measured variable file");
+            if (unframed->mBytes.size() >= 80 + total * 4) {
+                read_binary(unframed->mBytes, 80, unframed->mSwap);
+                return;
+            }
+        } catch (const ReadError&) {
+            // Fall through to C Binary / ASCII detection.
+        }
+    }
+
+    const std::size_t head = std::min<std::size_t>(data.size(), 80);
+    const bool has_nul = data.substr(0, head).find('\0') != std::string_view::npos;
+    const bool has_nl = data.substr(0, head).find('\n') != std::string_view::npos;
+    const bool exact_bin = data.size() == 80 + total * 4;
+    const bool looks_binary =
+        (Preferred == EnsightEncoding::CBinary && (exact_bin || (has_nul && !has_nl))) ||
+        (has_nul && !has_nl) || (exact_bin && !has_nl);
+
+    if (looks_binary && data.size() >= 80 + total * 4) {
+        read_binary(data, 80, false);
+        return;
+    }
+
+    // ASCII: 1 description line, then NumMeasured * NumComp floats.
+    detail::TextStream stream(data);
+    std::string desc;
+    if (!getline(stream, desc))
+        throw ReadError("EnSight: empty measured variable file");
+    for (std::size_t i = 0; i < total; ++i) {
+        if (!(stream >> rOut[i]))
+            throw ReadError("EnSight: truncated ASCII measured variable file");
+    }
+}
+
 }  // namespace
 
 Mesh read_ensight(const std::string& rPath) {
@@ -157041,29 +157177,80 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     };
     long file_number = 0;
     bool have_file_number = false;
-    if (have_case && case_info.mGeoIsWildcard) {
-        file_number = resolve_file_number();
-        have_file_number = true;
-        geo_path = dir + ensight_resolve_wildcard(case_info.mGeoPattern, file_number);
-        if (case_info.mChangeCoordsOnly) {
-            // Connectivity from the first file, coordinates from the step's.
-            const std::string first =
-                dir + ensight_resolve_wildcard(case_info.mGeoPattern, case_info.mFileNameStart);
-            mesh = read_geo(first, &layout, encoding);
-            if (geo_path != first) {
-                EnsightEncoding moved_encoding = encoding;
-                Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
-                if (moved.NumPoints() != mesh.NumPoints() || moved.PointDim() != mesh.PointDim())
-                    throw ReadError(
-                        "EnSight: a change_coords_only geometry file holds a different number of "
-                        "points than the first");
-                mesh.AssignPoints(moved.Points());
+    if (!have_case || !case_info.mGeoPath.empty()) {
+        if (have_case && case_info.mGeoIsWildcard) {
+            file_number = resolve_file_number();
+            have_file_number = true;
+            geo_path = dir + ensight_resolve_wildcard(case_info.mGeoPattern, file_number);
+            if (case_info.mChangeCoordsOnly) {
+                // Connectivity from the first file, coordinates from the step's.
+                const std::string first =
+                    dir + ensight_resolve_wildcard(case_info.mGeoPattern, case_info.mFileNameStart);
+                mesh = read_geo(first, &layout, encoding);
+                if (geo_path != first) {
+                    EnsightEncoding moved_encoding = encoding;
+                    Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
+                    if (moved.NumPoints() != mesh.NumPoints() || moved.PointDim() != mesh.PointDim())
+                        throw ReadError(
+                            "EnSight: a change_coords_only geometry file holds a different number of "
+                            "points than the first");
+                    mesh.AssignPoints(moved.Points());
+                }
+            } else {
+                mesh = read_geo(geo_path, &layout, encoding);
             }
         } else {
             mesh = read_geo(geo_path, &layout, encoding);
         }
-    } else {
-        mesh = read_geo(geo_path, &layout, encoding);
+    }
+
+    const std::size_t model_npts = mesh.NumPoints();
+    const std::size_t model_nblocks = mesh.NumCellBlocks();
+    std::size_t measured_npts = 0;
+    EnsightEncoding measured_encoding = encoding;
+    if (have_case && !case_info.mMeasuredPath.empty()) {
+        std::string meas_path = case_info.mMeasuredPath;
+        if (case_info.mMeasuredIsWildcard) {
+            if (!have_file_number) {
+                file_number = resolve_file_number();
+                have_file_number = true;
+            }
+            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
+        }
+        const std::vector<double> meas_pts = ensight_read_measured_geo(meas_path, measured_encoding);
+        measured_npts = meas_pts.size() / 3;
+        if (measured_npts > 0) {
+            NDArray all_pts(DType::Float64, {model_npts + measured_npts, std::size_t{3}});
+            auto* dst = all_pts.As<double>();
+            if (model_npts > 0) {
+                const detail::DoubleView mv(mesh.Points());
+                const std::size_t dim = mesh.PointDim();
+                for (std::size_t i = 0; i < model_npts; ++i) {
+                    dst[i * 3 + 0] = dim > 0 ? mv[i * dim + 0] : 0.0;
+                    dst[i * 3 + 1] = dim > 1 ? mv[i * dim + 1] : 0.0;
+                    dst[i * 3 + 2] = dim > 2 ? mv[i * dim + 2] : 0.0;
+                }
+            }
+            std::copy(meas_pts.begin(), meas_pts.end(), dst + model_npts * 3);
+            mesh.AssignPoints(std::move(all_pts));
+
+            NDArray vconn(DType::Int64, {measured_npts, std::size_t{1}});
+            auto* vc = vconn.As<std::int64_t>();
+            for (std::size_t i = 0; i < measured_npts; ++i)
+                vc[i] = static_cast<std::int64_t>(model_npts + i);
+            mesh.AddCellBlock("vertex", std::move(vconn));
+
+            if (mesh.HasCellData("ensight:part")) {
+                std::vector<NDArray> parts;
+                parts.reserve(model_nblocks + 1);
+                for (std::size_t bi = 0; bi < model_nblocks; ++bi)
+                    parts.push_back(mesh.CellData("ensight:part", bi));
+                NDArray vpart(DType::Int64, {measured_npts});
+                std::fill_n(vpart.As<std::int64_t>(), measured_npts, std::int64_t{0});
+                parts.push_back(std::move(vpart));
+                mesh.AddCellData("ensight:part", std::move(parts));
+            }
+        }
     }
 
     if (!have_case || !rOptions.WantsAnyData() ||
@@ -157083,13 +157270,15 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     if (!have_file_number)
         file_number = resolve_file_number();
 
+    const std::size_t total_npts = model_npts + measured_npts;
     for (const EnsightVariableEntry& var : case_info.mVariables) {
         if (!rOptions.WantsArray(var.mName))
             continue;
-        const bool per_node = var.mKind.find("per node") != std::string::npos;
+        const bool per_measured = var.mKind.find("per measured node") != std::string::npos;
+        const bool per_node = !per_measured && var.mKind.find("per node") != std::string::npos;
         const bool per_element = var.mKind.find("per element") != std::string::npos;
-        if (!per_node && !per_element)
-            continue;  // a kind this reader does not (yet) understand
+        if (!per_node && !per_element && !per_measured)
+            continue;
         const std::size_t ncomp = ensight_variable_ncomp(var.mKind);
         const bool tensor_symm = ensight_starts_with(var.mKind, "tensor symm");
         const std::string resolved = var.mFilePattern.find('*') != std::string::npos
@@ -157097,21 +157286,49 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                                          : var.mFilePattern;
         const std::string var_path = dir + resolved;
 
-        if (per_node) {
-            NDArray arr;
-            ensight_read_variable_file_auto(var_path, encoding, true, ncomp, layout,
-                                            mesh.NumPoints(), &arr, nullptr);
+        if (per_measured) {
+            if (measured_npts == 0)
+                continue;
+            std::vector<double> mvals;
+            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp, mvals);
             if (tensor_symm)
-                ensight_swap_tensor_symm_last_two(arr.As<double>(), mesh.NumPoints());
+                ensight_swap_tensor_symm_last_two(mvals.data(), measured_npts);
+            NDArray arr = ncomp == 1 ? NDArray(DType::Float64, {total_npts})
+                                     : NDArray(DType::Float64, {total_npts, ncomp});
+            double* dst = arr.As<double>();
+            std::fill_n(dst, model_npts * ncomp, std::nan(""));
+            std::copy(mvals.begin(), mvals.end(), dst + model_npts * ncomp);
             mesh.AddPointData(var.mName, std::move(arr));
+        } else if (per_node) {
+            NDArray arr;
+            ensight_read_variable_file_auto(var_path, encoding, true, ncomp, layout, model_npts,
+                                            &arr, nullptr);
+            if (tensor_symm)
+                ensight_swap_tensor_symm_last_two(arr.As<double>(), model_npts);
+            if (measured_npts > 0) {
+                NDArray padded = ncomp == 1 ? NDArray(DType::Float64, {total_npts})
+                                            : NDArray(DType::Float64, {total_npts, ncomp});
+                double* dst = padded.As<double>();
+                std::copy_n(arr.As<double>(), model_npts * ncomp, dst);
+                std::fill_n(dst + model_npts * ncomp, measured_npts * ncomp, std::nan(""));
+                mesh.AddPointData(var.mName, std::move(padded));
+            } else {
+                mesh.AddPointData(var.mName, std::move(arr));
+            }
         } else {
-            std::vector<NDArray> blocks(mesh.NumCellBlocks());
+            std::vector<NDArray> blocks(model_nblocks);
             ensight_read_variable_file_auto(var_path, encoding, false, ncomp, layout, 0, nullptr,
                                             &blocks);
             if (tensor_symm)
                 for (NDArray& blk : blocks)
                     if (blk.Size() > 0)
                         ensight_swap_tensor_symm_last_two(blk.As<double>(), blk.Shape()[0]);
+            if (measured_npts > 0) {
+                NDArray pad = ncomp == 1 ? NDArray(DType::Float64, {measured_npts})
+                                         : NDArray(DType::Float64, {measured_npts, ncomp});
+                std::fill_n(pad.As<double>(), measured_npts * ncomp, std::nan(""));
+                blocks.push_back(std::move(pad));
+            }
             mesh.AddCellData(var.mName, std::move(blocks));
         }
     }

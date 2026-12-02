@@ -108,6 +108,10 @@ _VARIABLE_KINDS = (
     "vector per element:",
     "tensor symm per element:",
     "tensor asym per element:",
+    "scalar per measured node:",
+    "vector per measured node:",
+    "tensor symm per measured node:",
+    "tensor asym per measured node:",
 )
 
 
@@ -143,12 +147,18 @@ def _parse_case_info(case_path):
     section = None
     format_type = ""
     model_value = ""
+    measured_value = ""
     info = {
         "time_values": [],
         "start": 0,
         "increment": 1,
         "variables": [],
         "constants": [],
+        "geo_pattern": "",
+        "geo_path": None,
+        "change_coords_only": False,
+        "measured_pattern": "",
+        "measured_path": None,
     }
     in_time_values = False
     have_time_set = False
@@ -167,6 +177,8 @@ def _parse_case_info(case_path):
                 format_type = line[5:].strip()
             elif section == "GEOMETRY" and line.startswith("model:"):
                 model_value = line[6:].strip()
+            elif section == "GEOMETRY" and line.startswith("measured:"):
+                measured_value = line[9:].strip()
             elif section == "VARIABLE" and line.startswith("constant per case:"):
                 toks = _tokens_after_leading_ints(line[len("constant per case:") :])
                 if len(toks) < 2:
@@ -250,18 +262,27 @@ def _parse_case_info(case_path):
         raise ReadError(
             f"EnSight: case file is not 'type: ensight gold' (got '{format_type}')"
         )
-    if not model_value:
-        raise ReadError("EnSight: case file has no GEOMETRY 'model:' entry")
+    if not model_value and not measured_value:
+        raise ReadError(
+            "EnSight: case file has no GEOMETRY 'model:' or 'measured:' entry"
+        )
 
-    # model: [ts] [fs] filename [change_coords_only] — drop leading integer
-    # timeset/fileset tokens, take the first remaining token as the filename.
-    tokens = _tokens_after_leading_ints(model_value)
-    if not tokens:
-        raise ReadError("EnSight: malformed 'model:' line in case file")
-    geo_name = tokens[0]
-    info["geo_pattern"] = geo_name
-    info["change_coords_only"] = "change_coords_only" in tokens[1:]
-    info["geo_path"] = pathlib.Path(case_path).parent / geo_name
+    parent = pathlib.Path(case_path).parent
+    if model_value:
+        tokens = _tokens_after_leading_ints(model_value)
+        if not tokens:
+            raise ReadError("EnSight: malformed 'model:' line in case file")
+        geo_name = tokens[0]
+        info["geo_pattern"] = geo_name
+        info["change_coords_only"] = "change_coords_only" in tokens[1:]
+        info["geo_path"] = parent / geo_name
+    if measured_value:
+        mtoks = _tokens_after_leading_ints(measured_value)
+        if not mtoks:
+            raise ReadError("EnSight: malformed 'measured:' line in case file")
+        mname = mtoks[0]
+        info["measured_pattern"] = mname
+        info["measured_path"] = parent / mname
     return info
 
 
@@ -801,6 +822,91 @@ def _read_geo_file(geo_path, layout):
     )
 
 
+def _read_measured_geo_file(path):
+    """Read an EnSight Gold measured geometry (`particle coordinates`) file."""
+    data = pathlib.Path(path).read_bytes()
+
+    def _parse_bin(cur):
+        cur.next_record()  # description
+        hdr = cur.next_record().strip()
+        if "particle coordinates" not in hdr:
+            raise ReadError(
+                "EnSight: measured geometry file missing 'particle coordinates' header"
+            )
+        n = int(cur.next_int())
+        if n < 0:
+            raise ReadError("EnSight: negative measured particle count")
+        cur.skip_ints(n)  # particle IDs
+        coords = np.asarray(cur.read_floats(n * 3), dtype=np.float64).reshape(n, 3)
+        return coords
+
+    unframed = _unframe_fortran(data)
+    if unframed is not None:
+        return "fortran", _parse_bin(_BinaryCursor(*unframed))
+    if len(data) >= 80 and data[:8] == b"C Binary":
+        return "cbinary", _parse_bin(_BinaryCursor(data))
+
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if len(lines) < 3 or "particle coordinates" not in lines[1]:
+        raise ReadError(
+            "EnSight: measured geometry file missing 'particle coordinates' header"
+        )
+    try:
+        n = int(lines[2].strip().split()[0])
+    except (ValueError, IndexError) as exc:
+        raise ReadError(
+            "EnSight: invalid particle count in measured geometry file"
+        ) from exc
+    if n < 0:
+        raise ReadError("EnSight: negative measured particle count")
+    toks = " ".join(lines[3:]).split()
+    if len(toks) < n * 4:
+        raise ReadError("EnSight: truncated ASCII measured particle coordinates")
+    pts = np.empty((n, 3), dtype=np.float64)
+    for i in range(n):
+        pts[i, 0] = float(toks[i * 4 + 1])
+        pts[i, 1] = float(toks[i * 4 + 2])
+        pts[i, 2] = float(toks[i * 4 + 3])
+    return "ascii", pts
+
+
+def _read_measured_variable_file(path, preferred, num_measured, ncomp):
+    """Read an EnSight Gold `per measured node` variable file."""
+    data = pathlib.Path(path).read_bytes()
+    total = num_measured * ncomp
+
+    unframed = _unframe_fortran(data)
+    if unframed is not None:
+        payload, swap = unframed
+        if len(payload) >= 80 + total * 4:
+            cur = _BinaryCursor(payload, swap=swap, start=80)
+            vals = np.asarray(cur.read_floats(total), dtype=np.float64)
+            return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+
+    head = data[:80]
+    has_nul = b"\x00" in head
+    has_nl = b"\n" in head
+    exact_bin = len(data) == 80 + total * 4
+    looks_bin = (
+        (preferred == "cbinary" and (exact_bin or (has_nul and not has_nl)))
+        or (has_nul and not has_nl)
+        or (exact_bin and not has_nl)
+    )
+    if looks_bin and len(data) >= 80 + total * 4:
+        cur = _BinaryCursor(data, start=80)
+        vals = np.asarray(cur.read_floats(total), dtype=np.float64)
+        return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+
+    lines = data.decode("utf-8", errors="replace").splitlines()
+    if not lines:
+        raise ReadError("EnSight: empty measured variable file")
+    toks = " ".join(lines[1:]).split()
+    if len(toks) < total:
+        raise ReadError("EnSight: truncated ASCII measured variable file")
+    vals = np.array([float(t) for t in toks[:total]], dtype=np.float64)
+    return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+
+
 def read(filename, time_step=0):
     filename = pathlib.Path(filename)
     case_info = None
@@ -808,8 +914,19 @@ def read(filename, time_step=0):
     if filename.suffix == ".case":
         case_info = _parse_case_info(filename)
         geo_path = case_info["geo_path"]
-        if "*" in case_info["geo_pattern"] or case_info["variables"]:
+        if (
+            "*" in case_info["geo_pattern"]
+            or "*" in case_info["measured_pattern"]
+            or case_info["variables"]
+        ):
             file_number = _step_file_number(case_info, time_step)
+        if geo_path is None:
+            layout = []
+            encoding = "ascii"
+            mesh = Mesh(np.zeros((0, 3), dtype=np.float64), [])
+            return _finish_read(
+                mesh, case_info, filename, encoding, layout, file_number
+            )
         if "*" in case_info["geo_pattern"]:
             parent = filename.parent
             geo_path = parent / _resolve_wildcard(case_info["geo_pattern"], file_number)
@@ -839,7 +956,39 @@ def read(filename, time_step=0):
 
 
 def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
-    if case_info is None or not (case_info["variables"] or case_info["constants"]):
+    if case_info is None:
+        return mesh
+
+    model_npts = len(mesh.points)
+    model_nblocks = len(mesh.cells)
+    measured_npts = 0
+    measured_encoding = encoding
+    if case_info["measured_path"] is not None:
+        meas_path = case_info["measured_path"]
+        if "*" in case_info["measured_pattern"]:
+            meas_path = filename.parent / _resolve_wildcard(
+                case_info["measured_pattern"], file_number
+            )
+        measured_encoding, meas_pts = _read_measured_geo_file(meas_path)
+        measured_npts = len(meas_pts)
+        if measured_npts > 0:
+            if model_npts > 0:
+                base = np.zeros((model_npts, 3), dtype=np.float64)
+                d = min(mesh.points.shape[1], 3)
+                base[:, :d] = mesh.points[:, :d]
+                mesh.points = np.vstack([base, meas_pts])
+            else:
+                mesh.points = meas_pts
+            vconn = np.arange(
+                model_npts, model_npts + measured_npts, dtype=np.int64
+            ).reshape(-1, 1)
+            mesh.cells.append(CellBlock("vertex", vconn))
+            if "ensight:part" in mesh.cell_data:
+                mesh.cell_data["ensight:part"].append(
+                    np.zeros(measured_npts, dtype=np.int64)
+                )
+
+    if not (case_info["variables"] or case_info["constants"]):
         return mesh
 
     for name, value in case_info["constants"]:
@@ -847,25 +996,54 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
     if not case_info["variables"]:
         return mesh
 
+    total_npts = model_npts + measured_npts
     for var in case_info["variables"]:
-        per_node = "per node" in var["kind"]
+        per_measured = "per measured node" in var["kind"]
+        per_node = not per_measured and "per node" in var["kind"]
         per_element = "per element" in var["kind"]
-        if not per_node and not per_element:
+        if not per_node and not per_element and not per_measured:
             continue
         ncomp = _variable_ncomp(var["kind"])
         tensor_symm = var["kind"].startswith("tensor symm")
         resolved = _resolve_wildcard(var["pattern"], file_number)
         var_path = filename.parent / resolved
-        values = _read_variable_file_auto(
-            var_path, encoding, per_node, ncomp, layout, len(mesh.points)
-        )
-        if per_node:
-            mesh.point_data[var["name"]] = (
-                _swap_tensor_symm(values) if tensor_symm else values
+        if per_measured:
+            if measured_npts == 0:
+                continue
+            mvals = _read_measured_variable_file(
+                var_path, measured_encoding, measured_npts, ncomp
             )
+            if tensor_symm and mvals.size:
+                mvals = _swap_tensor_symm(mvals)
+            out = np.full(
+                (total_npts,) if ncomp == 1 else (total_npts, ncomp),
+                np.nan,
+                dtype=np.float64,
+            )
+            out[model_npts:] = mvals
+            mesh.point_data[var["name"]] = out
+        elif per_node:
+            values = _read_variable_file_auto(
+                var_path, encoding, True, ncomp, layout, model_npts
+            )
+            if tensor_symm:
+                values = _swap_tensor_symm(values)
+            if measured_npts > 0:
+                out = np.full(
+                    (total_npts,) if ncomp == 1 else (total_npts, ncomp),
+                    np.nan,
+                    dtype=np.float64,
+                )
+                out[:model_npts] = values
+                mesh.point_data[var["name"]] = out
+            else:
+                mesh.point_data[var["name"]] = values
         else:
+            values = _read_variable_file_auto(
+                var_path, encoding, False, ncomp, layout, model_npts
+            )
             blocks = []
-            for i in range(len(mesh.cells)):
+            for i in range(model_nblocks):
                 blk = values.get(i)
                 if blk is None:
                     blk = np.zeros(
@@ -876,6 +1054,13 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number):
                 blocks.append(
                     _swap_tensor_symm(blk) if tensor_symm and blk.size else blk
                 )
+            if measured_npts > 0:
+                pad = np.full(
+                    (measured_npts,) if ncomp == 1 else (measured_npts, ncomp),
+                    np.nan,
+                    dtype=np.float64,
+                )
+                blocks.append(pad)
             mesh.cell_data[var["name"]] = blocks
     return mesh
 
