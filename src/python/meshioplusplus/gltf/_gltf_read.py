@@ -885,7 +885,7 @@ class _Ctx:
         self.decoded = {}  # meshopt buffer views, by index
 
 
-def read(filename, points_only=False, arrays=None, weld=False):
+def read(filename, points_only=False, arrays=None, weld=False, time_step=0):
     """Read a glTF 2.0 / GLB file (the Python twin of ``read_gltf``)."""
     root, binary, directory = _load(filename)
     for ext in _list(root, "extensionsRequired"):
@@ -958,6 +958,26 @@ def read(filename, points_only=False, arrays=None, weld=False):
             else np.zeros((0, (3, 2, 1)[k]), dtype=np.int64)
         )
 
+    active_step = 0
+    if times is not None and len(times) > 0:
+        nsteps = len(times)
+        step = int(time_step)
+        if step < 0:
+            step += nsteps
+        if step < 0 or step >= nsteps:
+            _fail(f"time_step {time_step} is out of range for {nsteps} steps")
+        active_step = step
+        nk = len(state.morph_weights)
+        for k in range(nk):
+            w = float(table[active_step, k])
+            if w == 0.0:
+                continue
+            delta = fields.get(f"gltf:morph:{k}")
+            if delta is None or delta.shape != (n, 3):
+                continue
+            mask = np.isfinite(delta)
+            points = np.where(mask, (points + w * delta) + 0.0, points)
+
     if weld and n:
         _, first, inverse = np.unique(
             points + 0.0, axis=0, return_index=True, return_inverse=True
@@ -1006,13 +1026,20 @@ def read(filename, points_only=False, arrays=None, weld=False):
         if times is not None:
             field_data["gltf:morph:times"] = times
             field_data["gltf:morph:animation"] = table
-    return Mesh(
+            if state.wants("meshio:time"):
+                field_data["meshio:time"] = np.array(
+                    [times[active_step]], dtype=np.float64
+                )
+    mesh = Mesh(
         points,
         blocks,
         point_data=point_data or None,
         field_data=field_data or None,
         regions=regions or None,
     )
+    if times is not None and len(times) > 0:
+        mesh.time_values = times.copy()
+    return mesh
 
 
 _SM_COMP = {

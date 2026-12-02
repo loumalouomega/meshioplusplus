@@ -565,7 +565,8 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx =
              [](const std::string& path, const ReadOptions& opts) {
                  return meshioplusplus::read_gltf(path, GltfReadOptions{}, opts);
-             }},
+             },
+         .mMetadata = meshioplusplus::read_gltf_metadata},
         // DXF R2000 drawings (roadmap 7.6.4): LINE/ARC/CIRCLE/LWPOLYLINE/SPLINE in,
         // a line mesh or a fit_curves sketch out.
         {.mName = "dxf", .mRead = meshioplusplus::read_dxf, .mWrite = meshioplusplus::write_dxf},

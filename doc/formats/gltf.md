@@ -48,7 +48,7 @@ meshioplusplus.gltf.write(
 
 ## Reading
 
-`meshioplusplus.read("model.glb")` is a general glTF 2.0 reader, not one limited to meshio++'s own output (C++ core and a Python twin, `gltf/_gltf_read.py`). Signature: `meshioplusplus.gltf.read(filename, points_only=False, arrays=None, weld=False)`.
+`meshioplusplus.read("model.glb")` is a general glTF 2.0 reader, not one limited to meshio++'s own output (C++ core and a Python twin, `gltf/_gltf_read.py`). Signature: `meshioplusplus.gltf.read(filename, points_only=False, arrays=None, weld=False, time_step=0)`.
 
 - **Containers**: `.glb` (the JSON chunk and the BIN chunk) and `.gltf` with external buffers (a relative path, percent-decoded, never leaving the file's directory) or `data:` base64 URIs.
 - **Primitives**: `POINTS` become `vertex` cells, `LINES`, `LINE_STRIP` and `LINE_LOOP` `line` cells, `TRIANGLES`, `TRIANGLE_STRIP` and `TRIANGLE_FAN` `triangle` cells, indexed or not (degenerate strip and fan joins are dropped). Blocks come back in the order `triangle`, `line`, `vertex`; every primitive keeps its own vertices unless `weld=True`.
@@ -130,4 +130,4 @@ The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/g
 
 ## Not supported
 
-Writing Draco or meshopt compression (both are read, see above); textures other than one base-colour PNG; a time series written as morph targets in one call, and read back as steps (roadmap 2.3.9.1); writing `EXT_mesh_features` or `EXT_structural_metadata`; point and side regions.
+Writing Draco or meshopt compression (both are read, see above); textures other than one base-colour PNG; writing `EXT_mesh_features` or `EXT_structural_metadata`; point and side regions.

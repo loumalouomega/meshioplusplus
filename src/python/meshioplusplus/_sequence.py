@@ -133,6 +133,7 @@ _SERIES_WRITERS = (
     "cgns",
     "tecplot",
     "med",
+    "gltf",
 )
 
 # The formats whose step COUNT can be discovered, so a bare `convert in.X
@@ -231,6 +232,7 @@ _TIME_CAPABLE_READERS = (
     "radioss_th",
     "vtx",
     "szplt",
+    "gltf",
 )
 
 # Formats whose "file" is a DIRECTORY. A glob must keep those entries, which
@@ -1078,6 +1080,15 @@ def write_sequence(path, steps, *, file_format=None, **write_kwargs):
 
         # Pushed: one `.vtu` per step next to the index, so one mesh is alive
         # at a time and the index lists every step finished so far.
+        with SeriesWriter(path, **write_kwargs) as writer:
+            for time, mesh in steps:
+                writer.write(time, mesh)
+        return [str(path)]
+
+    if fmt == "gltf":
+        from .gltf import SeriesWriter
+
+        # Pushed: base mesh at step 0, morph targets for subsequent steps.
         with SeriesWriter(path, **write_kwargs) as writer:
             for time, mesh in steps:
                 writer.write(time, mesh)

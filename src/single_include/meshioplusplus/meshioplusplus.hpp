@@ -18626,7 +18626,9 @@ MESHIOPLUSPLUS_API void write_gifti(const std::string& rPath, const Mesh& rMesh)
  */
 
 // System includes
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -18727,6 +18729,35 @@ struct GltfReadOptions {
  */
 MESHIOPLUSPLUS_API Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions = {},
                                   const ReadOptions& rReadOptions = {});
+
+/**
+ * @brief Inspect a glTF 2.0 file's metadata, populating `mTimeValues` when a
+ *        morph weights animation is present.
+ */
+MESHIOPLUSPLUS_API MeshMetadata read_gltf_metadata(const std::string& rPath,
+                                                   const ReadOptions& rOptions = {});
+
+/**
+ * @brief Write a time series of deforming point positions as a single glTF 2.0
+ *        file whose morph targets and LINEAR weights animation step through them.
+ *
+ * Step 0 supplies the base mesh; each subsequent step supplies deformed point
+ * positions (matching step 0's point count) at a strictly increasing non-negative
+ * time. `Finalize()` writes the file via `write_gltf`.
+ */
+class MESHIOPLUSPLUS_API GltfSeriesWriter {
+public:
+    explicit GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions = {});
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(GltfSeriesWriter);
+
+    void Write(double Time, const Mesh& rMesh);
+    std::size_t NumSteps() const noexcept;
+    void Finalize();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/gltf.hpp =====
@@ -170819,6 +170850,113 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
     }
 }
 
+struct GltfSeriesWriter::Impl {
+    std::string mPath;
+    GltfWriteOptions mOptions;
+    Mesh mBase;
+    std::vector<double> mBasePoints;  // N * 3
+    std::vector<double> mTimes;
+    std::vector<std::vector<double>> mStepPoints;  // for steps 1..S-1
+    bool mFinalized = false;
+};
+
+GltfSeriesWriter::GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mPath = rPath;
+    mpImpl->mOptions = rOptions;
+}
+
+GltfSeriesWriter::~GltfSeriesWriter() {
+    if (mpImpl && !mpImpl->mFinalized) {
+        try {
+            Finalize();
+        } catch (...) {
+        }
+    }
+}
+
+GltfSeriesWriter::GltfSeriesWriter(GltfSeriesWriter&&) noexcept = default;
+GltfSeriesWriter& GltfSeriesWriter::operator=(GltfSeriesWriter&&) noexcept = default;
+
+void GltfSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (mpImpl->mFinalized)
+        throw WriteError(std::string(kGltfPrefix) + "GltfSeriesWriter is already finalized");
+    if (!std::isfinite(Time) || Time < 0.0)
+        throw WriteError(std::string(kGltfPrefix) + "series time must be finite and non-negative");
+    if (!mpImpl->mTimes.empty() && Time <= mpImpl->mTimes.back())
+        throw WriteError(std::string(kGltfPrefix) + "series times must be strictly increasing");
+
+    const std::size_t n = rMesh.NumPoints();
+    const NDArray& pts_arr = rMesh.Points();
+    const std::size_t dim = pts_arr.Shape().size() >= 2 ? pts_arr.Shape()[1] : 0;
+    const detail::DoubleView pv(pts_arr);
+    std::vector<double> pts(n * 3, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t c = 0; c < std::min<std::size_t>(dim, 3); ++c) {
+            const double v = pv[i * dim + c];
+            if (!std::isfinite(v))
+                throw WriteError(std::string(kGltfPrefix) + "non-finite point coordinate in series");
+            pts[i * 3 + c] = v;
+        }
+    }
+
+    if (mpImpl->mTimes.empty()) {
+        mpImpl->mBase = detail::clone_mesh(rMesh);
+        mpImpl->mBasePoints = std::move(pts);
+    } else {
+        if (n != mpImpl->mBasePoints.size() / 3)
+            throw WriteError(std::string(kGltfPrefix) +
+                             "series step point count does not match step 0");
+        mpImpl->mStepPoints.push_back(std::move(pts));
+    }
+    mpImpl->mTimes.push_back(Time);
+}
+
+std::size_t GltfSeriesWriter::NumSteps() const noexcept {
+    return mpImpl ? mpImpl->mTimes.size() : 0u;
+}
+
+void GltfSeriesWriter::Finalize() {
+    if (!mpImpl || mpImpl->mFinalized)
+        return;
+    mpImpl->mFinalized = true;
+    const std::size_t s = mpImpl->mTimes.size();
+    if (s == 0) {
+        write_gltf(mpImpl->mPath, Mesh{}, mpImpl->mOptions);
+        return;
+    }
+    if (s == 1) {
+        write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+        return;
+    }
+    const std::size_t n = mpImpl->mBasePoints.size() / 3;
+    const std::size_t nk = s - 1;
+    for (std::size_t k = 0; k < nk; ++k) {
+        NDArray delta(DType::Float64, {n, static_cast<std::size_t>(3)});
+        auto* dst = delta.As<double>();
+        for (std::size_t i = 0; i < n * 3; ++i)
+            dst[i] = mpImpl->mStepPoints[k][i] - mpImpl->mBasePoints[i];
+        mpImpl->mBase.AddPointData(std::string(kGltfMorphPrefix) + std::to_string(k),
+                                   std::move(delta));
+    }
+    NDArray weights(DType::Float64, {nk});
+    std::fill_n(weights.As<double>(), nk, 0.0);
+    mpImpl->mBase.AddFieldData(kGltfMorphWeights, std::move(weights));
+
+    NDArray times(DType::Float64, {s});
+    std::copy(mpImpl->mTimes.begin(), mpImpl->mTimes.end(), times.As<double>());
+    mpImpl->mBase.AddFieldData(kGltfMorphTimes, std::move(times));
+
+    NDArray anim(DType::Float64, {s, nk});
+    std::fill_n(anim.As<double>(), s * nk, 0.0);
+    auto* a = anim.As<double>();
+    for (std::size_t k = 0; k < nk; ++k)
+        a[(k + 1) * nk + k] = 1.0;
+    mpImpl->mBase.AddFieldData(kGltfMorphAnimation, std::move(anim));
+
+    write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+}
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/gltf.cpp =====
 // ===== begin src/cpp/src/formats/gltf_read.cpp =====
@@ -172531,6 +172669,27 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         log::warn("gltf: {} are skipped.", joined);
     }
 
+    // Evaluate morph animation weights for the requested time_step (if any).
+    std::size_t active_step = 0;
+    if (!anim_times.empty()) {
+        active_step = rReadOptions.ResolveTimeStep(anim_times.size());
+        const std::size_t nk = state.mMorphWeights.size();
+        const std::size_t nverts = state.mPoints.size() / 3;
+        for (std::size_t k = 0; k < nk; ++k) {
+            const double w = anim_weights[active_step * nk + k];
+            if (w == 0.0)
+                continue;
+            const auto it = state.mFields.find("gltf:morph:" + std::to_string(k));
+            if (it == state.mFields.end() || it->second.mDropped || it->second.mNumComp != 3)
+                continue;
+            for (std::size_t i = 0; i < nverts * 3; ++i) {
+                const double d = it->second.mData[i];
+                if (std::isfinite(d))
+                    state.mPoints[i] = (state.mPoints[i] + w * d) + 0.0;
+            }
+        }
+    }
+
     // Welding.
     std::size_t n = state.mPoints.size() / 3;
     if (rOptions.mWeld && n > 0) {
@@ -172622,9 +172781,29 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
             NDArray table(DType::Float64, {anim_times.size(), nk});
             std::copy(anim_weights.begin(), anim_weights.end(), table.As<double>());
             mesh.AddFieldData("gltf:morph:animation", std::move(table));
+            if (rReadOptions.WantsArray("meshio:time")) {
+                NDArray t(DType::Float64, {1});
+                t.As<double>()[0] = anim_times[active_step];
+                mesh.AddFieldData("meshio:time", std::move(t));
+            }
         }
     }
     return mesh;
+}
+
+MeshMetadata read_gltf_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    ReadOptions full = rOptions;
+    full.mMetadataOnly = false;
+    const Mesh mesh = read_gltf(rPath, GltfReadOptions{}, full);
+    MeshMetadata meta = metadata_from_mesh(mesh);
+    meta.mFormat = "gltf";
+    meta.mFellBackToFullRead = true;
+    if (mesh.HasFieldData("gltf:morph:times")) {
+        const NDArray& times = mesh.FieldData("gltf:morph:times");
+        const auto* p = times.As<double>();
+        meta.mTimeValues.assign(p, p + times.Size());
+    }
+    return meta;
 }
 
 }  // namespace meshioplusplus
@@ -324059,7 +324238,7 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
            rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" || rFormat == "femap" ||
            rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" || rFormat == "med" ||
            rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" || rFormat == "ensight" ||
-           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd";
+           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd" || rFormat == "gltf";
 }
 
 std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFormat) {
@@ -324106,13 +324285,14 @@ bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy)
         rFormat == "nastran_h5" || rFormat == "radioss_anim" || rFormat == "xplt" ||
         rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" ||
         rFormat == "ansys_rst" || rFormat == "lsdyna_d3plot" || rFormat == "openfoam" ||
-        rFormat == "unv" || rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot") {
+        rFormat == "unv" || rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot" ||
+        rFormat == "gltf") {
         rWhy.clear();
         return true;
     }
     rWhy = "meshio++: sequence: format '" + rFormat +
            "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
-           "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', 'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', 'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med' and 'exodus' can); "
+           "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', 'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', 'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med', 'gltf' and 'exodus' can); "
            "write one file per step with an Output path containing '{step}' instead";
     return false;
 }
@@ -324423,6 +324603,7 @@ inline constexpr SeqSeriesFormat kSeqSeriesFormats[] = {
     {"cgns", "CGNS", "CGNS"},
     {"tecplot", "Tecplot", "Tecplot"},
     {"med", "MED", "MED"},
+    {"gltf", "glTF", nullptr},
 };
 
 const SeqSeriesFormat& seq_series_format(const std::string& rFormat) {
@@ -324550,6 +324731,14 @@ std::unique_ptr<SeqSeriesSink> seq_make_series_sink(const std::string& rFormat,
         FrdWriteOptions frd_opts;
         frd_opts.mBinary = rOptions.mEncoding == WriteEncoding::Binary;
         return std::make_unique<SeqStepSink<FrdSeriesWriter>>(rPath, frd_opts);
+    }
+    if (rFormat == "gltf") {
+        GltfWriteOptions gltf_opts;
+        if (rOptions.mEncoding == WriteEncoding::Ascii)
+            gltf_opts.mContainer = GltfContainer::Json;
+        else if (rOptions.mEncoding == WriteEncoding::Binary)
+            gltf_opts.mContainer = GltfContainer::Binary;
+        return std::make_unique<SeqStepSink<GltfSeriesWriter>>(rPath, gltf_opts);
     }
     if (rFormat == "radioss_th")
         return std::make_unique<SeqStepSink<RadiossThSeriesWriter>>(rPath);
@@ -340744,7 +340933,8 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx =
              [](const std::string& path, const ReadOptions& opts) {
                  return meshioplusplus::read_gltf(path, GltfReadOptions{}, opts);
-             }},
+             },
+         .mMetadata = meshioplusplus::read_gltf_metadata},
         // DXF R2000 drawings (roadmap 7.6.4): LINE/ARC/CIRCLE/LWPOLYLINE/SPLINE in,
         // a line mesh or a fit_curves sketch out.
         {.mName = "dxf", .mRead = meshioplusplus::read_dxf, .mWrite = meshioplusplus::write_dxf},

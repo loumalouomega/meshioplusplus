@@ -1755,4 +1755,111 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
     }
 }
 
+struct GltfSeriesWriter::Impl {
+    std::string mPath;
+    GltfWriteOptions mOptions;
+    Mesh mBase;
+    std::vector<double> mBasePoints;  // N * 3
+    std::vector<double> mTimes;
+    std::vector<std::vector<double>> mStepPoints;  // for steps 1..S-1
+    bool mFinalized = false;
+};
+
+GltfSeriesWriter::GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mPath = rPath;
+    mpImpl->mOptions = rOptions;
+}
+
+GltfSeriesWriter::~GltfSeriesWriter() {
+    if (mpImpl && !mpImpl->mFinalized) {
+        try {
+            Finalize();
+        } catch (...) {
+        }
+    }
+}
+
+GltfSeriesWriter::GltfSeriesWriter(GltfSeriesWriter&&) noexcept = default;
+GltfSeriesWriter& GltfSeriesWriter::operator=(GltfSeriesWriter&&) noexcept = default;
+
+void GltfSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (mpImpl->mFinalized)
+        throw WriteError(std::string(kGltfPrefix) + "GltfSeriesWriter is already finalized");
+    if (!std::isfinite(Time) || Time < 0.0)
+        throw WriteError(std::string(kGltfPrefix) + "series time must be finite and non-negative");
+    if (!mpImpl->mTimes.empty() && Time <= mpImpl->mTimes.back())
+        throw WriteError(std::string(kGltfPrefix) + "series times must be strictly increasing");
+
+    const std::size_t n = rMesh.NumPoints();
+    const NDArray& pts_arr = rMesh.Points();
+    const std::size_t dim = pts_arr.Shape().size() >= 2 ? pts_arr.Shape()[1] : 0;
+    const detail::DoubleView pv(pts_arr);
+    std::vector<double> pts(n * 3, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t c = 0; c < std::min<std::size_t>(dim, 3); ++c) {
+            const double v = pv[i * dim + c];
+            if (!std::isfinite(v))
+                throw WriteError(std::string(kGltfPrefix) + "non-finite point coordinate in series");
+            pts[i * 3 + c] = v;
+        }
+    }
+
+    if (mpImpl->mTimes.empty()) {
+        mpImpl->mBase = detail::clone_mesh(rMesh);
+        mpImpl->mBasePoints = std::move(pts);
+    } else {
+        if (n != mpImpl->mBasePoints.size() / 3)
+            throw WriteError(std::string(kGltfPrefix) +
+                             "series step point count does not match step 0");
+        mpImpl->mStepPoints.push_back(std::move(pts));
+    }
+    mpImpl->mTimes.push_back(Time);
+}
+
+std::size_t GltfSeriesWriter::NumSteps() const noexcept {
+    return mpImpl ? mpImpl->mTimes.size() : 0u;
+}
+
+void GltfSeriesWriter::Finalize() {
+    if (!mpImpl || mpImpl->mFinalized)
+        return;
+    mpImpl->mFinalized = true;
+    const std::size_t s = mpImpl->mTimes.size();
+    if (s == 0) {
+        write_gltf(mpImpl->mPath, Mesh{}, mpImpl->mOptions);
+        return;
+    }
+    if (s == 1) {
+        write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+        return;
+    }
+    const std::size_t n = mpImpl->mBasePoints.size() / 3;
+    const std::size_t nk = s - 1;
+    for (std::size_t k = 0; k < nk; ++k) {
+        NDArray delta(DType::Float64, {n, static_cast<std::size_t>(3)});
+        auto* dst = delta.As<double>();
+        for (std::size_t i = 0; i < n * 3; ++i)
+            dst[i] = mpImpl->mStepPoints[k][i] - mpImpl->mBasePoints[i];
+        mpImpl->mBase.AddPointData(std::string(kGltfMorphPrefix) + std::to_string(k),
+                                   std::move(delta));
+    }
+    NDArray weights(DType::Float64, {nk});
+    std::fill_n(weights.As<double>(), nk, 0.0);
+    mpImpl->mBase.AddFieldData(kGltfMorphWeights, std::move(weights));
+
+    NDArray times(DType::Float64, {s});
+    std::copy(mpImpl->mTimes.begin(), mpImpl->mTimes.end(), times.As<double>());
+    mpImpl->mBase.AddFieldData(kGltfMorphTimes, std::move(times));
+
+    NDArray anim(DType::Float64, {s, nk});
+    std::fill_n(anim.As<double>(), s * nk, 0.0);
+    auto* a = anim.As<double>();
+    for (std::size_t k = 0; k < nk; ++k)
+        a[(k + 1) * nk + k] = 1.0;
+    mpImpl->mBase.AddFieldData(kGltfMorphAnimation, std::move(anim));
+
+    write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+}
+
 }  // namespace meshioplusplus

@@ -778,3 +778,36 @@ def test_ext_mesh_features_and_structural_metadata(tmp_path):
     np.testing.assert_array_equal(
         m.field_data["gltf:metadata:buildings:pair"], [[1, 2], [3, 4]]
     )
+
+
+def test_gltf_series_writer_and_sequence_round_trip(tmp_path):
+    from meshioplusplus.gltf import _gltf
+
+    base_pts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    cells = [("triangle", np.array([[0, 1, 2]], dtype=np.int64))]
+    steps = []
+    times = [0.0, 0.5, 2.0]
+    zs = [0.0, 0.5, 1.5]
+    for t, z in zip(times, zs):
+        pts = base_pts.copy()
+        pts[2, 2] = z
+        steps.append((t, mio.Mesh(pts, cells)))
+
+    core_path = tmp_path / "series_core.glb"
+    twin_path = tmp_path / "series_twin.glb"
+    mio.write_sequence(str(core_path), steps, file_format="gltf")
+    with _gltf.SeriesWriter(str(twin_path)) as w:
+        for t, m in steps:
+            w.write(t, m)
+    assert core_path.read_bytes() == twin_path.read_bytes()
+
+    seq = list(mio.read_sequence(str(core_path)))
+    assert len(seq) == 3
+    for i, (t, m) in enumerate(seq):
+        assert np.isclose(t, times[i], atol=1e-6)
+        assert np.isclose(m.points[:, 2].max(), zs[i], atol=1e-5)
+        twin_m = _gltf_read.read(str(core_path), time_step=i)
+        np.testing.assert_allclose(m.points, twin_m.points, atol=1e-6)
+        np.testing.assert_allclose(
+            m.field_data["meshio:time"], twin_m.field_data["meshio:time"]
+        )

@@ -1162,3 +1162,100 @@ def write_buffer(
         nan_color,
     )
     buffer.write(_glb(json_bytes, bin_bytes))
+
+
+class SeriesWriter:
+    """Python twin of ``GltfSeriesWriter``: writes a time series of point
+    positions as a single glTF 2.0 file with morph targets and a LINEAR weights
+    animation."""
+
+    def __init__(self, filename, **kwargs):
+        self._filename = str(filename)
+        self._kwargs = dict(kwargs)
+        self._base = None
+        self._base_pts = None
+        self._times = []
+        self._step_pts = []
+        self._finalized = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.finalize()
+        return False
+
+    @property
+    def num_steps(self):
+        return len(self._times)
+
+    def write(self, time, mesh):
+        if self._finalized:
+            raise WriteError("gltf: SeriesWriter is already finalized")
+        t = float(time)
+        if not np.isfinite(t) or t < 0.0:
+            raise WriteError("gltf: series time must be finite and non-negative")
+        if self._times and t <= self._times[-1]:
+            raise WriteError("gltf: series times must be strictly increasing")
+        raw = np.asarray(mesh.points, dtype=np.float64)
+        n = len(raw)
+        pts = np.zeros((n, 3), dtype=np.float64)
+        if n > 0 and raw.ndim == 2:
+            d = min(raw.shape[1], 3)
+            pts[:, :d] = raw[:, :d]
+        if not np.all(np.isfinite(pts)):
+            raise WriteError("gltf: non-finite point coordinate in series")
+        if not self._times:
+            from .._mesh import CellBlock, Mesh
+
+            self._base = Mesh(
+                pts.copy(),
+                [CellBlock(cb.type, cb.data.copy()) for cb in mesh.cells],
+                point_data={
+                    k: np.array(v, copy=True) for k, v in mesh.point_data.items()
+                },
+                cell_data={
+                    k: [np.array(a, copy=True) for a in v]
+                    for k, v in mesh.cell_data.items()
+                },
+                field_data={
+                    k: (list(v) if isinstance(v, list) else np.array(v, copy=True))
+                    for k, v in mesh.field_data.items()
+                },
+                regions=list(mesh.regions) if mesh.regions else None,
+            )
+            self._base_pts = pts
+        else:
+            if n != len(self._base_pts):
+                raise WriteError("gltf: series step point count does not match step 0")
+            self._step_pts.append(pts)
+        self._times.append(t)
+
+    def finalize(self):
+        if self._finalized:
+            return
+        self._finalized = True
+        s = len(self._times)
+        if s == 0:
+            from .._mesh import Mesh
+
+            write(self._filename, Mesh(np.zeros((0, 3)), []), **self._kwargs)
+            return
+        if s == 1:
+            write(self._filename, self._base, **self._kwargs)
+            return
+        nk = s - 1
+        for k in range(nk):
+            self._base.point_data[f"gltf:morph:{k}"] = (
+                self._step_pts[k] - self._base_pts
+            )
+        self._base.field_data["gltf:morph:weights"] = np.zeros(nk, dtype=np.float64)
+        self._base.field_data["gltf:morph:times"] = np.asarray(
+            self._times, dtype=np.float64
+        )
+        anim = np.zeros((s, nk), dtype=np.float64)
+        for k in range(nk):
+            anim[k + 1, k] = 1.0
+        self._base.field_data["gltf:morph:animation"] = anim
+        write(self._filename, self._base, **self._kwargs)

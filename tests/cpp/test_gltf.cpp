@@ -808,3 +808,57 @@ TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
     std::remove(path.c_str());
 }
 
+TEST(GltfRead, SeriesWriterAndStepRead) {
+    auto make_tri = [](double z) {
+        Mesh m;
+        NDArray pts(DType::Float64, {3, 3});
+        double* p = pts.As<double>();
+        p[0] = 0; p[1] = 0; p[2] = 0;
+        p[3] = 1; p[4] = 0; p[5] = 0;
+        p[6] = 0; p[7] = 1; p[8] = z;
+        m.AssignPoints(std::move(pts));
+        NDArray conn(DType::Int64, {1, 3});
+        conn.As<std::int64_t>()[0] = 0;
+        conn.As<std::int64_t>()[1] = 1;
+        conn.As<std::int64_t>()[2] = 2;
+        m.AddCellBlock("triangle", std::move(conn));
+        return m;
+    };
+    const Mesh m0 = make_tri(0.0);
+    const Mesh m1 = make_tri(0.5);
+    const Mesh m2 = make_tri(1.5);
+
+    const std::string path = "test_gltf_series_cpp.glb";
+    {
+        GltfSeriesWriter writer(path);
+        writer.Write(0.0, m0);
+        writer.Write(0.5, m1);
+        writer.Write(2.0, m2);
+        EXPECT_EQ(writer.NumSteps(), 3u);
+        writer.Finalize();
+    }
+    const MeshMetadata meta = read_gltf_metadata(path);
+    ASSERT_EQ(meta.mTimeValues.size(), 3u);
+    EXPECT_NEAR(meta.mTimeValues[0], 0.0, 1e-6);
+    EXPECT_NEAR(meta.mTimeValues[1], 0.5, 1e-6);
+    EXPECT_NEAR(meta.mTimeValues[2], 2.0, 1e-6);
+
+    const double expected_z[3] = {0.0, 0.5, 1.5};
+    for (int step = 0; step < 3; ++step) {
+        ReadOptions ro;
+        ro.mTimeStep = step;
+        GltfReadOptions go;
+        go.mWeld = true;
+        const Mesh r = read_gltf(path, go, ro);
+        ASSERT_EQ(r.NumPoints(), 3u);
+        ASSERT_TRUE(r.HasFieldData("meshio:time"));
+        EXPECT_NEAR(r.FieldData("meshio:time").As<double>()[0], meta.mTimeValues[step], 1e-6);
+        double max_z = -1e9;
+        for (std::size_t i = 0; i < 3; ++i)
+            max_z = std::max(max_z, r.Points().As<double>()[i * 3 + 2]);
+        EXPECT_NEAR(max_z, expected_z[step], 1e-5);
+    }
+    std::remove(path.c_str());
+}
+
+

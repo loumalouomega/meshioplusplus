@@ -1741,6 +1741,27 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         log::warn("gltf: {} are skipped.", joined);
     }
 
+    // Evaluate morph animation weights for the requested time_step (if any).
+    std::size_t active_step = 0;
+    if (!anim_times.empty()) {
+        active_step = rReadOptions.ResolveTimeStep(anim_times.size());
+        const std::size_t nk = state.mMorphWeights.size();
+        const std::size_t nverts = state.mPoints.size() / 3;
+        for (std::size_t k = 0; k < nk; ++k) {
+            const double w = anim_weights[active_step * nk + k];
+            if (w == 0.0)
+                continue;
+            const auto it = state.mFields.find("gltf:morph:" + std::to_string(k));
+            if (it == state.mFields.end() || it->second.mDropped || it->second.mNumComp != 3)
+                continue;
+            for (std::size_t i = 0; i < nverts * 3; ++i) {
+                const double d = it->second.mData[i];
+                if (std::isfinite(d))
+                    state.mPoints[i] = (state.mPoints[i] + w * d) + 0.0;
+            }
+        }
+    }
+
     // Welding.
     std::size_t n = state.mPoints.size() / 3;
     if (rOptions.mWeld && n > 0) {
@@ -1832,9 +1853,29 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
             NDArray table(DType::Float64, {anim_times.size(), nk});
             std::copy(anim_weights.begin(), anim_weights.end(), table.As<double>());
             mesh.AddFieldData("gltf:morph:animation", std::move(table));
+            if (rReadOptions.WantsArray("meshio:time")) {
+                NDArray t(DType::Float64, {1});
+                t.As<double>()[0] = anim_times[active_step];
+                mesh.AddFieldData("meshio:time", std::move(t));
+            }
         }
     }
     return mesh;
+}
+
+MeshMetadata read_gltf_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    ReadOptions full = rOptions;
+    full.mMetadataOnly = false;
+    const Mesh mesh = read_gltf(rPath, GltfReadOptions{}, full);
+    MeshMetadata meta = metadata_from_mesh(mesh);
+    meta.mFormat = "gltf";
+    meta.mFellBackToFullRead = true;
+    if (mesh.HasFieldData("gltf:morph:times")) {
+        const NDArray& times = mesh.FieldData("gltf:morph:times");
+        const auto* p = times.As<double>();
+        meta.mTimeValues.assign(p, p + times.Size());
+    }
+    return meta;
 }
 
 }  // namespace meshioplusplus

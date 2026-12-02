@@ -11752,16 +11752,41 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     m.def("gltf_read",
           guard_read(
               "gltf",
-              [](const std::string& path, bool points_only, py::object arrays, bool weld) {
+              [](const std::string& path, bool points_only, py::object arrays, bool weld,
+                 int time_step) {
                   meshioplusplus::GltfReadOptions gopts;
                   gopts.mWeld = weld;
                   return meshioplusplus_py::mesh_to_py(core_nogil(
-                      [&, opts = core_read_options(points_only, arrays, 0, py::none(), false)] {
+                      [&, opts = core_read_options(points_only, arrays, time_step, py::none(),
+                                                   false)] {
                           return meshioplusplus::read_gltf(path, gopts, opts);
                       }));
               }),
           py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
-          py::arg("weld") = false);
+          py::arg("weld") = false, py::arg("time_step") = 0);
+
+    core_def_step_writer(
+        py::class_<meshioplusplus::GltfSeriesWriter>(m, "GltfSeriesWriter")
+            .def(py::init([](const std::string& path, const std::string& container,
+                             const std::string& up_axis, bool recenter, double scale,
+                             bool by_region, double split_angle, const std::string& normal_weight,
+                             bool normals, bool fields) {
+                     meshioplusplus::GltfWriteOptions opts;
+                     opts.mContainer = meshioplusplus::gltf_container_from_name(container);
+                     opts.mUpAxis = meshioplusplus::gltf_up_axis_from_name(up_axis);
+                     opts.mRecenter = recenter;
+                     opts.mScale = scale;
+                     opts.mByRegion = by_region;
+                     opts.mSplitAngle = split_angle;
+                     opts.mNormalWeight = meshioplusplus::sdf_weight_from_name(normal_weight);
+                     opts.mNormals = normals;
+                     opts.mFields = fields;
+                     return std::make_unique<meshioplusplus::GltfSeriesWriter>(path, opts);
+                 }),
+                 py::arg("path"), py::arg("container") = "auto", py::arg("up_axis") = "auto",
+                 py::arg("recenter") = true, py::arg("scale") = 1.0, py::arg("by_region") = true,
+                 py::arg("split_angle") = 30.0, py::arg("normal_weight") = "angle",
+                 py::arg("normals") = true, py::arg("fields") = true));
 
     // SVG / TikZ drawing readers: only the structure the writers above emit, as a
     // planar (z = 0) mesh. `strict=False` is ReadOptions::mLenient: read a
