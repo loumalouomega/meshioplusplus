@@ -32,6 +32,15 @@ def add_args(parser):
     )
     parser.add_argument("outfile", type=str, help="mesh file to be written to")
     parser.add_argument(
+        "--compression",
+        choices=["gzip"],
+        default=None,
+        help=(
+            "gzip every file of an OpenFOAM case (points.gz, faces.gz, ...), as "
+            "writeCompression on does; refused for any other output format"
+        ),
+    )
+    parser.add_argument(
         "--float-format",
         "-f",
         type=str,
@@ -332,6 +341,24 @@ def _encoding_kwargs(args, outfile=None):
     before the read."""
     if args.ascii and args.appended:
         raise ValueError("--ascii and --appended are mutually exclusive")
+    compression = getattr(args, "compression", None)
+    if compression is not None:
+        fmt = args.output_format or (
+            (_filetypes_from_path(pathlib.Path(outfile)) or [None])[0]
+            if outfile is not None
+            else None
+        )
+        if fmt != "openfoam":
+            raise ValueError(
+                f"--compression: format '{fmt}' has no gzipped variant here "
+                "(only openfoam does)"
+            )
+        if args.appended:
+            raise ValueError("--compression and --appended are mutually exclusive")
+        out = {"compression": compression}
+        if args.ascii:
+            out["binary"] = False
+        return out
     if args.ascii:
         return {"binary": False}
     if not args.appended:
@@ -455,6 +482,8 @@ def convert(args):
                 "-s/-d are not available for a sequence; convert one step at a "
                 "time, or use the `pipeline` verb's Operations chain"
             )
+        if args.compression is not None:
+            raise ValueError("--compression is not available for a sequence")
         write_kwargs = dict(color_kwargs)
         if args.float_format is not None:
             write_kwargs["float_fmt"] = args.float_format

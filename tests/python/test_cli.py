@@ -384,6 +384,33 @@ def test_convert_appended(tmp_path):
             meshioplusplus._cli.main(bad)
 
 
+def test_convert_compression_gzips_an_openfoam_case(tmp_path):
+    infile = tmp_path / "in.vtu"
+    meshioplusplus.write(infile, helpers.tet_mesh)
+    case = tmp_path / "case" / "case.foam"
+    meshioplusplus._cli.main(
+        ["convert", str(infile), str(case), "--compression", "gzip"]
+    )
+    poly = case.parent / "constant" / "polyMesh"
+    assert (poly / "points.gz").is_file() and not (poly / "points").exists()
+    plain = tmp_path / "plain" / "case.foam"
+    meshioplusplus._cli.main(["convert", str(infile), str(plain)])
+    a, b = meshioplusplus.read(case), meshioplusplus.read(plain)
+    np.testing.assert_array_equal(a.points, b.points)
+    for bad, match in (
+        (
+            ["convert", str(infile), str(tmp_path / "o.vtu"), "--compression", "gzip"],
+            "only openfoam",
+        ),
+        (
+            ["convert", str(infile), str(case), "--compression", "gzip", "--appended"],
+            "mutually exclusive",
+        ),
+    ):
+        with pytest.raises(ValueError, match=match):
+            meshioplusplus._cli.main(bad)
+
+
 def test_convert_int_data_to_sets(tmp_path):
     # The `-d`/`--int-data-to-sets` path (converse of `--sets-to-int-data`).
     # Regression test: `convert -d` used to raise "dictionary changed size

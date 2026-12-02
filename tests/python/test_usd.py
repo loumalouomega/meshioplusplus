@@ -284,3 +284,81 @@ def test_cell_regions_round_trip_as_geom_subsets(tmp_path):
     back = meshioplusplus.read(path)
     got = {r.name: list(r.entries) for r in back.regions if r.kind == "cell"}
     assert got == {"left side": [0, 1], "right": [2]}
+
+
+def _face_varying_stage(path, indexed=True):
+    from pxr import Sdf, Usd, UsdGeom, Vt
+
+    stage = Usd.Stage.CreateNew(str(path))
+    geom = UsdGeom.Mesh.Define(stage, "/m")
+    geom.GetPointsAttr().Set(
+        Vt.Vec3fArray([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)])
+    )
+    geom.GetFaceVertexCountsAttr().Set(Vt.IntArray([4, 3]))
+    geom.GetFaceVertexIndicesAttr().Set(Vt.IntArray([0, 1, 2, 3, 1, 4, 2]))
+    primvars = UsdGeom.PrimvarsAPI(geom.GetPrim())
+    st = primvars.CreatePrimvar(
+        "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying
+    )
+    if indexed:
+        st.Set(Vt.Vec2fArray([(0, 0), (1, 0), (1, 1), (0, 1), (0.5, 0.5)]))
+        st.SetIndices(Vt.IntArray([0, 1, 2, 3, 1, 4, 2]))
+    else:
+        st.Set(
+            Vt.Vec2fArray([(0, 0), (1, 0), (1, 1), (0, 1), (1, 0), (0.5, 0.5), (1, 1)])
+        )
+    shade = primvars.CreatePrimvar(
+        "shade", Sdf.ValueTypeNames.FloatArray, UsdGeom.Tokens.faceVarying
+    )
+    shade.Set(Vt.FloatArray([1, 2, 3, 4, 5, 6, 7]))
+    stage.Save()
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_face_varying_primvars_are_corner_cell_data(tmp_path, indexed):
+    pytest.importorskip("pxr")
+    path = tmp_path / "fv.usda"
+    _face_varying_stage(path, indexed)
+    mesh = meshioplusplus.read(path)
+    # Blocks by vertex count (triangles first), each face's corners in its order.
+    assert [c.type for c in mesh.cells] == ["triangle", "quad"]
+    st = mesh.cell_data["usd:facevarying:st"]
+    assert st[0].tolist() == [[[1, 0], [0.5, 0.5], [1, 1]]]
+    assert st[1].tolist() == [[[0, 0], [1, 0], [1, 1], [0, 1]]]
+    shade = mesh.cell_data["usd:facevarying:shade"]
+    assert shade[0].tolist() == [[5, 6, 7]] and shade[1].tolist() == [[1, 2, 3, 4]]
+
+    out = tmp_path / "back.usda"
+    meshioplusplus.write(out, mesh)
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(str(out))
+    geom = next(UsdGeom.Mesh(p) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh))
+    primvar = UsdGeom.PrimvarsAPI(geom.GetPrim()).GetPrimvar("st")
+    assert primvar.GetInterpolation() == UsdGeom.Tokens.faceVarying
+    assert str(primvar.GetTypeName()) == "texCoord2f[]"
+    back = meshioplusplus.read(out)
+    for key in ("usd:facevarying:st", "usd:facevarying:shade"):
+        for a, b in zip(back.cell_data[key], mesh.cell_data[key]):
+            np.testing.assert_allclose(a, b)
+
+
+def test_face_varying_on_a_polygon_block_is_skipped_with_a_warning(tmp_path, capsys):
+    pytest.importorskip("pxr")
+    from pxr import Sdf, Usd, UsdGeom, Vt
+
+    path = tmp_path / "pent.usda"
+    stage = Usd.Stage.CreateNew(str(path))
+    geom = UsdGeom.Mesh.Define(stage, "/m")
+    geom.GetPointsAttr().Set(
+        Vt.Vec3fArray([(0, 0, 0), (1, 0, 0), (1.5, 1, 0), (0.5, 1.5, 0), (-0.5, 1, 0)])
+    )
+    geom.GetFaceVertexCountsAttr().Set(Vt.IntArray([5]))
+    geom.GetFaceVertexIndicesAttr().Set(Vt.IntArray([0, 1, 2, 3, 4]))
+    UsdGeom.PrimvarsAPI(geom.GetPrim()).CreatePrimvar(
+        "shade", Sdf.ValueTypeNames.FloatArray, UsdGeom.Tokens.faceVarying
+    ).Set(Vt.FloatArray([1, 2, 3, 4, 5]))
+    stage.Save()
+    mesh = meshioplusplus.read(path)
+    assert "usd:facevarying:shade" not in mesh.cell_data
+    assert "faceVarying" in capsys.readouterr().err
