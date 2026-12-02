@@ -2480,6 +2480,7 @@ export interface MeshioPlusPlusModule {
   /** MED named meshes require an HDF5-enabled build. Profiles expand with NaN fill. */
   medMeshNames(path: string): string[];
   readMedNamed(path: string, name: string, options?: { timeStep?: number; lenient?: boolean }): Mesh;
+  readOpenfoamCloud(path: string, cloud: string, options?: { timeStep?: number; lenient?: boolean }): Mesh;
   writeMedMulti(path: string, meshes: Mesh[], names: string[], options?: { version?: string }): void;
 
   /**

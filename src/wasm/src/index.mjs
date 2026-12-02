@@ -481,6 +481,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   createExodusTimeSeriesWriter: (path: string) => ExodusTimeSeriesWriter,
  *   medMeshNames: (path: string) => string[],
  *   readMedNamed: (path: string, name: string, options?: object) => Mesh,
+ *   readOpenfoamCloud: (path: string, cloud: string, options?: object) => Mesh,
  *   writeMedMulti: (path: string, meshes: Mesh[], names: string[], options?: object) => void,
  *   writeGltf: (path: string, mesh: Mesh, options?: object) => string[],
  *   openSequence: (source: string|string[], options?: object) => SequenceReader,
@@ -615,6 +616,8 @@ export async function loadMeshioPlusPlus(
         medMeshNames: (path) => Module.medMeshNames(path),
         readMedNamed: (path, name, { timeStep = 0, lenient = false } = {}) =>
             Module.readMedNamed(path, name, timeStep, lenient),
+        readOpenfoamCloud: (path, cloud, { timeStep = 0, lenient = false } = {}) =>
+            Module.readOpenfoamCloud(path, cloud, timeStep, lenient),
         writeMedMulti: (path, meshes, names, { version = '4.1.0' } = {}) =>
             Module.writeMedMulti(path, meshes, names, version),
         // Selective reads (see doc/selective_read.md). `arrays: null` reads

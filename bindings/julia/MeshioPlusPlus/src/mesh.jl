@@ -355,6 +355,15 @@ function read_med_named(path::AbstractString, name::AbstractString; options::Rea
     Mesh(_check_ptr(ptr))
 end
 
+"""Read an OpenFOAM Lagrangian particle cloud (`lagrangian/<cloud>`)."""
+function read_openfoam_cloud(path::AbstractString, cloud::AbstractString; options::ReadOptions=ReadOptions())
+    ptr = _with_read_opts(options) do ref
+        ccall(_sym(:mio_openfoam_read_cloud), Ptr{Cvoid},
+              (Cstring, Cstring, Ptr{_CReadOpts}), path, cloud, ref)
+    end
+    Mesh(_check_ptr(ptr))
+end
+
 """Write one MED file containing named meshes. Inputs are not mutated."""
 function write_med_multi(path::AbstractString, meshes::AbstractVector{Mesh},
                          names::AbstractVector{<:AbstractString}; version::AbstractString="4.1.0")

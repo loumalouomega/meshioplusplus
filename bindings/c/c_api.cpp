@@ -142,6 +142,7 @@
 #include "meshioplusplus/operations/locate_points.hpp"
 #include "meshioplusplus/operations/mass_properties.hpp"
 #include "meshioplusplus/formats/med.hpp"
+#include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 #include "meshioplusplus/operations/decimate_volume.hpp"
 #include "meshioplusplus/operations/conservative_interpolate.hpp"
@@ -6443,6 +6444,20 @@ mio_mesh* mio_med_read_named(const char* path, const char* name,
 #else
         throw std::runtime_error("MED requires HDF5");
 #endif
+    });
+}
+
+// C API parameter names mirror the header
+// NOLINTNEXTLINE(readability-identifier-naming)
+mio_mesh* mio_openfoam_read_cloud(const char* path, const char* cloud,
+                                  // C API parameter names mirror the header
+                                  // NOLINTNEXTLINE(readability-identifier-naming)
+                                  const mio_read_opts* opts) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        if (!path || !cloud)
+            throw std::invalid_argument("OpenFOAM: path/cloud is NULL");
+        return new mio_mesh{
+            meshioplusplus::read_openfoam_cloud(path, cloud, capi_read_options(opts))};
     });
 }
 

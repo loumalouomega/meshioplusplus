@@ -101,6 +101,7 @@ _JS_TO_C = {
     "runPipeline": "pipeline_run_json",
     "resampleSequence": "sequence_resample",
     "readMedNamed": "med_read_named",
+    "readOpenfoamCloud": "openfoam_read_cloud",
     "writeMedMulti": "med_write_multi",
     # The JS wrapper renders and encodes in one call; C holds the frame between.
     "renderPng": "frame_png",

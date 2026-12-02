@@ -144,7 +144,7 @@ module meshioplusplus
     public :: mio_has_occt
     public :: mio_pipeline_run_file_report, mio_pipeline_run_json_report
     public :: mio_sequence_pipeline_run_file_report, mio_sequence_pipeline_run_json_report
-    public :: mio_med_mesh_names, mio_med_read_named, mio_med_write_multi
+    public :: mio_med_mesh_names, mio_med_read_named, mio_med_write_multi, mio_openfoam_read_cloud
     ! `mio_sequence`'s fan-in is the type-bound `%to_timeseries`; only the
     ! fan-out (which starts from a path, not a handle) is module-level.
     public :: mio_sequence, mio_timeseries_to_sequence
@@ -3749,6 +3749,12 @@ module meshioplusplus
         function c_mio_med_read_named(path, name, opts) bind(c, name="mio_med_read_named") result(h)
             import :: c_char, c_ptr, mio_read_opts_t
             character(c_char), intent(in) :: path(*), name(*)
+            type(mio_read_opts_t), intent(in) :: opts
+            type(c_ptr) :: h
+        end function
+        function c_mio_openfoam_read_cloud(path, cloud, opts) bind(c, name="mio_openfoam_read_cloud") result(h)
+            import :: c_char, c_ptr, mio_read_opts_t
+            character(c_char), intent(in) :: path(*), cloud(*)
             type(mio_read_opts_t), intent(in) :: opts
             type(c_ptr) :: h
         end function
@@ -8149,6 +8155,31 @@ contains
         h = c_mio_med_read_named(c_str(path), c_str(name), opts)
         if (.not. c_associated(h)) then
             call handle_failure('med_read_named', mio_error_message(), stat, errmsg)
+            return
+        end if
+        call mesh%free()
+        mesh%handle = h
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    !> Read an OpenFOAM Lagrangian cloud (`lagrangian/<cloud>`).
+    subroutine mio_openfoam_read_cloud(path, cloud, mesh, time_step, lenient, stat, errmsg)
+        character(*), intent(in) :: path, cloud
+        type(mio_mesh), intent(inout) :: mesh
+        integer, intent(in), optional :: time_step
+        logical, intent(in), optional :: lenient
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_read_opts_t) :: opts
+        type(c_ptr) :: h
+        call c_mio_read_opts_init(opts)
+        if (present(time_step)) opts%time_step = int(time_step, c_int64_t)
+        if (present(lenient)) then
+            if (lenient) opts%lenient = 1
+        end if
+        h = c_mio_openfoam_read_cloud(c_str(path), c_str(cloud), opts)
+        if (.not. c_associated(h)) then
+            call handle_failure('openfoam_read_cloud', mio_error_message(), stat, errmsg)
             return
         end if
         call mesh%free()

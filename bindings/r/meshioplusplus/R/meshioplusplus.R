@@ -336,6 +336,13 @@ mio_med_read_named <- function(path, name, time_step = 0L, lenient = FALSE) {
         as.integer(time_step), as.logical(lenient))
 }
 
+#' Read an OpenFOAM Lagrangian particle cloud.
+#' @export
+mio_openfoam_read_cloud <- function(path, cloud, time_step = 0L, lenient = FALSE) {
+  .Call(R_mio_openfoam_read_cloud, as.character(path), as.character(cloud),
+        as.integer(time_step), as.logical(lenient))
+}
+
 #' @rdname mio_med_mesh_names
 #' @export
 mio_med_write_multi <- function(path, meshes, names, version = "4.1.0") {

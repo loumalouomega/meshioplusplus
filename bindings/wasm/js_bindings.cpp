@@ -2245,6 +2245,16 @@ val med_read_named_js(const std::string& rPath, const std::string& rName, int ti
     });
 }
 
+val openfoam_read_cloud_js(const std::string& rPath, const std::string& rCloud, int time_step,
+                           bool lenient) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::ReadOptions opts;
+        opts.mTimeStep = time_step;
+        opts.mLenient = lenient;
+        return mesh_to_val(meshioplusplus::read_openfoam_cloud(rPath, rCloud, opts));
+    });
+}
+
 void med_write_multi_js(const std::string& rPath, const val& rMeshes, const val& rNames,
                         const std::string& rVersion) {
     with_js_errors([&]() {
@@ -12101,6 +12111,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("readMesh", &read_mesh);
     emscripten::function("medMeshNames", &med_mesh_names_js);
     emscripten::function("readMedNamed", &med_read_named_js);
+    emscripten::function("readOpenfoamCloud", &openfoam_read_cloud_js);
     emscripten::function("writeMedMulti", &med_write_multi_js);
     emscripten::function("readMeshSelective", &read_mesh_selective);
     emscripten::function("readMetadata", &read_metadata_js);

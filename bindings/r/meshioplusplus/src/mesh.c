@@ -202,6 +202,17 @@ SEXP R_mio_med_read_named(SEXP path, SEXP name, SEXP time_step, SEXP lenient) {
     return mio_r_wrap_mesh(mesh);
 }
 
+SEXP R_mio_openfoam_read_cloud(SEXP path, SEXP cloud, SEXP time_step, SEXP lenient) {
+    mio_read_opts opts;
+    mio_read_opts_init(&opts);
+    opts.time_step = mio_r_int64(time_step, "time_step");
+    opts.lenient = mio_r_bool(lenient, "lenient");
+    mio_mesh *mesh = mio_openfoam_read_cloud(mio_r_string(path, "path"),
+                                             mio_r_string(cloud, "cloud"), &opts);
+    if (mesh == NULL) mio_r_fail("openfoam_read_cloud");
+    return mio_r_wrap_mesh(mesh);
+}
+
 SEXP R_mio_med_write_multi(SEXP path, SEXP meshes, SEXP names, SEXP version) {
     if (TYPEOF(meshes) != VECSXP || TYPEOF(names) != STRSXP ||
         XLENGTH(meshes) != XLENGTH(names) || XLENGTH(meshes) == 0)

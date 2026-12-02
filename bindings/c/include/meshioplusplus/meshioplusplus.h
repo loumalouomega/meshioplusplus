@@ -6344,6 +6344,11 @@ MIO_API mio_status mio_med_write_multi(const char* path, const mio_mesh* const* 
                                        const char* const* names, int64_t count,
                                        const char* version);
 
+/** OpenFOAM Lagrangian cloud read. Returns an owning vertex-block mesh for
+ * `lagrangian/<cloud>` at `opts->time_step` (Cartesian or barycentric). */
+MIO_API mio_mesh* mio_openfoam_read_cloud(const char* path, const char* cloud,
+                                          const mio_read_opts* opts);
+
 /* ---------------------------------------------------------------------------
  * Sequences: multi-file / transient datasets (doc/sequences.md).
  *

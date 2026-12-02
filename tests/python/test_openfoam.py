@@ -2302,9 +2302,68 @@ def test_a_lagrangian_cloud_is_read_as_vertex_cells(tmp_path):
     assert first.points[0].tolist() == [0.0, 0.0, 0.0]
 
 
-def test_a_cloud_with_only_barycentric_positions_is_refused(tmp_path):
+def test_a_cloud_with_malformed_positions_is_refused(tmp_path):
     cloud = tmp_path / "0" / "lagrangian" / "c"
     cloud.mkdir(parents=True)
     (cloud / "positions").write_text("barycentric")
-    with pytest.raises(meshioplusplus.ReadError, match="barycentric"):
+    with pytest.raises(meshioplusplus.ReadError):
         meshioplusplus.openfoam.read(tmp_path / "case.foam", cloud="c")
+
+
+def test_barycentric_cloud_and_binary_fields(tmp_path):
+    # Write a 1-hex OpenFOAM case ([0, 1]^3, cell centre = (0.5, 0.5, 0.5)).
+    pts = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    hex_mesh = meshioplusplus.Mesh(
+        pts, [("hexahedron", np.array([[0, 1, 2, 3, 4, 5, 6, 7]], dtype=np.int64))]
+    )
+    meshioplusplus.openfoam.write(str(tmp_path), hex_mesh)
+
+    # Particle 0 at pure cell centre (1, 0, 0, 0), particle 1 at midpoint of V0 and V1 (0.5, 0.5, 0, 0).
+    cloud = tmp_path / "0.5" / "lagrangian" / "baryCloud"
+    cloud.mkdir(parents=True)
+    (cloud / "positions").write_text(
+        _FOAM_HEADER.format(cls="Cloud<passiveParticle>", obj="positions")
+        + "2\n(\n((1 0 0 0) 0)\n((0.5 0.5 0 0) 0)\n)\n"
+    )
+    (cloud / "tetFacei").write_text(
+        _FOAM_HEADER.format(cls="labelField", obj="tetFacei") + "2\n(\n0\n0\n)\n"
+    )
+    (cloud / "tetPti").write_text(
+        _FOAM_HEADER.format(cls="labelField", obj="tetPti") + "2\n(\n1\n1\n)\n"
+    )
+    # Binary scalarField and vectorField (double precision, 8-byte scalars).
+    bin_hdr = (
+        "FoamFile\n{{\n    version 2.0;\n    format binary;\n"
+        "    class {cls};\n    object {obj};\n}}\n2("
+    )
+    (cloud / "T").write_bytes(
+        bin_hdr.format(cls="scalarField", obj="T").encode("ascii")
+        + np.array([300.0, 350.0], dtype="<f8").tobytes()
+        + b")\n"
+    )
+    (cloud / "U").write_bytes(
+        bin_hdr.format(cls="vectorField", obj="U").encode("ascii")
+        + np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype="<f8").tobytes()
+        + b")\n"
+    )
+
+    m = meshioplusplus.openfoam.read(tmp_path / "case.foam", cloud="baryCloud")
+    assert [b.type for b in m.cells] == ["vertex"]
+    np.testing.assert_allclose(m.points[0], [0.5, 0.5, 0.5], atol=1e-12)
+    # Particle 1 is strictly inside the unit cube and distinct from the cell centre.
+    assert np.all(m.points[1] >= 0.0) and np.all(m.points[1] <= 1.0)
+    assert np.linalg.norm(m.points[1] - m.points[0]) > 0.2
+    np.testing.assert_allclose(m.point_data["T"], [300.0, 350.0])
+    np.testing.assert_allclose(m.point_data["U"], [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])

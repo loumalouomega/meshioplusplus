@@ -30,6 +30,7 @@ extern SEXP R_mio_write_gltf(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_mesh_names(SEXP);
 extern SEXP R_mio_med_read_named(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_openfoam_read_cloud(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_write_multi(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_read_metadata(SEXP, SEXP);
 extern SEXP R_mio_num_points(SEXP);
@@ -350,6 +351,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_convert, 4),
                                               CALLDEF(R_mio_med_mesh_names, 1),
                                               CALLDEF(R_mio_med_read_named, 4),
+                                              CALLDEF(R_mio_openfoam_read_cloud, 4),
                                               CALLDEF(R_mio_med_write_multi, 4),
                                               CALLDEF(R_mio_read_metadata, 2),
                                               CALLDEF(R_mio_num_points, 1),

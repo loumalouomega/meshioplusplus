@@ -79,6 +79,10 @@ def add_args(parser):
     )
     parser.add_argument("--mesh-name", help="Select one named MED mesh.")
     parser.add_argument(
+        "--cloud",
+        help="Read an OpenFOAM Lagrangian particle cloud (lagrangian/<name>).",
+    )
+    parser.add_argument(
         "--time-step",
         type=int,
         default=0,
@@ -406,7 +410,11 @@ def _wants_sequence(args):
     # which is what keeps it free for almost every convert.
     from .._sequence import num_steps
 
-    if not args.time_step and not getattr(args, "mesh_name", None):
+    if (
+        not args.time_step
+        and not getattr(args, "mesh_name", None)
+        and not getattr(args, "cloud", None)
+    ):
         return num_steps(args.infile, args.input_format) > 1
     return False
 
@@ -491,7 +499,19 @@ def convert(args):
         return _convert_sequence(args, arrays, write_kwargs)
 
     # read mesh data
-    if getattr(args, "mesh_name", None) is not None:
+    if getattr(args, "cloud", None) is not None:
+        from .. import openfoam
+
+        if args.input_format not in (None, "openfoam"):
+            raise ValueError("--cloud is only supported for OpenFOAM inputs")
+        mesh = openfoam.read(
+            args.infile,
+            points_only=args.points_only,
+            arrays=arrays,
+            time_step=args.time_step,
+            cloud=args.cloud,
+        )
+    elif getattr(args, "mesh_name", None) is not None:
         from .. import med
 
         if args.input_format not in (None, "med"):
