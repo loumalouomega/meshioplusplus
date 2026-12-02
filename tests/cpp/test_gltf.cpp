@@ -572,8 +572,9 @@ std::string write_gltf_doc(const std::string& rBin, const std::string& rBody,
         detail::b64encode(reinterpret_cast<const unsigned char*>(rBin.data()), rBin.size());
     const std::string path = mt::temp_path(".gltf");
     std::ofstream f(path, std::ios::binary);
-    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody << ",\"buffers\":[{\"byteLength\":"
-      << rBin.size() << ",\"uri\":\"" << uri << "\"}" << rExtraBuffers << "]}";
+    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody
+      << ",\"buffers\":[{\"byteLength\":" << rBin.size() << ",\"uri\":\"" << uri << "\"}"
+      << rExtraBuffers << "]}";
     return path;
 }
 
@@ -605,8 +606,8 @@ TEST(GltfRead, DecodesMeshoptBufferViews) {
         bin += *part;
         bin.append((4 - bin.size() % 4) % 4, '\0');
     }
-    auto view = [&](int Offset, int Length, int Stride, std::size_t At, std::size_t Size,
-                    int Count, const char* pMode, const char* pFilter, bool Attr) {
+    auto view = [&](int Offset, int Length, int Stride, std::size_t At, std::size_t Size, int Count,
+                    const char* pMode, const char* pFilter, bool Attr) {
         std::ostringstream v;
         v << "{\"buffer\":1,\"byteOffset\":" << Offset << ",\"byteLength\":" << Length;
         if (Attr)
@@ -636,7 +637,7 @@ TEST(GltfRead, DecodesMeshoptBufferViews) {
         EXPECT_EQ(r.Points().As<double>()[i], static_cast<double>(pts[i]));
     ASSERT_EQ(r.NumCellBlocks(), 1u);
     for (std::size_t i = 0; i < 6; ++i)
-        EXPECT_EQ(r.Cells(0).Data().As<std::int64_t>()[i], static_cast<std::int64_t>(idx[i]));
+        EXPECT_EQ(r.Cells(0).Conn().As<std::int64_t>()[i], static_cast<std::int64_t>(idx[i]));
     ASSERT_TRUE(r.HasPointData("F"));
     for (std::size_t i = 0; i < 4; ++i)
         EXPECT_NEAR(r.PointData("F").As<double>()[i], field[i], 1e-3 * (1 + std::abs(field[i])));

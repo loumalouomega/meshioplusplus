@@ -536,7 +536,18 @@ def test_meshopt_compressed_buffer_views(tmp_path, index_mode, index_size):
         return
     mesh = both(path)
     np.testing.assert_array_equal(mesh.points, pts)
-    np.testing.assert_array_equal(mesh.cells[0].data, tris)
+    got = mesh.cells[0].data
+    if index_mode == "TRIANGLES":
+        # meshopt's index codec may rotate a triangle, keeping its winding
+        def canonical(t):
+            t = np.asarray(t)
+            r = np.argmin(t, axis=1)
+            return np.stack([np.roll(row, -k) for row, k in zip(t, r)])
+
+        got, want = canonical(got), canonical(tris)
+    else:
+        want = tris
+    np.testing.assert_array_equal(got, want)
     np.testing.assert_array_equal(mesh.point_data["TEMP"], field)
 
 

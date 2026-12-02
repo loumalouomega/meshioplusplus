@@ -333,17 +333,17 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
     if (mode == "ATTRIBUTES") {
         if (stride % 4 != 0)
             gltfr_fail("a meshopt ATTRIBUTES byteStride is not a multiple of 4");
-        rc = meshopt_decodeVertexBuffer(out.data(), n, size, data, static_cast<std::size_t>(length));
+        rc =
+            meshopt_decodeVertexBuffer(out.data(), n, size, data, static_cast<std::size_t>(length));
     } else if (mode == "TRIANGLES" || mode == "INDICES") {
         if (stride != 2 && stride != 4)
             gltfr_fail("a meshopt index byteStride is not 2 or 4");
         if (mode == "TRIANGLES" && count % 3 != 0)
             gltfr_fail("a meshopt TRIANGLES count is not a multiple of 3");
-        rc = mode == "TRIANGLES"
-                 ? meshopt_decodeIndexBuffer(out.data(), n, size, data,
-                                             static_cast<std::size_t>(length))
-                 : meshopt_decodeIndexSequence(out.data(), n, size, data,
-                                               static_cast<std::size_t>(length));
+        rc = mode == "TRIANGLES" ? meshopt_decodeIndexBuffer(out.data(), n, size, data,
+                                                             static_cast<std::size_t>(length))
+                                 : meshopt_decodeIndexSequence(out.data(), n, size, data,
+                                                               static_cast<std::size_t>(length));
     } else {
         gltfr_fail("unknown meshopt mode '" + mode + "'");
     }
@@ -626,7 +626,8 @@ GltfrDraco gltfr_draco(const GltfrFile& rFile, const GltfrBuffers& rBuffers, con
             for (int k = 0; k < 3; ++k)
                 out.mIndex.push_back(mesh->face(f)[k].value());
     }
-    const JsonValue& ids = gltfr_object(rExt.Find("attributes"), "KHR_draco_mesh_compression.attributes");
+    const JsonValue& ids =
+        gltfr_object(rExt.Find("attributes"), "KHR_draco_mesh_compression.attributes");
     for (const auto& member : ids.mMembers) {
         const JsonValue* ref = rAttrs.Find(member.mKey);
         if (ref == nullptr)
@@ -663,20 +664,55 @@ GltfrDraco gltfr_draco(const GltfrFile& rFile, const GltfrBuffers& rBuffers, con
         const draco::DataType dt = attr->data_type();
         const auto csize = static_cast<std::size_t>(draco::DataTypeLength(dt));
         for (std::size_t i = 0; i < out.mPoints; ++i) {
-            const std::uint8_t* src =
-                attr->GetAddress(attr->mapped_index(draco::PointIndex(static_cast<std::uint32_t>(i))));
+            const std::uint8_t* src = attr->GetAddress(
+                attr->mapped_index(draco::PointIndex(static_cast<std::uint32_t>(i))));
             for (std::size_t c = 0; c < acc.mNumComp; ++c) {
                 const std::uint8_t* q = src + c * csize;
                 double v = 0.0;
                 switch (dt) {
-                    case draco::DT_INT8: { std::int8_t x; std::memcpy(&x, q, 1); v = x; break; }
-                    case draco::DT_UINT8: v = q[0]; break;
-                    case draco::DT_INT16: { std::int16_t x; std::memcpy(&x, q, 2); v = x; break; }
-                    case draco::DT_UINT16: { std::uint16_t x; std::memcpy(&x, q, 2); v = x; break; }
-                    case draco::DT_INT32: { std::int32_t x; std::memcpy(&x, q, 4); v = x; break; }
-                    case draco::DT_UINT32: { std::uint32_t x; std::memcpy(&x, q, 4); v = x; break; }
-                    case draco::DT_FLOAT32: { float x; std::memcpy(&x, q, 4); v = x; break; }
-                    case draco::DT_FLOAT64: { std::memcpy(&v, q, 8); break; }
+                    case draco::DT_INT8: {
+                        std::int8_t x;
+                        std::memcpy(&x, q, 1);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT8:
+                        v = q[0];
+                        break;
+                    case draco::DT_INT16: {
+                        std::int16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT16: {
+                        std::uint16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_INT32: {
+                        std::int32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT32: {
+                        std::uint32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT32: {
+                        float x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT64: {
+                        std::memcpy(&v, q, 8);
+                        break;
+                    }
                     default:
                         gltfr_fail("the Draco attribute for " + member.mKey +
                                    " has an unsupported data type");
