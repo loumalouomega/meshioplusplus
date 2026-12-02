@@ -16,6 +16,7 @@ from ._files import (
     is_buffer,
     is_d3plot_filename,
     is_d3plot_member,
+    is_nemesis_member,
     is_radioss_anim_filename,
     is_radioss_th_filename,
     is_z88_filename,
@@ -293,6 +294,9 @@ def _filetypes_from_path(path: Path) -> list[str]:
         is_d3plot_filename(path) or is_d3plot_member(path)
     ) and "lsdyna_d3plot" not in out:
         out = ["lsdyna_d3plot"] + out
+    # A Nemesis member (``mesh.e.4.0``) reads its whole family as Exodus.
+    if is_nemesis_member(path) and "exodus" not in out:
+        out = ["exodus"] + out
     # LS-DYNA's binary output database: ``binout``, no extension.
     if is_binout_filename(path) and "lsdyna_binout" not in out:
         out = ["lsdyna_binout"] + out

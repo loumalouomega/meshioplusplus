@@ -58809,6 +58809,42 @@ bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<doubl
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/lsq_fit.hpp =====
+// ===== begin src/cpp/src/detail/merge_by_global_id.hpp =====
+/**
+ * @file detail/merge_by_global_id.hpp
+ * @brief Core-private: the pieces of a decomposed file merged into one mesh by
+ *        their global ids (roadmap 2.3.8.1), the way Nemesis families are read.
+ *
+ * A piece's node `i` is global node `global:node_id[i]` (`i + 1` when the piece
+ * carries no such array, the identity a file without a number map means) and its
+ * cell `c` (block-major) global cell `global:cell_id[c]` (`c + 1` likewise). The
+ * merged mesh has:
+ *
+ * - one point per distinct global node id, in ascending id order, its
+ *   coordinates and point data taken from the first piece that has it;
+ * - its cells grouped by (cell type, the first cell region holding the block's
+ *   first cell), groups in order of first appearance over the pieces, each
+ *   group's cells in ascending global cell id, a cell two pieces share kept
+ *   once (the first piece's);
+ * - `global:node_id` and `global:cell_id` when they are not the identity
+ *   `1..n`, and `partition:part`, the piece each cell came from;
+ * - the point and cell data every piece carries (same dtype and row shape),
+ *   others dropped with a warning naming them; the first piece's field data;
+ * - every region of every piece, remapped and unioned by (kind, name, dim, tag).
+ *
+ * Twin of `meshioplusplus/_merge_by_global_id.py`.
+ */
+
+#include <vector>
+
+
+namespace meshioplusplus::detail {
+
+/// Merge @p rPieces by their global ids; @p pWho prefixes warnings (`"Exodus"`).
+Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/merge_by_global_id.hpp =====
 // ===== begin src/cpp/src/detail/mesh_boolean.hpp =====
 /**
  * @file detail/mesh_boolean.hpp
@@ -110035,6 +110071,340 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/marching.cpp =====
+// ===== begin src/cpp/src/detail/merge_by_global_id.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// A piece's global node ids (`global:node_id`, else `1..n`).
+std::vector<std::int64_t> mgi_node_ids(const Mesh& rMesh) {
+    std::vector<std::int64_t> ids(rMesh.NumPoints());
+    if (rMesh.HasPointData(kGlobalNodeId) && rMesh.PointData(kGlobalNodeId).Size() == ids.size()) {
+        const Int64View v(rMesh.PointData(kGlobalNodeId));
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            ids[i] = v[i];
+    } else {
+        std::iota(ids.begin(), ids.end(), std::int64_t{1});
+    }
+    return ids;
+}
+
+/// A piece's global cell ids, block-major (`global:cell_id`, else `1..n`).
+std::vector<std::int64_t> mgi_cell_ids(const Mesh& rMesh) {
+    std::size_t total = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        total += rMesh.Cells(b).NumCells();
+    std::vector<std::int64_t> ids(total);
+    std::iota(ids.begin(), ids.end(), std::int64_t{1});
+    if (!rMesh.HasCellData(kGlobalCellId) ||
+        rMesh.CellDataNumBlocks(kGlobalCellId) != rMesh.NumCellBlocks())
+        return ids;
+    std::size_t at = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const NDArray& a = rMesh.CellData(kGlobalCellId, b);
+        if (a.Size() != rMesh.Cells(b).NumCells()) {
+            std::iota(ids.begin(), ids.end(), std::int64_t{1});
+            return ids;
+        }
+        const Int64View v(a);
+        for (std::size_t r = 0; r < a.Size(); ++r)
+            ids[at++] = v[r];
+    }
+    return ids;
+}
+
+std::vector<std::size_t> mgi_row_shape(const NDArray& rA) {
+    return {rA.Shape().begin() + (rA.Shape().empty() ? 0 : 1), rA.Shape().end()};
+}
+
+/// An output array of @p Rows rows shaped and typed as @p rLike's rows, with
+/// row `r` copied from `rSources[r]` = (array, row).
+NDArray mgi_gather(const NDArray& rLike,
+                   const std::vector<std::pair<const NDArray*, std::size_t>>& rSources) {
+    std::vector<std::size_t> shape = {rSources.size()};
+    for (const std::size_t d : mgi_row_shape(rLike))
+        shape.push_back(d);
+    NDArray out(rLike.Dtype(), shape);
+    const std::size_t rows = rLike.Shape().empty() ? 0 : rLike.Shape()[0];
+    const std::size_t width = rows ? rLike.Nbytes() / rows : 0;
+    for (std::size_t r = 0; r < rSources.size(); ++r)
+        std::memcpy(out.Data() + (r * width),
+                    rSources[r].first->Data() + (rSources[r].second * width), width);
+    return out;
+}
+
+/// The names every piece carries with one dtype and row shape; the rest are
+/// reported in @p rDropped. @p Get returns the piece's array, or null.
+template <class TNames, class TGet>
+std::vector<std::string> mgi_common(const std::vector<Mesh>& rPieces, TNames Names, TGet Get,
+                                    const std::set<std::string>& rSkip,
+                                    std::vector<std::string>& rDropped) {
+    std::set<std::string> all;
+    for (const Mesh& m : rPieces)
+        for (const std::string& n : Names(m))
+            if (!rSkip.count(n))
+                all.insert(n);
+    std::vector<std::string> keep;
+    for (const std::string& name : all) {
+        bool ok = true;
+        const NDArray* first = nullptr;
+        for (std::size_t p = 0; p < rPieces.size() && ok; ++p) {
+            const std::vector<const NDArray*> arrays = Get(rPieces[p], name);
+            for (const NDArray* a : arrays) {
+                if (!a) {
+                    ok = false;
+                    break;
+                }
+                if (!first)
+                    first = a;
+                else if (a->Dtype() != first->Dtype() || mgi_row_shape(*a) != mgi_row_shape(*first))
+                    ok = false;
+            }
+            if (arrays.empty())
+                ok = false;
+        }
+        (ok && first ? keep : rDropped).push_back(name);
+    }
+    return keep;
+}
+
+}  // namespace
+
+Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho) {
+    Mesh out;
+    if (rPieces.empty())
+        return out;
+    const std::size_t np = rPieces.size();
+
+    // --- points: one per distinct global node id, ascending -------------------
+    std::vector<std::vector<std::int64_t>> node_ids(np);
+    std::map<std::int64_t, std::pair<std::size_t, std::size_t>> first_node;
+    std::size_t dim = 0;
+    for (std::size_t p = 0; p < np; ++p) {
+        node_ids[p] = mgi_node_ids(rPieces[p]);
+        dim = std::max(dim, rPieces[p].PointDim());
+        for (std::size_t i = 0; i < node_ids[p].size(); ++i)
+            first_node.emplace(node_ids[p][i], std::make_pair(p, i));
+    }
+    std::unordered_map<std::int64_t, std::int64_t> node_index;
+    node_index.reserve(first_node.size());
+    std::vector<std::pair<std::size_t, std::size_t>> node_src;
+    std::vector<std::int64_t> node_gids;
+    for (const auto& [gid, src] : first_node) {
+        node_index.emplace(gid, static_cast<std::int64_t>(node_src.size()));
+        node_src.push_back(src);
+        node_gids.push_back(gid);
+    }
+    {
+        NDArray pts(DType::Float64, {node_src.size(), dim});
+        double* pp = pts.As<double>();
+        std::deque<DoubleView> views;  // not movable: a deque never relocates them
+        for (const Mesh& m : rPieces)
+            views.emplace_back(m.Points());
+        for (std::size_t r = 0; r < node_src.size(); ++r) {
+            const auto [p, i] = node_src[r];
+            const std::size_t d = rPieces[p].PointDim();
+            for (std::size_t c = 0; c < d; ++c)
+                pp[(r * dim) + c] = views[p][(i * d) + c];
+        }
+        out.AssignPoints(std::move(pts));
+    }
+    std::vector<std::string> dropped;
+    const std::vector<std::string> point_names = mgi_common(
+        rPieces, [](const Mesh& m) { return m.PointDataNames(); },
+        [](const Mesh& m, const std::string& n) {
+            return std::vector<const NDArray*>{m.HasPointData(n) ? &m.PointData(n) : nullptr};
+        },
+        {kGlobalNodeId}, dropped);
+    for (const std::string& name : point_names) {
+        std::vector<std::pair<const NDArray*, std::size_t>> src;
+        src.reserve(node_src.size());
+        for (const auto& [p, i] : node_src)
+            src.emplace_back(&rPieces[p].PointData(name), i);
+        out.AddPointData(name, mgi_gather(*src.front().first, src));
+    }
+    bool identity = true;
+    for (std::size_t r = 0; r < node_gids.size() && identity; ++r)
+        identity = node_gids[r] == static_cast<std::int64_t>(r) + 1;
+    if (!identity) {
+        NDArray ids(DType::Int64, {node_gids.size()});
+        std::memcpy(ids.Data(), node_gids.data(), node_gids.size() * sizeof(std::int64_t));
+        out.AddPointData(kGlobalNodeId, std::move(ids));
+    }
+
+    // --- cells: grouped by (type, first cell region), ascending global id -------
+    struct Row {
+        std::size_t mPiece, mBlock, mRow, mCell;  // mCell: piece-global, block-major
+        std::int64_t mGid;
+    };
+    std::vector<std::pair<std::string, std::string>> group_keys;
+    std::vector<std::vector<Row>> groups;
+    std::vector<std::vector<std::int64_t>> cell_ids(np);
+    for (std::size_t p = 0; p < np; ++p) {
+        const Mesh& m = rPieces[p];
+        cell_ids[p] = mgi_cell_ids(m);
+        std::unordered_map<std::int64_t, std::string> region_of;  // first cell region per cell
+        for (std::size_t k = 0; k < m.NumRegions(); ++k) {
+            const Region& reg = m.Region(k);
+            if (reg.mKind != RegionKind::Cell)
+                continue;
+            for (std::size_t e = 0; e < reg.NumEntries(); ++e)
+                region_of.emplace(reg.Entries()[e], reg.mName);
+        }
+        std::size_t base = 0;
+        for (std::size_t b = 0; b < m.NumCellBlocks(); ++b) {
+            const auto cb = m.Cells(b);
+            if (cb.IsRagged())
+                throw ReadError(std::string(pWho) + ": a piece's " + std::string(cb.Type()) +
+                                " block is ragged, which the merge by global id does not take");
+            const auto it = region_of.find(static_cast<std::int64_t>(base));
+            const std::pair<std::string, std::string> key{std::string(cb.Type()),
+                                                          it == region_of.end() ? "" : it->second};
+            auto g = std::find(group_keys.begin(), group_keys.end(), key);
+            if (g == group_keys.end()) {
+                group_keys.push_back(key);
+                groups.emplace_back();
+                g = group_keys.end() - 1;
+            }
+            auto& rows = groups[static_cast<std::size_t>(g - group_keys.begin())];
+            for (std::size_t r = 0; r < cb.NumCells(); ++r)
+                rows.push_back({p, b, r, base + r, cell_ids[p][base + r]});
+            base += cb.NumCells();
+        }
+    }
+    std::vector<std::string> cell_names = mgi_common(
+        rPieces, [](const Mesh& m) { return m.CellDataNames(); },
+        [](const Mesh& m, const std::string& n) {
+            std::vector<const NDArray*> v;
+            if (!m.HasCellData(n) || m.CellDataNumBlocks(n) != m.NumCellBlocks()) {
+                v.push_back(nullptr);
+                return v;
+            }
+            for (std::size_t b = 0; b < m.NumCellBlocks(); ++b)
+                v.push_back(&m.CellData(n, b));
+            return v;
+        },
+        {kGlobalCellId, kPartitionPart}, dropped);
+    std::unordered_map<std::int64_t, std::int64_t> cell_index;  // global id -> output cell
+    std::vector<std::vector<std::int64_t>> cell_new(np);
+    for (std::size_t p = 0; p < np; ++p)
+        cell_new[p].assign(cell_ids[p].size(), -1);
+    std::map<std::string, std::vector<NDArray>> out_cell_data;
+    std::vector<NDArray> parts, gids_out;
+    bool cell_identity = true;
+    std::int64_t next = 0;
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        auto& rows = groups[g];
+        std::stable_sort(rows.begin(), rows.end(),
+                         [](const Row& a, const Row& b) { return a.mGid < b.mGid; });
+        std::vector<Row> kept;
+        for (const Row& r : rows) {
+            const auto [it, fresh] = cell_index.emplace(r.mGid, next);
+            cell_new[r.mPiece][r.mCell] = it->second;
+            if (fresh) {
+                kept.push_back(r);
+                ++next;
+            }
+        }
+        if (kept.empty())
+            continue;
+        const std::size_t k =
+            rPieces[kept.front().mPiece].Cells(kept.front().mBlock).NodesPerCell();
+        NDArray conn(DType::Int64, {kept.size(), k});
+        NDArray part(DType::Int64, {kept.size()});
+        NDArray gid(DType::Int64, {kept.size()});
+        for (std::size_t r = 0; r < kept.size(); ++r) {
+            const Row& row = kept[r];
+            const auto cb = rPieces[row.mPiece].Cells(row.mBlock);
+            if (cb.NodesPerCell() != k)
+                throw ReadError(std::string(pWho) + ": two pieces' " + group_keys[g].first +
+                                " blocks have different node counts");
+            const Int64View c(cb.Conn());
+            for (std::size_t j = 0; j < k; ++j) {
+                const auto node = static_cast<std::size_t>(c[(row.mRow * k) + j]);
+                conn.As<std::int64_t>()[(r * k) + j] = node_index.at(node_ids[row.mPiece].at(node));
+            }
+            part.As<std::int64_t>()[r] = static_cast<std::int64_t>(row.mPiece);
+            gid.As<std::int64_t>()[r] = row.mGid;
+            cell_identity =
+                cell_identity && row.mGid == static_cast<std::int64_t>(cell_index.at(row.mGid)) + 1;
+        }
+        out.AddCellBlock(group_keys[g].first, std::move(conn));
+        for (const std::string& name : cell_names) {
+            std::vector<std::pair<const NDArray*, std::size_t>> src;
+            for (const Row& row : kept)
+                src.emplace_back(&rPieces[row.mPiece].CellData(name, row.mBlock), row.mRow);
+            out_cell_data[name].push_back(mgi_gather(*src.front().first, src));
+        }
+        parts.push_back(std::move(part));
+        gids_out.push_back(std::move(gid));
+    }
+    for (auto& [name, blocks] : out_cell_data)
+        out.AddCellData(name, std::move(blocks));
+    if (out.NumCellBlocks() > 0) {
+        out.AddCellData(kPartitionPart, std::move(parts));
+        if (!cell_identity)
+            out.AddCellData(kGlobalCellId, std::move(gids_out));
+    }
+    for (const std::string& name : dropped)
+        log::warn("{}: '{}' is not on every piece with one type and shape; dropped", pWho, name);
+
+    // --- regions: remapped and unioned ----------------------------------------
+    std::map<std::tuple<int, std::string, int, std::int64_t>, std::vector<std::int64_t>> regions;
+    for (std::size_t p = 0; p < np; ++p) {
+        const Mesh& m = rPieces[p];
+        for (std::size_t k = 0; k < m.NumRegions(); ++k) {
+            const Region& reg = m.Region(k);
+            auto& entries = regions[{static_cast<int>(reg.mKind), reg.mName, reg.mDim, reg.mTag}];
+            const std::int64_t* e = reg.Entries();
+            for (std::size_t i = 0; i < reg.NumEntries(); ++i) {
+                if (reg.mKind == RegionKind::Point) {
+                    entries.push_back(
+                        node_index.at(node_ids[p].at(static_cast<std::size_t>(e[i]))));
+                } else {
+                    const std::size_t c = static_cast<std::size_t>(e[i * reg.Stride()]);
+                    entries.push_back(cell_new[p].at(c));
+                    if (reg.mKind == RegionKind::Side)
+                        entries.push_back(e[(i * 2) + 1]);
+                }
+            }
+        }
+    }
+    for (auto& [key, entries] : regions) {
+        const auto kind = static_cast<RegionKind>(std::get<0>(key));
+        const std::size_t stride = kind == RegionKind::Side ? 2 : 1;
+        std::vector<std::size_t> shape = {entries.size() / stride};
+        if (stride == 2)
+            shape.push_back(2);
+        NDArray arr(DType::Int64, shape);
+        if (!entries.empty())
+            std::memcpy(arr.Data(), entries.data(), entries.size() * sizeof(std::int64_t));
+        out.AddRegion(
+            Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(arr)));
+    }
+    for (const std::string& name : rPieces.front().FieldDataNames())
+        out.AddFieldData(name, NDArray(rPieces.front().FieldData(name)));
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/merge_by_global_id.cpp =====
 // ===== begin src/cpp/src/detail/mesh_boolean.cpp =====
 #include <algorithm>
 #include <array>
@@ -157609,7 +157979,9 @@ void EnsightSeriesWriter::Finalize() {
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <filesystem>
 #include <map>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -158107,7 +158479,90 @@ NDArray column_stack(const std::vector<const NDArray*>& rCols) {
 
 }  // namespace
 
+namespace {
+
+/// The members of the Nemesis family @p rPath names, in piece order, or nothing
+/// when it names a plain file. A member is `<base>.<N>.<p>` with `<base>` an
+/// Exodus name (`.e`, `.exo`, `.ex2`, `.g`, `.gen`), `N` the piece count and `p`
+/// the 0-based piece, zero-padded or not; a missing @p rPath whose members exist
+/// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
+std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
+    namespace fs = std::filesystem;
+    static const std::regex kMember(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                    std::regex::icase);
+    const fs::path path(rPath);
+    std::string base;
+    std::smatch m;
+    const std::string name = path.filename().string();
+    std::error_code ec;
+    if (std::regex_match(name, m, kMember)) {
+        base = m[1].str();
+    } else if (!fs::exists(path, ec)) {
+        base = name;
+    } else {
+        return {};
+    }
+    // Every `<base>.<N>.<p>` beside it, by N.
+    std::map<long long, std::map<long long, std::string>> by_count;
+    const fs::path dir = path.parent_path().empty() ? fs::path(".") : path.parent_path();
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string other = entry.path().filename().string();
+        std::smatch mm;
+        if (!std::regex_match(other, mm, kMember) || mm[1].str() != base)
+            continue;
+        if (mm[2].length() > 9 || mm[3].length() > 9)
+            continue;
+        by_count[std::stoll(mm[2].str())][std::stoll(mm[3].str())] = entry.path().string();
+    }
+    if (by_count.empty())
+        return {};
+    // The piece count the path names, or the only one there is.
+    long long count = by_count.begin()->first;
+    if (!m.empty())
+        count = std::stoll(m[2].str());
+    else if (by_count.size() > 1)
+        throw ReadError("Exodus: '" + rPath + "' names several Nemesis families (" +
+                        std::to_string(by_count.size()) + " piece counts); read one member");
+    const auto& members = by_count[count];
+    std::vector<std::string> out;
+    for (long long p = 0; p < count; ++p) {
+        const auto it = members.find(p);
+        if (it == members.end())
+            throw ReadError("Exodus: Nemesis family '" + base + "' has no member for piece " +
+                            std::to_string(p) + " of " + std::to_string(count));
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions);
+
+}  // namespace
+
 Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    const std::vector<std::string> family = exo_nemesis_family(rPath);
+    if (family.empty())
+        return exo_read_one(rPath, rInfo, rOptions);
+    // A Nemesis family: every member (or the one `piece` names) read alone and
+    // merged by the number maps, which are the global ids.
+    ReadOptions child = rOptions;
+    child.mPiece = 0;
+    child.mPieceSet = false;
+    if (rOptions.mPieceSet)
+        return exo_read_one(family[rOptions.ResolvePiece(family.size())], rInfo, child);
+    std::vector<Mesh> pieces;
+    pieces.reserve(family.size());
+    for (std::size_t p = 0; p < family.size(); ++p) {
+        ExodusInfo other;
+        pieces.push_back(exo_read_one(family[p], p == 0 ? rInfo : other, child));
+    }
+    return detail::merge_by_global_id(pieces, "Exodus");
+}
+
+namespace {
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
     detail::library_preflight_netcdf(rPath);
     int ncid;
@@ -158624,6 +159079,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_exodus(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
@@ -338110,6 +338567,7 @@ bool regions_equal(const Region& rA, const Region& rB) {
 #include <cctype>
 #include <filesystem>
 #include <ios>
+#include <regex>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -339161,6 +339619,13 @@ bool registry_is_d3plot_member(const std::string& rPath) {
     return fs::is_regular_file(path.parent_path() / path.filename().string().substr(0, 6), ec);
 }
 
+// A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
+// `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
+bool registry_is_nemesis_member(const std::string& rName) {
+    static const std::regex kMember(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, kMember);
+}
+
 std::string basename_of(const std::string& rPath) {
     auto pos = rPath.find_last_of("/\\");
     return pos == std::string::npos ? rPath : rPath.substr(pos + 1);
@@ -339182,6 +339647,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "lsdyna_d3plot";
     if (is_binout_filename(base))
         return "lsdyna_binout";
+    // A Nemesis member (`mesh.e.4.0`) reads its whole family through the Exodus reader.
+    if (registry_is_nemesis_member(base))
+        return "exodus";
     // OpenRadioss animation files: `<run>A001`..., no extension.
     if (base.find('.') == std::string::npos && is_radioss_anim_filename(base))
         return "radioss_anim";

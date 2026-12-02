@@ -27,6 +27,7 @@
 #include <cctype>
 #include <filesystem>
 #include <ios>
+#include <regex>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -1176,6 +1177,13 @@ bool registry_is_d3plot_member(const std::string& rPath) {
     return fs::is_regular_file(path.parent_path() / path.filename().string().substr(0, 6), ec);
 }
 
+// A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
+// `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
+bool registry_is_nemesis_member(const std::string& rName) {
+    static const std::regex kMember(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, kMember);
+}
+
 std::string basename_of(const std::string& rPath) {
     auto pos = rPath.find_last_of("/\\");
     return pos == std::string::npos ? rPath : rPath.substr(pos + 1);
@@ -1197,6 +1205,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "lsdyna_d3plot";
     if (is_binout_filename(base))
         return "lsdyna_binout";
+    // A Nemesis member (`mesh.e.4.0`) reads its whole family through the Exodus reader.
+    if (registry_is_nemesis_member(base))
+        return "exodus";
     // OpenRadioss animation files: `<run>A001`..., no extension.
     if (base.find('.') == std::string::npos && is_radioss_anim_filename(base))
         return "radioss_anim";

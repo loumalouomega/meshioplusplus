@@ -7,7 +7,7 @@ A decision record (roadmap 10.4): the names meshio++ gives to the arrays a parti
 | Array | Where | Dtype | Meaning |
 |---|---|---|---|
 | `partition:ghost` | `cell_data` | Int64 | `0` for a cell its piece owns, `L` for a halo cell reached at layer `L`. The cross-format name: an operation that cares about ghosts looks for this one. |
-| `partition:part` | `cell_data` | Int64 | The 0-based piece a cell belongs to. Written by `partition_labels`, the `Partition` pipeline step and the partitioned readers (Elmer, MFEM); writers that split by piece (pvtu, pvtp, Elmer, OpenFOAM, Tecplot, VTX) carve by it. |
+| `partition:part` | `cell_data` | Int64 | The 0-based piece a cell belongs to. Written by `partition_labels`, the `Partition` pipeline step and the partitioned readers (Elmer, MFEM, Exodus's Nemesis families); writers that split by piece (pvtu, pvtp, Elmer, OpenFOAM, Tecplot, VTX) carve by it. |
 | `partition:owner` | `cell_data`, `point_data` | Int64 | Reserved: the owning piece of a halo cell or a shared point. No reader or operation writes it yet; it is named here so the Nemesis reader (roadmap 2.3.8.2) and the merge helper (2.3.8.1) agree on it. |
 | `partition:original_point_id`, `partition:original_cell_id` | `point_data`, `cell_data` | Int64 | 0-based indices into the mesh a piece was cut from (`partition(..., record_ids=True)`). They survive a `.pvtu` round trip, so pieces can be put back together exactly (below). |
 | `global:node_id`, `global:cell_id` | `point_data`, `cell_data` | Int64 | A file's own global numbering, 1-based or not, as the file states it. Exodus reads `node_num_map` and `elem_num_map` into them and writes them back. |
@@ -25,7 +25,7 @@ A format-native array (`vtkGhostType`, a vendor's own id array such as `med:num`
 | `vtu`, `vtp` | `vtkGhostType` and every other array as stored | as stored; `vtkGhostType` forced to UInt8 |
 | `vtx` | `vtkGhostType`, `vtkOriginalPointIds`; `ghosts="drop"` welds ghost points onto their owners | both, from `partition:part` |
 | `gmsh` | `$GhostElements` → `partition:ghost` | the section, kept verbatim |
-| `exodus` | `node_num_map` → `global:node_id`, `elem_num_map` → `global:cell_id` (an identity map is not kept) | the maps, from those arrays; they are not also written as variables |
+| `exodus` | `node_num_map` → `global:node_id`, `elem_num_map` → `global:cell_id` (an identity map is not kept); a Nemesis family is merged by them, with `partition:part` | the maps, from those arrays; they are not also written as variables |
 | `elmer`, `mfem` | `partition:part` for a partitioned directory or set of files | Elmer: a `partitioning.N` directory from `partition:part` |
 | `cgns` | none: SIDS has no ghost flag for unstructured zones, and `Rind` (structured only) is stripped | — |
 
@@ -34,4 +34,4 @@ A format-native array (`vtkGhostType`, a vendor's own id array such as `med:num`
 - `partition` writes `partition:ghost` (with `ghost_layers > 0`) and the `partition:original_*` ids (with `record_ids=True`). Pieces overlap when ghosted, so `partition_labels` refuses `ghost_layers`.
 - Data-only operations and `transform` pass them through unchanged; subset operations (`crop`, `split`, `clean`, `extract_*`) carry them as they carry any `cell_data`/`point_data` row, so an id keeps meaning the cell or point it named.
 - `merge` concatenates them; pieces of one partition merged this way still hold their ids, which is what reassembly needs.
-- Reading a `.pvtu` with `ghosts="drop"` and ordering by the `partition:original_*` ids gives back the mesh `partition` cut, exactly (`tests/python/test_pvtu.py::test_ghosted_pieces_rebuild_the_serial_mesh_from_their_ids`). The general helper that merges pieces by global id, whatever produced them, is roadmap 2.3.8.1, and takes these names as its inputs.
+- Reading a `.pvtu` with `ghosts="drop"` and ordering by the `partition:original_*` ids gives back the mesh `partition` cut, exactly (`tests/python/test_pvtu.py::test_ghosted_pieces_rebuild_the_serial_mesh_from_their_ids`). The general helper that merges pieces by global id, whatever produced them, is `detail/merge_by_global_id.hpp` (and `_merge_by_global_id.py`); it takes these names as its inputs, and the Nemesis family read is its first user.

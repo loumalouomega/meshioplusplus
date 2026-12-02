@@ -29,7 +29,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <filesystem>
 #include <map>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,6 +39,7 @@
 
 // Project includes
 #include "../detail/library_lock.hpp"
+#include "../detail/merge_by_global_id.hpp"
 #include "../detail/netcdf_util.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
@@ -546,7 +549,90 @@ NDArray column_stack(const std::vector<const NDArray*>& rCols) {
 
 }  // namespace
 
+namespace {
+
+/// The members of the Nemesis family @p rPath names, in piece order, or nothing
+/// when it names a plain file. A member is `<base>.<N>.<p>` with `<base>` an
+/// Exodus name (`.e`, `.exo`, `.ex2`, `.g`, `.gen`), `N` the piece count and `p`
+/// the 0-based piece, zero-padded or not; a missing @p rPath whose members exist
+/// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
+std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
+    namespace fs = std::filesystem;
+    static const std::regex kMember(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                    std::regex::icase);
+    const fs::path path(rPath);
+    std::string base;
+    std::smatch m;
+    const std::string name = path.filename().string();
+    std::error_code ec;
+    if (std::regex_match(name, m, kMember)) {
+        base = m[1].str();
+    } else if (!fs::exists(path, ec)) {
+        base = name;
+    } else {
+        return {};
+    }
+    // Every `<base>.<N>.<p>` beside it, by N.
+    std::map<long long, std::map<long long, std::string>> by_count;
+    const fs::path dir = path.parent_path().empty() ? fs::path(".") : path.parent_path();
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string other = entry.path().filename().string();
+        std::smatch mm;
+        if (!std::regex_match(other, mm, kMember) || mm[1].str() != base)
+            continue;
+        if (mm[2].length() > 9 || mm[3].length() > 9)
+            continue;
+        by_count[std::stoll(mm[2].str())][std::stoll(mm[3].str())] = entry.path().string();
+    }
+    if (by_count.empty())
+        return {};
+    // The piece count the path names, or the only one there is.
+    long long count = by_count.begin()->first;
+    if (!m.empty())
+        count = std::stoll(m[2].str());
+    else if (by_count.size() > 1)
+        throw ReadError("Exodus: '" + rPath + "' names several Nemesis families (" +
+                        std::to_string(by_count.size()) + " piece counts); read one member");
+    const auto& members = by_count[count];
+    std::vector<std::string> out;
+    for (long long p = 0; p < count; ++p) {
+        const auto it = members.find(p);
+        if (it == members.end())
+            throw ReadError("Exodus: Nemesis family '" + base + "' has no member for piece " +
+                            std::to_string(p) + " of " + std::to_string(count));
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions);
+
+}  // namespace
+
 Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    const std::vector<std::string> family = exo_nemesis_family(rPath);
+    if (family.empty())
+        return exo_read_one(rPath, rInfo, rOptions);
+    // A Nemesis family: every member (or the one `piece` names) read alone and
+    // merged by the number maps, which are the global ids.
+    ReadOptions child = rOptions;
+    child.mPiece = 0;
+    child.mPieceSet = false;
+    if (rOptions.mPieceSet)
+        return exo_read_one(family[rOptions.ResolvePiece(family.size())], rInfo, child);
+    std::vector<Mesh> pieces;
+    pieces.reserve(family.size());
+    for (std::size_t p = 0; p < family.size(); ++p) {
+        ExodusInfo other;
+        pieces.push_back(exo_read_one(family[p], p == 0 ? rInfo : other, child));
+    }
+    return detail::merge_by_global_id(pieces, "Exodus");
+}
+
+namespace {
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
     detail::library_preflight_netcdf(rPath);
     int ncid;
@@ -1063,6 +1149,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_exodus(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;

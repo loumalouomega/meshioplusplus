@@ -11333,9 +11333,14 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     });
     m.def("exodus_read",
           guard_read("exodus",
-                     [](const std::string& path, int time_step) {
+                     [](const std::string& path, int time_step, py::object piece) {
                          meshioplusplus::ReadOptions opts;
                          opts.mTimeStep = time_step;
+                         // `piece` reads one member of a Nemesis family alone.
+                         if (!piece.is_none()) {
+                             opts.mPiece = piece.cast<std::int64_t>();
+                             opts.mPieceSet = true;
+                         }
                          meshioplusplus::ExodusInfo info;
                          py::object pymesh = meshioplusplus_py::mesh_to_py(core_nogil(
                              [&] { return meshioplusplus::read_exodus(path, info, opts); }));
@@ -11350,7 +11355,7 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                          pymesh.attr("qa_records") = qa;
                          return pymesh;
                      }),
-          py::arg("path"), py::arg("time_step") = 0);
+          py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());
     m.def("ugrid_nc_write", [](const std::string& path, py::object pymesh) {
         meshioplusplus_py::PyMeshRefs refs;
         const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(

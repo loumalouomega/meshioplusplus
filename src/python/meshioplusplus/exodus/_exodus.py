@@ -190,7 +190,33 @@ def _resolve_time_step(time_step, num_steps):
     return resolved
 
 
-def read(filename, time_step=0):  # noqa: C901
+def read(filename, time_step=0, piece=None):
+    """An Exodus file, or a Nemesis family (``mesh.e.4.0`` names all four
+    members, ``piece`` one of them) merged by its number maps."""
+    from .._files import is_buffer, nemesis_family
+
+    family = [] if is_buffer(filename, "r") else nemesis_family(filename)
+    if not family:
+        return _read_one(filename, time_step)
+    if piece is not None:
+        index = piece + len(family) if piece < 0 else piece
+        if not 0 <= index < len(family):
+            raise ReadError(
+                f"Exodus: piece {piece} is out of range; the family has "
+                f"{len(family)} member(s)"
+            )
+        return _read_one(family[index], time_step)
+    from .._merge_by_global_id import merge_by_global_id
+
+    pieces = [_read_one(member, time_step) for member in family]
+    mesh = merge_by_global_id(pieces, "Exodus")
+    mesh.info = list(getattr(pieces[0], "info", None) or [])
+    mesh.qa_records = getattr(pieces[0], "qa_records", [])
+    mesh.time_values = getattr(pieces[0], "time_values", [])
+    return mesh
+
+
+def _read_one(filename, time_step=0):  # noqa: C901
     import netCDF4
 
     with netCDF4.Dataset(filename) as nc:
