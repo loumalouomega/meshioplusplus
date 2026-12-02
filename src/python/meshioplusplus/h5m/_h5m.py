@@ -11,6 +11,7 @@ from .. import __about__, _node_order
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._regions import Region
 
 # Element group (MOAB names it after its entity type and node count, WriteHDF5's
 # "%s%d") -> (meshio++ type, MOAB entity-type enum). Twin of kH5mTypes in h5m.cpp.
@@ -106,6 +107,7 @@ def read(filename):
             else _NO_START
         )
 
+    block_ranges = []  # (first handle, count, first global cell)
     for group, data in sorted(dset["elements"].items(), key=_start):
         if group not in _TYPES:
             raise ReadError(f"H5M: unknown element type {group}")
@@ -115,6 +117,11 @@ def read(filename):
             raise ReadError(f"H5M: {group}/connectivity has the wrong shape")
         # Note that the indices are off by 1 in h5m.
         conn = _node_order.to_meshio("h5m", meshio_type, conn - 1)
+        start = data["connectivity"].attrs.get("start_id")
+        if start is not None:
+            block_ranges.append(
+                (int(start), len(conn), sum(len(c.data) for c in cells))
+            )
         cells.append(CellBlock(meshio_type, conn))
         tags = {}
         if "tags" in data:
@@ -146,58 +153,151 @@ def read(filename):
                 arrays.append(tags[name])
         cell_data[name] = arrays
 
-    # The `sets` in H5M are special in that they represent a segration of data
-    # in the current file, particularly by a load balancer (Metis, Zoltan,
-    # etc.). This segregation has no equivalent in other data types, but is
-    # certainly worthwhile visualizing.
-    # Hence, we will translate the sets into cell data with the prefix "set::"
-    # here.
     field_data = {}
-    # TODO deal with sets
-    # if 'sets' in dset and 'contents' in dset['sets']:
-    #     # read sets
-    #     sets_contents = dset['sets']['contents'][()]
-    #     sets_list = dset['sets']['list'][()]
-    #     sets_tags = dset['sets']['tags']
-
-    #     cell_start_gid = conn.attrs['start_id']
-    #     cell_gids = cell_start_gid + elems['tags']['GLOBAL_ID'][()]
-    #     cell_end_gid = cell_start_gid + len(cell_gids) - 1
-    #     assert all(cell_gids == range(cell_start_gid, cell_end_gid + 1))
-
-    #     # create the sets
-    #     for key, value in sets_tags.items():
-    #         mod_key = 'set::' + key
-    #         cell_data[mod_key] = np.empty(len(cells), dtype=int)
-    #         end = 0
-    #         for k, row in enumerate(sets_list):
-    #             bits = _int_to_bool_list(row[3])
-    #             # is_owner = bits[0]
-    #             # is_unique = bits[1]
-    #             # is_ordered = bits[2]
-    #             is_range_compressed = bits[3]
-    #             if is_range_compressed:
-    #                 start_gids = sets_contents[end:row[0]+1:2]
-    #                 lengths = sets_contents[end+1:row[0]+1:2]
-    #                 for start_gid, length in zip(start_gids, lengths):
-    #                     end_gid = start_gid + length - 1
-    #                     if start_gid >= cell_start_gid and \
-    #                             end_gid <= cell_end_gid:
-    #                         i0 = start_gid - cell_start_gid
-    #                         i1 = end_gid - cell_start_gid + 1
-    #                         cell_data[mod_key][i0:i1] = value[k]
-    #                     else:
-    #                         # TODO deal with point data
-    #                         raise RuntimeError('')
-    #             else:
-    #                 gids = sets_contents[end:row[0]+1]
-    #                 cell_data[mod_key][gids - cell_start_gid] = value[k]
-
-    #             end = row[0] + 1
-
+    node_start = int(dset["nodes"]["coordinates"].attrs.get("start_id", 1))
+    regions = _set_regions(dset, node_start, len(points), block_ranges)
     return Mesh(
-        points, cells, point_data=point_data, cell_data=cell_data, field_data=field_data
+        points,
+        cells,
+        point_data=point_data,
+        cell_data=cell_data,
+        field_data=field_data,
+        regions=regions,
     )
+
+
+# Sets as regions: a DAGMC geometry set by its CATEGORY, a group by its NAME, a
+# Cubit-style set by its MATERIAL_SET, NEUMANN_SET or DIRICHLET_SET value.
+_GEOM_DIM = {"Vertex": 0, "Curve": 1, "Surface": 2, "Volume": 3}
+_RANGE_BIT = 0x8  # mhdf_SET_RANGE_BIT: contents are (start, count) handle pairs
+_CUBIT_SETS = (
+    ("MATERIAL_SET", "material_set"),
+    ("NEUMANN_SET", "neumann_set"),
+    ("DIRICHLET_SET", "dirichlet_set"),
+)
+
+
+def _sparse_tag(tags, name):
+    """``{set handle: value}`` of a sparse tag (``id_list`` and ``values``)."""
+    if name not in tags or "id_list" not in tags[name] or "values" not in tags[name]:
+        return {}
+    ids = np.asarray(tags[name]["id_list"][()]).astype(np.int64)
+    values = tags[name]["values"][()]
+    out = {}
+    for handle, value in zip(ids.tolist(), values):
+        if (
+            isinstance(value, np.void)
+            or getattr(value, "dtype", None) is not None
+            and (value.dtype.kind == "V")
+        ):
+            value = bytes(value).split(b"\0", 1)[0].decode("utf-8", "replace")
+        elif isinstance(value, bytes):
+            value = value.split(b"\0", 1)[0].decode("utf-8", "replace")
+        else:
+            value = np.asarray(value).ravel()[0].item()
+        out[handle] = value
+    return out
+
+
+def _set_regions(dset, node_start, num_points, block_ranges):
+    """The ``tstt/sets`` of a MOAB file as regions. Twin of ``h5m_set_regions``."""
+    if "sets" not in dset or "list" not in dset["sets"]:
+        return []
+    sets = dset["sets"]
+    table = np.asarray(sets["list"][()], dtype=np.int64).reshape(-1, 4)
+    if not len(table):
+        return []
+    set_start = int(sets["list"].attrs.get("start_id", 0))
+    contents = np.asarray(sets["contents"][()] if "contents" in sets else [], np.int64)
+    children = np.asarray(sets["children"][()] if "children" in sets else [], np.int64)
+
+    def span(column, k):
+        lo = int(table[k - 1, column]) + 1 if k else 0
+        return lo, int(table[k, column]) + 1
+
+    def handles(k):
+        lo, hi = span(0, k)
+        if lo > hi or hi > len(contents):
+            raise ReadError(f"H5M: set {set_start + k} names contents outside the file")
+        raw = contents[lo:hi]
+        if int(table[k, 3]) & _RANGE_BIT:
+            pairs = raw.reshape(-1, 2)
+            return np.concatenate(
+                [np.arange(a, a + n, dtype=np.int64) for a, n in pairs] or [[]]
+            ).astype(np.int64)
+        return raw
+
+    def classify(hs):
+        """(points, cells, sets) a set's handles name; others are ignored."""
+        pts = hs[(hs >= node_start) & (hs < node_start + num_points)] - node_start
+        cells = []
+        for first, count, offset in block_ranges:
+            hit = hs[(hs >= first) & (hs < first + count)]
+            cells.append(hit - first + offset)
+        cells = np.concatenate(cells) if cells else np.zeros(0, np.int64)
+        subs = hs[(hs >= set_start) & (hs < set_start + len(table))] - set_start
+        return pts, cells, subs
+
+    tags = dset["tags"] if "tags" in dset else {}
+    category = _sparse_tag(tags, "CATEGORY")
+    name = _sparse_tag(tags, "NAME")
+    gid = {}
+    if "tags" in sets and "GLOBAL_ID" in sets["tags"]:
+        ids = np.asarray(sets["tags"]["GLOBAL_ID"][()]).ravel()
+        gid = {set_start + k: int(v) for k, v in enumerate(ids[: len(table)])}
+    cubit = [(label, _sparse_tag(tags, tag)) for tag, label in _CUBIT_SETS]
+    direct = [classify(handles(k)) for k in range(len(table))]
+
+    def child_sets(k):
+        lo, hi = span(1, k)
+        hs = children[lo:hi] - set_start
+        return hs[(hs >= 0) & (hs < len(table))]
+
+    def cells_of(k, seen):
+        """A set's cells, with those of its member and (for a volume) child sets."""
+        if k in seen:
+            return np.zeros(0, np.int64)
+        seen.add(k)
+        parts = [direct[k][1]]
+        subs = list(direct[k][2])
+        if category.get(set_start + k) == "Volume":
+            subs += list(child_sets(k))
+        parts += [cells_of(int(c), seen) for c in subs]
+        return np.unique(np.concatenate(parts)) if parts else np.zeros(0, np.int64)
+
+    def points_of(k):
+        pts = [direct[k][0]] + [direct[int(c)][0] for c in direct[k][2]]
+        return np.unique(np.concatenate(pts))
+
+    regions = []
+    for k in range(len(table)):
+        handle = set_start + k
+        tag = gid.get(handle, -1)
+        cat = category.get(handle)
+        if cat in _GEOM_DIM:
+            dim = _GEOM_DIM[cat]
+            label = f"dagmc:{cat.lower()}:{tag}"
+            if dim == 0:
+                regions.append(Region(label, "point", points_of(k), dim=0, tag=tag))
+            else:
+                regions.append(
+                    Region(label, "cell", cells_of(k, set()), dim=dim, tag=tag)
+                )
+        elif cat == "Group" or (cat is None and handle in name):
+            label = name.get(handle, f"group:{tag}")
+            regions.append(Region(label, "cell", cells_of(k, set()), tag=tag))
+        for prefix, values in cubit:
+            if handle in values:
+                label = f"{prefix}:{values[handle]}"
+                if prefix == "dirichlet_set":
+                    regions.append(
+                        Region(label, "point", points_of(k), tag=values[handle])
+                    )
+                else:
+                    regions.append(
+                        Region(label, "cell", cells_of(k, set()), tag=values[handle])
+                    )
+    return regions
 
 
 def write(filename, mesh, add_global_ids=True, compression="gzip", compression_opts=4):

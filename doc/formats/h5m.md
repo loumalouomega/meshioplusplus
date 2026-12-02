@@ -73,7 +73,7 @@ MOAB element-type enum values (stored as the `element_type` attribute): `Edge=1,
 
 ## Quirks & limitations
 
-- MOAB entity sets (`tstt/sets`: material, Neumann and Dirichlet sets, DAGMC volumes and surfaces) and sparse tags are **not read**, and the writer leaves the sets group empty (roadmap 2.3.10.2).
+- MOAB entity sets (`tstt/sets`) are read as regions, in both engines: a DAGMC geometry set by its `CATEGORY` as `dagmc:<vertex|curve|surface|volume>:<GLOBAL_ID>` (a point region for a vertex, a cell region of its elements otherwise, `dim` 0 to 3, `tag` the set's `GLOBAL_ID`; a volume holds its child surfaces' triangles), a group by its `NAME` (`mat:fuel`, `temp:300`, ..., the cells of its member sets, kept when empty), and a set tagged `MATERIAL_SET`, `NEUMANN_SET` or `DIRICHLET_SET` as `material_set:<v>`, `neumann_set:<v>` (cells) or `dirichlet_set:<v>` (points). Range-compressed and listed contents are both read. Checked against the DAGMC models of OpenMC's regression tests (every triangle in exactly one surface, both engines alike). The writer still leaves the sets group empty, and other sparse tags are not read (roadmap 2.3.10.2).
 - Indices are 1-based in the file; `+1`/`-1` applied on write/read.
 - All-1-based `start_id` attributes track a running global-id counter shared across nodes and every element block.
 

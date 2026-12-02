@@ -258,12 +258,12 @@ Each is the parity decision's "unwritten feature" if the format can hold it; whe
 
 #### 2.3.10 MOAB H5M sets, element tags and DAGMC conventions
 
-Neutronics, fusion and multiphysics workflows (OpenMC / DAGMC, MCNP, Shift, MOAB, NekRS-MOAB) exchange `.h5m` files whose material volumes, boundary surfaces and per-cell tallies live in MOAB entity sets and element tags; meshio++ reads and writes the element types and dense tags, and drops the sets. **M**
+Neutronics, fusion and multiphysics workflows (OpenMC / DAGMC, MCNP, Shift, MOAB, NekRS-MOAB) exchange `.h5m` files whose material volumes, boundary surfaces and per-cell tallies live in MOAB entity sets and element tags; meshio++ reads and writes the element types and dense tags, and reads the sets as regions. **M**
 
-- **State today.** `src/cpp/src/formats/h5m.cpp` and `src/python/meshioplusplus/h5m/_h5m.py` read and write the linear and quadratic MOAB element types (through the node-ordering registry's `h5m` tables) and dense node and element tags as point and cell data, in both engines. `tstt/sets` is still not read (the reader stops after the element groups), and the writer emits an empty `tstt/sets` group.
+- **State today.** `src/cpp/src/formats/h5m.cpp` and `src/python/meshioplusplus/h5m/_h5m.py` read and write the linear and quadratic MOAB element types (through the node-ordering registry's `h5m` tables) and dense node and element tags as point and cell data, in both engines. `tstt/sets` is read as regions; the writer still emits an empty `tstt/sets` group.
 - **Reuse.** `h5::` helpers (`detail/hdf5_util.hpp`), `write_tag_dataset` (`h5m.cpp` line 97), and the [node-ordering registry](./node_ordering.md) for quadratic MOAB types (`Tri6`, `Quad8`/`9`, `Tet10`, `Hex20`/`27`, `Prism15`, `Pyramid13`).
 - **Steps.**
-  - **2.3.10.2 Entity sets and DAGMC metadata.** Read and write `tstt/sets/{list,contents,parents,children}` and set tags (`MATERIAL_SET`, `NEUMANN_SET`, `DIRICHLET_SET`, `GEOM_DIMENSION`, `CATEGORY`, `NAME`, `GLOBAL_ID`) as named `Region`s (using `start_id` ranges to map MOAB entity handles back to 0-based global cell/point indices), preserving DAGMC volume/surface hierarchy through 8.5 when available. *Verify first* against a real MOAB/DAGMC `.h5m` from OpenMC's public test suite†. **M**
+  - **2.3.10.2 Entity sets and DAGMC metadata: remaining.** Sets are read as regions in both engines (DAGMC geometry sets by `CATEGORY`, groups by `NAME`, Cubit-style material, Neumann and Dirichlet sets; checked against OpenMC's DAGMC regression models). Still open: writing the regions back as sets with their tags (`tstt/sets/{list,contents,children,parents}`, sparse `CATEGORY`/`NAME`, the parent and child links of a volume), the volume senses (`GEOM_SENSE_2`), and the hierarchy through 8.5. **M**
 - **Done when.** A DAGMC `.h5m` volume/surface model round-trips its material/boundary sets in both engines, and MOAB's `mbsize`† reports the same entity, tag and set counts on the written file.
 
 ### 2.4 New formats {#new-formats}

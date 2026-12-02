@@ -22,6 +22,10 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstring>
+#include <cctype>
+#include <set>
+#include <functional>
+#include <array>
 #include <limits>
 #include <map>
 #include <string>
@@ -145,6 +149,232 @@ NDArray h5m_zero_rows(DType Dt, std::vector<std::size_t> Shape, std::size_t Rows
     return out;
 }
 
+// --- sets as regions ------------------------------------------------------------
+
+/// One element group's handles: the first, how many, and the global cell index
+/// of its first cell in the mesh read.
+struct H5mBlockRange {
+    std::int64_t mFirst;
+    std::int64_t mCount;
+    std::int64_t mOffset;
+};
+
+std::vector<std::int64_t> h5m_ints(hid_t Loc, const std::string& rName) {
+    std::vector<std::int64_t> out;
+    if (!h5::exists(Loc, rName))
+        return out;
+    const NDArray a = h5::read_dataset(Loc, rName);
+    const detail::Int64View v(a);
+    out.resize(a.Size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = v[i];
+    return out;
+}
+
+/// A sparse set tag (`tstt/tags/<name>/id_list` and `values`) as handle -> value:
+/// a string for an opaque or fixed-string tag (cut at its first NUL), else the
+/// first number, printed. Twin of `_sparse_tag`.
+std::map<std::int64_t, std::string> h5m_sparse_tag(hid_t Tags, const std::string& rName,
+                                                   std::map<std::int64_t, std::int64_t>* pInts) {
+    std::map<std::int64_t, std::string> out;
+    if (!h5::exists(Tags, rName))
+        return out;
+    h5::Hid g = h5::open_group(Tags, rName);
+    if (!h5::exists(g, "id_list") || !h5::exists(g, "values"))
+        return out;
+    const std::vector<std::int64_t> ids = h5m_ints(g, "id_list");
+    h5::Hid d(H5Dopen2(g, "values", H5P_DEFAULT), H5Dclose);
+    h5::Hid type(H5Dget_type(d), H5Tclose);
+    const H5T_class_t cls = H5Tget_class(type);
+    if (cls == H5T_OPAQUE || cls == H5T_STRING) {
+        const std::size_t width = H5Tget_size(type);
+        h5::Hid space(H5Dget_space(d), H5Sclose);
+        const auto n = static_cast<std::size_t>(H5Sget_simple_extent_npoints(space));
+        if (width == 0 || n != ids.size() || H5Tis_variable_str(type) > 0)
+            return out;
+        std::vector<char> buf(n * width);
+        if (H5Dread(d, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
+            throw ReadError("H5M: cannot read the values of tag " + rName);
+        for (std::size_t i = 0; i < n; ++i) {
+            const char* at = buf.data() + (i * width);
+            out[ids[i]] = std::string(at, strnlen(at, width));
+        }
+        return out;
+    }
+    const std::vector<std::int64_t> values = h5m_ints(g, "values");
+    if (values.size() < ids.size() || ids.empty())
+        return out;
+    const std::size_t per = values.size() / ids.size();
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        out[ids[i]] = std::to_string(values[i * per]);
+        if (pInts)
+            (*pInts)[ids[i]] = values[i * per];
+    }
+    return out;
+}
+
+/// The `tstt/sets` of a MOAB file as regions: a DAGMC geometry set by its
+/// `CATEGORY` (`dagmc:<category>:<GLOBAL_ID>`; a volume holds its child surfaces'
+/// cells), a group by its `NAME` (the cells of its member sets), and a set
+/// tagged `MATERIAL_SET`, `NEUMANN_SET` or `DIRICHLET_SET` as
+/// `<tag lowercase>:<value>`. Twin of `_set_regions` in `h5m/_h5m.py`.
+std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int64_t NumPoints,
+                                    const std::vector<H5mBlockRange>& rBlocks) {
+    std::vector<Region> regions;
+    if (!h5::exists(Tstt, "sets") || !h5::exists(Tstt, "sets/list"))
+        return regions;
+    h5::Hid sets = h5::open_group(Tstt, "sets");
+    const std::vector<std::int64_t> table = h5m_ints(sets, "list");
+    const std::size_t nsets = table.size() / 4;
+    if (nsets == 0)
+        return regions;
+    std::int64_t set_start = 0;
+    {
+        h5::Hid list(H5Dopen2(sets, "list", H5P_DEFAULT), H5Dclose);
+        if (h5::has_attr(list, "start_id"))
+            set_start = h5::read_attr_int(list, "start_id");
+    }
+    const std::vector<std::int64_t> contents = h5m_ints(sets, "contents");
+    const std::vector<std::int64_t> children = h5m_ints(sets, "children");
+    const auto span = [&](std::size_t Column, std::size_t K) {
+        const std::int64_t lo = K ? table[((K - 1) * 4) + Column] + 1 : 0;
+        return std::make_pair(lo, table[(K * 4) + Column] + 1);
+    };
+    struct Direct {
+        std::vector<std::int64_t> mPoints, mCells, mSets;
+    };
+    std::vector<Direct> direct(nsets);
+    for (std::size_t k = 0; k < nsets; ++k) {
+        const auto [lo, hi] = span(0, k);
+        if (lo > hi || hi > static_cast<std::int64_t>(contents.size()) || lo < 0)
+            throw ReadError("H5M: set " + std::to_string(set_start + static_cast<std::int64_t>(k)) +
+                            " names contents outside the file");
+        std::vector<std::int64_t> hs;
+        if (table[(k * 4) + 3] & 0x8) {  // mhdf_SET_RANGE_BIT: (start, count) pairs
+            for (std::int64_t i = lo; i + 1 < hi; i += 2) {
+                const std::int64_t first = contents[static_cast<std::size_t>(i)];
+                const std::int64_t count = contents[static_cast<std::size_t>(i + 1)];
+                if (count < 0 || count > (std::int64_t{1} << 40))
+                    throw ReadError("H5M: a set's range is implausible");
+                for (std::int64_t h = first; h < first + count; ++h)
+                    hs.push_back(h);
+            }
+        } else {
+            hs.assign(contents.begin() + lo, contents.begin() + hi);
+        }
+        Direct& d = direct[k];
+        for (const std::int64_t h : hs) {
+            if (h >= NodeStart && h < NodeStart + NumPoints) {
+                d.mPoints.push_back(h - NodeStart);
+            } else if (h >= set_start && h < set_start + static_cast<std::int64_t>(nsets)) {
+                d.mSets.push_back(h - set_start);
+            } else {
+                for (const H5mBlockRange& b : rBlocks)
+                    if (h >= b.mFirst && h < b.mFirst + b.mCount)
+                        d.mCells.push_back(h - b.mFirst + b.mOffset);
+            }
+        }
+    }
+    std::map<std::int64_t, std::string> category, name;
+    std::array<std::map<std::int64_t, std::int64_t>, 3> cubit;
+    static constexpr const char* kCubit[3][2] = {{"MATERIAL_SET", "material_set"},
+                                                 {"NEUMANN_SET", "neumann_set"},
+                                                 {"DIRICHLET_SET", "dirichlet_set"}};
+    if (h5::exists(Tstt, "tags")) {
+        h5::Hid tags = h5::open_group(Tstt, "tags");
+        category = h5m_sparse_tag(tags, "CATEGORY", nullptr);
+        name = h5m_sparse_tag(tags, "NAME", nullptr);
+        for (std::size_t c = 0; c < 3; ++c)
+            h5m_sparse_tag(tags, kCubit[c][0], &cubit[c]);
+    }
+    std::vector<std::int64_t> gid(nsets, -1);
+    if (h5::exists(sets, "tags/GLOBAL_ID")) {
+        h5::Hid stags = h5::open_group(sets, "tags");
+        const std::vector<std::int64_t> ids = h5m_ints(stags, "GLOBAL_ID");
+        for (std::size_t k = 0; k < nsets && k < ids.size(); ++k)
+            gid[k] = ids[k];
+    }
+    const auto category_of = [&](std::size_t K) -> std::string {
+        const auto it = category.find(set_start + static_cast<std::int64_t>(K));
+        return it == category.end() ? std::string() : it->second;
+    };
+    std::function<void(std::size_t, std::set<std::size_t>&, std::set<std::int64_t>&)> cells_of =
+        [&](std::size_t K, std::set<std::size_t>& rSeen, std::set<std::int64_t>& rOut) {
+            if (!rSeen.insert(K).second)
+                return;
+            rOut.insert(direct[K].mCells.begin(), direct[K].mCells.end());
+            std::vector<std::int64_t> subs = direct[K].mSets;
+            if (category_of(K) == "Volume") {
+                const auto [lo, hi] = span(1, K);
+                for (std::int64_t i = std::max<std::int64_t>(lo, 0);
+                     i < hi && i < static_cast<std::int64_t>(children.size()); ++i) {
+                    const std::int64_t c = children[static_cast<std::size_t>(i)] - set_start;
+                    if (c >= 0 && c < static_cast<std::int64_t>(nsets))
+                        subs.push_back(c);
+                }
+            }
+            for (const std::int64_t c : subs)
+                cells_of(static_cast<std::size_t>(c), rSeen, rOut);
+        };
+    const auto make = [](const std::string& rName, RegionKind Kind, int Dim, std::int64_t Tag,
+                         const std::set<std::int64_t>& rEntries) {
+        NDArray a(DType::Int64, {rEntries.size()});
+        std::copy(rEntries.begin(), rEntries.end(), a.As<std::int64_t>());
+        return Region(rName, Kind, Dim, Tag, std::move(a));
+    };
+    const auto points_of = [&](std::size_t K) {
+        std::set<std::int64_t> out(direct[K].mPoints.begin(), direct[K].mPoints.end());
+        for (const std::int64_t c : direct[K].mSets)
+            out.insert(direct[static_cast<std::size_t>(c)].mPoints.begin(),
+                       direct[static_cast<std::size_t>(c)].mPoints.end());
+        return out;
+    };
+    static const std::map<std::string, int> kGeomDim = {
+        {"Vertex", 0}, {"Curve", 1}, {"Surface", 2}, {"Volume", 3}};
+    for (std::size_t k = 0; k < nsets; ++k) {
+        const std::int64_t handle = set_start + static_cast<std::int64_t>(k);
+        const std::string cat = category_of(k);
+        const auto geom = kGeomDim.find(cat);
+        std::string lower = cat;
+        for (char& ch : lower)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (geom != kGeomDim.end()) {
+            const std::string label = "dagmc:" + lower + ":" + std::to_string(gid[k]);
+            if (geom->second == 0) {
+                regions.push_back(make(label, RegionKind::Point, 0, gid[k], points_of(k)));
+            } else {
+                std::set<std::size_t> seen;
+                std::set<std::int64_t> cells;
+                cells_of(k, seen, cells);
+                regions.push_back(make(label, RegionKind::Cell, geom->second, gid[k], cells));
+            }
+        } else if (cat == "Group" || (cat.empty() && name.count(handle))) {
+            const auto it = name.find(handle);
+            const std::string label =
+                it != name.end() ? it->second : "group:" + std::to_string(gid[k]);
+            std::set<std::size_t> seen;
+            std::set<std::int64_t> cells;
+            cells_of(k, seen, cells);
+            regions.push_back(make(label, RegionKind::Cell, -1, gid[k], cells));
+        }
+        for (std::size_t c = 0; c < 3; ++c) {
+            const auto it = cubit[c].find(handle);
+            if (it == cubit[c].end())
+                continue;
+            const std::string label = std::string(kCubit[c][1]) + ":" + std::to_string(it->second);
+            if (c == 2) {
+                regions.push_back(make(label, RegionKind::Point, -1, it->second, points_of(k)));
+            } else {
+                std::set<std::size_t> seen;
+                std::set<std::int64_t> cells;
+                cells_of(k, seen, cells);
+                regions.push_back(make(label, RegionKind::Cell, -1, it->second, cells));
+            }
+        }
+    }
+    return regions;
+}
+
 // The MOAB element-type enum (h5py's special_dtype(enum=...)).
 h5::Hid make_elem_enum() {
     h5::Hid t(H5Tenum_create(H5T_NATIVE_INT), H5Tclose);
@@ -233,6 +463,7 @@ Mesh read_h5m(const std::string& rPath) {
             mesh.AddPointData(name, h5::read_dataset(tags, name));
     }
 
+    std::vector<H5mBlockRange> block_ranges;
     if (h5::exists(tstt, "elements")) {
         h5::Hid elements = h5::open_group(tstt, "elements");
         // Dense element tags, per block in block order: a tag one block lacks is
@@ -266,6 +497,12 @@ Mesh read_h5m(const std::string& rPath) {
                                                          cell_type_from_name(type->mMeshio))))
                 throw ReadError("H5M: " + group + "/connectivity has the wrong shape");
             // h5m indices are 1-based.
+            if (start != std::numeric_limits<std::int64_t>::max()) {
+                std::int64_t offset = 0;
+                for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
+                    offset += static_cast<std::int64_t>(mesh.Cells(b).NumCells());
+                block_ranges.push_back({start, static_cast<std::int64_t>(raw.Shape()[0]), offset});
+            }
             mesh.AddCellBlock(type->mMeshio,
                               h5m_shift_conn(raw, -1, order ? &order->mToMeshio : nullptr, true));
             block_rows.push_back(raw.Shape()[0]);
@@ -300,7 +537,14 @@ Mesh read_h5m(const std::string& rPath) {
             mesh.AddCellData(name, std::move(per_block));
         }
     }
-    // Sets (tstt/sets) are not read.
+    {
+        h5::Hid coords(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        const std::int64_t node_start =
+            h5::has_attr(coords, "start_id") ? h5::read_attr_int(coords, "start_id") : 1;
+        for (Region& region : h5m_set_regions(
+                 tstt, node_start, static_cast<std::int64_t>(mesh.NumPoints()), block_ranges))
+            mesh.AddRegion(std::move(region));
+    }
 
     return mesh;
 }

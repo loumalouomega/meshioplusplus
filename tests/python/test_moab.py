@@ -144,3 +144,86 @@ def test_engines_agree(tmp_path):
         for k in a.cell_data:
             for x, y in zip(a.cell_data[k], b.cell_data[k]):
                 np.testing.assert_array_equal(x, y)
+
+
+def _dagmc_file(path):
+    """A DAGMC-shaped model in MOAB's set layout: two triangles, each its own
+    surface set (one range-compressed, one listed), a volume whose children are
+    both surfaces, a group naming the volume ``mat:steel`` and a vertex set; the
+    CATEGORY and NAME tags sparse and opaque (32 bytes), GLOBAL_ID dense."""
+    mesh = meshioplusplus.Mesh(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        [("triangle", [[0, 1, 2], [1, 3, 2]])],
+    )
+    meshioplusplus.h5m.write(path, mesh)
+    with h5py.File(path, "a") as f:
+        tstt = f["tstt"]
+        tri0 = int(tstt["elements/Tri3/connectivity"].attrs["start_id"])
+        del tstt["sets"]
+        sets = tstt.create_group("sets")
+        start = int(tstt.attrs["max_id"]) + 1
+        surf_a, surf_b, vol, group, vertex = range(start, start + 5)
+        contents = [
+            tri0,
+            1,
+            tri0 + 1,
+            vol,
+            1,
+        ]  # range pair; list; group's volume; node 1
+        # end indices (inclusive) of contents, children, parents; flags (8: ranges)
+        table = [
+            [1, -1, -1, 8],
+            [2, -1, -1, 2],
+            [2, 1, -1, 2],
+            [3, 1, -1, 2],
+            [4, 1, -1, 2],
+        ]
+        lst = sets.create_dataset("list", data=np.asarray(table, dtype=np.int64))
+        lst.attrs["start_id"] = np.int64(start)
+        sets.create_dataset("contents", data=np.asarray(contents, dtype=np.uint64))
+        sets.create_dataset("children", data=np.asarray([surf_a, surf_b], np.uint64))
+        sets.create_dataset("parents", data=np.zeros(0, np.uint64))
+        sets.create_group("tags").create_dataset(
+            "GLOBAL_ID", data=np.asarray([10, 11, 1, 7, 3], np.int32)
+        )
+        opaque = np.dtype("V32")
+
+        def sparse(name, ids, values):
+            g = tstt["tags"].create_group(name)
+            g.attrs["class"] = np.int32(1)
+            g["type"] = opaque
+            g.create_dataset("id_list", data=np.asarray(ids, np.uint64))
+            g.create_dataset(
+                "values",
+                data=np.asarray([v.encode().ljust(32, b"\0") for v in values], opaque),
+            )
+
+        sparse(
+            "CATEGORY",
+            [surf_a, surf_b, vol, group, vertex],
+            ["Surface", "Surface", "Volume", "Group", "Vertex"],
+        )
+        sparse("NAME", [group], ["mat:steel"])
+        tstt.attrs["max_id"] = np.uint64(vertex)
+    return path
+
+
+@pytest.mark.parametrize("name, read, write", _engines(), ids=lambda v: str(v)[:6])
+def test_dagmc_sets_are_regions(tmp_path, name, read, write):
+    mesh = read(_dagmc_file(tmp_path / "dagmc.h5m"))
+    regions = {r.name: r for r in mesh.regions}
+    assert sorted(regions) == [
+        "dagmc:surface:10",
+        "dagmc:surface:11",
+        "dagmc:vertex:3",
+        "dagmc:volume:1",
+        "mat:steel",
+    ]
+    assert regions["dagmc:surface:10"].entries.tolist() == [0]
+    assert regions["dagmc:surface:11"].entries.tolist() == [1]
+    assert (regions["dagmc:surface:11"].dim, regions["dagmc:surface:11"].tag) == (2, 11)
+    assert sorted(regions["dagmc:volume:1"].entries.tolist()) == [0, 1]
+    assert sorted(regions["mat:steel"].entries.tolist()) == [0, 1]
+    assert regions["mat:steel"].tag == 7
+    assert regions["dagmc:vertex:3"].kind == "point"
+    assert regions["dagmc:vertex:3"].entries.tolist() == [0]
