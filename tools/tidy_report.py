@@ -25,29 +25,50 @@ DEFAULT_CHECKS = "-*,performance-*"
 DIAGNOSTIC = re.compile(r"^(.*):(\d+):(\d+): (warning|error): (.*?) \[([^\]]+)\]$")
 
 
+def clang_tidy_sections() -> tuple[str, dict[str, str]]:
+    """``(Checks, CheckOptions)`` of the repository ``.clang-tidy``.
+
+    A reader for the two shapes that file uses (a folded ``Checks: >`` block or a quoted
+    string, and indented ``key: value`` options), so the runner needs no YAML package.
+    """
+    path = ROOT / ".clang-tidy"
+    if not path.is_file():
+        return "", {}
+    checks: list[str] = []
+    options: dict[str, str] = {}
+    section = ""
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith("#") or line == "---":
+            continue
+        if not raw[0].isspace():
+            key, _, value = line.partition(":")
+            section = key.strip()
+            value = value.strip()
+            if section == "Checks" and value not in ("", ">", "|"):
+                checks.append(value.strip("'\""))
+            continue
+        item = line.strip()
+        if section == "Checks":
+            checks.append(item)
+        elif section == "CheckOptions":
+            key, _, value = item.partition(":")
+            options[key.strip()] = value.strip().strip("'\"")
+    return "".join("".join(checks).split()), options
+
+
+def config_checks() -> str:
+    """The ``Checks`` expression of the repository ``.clang-tidy`` on one line."""
+    return clang_tidy_sections()[0]
+
+
 def check_options() -> list[dict[str, str]]:
     """``CheckOptions`` of the repository ``.clang-tidy`` (naming rules, thresholds).
 
     Only the options are taken from the file: ``Checks`` stays under the caller's control
     so a family can be audited alone.
     """
-    path = ROOT / ".clang-tidy"
-    if not path.is_file():
-        return []
-    import yaml  # PyYAML ships with pre-commit; the runner needs it only here
-
-    options = (yaml.safe_load(path.read_text()) or {}).get("CheckOptions") or {}
-    if isinstance(options, dict):
-        return [{"key": str(k), "value": str(v)} for k, v in sorted(options.items())]
-    return [{"key": str(o["key"]), "value": str(o["value"])} for o in options]
-
-
-def config_checks() -> str:
-    """The ``Checks`` expression of the repository ``.clang-tidy`` on one line."""
-    import yaml
-
-    text = (ROOT / ".clang-tidy").read_text(encoding="utf-8")
-    return "".join(str(yaml.safe_load(text)["Checks"]).split())
+    return [{"key": k, "value": v} for k, v in sorted(clang_tidy_sections()[1].items())]
 
 
 def tidy_config(checks: str = DEFAULT_CHECKS) -> dict:

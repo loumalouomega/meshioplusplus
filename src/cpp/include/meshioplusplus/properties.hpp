@@ -48,6 +48,7 @@
  */
 
 // System includes
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
