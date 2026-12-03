@@ -112510,8 +112510,8 @@ MmgSavedHandler* mmg_saved(unsigned char* pStorage) {
 }  // namespace
 
 AnnotatedMutex& mmg_mutex() {
-    static AnnotatedMutex sMutex;
-    return sMutex;
+    static AnnotatedMutex mutex;
+    return mutex;
 }
 
 MmgCallGuard::MmgCallGuard() : mLock(mmg_mutex()) {
