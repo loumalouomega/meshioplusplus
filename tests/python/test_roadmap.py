@@ -74,3 +74,35 @@ def test_section_links_resolve():
     }
     cited = {m for line in LINES for m in re.findall(r"§(\d+)", line)}
     assert cited <= sections, cited - sections
+
+
+def _roadmap_anchors():
+    anchors = set()
+    for line in LINES:
+        if not line.startswith("#"):
+            continue
+        explicit = re.search(r"\{#([a-z0-9_-]+)\}\s*$", line)
+        if explicit:
+            anchors.add(explicit.group(1))
+            text = line[: explicit.start()]
+        else:
+            text = line
+        heading = re.sub(r"^#+\s*", "", text).strip().lower()
+        slug = re.sub(r"[^\w\s-]", "", heading)
+        slug = re.sub(r"[\s]+", "-", slug).strip("-")
+        if slug:
+            anchors.add(slug)
+    return anchors
+
+
+def test_doc_roadmap_anchors_resolve():
+    anchors = _roadmap_anchors()
+    broken = []
+    link_re = re.compile(r"roadmap\.md#([a-z0-9_-]+)")
+    for md in sorted((REPO / "doc").rglob("*.md")):
+        text = md.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for anchor in link_re.findall(line):
+                if anchor not in anchors:
+                    broken.append((str(md.relative_to(REPO)), lineno, anchor))
+    assert broken == [], f"broken roadmap.md anchors in doc/: {broken}"

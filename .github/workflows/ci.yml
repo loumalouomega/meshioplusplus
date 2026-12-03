@@ -72,6 +72,19 @@ jobs:
             "no modified files to format"*|"clang-format did not modify any files"*|"") echo "formatting is clean" ;;
             *) echo "$out"; echo "::error::run git clang-format on your changes"; exit 1 ;;
           esac
+      - name: Python typecheck (mypy --strict, roadmap 3.7.3)
+        run: |
+          pip install --quiet mypy numpy
+          mypy --follow-imports=silent --strict \
+            src/python/meshioplusplus/__about__.py \
+            src/python/meshioplusplus/__init__.py \
+            src/python/meshioplusplus/_mesh.py \
+            src/python/meshioplusplus/_helpers.py \
+            src/python/meshioplusplus/_fallback.py \
+            src/python/meshioplusplus/_shims.py \
+            src/python/meshioplusplus/_files.py \
+            src/python/meshioplusplus/_vtk_codecs.py \
+            tests/python/typing/usage.py
 
   cpp-tests:
     name: C++ tests (${{ matrix.mesh }} mesh / ${{ matrix.parallel }})
@@ -337,13 +350,12 @@ jobs:
 
   # --------------------------------------------------------------------------
   # ThreadSanitizer on the THREADS pool backend (roadmap 3.9.1): catches data
-  # races that determinism hashes can miss. Advisory until the first green run.
+  # races that determinism hashes can miss.
   # --------------------------------------------------------------------------
   cpp-tsan:
     name: C++ tests (TSan, ${{ matrix.backend }})
     needs: [lint]
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -403,15 +415,12 @@ jobs:
     name: C++ tests (hardened ${{ matrix.name }})
     needs: [lint]
     runs-on: ubuntu-24.04
-    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: "libstdc++", cc: gcc, cxx: g++, flags: "", experimental: false }
-          # libc++ 18 (Ubuntu 24.04) lacks std::atomic_ref, among other things
-          # (roadmap 3.9.3): advisory until the core builds with it.
-          - { name: "libc++", cc: clang, cxx: clang++, flags: "-stdlib=libc++", experimental: true }
+          - { name: "libstdc++", cc: gcc, cxx: g++, flags: "" }
+          - { name: "libc++", cc: clang, cxx: clang++, flags: "-stdlib=libc++" }
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -469,29 +478,27 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   # --------------------------------------------------------------------------
-  # Which compilers build the core (roadmap 3.15.4). The repository states no
-  # minimum anywhere but the Spack recipe's `conflicts` below GCC 10, so the
-  # floor is decided by building: the lowest leg that passes is what
-  # doc/installation.md and the README state. Advisory until that is recorded;
-  # then the lowest leg becomes required and the newest ones stay advisory.
+  # Which compilers build the core (roadmap 3.15.4). The documented floor is
+  # GCC 11 and Clang 16 (stated in doc/installation.md and README.md); the floor
+  # and current legs are required, while the newest GCC leg stays advisory.
   # ubuntu-24.04 packages all of these, so no containers are needed.
   # --------------------------------------------------------------------------
   compiler-matrix:
     name: Compiler ${{ matrix.cxx }}
     needs: [lint]
     runs-on: ubuntu-24.04
-    continue-on-error: true
+    continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { cc: gcc-11, cxx: g++-11, pkgs: "gcc-11 g++-11" }
-          - { cc: gcc-12, cxx: g++-12, pkgs: "gcc-12 g++-12" }
-          - { cc: gcc-13, cxx: g++-13, pkgs: "gcc-13 g++-13" }
-          - { cc: gcc-14, cxx: g++-14, pkgs: "gcc-14 g++-14" }
-          - { cc: clang-16, cxx: clang++-16, pkgs: "clang-16 libstdc++-13-dev" }
-          - { cc: clang-17, cxx: clang++-17, pkgs: "clang-17 libstdc++-13-dev" }
-          - { cc: clang-18, cxx: clang++-18, pkgs: "clang-18 libstdc++-13-dev" }
+          - { cc: gcc-11, cxx: g++-11, pkgs: "gcc-11 g++-11", experimental: false }
+          - { cc: gcc-12, cxx: g++-12, pkgs: "gcc-12 g++-12", experimental: false }
+          - { cc: gcc-13, cxx: g++-13, pkgs: "gcc-13 g++-13", experimental: false }
+          - { cc: gcc-14, cxx: g++-14, pkgs: "gcc-14 g++-14", experimental: true }
+          - { cc: clang-16, cxx: clang++-16, pkgs: "clang-16 libstdc++-13-dev", experimental: false }
+          - { cc: clang-17, cxx: clang++-17, pkgs: "clang-17 libstdc++-13-dev", experimental: false }
+          - { cc: clang-18, cxx: clang++-18, pkgs: "clang-18 libstdc++-13-dev", experimental: false }
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -602,6 +609,104 @@ jobs:
           path: |
             warnings.log
             warnings.uniq
+
+  # --------------------------------------------------------------------------
+  # MSVC /W4 warning count (roadmap 3.6.2): advisory until the Windows leg
+  # reaches zero and moves to /W4 /WX.
+  # --------------------------------------------------------------------------
+  warnings-msvc:
+    name: Compiler warnings (msvc)
+    needs: [lint]
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: Configure
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DMESHIOPLUSPLUS_WARNINGS=ON
+          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
+          -DMESHIOPLUSPLUS_BUILD_C_API=ON
+          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
+          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
+          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
+          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+      - name: Build, keeping MSVC output
+        shell: bash
+        run: |
+          cmake --build build --config Release --parallel 2>&1 | tee warnings.log
+          grep -i 'warning C[0-9]' warnings.log | sort -u > warnings.uniq || true
+          echo "### Warnings (msvc): $(wc -l < warnings.uniq) distinct" >> "$GITHUB_STEP_SUMMARY"
+          grep -oE 'warning C[0-9]+' warnings.uniq | sort | uniq -c | sort -rn >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: warnings-msvc
+          path: |
+            warnings.log
+            warnings.uniq
+
+  # --------------------------------------------------------------------------
+  # Python extension under AddressSanitizer (roadmap 3.9.2): exercises the
+  # pybind11 / NumPy capsule bridge (bindings/python/np_conversions.hpp) under
+  # ASan with LD_PRELOAD and detect_leaks=0.
+  # --------------------------------------------------------------------------
+  python-asan:
+    name: Python extension (ASan)
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - name: Set up ccache
+        uses: hendrikmuhs/ccache-action@e91f31892a1d1b8c44424b1a94c0b7f52d337168 # v1.2
+        with:
+          key: python-asan
+          max-size: 300M
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Clang and native libraries
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev libbz2-dev pkg-config ninja-build
+      - name: Build Python extension with ASan
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_ARGS: "-DMESHIOPLUSPLUS_SANITIZE=address -DMESHIOPLUSPLUS_SANITIZE_PYTHON=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ -DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF"
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest numpy rich
+          pip install --no-build-isolation --no-deps -e .
+      - name: Run fast Python tests targeting np_conversions under ASan
+        run: |
+          ASAN_RT=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
+          LD_PRELOAD="$ASAN_RT" ASAN_OPTIONS=detect_leaks=0 \
+            pytest tests/python/test_mesh.py tests/python/test_regions.py \
+                   tests/python/test_ragged.py tests/python/test_vtk.py \
+                   tests/python/test_stl.py tests/python/test_off.py \
+                   tests/python/test_clean.py tests/python/test_transform.py
 
   # --------------------------------------------------------------------------
   # Narrowing conversions in the readers and writers (roadmap 3.19.1): Clang's
@@ -957,6 +1062,57 @@ jobs:
             echo "::error::Incompatible C API ABI change vs $base_ref without MIO_VERSION_MAJOR bump (abidiff exit $rc)"
             exit 1
           fi
+      - name: Shared core C++ ABI diff against base (roadmap 3.13.2)
+        if: matrix.shared == 'ON' && matrix.default_backend == 'MESHIO'
+        continue-on-error: true
+        run: |
+          set -eu
+          if [ -n "${{ github.base_ref }}" ]; then
+            git fetch --depth=1 origin "${{ github.base_ref }}"
+            base_ref=$(git merge-base HEAD FETCH_HEAD || echo FETCH_HEAD)
+          else
+            base_ref=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || true)
+          fi
+          if [ -z "$base_ref" ]; then
+            echo "No base ref found; skipping core abidiff."
+            exit 0
+          fi
+          head_so=$(readlink -f inst/lib/libmeshioplusplus_core_meshio.so)
+          git worktree add --detach /tmp/abi-core-base "$base_ref"
+          trap 'git worktree remove --force /tmp/abi-core-base 2>/dev/null || true' EXIT
+          cmake -S /tmp/abi-core-base -B /tmp/abi-core-base-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+            -DMESHIOPLUSPLUS_INSTALL_CPP=ON \
+            -DMESHIOPLUSPLUS_INSTALL_CPP_BACKENDS=MESHIO \
+            -DBUILD_SHARED_LIBS=ON \
+            -DMESHIOPLUSPLUS_MESH_BACKEND=MESHIO
+          cmake --build /tmp/abi-core-base-build --target meshioplusplus_core_meshio
+          base_so=$(readlink -f /tmp/abi-core-base-build/libmeshioplusplus_core_meshio.so)
+          cat > /tmp/core_cpp.abignore <<'EOF'
+          [suppress_type]
+            name_regexp = ^meshioplusplus::detail::
+          [suppress_function]
+            name_regexp = ^meshioplusplus::detail::
+          [suppress_variable]
+            name_regexp = ^meshioplusplus::detail::
+          EOF
+          set +e
+          abidiff --no-added-syms --no-unreferenced-symbols \
+            --suppressions /tmp/core_cpp.abignore \
+            --headers-dir1 /tmp/abi-core-base/src/cpp/include \
+            --headers-dir2 src/cpp/include \
+            "$base_so" "$head_so" > "$RUNNER_TEMP/core-abidiff.txt" 2>&1
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/core-abidiff.txt" | head -n 200
+          echo "### Core C++ abidiff exit code: $rc" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && matrix.shared == 'ON' && matrix.default_backend == 'MESHIO'
+        with:
+          name: core-abidiff
+          path: ${{ runner.temp }}/core-abidiff.txt
+          if-no-files-found: ignore
       # The backend link guard, which no CMake consumer can exercise: the macro
       # always arrives via INTERFACE_COMPILE_DEFINITIONS, and main.cpp #errors
       # without it. Only a hand-rolled compile reaches the state the guard is
@@ -2013,8 +2169,6 @@ jobs:
       - name: Install build tools
         run: python -m pip install --upgrade pip cmake ninja
       - name: Compare with the baselines
-        # Advisory until the report has run green on master a few times.
-        continue-on-error: true
         run: >-
           python tools/tidy_report.py --checks=config --jobs 4
           --out "$RUNNER_TEMP/tidy-report.json"
@@ -2134,10 +2288,16 @@ jobs:
         shell: bash
         run: echo 'CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON' >> "$GITHUB_ENV"
 
+      - name: Set up sccache (Windows)
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+
       - name: Configure build (Windows - Python fallbacks)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: echo "CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_ZLIB=OFF" >> $env:GITHUB_ENV
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
+          echo "CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_ZLIB=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
 
       # Windows only: pin the adios2 build the VTX tests last passed with, so a
       # newer adios2 cannot change what the Windows job runs. The pin installs

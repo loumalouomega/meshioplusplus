@@ -90,7 +90,7 @@ def is_nemesis_member(path: Any) -> bool:
     return _NEMESIS_MEMBER.fullmatch(name) is not None
 
 
-def nemesis_family(path: Any) -> list:
+def nemesis_family(path: Any) -> list[str]:
     """The members of the Nemesis family ``path`` names, in piece order, or ``[]``
     for a plain file: a member names its family, and so does a missing base whose
     ``<base>.<N>.<p>`` members sit beside it. Twin of ``exo_nemesis_family``."""
@@ -109,7 +109,7 @@ def nemesis_family(path: Any) -> list:
     else:
         return []
     directory = os.path.dirname(text) or "."
-    by_count = {}
+    by_count: dict[int, dict[int, str]] = {}
     try:
         entries = os.listdir(directory)
     except OSError:

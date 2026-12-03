@@ -4,7 +4,7 @@ import importlib
 import logging
 import sys
 from pathlib import Path
-from typing import Union
+from typing import Any, Callable, Iterable, Mapping, Sequence, Union
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -45,7 +45,7 @@ def _ensure_plugins() -> None:
     from ._plugins import _format_state, load_format_plugins
 
     if not _format_state["done"]:
-        load_format_plugins()  # cheap once done: one dict lookup per call
+        load_format_plugins()  # type: ignore[no-untyped-call]
 
 
 def _load_all() -> None:
@@ -62,7 +62,7 @@ def _load_all() -> None:
 _ALL_LOADED = False
 
 
-class _Registry(dict):
+class _Registry(dict[str, Any]):
     """A format registry that is complete whenever it is read.
 
     Format subpackages register themselves when they are imported, and
@@ -79,10 +79,10 @@ class _Registry(dict):
     __slots__ = ()
 
 
-def _loading(name: str):
+def _loading(name: str) -> Callable[..., Any]:
     method = getattr(dict, name)
 
-    def wrapper(self, *args, **kwargs):
+    def wrapper(self: _Registry, *args: Any, **kwargs: Any) -> Any:
         _load_all()
         return method(self, *args, **kwargs)
 
@@ -109,7 +109,7 @@ for _name in (
 del _name
 
 # ``__eq__`` without ``__hash__`` is unhashable, as dict itself is.
-_Registry.__hash__ = None  # type: ignore[assignment]
+_Registry.__hash__ = None
 
 extension_to_filetypes = _Registry()
 reader_map = _Registry()
@@ -132,7 +132,7 @@ def _ensure_format(name: str) -> None:
         _load_format(module)
 
 
-def _registered_names(registry: dict, built_in: tuple) -> list:
+def _registered_names(registry: dict[str, Any], built_in: tuple[str, ...]) -> list[str]:
     """``sorted(registry)`` without importing every format subpackage first.
 
     The built-in names come from the generated table; the installed plugins
@@ -145,23 +145,23 @@ def _registered_names(registry: dict, built_in: tuple) -> list:
     return sorted(set(built_in).union(dict.keys(registry)))
 
 
-def _reader_names() -> list:
+def _reader_names() -> list[str]:
     """Every readable format name, sorted (a CLI's ``--input-format`` choices)."""
     return _registered_names(reader_map, READER_NAMES)
 
 
-def _writer_names() -> list:
+def _writer_names() -> list[str]:
     """Every writer name, sorted (a CLI's ``--output-format`` choices)."""
     return _registered_names(_writer_map, WRITER_NAMES)
 
 
-def _get_reader(name: str):
+def _get_reader(name: str) -> Union[Callable[..., Mesh], None]:
     """The reader registered as ``name``, or ``None``; loads only its format."""
     _ensure_format(name)
     return dict.get(reader_map, name)
 
 
-def _get_writer(name: str):
+def _get_writer(name: str) -> Union[Callable[..., Any], None]:
     """The writer registered as ``name``, or ``None``; loads only its format."""
     _ensure_format(name)
     return dict.get(_writer_map, name)
@@ -195,7 +195,7 @@ _MULTIFILE_FORMATS = (
 )
 
 
-def formats() -> dict:
+def formats() -> dict[str, Any]:
     """What this build can read and write, and which extension implies which.
 
     ``{"readable": [...], "writable": [...], "extensions": {".stl": ["stl"], ...}}``
@@ -232,7 +232,10 @@ _EXTENSION_PRIORITY: dict[str, tuple[str, ...]] = {
 
 
 def register_format(
-    format_name: str, extensions: list[str], reader, writer_map
+    format_name: str,
+    extensions: list[str],
+    reader: Union[Callable[..., Mesh], None],
+    writer_map: Mapping[str, Callable[..., Any]],
 ) -> None:
     # ``dict`` methods throughout: a registry read through its own methods would
     # import every format, and this runs while one is being imported.
@@ -252,7 +255,7 @@ def register_format(
     dict.update(_writer_map, writer_map)
 
 
-def deregister_format(format_name: str):
+def deregister_format(format_name: str) -> None:
     for value in extension_to_filetypes.values():
         if format_name in value:
             value.remove(format_name)
@@ -311,7 +314,9 @@ def _filetypes_from_path(path: Path) -> list[str]:
     return out
 
 
-def _apply_read_filter(mesh, points_only: bool, arrays):
+def _apply_read_filter(
+    mesh: Mesh, points_only: bool, arrays: Union[Iterable[str], None]
+) -> Mesh:
     """Drop the data arrays a selective read did not ask for.
 
     Applied unconditionally after every read, which is what makes the option
@@ -323,7 +328,7 @@ def _apply_read_filter(mesh, points_only: bool, arrays):
     if not points_only and arrays is None:
         return mesh
 
-    keep = set() if points_only else set(arrays)
+    keep: set[str] = set() if points_only else set(arrays)  # type: ignore[arg-type]
     for attr in ("point_data", "cell_data", "field_data"):
         current = getattr(mesh, attr, None)
         if not current:
@@ -337,14 +342,14 @@ GHOST_POLICIES = ("keep", "drop")
 
 
 def _call_reader(
-    reader,
-    arg,
+    reader: Callable[..., Mesh],
+    arg: Any,
     points_only: bool,
-    arrays,
+    arrays: Union[Iterable[str], None],
     time_step: int = 0,
-    piece=None,
-    ghosts="keep",
-):
+    piece: Union[int, None] = None,
+    ghosts: str = "keep",
+) -> Mesh:
     """Invoke `reader`, passing the selective-read options when it accepts them.
 
     Readers are plain callables registered by each format, and only some take
@@ -365,7 +370,7 @@ def _call_reader(
     honoured by `pvtu`/`pvtp`/`pvd` and ignored by every other reader, because a
     file with no halo is already the answer `"drop"` asks for.
     """
-    kwargs = {}
+    kwargs: dict[str, Any] = {}
     if points_only or arrays is not None:
         kwargs.update(points_only=points_only, arrays=arrays)
     if time_step:
@@ -400,14 +405,14 @@ def _call_reader(
 
 
 def read(
-    filename,
+    filename: Any,
     file_format: Union[str, None] = None,
-    points_only=False,
-    arrays=None,
-    time_step=0,
-    piece=None,
-    ghosts="keep",
-):
+    points_only: bool = False,
+    arrays: Union[Iterable[str], None] = None,
+    time_step: int = 0,
+    piece: Union[int, None] = None,
+    ghosts: str = "keep",
+) -> Mesh:
     """Reads an unstructured mesh with added data.
 
     :param filenames: The files/PathLikes to read from.
@@ -460,7 +465,9 @@ def read(
     return _apply_read_filter(mesh, points_only, arrays)
 
 
-def read_metadata(filename, file_format: Union[str, None] = None) -> dict:
+def read_metadata(
+    filename: Any, file_format: Union[str, None] = None
+) -> dict[str, Any]:
     """Summarize a mesh file without loading its heavy arrays.
 
     Returns a dict with ``num_points``, ``point_dim``, ``num_cells``,
@@ -498,7 +505,11 @@ def read_metadata(filename, file_format: Union[str, None] = None) -> dict:
         try:
             from . import _core
 
-            return _core.read_metadata(str(filename), file_format or "")
+            _core_mod: Any = _core
+            meta: dict[str, Any] = _core_mod.read_metadata(
+                str(filename), file_format or ""
+            )
+            return meta
         except ReadError as e:
             _LOG.debug(
                 "meshio++: read_metadata(%s): C++ core declined: %s", filename, e
@@ -534,11 +545,11 @@ def read_metadata(filename, file_format: Union[str, None] = None) -> dict:
     return out
 
 
-def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
+def _metadata_from_mesh(mesh: Mesh, file_format: Union[str, None]) -> dict[str, Any]:
     """The pure-Python twin of the C++ ``metadata_from_mesh``."""
     import numpy as np
 
-    blocks = []
+    blocks: list[dict[str, Any]] = []
     for block in mesh.cells:
         data = np.asarray(block.data) if not isinstance(block.data, list) else None
         blocks.append(
@@ -552,7 +563,8 @@ def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
             }
         )
 
-    out = {
+    raw_times: Any = getattr(mesh, "time_values", None)
+    out: dict[str, Any] = {
         "num_points": len(mesh.points),
         "point_dim": int(np.asarray(mesh.points).shape[1]) if len(mesh.points) else 0,
         "num_cells": sum(b["num_cells"] for b in blocks),
@@ -566,14 +578,7 @@ def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
         # step and no record of how many there were -- empty unless the format's
         # reader attached the full series as a `.time_values` side channel on
         # the mesh itself (the Exodus reader does this; see `_exodus.py`).
-        "time_values": [
-            float(v)
-            for v in (
-                getattr(mesh, "time_values", None)
-                if getattr(mesh, "time_values", None) is not None
-                else []
-            )
-        ],
+        "time_values": [float(v) for v in (raw_times if raw_times is not None else [])],
         # The mesh is already in memory (this path always fully reads), so
         # regions cost nothing extra to report -- mirrors metadata_from_mesh.
         "regions": [
@@ -599,14 +604,14 @@ def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
 
 
 def _read_buffer(
-    filename,
+    filename: Any,
     file_format: Union[str, None],
-    points_only=False,
-    arrays=None,
-    time_step=0,
-    piece=None,
-    ghosts="keep",
-):
+    points_only: bool = False,
+    arrays: Union[Iterable[str], None] = None,
+    time_step: int = 0,
+    piece: Union[int, None] = None,
+    ghosts: str = "keep",
+) -> Mesh:
     if file_format is None:
         raise ReadError("File format must be given if buffer is used")
     if file_format in _MULTIFILE_FORMATS:
@@ -632,12 +637,12 @@ def _read_buffer(
 def _read_file(
     path: Path,
     file_format: Union[str, None],
-    points_only=False,
-    arrays=None,
-    time_step=0,
-    piece=None,
-    ghosts="keep",
-):
+    points_only: bool = False,
+    arrays: Union[Iterable[str], None] = None,
+    time_step: int = 0,
+    piece: Union[int, None] = None,
+    ghosts: str = "keep",
+) -> Mesh:
     if not path.exists():
         raise ReadError(f"File {path} not found.")
 
@@ -711,8 +716,15 @@ def _read_file(
 
 
 def _read_compressed(
-    path, suffix, file_format, points_only, arrays, time_step, piece, ghosts
-):
+    path: Path,
+    suffix: str,
+    file_format: Union[str, None],
+    points_only: bool,
+    arrays: Union[Iterable[str], None],
+    time_step: int,
+    piece: Union[int, None],
+    ghosts: str,
+) -> Mesh:
     """``cube.msh.gz``: read through a decompressed copy, the format inferred
     from the name before compression (roadmap 7.1.1, ``_compressed.py``)."""
     from ._compressed import decompressed, decompressed_name, refuse_multi_file
@@ -735,17 +747,19 @@ def _read_compressed(
 
 
 def write_points_cells(
-    filename,
+    filename: Any,
     points: ArrayLike,
-    cells: Union[dict[str, ArrayLike], list[Union[tuple[str, ArrayLike], CellBlock]]],
+    cells: Union[
+        dict[str, ArrayLike], Sequence[Union[tuple[str, ArrayLike], CellBlock]]
+    ],
     point_data: Union[dict[str, ArrayLike], None] = None,
     cell_data: Union[dict[str, list[ArrayLike]], None] = None,
-    field_data=None,
+    field_data: Union[dict[str, Any], None] = None,
     point_sets: Union[dict[str, ArrayLike], None] = None,
     cell_sets: Union[dict[str, list[ArrayLike]], None] = None,
     file_format: Union[str, None] = None,
-    **kwargs,
-):
+    **kwargs: Any,
+) -> None:
     points = np.asarray(points)
     mesh = Mesh(
         points,
@@ -759,7 +773,7 @@ def write_points_cells(
     mesh.write(filename, file_format=file_format, **kwargs)
 
 
-def _pick_best_format(file_formats, mesh):
+def _pick_best_format(file_formats: Sequence[str], mesh: Mesh) -> str:
     # Only reconsider when gmsh is the extension's OWN ambiguity (a plain
     # ".msh", whose registered candidates are ansys/gmsh/freefem) -- not when
     # a longer, unambiguous compound extension already resolved to something
@@ -790,7 +804,9 @@ def _pick_best_format(file_formats, mesh):
 _WRITE_DEFAULTS = {".dat": "tecplot"}
 
 
-def _write_format_for_path(path, mesh=None) -> str:
+def _write_format_for_path(
+    path: Union[str, Path], mesh: Union[Mesh, None] = None
+) -> str:
     """The format a write to ``path`` picks when none is named: only a
     writable candidate of its extension, so a read-only format registered for
     the same extension (``marc`` for ``.dat``) never shadows a writer. When no
@@ -823,19 +839,19 @@ _FLOAT_STORED_INTEGER_FORMATS = {
 }
 
 
-def _is_inexact_integer_array(values) -> bool:
+def _is_inexact_integer_array(values: Any) -> bool:
     a = np.asarray(values)
     if a.dtype.kind not in "iu" or a.size == 0:
         return False
     return bool(a.max() > _EXACT_FLOAT_INTEGER or a.min() < -_EXACT_FLOAT_INTEGER)
 
 
-def _warn_integer_precision(file_format, mesh) -> None:
+def _warn_integer_precision(file_format: str, mesh: Mesh) -> None:
     """Say, once per array, that ``file_format`` rounds an integer array of ``mesh``."""
     kinds = _FLOAT_STORED_INTEGER_FORMATS.get(file_format)
     if kinds is None:
         return
-    arrays = []
+    arrays: list[tuple[str, list[Any]]] = []
     if "point" in kinds:
         arrays += [(n, [v]) for n, v in mesh.point_data.items()]
     if "cell" in kinds:
@@ -848,7 +864,12 @@ def _warn_integer_precision(file_format, mesh) -> None:
             )
 
 
-def write(filename, mesh: Mesh, file_format: Union[str, None] = None, **kwargs):
+def write(
+    filename: Any,
+    mesh: Mesh,
+    file_format: Union[str, None] = None,
+    **kwargs: Any,
+) -> Any:
     """Writes mesh together with data to a file.
 
     :params filename: File to write to.

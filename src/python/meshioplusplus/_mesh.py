@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import copy
-from typing import Union
+from typing import Any, Mapping, Sequence, Union
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 from ._common import num_nodes_per_cell, warn
 from ._ragged import csr_of
 from ._regions import CellSetsView, PointSetsView
 
-topological_dimension = {
+topological_dimension: dict[str, int] = {
     "line": 1,
     "polygon": 2,
     "polygon2": 2,
@@ -97,12 +97,17 @@ topological_dimension = {
 
 
 class CellBlock:
+    type: str
+    data: Any
+    dim: int
+    tags: list[str]
+
     def __init__(
         self,
         cell_type: str,
-        data: Union[list, np.ndarray],
+        data: Union[list[Any], NDArray[Any]],
         tags: Union[list[str], None] = None,
-    ):
+    ) -> None:
         self.type = cell_type
         self.data = data
 
@@ -115,7 +120,7 @@ class CellBlock:
             # (e.g. MED Voronoi meshes mixing 4-7-gons), which cannot fit a
             # rectangular array. This keeps the common uniform case compatible
             # with writers that expect ndarray data (vtu/vtk/gmsh/...).
-            csr = csr_of(self.data)
+            csr = csr_of(self.data)  # type: ignore[no-untyped-call]
             if csr is not None:
                 # Rows read from the core carry their CSR arrays (roadmap 5.6):
                 # uniform rows are the flat buffer reshaped, which is what
@@ -126,7 +131,7 @@ class CellBlock:
                     self.data = flat.reshape(len(widths), int(widths[0]))
             else:
                 try:
-                    arr = np.asarray(self.data)
+                    arr: Union[NDArray[Any], None] = np.asarray(self.data)
                 except ValueError:
                     arr = None
                 if arr is not None and arr.ndim == 2:
@@ -137,7 +142,7 @@ class CellBlock:
 
         self.tags = [] if tags is None else tags
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         items = [
             "meshio++ CellBlock",
             f"type: {self.type}",
@@ -146,26 +151,36 @@ class CellBlock:
         ]
         return "<" + ", ".join(items) + ">"
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.data)
 
 
 class Mesh:
+    points: NDArray[Any]
+    cells: list[CellBlock]
+    point_data: dict[str, NDArray[Any]]
+    cell_data: dict[str, list[Any]]
+    field_data: dict[str, Any]
+    regions: list[Any]
+    _extra_cell_sets: dict[str, Any]
+    gmsh_periodic: Any
+    info: Any
+
     def __init__(
         self,
         points: ArrayLike,
         cells: Union[
-            dict[str, ArrayLike], list[Union[tuple[str, ArrayLike], CellBlock]]
+            dict[str, ArrayLike], Sequence[Union[tuple[str, ArrayLike], CellBlock]]
         ],
         point_data: Union[dict[str, ArrayLike], None] = None,
         cell_data: Union[dict[str, list[ArrayLike]], None] = None,
-        field_data=None,
+        field_data: Union[dict[str, Any], None] = None,
         point_sets: Union[dict[str, ArrayLike], None] = None,
         cell_sets: Union[dict[str, list[ArrayLike]], None] = None,
-        gmsh_periodic=None,
-        info=None,
-        regions=None,
-    ):
+        gmsh_periodic: Any = None,
+        info: Any = None,
+        regions: Union[Sequence[Any], None] = None,
+    ) -> None:
         self.points = np.asarray(points)
         if isinstance(cells, dict):
             # Let's not deprecate this for now.
@@ -188,14 +203,14 @@ class Mesh:
                     # polyhedron data cannot be converted to numpy arrays
                     # because the sublists don't all have the same length
                     (
-                        data
+                        data  # type: ignore[arg-type]
                         if cell_type.startswith(("polyhedron", "polygon"))
                         else np.asarray(data)
                     ),
                 )
             self.cells.append(cell_block)
 
-        self.point_data = {} if point_data is None else point_data
+        self.point_data = {} if point_data is None else point_data  # type: ignore[assignment]
         self.cell_data = {} if cell_data is None else cell_data
         self.field_data = {} if field_data is None else field_data
 
@@ -211,13 +226,13 @@ class Mesh:
         # the `regions=` argument above when the caller passes both (every
         # C++-backed reader does — it hands over regions and no sets).
         if point_sets:
-            view = PointSetsView(self)
+            pview: Any = PointSetsView(self)  # type: ignore[no-untyped-call]
             for name, idx in point_sets.items():
-                view[name] = idx
+                pview[name] = idx
         if cell_sets:
-            view = CellSetsView(self)
+            cview: Any = CellSetsView(self)  # type: ignore[no-untyped-call]
             for name, blocks in cell_sets.items():
-                view[name] = blocks
+                cview[name] = blocks
 
         self.gmsh_periodic = gmsh_periodic
         self.info = info
@@ -232,23 +247,23 @@ class Mesh:
                 )
 
         # assert cell data consistency and convert to numpy arrays
-        for key, data in self.cell_data.items():
-            if len(data) != len(cells):
+        for key, cdata in self.cell_data.items():
+            if len(cdata) != len(cells):
                 raise ValueError(
                     f"Incompatible cell data '{key}'. "
-                    f"{len(cells)} cell blocks, but '{key}' has {len(data)} blocks."
+                    f"{len(cells)} cell blocks, but '{key}' has {len(cdata)} blocks."
                 )
 
-            for k in range(len(data)):
-                if data[k] is None:
+            for k in range(len(cdata)):
+                if cdata[k] is None:
                     continue
-                data[k] = np.asarray(data[k])
-                if len(data[k]) != len(self.cells[k]):
+                cdata[k] = np.asarray(cdata[k])
+                if len(cdata[k]) != len(self.cells[k]):
                     raise ValueError(
                         "Incompatible cell data. "
                         + f"Cell block {k} ('{self.cells[k].type}') "
                         + f"has length {len(self.cells[k])}, but "
-                        + f"corresponding cell data item has length {len(data[k])}."
+                        + f"corresponding cell data item has length {len(cdata[k])}."
                     )
 
     # ------------------------------------------------------------------ #
@@ -260,29 +275,29 @@ class Mesh:
     # make that lossless (the passthrough escape hatch, and None -> empty).
 
     @property
-    def point_sets(self):
-        return PointSetsView(self)
+    def point_sets(self) -> Any:
+        return PointSetsView(self)  # type: ignore[no-untyped-call]
 
     @point_sets.setter
-    def point_sets(self, value):
+    def point_sets(self, value: Union[Mapping[str, Any], None]) -> None:
         self.regions[:] = [r for r in self.regions if r.kind != "point"]
-        view = PointSetsView(self)
+        view: Any = PointSetsView(self)  # type: ignore[no-untyped-call]
         for name, idx in (value or {}).items():
             view[name] = idx
 
     @property
-    def cell_sets(self):
-        return CellSetsView(self)
+    def cell_sets(self) -> Any:
+        return CellSetsView(self)  # type: ignore[no-untyped-call]
 
     @cell_sets.setter
-    def cell_sets(self, value):
+    def cell_sets(self, value: Union[Mapping[str, Any], None]) -> None:
         self.regions[:] = [r for r in self.regions if r.kind != "cell"]
         self._extra_cell_sets.clear()
-        view = CellSetsView(self)
+        view: Any = CellSetsView(self)  # type: ignore[no-untyped-call]
         for name, blocks in (value or {}).items():
             view[name] = blocks
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         lines = ["<meshio++ mesh object>", f"  Number of points: {len(self.points)}"]
         special_cells = [
             "polygon",
@@ -341,57 +356,57 @@ class Mesh:
 
         return "\n".join(lines)
 
-    def copy(self):
+    def copy(self) -> Mesh:
         return copy.deepcopy(self)
 
-    def write(self, path_or_buf, file_format: Union[str, None] = None, **kwargs):
+    def write(
+        self, path_or_buf: Any, file_format: Union[str, None] = None, **kwargs: Any
+    ) -> None:
         # avoid circular import
         from ._helpers import write
 
         write(path_or_buf, self, file_format, **kwargs)
 
-    def get_cells_type(self, cell_type: str):
+    def get_cells_type(self, cell_type: str) -> NDArray[Any]:
         if not any(c.type == cell_type for c in self.cells):
             return np.empty((0, num_nodes_per_cell[cell_type]), dtype=int)
         return np.concatenate([c.data for c in self.cells if c.type == cell_type])
 
-    def get_cell_data(self, name: str, cell_type: str):
+    def get_cell_data(self, name: str, cell_type: str) -> NDArray[Any]:
         return np.concatenate(
             [d for c, d in zip(self.cells, self.cell_data[name]) if c.type == cell_type]
         )
 
     @property
-    def cells_dict(self):
-        cells_dict = {}
+    def cells_dict(self) -> dict[str, NDArray[Any]]:
+        grouped: dict[str, list[Any]] = {}
         for cell_block in self.cells:
-            if cell_block.type not in cells_dict:
-                cells_dict[cell_block.type] = []
-            cells_dict[cell_block.type].append(cell_block.data)
-        # concatenate
-        for key, value in cells_dict.items():
-            cells_dict[key] = np.concatenate(value)
-        return cells_dict
+            if cell_block.type not in grouped:
+                grouped[cell_block.type] = []
+            grouped[cell_block.type].append(cell_block.data)
+        return {key: np.concatenate(value) for key, value in grouped.items()}
 
     @property
-    def cell_data_dict(self):
-        cell_data_dict = {}
+    def cell_data_dict(self) -> dict[str, dict[str, NDArray[Any]]]:
+        grouped: dict[str, dict[str, list[Any]]] = {}
         for key, value_list in self.cell_data.items():
-            cell_data_dict[key] = {}
+            grouped[key] = {}
             for value, cell_block in zip(value_list, self.cells):
-                if cell_block.type not in cell_data_dict[key]:
-                    cell_data_dict[key][cell_block.type] = []
-                cell_data_dict[key][cell_block.type].append(value)
+                if cell_block.type not in grouped[key]:
+                    grouped[key][cell_block.type] = []
+                grouped[key][cell_block.type].append(value)
 
-            for cell_type, val in cell_data_dict[key].items():
-                cell_data_dict[key][cell_type] = np.concatenate(val)
-        return cell_data_dict
+        return {
+            key: {cell_type: np.concatenate(val) for cell_type, val in per_type.items()}
+            for key, per_type in grouped.items()
+        }
 
     @property
-    def cell_sets_dict(self):
-        sets_dict = {}
+    def cell_sets_dict(self) -> dict[str, dict[str, NDArray[Any]]]:
+        sets_dict: dict[str, dict[str, list[Any]]] = {}
         for key, member_list in self.cell_sets.items():
             sets_dict[key] = {}
-            offsets = {}
+            offsets: dict[str, int] = {}
             for members, cells in zip(member_list, self.cells):
                 if members is None:
                     continue
@@ -415,15 +430,16 @@ class Mesh:
         }
 
     @classmethod
-    def read(cls, path_or_buf, file_format=None):
+    def read(cls, path_or_buf: Any, file_format: Union[str, None] = None) -> Mesh:
         # avoid circular import
         from ._helpers import read
 
         # 2021-02-21
         warn("meshioplusplus.Mesh.read is deprecated, use meshioplusplus.read instead")
-        return read(path_or_buf, file_format)
+        mesh: Mesh = read(path_or_buf, file_format)
+        return mesh
 
-    def cell_sets_to_data(self, data_name: Union[str, None] = None):
+    def cell_sets_to_data(self, data_name: Union[str, None] = None) -> None:
         # Later overlapping sets win; uncovered cells receive -1.
         if not self._extra_cell_sets and self._sets_data_core(
             "sets_to_data", "cell", name=data_name, order=list(self.cell_sets)
@@ -431,7 +447,7 @@ class Mesh:
             return
         default_value = -1
         if len(self.cell_sets) > 0:
-            intfun = []
+            intfun: list[Any] = []
             for k, c in enumerate(zip(*self.cell_sets.values())):
                 # Go for -1 as the default value. (NaN is not int.)
                 arr = np.full(len(self.cells[k]), default_value, dtype=int)
@@ -481,7 +497,7 @@ class Mesh:
     # This used to be int_data_to_sets(), converting _all_ cell and point data.
     # This is not useful in many cases, as one usually only wants one
     # particular data array (e.g., "MaterialIDs") converted to sets.
-    def cell_data_to_sets(self, key: str):
+    def cell_data_to_sets(self, key: str) -> None:
         """Convert scalar integer cell_data to cell_sets."""
         data = self.cell_data[key]
 
@@ -512,7 +528,7 @@ class Mesh:
         # remove the cell data
         del self.cell_data[key]
 
-    def point_data_to_sets(self, key: str):
+    def point_data_to_sets(self, key: str) -> None:
         """Convert point_data to point_sets."""
         data = self.point_data[key]
 
@@ -543,7 +559,7 @@ class Mesh:
         # remove the cell data
         del self.point_data[key]
 
-    def _sets_data_core(self, operation, location, **kwargs):
+    def _sets_data_core(self, operation: str, location: str, **kwargs: Any) -> bool:
         """Use the native data-only kernel without replacing Python metadata."""
         if operation == "sets_to_data" and not kwargs.get("order"):
             return True  # An empty set collection is a no-op, without a mesh clone.

@@ -142,3 +142,20 @@ A finding is a candidate, not a mandate. Before removing a duplicate:
 - check whether a comment marks the copy as deliberate (a flat-buffer variant of a hot loop, a better-conditioned formula); those stay, and the reason stays with them;
 - move the shared code to [the existing kernels](./geometry_kernels.md) (`detail/geometry.hpp`, `src/cpp/src/detail/fem_kernels.hpp`, the topology tables) rather than adding a third copy;
 - prove the output did not move: the [determinism check](./benchmarks.md#determinism-check) with a baseline must report identical digests, and the [instruction-count gate](./benchmarks.md#instruction-count-gate) must pass.
+
+## Rule-family ownership
+
+To avoid conflicting or duplicated diagnostics across analyzers, each rule family has one primary owner:
+
+| Rule family | Primary owner | Notes |
+| --- | --- | --- |
+| Formatting (C++ / Python) | `clang-format` / `black` + `isort` | Checked on changed lines in `lint` and `.pre-commit-config.yaml`. |
+| C++ compiler correctness & parsing safety (`-Wall -Wextra -Wshadow -Wsign-conversion -Wconversion -Wformat-security`) | GCC & Clang (`MESHIOPLUSPLUS_WARNINGS_AS_ERRORS`) | Enforced on build in `cpp-tests` and `cpp-sanitize`. |
+| C++ static checks (`bugprone-*`, `cert-*`, `cppcoreguidelines-*`, `misc-*`, `modernize-*`, `performance-*`, naming) | `clang-tidy` (`.clang-tidy`, `tidy-diff`, `tidy-report`) | `clice` runs the same `.clang-tidy` checks and owns no separate family. |
+| C++ header include hygiene | `clang-tidy` (`misc-include-cleaner`, `include-cleanup.sh`) | Separate job because it requires full optional dependencies (HDF5, netCDF). |
+| C++ thread safety (`-Wthread-safety`) | Clang (`detail/thread_annotations.hpp`) | Enforced on Clang warning legs. |
+| Deep interprocedural / security / taint analysis | CodeQL (`codeql.yml`) and weekly GCC `-fanalyzer` (`weekly_quality.yml`) | Runs across C++, Python, JavaScript/TypeScript, and GitHub Actions. |
+| Duplication, cognitive complexity & coverage trends | SonarCloud (`sonarcloud.yml`) + `tools/dup_report.py` | Build-free on `master`; local duplication checks via `dup_report.py`. |
+| Python lint & typing | `flake8` (+ `flake8-bugbear`) and `mypy` | `tox -e typecheck` and `lint`. |
+| ABI & Python public API compatibility | `abidiff` (`cpp-install`), `test_abi_layout.cpp`, `tools/check_api_changes.py` | Guards C/C++ shared library ABI and Python signatures. |
+

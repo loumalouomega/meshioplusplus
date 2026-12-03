@@ -186,6 +186,25 @@ def fetch_https(source, into):
         with zipfile.ZipFile(target) as z:
             for model in source["models"]:
                 z.extract(model["path"], into)
+    elif source.get("archive") == "7z":
+        names = [model["path"] for model in source["models"]]
+        sevenz = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")
+        if sevenz:
+            subprocess.run(
+                [sevenz, "x", "-y", f"-o{into}", str(target), *names],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        else:
+            try:
+                import py7zr  # type: ignore[import-not-found]
+            except ImportError as exc:
+                raise OSError(
+                    "archive='7z' requires the '7z' executable on PATH or 'py7zr' installed"
+                ) from exc
+            with py7zr.SevenZipFile(target, mode="r") as archive:
+                archive.extract(path=into, targets=names)
 
 
 def fetch(args):

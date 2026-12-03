@@ -56,6 +56,14 @@ The base wheel is licensed `MIT AND MPL-2.0` (Eigen); the add-on wheels are as t
 
 `meshioplusplus.get_cmake_dir()` returns the directory of the CMake package the base wheel ships, so an extension built against it finds the shared core with `find_package(meshioplusplus CONFIG)`; that is how the add-on is built.
 
+### Verifying release provenance and SBOMs
+
+Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub build-provenance attestations (`actions/attest-build-provenance`) and CycloneDX 1.5 SBOMs (`tools/gen_sbom.py`). Verify any downloaded artifact with the GitHub CLI:
+
+```
+gh attestation verify <downloaded-artifact> --repo loumalouomega/meshioplusplus
+```
+
 ## Spack
 
 meshio++ is also packaged for [Spack](https://spack.io), upstream in [`spack/spack-packages`](https://github.com/spack/spack-packages) ([PR #5624](https://github.com/spack/spack-packages/pull/5624)) — no local checkout of this repo needed:
@@ -88,7 +96,7 @@ tox
 
 ## Building from source (C++ core)
 
-meshio++'s core is C++20, built through scikit-build-core + CMake when you `pip install` from source. The optional native paths (HDF5, netCDF, and zlib, which the wheels vendor instead) are auto-detected; the CMake options can be passed through `CMAKE_ARGS`:
+meshio++'s core is C++20 (minimum tested compilers: **GCC 11+**, **Clang 16+**, **Apple Clang 15+**, and **MSVC 2022+**; enforced by the `compiler-matrix` CI job), built through scikit-build-core + CMake when you `pip install` from source. The optional native paths (HDF5, netCDF, and zlib, which the wheels vendor instead) are auto-detected; the CMake options can be passed through `CMAKE_ARGS`:
 
 ```
 CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON" \
