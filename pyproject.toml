@@ -237,3 +237,7 @@ explicit_package_bases = true
 warn_unused_configs = true
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["meshioplusplus._core"]
+ignore_errors = true
+
