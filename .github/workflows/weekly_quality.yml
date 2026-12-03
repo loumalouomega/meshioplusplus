@@ -127,3 +127,32 @@ jobs:
         run: |
           echo "### Dependency pin status" >> "$GITHUB_STEP_SUMMARY"
           python3 tools/check_deps_pins.py --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # --------------------------------------------------------------------------
+  # Upstream meshio 5.3.5 compatibility suite (roadmap 3.18): runs upstream's
+  # test suite against meshio++ via sys.modules["meshio"] shim and checks that
+  # only the documented entries in tests/python/upstream_meshio_known.txt fail.
+  # --------------------------------------------------------------------------
+  upstream-meshio-compat:
+    name: Upstream meshio compatibility suite
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install native libraries and meshio++
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libbz2-dev pkg-config ninja-build
+          python -m pip install --upgrade pip
+          pip install pytest h5py netCDF4
+          pip install .
+      - name: Run upstream meshio test suite against meshio++
+        run: python3 tools/run_upstream_meshio_tests.py

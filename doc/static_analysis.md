@@ -159,3 +159,19 @@ To avoid conflicting or duplicated diagnostics across analyzers, each rule famil
 | Python lint & typing | `flake8` (+ `flake8-bugbear`) and `mypy` | `tox -e typecheck` and `lint`. |
 | ABI & Python public API compatibility | `abidiff` (`cpp-install`), `test_abi_layout.cpp`, `tools/check_api_changes.py` | Guards C/C++ shared library ABI and Python signatures. |
 
+## Mutation-testing spike
+
+A targeted AST mutation check (comparison, boolean-operator and boolean-constant flips) was run on two Python modules in December 2026:
+
+| Module | Test target | Before (killed / total) | After (killed / total) | Main finding |
+| --- | --- | --- | --- | --- |
+| `src/python/meshioplusplus/_fallback.py` | `tests/python/test_fallback.py` | 9 / 9 (100.0%) | 9 / 9 (100.0%) | All fallback decline guards are asserted. |
+| `src/python/meshioplusplus/off/_off.py` | `tests/python/test_off.py` | 2 / 8 (25.0%) | 8 / 8 (100.0%) | Six mutants survived because `test_off.py` routed through `_core`, masking the Python twin; adding direct `_off.read`/`_off.write` tests killed all six. |
+
+Decision: a recurring monthly mutation job is not warranted while direct Python-twin tests and coverage gates already catch masked twins at a fraction of the CI minutes; run mutation checks ad hoc when hardening a shared kernel or fallback module.
+
+## Python formatter and linter stack
+
+`isort` (black profile), `black`, `flake8` and `flake8-bugbear` stay the active Python lint stack in `.pre-commit-config.yaml` and `tox.ini`: `flake8-bugbear` already covers the `B` rule family, the current check finishes in seconds in `lint`, and replacing three tools with `ruff` would introduce a repository-wide formatting diff without adding new defect coverage.
+
+
