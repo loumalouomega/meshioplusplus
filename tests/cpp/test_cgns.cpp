@@ -1457,7 +1457,14 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
         h5::Hid f = h5::open_file_read(path);
         EXPECT_TRUE(h5::exists(f, "Base/Zone1/ZoneBC/inlet"));
     }
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    // With cgnslib built, read_cgns is the MLL, which does not read BCs or regions;
+    // the raw-HDF5 reader under test is reached by naming the base.
+    const meshioplusplus::Mesh back =
+        meshioplusplus::read_cgns_base(path, "Base", meshioplusplus::ReadOptions{});
+#else
     const meshioplusplus::Mesh back = meshioplusplus::read_cgns(path);
+#endif
     ASSERT_TRUE(back.HasFieldData("cgns:bc_type:inlet"));
     EXPECT_EQ(back.FieldData("cgns:bc_type:inlet").Size(), type.size());
     ASSERT_TRUE(back.HasRegion("inlet"));
