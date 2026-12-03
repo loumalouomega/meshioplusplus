@@ -1068,8 +1068,9 @@ TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
     EXPECT_EQ(mesh.NumPoints(), 45U);
     EXPECT_EQ(mesh.Points().As<double>()[18 * 3], 2.0);
     const meshioplusplus::NDArray& blanked = mesh.CellData("vtkhdf:amr:blanked", 0);
-    EXPECT_EQ(blanked.As<std::uint8_t>()[0], 0);
-    EXPECT_EQ(blanked.As<std::uint8_t>()[1], 1);
+    // KRATOS and NATIVE meshes widen the UInt8 flag, so read it dtype-agnostically.
+    EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 0), 0.0);
+    EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 1), 1.0);
     EXPECT_EQ(mesh.CellData("vtkhdf:amr:level", 1).As<std::int64_t>()[0], 1);
 }
 
