@@ -294,6 +294,15 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* pData, std::size_t siz
         }
     } catch (const meshioplusplus::ReadError&) {
         // The one expected way to refuse an input.
+    } catch (const meshioplusplus::Unsupported&) {
+        // A build without LAZ declines a LAZ-compressed LAS (the header's
+        // compression bits, which the mutator sets), naming the flag, the way
+        // STEP and IGES decline without OpenCASCADE; its Python twin takes it.
+        if (gFormat != "las" && !gCrashOnly) {
+            std::fprintf(stderr, "meshioplusplus_fuzz_read: %s reader declined an input\n",
+                         gFormat.c_str());
+            std::abort();
+        }
     } catch (const std::exception& e) {
         if (!gCrashOnly) {
             std::fprintf(stderr, "meshioplusplus_fuzz_read: %s reader leaked %s: %s\n",
