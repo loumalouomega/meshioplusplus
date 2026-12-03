@@ -158,7 +158,7 @@ NDArray pvs_zeros_like(const NDArray& rLike, std::size_t Rows) {
         shape.push_back(Rows);
     else
         shape[0] = Rows;
-    return NDArray(rLike.Dtype(), shape);
+    return {rLike.Dtype(), shape};
 }
 
 Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions& rOpts) {
@@ -189,7 +189,7 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     int axes = 0;
     for (const std::int64_t v : n)
         axes += v > 1 ? 1 : 0;
-    static constexpr const char* kTypes[] = {"vertex", "line", "quad", "hexahedron"};
+    static constexpr const char* cell_type_names[] = {"vertex", "line", "quad", "hexahedron"};
     const std::size_t width = std::size_t{1} << axes;
 
     Mesh out;
@@ -260,7 +260,7 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     if (num_cells) {
         NDArray cells(DType::Int64, {num_cells, width});
         std::memcpy(cells.Data(), conn.data(), conn.size() * sizeof(std::int64_t));
-        out.AddCellBlock(kTypes[axes], std::move(cells));
+        out.AddCellBlock(cell_type_names[axes], std::move(cells));
         for (auto& [name, arr] : cell_data) {
             std::vector<NDArray> blocks;
             blocks.push_back(std::move(arr));

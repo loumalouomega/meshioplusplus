@@ -1775,7 +1775,7 @@ GltfSeriesWriter::~GltfSeriesWriter() {
     if (mpImpl && !mpImpl->mFinalized) {
         try {
             Finalize();
-        } catch (...) {
+        } catch (...) {  // NOLINT(bugprone-empty-catch): a destructor must not throw
         }
     }
 }

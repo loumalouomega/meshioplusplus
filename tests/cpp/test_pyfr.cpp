@@ -29,7 +29,7 @@ TEST(Pyfr, MeshAndSideRegionsRoundTrip) {
     const std::string p = mt::temp_path("_pyfr_tet.pyfrm");
     write_pyfr(p, m);
     const Mesh back = read_pyfr(p);
-    ASSERT_EQ(back.NumPoints(), 4u);
+    ASSERT_EQ(back.NumPoints(), m.NumPoints());
     ASSERT_EQ(back.NumCellBlocks(), 1u);
     EXPECT_EQ(std::string(back.Cells(0).Type()), "tetra");
     ASSERT_EQ(back.NumRegions(), 1u);

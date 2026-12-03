@@ -1856,14 +1856,14 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
         return pts;
     }
     std::array<std::vector<double>, 3> axes;
-    static constexpr const char* kAxes[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
+    static constexpr const char* axis_names[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
     for (std::size_t a = 0; a < 3; ++a) {
-        if (!h5::exists(Root, kAxes[a]))
-            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") + kAxes[a] +
-                            " dataset");
-        const NDArray raw = h5::read_dataset(Root, kAxes[a]);
+        if (!h5::exists(Root, axis_names[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") +
+                            axis_names[a] + " dataset");
+        const NDArray raw = h5::read_dataset(Root, axis_names[a]);
         if (raw.Size() != static_cast<std::size_t>(rN[a]))
-            throw ReadError(std::string("meshio++: vtkhdf: ") + kAxes[a] + " holds " +
+            throw ReadError(std::string("meshio++: vtkhdf: ") + axis_names[a] + " holds " +
                             std::to_string(raw.Size()) + " values, not " + std::to_string(rN[a]));
         const detail::DoubleView view(raw);
         for (std::size_t i = 0; i < raw.Size(); ++i)
@@ -1937,13 +1937,13 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     std::int64_t offset = 0;
     std::vector<std::pair<std::string, std::vector<std::int64_t>>> blocks;
     std::vector<std::size_t> block_width;
-    for (std::size_t L = 0; L < levels.size(); ++L) {
-        const Level& lv = levels[L];
+    for (std::size_t li = 0; li < levels.size(); ++li) {
+        const Level& lv = levels[li];
         std::array<std::int64_t, 3> ratio{1, 1, 1};
-        if (L + 1 < levels.size())
+        if (li + 1 < levels.size())
             for (std::size_t a = 0; a < 3; ++a)
                 ratio[a] = std::max<std::int64_t>(
-                    std::llround(lv.mSpacing[a] / levels[L + 1].mSpacing[a]), 1);
+                    std::llround(lv.mSpacing[a] / levels[li + 1].mSpacing[a]), 1);
         std::string type;
         std::vector<std::int64_t> conn;
         std::vector<std::uint8_t> mask;
@@ -1984,8 +1984,8 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                     for (std::int64_t i = 0; i < cn[0]; ++i) {
                         const std::int64_t c[3] = {lo[0] + i, lo[1] + j, lo[2] + k};
                         bool covered = false;
-                        if (L + 1 < levels.size())
-                            for (const auto& fine : levels[L + 1].mBoxes) {
+                        if (li + 1 < levels.size())
+                            for (const auto& fine : levels[li + 1].mBoxes) {
                                 bool in = true;
                                 for (std::size_t a = 0; a < 3 && in; ++a) {
                                     const std::int64_t flo =
@@ -2005,7 +2005,7 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
         nodes_per_level.push_back(nodes_here);
         cells_per_level.push_back(ncells);
         NDArray lvl(DType::Int64, {ncells});
-        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(L));
+        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(li));
         level_of.push_back(std::move(lvl));
         NDArray bl(DType::UInt8, {mask.size()});
         std::copy(mask.begin(), mask.end(), bl.As<std::uint8_t>());
@@ -2021,10 +2021,16 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                 h5::Hid sub = h5::open_group(g, group);
                 NDArray data = h5::read_dataset(sub, name);
                 if (data.Shape().empty() || data.Shape()[0] != rows)
-                    throw ReadError("meshio++: vtkhdf: " + lv.mName + "/" + group + "/" + name +
-                                    " does not hold a value per " +
-                                    (group == "PointData" ? "node" : "cell") + " of its boxes");
-                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(L,
+                    throw ReadError(std::string("meshio++: vtkhdf: ")
+                                        .append(lv.mName)
+                                        .append("/")
+                                        .append(group)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" does not hold a value per ")
+                                        .append(group == "PointData" ? "node" : "cell")
+                                        .append(" of its boxes"));
+                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(li,
                                                                                   std::move(data));
             }
         }
@@ -2032,11 +2038,11 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     NDArray points(DType::Float64, {pts.size() / 3, 3});
     std::copy(pts.begin(), pts.end(), points.As<double>());
     mesh.AssignPoints(std::move(points));
-    for (std::size_t L = 0; L < blocks.size(); ++L) {
-        const std::size_t w = block_width[L];
-        NDArray c(DType::Int64, {blocks[L].second.size() / w, w});
-        std::copy(blocks[L].second.begin(), blocks[L].second.end(), c.As<std::int64_t>());
-        mesh.AddCellBlock(blocks[L].first, std::move(c));
+    for (std::size_t li = 0; li < blocks.size(); ++li) {
+        const std::size_t w = block_width[li];
+        NDArray c(DType::Int64, {blocks[li].second.size() / w, w});
+        std::copy(blocks[li].second.begin(), blocks[li].second.end(), c.As<std::int64_t>());
+        mesh.AddCellBlock(blocks[li].first, std::move(c));
     }
     const auto fill = [](std::map<std::size_t, NDArray>& rPer, std::size_t L, std::size_t Rows) {
         auto it = rPer.find(L);
@@ -2049,8 +2055,9 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     };
     for (auto& [name, per] : point_arrays) {
         std::vector<NDArray> parts;
-        for (std::size_t L = 0; L < levels.size(); ++L)
-            parts.push_back(fill(per, L, nodes_per_level[L]));
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, nodes_per_level[li]));
         std::vector<const NDArray*> ptrs;
         for (const NDArray& p : parts)
             ptrs.push_back(&p);
@@ -2058,8 +2065,9 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     }
     for (auto& [name, per] : cell_arrays) {
         std::vector<NDArray> parts;
-        for (std::size_t L = 0; L < levels.size(); ++L)
-            parts.push_back(fill(per, L, cells_per_level[L]));
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, cells_per_level[li]));
         mesh.AddCellData(name, std::move(parts));
     }
     if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:level"))
@@ -2160,12 +2168,19 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
                 const NDArray starts = h5::read_dataset(table, name);
                 const std::size_t images = data.Shape().empty() ? 0 : data.Shape()[0];
                 if (static_cast<std::size_t>(step) >= starts.Size() || images == 0)
-                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
-                                    " has no entry for step " + std::to_string(step));
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" has no entry for step ")
+                                        .append(std::to_string(step)));
                 const std::int64_t first = detail::read_int(starts, static_cast<std::size_t>(step));
                 if (first < 0 || static_cast<std::size_t>(first) >= images)
-                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
-                                    " points outside its dataset");
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" points outside its dataset"));
                 const std::size_t bytes = data.Nbytes() / images;
                 NDArray one = NDArray::Uninit(data.Dtype(), {bytes / dtype_size(data.Dtype())});
                 std::memcpy(one.Data(), data.Data() + (static_cast<std::size_t>(first) * bytes),

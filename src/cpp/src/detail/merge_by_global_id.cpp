@@ -282,6 +282,7 @@ Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho) {
         out.AddCellBlock(group_keys[g].first, std::move(conn));
         for (const std::string& name : cell_names) {
             std::vector<std::pair<const NDArray*, std::size_t>> src;
+            src.reserve(kept.size());
             for (const Row& row : kept)
                 src.emplace_back(&rPieces[row.mPiece].CellData(name, row.mBlock), row.mRow);
             out_cell_data[name].push_back(mgi_gather(*src.front().first, src));

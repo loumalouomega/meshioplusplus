@@ -979,7 +979,7 @@ std::string cgns_bc_type(const Mesh& rMesh, const Region& rRegion) {
 
 /// Whether `field_data` entry @p rName is a BC type that rides its `BC_t` node.
 bool cgns_is_written_bc_type(const Mesh& rMesh, const std::string& rName) {
-    if (rName.rfind(kCgnsBcTypePrefix, 0) != 0)
+    if (!rName.starts_with(kCgnsBcTypePrefix))
         return false;
     const std::string region = rName.substr(std::string(kCgnsBcTypePrefix).size());
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k)

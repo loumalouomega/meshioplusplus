@@ -303,7 +303,8 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     }
     if (header > d.size() || offset > d.size() || offset < header)
         throw ReadError("meshio++: las: the header size or point offset is out of range");
-    std::string decompressed;
+    std::string
+        decompressed;  // NOLINT(bugprone-unused-local-non-trivial-variable): LAZ builds only
     const char* point_base = d.data() + offset;
     if (compressed) {
 #ifdef MESHIOPLUSPLUS_HAS_LAZ

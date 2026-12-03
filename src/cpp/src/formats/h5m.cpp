@@ -128,9 +128,9 @@ void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& r
     h5::Hid t = [&]() -> h5::Hid {
         if (rArr.Ndim() >= 2) {
             hsize_t k = rArr.Shape()[1];
-            return h5::Hid(H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose);
+            return {H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose};
         }
-        return h5::Hid(H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose);
+        return {H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose};
     }();
     H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
     h5::write_attr_int(g, "class", 2);
@@ -277,15 +277,15 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
     }
     std::map<std::int64_t, std::string> category, name;
     std::array<std::map<std::int64_t, std::int64_t>, 3> cubit;
-    static constexpr const char* kCubit[3][2] = {{"MATERIAL_SET", "material_set"},
-                                                 {"NEUMANN_SET", "neumann_set"},
-                                                 {"DIRICHLET_SET", "dirichlet_set"}};
+    static constexpr const char* cubit_names[3][2] = {{"MATERIAL_SET", "material_set"},
+                                                      {"NEUMANN_SET", "neumann_set"},
+                                                      {"DIRICHLET_SET", "dirichlet_set"}};
     if (h5::exists(Tstt, "tags")) {
         h5::Hid tags = h5::open_group(Tstt, "tags");
         category = h5m_sparse_tag(tags, "CATEGORY", nullptr);
         name = h5m_sparse_tag(tags, "NAME", nullptr);
         for (std::size_t c = 0; c < 3; ++c)
-            h5m_sparse_tag(tags, kCubit[c][0], &cubit[c]);
+            h5m_sparse_tag(tags, cubit_names[c][0], &cubit[c]);
     }
     std::vector<std::int64_t> gid(nsets, -1);
     if (h5::exists(sets, "tags/GLOBAL_ID")) {
@@ -329,16 +329,16 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
                        direct[static_cast<std::size_t>(c)].mPoints.end());
         return out;
     };
-    static const std::map<std::string, int> kGeomDim = {
+    static const std::map<std::string, int> geom_dim = {
         {"Vertex", 0}, {"Curve", 1}, {"Surface", 2}, {"Volume", 3}};
     for (std::size_t k = 0; k < nsets; ++k) {
         const std::int64_t handle = set_start + static_cast<std::int64_t>(k);
         const std::string cat = category_of(k);
-        const auto geom = kGeomDim.find(cat);
+        const auto geom = geom_dim.find(cat);
         std::string lower = cat;
         for (char& ch : lower)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (geom != kGeomDim.end()) {
+        if (geom != geom_dim.end()) {
             const std::string label = "dagmc:" + lower + ":" + std::to_string(gid[k]);
             if (geom->second == 0) {
                 regions.push_back(make(label, RegionKind::Point, 0, gid[k], points_of(k)));
@@ -361,7 +361,8 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
             const auto it = cubit[c].find(handle);
             if (it == cubit[c].end())
                 continue;
-            const std::string label = std::string(kCubit[c][1]) + ":" + std::to_string(it->second);
+            const std::string label =
+                std::string(cubit_names[c][1]) + ":" + std::to_string(it->second);
             if (c == 2) {
                 regions.push_back(make(label, RegionKind::Point, -1, it->second, points_of(k)));
             } else {
@@ -512,8 +513,11 @@ Mesh read_h5m(const std::string& rPath) {
                 for (const std::string& name : h5::group_links(tags)) {
                     NDArray arr = h5::read_dataset(tags, name);
                     if (arr.Ndim() == 0 || arr.Shape()[0] != raw.Shape()[0])
-                        throw ReadError("H5M: element tag " + name + " of " + group +
-                                        " does not have a value per element");
+                        throw ReadError(std::string("H5M: element tag ")
+                                            .append(name)
+                                            .append(" of ")
+                                            .append(group)
+                                            .append(" does not have a value per element"));
                     block_tags.back().emplace(name, std::move(arr));
                 }
             }

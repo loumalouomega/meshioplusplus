@@ -501,22 +501,22 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 joined += (i ? " " : "") + toks[i];
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
-            static constexpr std::string_view kKinds[] = {"scalar per node:",
-                                                          "vector per node:",
-                                                          "tensor symm per node:",
-                                                          "tensor asym per node:",
-                                                          "scalar per element:",
-                                                          "vector per element:",
-                                                          "tensor symm per element:",
-                                                          "tensor asym per element:",
-                                                          "scalar per measured node:",
-                                                          "vector per measured node:",
-                                                          "tensor symm per measured node:",
-                                                          "tensor asym per measured node:"};
+            static constexpr std::string_view kinds[] = {"scalar per node:",
+                                                         "vector per node:",
+                                                         "tensor symm per node:",
+                                                         "tensor asym per node:",
+                                                         "scalar per element:",
+                                                         "vector per element:",
+                                                         "tensor symm per element:",
+                                                         "tensor asym per element:",
+                                                         "scalar per measured node:",
+                                                         "vector per measured node:",
+                                                         "tensor symm per measured node:",
+                                                         "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
-            for (const std::string_view kind : kKinds) {
+            for (const std::string_view kind : kinds) {
                 if (rest_line.compare(0, kind.size(), kind) != 0)
                     continue;
                 const std::string kind_str(kind.substr(0, kind.size() - 1));  // drop trailing ':'
@@ -1219,6 +1219,8 @@ std::vector<double> ensight_read_measured_geo(const std::string& rPath,
     if (ensight_is_fortran_geometry(data)) {
         rEncoding = EnsightEncoding::Fortran;
         const auto unframed = ensight_unframe_fortran(data, "measured geometry file");
+        if (!unframed)
+            throw ReadError("EnSight: measured geometry file is not Fortran-framed");
         EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
         return parse_binary(cur);
     }
@@ -1276,11 +1278,11 @@ void ensight_read_measured_variable(const std::string& rPath, EnsightEncoding Pr
     if (Preferred == EnsightEncoding::Fortran || ensight_is_fortran_geometry(data)) {
         try {
             const auto unframed = ensight_unframe_fortran(data, "measured variable file");
-            if (unframed->mBytes.size() >= 80 + total * 4) {
+            if (unframed && unframed->mBytes.size() >= 80 + total * 4) {
                 read_binary(unframed->mBytes, 80, unframed->mSwap);
                 return;
             }
-        } catch (const ReadError&) {
+        } catch (const ReadError&) {  // NOLINT(bugprone-empty-catch): a framing miss falls through
             // Fall through to C Binary / ASCII detection.
         }
     }

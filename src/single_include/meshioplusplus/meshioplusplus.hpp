@@ -110532,6 +110532,7 @@ Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho) {
         out.AddCellBlock(group_keys[g].first, std::move(conn));
         for (const std::string& name : cell_names) {
             std::vector<std::pair<const NDArray*, std::size_t>> src;
+            src.reserve(kept.size());
             for (const Row& row : kept)
                 src.emplace_back(&rPieces[row.mPiece].CellData(name, row.mBlock), row.mRow);
             out_cell_data[name].push_back(mgi_gather(*src.front().first, src));
@@ -149827,7 +149828,7 @@ std::string cgns_bc_type(const Mesh& rMesh, const Region& rRegion) {
 
 /// Whether `field_data` entry @p rName is a BC type that rides its `BC_t` node.
 bool cgns_is_written_bc_type(const Mesh& rMesh, const std::string& rName) {
-    if (rName.rfind(kCgnsBcTypePrefix, 0) != 0)
+    if (!rName.starts_with(kCgnsBcTypePrefix))
         return false;
     const std::string region = rName.substr(std::string(kCgnsBcTypePrefix).size());
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k)
@@ -156684,22 +156685,22 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 joined += (i ? " " : "") + toks[i];
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
-            static constexpr std::string_view kKinds[] = {"scalar per node:",
-                                                          "vector per node:",
-                                                          "tensor symm per node:",
-                                                          "tensor asym per node:",
-                                                          "scalar per element:",
-                                                          "vector per element:",
-                                                          "tensor symm per element:",
-                                                          "tensor asym per element:",
-                                                          "scalar per measured node:",
-                                                          "vector per measured node:",
-                                                          "tensor symm per measured node:",
-                                                          "tensor asym per measured node:"};
+            static constexpr std::string_view kinds[] = {"scalar per node:",
+                                                         "vector per node:",
+                                                         "tensor symm per node:",
+                                                         "tensor asym per node:",
+                                                         "scalar per element:",
+                                                         "vector per element:",
+                                                         "tensor symm per element:",
+                                                         "tensor asym per element:",
+                                                         "scalar per measured node:",
+                                                         "vector per measured node:",
+                                                         "tensor symm per measured node:",
+                                                         "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
-            for (const std::string_view kind : kKinds) {
+            for (const std::string_view kind : kinds) {
                 if (rest_line.compare(0, kind.size(), kind) != 0)
                     continue;
                 const std::string kind_str(kind.substr(0, kind.size() - 1));  // drop trailing ':'
@@ -157402,6 +157403,8 @@ std::vector<double> ensight_read_measured_geo(const std::string& rPath,
     if (ensight_is_fortran_geometry(data)) {
         rEncoding = EnsightEncoding::Fortran;
         const auto unframed = ensight_unframe_fortran(data, "measured geometry file");
+        if (!unframed)
+            throw ReadError("EnSight: measured geometry file is not Fortran-framed");
         EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
         return parse_binary(cur);
     }
@@ -157459,11 +157462,11 @@ void ensight_read_measured_variable(const std::string& rPath, EnsightEncoding Pr
     if (Preferred == EnsightEncoding::Fortran || ensight_is_fortran_geometry(data)) {
         try {
             const auto unframed = ensight_unframe_fortran(data, "measured variable file");
-            if (unframed->mBytes.size() >= 80 + total * 4) {
+            if (unframed && unframed->mBytes.size() >= 80 + total * 4) {
                 read_binary(unframed->mBytes, 80, unframed->mSwap);
                 return;
             }
-        } catch (const ReadError&) {
+        } catch (const ReadError&) {  // NOLINT(bugprone-empty-catch): a framing miss falls through
             // Fall through to C Binary / ASCII detection.
         }
     }
@@ -159280,14 +159283,14 @@ namespace {
 /// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
 std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     namespace fs = std::filesystem;
-    static const std::regex kMember(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
-                                    std::regex::icase);
+    static const std::regex member_re(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                      std::regex::icase);
     const fs::path path(rPath);
     std::string base;
     std::smatch m;
     const std::string name = path.filename().string();
     std::error_code ec;
-    if (std::regex_match(name, m, kMember)) {
+    if (std::regex_match(name, m, member_re)) {
         base = m[1].str();
     } else if (!fs::exists(path, ec)) {
         base = name;
@@ -159300,7 +159303,7 @@ std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         const std::string other = entry.path().filename().string();
         std::smatch mm;
-        if (!std::regex_match(other, mm, kMember) || mm[1].str() != base)
+        if (!std::regex_match(other, mm, member_re) || mm[1].str() != base)
             continue;
         if (mm[2].length() > 9 || mm[3].length() > 9)
             continue;
@@ -159436,7 +159439,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             const std::vector<std::string> recs = read_names(ncid, varid);
             for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
                 rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
-        } else if (key.rfind("assembly_entity", 0) == 0) {
+        } else if (key.starts_with("assembly_entity")) {
             // An assembly: its members' ids, `_id`, `_type` and `_name` attributes.
             ExoRawAssembly raw;
             raw.mMembers = read_ints(ncid, varid);
@@ -160130,7 +160133,7 @@ void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteS
             continue;
         }
         const std::string id = std::to_string(a.mId);
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, ("num_entity_assembly" + id).c_str(), ids.size(), &dim),
               "assembly dim", true);
         check(nc_def_var(Ncid, ("assembly_entity" + id).c_str(), NC_INT64, 1, &dim, &var),
@@ -160169,7 +160172,7 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
         check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
     };
     if (!rInfo.mInfoRecords.empty()) {
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
         int dims[2] = {dim, LineDim};
         check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
@@ -160177,7 +160180,7 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
             put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
     }
     if (!rInfo.mQaRecords.empty()) {
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
         int dims[3] = {dim, FourDim, StringDim};
         check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);
@@ -171464,7 +171467,7 @@ GltfSeriesWriter::~GltfSeriesWriter() {
     if (mpImpl && !mpImpl->mFinalized) {
         try {
             Finalize();
-        } catch (...) {
+        } catch (...) {  // NOLINT(bugprone-empty-catch): a destructor must not throw
         }
     }
 }
@@ -172967,7 +172970,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
 
         for (const auto& member : tbl_props.mMembers) {
             const std::string& prop_name = member.mKey;
-            const std::string field_key = "gltf:metadata:" + table_label + ":" + prop_name;
+            std::string field_key = "gltf:metadata:";
+            field_key.append(table_label).append(":").append(prop_name);
             if (!rReadOptions.WantsArray(field_key))
                 continue;
             const JsonValue* pdef_val = cls_props.Find(prop_name);
@@ -177142,9 +177146,9 @@ void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& r
     h5::Hid t = [&]() -> h5::Hid {
         if (rArr.Ndim() >= 2) {
             hsize_t k = rArr.Shape()[1];
-            return h5::Hid(H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose);
+            return {H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose};
         }
-        return h5::Hid(H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose);
+        return {H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose};
     }();
     H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
     h5::write_attr_int(g, "class", 2);
@@ -177291,15 +177295,15 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
     }
     std::map<std::int64_t, std::string> category, name;
     std::array<std::map<std::int64_t, std::int64_t>, 3> cubit;
-    static constexpr const char* kCubit[3][2] = {{"MATERIAL_SET", "material_set"},
-                                                 {"NEUMANN_SET", "neumann_set"},
-                                                 {"DIRICHLET_SET", "dirichlet_set"}};
+    static constexpr const char* cubit_names[3][2] = {{"MATERIAL_SET", "material_set"},
+                                                      {"NEUMANN_SET", "neumann_set"},
+                                                      {"DIRICHLET_SET", "dirichlet_set"}};
     if (h5::exists(Tstt, "tags")) {
         h5::Hid tags = h5::open_group(Tstt, "tags");
         category = h5m_sparse_tag(tags, "CATEGORY", nullptr);
         name = h5m_sparse_tag(tags, "NAME", nullptr);
         for (std::size_t c = 0; c < 3; ++c)
-            h5m_sparse_tag(tags, kCubit[c][0], &cubit[c]);
+            h5m_sparse_tag(tags, cubit_names[c][0], &cubit[c]);
     }
     std::vector<std::int64_t> gid(nsets, -1);
     if (h5::exists(sets, "tags/GLOBAL_ID")) {
@@ -177343,16 +177347,16 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
                        direct[static_cast<std::size_t>(c)].mPoints.end());
         return out;
     };
-    static const std::map<std::string, int> kGeomDim = {
+    static const std::map<std::string, int> geom_dim = {
         {"Vertex", 0}, {"Curve", 1}, {"Surface", 2}, {"Volume", 3}};
     for (std::size_t k = 0; k < nsets; ++k) {
         const std::int64_t handle = set_start + static_cast<std::int64_t>(k);
         const std::string cat = category_of(k);
-        const auto geom = kGeomDim.find(cat);
+        const auto geom = geom_dim.find(cat);
         std::string lower = cat;
         for (char& ch : lower)
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (geom != kGeomDim.end()) {
+        if (geom != geom_dim.end()) {
             const std::string label = "dagmc:" + lower + ":" + std::to_string(gid[k]);
             if (geom->second == 0) {
                 regions.push_back(make(label, RegionKind::Point, 0, gid[k], points_of(k)));
@@ -177375,7 +177379,8 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
             const auto it = cubit[c].find(handle);
             if (it == cubit[c].end())
                 continue;
-            const std::string label = std::string(kCubit[c][1]) + ":" + std::to_string(it->second);
+            const std::string label =
+                std::string(cubit_names[c][1]) + ":" + std::to_string(it->second);
             if (c == 2) {
                 regions.push_back(make(label, RegionKind::Point, -1, it->second, points_of(k)));
             } else {
@@ -177526,8 +177531,11 @@ Mesh read_h5m(const std::string& rPath) {
                 for (const std::string& name : h5::group_links(tags)) {
                     NDArray arr = h5::read_dataset(tags, name);
                     if (arr.Ndim() == 0 || arr.Shape()[0] != raw.Shape()[0])
-                        throw ReadError("H5M: element tag " + name + " of " + group +
-                                        " does not have a value per element");
+                        throw ReadError(std::string("H5M: element tag ")
+                                            .append(name)
+                                            .append(" of ")
+                                            .append(group)
+                                            .append(" does not have a value per element"));
                     block_tags.back().emplace(name, std::move(arr));
                 }
             }
@@ -178223,7 +178231,8 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     }
     if (header > d.size() || offset > d.size() || offset < header)
         throw ReadError("meshio++: las: the header size or point offset is out of range");
-    std::string decompressed;
+    std::string
+        decompressed;  // NOLINT(bugprone-unused-local-non-trivial-variable): LAZ builds only
     const char* point_base = d.data() + offset;
     if (compressed) {
 #ifdef MESHIOPLUSPLUS_HAS_LAZ
@@ -180753,7 +180762,10 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         tokens.end());
     std::size_t extras = 0;
     const bool h20 = kind == "SOLID" && opts.size() == 1 && opts[0] == "H20";
-    if ((kind == "SOLID" && opts.empty()) || h20) {
+    const bool plain_other =
+        (kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
+        opts.empty();
+    if ((kind == "SOLID" && opts.empty()) || h20 || plain_other) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
         extras = 2;
     } else if (kind == "SOLID" && !opts.empty() &&
@@ -180765,8 +180777,6 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                    return o == "THICKNESS" || o == "BETA" || o == "MCID" || o == "OFFSET";
                })) {
         extras = opts.size();
-    } else if ((kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
-               opts.empty()) {
     } else if (kind == "SOLID" || kind == "SHELL" || kind == "TSHELL" || kind == "BEAM" ||
                kind == "DISCRETE" || kind == "MASS") {
         lsd_warn_once(rDeck, rKeyword, "LS-DYNA: *" + rKeyword + " is not supported; skipped");
@@ -211669,7 +211679,7 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     const char* tptr = toks[7].c_str();
     const char* tend = tptr;
     const double sim_time = detail::parse_double(tptr, tend);
-    const std::string rdcode = toks[11];
+    const std::string& rdcode = toks[11];
 
     if (nx < 2 || ny < 2 || nz < 1 || nel_i <= 0)
         throw ReadError("meshio++: nek5000: invalid #std dimensions or element count");
@@ -211831,7 +211841,7 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
     std::size_t nel = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string t = cb.Type();
+        const std::string& t = cb.Type();
         if (t == "quad") {
             if (ndim == 3)
                 throw WriteError(
@@ -211861,7 +211871,9 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
     std::memset(hdr, ' ', sizeof(hdr));
     const std::string htxt =
         "#v002 " + std::to_string(nel) + " " + std::to_string(ndim) + " " + std::to_string(nel);
-    std::memcpy(hdr, htxt.data(), std::min<std::size_t>(htxt.size(), sizeof(hdr)));
+    std::memcpy(hdr,
+                htxt.data(),  // NOLINT(bugprone-not-null-terminated-result): space-padded field
+                std::min<std::size_t>(htxt.size(), sizeof(hdr)));
     out.write(hdr, sizeof(hdr));
 
     // Endianness test float32 = 6.54321f.
@@ -217831,7 +217843,7 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
     const std::size_t open = body.find('(');
     if (open == std::string::npos)
         throw ReadError("OpenFOAM: malformed barycentric coordinates file");
-    const long long n = std::atoll(body.substr(0, open).c_str());
+    const long long n = std::strtoll(body.substr(0, open).c_str(), nullptr, 10);
     if (n < 0)
         throw ReadError("OpenFOAM: negative barycentric coordinate count");
     std::vector<double> vals;
@@ -217842,7 +217854,7 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
             if (ch == '(' || ch == ')')
                 ch = ' ';
         detail::TextStream inner(tok);
-        double v;
+        double v = 0.0;
         while (inner >> v)
             vals.push_back(v);
     }
@@ -217888,7 +217900,7 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
     const std::size_t outer = body.find('(');
     if (outer == std::string::npos)
         throw ReadError("OpenFOAM: malformed `positions` file in cloud '" + rCloud + "'");
-    const long long n_raw = std::atoll(body.substr(0, outer).c_str());
+    const long long n_raw = std::strtoll(body.substr(0, outer).c_str(), nullptr, 10);
     if (n_raw < 0)
         throw ReadError("OpenFOAM: negative particle count in `positions`");
     const std::size_t n = static_cast<std::size_t>(n_raw);
@@ -217919,7 +217931,7 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
             throw ReadError("OpenFOAM: truncated tuple in `positions` file");
         std::vector<double> tuple;
         detail::TextStream ts(std::string_view(body).substr(lp + 1, rp - lp - 1));
-        double v;
+        double v = 0.0;
         while (ts >> v)
             tuple.push_back(v);
         if (i == 0)
@@ -222045,7 +222057,7 @@ NDArray pvs_zeros_like(const NDArray& rLike, std::size_t Rows) {
         shape.push_back(Rows);
     else
         shape[0] = Rows;
-    return NDArray(rLike.Dtype(), shape);
+    return {rLike.Dtype(), shape};
 }
 
 Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions& rOpts) {
@@ -222076,7 +222088,7 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     int axes = 0;
     for (const std::int64_t v : n)
         axes += v > 1 ? 1 : 0;
-    static constexpr const char* kTypes[] = {"vertex", "line", "quad", "hexahedron"};
+    static constexpr const char* cell_type_names[] = {"vertex", "line", "quad", "hexahedron"};
     const std::size_t width = std::size_t{1} << axes;
 
     Mesh out;
@@ -222147,7 +222159,7 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     if (num_cells) {
         NDArray cells(DType::Int64, {num_cells, width});
         std::memcpy(cells.Data(), conn.data(), conn.size() * sizeof(std::int64_t));
-        out.AddCellBlock(kTypes[axes], std::move(cells));
+        out.AddCellBlock(cell_type_names[axes], std::move(cells));
         for (auto& [name, arr] : cell_data) {
             std::vector<NDArray> blocks;
             blocks.push_back(std::move(arr));
@@ -222867,7 +222879,7 @@ std::string pyfr_etype_from_cell(const std::string& rCellType) {
 }
 
 bool pyfr_parse_spt_name(const std::string& rName, std::string& rEtype, int& rPart) {
-    if (rName.rfind("spt_", 0) != 0)
+    if (!rName.starts_with("spt_"))
         return false;
     const std::size_t ppos = rName.rfind("_p");
     if (ppos == std::string::npos || ppos <= 4 || ppos + 2 >= rName.size())
@@ -222885,7 +222897,7 @@ bool pyfr_parse_spt_name(const std::string& rName, std::string& rEtype, int& rPa
 }
 
 bool pyfr_parse_bcon_name(const std::string& rName, std::string& rBcName, int& rPart) {
-    if (rName.rfind("bcon_", 0) != 0)
+    if (!rName.starts_with("bcon_"))
         return false;
     const std::size_t ppos = rName.rfind("_p");
     if (ppos == std::string::npos || ppos <= 5 || ppos + 2 >= rName.size())
@@ -222912,7 +222924,7 @@ std::string pyfr_read_scalar_string(hid_t File, const std::string& rName) {
         h5::Hid mem(H5Tcopy(H5T_C_S1), H5Tclose);
         H5Tset_size(mem, H5T_VARIABLE);
         char* raw = nullptr;
-        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, &raw) < 0 || !raw)
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, static_cast<void*>(&raw)) < 0 || !raw)
             return {};
         std::string out(raw);
         H5free_memory(raw);
@@ -237159,6 +237171,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
                               : fit != face_data.end() ? fit->second
                                                        : eit->second;
         std::vector<NDArray> blocks;
+        blocks.reserve(vol_blocks.size() + face_blocks.size() + 1);
         for (const auto& rows : vol_blocks)
             blocks.push_back(vit != vol_data.end() ? ug_take(vit->second, rows)
                                                    : ug_padding(like, rows.size()));
@@ -237587,7 +237600,7 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
     const std::size_t step = mImpl->mStep++;
     ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
     for (const std::string& name : rMesh.PointDataNames()) {
-        const NDArray arr = rMesh.PointData(name);
+        const NDArray& arr = rMesh.PointData(name);
         const int vid =
             mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
         mImpl->WriteStepSlice(vid, step, arr);
@@ -242814,14 +242827,14 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
         return pts;
     }
     std::array<std::vector<double>, 3> axes;
-    static constexpr const char* kAxes[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
+    static constexpr const char* axis_names[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
     for (std::size_t a = 0; a < 3; ++a) {
-        if (!h5::exists(Root, kAxes[a]))
-            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") + kAxes[a] +
-                            " dataset");
-        const NDArray raw = h5::read_dataset(Root, kAxes[a]);
+        if (!h5::exists(Root, axis_names[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") +
+                            axis_names[a] + " dataset");
+        const NDArray raw = h5::read_dataset(Root, axis_names[a]);
         if (raw.Size() != static_cast<std::size_t>(rN[a]))
-            throw ReadError(std::string("meshio++: vtkhdf: ") + kAxes[a] + " holds " +
+            throw ReadError(std::string("meshio++: vtkhdf: ") + axis_names[a] + " holds " +
                             std::to_string(raw.Size()) + " values, not " + std::to_string(rN[a]));
         const detail::DoubleView view(raw);
         for (std::size_t i = 0; i < raw.Size(); ++i)
@@ -242895,13 +242908,13 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     std::int64_t offset = 0;
     std::vector<std::pair<std::string, std::vector<std::int64_t>>> blocks;
     std::vector<std::size_t> block_width;
-    for (std::size_t L = 0; L < levels.size(); ++L) {
-        const Level& lv = levels[L];
+    for (std::size_t li = 0; li < levels.size(); ++li) {
+        const Level& lv = levels[li];
         std::array<std::int64_t, 3> ratio{1, 1, 1};
-        if (L + 1 < levels.size())
+        if (li + 1 < levels.size())
             for (std::size_t a = 0; a < 3; ++a)
                 ratio[a] = std::max<std::int64_t>(
-                    std::llround(lv.mSpacing[a] / levels[L + 1].mSpacing[a]), 1);
+                    std::llround(lv.mSpacing[a] / levels[li + 1].mSpacing[a]), 1);
         std::string type;
         std::vector<std::int64_t> conn;
         std::vector<std::uint8_t> mask;
@@ -242942,8 +242955,8 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                     for (std::int64_t i = 0; i < cn[0]; ++i) {
                         const std::int64_t c[3] = {lo[0] + i, lo[1] + j, lo[2] + k};
                         bool covered = false;
-                        if (L + 1 < levels.size())
-                            for (const auto& fine : levels[L + 1].mBoxes) {
+                        if (li + 1 < levels.size())
+                            for (const auto& fine : levels[li + 1].mBoxes) {
                                 bool in = true;
                                 for (std::size_t a = 0; a < 3 && in; ++a) {
                                     const std::int64_t flo =
@@ -242963,7 +242976,7 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
         nodes_per_level.push_back(nodes_here);
         cells_per_level.push_back(ncells);
         NDArray lvl(DType::Int64, {ncells});
-        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(L));
+        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(li));
         level_of.push_back(std::move(lvl));
         NDArray bl(DType::UInt8, {mask.size()});
         std::copy(mask.begin(), mask.end(), bl.As<std::uint8_t>());
@@ -242979,10 +242992,16 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                 h5::Hid sub = h5::open_group(g, group);
                 NDArray data = h5::read_dataset(sub, name);
                 if (data.Shape().empty() || data.Shape()[0] != rows)
-                    throw ReadError("meshio++: vtkhdf: " + lv.mName + "/" + group + "/" + name +
-                                    " does not hold a value per " +
-                                    (group == "PointData" ? "node" : "cell") + " of its boxes");
-                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(L,
+                    throw ReadError(std::string("meshio++: vtkhdf: ")
+                                        .append(lv.mName)
+                                        .append("/")
+                                        .append(group)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" does not hold a value per ")
+                                        .append(group == "PointData" ? "node" : "cell")
+                                        .append(" of its boxes"));
+                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(li,
                                                                                   std::move(data));
             }
         }
@@ -242990,11 +243009,11 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     NDArray points(DType::Float64, {pts.size() / 3, 3});
     std::copy(pts.begin(), pts.end(), points.As<double>());
     mesh.AssignPoints(std::move(points));
-    for (std::size_t L = 0; L < blocks.size(); ++L) {
-        const std::size_t w = block_width[L];
-        NDArray c(DType::Int64, {blocks[L].second.size() / w, w});
-        std::copy(blocks[L].second.begin(), blocks[L].second.end(), c.As<std::int64_t>());
-        mesh.AddCellBlock(blocks[L].first, std::move(c));
+    for (std::size_t li = 0; li < blocks.size(); ++li) {
+        const std::size_t w = block_width[li];
+        NDArray c(DType::Int64, {blocks[li].second.size() / w, w});
+        std::copy(blocks[li].second.begin(), blocks[li].second.end(), c.As<std::int64_t>());
+        mesh.AddCellBlock(blocks[li].first, std::move(c));
     }
     const auto fill = [](std::map<std::size_t, NDArray>& rPer, std::size_t L, std::size_t Rows) {
         auto it = rPer.find(L);
@@ -243007,8 +243026,9 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     };
     for (auto& [name, per] : point_arrays) {
         std::vector<NDArray> parts;
-        for (std::size_t L = 0; L < levels.size(); ++L)
-            parts.push_back(fill(per, L, nodes_per_level[L]));
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, nodes_per_level[li]));
         std::vector<const NDArray*> ptrs;
         for (const NDArray& p : parts)
             ptrs.push_back(&p);
@@ -243016,8 +243036,9 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     }
     for (auto& [name, per] : cell_arrays) {
         std::vector<NDArray> parts;
-        for (std::size_t L = 0; L < levels.size(); ++L)
-            parts.push_back(fill(per, L, cells_per_level[L]));
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, cells_per_level[li]));
         mesh.AddCellData(name, std::move(parts));
     }
     if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:level"))
@@ -243118,12 +243139,19 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
                 const NDArray starts = h5::read_dataset(table, name);
                 const std::size_t images = data.Shape().empty() ? 0 : data.Shape()[0];
                 if (static_cast<std::size_t>(step) >= starts.Size() || images == 0)
-                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
-                                    " has no entry for step " + std::to_string(step));
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" has no entry for step ")
+                                        .append(std::to_string(step)));
                 const std::int64_t first = detail::read_int(starts, static_cast<std::size_t>(step));
                 if (first < 0 || static_cast<std::size_t>(first) >= images)
-                    throw ReadError(std::string("meshio++: vtkhdf: Steps/") + offsets + "/" + name +
-                                    " points outside its dataset");
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" points outside its dataset"));
                 const std::size_t bytes = data.Nbytes() / images;
                 NDArray one = NDArray::Uninit(data.Dtype(), {bytes / dtype_size(data.Dtype())});
                 std::memcpy(one.Data(), data.Data() + (static_cast<std::size_t>(first) * bytes),
@@ -344159,8 +344187,8 @@ bool registry_is_d3plot_member(const std::string& rPath) {
 // A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
 // `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
 bool registry_is_nemesis_member(const std::string& rName) {
-    static const std::regex kMember(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
-    return std::regex_match(rName, kMember);
+    static const std::regex member_re(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, member_re);
 }
 
 std::string basename_of(const std::string& rPath) {

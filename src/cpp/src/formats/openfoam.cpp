@@ -4439,7 +4439,7 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
     const std::size_t open = body.find('(');
     if (open == std::string::npos)
         throw ReadError("OpenFOAM: malformed barycentric coordinates file");
-    const long long n = std::atoll(body.substr(0, open).c_str());
+    const long long n = std::strtoll(body.substr(0, open).c_str(), nullptr, 10);
     if (n < 0)
         throw ReadError("OpenFOAM: negative barycentric coordinate count");
     std::vector<double> vals;
@@ -4450,7 +4450,7 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
             if (ch == '(' || ch == ')')
                 ch = ' ';
         detail::TextStream inner(tok);
-        double v;
+        double v = 0.0;
         while (inner >> v)
             vals.push_back(v);
     }
@@ -4496,7 +4496,7 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
     const std::size_t outer = body.find('(');
     if (outer == std::string::npos)
         throw ReadError("OpenFOAM: malformed `positions` file in cloud '" + rCloud + "'");
-    const long long n_raw = std::atoll(body.substr(0, outer).c_str());
+    const long long n_raw = std::strtoll(body.substr(0, outer).c_str(), nullptr, 10);
     if (n_raw < 0)
         throw ReadError("OpenFOAM: negative particle count in `positions`");
     const std::size_t n = static_cast<std::size_t>(n_raw);
@@ -4527,7 +4527,7 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
             throw ReadError("OpenFOAM: truncated tuple in `positions` file");
         std::vector<double> tuple;
         detail::TextStream ts(std::string_view(body).substr(lp + 1, rp - lp - 1));
-        double v;
+        double v = 0.0;
         while (ts >> v)
             tuple.push_back(v);
         if (i == 0)

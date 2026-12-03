@@ -1444,7 +1444,8 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
 
         for (const auto& member : tbl_props.mMembers) {
             const std::string& prop_name = member.mKey;
-            const std::string field_key = "gltf:metadata:" + table_label + ":" + prop_name;
+            std::string field_key = "gltf:metadata:";
+            field_key.append(table_label).append(":").append(prop_name);
             if (!rReadOptions.WantsArray(field_key))
                 continue;
             const JsonValue* pdef_val = cls_props.Find(prop_name);

@@ -1221,8 +1221,8 @@ bool registry_is_d3plot_member(const std::string& rPath) {
 // A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
 // `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
 bool registry_is_nemesis_member(const std::string& rName) {
-    static const std::regex kMember(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
-    return std::regex_match(rName, kMember);
+    static const std::regex member_re(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, member_re);
 }
 
 std::string basename_of(const std::string& rPath) {

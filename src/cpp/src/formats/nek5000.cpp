@@ -301,7 +301,7 @@ Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOpti
     const char* tptr = toks[7].c_str();
     const char* tend = tptr;
     const double sim_time = detail::parse_double(tptr, tend);
-    const std::string rdcode = toks[11];
+    const std::string& rdcode = toks[11];
 
     if (nx < 2 || ny < 2 || nz < 1 || nel_i <= 0)
         throw ReadError("meshio++: nek5000: invalid #std dimensions or element count");
@@ -463,7 +463,7 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
     std::size_t nel = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string t = cb.Type();
+        const std::string& t = cb.Type();
         if (t == "quad") {
             if (ndim == 3)
                 throw WriteError(
@@ -493,7 +493,9 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
     std::memset(hdr, ' ', sizeof(hdr));
     const std::string htxt =
         "#v002 " + std::to_string(nel) + " " + std::to_string(ndim) + " " + std::to_string(nel);
-    std::memcpy(hdr, htxt.data(), std::min<std::size_t>(htxt.size(), sizeof(hdr)));
+    std::memcpy(hdr,
+                htxt.data(),  // NOLINT(bugprone-not-null-terminated-result): space-padded field
+                std::min<std::size_t>(htxt.size(), sizeof(hdr)));
     out.write(hdr, sizeof(hdr));
 
     // Endianness test float32 = 6.54321f.

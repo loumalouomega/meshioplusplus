@@ -561,6 +561,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
                               : fit != face_data.end() ? fit->second
                                                        : eit->second;
         std::vector<NDArray> blocks;
+        blocks.reserve(vol_blocks.size() + face_blocks.size() + 1);
         for (const auto& rows : vol_blocks)
             blocks.push_back(vit != vol_data.end() ? ug_take(vit->second, rows)
                                                    : ug_padding(like, rows.size()));
@@ -989,7 +990,7 @@ void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
     const std::size_t step = mImpl->mStep++;
     ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
     for (const std::string& name : rMesh.PointDataNames()) {
-        const NDArray arr = rMesh.PointData(name);
+        const NDArray& arr = rMesh.PointData(name);
         const int vid =
             mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
         mImpl->WriteStepSlice(vid, step, arr);

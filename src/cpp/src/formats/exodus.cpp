@@ -636,14 +636,14 @@ namespace {
 /// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
 std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     namespace fs = std::filesystem;
-    static const std::regex kMember(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
-                                    std::regex::icase);
+    static const std::regex member_re(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                      std::regex::icase);
     const fs::path path(rPath);
     std::string base;
     std::smatch m;
     const std::string name = path.filename().string();
     std::error_code ec;
-    if (std::regex_match(name, m, kMember)) {
+    if (std::regex_match(name, m, member_re)) {
         base = m[1].str();
     } else if (!fs::exists(path, ec)) {
         base = name;
@@ -656,7 +656,7 @@ std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         const std::string other = entry.path().filename().string();
         std::smatch mm;
-        if (!std::regex_match(other, mm, kMember) || mm[1].str() != base)
+        if (!std::regex_match(other, mm, member_re) || mm[1].str() != base)
             continue;
         if (mm[2].length() > 9 || mm[3].length() > 9)
             continue;
@@ -792,7 +792,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             const std::vector<std::string> recs = read_names(ncid, varid);
             for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
                 rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
-        } else if (key.rfind("assembly_entity", 0) == 0) {
+        } else if (key.starts_with("assembly_entity")) {
             // An assembly: its members' ids, `_id`, `_type` and `_name` attributes.
             ExoRawAssembly raw;
             raw.mMembers = read_ints(ncid, varid);
@@ -1486,7 +1486,7 @@ void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteS
             continue;
         }
         const std::string id = std::to_string(a.mId);
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, ("num_entity_assembly" + id).c_str(), ids.size(), &dim),
               "assembly dim", true);
         check(nc_def_var(Ncid, ("assembly_entity" + id).c_str(), NC_INT64, 1, &dim, &var),
@@ -1525,7 +1525,7 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
         check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
     };
     if (!rInfo.mInfoRecords.empty()) {
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
         int dims[2] = {dim, LineDim};
         check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
@@ -1533,7 +1533,7 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
             put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
     }
     if (!rInfo.mQaRecords.empty()) {
-        int dim, var;
+        int dim = 0, var = 0;
         check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
         int dims[3] = {dim, FourDim, StringDim};
         check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);

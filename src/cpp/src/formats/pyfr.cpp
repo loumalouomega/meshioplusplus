@@ -158,7 +158,7 @@ std::string pyfr_etype_from_cell(const std::string& rCellType) {
 }
 
 bool pyfr_parse_spt_name(const std::string& rName, std::string& rEtype, int& rPart) {
-    if (rName.rfind("spt_", 0) != 0)
+    if (!rName.starts_with("spt_"))
         return false;
     const std::size_t ppos = rName.rfind("_p");
     if (ppos == std::string::npos || ppos <= 4 || ppos + 2 >= rName.size())
@@ -176,7 +176,7 @@ bool pyfr_parse_spt_name(const std::string& rName, std::string& rEtype, int& rPa
 }
 
 bool pyfr_parse_bcon_name(const std::string& rName, std::string& rBcName, int& rPart) {
-    if (rName.rfind("bcon_", 0) != 0)
+    if (!rName.starts_with("bcon_"))
         return false;
     const std::size_t ppos = rName.rfind("_p");
     if (ppos == std::string::npos || ppos <= 5 || ppos + 2 >= rName.size())
@@ -203,7 +203,7 @@ std::string pyfr_read_scalar_string(hid_t File, const std::string& rName) {
         h5::Hid mem(H5Tcopy(H5T_C_S1), H5Tclose);
         H5Tset_size(mem, H5T_VARIABLE);
         char* raw = nullptr;
-        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, &raw) < 0 || !raw)
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, static_cast<void*>(&raw)) < 0 || !raw)
             return {};
         std::string out(raw);
         H5free_memory(raw);

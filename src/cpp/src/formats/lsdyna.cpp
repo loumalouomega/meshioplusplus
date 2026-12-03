@@ -420,7 +420,10 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         tokens.end());
     std::size_t extras = 0;
     const bool h20 = kind == "SOLID" && opts.size() == 1 && opts[0] == "H20";
-    if ((kind == "SOLID" && opts.empty()) || h20) {
+    const bool plain_other =
+        (kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
+        opts.empty();
+    if ((kind == "SOLID" && opts.empty()) || h20 || plain_other) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
         extras = 2;
     } else if (kind == "SOLID" && !opts.empty() &&
@@ -432,8 +435,6 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                    return o == "THICKNESS" || o == "BETA" || o == "MCID" || o == "OFFSET";
                })) {
         extras = opts.size();
-    } else if ((kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
-               opts.empty()) {
     } else if (kind == "SOLID" || kind == "SHELL" || kind == "TSHELL" || kind == "BEAM" ||
                kind == "DISCRETE" || kind == "MASS") {
         lsd_warn_once(rDeck, rKeyword, "LS-DYNA: *" + rKeyword + " is not supported; skipped");
