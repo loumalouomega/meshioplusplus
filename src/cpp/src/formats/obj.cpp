@@ -415,14 +415,16 @@ Mesh read_obj(const std::string& rPath) {
     }
     if (has_vn) {
         NDArray vn_array(DType::Float64, {np, vn.mWidth});
-        std::memcpy(vn_array.As<double>(), corner_vn.data(), corner_vn.size() * sizeof(double));
+        if (!corner_vn.empty())  // an empty array has a null buffer; memcpy needs both non-null
+            std::memcpy(vn_array.As<double>(), corner_vn.data(), corner_vn.size() * sizeof(double));
         mesh.AddPointData("obj:vn", std::move(vn_array));
     } else if (vn.mRows > 0) {
         mesh.AddPointData("obj:vn", raw_rows(vn));
     }
     if (has_uv) {
         NDArray uv_array(DType::Float64, {np, 2});
-        std::memcpy(uv_array.As<double>(), uv.data(), uv.size() * sizeof(double));
+        if (!uv.empty())
+            std::memcpy(uv_array.As<double>(), uv.data(), uv.size() * sizeof(double));
         mesh.AddPointData("uv", std::move(uv_array));
     }
     if ((has_uv || has_vn) && np > np_in) {
