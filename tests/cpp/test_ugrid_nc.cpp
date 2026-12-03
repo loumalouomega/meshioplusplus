@@ -60,11 +60,20 @@ TEST(UgridNc, AMixedMeshRoundTrips) {
     std::remove(p.c_str());
 }
 
+TEST(UgridNc, ADataArrayOfTheWrongLengthIsRefused) {
+    using namespace meshioplusplus;
+    const std::string p = mt::temp_path("_ugrid_short.nc");
+    Mesh m = mt::tet_mesh();  // two tetrahedra
+    m.AddCellData("v", {mt::data_array({3.5})});
+    EXPECT_THROW(write_ugrid_nc(p, m), WriteError);
+    std::remove(p.c_str());
+}
+
 TEST(UgridNc, VolumeRoundTripAndSeriesWriter) {
     using namespace meshioplusplus;
     const std::string p = mt::temp_path("_ugrid_tet.nc");
     Mesh m = mt::tet_mesh();
-    m.AddCellData("v", {mt::data_array({3.5})});
+    m.AddCellData("v", {mt::data_array({3.5, 4.5})});
     write_ugrid_nc(p, m);
     const Mesh back = read_ugrid_nc(p);
     ASSERT_EQ(back.NumCellBlocks(), 1u);

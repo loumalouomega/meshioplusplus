@@ -605,6 +605,11 @@ void ug_define_data(int Ncid, const std::string& rName, const std::string& rVarN
                     std::vector<std::pair<int, NDArray>>& rPending) {
     std::vector<int> dims = {LocDim};
     const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+    std::size_t loc_len = 0;
+    ug_check(nc_inq_dimlen(Ncid, LocDim, &loc_len), rVarName.c_str(), true);
+    if (rows != loc_len)
+        throw WriteError("meshio++: ugrid_nc: '" + rName + "' holds " + std::to_string(rows) +
+                         " rows, its " + rLocation + " dimension has " + std::to_string(loc_len));
     const std::size_t width = rows ? rArray.Size() / rows : 0;
     if (width != 1) {
         int comp = -1;
