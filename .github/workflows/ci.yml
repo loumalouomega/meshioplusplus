@@ -704,7 +704,7 @@ jobs:
           ASAN_RT=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
           LD_PRELOAD="$ASAN_RT" ASAN_OPTIONS=detect_leaks=0 \
             pytest tests/python/test_mesh.py tests/python/test_regions.py \
-                   tests/python/test_ragged.py tests/python/test_vtk.py \
+                   tests/python/test_np_conversions_ragged.py tests/python/test_vtk.py \
                    tests/python/test_stl.py tests/python/test_off.py \
                    tests/python/test_clean.py tests/python/test_transform.py
 

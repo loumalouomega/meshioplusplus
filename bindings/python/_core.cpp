@@ -2225,7 +2225,7 @@ std::pair<std::vector<double>, std::vector<double>> core_ray_arrays(
 
 }  // namespace
 
-PYBIND11_MODULE(_core, m) {
+PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     m.doc() = "meshio++ C++ core (pybind11)";
     m.attr("__cpp_core__") = true;
 
