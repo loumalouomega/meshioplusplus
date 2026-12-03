@@ -143,18 +143,16 @@ class MeshioPlusPlusReader(VTKPythonAlgorithmBase):
         return meshio_input_filetypes
 
     @smproperty.stringvector(name="FileFormat", number_of_elements="1")
-    @smdomain.xml(
-        """
+    @smdomain.xml("""
         <StringListDomain name="list">
             <RequiredProperties>
                 <Property name="StringInfo" function="StringInfo"/>
             </RequiredProperties>
         </StringListDomain>
-        """
-    )
+        """)
     def SetFileFormat(self, file_format):
         # Automatically deduce input format
-        if file_format == "automatic":
+        if file_format in ("automatic", "None", "", None):
             file_format = None
 
         if self._file_format != file_format:
@@ -190,15 +188,13 @@ class MeshioPlusPlusReader(VTKPythonAlgorithmBase):
     @smproperty.stringvector(
         name="Ghosts", number_of_elements="1", default_values="keep"
     )
-    @smdomain.xml(
-        """
+    @smdomain.xml("""
         <StringListDomain name="list">
             <RequiredProperties>
                 <Property name="GhostsInfo" function="StringInfo"/>
             </RequiredProperties>
         </StringListDomain>
-        """
-    )
+        """)
     def SetGhosts(self, value):
         if self._ghosts != value:
             self._ghosts = value
@@ -384,17 +380,17 @@ class MeshioPlusPlusWriter(VTKPythonAlgorithmBase):
         return meshio_output_filetypes
 
     @smproperty.stringvector(name="FileFormat", number_of_elements="1")
-    @smdomain.xml(
-        """
+    @smdomain.xml("""
         <StringListDomain name="list">
             <RequiredProperties>
                 <Property name="WriteFormatInfo" function="StringInfo"/>
             </RequiredProperties>
         </StringListDomain>
-        """
-    )
+        """)
     def SetFileFormat(self, file_format):
-        file_format = None if file_format == "automatic" else file_format
+        file_format = (
+            None if file_format in ("automatic", "None", "", None) else file_format
+        )
         if self._file_format != file_format:
             self._file_format = file_format
             self.Modified()
@@ -406,15 +402,13 @@ class MeshioPlusPlusWriter(VTKPythonAlgorithmBase):
     @smproperty.stringvector(
         name="Encoding", number_of_elements="1", default_values="default"
     )
-    @smdomain.xml(
-        """
+    @smdomain.xml("""
         <StringListDomain name="list">
             <RequiredProperties>
                 <Property name="EncodingInfo" function="StringInfo"/>
             </RequiredProperties>
         </StringListDomain>
-        """
-    )
+        """)
     def SetEncoding(self, value):
         if self._encoding != value:
             self._encoding = value
@@ -427,15 +421,13 @@ class MeshioPlusPlusWriter(VTKPythonAlgorithmBase):
     @smproperty.stringvector(
         name="Codec", number_of_elements="1", default_values="none"
     )
-    @smdomain.xml(
-        """
+    @smdomain.xml("""
         <StringListDomain name="list">
             <RequiredProperties>
                 <Property name="CodecInfo" function="StringInfo"/>
             </RequiredProperties>
         </StringListDomain>
-        """
-    )
+        """)
     def SetCodec(self, value):
         if self._codec != value:
             self._codec = value

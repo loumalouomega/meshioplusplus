@@ -682,6 +682,14 @@ jobs:
           lfs: false
       - name: Initialise submodules
         uses: ./.github/actions/init-submodules
+      - name: Cache Git LFS objects
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+      - name: Fetch Git LFS content
+        id: lfs
+        run: bash tools/fetch-lfs.sh
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -700,6 +708,7 @@ jobs:
           pip install pytest numpy rich scikit-build-core pybind11
           pip install --no-build-isolation --no-deps -e .
       - name: Run fast Python tests targeting np_conversions under ASan
+        if: steps.lfs.outputs.available != 'false'
         run: |
           ASAN_RT=$(clang -print-file-name=libclang_rt.asan-x86_64.so)
           LD_PRELOAD="$ASAN_RT" ASAN_OPTIONS=detect_leaks=0 \
@@ -2329,7 +2338,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
           pip install --quiet mypy
-          mypy --strict tests/python/typing/usage.py
+          mypy --config-file /dev/null --strict tests/python/typing/usage.py
 
   # --------------------------------------------------------------------------
   # Coverage for BOTH layers, in one job so a single lcov capture sees the C++
