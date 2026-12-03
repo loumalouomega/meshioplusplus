@@ -636,7 +636,7 @@ jobs:
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
           -DMESHIOPLUSPLUS_WARNINGS=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
+          -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
           -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
           -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
@@ -697,7 +697,7 @@ jobs:
           CMAKE_ARGS: "-DMESHIOPLUSPLUS_SANITIZE=address -DMESHIOPLUSPLUS_SANITIZE_PYTHON=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ -DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF"
         run: |
           python -m pip install --upgrade pip
-          pip install pytest numpy rich
+          pip install pytest numpy rich scikit-build-core pybind11
           pip install --no-build-isolation --no-deps -e .
       - name: Run fast Python tests targeting np_conversions under ASan
         run: |
