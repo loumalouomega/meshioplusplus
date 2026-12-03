@@ -105,3 +105,14 @@ python3 infra/helper.py coverage --no-corpus-download --no-serve \
 ```
 
 The smoke run consumes the packaged positive and regression seeds. For coverage, extract the matching `_seed_corpus.zip` into the target's local `build/corpus/meshioplusplus/<target>/` directory first, or pass that directory through `--corpus-dir`. Inspect the report to confirm that the production reader is reached, not just the harness's input checks. A local external-engine build is useful but is not a substitute for these container checks. No upstream acceptance is implied by the integration files; eligibility and onboarding remain OSS-Fuzz's review decision.
+
+## Fuzzing beyond readers
+
+Alongside `meshioplusplus_fuzz_read` and the CAD/remesher harnesses (`meshioplusplus_fuzz_mesh_cad_surface`, `meshioplusplus_fuzz_triangulate_polygon_2d`, `meshioplusplus_fuzz_adapt_volume`), `MESHIOPLUSPLUS_BUILD_FUZZERS=ON` builds:
+
+- `meshioplusplus_fuzz_roundtrip` (`tests/fuzz/fuzz_roundtrip.cpp`): reads an input as format `F` (`MIO_FUZZ_FORMAT` or `-format=<F>`), writes it back via `registry_writers().at(F)`, and verifies that the reader accepts its own writer's output without crashing or throwing an unexpected exception.
+- `meshioplusplus_fuzz_c_api` (`tests/fuzz/fuzz_c_api.cpp`, built when `MESHIOPLUSPLUS_BUILD_C_API=ON`): drives `mio_mesh_*` builders, borrow getters after mutation, option structs with non-zero reserved tails, `mio_clean`/`mio_repair`, and `mio_read`.
+- `meshioplusplus_fuzz_op_{clean,repair,convert_cells,decimate,extract_surface,tetrahedralize}` (`tests/fuzz/fuzz_ops_mesh.cpp`): decodes untrusted OFF bytes into a bounded mesh and exercises the named native operation.
+- `meshioplusplus_fuzz_pipeline_json` (`tests/fuzz/fuzz_parsers.cpp`): feeds arbitrary bytes into `parse_pipeline_json`.
+- `tools/fuzz/diff_engines.py`: replays a format's corpus through `_core` (`MESHIOPLUSPLUS_STRICT_CORE=1`) and the pure-Python twin and reports accept/reject or point/cell count disagreements.
+
