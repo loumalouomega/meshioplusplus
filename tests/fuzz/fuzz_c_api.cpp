@@ -99,9 +99,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* pData, size_t Size) {
             std::memset(&opts, 0xA5, sizeof(opts));
             mio_repair_opts_init(&opts);
             mio_repair_report report{};
-            mio_mesh* pRepaired = mio_repair(pMesh, &opts, &report);
-            if (pRepaired) {
-                mio_mesh_free(pRepaired);
+            mio_mesh* pRepairedMesh = mio_repair(pMesh, &opts, &report);
+            if (pRepairedMesh) {
+                mio_mesh_free(pRepairedMesh);
             }
         } else if (op == 5 && pos < Size) {
             // Feed remaining bytes to mio_read as OFF.

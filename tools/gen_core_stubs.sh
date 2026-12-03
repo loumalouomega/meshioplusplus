@@ -30,6 +30,13 @@ if [ ! -f "$GENERATED" ]; then
     exit 1
 fi
 
+if "$PYTHON" -m isort --version >/dev/null 2>&1; then
+    "$PYTHON" -m isort --profile black --quiet "$GENERATED"
+fi
+if "$PYTHON" -m black --version >/dev/null 2>&1; then
+    "$PYTHON" -m black --quiet "$GENERATED"
+fi
+
 TARGET="$REPO_ROOT/src/python/meshioplusplus/_core.pyi"
 
 if [ "$CHECK" -eq 1 ]; then
