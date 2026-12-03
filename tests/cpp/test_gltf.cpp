@@ -34,6 +34,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/colormap.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
@@ -373,8 +374,8 @@ std::string write_text_gltf(const std::string& rBin, const std::string& rBody) {
         detail::b64encode(reinterpret_cast<const unsigned char*>(rBin.data()), rBin.size());
     const std::string path = mt::temp_path(".gltf");
     std::ofstream f(path, std::ios::binary);
-    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody << ",\"buffers\":[{\"byteLength\":"
-      << rBin.size() << ",\"uri\":\"" << uri << "\"}]}";
+    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody
+      << ",\"buffers\":[{\"byteLength\":" << rBin.size() << ",\"uri\":\"" << uri << "\"}]}";
     return path;
 }
 
@@ -435,12 +436,14 @@ TEST(GltfRead, StripsFansLoopsStridesAndSparseAccessors) {
                "\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":4,"
                "\"type\":\"SCALAR\"},{\"componentType\":5126,\"count\":4,\"type\":\"SCALAR\","
                "\"name\":\"s\",\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":2,"
-               "\"componentType\":5123},\"values\":{\"bufferView\":3}}}],\"bufferViews\":[{\"buffer\":0,"
+               "\"componentType\":5123},\"values\":{\"bufferView\":3}}}],\"bufferViews\":[{"
+               "\"buffer\":0,"
                "\"byteLength\":" +
-               std::to_string(idx_off) + ",\"byteStride\":16},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(idx_off) + ",\"byteLength\":8},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(sp_idx) + ",\"byteLength\":2},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(sp_val) + ",\"byteLength\":4}]";
+               std::to_string(idx_off) +
+               ",\"byteStride\":16},{\"buffer\":0,\"byteOffset\":" + std::to_string(idx_off) +
+               ",\"byteLength\":8},{\"buffer\":0,\"byteOffset\":" + std::to_string(sp_idx) +
+               ",\"byteLength\":2},{\"buffer\":0,\"byteOffset\":" + std::to_string(sp_val) +
+               ",\"byteLength\":4}]";
     };
     struct Case {
         int mode;
@@ -489,7 +492,8 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     const std::string bin(12, '\0');
     const std::string base =
         "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}"
-        "%s}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":\"VEC3\"}],"
+        "%s}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":"
+        "\"VEC3\"}],"
         "\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}]";
     auto make = [&](const char* extra) {
         std::string b = base;
@@ -509,7 +513,8 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     const std::string bad = mt::temp_path(".gltf");
     {
         std::ofstream f(bad);
-        f << "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":4,\"uri\":\"../x.bin\"}]}";
+        f << "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":4,\"uri\":\"../"
+             "x.bin\"}]}";
     }
     EXPECT_THROW(read_gltf(bad), ReadError);
     {
@@ -705,7 +710,9 @@ TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
     const std::uint8_t norm_u8[2] = {0, 255};
     const std::uint8_t flags[1] = {0b01};  // [true, false]
     const std::uint8_t mats[2] = {1, 0};
-    const std::string names = "alpha" "beta";
+    const std::string names =
+        "alpha"
+        "beta";
     const std::uint32_t str_offs[3] = {0, 5, 9};
 
     std::string bin;
@@ -780,25 +787,34 @@ TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
     ASSERT_TRUE(r.HasFieldData("gltf:feature_id:building:null"));
     EXPECT_EQ(r.FieldData("gltf:feature_id:building:null").As<std::int64_t>()[0], 255);
 
+    // The NATIVE and KRATOS meshes widen field data to Float64/Int64, so the
+    // values are read dtype-agnostically and the exact dtypes asserted on MESHIO only.
+    const auto fd = [&r](const char* pName, std::size_t I) {
+        return meshioplusplus::detail::read_double(r.FieldData(pName), I);
+    };
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:height"));
+#if !defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) && !defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
     EXPECT_EQ(r.FieldData("gltf:metadata:buildings:height").Dtype(), DType::Float32);
-    EXPECT_FLOAT_EQ(r.FieldData("gltf:metadata:buildings:height").As<float>()[0], 10.5F);
-    EXPECT_FLOAT_EQ(r.FieldData("gltf:metadata:buildings:height").As<float>()[1], 25.0F);
+#endif
+    EXPECT_FLOAT_EQ(static_cast<float>(fd("gltf:metadata:buildings:height", 0)), 10.5F);
+    EXPECT_FLOAT_EQ(static_cast<float>(fd("gltf:metadata:buildings:height", 1)), 25.0F);
 
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:score"));
     EXPECT_EQ(r.FieldData("gltf:metadata:buildings:score").Dtype(), DType::Float64);
-    EXPECT_NEAR(r.FieldData("gltf:metadata:buildings:score").As<double>()[0], 1.0, 1e-12);
-    EXPECT_NEAR(r.FieldData("gltf:metadata:buildings:score").As<double>()[1], 11.0, 1e-12);
+    EXPECT_NEAR(fd("gltf:metadata:buildings:score", 0), 1.0, 1e-12);
+    EXPECT_NEAR(fd("gltf:metadata:buildings:score", 1), 11.0, 1e-12);
 
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:active"));
-    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:active").As<std::uint8_t>()[0], 1u);
-    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:active").As<std::uint8_t>()[1], 0u);
+    EXPECT_EQ(fd("gltf:metadata:buildings:active", 0), 1.0);
+    EXPECT_EQ(fd("gltf:metadata:buildings:active", 1), 0.0);
     EXPECT_TRUE(r.HasFieldData("meshio:bool:field:gltf:metadata:buildings:active"));
 
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:mat"));
+#if !defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) && !defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
     EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").Dtype(), DType::UInt8);
-    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").As<std::uint8_t>()[0], 1u);
-    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").As<std::uint8_t>()[1], 0u);
+#endif
+    EXPECT_EQ(fd("gltf:metadata:buildings:mat", 0), 1.0);
+    EXPECT_EQ(fd("gltf:metadata:buildings:mat", 1), 0.0);
 
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name"));
     ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name:offsets"));
@@ -813,9 +829,15 @@ TEST(GltfRead, SeriesWriterAndStepRead) {
         Mesh m;
         NDArray pts(DType::Float64, {3, 3});
         double* p = pts.As<double>();
-        p[0] = 0; p[1] = 0; p[2] = 0;
-        p[3] = 1; p[4] = 0; p[5] = 0;
-        p[6] = 0; p[7] = 1; p[8] = z;
+        p[0] = 0;
+        p[1] = 0;
+        p[2] = 0;
+        p[3] = 1;
+        p[4] = 0;
+        p[5] = 0;
+        p[6] = 0;
+        p[7] = 1;
+        p[8] = z;
         m.AssignPoints(std::move(pts));
         NDArray conn(DType::Int64, {1, 3});
         conn.As<std::int64_t>()[0] = 0;
@@ -860,5 +882,3 @@ TEST(GltfRead, SeriesWriterAndStepRead) {
     }
     std::remove(path.c_str());
 }
-
-
