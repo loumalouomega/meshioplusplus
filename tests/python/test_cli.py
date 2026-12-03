@@ -384,6 +384,10 @@ def test_convert_appended(tmp_path):
             meshioplusplus._cli.main(bad)
 
 
+@pytest.mark.skipif(
+    not getattr(meshioplusplus._core, "__has_zlib__", False),
+    reason="compressed OpenFOAM cases need a core built with zlib",
+)
 def test_convert_compression_gzips_an_openfoam_case(tmp_path):
     infile = tmp_path / "in.vtu"
     meshioplusplus.write(infile, helpers.tet_mesh)

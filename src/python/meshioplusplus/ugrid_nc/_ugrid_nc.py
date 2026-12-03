@@ -371,9 +371,13 @@ def read(filename, time_step=0):
                 )
             if blocks:
                 cell_data[name] = blocks
-    return Mesh(
+    mesh = Mesh(
         points, cells, point_data=point_data, cell_data=cell_data, field_data=field_data
     )
+    if times:
+        # The full series, so `read_metadata` counts steps after a full read.
+        mesh.time_values = np.asarray(times, dtype=np.float64)
+    return mesh
 
 
 def _sanitize(name):

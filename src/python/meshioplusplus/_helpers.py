@@ -566,7 +566,14 @@ def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
         # step and no record of how many there were -- empty unless the format's
         # reader attached the full series as a `.time_values` side channel on
         # the mesh itself (the Exodus reader does this; see `_exodus.py`).
-        "time_values": [float(v) for v in getattr(mesh, "time_values", []) or []],
+        "time_values": [
+            float(v)
+            for v in (
+                getattr(mesh, "time_values", None)
+                if getattr(mesh, "time_values", None) is not None
+                else []
+            )
+        ],
         # The mesh is already in memory (this path always fully reads), so
         # regions cost nothing extra to report -- mirrors metadata_from_mesh.
         "regions": [
