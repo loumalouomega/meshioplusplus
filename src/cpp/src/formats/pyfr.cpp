@@ -275,6 +275,18 @@ std::vector<PyfrBconRow> pyfr_read_bcon(hid_t File, const std::string& rName) {
     const std::string m1 = member_name(1);
     const std::string m2 = member_name(2);
 
+    // A damaged file can declare members that overlap, run past the record or
+    // carry other classes; HDF5's compound conversion reads out of bounds on those.
+    const std::size_t record = H5Tget_size(ftype);
+    for (int k = 0; k < 3; ++k) {
+        h5::Hid mt(H5Tget_member_type(ftype, static_cast<unsigned>(k)), H5Tclose);
+        if (!mt.Valid() || H5Tget_class(mt) != (k == 0 ? H5T_STRING : H5T_INTEGER) ||
+            H5Tget_member_offset(ftype, static_cast<unsigned>(k)) + H5Tget_size(mt) > record)
+            return rows;
+    }
+    if (m0 == m1 || m0 == m2 || m1 == m2)
+        return rows;
+
     h5::Hid t0(H5Tget_member_type(ftype, 0), H5Tclose);
     const bool vlen0 = (H5Tget_class(t0) == H5T_STRING && H5Tis_variable_str(t0) > 0);
 

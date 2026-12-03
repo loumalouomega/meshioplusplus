@@ -7,6 +7,7 @@ nastran_h5
 vtkhdf
 exodus
 ugrid_nc
+pyfr
 # XDMF bundles (XML/heavy-data/DataItem/reference reconstruction) run in the
 # default campaign too, but the HDF-backed bundles need the instrumented HDF5
 # here to catch library-side defects behind `Format="HDF"` DataItems.
