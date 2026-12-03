@@ -475,8 +475,9 @@ def _write_field_data(zone, mesh, skip=()):
     """``field_data`` as ``DataArray_t`` children of a ``UserDefinedData_t`` node
     (the arrays keep their shape; CGNS has no per-zone global variable node)."""
     names = []
+    bc_types = _written_bc_types(mesh)
     for name in sorted(mesh.field_data):
-        if name in skip:
+        if name in skip or name in bc_types:
             continue
         # A solution array's unit travels as its SIDS DimensionalExponents.
         if name.startswith(FIELD_UNIT_PREFIX) and (
@@ -531,6 +532,30 @@ def _read_field_data(zone):
     return out
 
 
+_BC_TYPE_PREFIX = "cgns:bc_type:"
+
+
+def _bc_type(mesh, region):
+    """The BC type a point or cell region is written with (its
+    ``field_data["cgns:bc_type:<name>"]``), or ``""``. Twin of ``cgns_bc_type``."""
+    if region.kind == "side":
+        return ""
+    value = mesh.field_data.get(_BC_TYPE_PREFIX + region.name)
+    if value is None:
+        return ""
+    return bytes(np.asarray(value, dtype=np.uint8).ravel()).decode("utf-8", "replace")
+
+
+def _written_bc_types(mesh):
+    """The ``cgns:bc_type:*`` field entries that ride their ``BC_t`` node."""
+    names = {r.name for r in mesh.regions if r.kind != "side"}
+    return {
+        k
+        for k in mesh.field_data
+        if k.startswith(_BC_TYPE_PREFIX) and k[len(_BC_TYPE_PREFIX) :] in names
+    }
+
+
 def _write_regions(zone, mesh, starts, firsts, n_points):
     """Point and cell regions as ``ZoneSubRegion_t`` nodes (``GridLocation`` plus a
     1-based ``PointList``; a cell region lists element ids). The node value is the
@@ -538,6 +563,8 @@ def _write_regions(zone, mesh, starts, firsts, n_points):
     cells of face-based sections have no CGNS node here and are dropped."""
     used = set()
     skipped_sides = 0
+    zone_dim = max((topological_dimension[cb.type] for cb in mesh.cells), default=0)
+    zone_bc = None
     for k, region in enumerate(canonical_regions(mesh)):
         if region.kind == "side":
             skipped_sides += 1
@@ -569,6 +596,34 @@ def _write_regions(zone, mesh, starts, firsts, n_points):
             len(ids) and ids.max() > np.iinfo(np.int32).max
         )
         itype = np.dtype("<i8") if wide else np.dtype("<i4")
+        bc_type = _bc_type(mesh, region)
+        if bc_type:
+            # A boundary condition read from a BC_t goes back as one.
+            if zone_bc is None:
+                zone_bc = _create_group(zone, "ZoneBC")
+                _write_node_attrs(zone_bc, "ZoneBC", "ZoneBC_t", "MT")
+            if region.kind == "cell":
+                dim = region.dim
+                entries = np.asarray(region.entries, dtype=np.int64)
+                if dim < 0 and len(entries):
+                    b = int(np.searchsorted(starts[1:], entries[0], side="right"))
+                    dim = topological_dimension[mesh.cells[b].type]
+                if dim == zone_dim - 1:
+                    location = "FaceCenter" if zone_dim == 3 else "EdgeCenter"
+                elif dim == 1 and zone_dim == 3:
+                    location = "EdgeCenter"
+                else:
+                    location = "CellCenter"
+            bc = _create_group(zone_bc, node_name)
+            _write_node_attrs(bc, node_name, "BC_t", "C1")
+            bc.create_dataset(
+                " data", data=np.frombuffer(_padded_bytes(bc_type, len(bc_type)), "i1")
+            )
+            _c1_node(bc, "GridLocation", "GridLocation_t", location)
+            pl = _create_group(bc, "PointList")
+            _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
+            pl.create_dataset(" data", data=ids.astype(itype).reshape(-1, 1))
+            continue
         g = _create_group(zone, node_name)
         _write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4")
         g.create_dataset(" data", data=np.array([region.dim], dtype="<i4"))

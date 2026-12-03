@@ -1392,6 +1392,8 @@ export interface MfemInfo {
 export interface ExodusInfo {
   format: 'exodus';
   infoRecords: string[];
+  /** One `[code name, version, date, time]` per producing code. */
+  qaRecords: string[][];
 }
 
 /**
@@ -2478,6 +2480,7 @@ export interface MeshioPlusPlusModule {
   /** MED named meshes require an HDF5-enabled build. Profiles expand with NaN fill. */
   medMeshNames(path: string): string[];
   readMedNamed(path: string, name: string, options?: { timeStep?: number; lenient?: boolean }): Mesh;
+  readOpenfoamCloud(path: string, cloud: string, options?: { timeStep?: number; lenient?: boolean }): Mesh;
   writeMedMulti(path: string, meshes: Mesh[], names: string[], options?: { version?: string }): void;
 
   /**
@@ -4551,6 +4554,7 @@ export interface MeshioPlusPlusModule {
    * @throws {Error} on a missing field, an unknown colormap or a bad option.
    */
   colorize(mesh: Mesh, options: ColorizeOptions): ColorizeResult;
+  bakeTexture(mesh: Mesh, options: { array: string; width?: number; height?: number; cmap?: string; vmin?: number; vmax?: number; component?: number }): { mesh: Mesh; image: Uint8ClampedArray; width: number; height: number; vmin: number; vmax: number; coveredPixels: number; warnings: string[] };
 
   /**
    * Fill a closed, manifold, consistently oriented triangle surface with

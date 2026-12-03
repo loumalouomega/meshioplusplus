@@ -49,6 +49,7 @@
 #include "meshioplusplus/formats/cgns.hpp"
 #include "meshioplusplus/formats/ensight.hpp"
 #include "meshioplusplus/formats/frd.hpp"
+#include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/formats/med.hpp"
 #include "meshioplusplus/formats/tecplot.hpp"
@@ -61,6 +62,7 @@
 #include "meshioplusplus/formats/nastran_h5.hpp"
 #include "meshioplusplus/formats/radioss_anim.hpp"
 #include "meshioplusplus/formats/szplt.hpp"
+#include "meshioplusplus/formats/ugrid_nc.hpp"
 #include "meshioplusplus/formats/vtx.hpp"
 #include "meshioplusplus/formats/xplt.hpp"
 #include "meshioplusplus/formats/ansys_rst.hpp"
@@ -268,7 +270,8 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
            rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" || rFormat == "femap" ||
            rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" || rFormat == "med" ||
            rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" || rFormat == "ensight" ||
-           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd";
+           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd" || rFormat == "gltf" ||
+           rFormat == "ugrid_nc";
 }
 
 std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFormat) {
@@ -292,7 +295,7 @@ std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFor
 
 bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy) {
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-    if (rFormat == "exodus") {
+    if (rFormat == "exodus" || rFormat == "ugrid_nc") {
         rWhy.clear();
         return true;
     }
@@ -313,16 +316,19 @@ bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy)
         rFormat == "femap" || rFormat == "frd" || rFormat == "radioss_th" ||
         rFormat == "nastran_op2" || rFormat == "lsdyna_binout" || rFormat == "abaqus_fil" ||
         rFormat == "nastran_h5" || rFormat == "radioss_anim" || rFormat == "xplt" ||
-        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" ||
-        rFormat == "ansys_rst" || rFormat == "lsdyna_d3plot" || rFormat == "openfoam" ||
-        rFormat == "unv" || rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot") {
+        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" || rFormat == "ansys_rst" ||
+        rFormat == "lsdyna_d3plot" || rFormat == "openfoam" || rFormat == "unv" ||
+        rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot" || rFormat == "gltf") {
         rWhy.clear();
         return true;
     }
-    rWhy = "meshio++: sequence: format '" + rFormat +
-           "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
-           "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', 'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', 'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med' and 'exodus' can); "
-           "write one file per step with an Output path containing '{step}' instead";
+    rWhy =
+        "meshio++: sequence: format '" + rFormat +
+        "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
+        "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', "
+        "'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', "
+        "'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med', 'gltf', 'ugrid_nc' and 'exodus' can); "
+        "write one file per step with an Output path containing '{step}' instead";
     return false;
 }
 
@@ -632,6 +638,8 @@ inline constexpr SeqSeriesFormat kSeqSeriesFormats[] = {
     {"cgns", "CGNS", "CGNS"},
     {"tecplot", "Tecplot", "Tecplot"},
     {"med", "MED", "MED"},
+    {"gltf", "glTF", nullptr},
+    {"ugrid_nc", "UGRID netCDF", "UGRID netCDF"},
 };
 
 const SeqSeriesFormat& seq_series_format(const std::string& rFormat) {
@@ -760,6 +768,14 @@ std::unique_ptr<SeqSeriesSink> seq_make_series_sink(const std::string& rFormat,
         frd_opts.mBinary = rOptions.mEncoding == WriteEncoding::Binary;
         return std::make_unique<SeqStepSink<FrdSeriesWriter>>(rPath, frd_opts);
     }
+    if (rFormat == "gltf") {
+        GltfWriteOptions gltf_opts;
+        if (rOptions.mEncoding == WriteEncoding::Ascii)
+            gltf_opts.mContainer = GltfContainer::Json;
+        else if (rOptions.mEncoding == WriteEncoding::Binary)
+            gltf_opts.mContainer = GltfContainer::Binary;
+        return std::make_unique<SeqStepSink<GltfSeriesWriter>>(rPath, gltf_opts);
+    }
     if (rFormat == "radioss_th")
         return std::make_unique<SeqStepSink<RadiossThSeriesWriter>>(rPath);
     if (rFormat == "nastran_op2")
@@ -767,6 +783,10 @@ std::unique_ptr<SeqSeriesSink> seq_make_series_sink(const std::string& rFormat,
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "nastran_h5")
         return std::make_unique<SeqStepSink<NastranH5SeriesWriter>>(rPath);
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+    if (rFormat == "ugrid_nc")
+        return std::make_unique<SeqStepSink<UgridNcSeriesWriter>>(rPath);
 #endif
     if (rFormat == "radioss_anim")
         return std::make_unique<SeqStepSink<RadiossAnimSeriesWriter>>(rPath);

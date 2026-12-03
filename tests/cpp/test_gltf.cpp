@@ -23,6 +23,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -33,11 +34,21 @@
 
 // Project includes
 #include "meshioplusplus/detail/colormap.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/region.hpp"
 #include "mesh_fixtures.hpp"
+
+// External includes (the optional glTF decoders, whose encoders build the inputs)
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+#include <draco/compression/encode.h>
+#include <draco/mesh/triangle_soup_mesh_builder.h>
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+#include <meshoptimizer.h>
+#endif
 
 using namespace meshioplusplus;
 
@@ -363,8 +374,8 @@ std::string write_text_gltf(const std::string& rBin, const std::string& rBody) {
         detail::b64encode(reinterpret_cast<const unsigned char*>(rBin.data()), rBin.size());
     const std::string path = mt::temp_path(".gltf");
     std::ofstream f(path, std::ios::binary);
-    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody << ",\"buffers\":[{\"byteLength\":"
-      << rBin.size() << ",\"uri\":\"" << uri << "\"}]}";
+    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody
+      << ",\"buffers\":[{\"byteLength\":" << rBin.size() << ",\"uri\":\"" << uri << "\"}]}";
     return path;
 }
 
@@ -425,12 +436,14 @@ TEST(GltfRead, StripsFansLoopsStridesAndSparseAccessors) {
                "\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":4,"
                "\"type\":\"SCALAR\"},{\"componentType\":5126,\"count\":4,\"type\":\"SCALAR\","
                "\"name\":\"s\",\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":2,"
-               "\"componentType\":5123},\"values\":{\"bufferView\":3}}}],\"bufferViews\":[{\"buffer\":0,"
+               "\"componentType\":5123},\"values\":{\"bufferView\":3}}}],\"bufferViews\":[{"
+               "\"buffer\":0,"
                "\"byteLength\":" +
-               std::to_string(idx_off) + ",\"byteStride\":16},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(idx_off) + ",\"byteLength\":8},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(sp_idx) + ",\"byteLength\":2},{\"buffer\":0,\"byteOffset\":" +
-               std::to_string(sp_val) + ",\"byteLength\":4}]";
+               std::to_string(idx_off) +
+               ",\"byteStride\":16},{\"buffer\":0,\"byteOffset\":" + std::to_string(idx_off) +
+               ",\"byteLength\":8},{\"buffer\":0,\"byteOffset\":" + std::to_string(sp_idx) +
+               ",\"byteLength\":2},{\"buffer\":0,\"byteOffset\":" + std::to_string(sp_val) +
+               ",\"byteLength\":4}]";
     };
     struct Case {
         int mode;
@@ -479,7 +492,8 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     const std::string bin(12, '\0');
     const std::string base =
         "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}"
-        "%s}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":\"VEC3\"}],"
+        "%s}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":"
+        "\"VEC3\"}],"
         "\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}]";
     auto make = [&](const char* extra) {
         std::string b = base;
@@ -499,7 +513,8 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     const std::string bad = mt::temp_path(".gltf");
     {
         std::ofstream f(bad);
-        f << "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":4,\"uri\":\"../x.bin\"}]}";
+        f << "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":4,\"uri\":\"../"
+             "x.bin\"}]}";
     }
     EXPECT_THROW(read_gltf(bad), ReadError);
     {
@@ -508,4 +523,362 @@ TEST(GltfRead, RefusesWhatItCannotReadByName) {
     }
     EXPECT_THROW(read_gltf(bad), ReadError);
     std::remove(bad.c_str());
+}
+
+TEST(GltfRead, RoundTripsMorphTargetsAndTheirWeightsAnimation) {
+    Mesh m = make_mesh({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0.5, 0.5, 1}}, "triangle",
+                       {{0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}});
+    const std::vector<double> d0 = {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 0.25, 0, 0};
+    NDArray t0(DType::Float64, {5, 3});
+    std::copy(d0.begin(), d0.end(), t0.As<double>());
+    m.AddPointData("gltf:morph:0", std::move(t0));
+    m.AddFieldData("gltf:morph:weights", f64({0.75}));
+    m.AddFieldData("gltf:morph:times", f64({0.0, 1.0, 2.0}));
+    m.AddFieldData("gltf:morph:animation", f64({0.0, 1.0, 0.5}));
+    for (GltfUpAxis up : {GltfUpAxis::Z, GltfUpAxis::Y, GltfUpAxis::X}) {
+        const std::string path = mt::temp_path(".glb");
+        GltfWriteOptions opt;
+        opt.mUpAxis = up;
+        opt.mScale = 0.5;
+        write_gltf(path, m, opt);
+        GltfReadOptions weld;
+        weld.mWeld = true;
+        const Mesh r = read_gltf(path, weld);
+        ASSERT_EQ(r.NumPoints(), 5u);
+        ASSERT_TRUE(r.HasPointData("gltf:morph:0"));
+        const double* p = r.Points().As<double>();
+        const double* d = r.PointData("gltf:morph:0").As<double>();
+        const double* src = m.Points().As<double>();
+        for (std::size_t i = 0; i < 5; ++i) {
+            std::size_t j = 0;  // the source point this one came from
+            while (std::abs(src[j * 3] - p[i * 3]) + std::abs(src[j * 3 + 1] - p[i * 3 + 1]) +
+                       std::abs(src[j * 3 + 2] - p[i * 3 + 2]) >
+                   1e-5)
+                ++j;
+            for (std::size_t k = 0; k < 3; ++k)
+                EXPECT_NEAR(d[i * 3 + k], d0[j * 3 + k], 1e-6);
+        }
+        EXPECT_EQ(r.FieldData("gltf:morph:weights").As<double>()[0], 0.75);
+        ASSERT_EQ(r.FieldData("gltf:morph:times").Size(), 3u);
+        EXPECT_EQ(r.FieldData("gltf:morph:times").As<double>()[2], 2.0);
+        ASSERT_EQ(r.FieldData("gltf:morph:animation").Shape(), (std::vector<std::size_t>{3, 1}));
+        EXPECT_EQ(r.FieldData("gltf:morph:animation").As<double>()[1], 1.0);
+        std::remove(path.c_str());
+    }
+}
+
+namespace {
+
+// A text .gltf whose buffers are @p rBuffersJson, the first holding @p rBin.
+std::string write_gltf_doc(const std::string& rBin, const std::string& rBody,
+                           const std::string& rExtraBuffers) {
+    const std::string uri =
+        "data:application/octet-stream;base64," +
+        detail::b64encode(reinterpret_cast<const unsigned char*>(rBin.data()), rBin.size());
+    const std::string path = mt::temp_path(".gltf");
+    std::ofstream f(path, std::ios::binary);
+    f << "{\"asset\":{\"version\":\"2.0\"}," << rBody
+      << ",\"buffers\":[{\"byteLength\":" << rBin.size() << ",\"uri\":\"" << uri << "\"}"
+      << rExtraBuffers << "]}";
+    return path;
+}
+
+}  // namespace
+
+TEST(GltfRead, DecodesMeshoptBufferViews) {
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+    GTEST_SKIP() << "build has no meshoptimizer";
+#else
+    const std::vector<float> pts = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0.5F};
+    const std::vector<unsigned int> idx = {0, 1, 2, 0, 2, 3};
+    const std::vector<float> field = {0.125F, -3.5F, 1000.0F, 0.0F};
+    std::vector<unsigned char> filtered(16);
+    meshopt_encodeFilterExp(filtered.data(), 4, 4, 15, field.data(), meshopt_EncodeExpSeparate);
+    auto encode_vertices = [](const void* pData, std::size_t Count, std::size_t Size) {
+        std::vector<unsigned char> out(meshopt_encodeVertexBufferBound(Count, Size));
+        out.resize(meshopt_encodeVertexBuffer(out.data(), out.size(), pData, Count, Size));
+        return std::string(out.begin(), out.end());
+    };
+    const std::string vb = encode_vertices(pts.data(), 4, 12);
+    const std::string fb = encode_vertices(filtered.data(), 4, 4);
+    std::vector<unsigned char> ibv(meshopt_encodeIndexBufferBound(6, 4));
+    ibv.resize(meshopt_encodeIndexBuffer(ibv.data(), ibv.size(), idx.data(), 6));
+    const std::string ib(ibv.begin(), ibv.end());
+    std::string bin;
+    std::vector<std::size_t> at;
+    for (const std::string* part : {&vb, &fb, &ib}) {
+        at.push_back(bin.size());
+        bin += *part;
+        bin.append((4 - bin.size() % 4) % 4, '\0');
+    }
+    auto view = [&](int Offset, int Length, int Stride, std::size_t At, std::size_t Size, int Count,
+                    const char* pMode, const char* pFilter, bool Attr) {
+        std::ostringstream v;
+        v << "{\"buffer\":1,\"byteOffset\":" << Offset << ",\"byteLength\":" << Length;
+        if (Attr)
+            v << ",\"byteStride\":" << Stride;
+        v << ",\"extensions\":{\"EXT_meshopt_compression\":{\"buffer\":0,\"byteOffset\":" << At
+          << ",\"byteLength\":" << Size << ",\"byteStride\":" << Stride << ",\"count\":" << Count
+          << ",\"mode\":\"" << pMode << "\",\"filter\":\"" << pFilter << "\"}}}";
+        return v.str();
+    };
+    const std::string body =
+        "\"extensionsRequired\":[\"EXT_meshopt_compression\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"_F\":1},"
+        "\"indices\":2}]}],\"nodes\":[{\"mesh\":0}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":"
+        "\"VEC3\"},{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":"
+        "\"SCALAR\"},{\"bufferView\":2,\"componentType\":5125,\"count\":6,\"type\":"
+        "\"SCALAR\"}],\"bufferViews\":[" +
+        view(0, 48, 12, at[0], vb.size(), 4, "ATTRIBUTES", "NONE", true) + "," +
+        view(48, 16, 4, at[1], fb.size(), 4, "ATTRIBUTES", "EXPONENTIAL", true) + "," +
+        view(64, 24, 4, at[2], ib.size(), 6, "TRIANGLES", "NONE", false) + "]";
+    const std::string path = write_gltf_doc(
+        bin, body,
+        ",{\"byteLength\":88,\"extensions\":{\"EXT_meshopt_compression\":{\"fallback\":true}}}");
+    const Mesh r = read_gltf(path);
+    ASSERT_EQ(r.NumPoints(), 4u);
+    for (std::size_t i = 0; i < 12; ++i)
+        EXPECT_EQ(r.Points().As<double>()[i], static_cast<double>(pts[i]));
+    ASSERT_EQ(r.NumCellBlocks(), 1u);
+    for (std::size_t i = 0; i < 6; ++i)
+        EXPECT_EQ(r.Cells(0).Conn().As<std::int64_t>()[i], static_cast<std::int64_t>(idx[i]));
+    ASSERT_TRUE(r.HasPointData("F"));
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_NEAR(r.PointData("F").As<double>()[i], field[i], 1e-3 * (1 + std::abs(field[i])));
+    std::remove(path.c_str());
+#endif
+}
+
+TEST(GltfRead, DecodesDracoPrimitives) {
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+    GTEST_SKIP() << "build has no Draco";
+#else
+    const float p[4][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0.5F}};
+    const int tris[2][3] = {{0, 1, 2}, {0, 2, 3}};
+    draco::TriangleSoupMeshBuilder builder;
+    builder.Start(2);
+    const int pos = builder.AddAttribute(draco::GeometryAttribute::POSITION, 3, draco::DT_FLOAT32);
+    for (int f = 0; f < 2; ++f)
+        builder.SetAttributeValuesForFace(pos, draco::FaceIndex(f), p[tris[f][0]], p[tris[f][1]],
+                                          p[tris[f][2]]);
+    const std::unique_ptr<draco::Mesh> mesh = builder.Finalize();
+    ASSERT_NE(mesh, nullptr);
+    draco::Encoder encoder;
+    encoder.SetAttributeQuantization(draco::GeometryAttribute::POSITION, 16);
+    draco::EncoderBuffer buffer;
+    ASSERT_TRUE(encoder.EncodeMeshToBuffer(*mesh, &buffer).ok());
+    const std::string bin(buffer.data(), buffer.size());
+    const unsigned uid = mesh->attribute(pos)->unique_id();
+    const std::string body =
+        "\"extensionsRequired\":[\"KHR_draco_mesh_compression\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,"
+        "\"extensions\":{\"KHR_draco_mesh_compression\":{\"bufferView\":0,\"attributes\":{"
+        "\"POSITION\":" +
+        std::to_string(uid) +
+        "}}}}]}],\"nodes\":[{\"mesh\":0}],\"accessors\":[{\"componentType\":5126,\"count\":4,"
+        "\"type\":\"VEC3\"},{\"componentType\":5125,\"count\":6,\"type\":\"SCALAR\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":" +
+        std::to_string(bin.size()) + "}]";
+    const std::string path = write_gltf_doc(bin, body, "");
+    GltfReadOptions weld;
+    weld.mWeld = true;
+    const Mesh r = read_gltf(path, weld);
+    ASSERT_EQ(r.NumPoints(), 4u);
+    ASSERT_EQ(r.NumCellBlocks(), 1u);
+    EXPECT_EQ(r.Cells(0).Type(), "triangle");
+    EXPECT_EQ(r.Cells(0).NumCells(), 2u);
+    // every source point comes back, within the 16-bit quantization
+    const double* q = r.Points().As<double>();
+    for (const auto& src : p) {
+        bool found = false;
+        for (std::size_t i = 0; i < 4 && !found; ++i)
+            found = std::abs(q[i * 3] - src[0]) < 1e-4 && std::abs(q[i * 3 + 1] - src[1]) < 1e-4 &&
+                    std::abs(q[i * 3 + 2] - src[2]) < 1e-4;
+        EXPECT_TRUE(found);
+    }
+    std::remove(path.c_str());
+#endif
+}
+
+TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
+    // 3 vertices forming 1 triangle, with _FEATURE_ID_0 = [0, 1, 0], implicit feature IDs,
+    // and an EXT_structural_metadata propertyTable with SCALAR, VEC2, BOOLEAN, ENUM, STRING.
+    const float pts[9] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const std::uint8_t fids[3] = {0, 1, 0};
+    const float heights[2] = {10.5F, 25.0F};
+    const std::uint8_t norm_u8[2] = {0, 255};
+    const std::uint8_t flags[1] = {0b01};  // [true, false]
+    const std::uint8_t mats[2] = {1, 0};
+    const std::string names =
+        "alpha"
+        "beta";
+    const std::uint32_t str_offs[3] = {0, 5, 9};
+
+    std::string bin;
+    auto append = [&](const void* pData, std::size_t N) {
+        while (bin.size() % 4 != 0)
+            bin.push_back('\0');
+        const std::size_t off = bin.size();
+        bin.append(reinterpret_cast<const char*>(pData), N);
+        return std::pair<std::size_t, std::size_t>{off, N};
+    };
+    const auto bv_pos = append(pts, sizeof(pts));
+    const auto bv_fid = append(fids, sizeof(fids));
+    const auto bv_h = append(heights, sizeof(heights));
+    const auto bv_n = append(norm_u8, sizeof(norm_u8));
+    const auto bv_b = append(flags, sizeof(flags));
+    const auto bv_e = append(mats, sizeof(mats));
+    const auto bv_s = append(names.data(), names.size());
+    const auto bv_so = append(str_offs, sizeof(str_offs));
+
+    auto bv_json = [](std::pair<std::size_t, std::size_t> p) {
+        return "{\"buffer\":0,\"byteOffset\":" + std::to_string(p.first) +
+               ",\"byteLength\":" + std::to_string(p.second) + "}";
+    };
+    const std::string body =
+        "\"extensionsUsed\":[\"EXT_mesh_features\",\"EXT_structural_metadata\"],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"_FEATURE_ID_0\":1},"
+        "\"extensions\":{\"EXT_mesh_features\":{\"featureIds\":["
+        "{\"featureCount\":2,\"label\":\"building\",\"attribute\":0,\"propertyTable\":0,"
+        "\"nullFeatureId\":255},"
+        "{\"featureCount\":3,\"label\":\"vid\"}"
+        "]}}}]}],"
+        "\"nodes\":[{\"mesh\":0}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5121,\"count\":3,\"type\":\"SCALAR\"}"
+        "],"
+        "\"bufferViews\":[" +
+        bv_json(bv_pos) + "," + bv_json(bv_fid) + "," + bv_json(bv_h) + "," + bv_json(bv_n) + "," +
+        bv_json(bv_b) + "," + bv_json(bv_e) + "," + bv_json(bv_s) + "," + bv_json(bv_so) +
+        "],"
+        "\"extensions\":{\"EXT_structural_metadata\":{"
+        "\"schema\":{\"id\":\"s\",\"enums\":{\"Mat\":{\"valueType\":\"UINT8\","
+        "\"values\":[{\"name\":\"A\",\"value\":0},{\"name\":\"B\",\"value\":1}]}},"
+        "\"classes\":{\"bldg\":{\"properties\":{"
+        "\"height\":{\"type\":\"SCALAR\",\"componentType\":\"FLOAT32\"},"
+        "\"score\":{\"type\":\"SCALAR\",\"componentType\":\"UINT8\",\"normalized\":true,"
+        "\"scale\":10.0,\"offset\":1.0},"
+        "\"active\":{\"type\":\"BOOLEAN\"},"
+        "\"mat\":{\"type\":\"ENUM\",\"enumType\":\"Mat\"},"
+        "\"name\":{\"type\":\"STRING\"}"
+        "}}}},"
+        "\"propertyTables\":[{\"name\":\"buildings\",\"class\":\"bldg\",\"count\":2,"
+        "\"properties\":{"
+        "\"height\":{\"values\":2},\"score\":{\"values\":3},\"active\":{\"values\":4},"
+        "\"mat\":{\"values\":5},\"name\":{\"values\":6,\"stringOffsets\":7}"
+        "}}]}}";
+    const std::string path = write_gltf_doc(bin, body, "");
+    const Mesh r = read_gltf(path);
+    ASSERT_TRUE(r.HasPointData("gltf:feature_id:building"));
+    EXPECT_FALSE(r.HasPointData("FEATURE_ID_0"));
+    ASSERT_TRUE(r.HasPointData("gltf:feature_id:vid"));
+    const double* bid = r.PointData("gltf:feature_id:building").As<double>();
+    EXPECT_EQ(bid[0], 0.0);
+    EXPECT_EQ(bid[1], 1.0);
+    EXPECT_EQ(bid[2], 0.0);
+    const double* vid = r.PointData("gltf:feature_id:vid").As<double>();
+    EXPECT_EQ(vid[0], 0.0);
+    EXPECT_EQ(vid[1], 1.0);
+    EXPECT_EQ(vid[2], 2.0);
+    ASSERT_TRUE(r.HasFieldData("gltf:feature_id:building:property_table"));
+    EXPECT_EQ(r.FieldData("gltf:feature_id:building:property_table").As<std::int64_t>()[0], 0);
+    ASSERT_TRUE(r.HasFieldData("gltf:feature_id:building:null"));
+    EXPECT_EQ(r.FieldData("gltf:feature_id:building:null").As<std::int64_t>()[0], 255);
+
+    // The NATIVE and KRATOS meshes widen field data to Float64/Int64, so the
+    // values are read dtype-agnostically and the exact dtypes asserted on MESHIO only.
+    const auto fd = [&r](const char* pName, std::size_t I) {
+        return meshioplusplus::detail::read_double(r.FieldData(pName), I);
+    };
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:height"));
+#if !defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) && !defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:height").Dtype(), DType::Float32);
+#endif
+    EXPECT_FLOAT_EQ(static_cast<float>(fd("gltf:metadata:buildings:height", 0)), 10.5F);
+    EXPECT_FLOAT_EQ(static_cast<float>(fd("gltf:metadata:buildings:height", 1)), 25.0F);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:score"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:score").Dtype(), DType::Float64);
+    EXPECT_NEAR(fd("gltf:metadata:buildings:score", 0), 1.0, 1e-12);
+    EXPECT_NEAR(fd("gltf:metadata:buildings:score", 1), 11.0, 1e-12);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:active"));
+    EXPECT_EQ(fd("gltf:metadata:buildings:active", 0), 1.0);
+    EXPECT_EQ(fd("gltf:metadata:buildings:active", 1), 0.0);
+    EXPECT_TRUE(r.HasFieldData("meshio:bool:field:gltf:metadata:buildings:active"));
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:mat"));
+#if !defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) && !defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:mat").Dtype(), DType::UInt8);
+#endif
+    EXPECT_EQ(fd("gltf:metadata:buildings:mat", 0), 1.0);
+    EXPECT_EQ(fd("gltf:metadata:buildings:mat", 1), 0.0);
+
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name"));
+    ASSERT_TRUE(r.HasFieldData("gltf:metadata:buildings:name:offsets"));
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[0], 0);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[1], 5);
+    EXPECT_EQ(r.FieldData("gltf:metadata:buildings:name:offsets").As<std::int64_t>()[2], 9);
+    std::remove(path.c_str());
+}
+
+TEST(GltfRead, SeriesWriterAndStepRead) {
+    auto make_tri = [](double z) {
+        Mesh m;
+        NDArray pts(DType::Float64, {3, 3});
+        double* p = pts.As<double>();
+        p[0] = 0;
+        p[1] = 0;
+        p[2] = 0;
+        p[3] = 1;
+        p[4] = 0;
+        p[5] = 0;
+        p[6] = 0;
+        p[7] = 1;
+        p[8] = z;
+        m.AssignPoints(std::move(pts));
+        NDArray conn(DType::Int64, {1, 3});
+        conn.As<std::int64_t>()[0] = 0;
+        conn.As<std::int64_t>()[1] = 1;
+        conn.As<std::int64_t>()[2] = 2;
+        m.AddCellBlock("triangle", std::move(conn));
+        return m;
+    };
+    const Mesh m0 = make_tri(0.0);
+    const Mesh m1 = make_tri(0.5);
+    const Mesh m2 = make_tri(1.5);
+
+    const std::string path = "test_gltf_series_cpp.glb";
+    {
+        GltfSeriesWriter writer(path);
+        writer.Write(0.0, m0);
+        writer.Write(0.5, m1);
+        writer.Write(2.0, m2);
+        EXPECT_EQ(writer.NumSteps(), 3u);
+        writer.Finalize();
+    }
+    const MeshMetadata meta = read_gltf_metadata(path);
+    ASSERT_EQ(meta.mTimeValues.size(), 3u);
+    EXPECT_NEAR(meta.mTimeValues[0], 0.0, 1e-6);
+    EXPECT_NEAR(meta.mTimeValues[1], 0.5, 1e-6);
+    EXPECT_NEAR(meta.mTimeValues[2], 2.0, 1e-6);
+
+    const double expected_z[3] = {0.0, 0.5, 1.5};
+    for (int step = 0; step < 3; ++step) {
+        ReadOptions ro;
+        ro.mTimeStep = step;
+        GltfReadOptions go;
+        go.mWeld = true;
+        const Mesh r = read_gltf(path, go, ro);
+        ASSERT_EQ(r.NumPoints(), 3u);
+        ASSERT_TRUE(r.HasFieldData("meshio:time"));
+        EXPECT_NEAR(r.FieldData("meshio:time").As<double>()[0], meta.mTimeValues[step], 1e-6);
+        double max_z = -1e9;
+        for (std::size_t i = 0; i < 3; ++i)
+            max_z = std::max(max_z, r.Points().As<double>()[i * 3 + 2]);
+        EXPECT_NEAR(max_z, expected_z[step], 1e-5);
+    }
+    std::remove(path.c_str());
 }

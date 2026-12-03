@@ -415,9 +415,7 @@ def test_not_an_hdf5_file(tmp_path):
         meshioplusplus.vtkhdf.read(p)
 
 
-@pytest.mark.parametrize(
-    "unsupported", ["ImageData", "OverlappingAMR", "HyperTreeGrid", "Table"]
-)
+@pytest.mark.parametrize("unsupported", ["ImageData", "HyperTreeGrid", "Table"])
 def test_unsupported_types_are_named(unsupported, tmp_path):
     p = tmp_path / "u.vtkhdf"
     with h5py.File(p, "w") as f:
@@ -463,6 +461,10 @@ def test_polyhedra_are_decoded_whatever_the_declared_version(tmp_path):
 
 def test_unwritable_inputs(tmp_path):
     with pytest.raises(meshioplusplus.WriteError, match="unknown dataset_type"):
+        meshioplusplus.vtkhdf.write(
+            tmp_path / "x.vtkhdf", _tets(), dataset_type="StructuredGrid"
+        )
+    with pytest.raises(meshioplusplus.WriteError, match="not one"):
         meshioplusplus.vtkhdf.write(
             tmp_path / "x.vtkhdf", _tets(), dataset_type="ImageData"
         )
@@ -778,15 +780,18 @@ def test_composite_piece_selection(tmp_path):
         meshioplusplus.vtkhdf.read(p, piece=2)
 
 
-def test_transient_composites_are_refused_by_name(tmp_path):
+def test_composite_blocks_with_different_step_counts_are_refused(tmp_path):
     p = tmp_path / "tc.vtkhdf"
     meshioplusplus.vtkhdf.write(
         p, _region_mesh(), dataset_type="PartitionedDataSetCollection"
     )
     with h5py.File(p, "r+") as f:
-        s = f["VTKHDF/zeta"].create_group("Steps")
-        s.attrs["NSteps"] = 3
-    with pytest.raises(meshioplusplus.ReadError, match="transient composite"):
+        blocks = [k for k in f["VTKHDF"] if k != "Assembly"]
+        for name, count in zip(blocks, (3, 2)):
+            f[f"VTKHDF/{name}"].create_group("Steps").attrs["NSteps"] = count
+    with pytest.raises(
+        meshioplusplus.ReadError, match="different numbers of time steps"
+    ):
         meshioplusplus.vtkhdf.read(p)
 
 
@@ -1091,3 +1096,301 @@ def test_flat_image_data_is_quads(tmp_path):
     mesh = meshioplusplus.read(path)
     assert [b.type for b in mesh.cells] == ["quad"]
     assert mesh.cells[0].data.shape == (2, 4)
+
+
+def _lattice_mesh():
+    from meshioplusplus._grid import _lattice_py
+
+    points, conn = _lattice_py((3, 2, 1), (1.0, 2.0, 3.0), (0.5, 0.25, 2.0))
+    mesh = meshioplusplus.Mesh(points, [("hexahedron", conn)])
+    mesh.point_data = {
+        "u": np.arange(len(points), dtype=np.float64),
+        "v": np.arange(3 * len(points), dtype=np.float64).reshape(-1, 3),
+    }
+    mesh.cell_data = {"c": [np.arange(len(conn), dtype=np.int32) * 7]}
+    return mesh
+
+
+def _writers():
+    from meshioplusplus import _core
+
+    out = [pytest.param(_vtkhdf.write, id="python")]
+    if getattr(_core, "__has_hdf5__", False):
+        out.append(
+            pytest.param(
+                lambda p, m, dataset_type: _core.vtkhdf_write(
+                    str(p), m, 4, dataset_type, None
+                ),
+                id="core",
+            )
+        )
+    return out
+
+
+@pytest.mark.parametrize("write", _writers())
+def test_image_data_is_written_as_vtk_writes_it(tmp_path, write):
+    mesh = _lattice_mesh()
+    path = tmp_path / "img.vtkhdf"
+    write(path, mesh, dataset_type="ImageData")
+    with h5py.File(path) as f:
+        g = f["VTKHDF"]
+        assert g.attrs["Type"] == b"ImageData"
+        assert g.attrs["WholeExtent"].tolist() == [0, 3, 0, 2, 0, 1]
+        assert g.attrs["Spacing"].tolist() == [0.5, 0.25, 2.0]
+        assert g["PointData/u"].shape == (2, 3, 4)  # (nz, ny, nx), as VTK writes it
+        assert g["PointData/v"].shape == (2, 3, 4, 3)
+        assert g["CellData/c"].shape == (1, 2, 3)
+    back = meshioplusplus.read(path)
+    np.testing.assert_allclose(back.points, mesh.points)
+    np.testing.assert_array_equal(back.cells[0].data, mesh.cells[0].data)
+    np.testing.assert_array_equal(back.point_data["v"], mesh.point_data["v"])
+    np.testing.assert_array_equal(back.cell_data["c"][0], mesh.cell_data["c"][0])
+
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    reader = vtk.vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    image = reader.GetOutput()
+    assert image.GetDimensions() == (4, 3, 2)
+    assert image.GetOrigin() == (1.0, 2.0, 3.0)
+    np.testing.assert_array_equal(
+        vtk_to_numpy(image.GetPointData().GetArray("u")), mesh.point_data["u"]
+    )
+    np.testing.assert_array_equal(
+        vtk_to_numpy(image.GetCellData().GetArray("c")), mesh.cell_data["c"][0]
+    )
+
+
+def _readers():
+    from meshioplusplus import _core
+
+    out = [pytest.param(lambda p, **kw: _vtkhdf.read(p, **kw), id="python")]
+    if getattr(_core, "__has_hdf5__", False):
+        out.append(
+            pytest.param(lambda p, **kw: _core.vtkhdf_read(str(p), **kw), id="core")
+        )
+    return out
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_written_transient_image_data_reads_each_step(tmp_path, read):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import numpy_to_vtk
+
+    image = vtk.vtkImageData()
+    image.SetDimensions(3, 2, 2)
+    u = numpy_to_vtk(np.arange(12, dtype=np.float64), deep=True)
+    u.SetName("u")
+    image.GetPointData().AddArray(u)
+    if not hasattr(vtk, "vtkGenerateTimeSteps"):
+        pytest.skip("this VTK has no vtkGenerateTimeSteps")
+    steps = vtk.vtkGenerateTimeSteps()
+    steps.SetInputData(image)
+    for t in (0.0, 1.5, 3.0):
+        steps.AddTimeStepValue(t)
+    path = tmp_path / "t.vtkhdf"
+    writer = vtk.vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputConnection(steps.GetOutputPort())
+    writer.SetWriteAllTimeSteps(True)
+    assert writer.Write() == 1
+    for k in (0, 2, -1):
+        mesh = read(path, time_step=k)
+        assert len(mesh.points) == 12
+        np.testing.assert_array_equal(mesh.point_data["u"], np.arange(12.0))
+    with pytest.raises(meshioplusplus.ReadError, match="out of range"):
+        read(path, time_step=3)
+    assert meshioplusplus.read_metadata(path)["time_values"] == [0.0, 1.5, 3.0]
+
+
+@pytest.mark.parametrize("read", _readers())
+@pytest.mark.parametrize("kind", ["StructuredGrid", "RectilinearGrid"])
+def test_vtk_written_structured_and_rectilinear_grids(tmp_path, read, kind):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import numpy_to_vtk
+
+    dims = (4, 3, 2)
+    if kind == "StructuredGrid":
+        grid = vtk.vtkStructuredGrid()
+        grid.SetDimensions(*dims)
+        points = vtk.vtkPoints()
+        for k in range(dims[2]):
+            for j in range(dims[1]):
+                for i in range(dims[0]):
+                    points.InsertNextPoint(i + 0.25 * j, j, 2.0 * k)
+        grid.SetPoints(points)
+    else:
+        grid = vtk.vtkRectilinearGrid()
+        grid.SetDimensions(*dims)
+        for setter, values in zip(
+            (grid.SetXCoordinates, grid.SetYCoordinates, grid.SetZCoordinates),
+            ([0.0, 1.0, 3.0, 7.0], [0.0, 0.5, 2.0], [1.0, 4.0]),
+        ):
+            setter(numpy_to_vtk(np.asarray(values), deep=True))
+    u = numpy_to_vtk(np.arange(24, dtype=np.float64), deep=True)
+    u.SetName("u")
+    grid.GetPointData().AddArray(u)
+    c = numpy_to_vtk(np.arange(6, dtype=np.int32) * 5, deep=True)
+    c.SetName("c")
+    grid.GetCellData().AddArray(c)
+    path = tmp_path / "g.vtkhdf"
+    writer = vtk.vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(grid)
+    assert writer.Write() == 1
+    mesh = read(path)
+    expected = np.array([grid.GetPoint(k) for k in range(grid.GetNumberOfPoints())])
+    np.testing.assert_allclose(mesh.points, expected)
+    assert [b.type for b in mesh.cells] == ["hexahedron"]
+    assert len(mesh.cells[0].data) == grid.GetNumberOfCells()
+    np.testing.assert_array_equal(mesh.point_data["u"], np.arange(24.0))
+    np.testing.assert_array_equal(mesh.cell_data["c"][0], np.arange(6) * 5)
+
+
+def _vtk_temporal_composite(path):
+    """A two-block PartitionedDataSetCollection over three steps, written by VTK's
+    own vtkHDFWriter (each block keeps a Steps group). VTK 9.7 writes one from
+    vtkGenerateTimeSteps; its writer crashes on a composite whose data change from
+    step to step, so the steps carry one geometry."""
+    vtk = pytest.importorskip("vtk")
+    if not hasattr(vtk, "vtkGenerateTimeSteps"):
+        pytest.skip("this VTK has no vtkGenerateTimeSteps")
+    pdc = vtk.vtkPartitionedDataSetCollection()
+    for b in range(2):
+        grid = vtk.vtkUnstructuredGrid()
+        points = vtk.vtkPoints()
+        for p in ([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]):
+            points.InsertNextPoint(p[0] + 10 * b, p[1], p[2])
+        grid.SetPoints(points)
+        grid.InsertNextCell(vtk.VTK_TETRA, 4, [0, 1, 2, 3])
+        part = vtk.vtkPartitionedDataSet()
+        part.SetPartition(0, grid)
+        pdc.SetPartitionedDataSet(b, part)
+    times = [0.0, 0.5, 2.0]
+    steps = vtk.vtkGenerateTimeSteps()
+    steps.SetInputData(pdc)
+    for t in times:
+        steps.AddTimeStepValue(t)
+    writer = vtk.vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputConnection(steps.GetOutputPort())
+    writer.SetWriteAllTimeSteps(True)
+    assert writer.Write() == 1
+    return times
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_written_transient_composite_reads_each_step(tmp_path, read):
+    path = tmp_path / "c.vtkhdf"
+    times = _vtk_temporal_composite(path)
+    import h5py
+
+    with h5py.File(path) as f:
+        assert int(f["VTKHDF/Block0/Steps"].attrs["NSteps"]) == 3
+    for k in (0, 1, 2, -1):
+        mesh = read(path, time_step=k)
+        assert len(mesh.points) == 8
+        np.testing.assert_allclose(mesh.points[4], [10, 0, 0])
+        assert sorted(r.name for r in mesh.regions) == ["Block0", "Block1"]
+    with pytest.raises(meshioplusplus.ReadError, match="out of range"):
+        read(path, time_step=3)
+    assert meshioplusplus.read_metadata(path)["time_values"] == times
+
+
+def _amr_file(path):
+    """Two levels by hand: a 2 x 2 x 1 coarse box (spacing 1) and a finer box
+    (spacing 0.5) over the coarse cell (1, 0, 0), in vtkHDFReader's layout."""
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 2], np.int64)
+        g.attrs["Type"] = np.bytes_("OverlappingAMR")
+        g.attrs["Origin"] = np.array([1.0, 0.0, 0.0])
+        l0 = g.create_group("Level0")
+        l0.attrs["Spacing"] = np.array([1.0, 1.0, 1.0])
+        l0.create_dataset("AMRBox", data=np.array([[0, 1, 0, 1, 0, 0]], np.int32))
+        l0.create_group("CellData").create_dataset("c", data=np.arange(4.0))
+        l1 = g.create_group("Level1")
+        l1.attrs["Spacing"] = np.array([0.5, 0.5, 0.5])
+        l1.create_dataset("AMRBox", data=np.array([[2, 3, 0, 1, 0, 1]], np.int32))
+        l1.create_group("CellData").create_dataset("c", data=np.arange(10.0, 18.0))
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_overlapping_amr_levels_and_blanking(tmp_path, read):
+    path = tmp_path / "amr.vtkhdf"
+    _amr_file(path)
+    mesh = read(path)
+    assert [(c.type, len(c.data)) for c in mesh.cells] == [
+        ("hexahedron", 4),
+        ("hexahedron", 8),
+    ]
+    assert len(mesh.points) == 18 + 27  # each box keeps its own nodes
+    np.testing.assert_allclose(mesh.points[18], [2.0, 0, 0])  # Origin + 2 * 0.5
+    assert [a.tolist() for a in mesh.cell_data["vtkhdf:amr:level"]] == [
+        [0] * 4,
+        [1] * 8,
+    ]
+    assert mesh.cell_data["vtkhdf:amr:blanked"][0].tolist() == [0, 1, 0, 0]
+    assert mesh.cell_data["c"][1].tolist() == list(range(10, 18))
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_amr_reads_as_vtk_reads_it(tmp_path, read):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    source = vtk.vtkAMRGaussianPulseSource()
+    source.SetDimension(3)
+    source.SetNumberOfLevels(2)
+    source.SetRefinementRatio(2)
+    source.Update()
+    amr = source.GetOutput()
+    path = tmp_path / "pulse.vtkhdf"
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 2], np.int64)
+        g.attrs["Type"] = np.bytes_("OverlappingAMR")
+        lo0, hi0 = [0, 0, 0], [0, 0, 0]
+        amr.GetAMRBox(0, 0).GetDimensions(lo0, hi0)
+        first = amr.GetDataSetAsImageData(0, 0)
+        g.attrs["Origin"] = np.asarray(first.GetOrigin()) - np.asarray(
+            lo0
+        ) * np.asarray(first.GetSpacing())
+        for level in range(amr.GetNumberOfLevels()):
+            lg = g.create_group(f"Level{level}")
+            lg.attrs["Spacing"] = np.asarray(
+                amr.GetDataSetAsImageData(level, 0).GetSpacing()
+            )
+            boxes, pulse = [], []
+            for i in range(amr.GetNumberOfBlocks(level)):
+                lo, hi = [0, 0, 0], [0, 0, 0]
+                amr.GetAMRBox(level, i).GetDimensions(lo, hi)
+                boxes.append([lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]])
+                data = amr.GetDataSetAsImageData(level, i).GetCellData()
+                pulse.append(vtk_to_numpy(data.GetArray("Gaussian-Pulse")))
+            lg.create_dataset("AMRBox", data=np.asarray(boxes, np.int32))
+            lg.create_group("CellData").create_dataset(
+                "Gaussian-Pulse", data=np.concatenate(pulse)
+            )
+    reader = vtk.vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    out = reader.GetOutput()
+    grids = [
+        out.GetDataSetAsImageData(lv, i)
+        for lv in range(out.GetNumberOfLevels())
+        for i in range(out.GetNumberOfBlocks(lv))
+    ]
+    mesh = read(path)
+    points = np.array(
+        [g.GetPoint(p) for g in grids for p in range(g.GetNumberOfPoints())]
+    )
+    np.testing.assert_allclose(mesh.points, points)
+    hidden = np.concatenate(
+        [vtk_to_numpy(g.GetCellData().GetArray("vtkGhostType")) & 8 != 0 for g in grids]
+    )
+    blanked = np.concatenate(mesh.cell_data["vtkhdf:amr:blanked"]).astype(bool)
+    np.testing.assert_array_equal(blanked, hidden)
+    assert hidden.any()

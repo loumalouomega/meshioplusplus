@@ -164,6 +164,15 @@ _BINARY_ID_LISTS = {
 }
 
 
+# libMeshb codes of the vertex normals and tangents: rows of the mesh's dimension
+# (GmfNormals, GmfTangents) and (vertex, row) pairs (GmfNormalAtVertices,
+# GmfTangentAtVertices).
+_GMF_NORMAL_AT = 20
+_GMF_TANGENTS = 59
+_GMF_NORMALS = 60
+_GMF_TANGENT_AT = 61
+
+
 class _Cursor:
     """Bounds-checked reads from the bytes of a binary file."""
 
@@ -218,6 +227,7 @@ def read_binary_buffer(f):
     cell_data = {"medit:ref": []}
     id_lists = {}
     perms = {}
+    vectors = {}  # libMeshb code -> rows (59, 60) or (vertex, row) pairs (20, 61)
     while True:
         if cursor.left() < 4:
             warn("End-of-file reached before GmfEnd keyword")
@@ -265,6 +275,12 @@ def read_binary_buffer(f):
                 )
             tuples = cursor.array(len(reference) * len(reference[0]), itype)
             perms[cell_type] = _ordering_permutation(cell_type, tuples)
+        elif field in (_GMF_NORMALS, _GMF_TANGENTS):
+            n = cursor.int(itype)
+            vectors[field] = cursor.array(n * dim, ftype).astype(float).reshape(n, dim)
+        elif field in (_GMF_NORMAL_AT, _GMF_TANGENT_AT):
+            n = cursor.int(itype)
+            vectors[field] = cursor.array(n * 2, itype).astype(np.int64).reshape(n, 2)
         elif field in _BINARY_ID_LISTS:
             n = cursor.int(itype)
             id_lists[_BINARY_ID_LISTS[field]] = cursor.array(n, itype).astype(itype) - 1
@@ -282,6 +298,24 @@ def read_binary_buffer(f):
     if points is None:
         raise ReadError("Medit: expected Vertices")
     cells = _apply_orderings(cells, perms)
+    _add_vertex_vectors(
+        point_data,
+        points,
+        dim,
+        vectors.get(_GMF_NORMALS),
+        vectors.get(_GMF_NORMAL_AT),
+        "NormalAtVertices",
+        "normal",
+    )
+    _add_vertex_vectors(
+        point_data,
+        points,
+        dim,
+        vectors.get(_GMF_TANGENTS),
+        vectors.get(_GMF_TANGENT_AT),
+        "TangentAtVertices",
+        "tangent",
+    )
     regions = _regions_from_id_lists(id_lists, len(points), cells)
     return Mesh(
         points, cells, point_data=point_data, cell_data=cell_data, regions=regions
@@ -657,12 +691,8 @@ def _id_list_sections(mesh):
 def _write_vertex_vectors(fh, mesh, float_fmt, name, rows_keyword, at_keyword):
     """``medit:<name>`` (one row per vertex, NaN where none) as ``rows_keyword`` and
     ``at_keyword``."""
-    data = mesh.point_data.get(f"medit:{name}")
-    if data is None:
-        return
-    data = np.asarray(data, dtype=float)
-    present = np.nonzero(~np.isnan(data).any(axis=1))[0]
-    if len(present) == 0:
+    data, present = _vertex_vector_rows(mesh, name)
+    if not len(present):
         return
     fh.write(f"\n{rows_keyword}\n{len(present)}\n".encode())
     fmt = " ".join(["{:" + float_fmt + "}"] * data.shape[1]) + "\n"
@@ -671,6 +701,15 @@ def _write_vertex_vectors(fh, mesh, float_fmt, name, rows_keyword, at_keyword):
     fh.write(f"\n{at_keyword}\n{len(present)}\n".encode())
     for k, i in enumerate(present):
         fh.write(f"{int(i) + 1} {k + 1}\n".encode())
+
+
+def _vertex_vector_rows(mesh, name):
+    """``medit:<name>`` as floats and the vertices whose row has no NaN."""
+    data = mesh.point_data.get(f"medit:{name}")
+    if data is None:
+        return None, np.zeros(0, dtype=np.int64)
+    data = np.asarray(data, dtype=float)
+    return data, np.nonzero(~np.isnan(data).any(axis=1))[0]
 
 
 def _add_vertex_vectors(point_data, points, dim, rows, at, at_keyword, name):
@@ -733,7 +772,8 @@ def write_binary_file(f, mesh):
         raise WriteError(f"Medit: a binary file holds 2-D or 3-D points, not {dim}-D")
 
     point_key = _first_int_key(mesh.point_data)
-    if point_key and len(mesh.point_data) > 1:
+    vector_arrays = sum(f"medit:{v}" in mesh.point_data for v in ("normal", "tangent"))
+    if point_key and len(mesh.point_data) > 1 + vector_arrays:
         warn(
             "Medit can only write one point data array. Picking the first integer one."
         )
@@ -809,6 +849,20 @@ def write_binary_file(f, mesh):
     for keyword, ids in sections:
         header(_BINARY_ID_CODES[keyword], len(ids), len(ids) * isize)
         out.append((ids + 1).astype(itype).tobytes())
+    # medit:normal and medit:tangent as the ASCII writer emits them: the rows of the
+    # vertices that have one, then the (vertex, row) pairs.
+    for name, rows_code, at_code in (
+        ("normal", _GMF_NORMALS, _GMF_NORMAL_AT),
+        ("tangent", _GMF_TANGENTS, _GMF_TANGENT_AT),
+    ):
+        data, present = _vertex_vector_rows(mesh, name)
+        if not len(present):
+            continue
+        header(rows_code, len(present), len(present) * dim * 8)
+        out.append(np.ascontiguousarray(data[present], dtype="<f8").tobytes())
+        header(at_code, len(present), len(present) * 2 * isize)
+        pairs = np.column_stack([present + 1, np.arange(1, len(present) + 1)])
+        out.append(pairs.astype(itype).tobytes())
     out.append(np.array([54], "<i4").tobytes())
     out.append(np.array([0], "<i8").tobytes())
     with open_file(f, "wb") as fh:

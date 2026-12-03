@@ -79,6 +79,7 @@
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
+#include "meshioplusplus/operations/bake_texture.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/region_ops.hpp"
 #include "meshioplusplus/operations/repair.hpp"
@@ -2423,6 +2424,26 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep, {{"VMin", cr.mVMin}, {"VMax", cr.mVMax}});
         return std::move(cr.mMesh);
     }
+    if (op == "BakeTexture") {
+        BakeTextureOptions opts;
+        opts.mArray = pipe_text(rStep, "Array", "");
+        opts.mWidth = static_cast<std::int64_t>(pipe_number(rStep, "Width", 512.0));
+        opts.mHeight = static_cast<std::int64_t>(pipe_number(rStep, "Height", 512.0));
+        opts.mCmap = pipe_text(rStep, "Cmap", "viridis");
+        if (pipe_find(rStep, "VMin"))
+            opts.mVMin = pipe_number(rStep, "VMin", 0.0);
+        if (pipe_find(rStep, "VMax"))
+            opts.mVMax = pipe_number(rStep, "VMax", 0.0);
+        opts.mComponent = static_cast<std::int64_t>(pipe_number(rStep, "Component", -1.0));
+        BakeTextureResult br = bake_texture(mesh, opts);
+        for (const std::string& w : br.mWarnings)
+            rReport.mWarnings.push_back(w);
+        pipe_push_step(rReport, rStep,
+                       {{"VMin", br.mVMin},
+                        {"VMax", br.mVMax},
+                        {"CoveredPixels", static_cast<double>(br.mCoveredPixels)}});
+        return std::move(br.mMesh);
+    }
     if (op == "EditRegions") {
         // One edit per step: a pipeline value is flat, and a list of edits is
         // just a list of steps.
@@ -4111,13 +4132,13 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                    rOp == "DataKeep" || rOp == "DataRename" || rOp == "DataAverage" ||
                    rOp == "PointDataToCellData" || rOp == "CellDataToPointData" ||
                    rOp == "Gradient" || rOp == "Hessian" || rOp == "TensorInvariants" ||
-                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "Transform" ||
-                   rOp == "Regions" || rOp == "Quality" || rOp == "FvmQuality" ||
-                   rOp == "CheckConformity" || rOp == "CheckTetrahedra" || rOp == "EstimateError" ||
-                   rOp == "ErrorSize" || rOp == "SurfaceDistance" || rOp == "Deviation" ||
-                   rOp == "Thickness" || rOp == "ComputeCurvature" || rOp == "ComputeNormals" ||
-                   rOp == "ComputePointNormals" || rOp == "CriticalPoints" || rOp == "Eigenmodes" ||
-                   rOp == "SpectralDescriptors";
+                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
+                   rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
+                   rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
+                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
+                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
+                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
+                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
         };
         if (!pipe_preserves_structured(step.mOp)) {
             std::vector<std::string> drop_keys;

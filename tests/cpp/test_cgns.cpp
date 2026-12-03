@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <vector>
 
 #include <hdf5.h>
@@ -1435,6 +1436,39 @@ TEST(CgnsPoly, AFaceBasedFileDeclaresCgns40) {
     // A file with no face-based section reads identically under either number,
     // so its bytes are deliberately left alone.
     EXPECT_LT(version_of(mt::tet_mesh()), 4.0f);
+}
+
+TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
+    meshioplusplus::Mesh mesh =
+        mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "tetra", {{0, 1, 2, 3}});
+    mesh.AddCellBlock("triangle", mt::conn_from({{0, 2, 1}}));
+    meshioplusplus::NDArray cells(meshioplusplus::DType::Int64, {1});
+    cells.As<std::int64_t>()[0] = 1;
+    mesh.AddRegion(
+        meshioplusplus::Region("inlet", meshioplusplus::RegionKind::Cell, 2, -1, std::move(cells)));
+    const std::string type = "BCInflow";
+    meshioplusplus::NDArray chars(meshioplusplus::DType::UInt8, {type.size()});
+    std::memcpy(chars.Data(), type.data(), type.size());
+    mesh.AddFieldData("cgns:bc_type:inlet", std::move(chars));
+    const std::string path = mt::temp_path(".cgns");
+    meshioplusplus::write_cgns(path, mesh, 4);
+    {
+        namespace h5 = meshioplusplus::h5;
+        h5::Hid f = h5::open_file_read(path);
+        EXPECT_TRUE(h5::exists(f, "Base/Zone1/ZoneBC/inlet"));
+    }
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    // With cgnslib built, read_cgns is the MLL, which does not read BCs or regions;
+    // the raw-HDF5 reader under test is reached by naming the base.
+    const meshioplusplus::Mesh back =
+        meshioplusplus::read_cgns_base(path, "Base", meshioplusplus::ReadOptions{});
+#else
+    const meshioplusplus::Mesh back = meshioplusplus::read_cgns(path);
+#endif
+    ASSERT_TRUE(back.HasFieldData("cgns:bc_type:inlet"));
+    EXPECT_EQ(back.FieldData("cgns:bc_type:inlet").Size(), type.size());
+    ASSERT_TRUE(back.HasRegion("inlet"));
+    std::filesystem::remove(path);
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

@@ -43,7 +43,7 @@ read_gltf_weld,10368,1813025
 read_wkt,10368,28241297
 read_obj,10368,7413413
 write_obj,10368,9968892
-read_tetgen,10368,20603563
+read_tetgen,10368,18466690
 read_triangle,10368,20493793
 read_freefem,10368,18531399
 read_ugrid,10368,13383691
@@ -60,11 +60,11 @@ read_vtk_binary,10368,1527764
 read_gmsh_ascii,10368,20312377
 read_gmsh22_ascii,10368,36270764
 read_gmsh22_sparse,10368,37246225
-read_abaqus,10368,44150246
-read_abaqus_sparse,10368,45062430
+read_abaqus,10368,41362040
+read_abaqus_sparse,10368,42235071
 read_nastran,10368,146360304
 read_nastran_sparse,10368,145593593
-read_medit,10368,24414501
+read_medit,10368,21676156
 write_gmsh,10368,43838381
 write_vtu_base64,10368,86844556
 write_off,10368,5568128
@@ -77,7 +77,7 @@ find_interface_proximity,10368,52672910
 split_interface,10368,135458310
 periodic,10368,383014
 split,10368,9614647
-undo_green,10368,15050231
+undo_green,10368,14253598
 hessian,10368,121062037
 compute_normals,10368,3281344
 compute_curvature,10368,3396948
@@ -143,8 +143,8 @@ slice,10368,5881609
 linearize,10368,1626092
 interpolate,10368,42432102
 repair,10368,8348368
-sobolev_deform,10368,51314221
-gradient,10368,202272522
+sobolev_deform,10368,50787328
+gradient,10368,198912743
 gradient_gg,10368,49337899
 gradient_narrow,10368,49716942
 gradient_surface,10368,3987019
@@ -182,6 +182,10 @@ auto_align,10368,25506284
 select,10368,5157732
 edit_regions,10368,4012402
 stats,10368,73081130
+cast_rays,10368,28227596
+filter_points,10368,9904667
+locate_points,10368,42840951
+mass_properties,10368,121205801
 check_quality,10368,46184944
 colorize,10368,724498
 coordinates,10368,2701175
@@ -189,7 +193,10 @@ blend,10368,870692
 estimate_error,10368,83815965
 error_size,10368,16073211
 metric,10368,85173286
-iga_sample,10368,8939625
+iga_sample,10368,6044823
+iga_closest_point,10368,148058852
+iga_remove_knots,10368,3394125
+iga_bezier_extract,10368,3116197
 data_calc,10368,2209384
 data_condition,10368,3255163
 data_info,10368,3260969

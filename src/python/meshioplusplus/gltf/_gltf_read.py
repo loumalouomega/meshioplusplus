@@ -197,6 +197,11 @@ def _buffers(root, binary, directory):
         b = _object(b, f"buffers[{i}]")
         length = _uint_or(b, "byteLength", 0, "buffer")
         uri = b.get("uri")
+        ext = b.get("extensions")
+        mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+        if uri is None and isinstance(mx, dict) and mx.get("fallback") is True:
+            out.append(None)  # a meshopt fallback buffer: no bytes
+            continue
         if uri is None:
             if i != 0 or binary is None:
                 _fail(f"buffer {i} has no uri and no GLB BIN chunk")
@@ -220,15 +225,21 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
         _fail("a bufferView index is out of range")
     v = _object(views[view], f"bufferViews[{view}]")
     ext = v.get("extensions")
-    if isinstance(ext, dict) and "EXT_meshopt_compression" in ext:
-        _fail("EXT_meshopt_compression is not supported")
-    buffer = _uint_or(v, "buffer", -1, "bufferView")
-    if buffer < 0 or buffer >= len(ctx.buffers):
-        _fail("a bufferView names a buffer that does not exist")
-    offset = _uint_or(v, "byteOffset", 0, "bufferView")
-    length = _uint_or(v, "byteLength", 0, "bufferView")
-    if offset + length > len(ctx.buffers[buffer]):
-        _fail("a bufferView runs past the end of its buffer")
+    mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+    if mx is not None:
+        data = _meshopt_view(ctx, view, _object(mx, "EXT_meshopt_compression"))
+        offset, length = 0, len(data)
+    else:
+        buffer = _uint_or(v, "buffer", -1, "bufferView")
+        if buffer < 0 or buffer >= len(ctx.buffers):
+            _fail("a bufferView names a buffer that does not exist")
+        data = ctx.buffers[buffer]
+        if data is None:
+            _fail("a bufferView reads a meshopt fallback buffer, which holds no data")
+        offset = _uint_or(v, "byteOffset", 0, "bufferView")
+        length = _uint_or(v, "byteLength", 0, "bufferView")
+        if offset + length > len(data):
+            _fail("a bufferView runs past the end of its buffer")
     stride = elem_size
     if use_view_stride:
         s = _uint_or(v, "byteStride", 0, "bufferView")
@@ -238,7 +249,154 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
             stride = s
     if count > 0 and byte_offset + (count - 1) * stride + elem_size > length:
         _fail("an accessor runs past the end of its bufferView")
-    return ctx.buffers[buffer], offset + byte_offset, stride
+    return data, offset + byte_offset, stride
+
+
+def _meshopt_view(ctx, view, ext):
+    """A buffer view compressed with EXT_meshopt_compression, decoded once.
+
+    Uses the ``meshoptimizer`` package (twin of ``gltfr_meshopt_view``); only
+    its float32 vertex path and its uint32 index buffers, whose allocations
+    hold the decoded bytes, are called.
+    """
+    if view in ctx.decoded:
+        return ctx.decoded[view]
+    try:
+        import meshoptimizer
+    except ImportError:
+        _fail(
+            "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+            "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
+        )
+    buffer = _uint_or(ext, "buffer", -1, "EXT_meshopt_compression")
+    if buffer < 0 or buffer >= len(ctx.buffers) or ctx.buffers[buffer] is None:
+        _fail("a meshopt buffer view names no buffer with data")
+    offset = _uint_or(ext, "byteOffset", 0, "EXT_meshopt_compression")
+    length = _uint_or(ext, "byteLength", 0, "EXT_meshopt_compression")
+    stride = _uint_or(ext, "byteStride", 0, "EXT_meshopt_compression")
+    count = _uint_or(ext, "count", 0, "EXT_meshopt_compression")
+    src = ctx.buffers[buffer]
+    if offset > len(src) or length > len(src) - offset:
+        _fail("a meshopt buffer view runs past the end of its buffer")
+    if count > _MAX_COUNT or stride == 0 or stride > 256:
+        _fail("a meshopt buffer view has a count or byteStride out of range")
+    mode = ext.get("mode")
+    mode = mode if isinstance(mode, str) else ""
+    filt = ext.get("filter")
+    filt = filt if isinstance(filt, str) else "NONE"
+    data = bytes(src[offset : offset + length])
+    try:
+        if mode == "ATTRIBUTES":
+            if stride % 4:
+                _fail("a meshopt ATTRIBUTES byteStride is not a multiple of 4")
+            out = np.zeros(count * stride, dtype=np.uint8)
+            if count:
+                out = meshoptimizer.decode_vertex_buffer(count, stride, data)
+                out = np.ascontiguousarray(out).view(np.uint8).reshape(-1)
+        elif mode in ("TRIANGLES", "INDICES"):
+            if stride not in (2, 4):
+                _fail("a meshopt index byteStride is not 2 or 4")
+            if mode == "TRIANGLES" and count % 3:
+                _fail("a meshopt TRIANGLES count is not a multiple of 3")
+            out = np.zeros(count * stride, dtype=np.uint8)
+            if count:
+                fn = (
+                    meshoptimizer.decode_index_buffer
+                    if mode == "TRIANGLES"
+                    else meshoptimizer.decode_index_sequence
+                )
+                idx = np.ascontiguousarray(fn(count, stride, data), dtype=np.uint32)
+                # the decoder packs 2-byte indices at the start of its buffer
+                out = idx.view(np.uint8)[: count * stride].copy()
+        else:
+            _fail(f"unknown meshopt mode '{mode}'")
+        if filt != "NONE":
+            if mode != "ATTRIBUTES":
+                _fail("a meshopt filter on index data")
+            if filt == "OCTAHEDRAL" and stride in (4, 8):
+                out = meshoptimizer.decode_filter_oct(out, count, stride)
+            elif filt == "QUATERNION" and stride == 8:
+                out = meshoptimizer.decode_filter_quat(out, count, stride)
+            elif filt == "EXPONENTIAL":
+                out = meshoptimizer.decode_filter_exp(out, count, stride)
+            else:
+                _fail(f"meshopt filter '{filt}' does not fit a byteStride of {stride}")
+    except (RuntimeError, ValueError) as exc:
+        if isinstance(exc, ReadError):
+            raise
+        _fail("a meshopt buffer view does not decode")
+    ctx.decoded[view] = out.tobytes()
+    return ctx.decoded[view]
+
+
+def _draco(ctx, ext, attrs):
+    """A KHR_draco_mesh_compression primitive, decoded with DracoPy.
+
+    Returns (number of points, triangle list or None, {semantic: _Accessor});
+    twin of ``gltfr_draco``.
+    """
+    try:
+        import DracoPy
+    except ImportError:
+        _fail(
+            "KHR_draco_mesh_compression needs the DracoPy package (or a core built "
+            "with MESHIOPLUSPLUS_WITH_DRACO)"
+        )
+    if "bufferView" not in ext:
+        _fail("KHR_draco_mesh_compression has no bufferView")
+    vi = _uint(ext["bufferView"], "KHR_draco_mesh_compression.bufferView")
+    views = _list(ctx.root, "bufferViews")
+    if vi >= len(views):
+        _fail("a bufferView index is out of range")
+    length = _uint_or(_object(views[vi], "bufferView"), "byteLength", 0, "bufferView")
+    buf, offset, _ = _span(ctx, vi, 0, 1, length, False)
+    try:
+        cloud = DracoPy.decode(bytes(buf[offset : offset + length]))
+    except Exception as exc:  # DracoPy raises its own failure types
+        _fail(f"a Draco buffer does not decode: {exc}")
+    npoints = len(np.asarray(cloud.points).reshape(-1, 3))
+    if npoints > _MAX_COUNT:
+        _fail("a Draco buffer holds too many points")
+    faces = getattr(cloud, "faces", None)
+    index = np.asarray(faces, dtype=np.int64).reshape(-1) if faces is not None else None
+    out = {}
+    accessors = _list(ctx.root, "accessors")
+    ids = _object(ext.get("attributes"), "KHR_draco_mesh_compression.attributes")
+    for key, uid in ids.items():
+        if key not in attrs:
+            continue
+        attr = cloud.get_attribute_by_unique_id(_uint(uid, "Draco attribute id"))
+        if attr is None:
+            _fail(f"the Draco buffer has no attribute for {key}")
+        ai = _uint(attrs[key], key)
+        if ai >= len(accessors):
+            _fail("an accessor index is out of range")
+        a = _object(accessors[ai], "accessor")
+        kind = a.get("type")
+        if not isinstance(kind, str):
+            _fail("an accessor has no type")
+        if kind not in _TYPES:
+            _fail(f"unknown accessor type '{kind}'")
+        acc = _Accessor()
+        acc.ncomp = _TYPES[kind]
+        acc.component_type = _uint_or(a, "componentType", 0, "accessor")
+        if acc.component_type not in _DTYPES:
+            _fail(f"unknown componentType {acc.component_type}")
+        name = a.get("name")
+        acc.name = name if isinstance(name, str) else ""
+        if attr["num_components"] != acc.ncomp:
+            _fail(
+                f"the Draco attribute for {key} has {attr['num_components']} "
+                f"components, its accessor {acc.ncomp}"
+            )
+        raw = np.asarray(attr["data"])
+        acc.count = npoints
+        values = raw.astype(np.float64).reshape(npoints, acc.ncomp)
+        if a.get("normalized") is True and raw.dtype.kind != "f":
+            values = _normalize(values, acc.component_type)
+        acc.values = values
+        out[key] = acc
+    return npoints, index, out
 
 
 def _normalize(values, component_type):
@@ -438,7 +596,10 @@ class _State:
         self.cell_counts = [0, 0, 0]
         self.regions = {}  # name -> ([tri ids], [line ids], [vertex ids])
         self.fields = {}  # name -> [ncomp, [chunks], dropped]
+        self.feature_meta = {}
         self.warned = set()
+        self.morph_weights = []  # the first morphed mesh's default weights
+        self.morph_nodes = set()  # the nodes whose mesh has that many targets
         self.want_data = want_data
         self.arrays = arrays
 
@@ -459,9 +620,6 @@ def _field_name(attr, accessor, mode):
 
 
 def _primitive(ctx, prim, world, offset, region, state):
-    ext = prim.get("extensions")
-    if isinstance(ext, dict) and "KHR_draco_mesh_compression" in ext:
-        _fail("KHR_draco_mesh_compression is not supported")
     mode = _uint_or(prim, "mode", 4, "primitive")
     if mode > 6:
         _fail(f"unknown primitive mode {mode}")
@@ -471,7 +629,20 @@ def _primitive(ctx, prim, world, offset, region, state):
             state.warned.add("noposition")
             warn("gltf: a primitive without POSITION is skipped.")
         return
-    pos = _read_accessor(ctx, _uint(attrs["POSITION"], "POSITION"))
+    # A Draco primitive decodes its own points, triangles and attributes.
+    draco = None
+    ext = prim.get("extensions")
+    if isinstance(ext, dict) and "KHR_draco_mesh_compression" in ext:
+        if mode not in (0, 4, 5):
+            _fail("a Draco primitive is not POINTS, TRIANGLES or TRIANGLE_STRIP")
+        draco = _draco(ctx, _object(ext["KHR_draco_mesh_compression"], "draco"), attrs)
+
+    def accessor(key, ref):
+        if draco is not None and key in draco[2]:
+            return draco[2][key]
+        return _read_accessor(ctx, _uint(ref, key))
+
+    pos = accessor("POSITION", attrs["POSITION"])
     if pos.ncomp != 3:
         _fail("POSITION is not VEC3")
     nv = pos.count
@@ -479,7 +650,16 @@ def _primitive(ctx, prim, world, offset, region, state):
     if base + nv > _MAX_COUNT:
         _fail("the file holds too many vertices")
 
-    if "indices" in prim:
+    if draco is not None and mode != 0:
+        if draco[1] is None:
+            _fail("a Draco TRIANGLES primitive decodes to a point cloud")
+        index = draco[1]
+        if index.size and index.max() >= nv:
+            _fail("an index is out of range")
+        mode = 4  # Draco gives a triangle list
+    elif draco is not None:
+        index = np.arange(nv, dtype=np.int64)
+    elif "indices" in prim:
         acc = _read_accessor(ctx, _uint(prim["indices"], "indices"))
         if acc.ncomp != 1 or acc.component_type not in (5121, 5123, 5125):
             _fail("indices must be unsigned SCALAR")
@@ -497,9 +677,54 @@ def _primitive(ctx, prim, world, offset, region, state):
     state.npoints += nv
 
     local = {}
+    consumed_attrs = set()
     if state.want_data:
+        pext = prim.get("extensions")
+        if isinstance(pext, dict) and "EXT_mesh_features" in pext:
+            mf_obj = _object(pext["EXT_mesh_features"], "EXT_mesh_features")
+            for fi, fid_raw in enumerate(_list(mf_obj, "featureIds")):
+                fid = _object(fid_raw, "EXT_mesh_features.featureIds")
+                if "featureCount" not in fid:
+                    _fail("EXT_mesh_features.featureIds entry has no featureCount")
+                _uint(fid["featureCount"], "featureId.featureCount")
+                lb = fid.get("label")
+                label = lb if isinstance(lb, str) and lb else str(fi)
+                name = f"gltf:feature_id:{label}"
+                if "attribute" in fid:
+                    akey = (
+                        f"_FEATURE_ID_{_uint(fid['attribute'], 'featureId.attribute')}"
+                    )
+                    consumed_attrs.add(akey)
+                    if akey not in attrs:
+                        _fail(f"EXT_mesh_features names missing attribute {akey}")
+                    if state.wants(name):
+                        acc = accessor(akey, attrs[akey])
+                        if acc.count != nv or acc.ncomp != 1:
+                            _fail(
+                                f"EXT_mesh_features attribute {akey} "
+                                "must be one SCALAR per vertex"
+                            )
+                        local[name] = acc.values
+                elif "texture" in fid:
+                    if "ext_mf_tex" not in state.warned:
+                        state.warned.add("ext_mf_tex")
+                        warn("gltf: EXT_mesh_features texture feature IDs are skipped.")
+                    continue
+                else:
+                    if state.wants(name):
+                        local[name] = np.arange(nv, dtype=np.float64).reshape(-1, 1)
+                if "propertyTable" in fid:
+                    state.feature_meta.setdefault(
+                        f"{name}:property_table",
+                        int(_uint(fid["propertyTable"], "featureId.propertyTable")),
+                    )
+                if "nullFeatureId" in fid:
+                    state.feature_meta.setdefault(
+                        f"{name}:null",
+                        int(_uint(fid["nullFeatureId"], "featureId.nullFeatureId")),
+                    )
         for key, ref in attrs.items():
-            if key == "POSITION" or isinstance(ref, bool):
+            if key == "POSITION" or key in consumed_attrs or isinstance(ref, bool):
                 continue
             if not isinstance(ref, (int, float)):
                 continue
@@ -507,7 +732,7 @@ def _primitive(ctx, prim, world, offset, region, state):
                 key[0] != "_" and key not in ("COLOR_0", "NORMAL", "TEXCOORD_0")
             ):
                 continue
-            acc = _read_accessor(ctx, _uint(ref, key))
+            acc = accessor(key, ref)
             if acc.count != nv:
                 _fail(f"attribute {key} does not have one value per vertex")
             name = _field_name(key, acc, mode)
@@ -523,6 +748,19 @@ def _primitive(ctx, prim, world, offset, region, state):
                 values = values.astype(np.float64, copy=True)
                 values[:, 1] = 1.0 - values[:, 1]
             local[name] = values
+        # morph targets: POSITION displacements, turned like directions
+        targets = prim.get("targets")
+        if targets is not None and not isinstance(targets, list):
+            _fail("primitive.targets is not an array")
+        for k, target in enumerate(targets or []):
+            target = _object(target, "primitive.targets")
+            name = f"gltf:morph:{k}"
+            if "POSITION" not in target or not state.wants(name):
+                continue
+            acc = _read_accessor(ctx, _uint(target["POSITION"], "targets.POSITION"))
+            if acc.ncomp != 3 or acc.count != nv:
+                _fail("a morph target's POSITION is not one VEC3 per vertex")
+            local[name] = acc.values @ world[:3, :3].T + 0.0
     for name, values in local.items():
         entry = state.fields.get(name)
         if entry is None:
@@ -604,12 +842,28 @@ def _walk(ctx, node_index, parent, offset, visited, state):
         m = _object(meshes[mi], f"meshes[{mi}]")
         name = node.get("name")
         region = name if isinstance(name, str) else ""
+        targets = 0
         for prim in _list(m, "primitives"):
             prim = _object(prim, "primitive")
-            if "targets" in prim and "morph" not in state.warned:
-                state.warned.add("morph")
-                warn("gltf: morph targets are skipped.")
+            targets = max(targets, len(_list(prim, "targets")))
             _primitive(ctx, prim, world, offset, region, state)
+        if targets and (not state.morph_nodes or len(state.morph_weights) == targets):
+            # The node's weights override the mesh's; both default to zero.
+            w = node.get("weights", m.get("weights"))
+            weights = [0.0] * targets
+            if w is not None:
+                weights = _numbers(w, targets, "mesh.weights")
+            if not state.morph_nodes:
+                state.morph_weights = list(weights)
+            elif list(weights) != state.morph_weights and "weights" not in state.warned:
+                state.warned.add("weights")
+                warn(
+                    "gltf: meshes disagree on their morph weights; the first are kept."
+                )
+            state.morph_nodes.add(node_index)
+        elif targets and "ntargets" not in state.warned:
+            state.warned.add("ntargets")
+            warn("gltf: meshes disagree on their number of morph targets.")
     children = node.get("children")
     if children is not None:
         if not isinstance(children, list):
@@ -618,28 +872,37 @@ def _walk(ctx, node_index, parent, offset, visited, state):
             _walk(ctx, _uint(c, "node.children"), world, offset, visited, state)
 
 
+def _importable(module):
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
 class _Ctx:
     def __init__(self, root, buffers):
         self.root = root
         self.buffers = buffers
+        self.decoded = {}  # meshopt buffer views, by index
 
 
-def read(filename, points_only=False, arrays=None, weld=False):
+def read(filename, points_only=False, arrays=None, weld=False, time_step=0):
     """Read a glTF 2.0 / GLB file (the Python twin of ``read_gltf``)."""
     root, binary, directory = _load(filename)
     for ext in _list(root, "extensionsRequired"):
-        if ext in ("KHR_draco_mesh_compression", "EXT_meshopt_compression"):
-            _fail(f"{ext} is not supported")
+        if ext == "KHR_draco_mesh_compression" and not _importable("DracoPy"):
+            _fail(
+                "KHR_draco_mesh_compression needs the DracoPy package (or a core "
+                "built with MESHIOPLUSPLUS_WITH_DRACO)"
+            )
+        if ext == "EXT_meshopt_compression" and not _importable("meshoptimizer"):
+            _fail(
+                "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+                "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
+            )
     ctx = _Ctx(root, _buffers(root, binary, directory))
     state = _State(not points_only and arrays != [], arrays)
     if arrays is not None:
         state.arrays = set(arrays)
-
-    skipped = [k for k in ("animations", "skins") if _list(root, k)]
-    if len(_list(root, "images")) > 1:
-        skipped.append("images beyond the first")
-    if skipped:
-        warn("gltf: " + ", ".join(skipped) + " are skipped.")
 
     nodes = _list(root, "nodes")
     scenes = _list(root, "scenes")
@@ -672,6 +935,15 @@ def read(filename, points_only=False, arrays=None, weld=False):
         else:
             _walk(ctx, r, np.eye(4), zero, visited, state)
 
+    times, table, other_channels = _weights_animation(ctx, state)
+    skipped = ["animations"] if other_channels else []
+    if _list(root, "skins"):
+        skipped.append("skins")
+    if len(_list(root, "images")) > 1:
+        skipped.append("images beyond the first")
+    if skipped:
+        warn("gltf: " + ", ".join(skipped) + " are skipped.")
+
     n = state.npoints
     points = np.vstack(state.points) if state.points else np.zeros((0, 3))
     fields = {}
@@ -685,6 +957,26 @@ def read(filename, points_only=False, arrays=None, weld=False):
             if state.cells[k]
             else np.zeros((0, (3, 2, 1)[k]), dtype=np.int64)
         )
+
+    active_step = 0
+    if times is not None and len(times) > 0:
+        nsteps = len(times)
+        step = int(time_step)
+        if step < 0:
+            step += nsteps
+        if step < 0 or step >= nsteps:
+            _fail(f"time_step {time_step} is out of range for {nsteps} steps")
+        active_step = step
+        nk = len(state.morph_weights)
+        for k in range(nk):
+            w = float(table[active_step, k])
+            if w == 0.0:
+                continue
+            delta = fields.get(f"gltf:morph:{k}")
+            if delta is None or delta.shape != (n, 3):
+                continue
+            mask = np.isfinite(delta)
+            points = np.where(mask, (points + w * delta) + 0.0, points)
 
     if weld and n:
         _, first, inverse = np.unique(
@@ -722,13 +1014,308 @@ def read(filename, points_only=False, arrays=None, weld=False):
         entries = np.concatenate(ids) if ids else np.zeros(0, dtype=np.int64)
         regions.append(Region(name, "cell", entries))
     field_data = _texture(ctx, directory) if state.want_data else {}
-    return Mesh(
+    if state.want_data:
+        for k, v in state.feature_meta.items():
+            if state.wants(k):
+                field_data[k] = np.array([v], dtype=np.int64)
+        _structural_metadata(ctx, state, field_data)
+    if state.want_data and state.morph_nodes:
+        field_data["gltf:morph:weights"] = np.asarray(
+            state.morph_weights, dtype=np.float64
+        )
+        if times is not None:
+            field_data["gltf:morph:times"] = times
+            field_data["gltf:morph:animation"] = table
+            if state.wants("meshio:time"):
+                field_data["meshio:time"] = np.array(
+                    [times[active_step]], dtype=np.float64
+                )
+    mesh = Mesh(
         points,
         blocks,
         point_data=point_data or None,
         field_data=field_data or None,
         regions=regions or None,
     )
+    if times is not None and len(times) > 0:
+        mesh.time_values = times.copy()
+    return mesh
+
+
+_SM_COMP = {
+    "INT8": (np.dtype("<i1"), 1, True, False, 127.0),
+    "UINT8": (np.dtype("<u1"), 1, False, False, 255.0),
+    "INT16": (np.dtype("<i2"), 2, True, False, 32767.0),
+    "UINT16": (np.dtype("<u2"), 2, False, False, 65535.0),
+    "INT32": (np.dtype("<i4"), 4, True, False, 2147483647.0),
+    "UINT32": (np.dtype("<u4"), 4, False, False, 4294967295.0),
+    "INT64": (np.dtype("<i8"), 8, True, False, 9223372036854775807.0),
+    "UINT64": (np.dtype("<u8"), 8, False, False, 18446744073709551615.0),
+    "FLOAT32": (np.dtype("<f4"), 4, True, True, 1.0),
+    "FLOAT64": (np.dtype("<f8"), 8, True, True, 1.0),
+}
+
+_SM_TYPE_COMP = {
+    "SCALAR": 1,
+    "VEC2": 2,
+    "VEC3": 3,
+    "VEC4": 4,
+    "MAT2": 4,
+    "MAT3": 9,
+    "MAT4": 16,
+}
+
+
+def _sm_transform(pval, pdef, key, total_comp, default):
+    v = pval.get(key)
+    if v is None:
+        v = pdef.get(key)
+    if v is None:
+        return np.full(total_comp, default, dtype=np.float64), False
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return np.full(total_comp, float(v), dtype=np.float64), True
+    if isinstance(v, list):
+        return (
+            np.asarray(
+                _numbers(v, total_comp, f"EXT_structural_metadata.{key}"),
+                dtype=np.float64,
+            ),
+            True,
+        )
+    _fail(f"EXT_structural_metadata {key} must be a number or array")
+
+
+def _structural_metadata(ctx, state, field_data):
+    root_ext = ctx.root.get("extensions")
+    if not isinstance(root_ext, dict) or "EXT_structural_metadata" not in root_ext:
+        return
+    sm_obj = _object(root_ext["EXT_structural_metadata"], "EXT_structural_metadata")
+    schema_val = sm_obj.get("schema")
+    if schema_val is None:
+        if "schemaUri" in sm_obj and "ext_sm_uri" not in state.warned:
+            state.warned.add("ext_sm_uri")
+            warn("gltf: EXT_structural_metadata external schemaUri is skipped.")
+        return
+    schema = _object(schema_val, "EXT_structural_metadata.schema")
+    classes_val = schema.get("classes")
+    enums_val = schema.get("enums")
+    tables = _list(sm_obj, "propertyTables")
+    if not tables or classes_val is None:
+        return
+    classes = _object(classes_val, "schema.classes")
+
+    for ti, tbl_raw in enumerate(tables):
+        table = _object(tbl_raw, "EXT_structural_metadata.propertyTables")
+        cls_name = table.get("class")
+        if not isinstance(cls_name, str):
+            _fail("EXT_structural_metadata propertyTable has no class")
+        if "count" not in table:
+            _fail("EXT_structural_metadata propertyTable has no count")
+        count = int(_uint(table["count"], "propertyTable.count"))
+        if count > _MAX_COUNT:
+            _fail("EXT_structural_metadata propertyTable count is too large")
+        if cls_name not in classes:
+            _fail(
+                f"EXT_structural_metadata propertyTable references unknown class '{cls_name}'"
+            )
+        cls_def = _object(classes[cls_name], f"schema.classes.{cls_name}")
+        cls_props_val = cls_def.get("properties")
+        tbl_props_val = table.get("properties")
+        if cls_props_val is None or tbl_props_val is None:
+            continue
+        cls_props = _object(cls_props_val, "class.properties")
+        tbl_props = _object(tbl_props_val, "propertyTable.properties")
+        nm = table.get("name")
+        table_label = nm if isinstance(nm, str) and nm else str(ti)
+
+        for prop_name, pval_raw in tbl_props.items():
+            field_key = f"gltf:metadata:{table_label}:{prop_name}"
+            if not state.wants(field_key) or prop_name not in cls_props:
+                continue
+            pdef = _object(cls_props[prop_name], f"class.properties.{prop_name}")
+            pval = _object(pval_raw, f"propertyTable.properties.{prop_name}")
+            ptype = pdef.get("type")
+            if not isinstance(ptype, str):
+                _fail(f"EXT_structural_metadata property '{prop_name}' has no type")
+            is_array = bool(pdef.get("array")) and isinstance(pdef.get("array"), bool)
+            arr_len = 1
+            if is_array:
+                if "count" not in pdef:
+                    if "ext_sm_vararr" not in state.warned:
+                        state.warned.add("ext_sm_vararr")
+                        warn(
+                            "gltf: EXT_structural_metadata variable-length array "
+                            "properties are skipped."
+                        )
+                    continue
+                arr_len = int(_uint(pdef["count"], "property.count"))
+                if arr_len == 0 or arr_len > 1024:
+                    _fail("EXT_structural_metadata fixed array count is out of range")
+            if "values" not in pval:
+                _fail(f"EXT_structural_metadata property '{prop_name}' has no values")
+            val_view = _uint(pval["values"], "property.values")
+
+            if ptype == "BOOLEAN":
+                total = count * arr_len
+                nbytes = (total + 7) // 8
+                buf, off, _ = _span(ctx, val_view, 0, 1, nbytes, False)
+                raw = np.frombuffer(buf, dtype=np.uint8, count=nbytes, offset=off)
+                bits = np.unpackbits(raw, bitorder="little")[:total].astype(bool)
+                field_data[field_key] = (
+                    bits if arr_len == 1 else bits.reshape(count, arr_len)
+                )
+                continue
+
+            if ptype == "STRING":
+                if is_array:
+                    if "ext_sm_strarr" not in state.warned:
+                        state.warned.add("ext_sm_strarr")
+                        warn(
+                            "gltf: EXT_structural_metadata string-array properties "
+                            "are skipped."
+                        )
+                    continue
+                if "stringOffsets" not in pval:
+                    _fail(
+                        f"EXT_structural_metadata STRING property '{prop_name}' "
+                        "has no stringOffsets"
+                    )
+                off_view = _uint(pval["stringOffsets"], "property.stringOffsets")
+                ot = pval.get("stringOffsetType")
+                off_type = ot if isinstance(ot, str) else "UINT32"
+                if off_type not in _SM_COMP:
+                    _fail(
+                        f"EXT_structural_metadata unsupported stringOffsetType '{off_type}'"
+                    )
+                odtype, osize, osigned, ofloat, _ = _SM_COMP[off_type]
+                if osigned or ofloat:
+                    _fail(
+                        f"EXT_structural_metadata unsupported stringOffsetType '{off_type}'"
+                    )
+                obuf, ooff, _ = _span(ctx, off_view, 0, osize, count + 1, False)
+                offsets = np.frombuffer(
+                    obuf, dtype=odtype, count=count + 1, offset=ooff
+                )
+                if np.any(np.diff(offsets.astype(np.int64)) < 0):
+                    _fail("EXT_structural_metadata stringOffsets are not monotonic")
+                total_bytes = int(offsets[-1])
+                vbuf, voff, _ = _span(ctx, val_view, 0, 1, total_bytes, False)
+                raw_bytes = bytes(vbuf[voff : voff + total_bytes])
+                field_data[field_key] = [
+                    raw_bytes[int(offsets[i]) : int(offsets[i + 1])].decode(
+                        "utf-8", errors="replace"
+                    )
+                    for i in range(count)
+                ]
+                continue
+
+            if ptype == "ENUM":
+                ncomp = 1
+                comp_type = "UINT16"
+                et = pdef.get("enumType")
+                if (
+                    isinstance(et, str)
+                    and isinstance(enums_val, dict)
+                    and et in enums_val
+                ):
+                    vt = enums_val[et].get("valueType")
+                    if isinstance(vt, str):
+                        comp_type = vt
+            else:
+                ncomp = _SM_TYPE_COMP.get(ptype, 0)
+                if ncomp == 0:
+                    _fail(
+                        f"EXT_structural_metadata unsupported property type '{ptype}'"
+                    )
+                ct = pdef.get("componentType")
+                if not isinstance(ct, str):
+                    _fail(
+                        f"EXT_structural_metadata property '{prop_name}' has no componentType"
+                    )
+                comp_type = ct
+
+            if comp_type not in _SM_COMP:
+                _fail(
+                    f"EXT_structural_metadata unsupported componentType '{comp_type}'"
+                )
+            dtype, csize, signed, is_float, norm_denom = _SM_COMP[comp_type]
+            total_comp = ncomp * arr_len
+            elem_bytes = total_comp * csize
+            buf, off, _ = _span(ctx, val_view, 0, elem_bytes, count, False)
+            arr = np.frombuffer(
+                buf, dtype=dtype, count=count * total_comp, offset=off
+            ).copy()
+            shape = (count,) if total_comp == 1 else (count, total_comp)
+            arr = arr.reshape(shape)
+            normalized = (
+                isinstance(pdef.get("normalized"), bool)
+                and pdef["normalized"]
+                and not is_float
+            )
+            scale, has_scale = _sm_transform(pval, pdef, "scale", total_comp, 1.0)
+            offset, has_offset = _sm_transform(pval, pdef, "offset", total_comp, 0.0)
+            if not normalized and not has_scale and not has_offset:
+                field_data[field_key] = arr.astype(
+                    arr.dtype.newbyteorder("="), copy=False
+                )
+            else:
+                out = arr.astype(np.float64)
+                if normalized:
+                    out = out / norm_denom
+                    if signed:
+                        out = np.maximum(out, -1.0)
+                s = scale[0] if total_comp == 1 else scale
+                o = offset[0] if total_comp == 1 else offset
+                field_data[field_key] = out * s + o
+
+
+def _weights_animation(ctx, state):
+    """The first sampler driving a morphed node's weights, as (times, table)."""
+    times = table = None
+    other = False
+    for anim in _list(ctx.root, "animations"):
+        a = _object(anim, "animation")
+        for ch in _list(a, "channels"):
+            channel = _object(ch, "animation.channel")
+            target = _object(channel.get("target"), "channel.target")
+            node = target.get("node")
+            weights = (
+                target.get("path") == "weights"
+                and node is not None
+                and _uint(node, "channel.target.node") in state.morph_nodes
+            )
+            if not weights or not state.want_data:
+                other = True
+                continue
+            if times is not None:
+                continue
+            if "sampler" not in channel:
+                _fail("an animation channel has no sampler")
+            samplers = _list(a, "samplers")
+            si = _uint(channel["sampler"], "channel.sampler")
+            if si >= len(samplers):
+                _fail("an animation sampler index is out of range")
+            sampler = _object(samplers[si], "animation.sampler")
+            if "input" not in sampler or "output" not in sampler:
+                _fail("an animation sampler has no input or output")
+            how = sampler.get("interpolation")
+            how = how if isinstance(how, str) else "LINEAR"
+            ti = _read_accessor(ctx, _uint(sampler["input"], "sampler.input"))
+            to = _read_accessor(ctx, _uint(sampler["output"], "sampler.output"))
+            nk = len(state.morph_weights)
+            per = 3 if how == "CUBICSPLINE" else 1
+            if ti.ncomp != 1 or to.ncomp != 1 or to.count != ti.count * nk * per:
+                _fail(
+                    "a weights animation does not hold one weight per target and key time"
+                )
+            if how != "LINEAR":
+                warn(f"gltf: a {how} weights animation is read as its key values.")
+            values = np.asarray(to.values[:, 0], dtype=np.float64)
+            values = values.reshape(ti.count, per, nk)[:, 1 if per == 3 else 0, :]
+            if ti.count:
+                times = np.asarray(ti.values[:, 0], dtype=np.float64)
+                table = np.ascontiguousarray(values)
+    return times, table, other
 
 
 def _texture(ctx, directory):

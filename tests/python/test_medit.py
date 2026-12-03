@@ -634,3 +634,93 @@ def test_tangents_and_normals_coexist(tmp_path):
         assert mesh.point_data["medit:normal"].shape == (3, 3)
         assert mesh.point_data["medit:tangent"].shape == (3, 3)
         assert not np.isnan(mesh.point_data["medit:normal"]).any()
+
+
+def _meshb_with_vectors():
+    """A version-2 ``.meshb`` laid out by hand from libMeshb's keyword table
+    (``libmeshb8.h``: GmfNormalAtVertices 20, GmfTangents 59, GmfNormals 60,
+    GmfTangentAtVertices 61; rows ``dr``, pairs ``ii``): 4-byte integers and
+    positions, 8-byte reals, three vertices, normals on 1 and 3, a tangent on 2."""
+    import struct
+
+    out = bytearray(struct.pack("<iiiii", 1, 2, 3, 20, 3))
+
+    def section(code, count, body):
+        nxt = len(out) + 4 + 4 + 4 + len(body)
+        out.extend(struct.pack("<iii", code, nxt, count))
+        out.extend(body)
+
+    verts = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    section(4, 3, b"".join(struct.pack("<dddi", *v, 1) for v in verts))
+    section(60, 2, struct.pack("<dddddd", 0, 0, 1, 0.6, 0, 0.8))
+    section(20, 2, struct.pack("<iiii", 1, 2, 3, 1))
+    section(59, 1, struct.pack("<ddd", 1, 0, 0))
+    section(61, 1, struct.pack("<ii", 2, 1))
+    out.extend(struct.pack("<ii", 54, 0))
+    return bytes(out)
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_meshb_vertex_vectors_are_read(tmp_path, engine):
+    from meshioplusplus import _core
+    from meshioplusplus.medit import _medit
+
+    path = tmp_path / "v.meshb"
+    path.write_bytes(_meshb_with_vectors())
+    if engine == "core":
+        mesh = _core.medit_read_binary(str(path))
+    else:
+        with open(path, "rb") as f:
+            mesh = _medit.read_binary_buffer(f)
+    nan = np.nan
+    assert np.array_equal(
+        mesh.point_data["medit:normal"],
+        [[0.6, 0, 0.8], [nan, nan, nan], [0, 0, 1]],
+        equal_nan=True,
+    )
+    assert np.array_equal(
+        mesh.point_data["medit:tangent"],
+        [[nan, nan, nan], [1, 0, 0], [nan, nan, nan]],
+        equal_nan=True,
+    )
+
+
+def test_meshb_vertex_vectors_round_trip_and_engines_agree(tmp_path):
+    from meshioplusplus import _core
+    from meshioplusplus.medit import _medit
+
+    path = tmp_path / "nt.mesh"
+    path.write_text(
+        _TANGENTS.replace(
+            "Edges\n1\n1 2 1\n",
+            "Normals\n1\n0 0 1\n\nNormalAtVertices\n2\n1 1\n3 1\n\nEdges\n1\n1 2 1\n",
+        )
+    )
+    mesh = _core.medit_read_ascii(str(path))
+    c, p = tmp_path / "c.meshb", tmp_path / "p.meshb"
+    _core.medit_write_binary(str(c), mesh)
+    _medit.write_binary_file(str(p), mesh)
+    assert c.read_bytes() == p.read_bytes()
+    for back in (meshioplusplus.read(c), _medit_py_read(str(p))):
+        for key in ("medit:normal", "medit:tangent"):
+            assert np.array_equal(
+                back.point_data[key], mesh.point_data[key], equal_nan=True
+            )
+        assert [b.type for b in back.cells] == ["line"]
+
+
+def test_meshb_vertex_vectors_out_of_range_is_refused(tmp_path):
+    from meshioplusplus import _core
+    from meshioplusplus.medit import _medit
+
+    data = bytearray(_meshb_with_vectors())
+    # The first NormalAtVertices pair names vertex 9.
+    k = data.index(bytes([20, 0, 0, 0]), 20)
+    data[k + 12 : k + 16] = (9).to_bytes(4, "little")
+    path = tmp_path / "bad.meshb"
+    path.write_bytes(bytes(data))
+    with pytest.raises(meshioplusplus.ReadError, match="NormalAtVertices"):
+        _core.medit_read_binary(str(path))
+    with pytest.raises(meshioplusplus.ReadError, match="NormalAtVertices"):
+        with open(path, "rb") as f:
+            _medit.read_binary_buffer(f)

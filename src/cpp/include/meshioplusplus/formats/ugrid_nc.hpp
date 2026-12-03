@@ -43,23 +43,49 @@
  */
 
 // System includes
+#include <memory>
 #include <string>
 
 // Project includes
 #include "meshioplusplus/export.hpp"
+#include "meshioplusplus/formats/time_series_common.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/read_options.hpp"
 
 namespace meshioplusplus {
 
-/** @brief Read a UGRID NetCDF mesh and one time step of its data. */
+/** @brief Read a UGRID NetCDF mesh (1-D, 2-D, or 3-D) and one time step of its data. */
 MESHIOPLUSPLUS_API Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions = {});
 
 /** @brief The mesh's summary, with every time step's value. */
 MESHIOPLUSPLUS_API MeshMetadata read_ugrid_nc_metadata(const std::string& rPath,
                                                        const ReadOptions& rOptions);
 
-/** @brief Write a 1-D or 2-D mesh as a UGRID NetCDF file. */
+/** @brief Write a 1-D, 2-D, or 3-D mesh as a UGRID NetCDF file. */
 MESHIOPLUSPLUS_API void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Time-series UGRID NetCDF writer (roadmap 2.4.3.2).
+ *
+ * Writes the mesh topology (1-D, 2-D, or 3-D) and CRS once, then appends each
+ * time step along an unlimited `time` dimension on `node`, `volume`, `face`
+ * and `edge` variables.
+ */
+class MESHIOPLUSPLUS_API UgridNcSeriesWriter {
+public:
+    explicit UgridNcSeriesWriter(const std::string& rPath);
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(UgridNcSeriesWriter);
+
+    void WritePointsCells(const Mesh& rMesh);
+    void WriteData(double Time, const Mesh& rMesh);
+    void WriteStep(double Time, const Mesh& rMesh);
+    void Write(double Time, const Mesh& rMesh);
+    void Finalize();
+    void Close();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mImpl;
+};
 
 }  // namespace meshioplusplus

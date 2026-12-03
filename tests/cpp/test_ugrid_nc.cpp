@@ -60,9 +60,64 @@ TEST(UgridNc, AMixedMeshRoundTrips) {
     std::remove(p.c_str());
 }
 
-TEST(UgridNc, VolumeCellsAreRefused) {
+TEST(UgridNc, ADataArrayOfTheWrongLengthIsRefused) {
+    using namespace meshioplusplus;
+    const std::string p = mt::temp_path("_ugrid_short.nc");
+    Mesh m = mt::tet_mesh();  // two tetrahedra
+    m.AddCellData("v", {mt::data_array({3.5})});
+    EXPECT_THROW(write_ugrid_nc(p, m), WriteError);
+    std::remove(p.c_str());
+}
+
+TEST(UgridNc, VolumeRoundTripAndSeriesWriter) {
+    using namespace meshioplusplus;
     const std::string p = mt::temp_path("_ugrid_tet.nc");
-    EXPECT_THROW(meshioplusplus::write_ugrid_nc(p, mt::tet_mesh()), meshioplusplus::WriteError);
+    Mesh m = mt::tet_mesh();
+    m.AddCellData("v", {mt::data_array({3.5, 4.5})});
+    write_ugrid_nc(p, m);
+    const Mesh back = read_ugrid_nc(p);
+    ASSERT_EQ(back.NumCellBlocks(), 1u);
+    EXPECT_EQ(std::string(back.Cells(0).Type()), "tetra");
+    EXPECT_DOUBLE_EQ(detail::read_double(back.CellData("v", 0), 0), 3.5);
+    std::remove(p.c_str());
+
+    const std::string sp = mt::temp_path("_ugrid_series.nc");
+    {
+        UgridNcSeriesWriter w(sp);
+        w.WritePointsCells(m);
+        for (int s = 0; s < 3; ++s) {
+            Mesh step = mt::tet_mesh();
+            step.AddPointData(
+                "p", mt::data_array({double(s), double(s + 1), double(s + 2), double(s + 3)}));
+            step.AddCellData("v", {mt::data_array({double(10 * s)})});
+            w.WriteData(0.5 * s, step);
+        }
+        w.Close();
+    }
+    const auto times = read_ugrid_nc_metadata(sp, {}).mTimeValues;
+    ASSERT_EQ(times.size(), 3u);
+    EXPECT_DOUBLE_EQ(times[2], 1.0);
+    ReadOptions ro;
+    ro.mTimeStep = 2;
+    const Mesh s2 = read_ugrid_nc(sp, ro);
+    EXPECT_DOUBLE_EQ(detail::read_double(s2.PointData("p"), 0), 2.0);
+    EXPECT_DOUBLE_EQ(detail::read_double(s2.CellData("v", 0), 0), 20.0);
+    std::remove(sp.c_str());
+}
+
+TEST(UgridNc, UnsupportedCellTypeIsRefused) {
+    using namespace meshioplusplus;
+    const std::string p = mt::temp_path("_ugrid_vtx.nc");
+    Mesh m;
+    NDArray pts(DType::Float64, {1, 3});
+    pts.As<double>()[0] = 0.0;
+    pts.As<double>()[1] = 0.0;
+    pts.As<double>()[2] = 0.0;
+    m.AssignPoints(std::move(pts));
+    NDArray vtx(DType::Int64, {1, 1});
+    vtx.As<std::int64_t>()[0] = 0;
+    m.AddCellBlock("vertex", std::move(vtx));
+    EXPECT_THROW(write_ugrid_nc(p, m), WriteError);
     std::remove(p.c_str());
 }
 

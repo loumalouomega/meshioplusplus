@@ -43,7 +43,11 @@ def write(
     is ``"angle"`` or ``"area"``, and ``normals=False`` writes none.
 
     Every one-to-four component ``point_data`` array is exported raw as
-    ``_NAME`` (``fields=False`` skips them). ``color_by`` names a ``point_data``
+    ``_NAME`` (``fields=False`` skips them), except ``gltf:morph:<k>``, the
+    ``POSITION`` displacements of morph target ``k``, written as ``targets``
+    with ``field_data["gltf:morph:weights"]`` as the default weights and
+    ``field_data["gltf:morph:times"]`` with ``["gltf:morph:animation"]`` as a
+    ``LINEAR`` weights animation. ``color_by`` names a ``point_data``
     or ``cell_data`` array to bake into ``COLOR_0`` through ``cmap``
     (``viridis``, ``coolwarm``, ``turbo``, ``magma``, ``inferno``,
     ``plasma``, ``grey`` or ``synthwave``, or a reversed ``_r`` variant) over ``vmin``..``vmax`` (default:
@@ -133,7 +137,7 @@ def _with_texture(mesh, texture):
     return out
 
 
-def read(filename, points_only=False, arrays=None, weld=False):
+def read(filename, points_only=False, arrays=None, weld=False, time_step=0):
     """Read a glTF 2.0 file (``.glb``, or ``.gltf`` with external or ``data:`` buffers).
 
     A general reader (C++ core for real file paths, Python twin otherwise):
@@ -148,18 +152,102 @@ def read(filename, points_only=False, arrays=None, weld=False):
     ``weld=True`` merges vertices with identical positions (the writer splits
     one per smooth fan). The first image's bytes become
     ``field_data["texture:png"]`` (``texture:jpeg`` for a JPEG), undecoded. Draco
-    and meshopt compression are refused; morph targets, skins, animations and
+    and meshopt compression are decoded by a core built with
+    ``MESHIOPLUSPLUS_WITH_DRACO`` / ``MESHIOPLUSPLUS_WITH_MESHOPT`` or, in the
+    Python twin, with the ``DracoPy`` / ``meshoptimizer`` packages, and refused
+    by name otherwise. Morph targets become
+    ``point_data["gltf:morph:<k>"]`` (``POSITION`` displacements) with
+    ``field_data["gltf:morph:weights"]``, and a weights animation
+    ``field_data["gltf:morph:times"]`` and ``["gltf:morph:animation"]``, the
+    names the writer takes; ``time_step`` selects a keyframe of that animation
+    and applies its weights to the positions; skins, other animations and
     further images are skipped with a warning.
     """
     if not is_buffer(filename, "r"):
         try:
-            return _core.gltf_read(str(filename), points_only, arrays, bool(weld))
+            return _core.gltf_read(
+                str(filename), points_only, arrays, bool(weld), int(time_step)
+            )
         except Exception as exc:
             if not core_declined(exc, "gltf", "read", filename):
                 raise
-    return _py_read(filename, points_only=points_only, arrays=arrays, weld=weld)
+    return _py_read(
+        filename,
+        points_only=points_only,
+        arrays=arrays,
+        weld=weld,
+        time_step=time_step,
+    )
+
+
+class SeriesWriter:
+    """Write a time series of deforming point positions as a single glTF 2.0 file
+    whose morph targets and LINEAR weights animation step through them."""
+
+    def __init__(
+        self,
+        filename,
+        container="auto",
+        up_axis="auto",
+        recenter=True,
+        scale=1.0,
+        by_region=True,
+        split_angle=30.0,
+        normal_weight="angle",
+        normals=True,
+        fields=True,
+    ):
+        self._filename = str(filename)
+        try:
+            self._impl = _core.GltfSeriesWriter(
+                self._filename,
+                container=container,
+                up_axis=up_axis,
+                recenter=bool(recenter),
+                scale=float(scale),
+                by_region=bool(by_region),
+                split_angle=float(split_angle),
+                normal_weight=normal_weight,
+                normals=bool(normals),
+                fields=bool(fields),
+            )
+        except Exception as exc:
+            if not core_declined(exc, "gltf", "write", filename):
+                raise
+            from ._gltf import SeriesWriter as _PySeriesWriter
+
+            self._impl = _PySeriesWriter(
+                self._filename,
+                container=container,
+                up_axis=up_axis,
+                recenter=recenter,
+                scale=scale,
+                by_region=by_region,
+                split_angle=split_angle,
+                normal_weight=normal_weight,
+                normals=normals,
+                fields=fields,
+            )
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.finalize()
+        return False
+
+    @property
+    def num_steps(self):
+        return self._impl.num_steps
+
+    def write(self, time, mesh):
+        self._impl.write(float(time), mesh)
+
+    def finalize(self):
+        self._impl.finalize()
 
 
 register_format("gltf", [".gltf", ".glb"], read, {"gltf": write})
 
-__all__ = ["read", "write"]
+__all__ = ["SeriesWriter", "read", "write"]

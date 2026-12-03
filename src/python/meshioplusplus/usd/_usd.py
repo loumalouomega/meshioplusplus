@@ -44,6 +44,9 @@ from .._regions import Region
 #: Custom-data key holding a cell region's original name on its ``GeomSubset`` (prim
 #: names are identifiers, so a region named ``my set`` is written as ``my_set``).
 REGION_NAME_KEY = "meshioplusplus:region"
+# A `faceVarying` primvar (a value per face corner) as `cell_data`: one
+# (cells, corners[, width]) array per surface block.
+FACE_VARYING_PREFIX = "usd:facevarying:"
 
 #: Where the provenance block rides: the root layer's ``documentation`` field,
 #: USD's own free-text slot. A text ``.usda`` therefore also surrenders it to
@@ -293,9 +296,10 @@ class SeriesWriter:
                 )
                 prim.SetCustomDataByKey(TOPOLOGY_KEY, digest)
             num_cells = len(counts)
+            num_corners = len(indices)
         else:
             geom = UsdGeom.Points.Define(self._stage, self._prim_path)
-            num_cells = 0
+            num_cells = num_corners = 0
 
         geom.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(coords), code)
         if len(coords):
@@ -309,6 +313,11 @@ class SeriesWriter:
                 UsdGeom, Sdf, Vt, primvars, name, values, len(coords), "vertex", code
             )
         for name, rows in sorted(cell_data.items()):
+            if name.startswith(FACE_VARYING_PREFIX):
+                _set_face_varying(
+                    UsdGeom, Sdf, Vt, primvars, name, rows, blocks, num_corners, code
+                )
+                continue
             try:
                 joined = np.concatenate(
                     [np.asarray(r).reshape(len(r), -1) for r in rows], axis=0
@@ -373,6 +382,37 @@ class SeriesWriter:
         self._closed = True
 
 
+def _set_face_varying(UsdGeom, Sdf, Vt, primvars, name, rows, blocks, corners, code):
+    """``cell_data["usd:facevarying:<name>"]`` (one ``(cells, corners[, width])``
+    array per block) as the ``faceVarying`` primvar ``<name>``: the blocks' rows in
+    the order the topology was written, each face's corners in its own order."""
+    short = name[len(FACE_VARYING_PREFIX) :]
+    flat = []
+    for block, values in zip(blocks, rows):
+        values = np.asarray(values)
+        k = 0 if not len(block.data) else len(block.data[0])
+        if block.type == "polygon" or values.shape[:2] != (len(block.data), k):
+            warn(
+                f"usd: '{name}' is not one value per corner of every face "
+                f"(shape {values.shape} on a {block.type} block); dropped"
+            )
+            return
+        flat.append(values.reshape((len(block.data) * k,) + values.shape[2:]))
+    if not flat or not short:
+        return
+    _set_primvar(
+        UsdGeom,
+        Sdf,
+        Vt,
+        primvars,
+        short,
+        np.concatenate(flat, axis=0),
+        corners,
+        "faceVarying",
+        code,
+    )
+
+
 def _set_primvar(UsdGeom, Sdf, Vt, primvars, name, values, rows, interpolation, code):
     """One primvar, typed by width and interpolated by data location."""
     values = np.asarray(values)
@@ -386,7 +426,10 @@ def _set_primvar(UsdGeom, Sdf, Vt, primvars, name, values, rows, interpolation, 
         return
     token = getattr(UsdGeom.Tokens, interpolation)
     width = values.shape[1]
-    if name == "uv" and width == 2 and interpolation == "vertex":
+    if width == 2 and (
+        (name == "uv" and interpolation == "vertex")
+        or (name == "st" and interpolation == "faceVarying")
+    ):
         # Texture coordinates are the ``st`` primvar renderers look for.
         primvar = primvars.CreatePrimvar(
             "st", Sdf.ValueTypeNames.TexCoord2fArray, token
@@ -509,6 +552,33 @@ def _resolve_time_step(times, time_step):
     return times[index]
 
 
+def _face_corners(values, blocks, order):
+    """A ``faceVarying`` primvar of one prim (one value per face corner, faces in
+    the file's order) as one ``(cells, corners[, width])`` array per block of
+    ``_blocks_from_topology``; ``None`` when a block is a ragged polygon block,
+    whose corners have no rectangular home."""
+    starts = []
+    start = 0
+    counts = {}
+    for block, rows in zip(blocks, order):
+        if block.type == "polygon":
+            return None
+        for face, row in zip(rows, block.data):
+            counts[face] = len(row)
+    for face in range(len(counts)):
+        starts.append(start)
+        start += counts[face]
+    out = []
+    for block, rows in zip(blocks, order):
+        k = len(block.data[0]) if len(block.data) else 0
+        gather = np.asarray(
+            [starts[face] + c for face in rows for c in range(k)], dtype=np.int64
+        )
+        picked = values[gather] if len(gather) else values[:0]
+        out.append(picked.reshape((len(rows), k) + values.shape[1:]))
+    return out
+
+
 def _blocks_from_topology(counts, indices):
     """Faces grouped by vertex count into triangle/quad/polygon blocks.
 
@@ -574,10 +644,16 @@ def _subset_regions(UsdGeom, geom, code, blocks, order, earlier, prim_index, num
 
 
 def _primvar_values(primvar, code):
-    """One primvar's values as ``(rows, width)`` numpy, or ``None``."""
-    values = primvar.Get(code)
-    if values is None:
-        values = primvar.Get()
+    """One primvar's values as ``(rows, width)`` numpy, or ``None``; an indexed
+    primvar (``<name>:indices``) is flattened through its indices."""
+    if primvar.IsIndexed():
+        values = primvar.ComputeFlattened(code)
+        if values is None:
+            values = primvar.ComputeFlattened()
+    else:
+        values = primvar.Get(code)
+        if values is None:
+            values = primvar.Get()
     if values is None:
         return None
     array = np.asarray(values)
@@ -674,6 +750,18 @@ def read(filename, time_step=0):
                 continue
             if interpolation == "vertex" and len(values) == len(points):
                 point_arrays.setdefault(name, {})[prim_index] = values
+            elif (
+                interpolation == "faceVarying"
+                and order
+                and len(values) == sum(len(r) for b in blocks for r in b.data)
+            ):
+                corners = _face_corners(values, blocks, order)
+                if corners is None:
+                    skipped.add("faceVarying (on a polygon block)")
+                else:
+                    cell_arrays.setdefault(FACE_VARYING_PREFIX + name, {})[
+                        prim_index
+                    ] = corners
             elif interpolation == "uniform" and order:
                 if len(values) != sum(len(rows) for rows in order):
                     continue
@@ -720,9 +808,11 @@ def read(filename, time_step=0):
             else:
                 # `cell_data` must carry one array per block; a prim that does
                 # not have this primvar contributes zeros rather than a hole.
-                sample = next(iter(per_prim.values()))[0]
-                width = np.asarray(sample).reshape(len(sample), -1).shape[1]
-                shape = (len(block.data),) + ((width,) if width > 1 else ())
+                sample = np.asarray(next(iter(per_prim.values()))[0])
+                shape = (len(block.data),) + sample.shape[1:]
+                if name.startswith(FACE_VARYING_PREFIX):
+                    # (cells, corners[, width]): this block's own corner count.
+                    shape = (len(block.data), len(block.data[0])) + sample.shape[2:]
                 blocks.append(np.zeros(shape, dtype=np.float64))
         cell_data[name] = blocks
 

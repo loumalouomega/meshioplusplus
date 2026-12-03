@@ -16914,6 +16914,40 @@ MESHIOPLUSPLUS_API void write_dxf(const std::string& rPath, const Mesh& rMesh);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/dxf.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/e57.hpp =====
+/**
+ * @file formats/e57.hpp
+ * @brief ASTM E2807 E57 terrestrial LiDAR point clouds (`.e57`, roadmap 2.4.6.3).
+ *
+ * Native reading and writing are gated on `MESHIOPLUSPLUS_WITH_E57` (`libE57Format`,
+ * BSL-1.0); the Python twin uses `pye57`. Reads one `vertex` block per `data3D`
+ * scan with its pose applied (or a single scan via `E57ReadOptions::mScan`),
+ * attaching `intensity` and `red`/`green`/`blue` point data when present.
+ * @see doc/formats/e57.md
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief Options for reading an E57 point-cloud file. */
+struct E57ReadOptions {
+    int mScan = -1;          ///< -1 reads all data3D scans; >= 0 selects one scan
+    bool mApplyPose = true;  ///< apply each scan's rigid pose transform
+};
+
+/** @brief Read an E57 terrestrial LiDAR point cloud. */
+MESHIOPLUSPLUS_API Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options = {},
+                                 const ReadOptions& rOptions = {});
+
+/** @brief Write a mesh's points as an E57 file (one data3D scan). */
+MESHIOPLUSPLUS_API void write_e57(const std::string& rPath, const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/e57.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/elmer.hpp =====
 /**
  * @file elmer.hpp
@@ -17212,6 +17246,8 @@ private:
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 // System includes
+#include <array>
+#include <cstdint>
 #include <string>
 #include <memory>
 #include <vector>
@@ -17236,15 +17272,44 @@ namespace meshioplusplus {
  * unsupported construct made the format unreadable wherever there is no Python
  * fallback to defer to -- which is to say, all of WASM.
  */
+/**
+ * @brief One Exodus assembly (`assembly_entity<id>`): a named group of element
+ *        blocks, node sets, side sets or other assemblies.
+ *
+ * Members are held by the names of the regions the reader makes of them (an
+ * element block, node set or side set's region name, an assembly's name), not
+ * by the file's ids, which a write renumbers.
+ */
+struct ExodusAssembly {
+    std::string mName;
+    std::int64_t mId = 0;
+    /// The members' entity type, as Exodus codes it: 1 element block, 2 node
+    /// set, 3 side set, 16 assembly.
+    int mType = 1;
+    std::vector<std::string> mMembers;
+};
+
 struct ExodusInfo {
     /**
-     * @brief `info_records` followed by `qa_records`, flattened.
+     * @brief `info_records`: one free-form line each (80 characters in a file).
      *
-     * The order reproduces the Python reference reader's exactly (it appends to
-     * one `info` list in netCDF variable order, four strings per QA record), so
-     * `mesh.info` is identical whichever path produced it.
+     * The Python binding returns them as `mesh.info`. Until ABI 47 the QA
+     * records were appended here, four strings each, so a round trip grew the
+     * list; they have their own member now.
      */
     std::vector<std::string> mInfoRecords;
+    /**
+     * @brief `qa_records`: per producing code, its name, version, date and time
+     *        (32 characters each in a file). The Python binding returns them as
+     *        `mesh.qa_records`, a list of four-string lists.
+     */
+    std::vector<std::array<std::string, 4>> mQaRecords;
+    /**
+     * @brief The file's assemblies (Exodus 8). The Python binding returns them as
+     *        `mesh.exodus_assemblies`, a list of `{"name", "id", "type",
+     *        "members"}` dictionaries, and takes them back on write.
+     */
+    std::vector<ExodusAssembly> mAssemblies;
 };
 
 /**
@@ -17285,6 +17350,21 @@ inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
  * explicit ids and empty groups. Invalid memberships and duplicate ids throw.
  */
 MESHIOPLUSPLUS_API void write_exodus(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Write an Exodus II file with its info and QA records.
+ *
+ * As `write_exodus(rPath, rMesh)`, and `rInfo.mInfoRecords` as `info_records`
+ * (each cut to 80 bytes) and `rInfo.mQaRecords` as `qa_records` (each string
+ * cut to 32 bytes), written as given: no record of meshio++'s own is added, so
+ * a file read and written back carries the same records.
+ *
+ * @param rPath filesystem path to write
+ * @param rMesh the mesh to write
+ * @param rInfo the records to write
+ */
+MESHIOPLUSPLUS_API void write_exodus(const std::string& rPath, const Mesh& rMesh,
+                                     const ExodusInfo& rInfo);
 
 /** Stateful, bounded-memory Exodus writer. Write the fixed geometry, sets and
  * exodus:attr:* arrays once, then append point/cell fields with WriteData.
@@ -18580,7 +18660,9 @@ MESHIOPLUSPLUS_API void write_gifti(const std::string& rPath, const Mesh& rMesh)
  */
 
 // System includes
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -18681,6 +18763,35 @@ struct GltfReadOptions {
  */
 MESHIOPLUSPLUS_API Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions = {},
                                   const ReadOptions& rReadOptions = {});
+
+/**
+ * @brief Inspect a glTF 2.0 file's metadata, populating `mTimeValues` when a
+ *        morph weights animation is present.
+ */
+MESHIOPLUSPLUS_API MeshMetadata read_gltf_metadata(const std::string& rPath,
+                                                   const ReadOptions& rOptions = {});
+
+/**
+ * @brief Write a time series of deforming point positions as a single glTF 2.0
+ *        file whose morph targets and LINEAR weights animation step through them.
+ *
+ * Step 0 supplies the base mesh; each subsequent step supplies deformed point
+ * positions (matching step 0's point count) at a strictly increasing non-negative
+ * time. `Finalize()` writes the file via `write_gltf`.
+ */
+class MESHIOPLUSPLUS_API GltfSeriesWriter {
+public:
+    explicit GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions = {});
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(GltfSeriesWriter);
+
+    void Write(double Time, const Mesh& rMesh);
+    std::size_t NumSteps() const noexcept;
+    void Finalize();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/gltf.hpp =====
@@ -19214,6 +19325,9 @@ MESHIOPLUSPLUS_API Mesh read_las(const std::string& rPath, const ReadOptions& rO
 
 /** @brief Write a mesh's points as LAS 1.4 (point format 6, 7 or 8). */
 MESHIOPLUSPLUS_API void write_las(const std::string& rPath, const Mesh& rMesh);
+
+/** @brief Write a mesh's points as LAZ-compressed LAS 1.4 (requires lazperf). */
+MESHIOPLUSPLUS_API void write_laz(const std::string& rPath, const Mesh& rMesh);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/las.hpp =====
@@ -21455,6 +21569,37 @@ private:
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/nastran_op2.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/nek5000.hpp =====
+/**
+ * @file formats/nek5000.hpp
+ * @brief Nek5000 / NekRS binary mesh (`.re2`) and spectral-element field
+ * (`.fld` / `.f00001`) format (roadmap 2.4.9.2).
+ *
+ * Reads binary `.re2` meshes (`#v002` and `#v004`, automatic endianness detection
+ * via `6.54321`, element corners, curved-side count, and boundary condition tags
+ * as `RegionKind::Side` regions) and `#std` spectral-element field files (single
+ * or double precision, 2-D/3-D GLL tensor grids mapped to `quad`/`hexahedron` or
+ * `vtk_lagrange_quadrilateral`/`vtk_lagrange_hexahedron`, velocity/pressure/
+ * temperature/passive-scalar point data, and simulation time in
+ * `field_data["meshio:time"]`). Writes `#v002` `.re2` meshes.
+ * @see doc/formats/nek5000.md
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief Read a Nek5000 / NekRS binary `.re2` mesh or `#std` `.fld` field file. */
+MESHIOPLUSPLUS_API Mesh read_nek5000(const std::string& rPath, const ReadOptions& rOptions = {});
+
+/** @brief Write a 2-D quad or 3-D hexahedron mesh as a Nek5000 `#v002` `.re2` file. */
+MESHIOPLUSPLUS_API void write_nek5000(const std::string& rPath, const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/nek5000.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/netgen.hpp =====
 /**
  * @file netgen.hpp
@@ -22689,6 +22834,43 @@ MESHIOPLUSPLUS_API MeshMetadata read_pvd_metadata(const std::string& rPath,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/pvd.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/pvtk_structured.hpp =====
+/**
+ * @file formats/pvtk_structured.hpp
+ * @brief Readers of the VTK XML parallel indexes of structured data: `.pvti`
+ *        (`<PImageData>`), `.pvtr` (`<PRectilinearGrid>`) and `.pvts`
+ *        (`<PStructuredGrid>`).
+ *
+ * An index holds the whole grid's `WholeExtent` and one `<Piece Extent=...
+ * Source=...>` per part, each a standalone `.vti`, `.vtr` or `.vts` file. Every
+ * piece is placed by its `Extent` in the `WholeExtent` lattice, so the points of
+ * a plane two pieces share become one layer of points (the placement is the
+ * weld) and the cells are the whole lattice's (hexahedra, quads, lines or a
+ * vertex by how many axes have more than one point), with one `piece_<i>` cell
+ * region per piece whose cell count matches its `Extent`. `ReadOptions::mPiece`
+ * reads one piece alone, as its own reader returns it. A missing piece file, a
+ * piece whose point count disagrees with its `Extent`, or a gap in the cover is
+ * a `ReadError`. Twin of `meshioplusplus/_pvtk_structured.py`.
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Read a `.pvti` index and its `.vti` pieces.
+MESHIOPLUSPLUS_API Mesh read_pvti(const std::string& rPath, const ReadOptions& rOpts = {});
+
+/// Read a `.pvtr` index and its `.vtr` pieces.
+MESHIOPLUSPLUS_API Mesh read_pvtr(const std::string& rPath, const ReadOptions& rOpts = {});
+
+/// Read a `.pvts` index and its `.vts` pieces.
+MESHIOPLUSPLUS_API Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/pvtk_structured.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/pvtp.hpp =====
 /**
  * @file formats/pvtp.hpp
@@ -22732,6 +22914,41 @@ MESHIOPLUSPLUS_API MeshMetadata read_pvtp_metadata(const std::string& rPath,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/pvtp.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/pyfr.hpp =====
+/**
+ * @file formats/pyfr.hpp
+ * @brief PyFR HDF5 mesh (`.pyfrm`) and solution (`.pyfrs`) files (roadmap 2.4.9.1).
+ *
+ * Reads shape-point datasets `spt_<type>_p<n>` (`tri`, `quad`, `tet`, `hex`, `pri`,
+ * `pyr`), boundary condition tables `bcon_<name>_p<n>` (as `RegionKind::Side` regions),
+ * and an optional companion `.pyfrs` solution file (`soln_<type>_p<n>` averaged to
+ * cell data per field, with `tcurr` from `stats` in `field_data["meshio:time"]`).
+ * Writes `.pyfrm` meshes with `mesh_uuid`, `spt_<type>_p<n>`, and `bcon_<name>_p<n>`.
+ * @see doc/formats/pyfr.md
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief Options for reading a PyFR `.pyfrm` mesh (optional companion `.pyfrs`). */
+struct PyfrReadOptions {
+    std::string mSolution;
+};
+
+/** @brief Read a PyFR `.pyfrm` HDF5 mesh and optional companion `.pyfrs` solution. */
+MESHIOPLUSPLUS_API Mesh read_pyfr(const std::string& rPath,
+                                  const PyfrReadOptions& rPyfrOptions = {},
+                                  const ReadOptions& rOptions = {});
+
+/** @brief Write a mesh as a PyFR `.pyfrm` HDF5 file. */
+MESHIOPLUSPLUS_API void write_pyfr(const std::string& rPath, const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/pyfr.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/radioss.hpp =====
 /**
  * @file radioss.hpp
@@ -24105,21 +24322,46 @@ MESHIOPLUSPLUS_API Mesh read_ugrid(const std::string& rPath);
  */
 
 // System includes
+#include <memory>
 #include <string>
 
 // Project includes
 
 namespace meshioplusplus {
 
-/** @brief Read a UGRID NetCDF mesh and one time step of its data. */
+/** @brief Read a UGRID NetCDF mesh (1-D, 2-D, or 3-D) and one time step of its data. */
 MESHIOPLUSPLUS_API Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions = {});
 
 /** @brief The mesh's summary, with every time step's value. */
 MESHIOPLUSPLUS_API MeshMetadata read_ugrid_nc_metadata(const std::string& rPath,
                                                        const ReadOptions& rOptions);
 
-/** @brief Write a 1-D or 2-D mesh as a UGRID NetCDF file. */
+/** @brief Write a 1-D, 2-D, or 3-D mesh as a UGRID NetCDF file. */
 MESHIOPLUSPLUS_API void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Time-series UGRID NetCDF writer (roadmap 2.4.3.2).
+ *
+ * Writes the mesh topology (1-D, 2-D, or 3-D) and CRS once, then appends each
+ * time step along an unlimited `time` dimension on `node`, `volume`, `face`
+ * and `edge` variables.
+ */
+class MESHIOPLUSPLUS_API UgridNcSeriesWriter {
+public:
+    explicit UgridNcSeriesWriter(const std::string& rPath);
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(UgridNcSeriesWriter);
+
+    void WritePointsCells(const Mesh& rMesh);
+    void WriteData(double Time, const Mesh& rMesh);
+    void WriteStep(double Time, const Mesh& rMesh);
+    void Write(double Time, const Mesh& rMesh);
+    void Finalize();
+    void Close();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mImpl;
+};
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/ugrid_nc.hpp =====
@@ -24531,6 +24773,10 @@ enum class VtkhdfType {
     PolyData,
     PartitionedDataSetCollection,
     MultiBlockDataSet,
+    /// A regular lattice (`WholeExtent`, `Origin`, `Spacing`, `Direction`), as VTK's
+    /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
+    /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
+    ImageData,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */
@@ -58746,6 +58992,42 @@ bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<doubl
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/lsq_fit.hpp =====
+// ===== begin src/cpp/src/detail/merge_by_global_id.hpp =====
+/**
+ * @file detail/merge_by_global_id.hpp
+ * @brief Core-private: the pieces of a decomposed file merged into one mesh by
+ *        their global ids (roadmap 2.3.8.1), the way Nemesis families are read.
+ *
+ * A piece's node `i` is global node `global:node_id[i]` (`i + 1` when the piece
+ * carries no such array, the identity a file without a number map means) and its
+ * cell `c` (block-major) global cell `global:cell_id[c]` (`c + 1` likewise). The
+ * merged mesh has:
+ *
+ * - one point per distinct global node id, in ascending id order, its
+ *   coordinates and point data taken from the first piece that has it;
+ * - its cells grouped by (cell type, the first cell region holding the block's
+ *   first cell), groups in order of first appearance over the pieces, each
+ *   group's cells in ascending global cell id, a cell two pieces share kept
+ *   once (the first piece's);
+ * - `global:node_id` and `global:cell_id` when they are not the identity
+ *   `1..n`, and `partition:part`, the piece each cell came from;
+ * - the point and cell data every piece carries (same dtype and row shape),
+ *   others dropped with a warning naming them; the first piece's field data;
+ * - every region of every piece, remapped and unioned by (kind, name, dim, tag).
+ *
+ * Twin of `meshioplusplus/_merge_by_global_id.py`.
+ */
+
+#include <vector>
+
+
+namespace meshioplusplus::detail {
+
+/// Merge @p rPieces by their global ids; @p pWho prefixes warnings (`"Exodus"`).
+Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/merge_by_global_id.hpp =====
 // ===== begin src/cpp/src/detail/mesh_boolean.hpp =====
 /**
  * @file detail/mesh_boolean.hpp
@@ -71065,6 +71347,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Exaggerate", {"Field", "Scale", "Clamp", "SmoothFraction"}},
         {"Colorize",
          {"Field", "Cmap", "VMin", "VMax", "Symmetric", "Steps", "NanColor", "Component"}},
+        {"BakeTexture", {"Array", "Width", "Height", "Cmap", "VMin", "VMax", "Component"}},
         {"Snapshot",
          {"Path", "Width", "Height", "Supersample", "Cols", "Rows", "Encoding", "ColorDepth",
           "PngCompress", "View", "Azimuth", "Elevation", "Roll", "Perspective", "Fov", "Zoom",
@@ -109972,6 +110255,341 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/marching.cpp =====
+// ===== begin src/cpp/src/detail/merge_by_global_id.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <numeric>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// A piece's global node ids (`global:node_id`, else `1..n`).
+std::vector<std::int64_t> mgi_node_ids(const Mesh& rMesh) {
+    std::vector<std::int64_t> ids(rMesh.NumPoints());
+    if (rMesh.HasPointData(kGlobalNodeId) && rMesh.PointData(kGlobalNodeId).Size() == ids.size()) {
+        const Int64View v(rMesh.PointData(kGlobalNodeId));
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            ids[i] = v[i];
+    } else {
+        std::iota(ids.begin(), ids.end(), std::int64_t{1});
+    }
+    return ids;
+}
+
+/// A piece's global cell ids, block-major (`global:cell_id`, else `1..n`).
+std::vector<std::int64_t> mgi_cell_ids(const Mesh& rMesh) {
+    std::size_t total = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        total += rMesh.Cells(b).NumCells();
+    std::vector<std::int64_t> ids(total);
+    std::iota(ids.begin(), ids.end(), std::int64_t{1});
+    if (!rMesh.HasCellData(kGlobalCellId) ||
+        rMesh.CellDataNumBlocks(kGlobalCellId) != rMesh.NumCellBlocks())
+        return ids;
+    std::size_t at = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const NDArray& a = rMesh.CellData(kGlobalCellId, b);
+        if (a.Size() != rMesh.Cells(b).NumCells()) {
+            std::iota(ids.begin(), ids.end(), std::int64_t{1});
+            return ids;
+        }
+        const Int64View v(a);
+        for (std::size_t r = 0; r < a.Size(); ++r)
+            ids[at++] = v[r];
+    }
+    return ids;
+}
+
+std::vector<std::size_t> mgi_row_shape(const NDArray& rA) {
+    return {rA.Shape().begin() + (rA.Shape().empty() ? 0 : 1), rA.Shape().end()};
+}
+
+/// An output array of @p Rows rows shaped and typed as @p rLike's rows, with
+/// row `r` copied from `rSources[r]` = (array, row).
+NDArray mgi_gather(const NDArray& rLike,
+                   const std::vector<std::pair<const NDArray*, std::size_t>>& rSources) {
+    std::vector<std::size_t> shape = {rSources.size()};
+    for (const std::size_t d : mgi_row_shape(rLike))
+        shape.push_back(d);
+    NDArray out(rLike.Dtype(), shape);
+    const std::size_t rows = rLike.Shape().empty() ? 0 : rLike.Shape()[0];
+    const std::size_t width = rows ? rLike.Nbytes() / rows : 0;
+    for (std::size_t r = 0; r < rSources.size(); ++r)
+        std::memcpy(out.Data() + (r * width),
+                    rSources[r].first->Data() + (rSources[r].second * width), width);
+    return out;
+}
+
+/// The names every piece carries with one dtype and row shape; the rest are
+/// reported in @p rDropped. @p Get returns the piece's array, or null.
+template <class TNames, class TGet>
+std::vector<std::string> mgi_common(const std::vector<Mesh>& rPieces, TNames Names, TGet Get,
+                                    const std::set<std::string>& rSkip,
+                                    std::vector<std::string>& rDropped) {
+    std::set<std::string> all;
+    for (const Mesh& m : rPieces)
+        for (const std::string& n : Names(m))
+            if (!rSkip.count(n))
+                all.insert(n);
+    std::vector<std::string> keep;
+    for (const std::string& name : all) {
+        bool ok = true;
+        const NDArray* first = nullptr;
+        for (std::size_t p = 0; p < rPieces.size() && ok; ++p) {
+            const std::vector<const NDArray*> arrays = Get(rPieces[p], name);
+            for (const NDArray* a : arrays) {
+                if (!a) {
+                    ok = false;
+                    break;
+                }
+                if (!first)
+                    first = a;
+                else if (a->Dtype() != first->Dtype() || mgi_row_shape(*a) != mgi_row_shape(*first))
+                    ok = false;
+            }
+            if (arrays.empty())
+                ok = false;
+        }
+        (ok && first ? keep : rDropped).push_back(name);
+    }
+    return keep;
+}
+
+}  // namespace
+
+Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho) {
+    Mesh out;
+    if (rPieces.empty())
+        return out;
+    const std::size_t np = rPieces.size();
+
+    // --- points: one per distinct global node id, ascending -------------------
+    std::vector<std::vector<std::int64_t>> node_ids(np);
+    std::map<std::int64_t, std::pair<std::size_t, std::size_t>> first_node;
+    std::size_t dim = 0;
+    for (std::size_t p = 0; p < np; ++p) {
+        node_ids[p] = mgi_node_ids(rPieces[p]);
+        dim = std::max(dim, rPieces[p].PointDim());
+        for (std::size_t i = 0; i < node_ids[p].size(); ++i)
+            first_node.emplace(node_ids[p][i], std::make_pair(p, i));
+    }
+    std::unordered_map<std::int64_t, std::int64_t> node_index;
+    node_index.reserve(first_node.size());
+    std::vector<std::pair<std::size_t, std::size_t>> node_src;
+    std::vector<std::int64_t> node_gids;
+    for (const auto& [gid, src] : first_node) {
+        node_index.emplace(gid, static_cast<std::int64_t>(node_src.size()));
+        node_src.push_back(src);
+        node_gids.push_back(gid);
+    }
+    {
+        NDArray pts(DType::Float64, {node_src.size(), dim});
+        double* pp = pts.As<double>();
+        std::deque<DoubleView> views;  // not movable: a deque never relocates them
+        for (const Mesh& m : rPieces)
+            views.emplace_back(m.Points());
+        for (std::size_t r = 0; r < node_src.size(); ++r) {
+            const auto [p, i] = node_src[r];
+            const std::size_t d = rPieces[p].PointDim();
+            for (std::size_t c = 0; c < d; ++c)
+                pp[(r * dim) + c] = views[p][(i * d) + c];
+        }
+        out.AssignPoints(std::move(pts));
+    }
+    std::vector<std::string> dropped;
+    const std::vector<std::string> point_names = mgi_common(
+        rPieces, [](const Mesh& m) { return m.PointDataNames(); },
+        [](const Mesh& m, const std::string& n) {
+            return std::vector<const NDArray*>{m.HasPointData(n) ? &m.PointData(n) : nullptr};
+        },
+        {kGlobalNodeId}, dropped);
+    for (const std::string& name : point_names) {
+        std::vector<std::pair<const NDArray*, std::size_t>> src;
+        src.reserve(node_src.size());
+        for (const auto& [p, i] : node_src)
+            src.emplace_back(&rPieces[p].PointData(name), i);
+        out.AddPointData(name, mgi_gather(*src.front().first, src));
+    }
+    bool identity = true;
+    for (std::size_t r = 0; r < node_gids.size() && identity; ++r)
+        identity = node_gids[r] == static_cast<std::int64_t>(r) + 1;
+    if (!identity) {
+        NDArray ids(DType::Int64, {node_gids.size()});
+        std::memcpy(ids.Data(), node_gids.data(), node_gids.size() * sizeof(std::int64_t));
+        out.AddPointData(kGlobalNodeId, std::move(ids));
+    }
+
+    // --- cells: grouped by (type, first cell region), ascending global id -------
+    struct Row {
+        std::size_t mPiece, mBlock, mRow, mCell;  // mCell: piece-global, block-major
+        std::int64_t mGid;
+    };
+    std::vector<std::pair<std::string, std::string>> group_keys;
+    std::vector<std::vector<Row>> groups;
+    std::vector<std::vector<std::int64_t>> cell_ids(np);
+    for (std::size_t p = 0; p < np; ++p) {
+        const Mesh& m = rPieces[p];
+        cell_ids[p] = mgi_cell_ids(m);
+        std::unordered_map<std::int64_t, std::string> region_of;  // first cell region per cell
+        for (std::size_t k = 0; k < m.NumRegions(); ++k) {
+            const Region& reg = m.Region(k);
+            if (reg.mKind != RegionKind::Cell)
+                continue;
+            for (std::size_t e = 0; e < reg.NumEntries(); ++e)
+                region_of.emplace(reg.Entries()[e], reg.mName);
+        }
+        std::size_t base = 0;
+        for (std::size_t b = 0; b < m.NumCellBlocks(); ++b) {
+            const auto cb = m.Cells(b);
+            if (cb.IsRagged())
+                throw ReadError(std::string(pWho) + ": a piece's " + std::string(cb.Type()) +
+                                " block is ragged, which the merge by global id does not take");
+            const auto it = region_of.find(static_cast<std::int64_t>(base));
+            const std::pair<std::string, std::string> key{std::string(cb.Type()),
+                                                          it == region_of.end() ? "" : it->second};
+            auto g = std::find(group_keys.begin(), group_keys.end(), key);
+            if (g == group_keys.end()) {
+                group_keys.push_back(key);
+                groups.emplace_back();
+                g = group_keys.end() - 1;
+            }
+            auto& rows = groups[static_cast<std::size_t>(g - group_keys.begin())];
+            for (std::size_t r = 0; r < cb.NumCells(); ++r)
+                rows.push_back({p, b, r, base + r, cell_ids[p][base + r]});
+            base += cb.NumCells();
+        }
+    }
+    std::vector<std::string> cell_names = mgi_common(
+        rPieces, [](const Mesh& m) { return m.CellDataNames(); },
+        [](const Mesh& m, const std::string& n) {
+            std::vector<const NDArray*> v;
+            if (!m.HasCellData(n) || m.CellDataNumBlocks(n) != m.NumCellBlocks()) {
+                v.push_back(nullptr);
+                return v;
+            }
+            for (std::size_t b = 0; b < m.NumCellBlocks(); ++b)
+                v.push_back(&m.CellData(n, b));
+            return v;
+        },
+        {kGlobalCellId, kPartitionPart}, dropped);
+    std::unordered_map<std::int64_t, std::int64_t> cell_index;  // global id -> output cell
+    std::vector<std::vector<std::int64_t>> cell_new(np);
+    for (std::size_t p = 0; p < np; ++p)
+        cell_new[p].assign(cell_ids[p].size(), -1);
+    std::map<std::string, std::vector<NDArray>> out_cell_data;
+    std::vector<NDArray> parts, gids_out;
+    bool cell_identity = true;
+    std::int64_t next = 0;
+    for (std::size_t g = 0; g < groups.size(); ++g) {
+        auto& rows = groups[g];
+        std::stable_sort(rows.begin(), rows.end(),
+                         [](const Row& a, const Row& b) { return a.mGid < b.mGid; });
+        std::vector<Row> kept;
+        for (const Row& r : rows) {
+            const auto [it, fresh] = cell_index.emplace(r.mGid, next);
+            cell_new[r.mPiece][r.mCell] = it->second;
+            if (fresh) {
+                kept.push_back(r);
+                ++next;
+            }
+        }
+        if (kept.empty())
+            continue;
+        const std::size_t k =
+            rPieces[kept.front().mPiece].Cells(kept.front().mBlock).NodesPerCell();
+        NDArray conn(DType::Int64, {kept.size(), k});
+        NDArray part(DType::Int64, {kept.size()});
+        NDArray gid(DType::Int64, {kept.size()});
+        for (std::size_t r = 0; r < kept.size(); ++r) {
+            const Row& row = kept[r];
+            const auto cb = rPieces[row.mPiece].Cells(row.mBlock);
+            if (cb.NodesPerCell() != k)
+                throw ReadError(std::string(pWho) + ": two pieces' " + group_keys[g].first +
+                                " blocks have different node counts");
+            const Int64View c(cb.Conn());
+            for (std::size_t j = 0; j < k; ++j) {
+                const auto node = static_cast<std::size_t>(c[(row.mRow * k) + j]);
+                conn.As<std::int64_t>()[(r * k) + j] = node_index.at(node_ids[row.mPiece].at(node));
+            }
+            part.As<std::int64_t>()[r] = static_cast<std::int64_t>(row.mPiece);
+            gid.As<std::int64_t>()[r] = row.mGid;
+            cell_identity =
+                cell_identity && row.mGid == static_cast<std::int64_t>(cell_index.at(row.mGid)) + 1;
+        }
+        out.AddCellBlock(group_keys[g].first, std::move(conn));
+        for (const std::string& name : cell_names) {
+            std::vector<std::pair<const NDArray*, std::size_t>> src;
+            src.reserve(kept.size());
+            for (const Row& row : kept)
+                src.emplace_back(&rPieces[row.mPiece].CellData(name, row.mBlock), row.mRow);
+            out_cell_data[name].push_back(mgi_gather(*src.front().first, src));
+        }
+        parts.push_back(std::move(part));
+        gids_out.push_back(std::move(gid));
+    }
+    for (auto& [name, blocks] : out_cell_data)
+        out.AddCellData(name, std::move(blocks));
+    if (out.NumCellBlocks() > 0) {
+        out.AddCellData(kPartitionPart, std::move(parts));
+        if (!cell_identity)
+            out.AddCellData(kGlobalCellId, std::move(gids_out));
+    }
+    for (const std::string& name : dropped)
+        log::warn("{}: '{}' is not on every piece with one type and shape; dropped", pWho, name);
+
+    // --- regions: remapped and unioned ----------------------------------------
+    std::map<std::tuple<int, std::string, int, std::int64_t>, std::vector<std::int64_t>> regions;
+    for (std::size_t p = 0; p < np; ++p) {
+        const Mesh& m = rPieces[p];
+        for (std::size_t k = 0; k < m.NumRegions(); ++k) {
+            const Region& reg = m.Region(k);
+            auto& entries = regions[{static_cast<int>(reg.mKind), reg.mName, reg.mDim, reg.mTag}];
+            const std::int64_t* e = reg.Entries();
+            for (std::size_t i = 0; i < reg.NumEntries(); ++i) {
+                if (reg.mKind == RegionKind::Point) {
+                    entries.push_back(
+                        node_index.at(node_ids[p].at(static_cast<std::size_t>(e[i]))));
+                } else {
+                    const std::size_t c = static_cast<std::size_t>(e[i * reg.Stride()]);
+                    entries.push_back(cell_new[p].at(c));
+                    if (reg.mKind == RegionKind::Side)
+                        entries.push_back(e[(i * 2) + 1]);
+                }
+            }
+        }
+    }
+    for (auto& [key, entries] : regions) {
+        const auto kind = static_cast<RegionKind>(std::get<0>(key));
+        const std::size_t stride = kind == RegionKind::Side ? 2 : 1;
+        std::vector<std::size_t> shape = {entries.size() / stride};
+        if (stride == 2)
+            shape.push_back(2);
+        NDArray arr(DType::Int64, shape);
+        if (!entries.empty())
+            std::memcpy(arr.Data(), entries.data(), entries.size() * sizeof(std::int64_t));
+        out.AddRegion(
+            Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(arr)));
+    }
+    for (const std::string& name : rPieces.front().FieldDataNames())
+        out.AddFieldData(name, NDArray(rPieces.front().FieldData(name)));
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/merge_by_global_id.cpp =====
 // ===== begin src/cpp/src/detail/mesh_boolean.cpp =====
 #include <algorithm>
 #include <array>
@@ -113443,6 +114061,17 @@ const std::vector<NodeOrderSource>& node_order_sources() {
                                                  9,  10, 11, 16, 17, 18, 19, 12, 13,
                                                  14, 15, 23, 24, 25, 26, 21, 22, 20}},
         {"exodus", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        // MOAB `.h5m`: MOAB's canonical numbering (CN, `MBCNArrays.hpp`) lists the
+        // corners, then a node per edge in its edge order, then per face, then the
+        // body: the vertical edges of a prism or hexahedron before the top ring, and
+        // `Hex27`'s face centres y-, x+, y+, x-, z-, z+. Edge3, Tri6/7, Quad8/9,
+        // Tet10 and Pyramid13 are VTK's order.
+        {"h5m", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        {"h5m", "hexahedron20", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                              10, 11, 16, 17, 18, 19, 12, 13, 14, 15}},
+        {"h5m", "hexahedron27", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,
+                                              9,  10, 11, 16, 17, 18, 19, 12, 13,
+                                              14, 15, 23, 21, 20, 22, 24, 25, 26}},
     };
     return sources;
 }
@@ -149181,6 +149810,33 @@ double cgns_read_dimensional_units(hid_t loc) {
     return 0.0;
 }
 
+constexpr const char* kCgnsBcTypePrefix = "cgns:bc_type:";
+
+/// The boundary-condition type a point or cell region is written with (its
+/// `field_data["cgns:bc_type:<name>"]`, as read from a `BC_t`), or empty for a
+/// region written as a `ZoneSubRegion_t`. Twin of `_bc_type`.
+std::string cgns_bc_type(const Mesh& rMesh, const Region& rRegion) {
+    const std::string key = kCgnsBcTypePrefix + rRegion.mName;
+    if (rRegion.mKind == RegionKind::Side || !rMesh.HasFieldData(key))
+        return {};
+    const NDArray& a = rMesh.FieldData(key);
+    std::string out(a.Size(), '\0');
+    for (std::size_t i = 0; i < a.Size(); ++i)
+        out[i] = static_cast<char>(detail::read_int(a, i));
+    return out;
+}
+
+/// Whether `field_data` entry @p rName is a BC type that rides its `BC_t` node.
+bool cgns_is_written_bc_type(const Mesh& rMesh, const std::string& rName) {
+    if (!rName.starts_with(kCgnsBcTypePrefix))
+        return false;
+    const std::string region = rName.substr(std::string(kCgnsBcTypePrefix).size());
+    for (std::size_t k = 0; k < rMesh.NumRegions(); ++k)
+        if (rMesh.Region(k).mName == region && rMesh.Region(k).mKind != RegionKind::Side)
+            return true;
+    return false;
+}
+
 /// `field_data` as `DataArray_t` children of a `UserDefinedData_t` node; the arrays keep their
 /// shape and are stored as I4/I8/R4/R8. `pSkip`, when set, names an array left out.
 void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nullptr) {
@@ -149189,6 +149845,8 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
     for (const std::string& name : rMesh.FieldDataNames()) {
         if (pSkip && name == pSkip)
             continue;
+        if (cgns_is_written_bc_type(rMesh, name))
+            continue;  // the BC_t node's own value
         // A solution array's unit travels as its SIDS DimensionalExponents.
         if (name.rfind(unit_prefix, 0) == 0) {
             const std::string array = name.substr(unit_prefix.size());
@@ -149267,6 +149925,11 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                         const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints) {
     std::set<std::string> used;
     std::size_t sides = 0;
+    int zone_dim = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        zone_dim = std::max(
+            zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
+    h5::Hid zone_bc;  // created with the first BC
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k) {
         const Region& region = rMesh.Region(k);
         if (region.mKind == RegionKind::Side) {
@@ -149308,6 +149971,37 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 list.As<std::int64_t>()[i] = ids[i];
             else
                 list.As<std::int32_t>()[i] = static_cast<std::int32_t>(ids[i]);
+        }
+        const std::string bc_type = cgns_bc_type(rMesh, region);
+        if (!bc_type.empty()) {
+            // A boundary condition read from a BC_t goes back as one: its type as the
+            // node's value, GridLocation from the cells' dimension against the zone's.
+            if (!zone_bc.Valid()) {
+                zone_bc = cgns_create_group(zone, "ZoneBC");
+                cgns_write_node_attrs(zone_bc, "ZoneBC", "ZoneBC_t", "MT");
+            }
+            std::string location = "Vertex";
+            if (region.mKind == RegionKind::Cell) {
+                int dim = region.mDim;
+                if (dim < 0 && region.NumEntries() > 0) {
+                    const std::int64_t e = region.Entries()[0];
+                    for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
+                        if (rStarts[b] <= e && e < rStarts[b + 1])
+                            dim = cell_type_dimension(
+                                cell_type_from_name(std::string(rMesh.Cells(b).Type())));
+                }
+                location = dim == zone_dim - 1 ? (zone_dim == 3 ? "FaceCenter" : "EdgeCenter")
+                           : dim == 1 && zone_dim == 3 ? "EdgeCenter"
+                                                       : "CellCenter";
+            }
+            h5::Hid bc = cgns_create_group(zone_bc, node_name);
+            cgns_write_node_attrs(bc, node_name, "BC_t", "C1");
+            h5::write_dataset(bc, " data", cgns_padded_int8(bc_type, bc_type.size()));
+            cgns_write_c1_node(bc, "GridLocation", "GridLocation_t", location);
+            h5::Hid pl = cgns_create_group(bc, "PointList");
+            cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
+            h5::write_dataset(pl, " data", list);
+            continue;
         }
         h5::Hid g = cgns_create_group(zone, node_name);
         cgns_write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4");
@@ -153958,6 +154652,244 @@ Mesh read_dxf(const std::string& rPath) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/dxf.cpp =====
+// ===== begin src/cpp/src/formats/e57.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <vector>
+
+#ifdef MESHIOPLUSPLUS_HAS_E57
+#include <E57SimpleReader.h>
+#include <E57SimpleWriter.h>
+#endif
+
+// Project includes
+
+namespace meshioplusplus {
+
+#ifdef MESHIOPLUSPLUS_HAS_E57
+namespace {
+
+std::array<double, 3> e57_apply_pose(double X, double Y, double Z,
+                                     const e57::RigidBodyTransform& rP) {
+    const double qw = rP.rotation.w;
+    const double qx = rP.rotation.x;
+    const double qy = rP.rotation.y;
+    const double qz = rP.rotation.z;
+    const double r00 = 1.0 - 2.0 * (qy * qy + qz * qz);
+    const double r01 = 2.0 * (qx * qy - qz * qw);
+    const double r02 = 2.0 * (qx * qz + qy * qw);
+    const double r10 = 2.0 * (qx * qy + qz * qw);
+    const double r11 = 1.0 - 2.0 * (qx * qx + qz * qz);
+    const double r12 = 2.0 * (qy * qz - qx * qw);
+    const double r20 = 2.0 * (qx * qz - qy * qw);
+    const double r21 = 2.0 * (qy * qz + qx * qw);
+    const double r22 = 1.0 - 2.0 * (qx * qx + qy * qy);
+    return {r00 * X + r01 * Y + r02 * Z + rP.translation.x,
+            r10 * X + r11 * Y + r12 * Z + rP.translation.y,
+            r20 * X + r21 * Y + r22 * Z + rP.translation.z};
+}
+
+}  // namespace
+#endif
+
+Mesh read_e57(const std::string& rPath, const E57ReadOptions& rE57Options,
+              const ReadOptions& rOptions) {
+#ifdef MESHIOPLUSPLUS_HAS_E57
+    try {
+        e57::Reader reader(rPath);
+        if (!reader.IsOpen())
+            throw ReadError("meshio++: e57: cannot open '" + rPath + "'");
+        const int scan_count = reader.GetData3DCount();
+        if (scan_count <= 0)
+            throw ReadError("meshio++: e57: '" + rPath + "' contains no data3D scans");
+        int first = 0, last = scan_count;
+        if (rE57Options.mScan >= 0) {
+            if (rE57Options.mScan >= scan_count)
+                throw ReadError("meshio++: e57: scan index " + std::to_string(rE57Options.mScan) +
+                                " out of range (" + std::to_string(scan_count) + " scans)");
+            first = rE57Options.mScan;
+            last = first + 1;
+        }
+
+        std::vector<double> all_xyz;
+        std::vector<std::pair<std::size_t, std::size_t>> scan_ranges;
+        std::vector<double> all_int;
+        std::vector<std::uint16_t> all_r, all_g, all_b;
+        bool any_int = false, any_rgb = false;
+
+        for (int s = first; s < last; ++s) {
+            e57::Data3D hdr;
+            reader.ReadData3D(s, hdr);
+            int64_t n_rows = 0, n_cols = 0, n_pts = 0, n_groups = 0, n_count = 0;
+            bool col_idx = false;
+            reader.GetData3DSizes(s, n_rows, n_cols, n_pts, n_groups, n_count, col_idx);
+            const std::size_t np = static_cast<std::size_t>(std::max<int64_t>(0, n_pts));
+            if (np == 0)
+                continue;
+
+            e57::Data3DPointsDouble data(hdr);
+            auto dreader = reader.SetUpData3DPointsData(s, np, data);
+            const std::size_t got = static_cast<std::size_t>(dreader.read());
+            dreader.close();
+
+            const std::size_t base = all_xyz.size() / 3;
+            all_xyz.reserve((base + got) * 3);
+            const bool has_i = hdr.pointFields.intensityField && data.intensity != nullptr;
+            const bool has_c = hdr.pointFields.colorRedField && hdr.pointFields.colorGreenField &&
+                               hdr.pointFields.colorBlueField && data.colorRed != nullptr &&
+                               data.colorGreen != nullptr && data.colorBlue != nullptr;
+            if (has_i && !any_int) {
+                any_int = true;
+                all_int.assign(base, std::numeric_limits<double>::quiet_NaN());
+            }
+            if (has_c && !any_rgb) {
+                any_rgb = true;
+                all_r.assign(base, 0);
+                all_g.assign(base, 0);
+                all_b.assign(base, 0);
+            }
+
+            for (std::size_t i = 0; i < got; ++i) {
+                double x = data.cartesianX ? data.cartesianX[i] : 0.0;
+                double y = data.cartesianY ? data.cartesianY[i] : 0.0;
+                double z = data.cartesianZ ? data.cartesianZ[i] : 0.0;
+                if (rE57Options.mApplyPose) {
+                    const auto t = e57_apply_pose(x, y, z, hdr.pose);
+                    x = t[0];
+                    y = t[1];
+                    z = t[2];
+                }
+                all_xyz.push_back(x);
+                all_xyz.push_back(y);
+                all_xyz.push_back(z);
+                if (any_int)
+                    all_int.push_back(has_i ? data.intensity[i]
+                                            : std::numeric_limits<double>::quiet_NaN());
+                if (any_rgb) {
+                    all_r.push_back(has_c ? data.colorRed[i] : 0);
+                    all_g.push_back(has_c ? data.colorGreen[i] : 0);
+                    all_b.push_back(has_c ? data.colorBlue[i] : 0);
+                }
+            }
+            scan_ranges.emplace_back(base, got);
+        }
+
+        Mesh mesh;
+        const std::size_t total = all_xyz.size() / 3;
+        NDArray pts(DType::Float64, {total, 3});
+        if (!all_xyz.empty())
+            std::memcpy(pts.Data(), all_xyz.data(), all_xyz.size() * sizeof(double));
+        mesh.AssignPoints(std::move(pts));
+        for (const auto& [base, count] : scan_ranges) {
+            NDArray conn(DType::Int64, {count, 1});
+            auto* cp = conn.As<std::int64_t>();
+            for (std::size_t i = 0; i < count; ++i)
+                cp[i] = static_cast<std::int64_t>(base + i);
+            mesh.AddCellBlock("vertex", std::move(conn));
+        }
+        NDArray sc(DType::Int64, {1});
+        sc.As<std::int64_t>()[0] = scan_count;
+        mesh.AddFieldData("e57:scan_count", std::move(sc));
+        if (rOptions.WantsAnyData()) {
+            if (any_int && rOptions.WantsArray("intensity")) {
+                NDArray arr(DType::Float64, {total});
+                std::memcpy(arr.Data(), all_int.data(), total * sizeof(double));
+                mesh.AddPointData("intensity", std::move(arr));
+            }
+            if (any_rgb) {
+                if (rOptions.WantsArray("red")) {
+                    NDArray arr(DType::UInt16, {total});
+                    std::memcpy(arr.Data(), all_r.data(), total * sizeof(std::uint16_t));
+                    mesh.AddPointData("red", std::move(arr));
+                }
+                if (rOptions.WantsArray("green")) {
+                    NDArray arr(DType::UInt16, {total});
+                    std::memcpy(arr.Data(), all_g.data(), total * sizeof(std::uint16_t));
+                    mesh.AddPointData("green", std::move(arr));
+                }
+                if (rOptions.WantsArray("blue")) {
+                    NDArray arr(DType::UInt16, {total});
+                    std::memcpy(arr.Data(), all_b.data(), total * sizeof(std::uint16_t));
+                    mesh.AddPointData("blue", std::move(arr));
+                }
+            }
+        }
+        return mesh;
+    } catch (const ReadError&) {
+        throw;
+    } catch (const std::exception& rEx) {
+        throw ReadError("meshio++: e57: failed reading '" + rPath + "': " + rEx.what());
+    }
+#else
+    (void)rPath;
+    (void)rE57Options;
+    (void)rOptions;
+    throw Unsupported(
+        "meshio++: e57: reading E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+#endif
+}
+
+void write_e57(const std::string& rPath, const Mesh& rMesh) {
+#ifdef MESHIOPLUSPLUS_HAS_E57
+    try {
+        e57::Writer writer(rPath, "meshio++");
+        const std::size_t n = rMesh.NumPoints();
+        const detail::DoubleView pv(rMesh.Points());
+        const std::size_t pd = rMesh.PointDim();
+        e57::Data3D hdr;
+        hdr.pointCount = static_cast<int64_t>(n);
+        hdr.pointFields.cartesianXField = true;
+        hdr.pointFields.cartesianYField = true;
+        hdr.pointFields.cartesianZField = true;
+        const bool has_i = rMesh.HasPointData("intensity");
+        const bool has_rgb =
+            rMesh.HasPointData("red") && rMesh.HasPointData("green") && rMesh.HasPointData("blue");
+        hdr.pointFields.intensityField = has_i;
+        hdr.pointFields.colorRedField = has_rgb;
+        hdr.pointFields.colorGreenField = has_rgb;
+        hdr.pointFields.colorBlueField = has_rgb;
+        e57::Data3DPointsDouble data(hdr);
+        for (std::size_t i = 0; i < n; ++i) {
+            data.cartesianX[i] = pv[i * pd];
+            data.cartesianY[i] = pd > 1 ? pv[i * pd + 1] : 0.0;
+            data.cartesianZ[i] = pd > 2 ? pv[i * pd + 2] : 0.0;
+        }
+        if (has_i) {
+            const detail::DoubleView iv(rMesh.PointData("intensity"));
+            for (std::size_t i = 0; i < n; ++i)
+                data.intensity[i] = iv[i];
+        }
+        if (has_rgb) {
+            const detail::DoubleView rv(rMesh.PointData("red"));
+            const detail::DoubleView gv(rMesh.PointData("green"));
+            const detail::DoubleView bv(rMesh.PointData("blue"));
+            for (std::size_t i = 0; i < n; ++i) {
+                data.colorRed[i] = static_cast<std::uint16_t>(rv[i]);
+                data.colorGreen[i] = static_cast<std::uint16_t>(gv[i]);
+                data.colorBlue[i] = static_cast<std::uint16_t>(bv[i]);
+            }
+        }
+        writer.WriteData3DData(hdr, data);
+        writer.Close();
+    } catch (const std::exception& rEx) {
+        throw WriteError("meshio++: e57: failed writing '" + rPath + "': " + rEx.what());
+    }
+#else
+    (void)rPath;
+    (void)rMesh;
+    throw Unsupported(
+        "meshio++: e57: writing E57 requires libE57Format "
+        "(-DMESHIOPLUSPLUS_WITH_E57=ON) or meshioplusplus[e57]");
+#endif
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/e57.cpp =====
 // ===== begin src/cpp/src/formats/elmer.cpp =====
 #include <algorithm>
 #include <bit>
@@ -155678,6 +156610,9 @@ struct EnsightCaseInfo {
     bool mGeoIsWildcard = false;
     std::string mGeoPattern;  // the `model:` file name, wildcard run unresolved
     bool mChangeCoordsOnly = false;
+    std::string mMeasuredPath;
+    bool mMeasuredIsWildcard = false;
+    std::string mMeasuredPattern;  // the `measured:` file name, wildcard run unresolved
     std::vector<double> mTimeValues;
     long mFileNameStart = 0;
     long mFileNameIncrement = 1;
@@ -155714,6 +156649,7 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     std::string section;
     std::string format_type;
     std::string model_value;
+    std::string measured_value;
     EnsightCaseInfo info;
     bool in_time_values = false;
     bool have_time_set = false;
@@ -155736,6 +156672,8 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
             format_type = ensight_trim(line.substr(5));
         } else if (section == "GEOMETRY" && ensight_starts_with(line, "model:")) {
             model_value = ensight_trim(line.substr(6));
+        } else if (section == "GEOMETRY" && ensight_starts_with(line, "measured:")) {
+            measured_value = ensight_trim(line.substr(9));
         } else if (section == "VARIABLE" && ensight_starts_with(line, "constant per case:")) {
             // Inline, not a file reference: `[ts] [fs] <name> <value>`.
             const std::vector<std::string> toks =
@@ -155747,14 +156685,22 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                 joined += (i ? " " : "") + toks[i];
             info.mConstants.emplace_back(joined, detail::parse_double(toks.back()));
         } else if (section == "VARIABLE") {
-            static constexpr std::string_view kKinds[] = {
-                "scalar per node:",         "vector per node:",        "tensor symm per node:",
-                "tensor asym per node:",    "scalar per element:",     "vector per element:",
-                "tensor symm per element:", "tensor asym per element:"};
+            static constexpr std::string_view kinds[] = {"scalar per node:",
+                                                         "vector per node:",
+                                                         "tensor symm per node:",
+                                                         "tensor asym per node:",
+                                                         "scalar per element:",
+                                                         "vector per element:",
+                                                         "tensor symm per element:",
+                                                         "tensor asym per element:",
+                                                         "scalar per measured node:",
+                                                         "vector per measured node:",
+                                                         "tensor symm per measured node:",
+                                                         "tensor asym per measured node:"};
             const bool is_complex = ensight_starts_with(line, "complex ");
             const std::string_view rest_line =
                 is_complex ? std::string_view(line).substr(8) : std::string_view(line);
-            for (const std::string_view kind : kKinds) {
+            for (const std::string_view kind : kinds) {
                 if (rest_line.compare(0, kind.size(), kind) != 0)
                     continue;
                 const std::string kind_str(kind.substr(0, kind.size() - 1));  // drop trailing ':'
@@ -155838,18 +156784,30 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
     if (format_type.find("ensight gold") == std::string::npos)
         throw ReadError("EnSight: case file is not 'type: ensight gold' (got '" + format_type +
                         "')");
-    if (model_value.empty())
-        throw ReadError("EnSight: case file has no GEOMETRY 'model:' entry");
+    if (model_value.empty() && measured_value.empty())
+        throw ReadError("EnSight: case file has no GEOMETRY 'model:' or 'measured:' entry");
 
-    const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
-    if (tokens.empty())
-        throw ReadError("EnSight: malformed 'model:' line in case file");
-    const std::string& filename = tokens.front();
-    info.mGeoIsWildcard = filename.find('*') != std::string::npos;
-    info.mGeoPattern = filename;
-    info.mChangeCoordsOnly =
-        std::find(tokens.begin() + 1, tokens.end(), "change_coords_only") != tokens.end();
-    info.mGeoPath = ensight_dirname(rCasePath) + filename;
+    const std::string dir = ensight_dirname(rCasePath);
+    if (!model_value.empty()) {
+        const std::vector<std::string> tokens = ensight_tokens_after_leading_ints(model_value);
+        if (tokens.empty())
+            throw ReadError("EnSight: malformed 'model:' line in case file");
+        const std::string& filename = tokens.front();
+        info.mGeoIsWildcard = filename.find('*') != std::string::npos;
+        info.mGeoPattern = filename;
+        info.mChangeCoordsOnly =
+            std::find(tokens.begin() + 1, tokens.end(), "change_coords_only") != tokens.end();
+        info.mGeoPath = dir + filename;
+    }
+    if (!measured_value.empty()) {
+        const std::vector<std::string> mtoks = ensight_tokens_after_leading_ints(measured_value);
+        if (mtoks.empty())
+            throw ReadError("EnSight: malformed 'measured:' line in case file");
+        const std::string& mfile = mtoks.front();
+        info.mMeasuredIsWildcard = mfile.find('*') != std::string::npos;
+        info.mMeasuredPattern = mfile;
+        info.mMeasuredPath = dir + mfile;
+    }
 
     return info;
 }
@@ -156419,6 +157377,124 @@ void ensight_swap_tensor_symm_last_two(double* pData, std::size_t Rows) {
         std::swap(pData[r * 6 + 4], pData[r * 6 + 5]);
 }
 
+/// Read an EnSight Gold measured geometry (`particle coordinates`) file
+/// (ASCII, C Binary, or Fortran Binary) into flat `(x, y, z)` coordinates.
+std::vector<double> ensight_read_measured_geo(const std::string& rPath,
+                                              EnsightEncoding& rEncoding) {
+    const detail::FileSource source = ensight_read_whole_file(rPath, "measured geometry file");
+    const std::string_view data = source.View();
+
+    auto parse_binary = [&](EnsightBinaryCursor& rCur) {
+        (void)rCur.NextRecord();  // description line
+        const std::string hdr = rCur.NextRecord();
+        if (hdr.find("particle coordinates") == std::string::npos)
+            throw ReadError(
+                "EnSight: measured geometry file missing 'particle coordinates' header");
+        const std::int64_t raw_n = rCur.NextInt();
+        if (raw_n < 0 || raw_n > 100000000LL)
+            throw ReadError("EnSight: invalid measured particle count");
+        const std::size_t n = static_cast<std::size_t>(raw_n);
+        rCur.SkipInts(n);
+        std::vector<double> pts(n * 3);
+        rCur.ReadFloats(n * 3, pts.data());
+        return pts;
+    };
+
+    if (ensight_is_fortran_geometry(data)) {
+        rEncoding = EnsightEncoding::Fortran;
+        const auto unframed = ensight_unframe_fortran(data, "measured geometry file");
+        if (!unframed)
+            throw ReadError("EnSight: measured geometry file is not Fortran-framed");
+        EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
+        return parse_binary(cur);
+    }
+    if (data.size() >= 80 && ensight_starts_with(data, "C Binary")) {
+        rEncoding = EnsightEncoding::CBinary;
+        EnsightBinaryCursor cur(data);
+        return parse_binary(cur);
+    }
+
+    rEncoding = EnsightEncoding::Ascii;
+    detail::TextStream stream(data);
+    std::string line;
+    if (!getline(stream, line))
+        throw ReadError("EnSight: empty measured geometry file");
+    if (!getline(stream, line) ||
+        ensight_trim(line).find("particle coordinates") == std::string::npos)
+        throw ReadError("EnSight: measured geometry file missing 'particle coordinates' header");
+    if (!getline(stream, line))
+        throw ReadError("EnSight: missing particle count in measured geometry file");
+    long long raw_n = 0;
+    {
+        detail::TextStream cnt(line);
+        if (!(cnt >> raw_n) || raw_n < 0 || raw_n > 100000000LL)
+            throw ReadError("EnSight: invalid particle count in measured geometry file");
+    }
+    const std::size_t n = static_cast<std::size_t>(raw_n);
+    std::vector<double> pts(n * 3);
+    for (std::size_t i = 0; i < n; ++i) {
+        long long pid = 0;
+        double x = 0.0, y = 0.0, z = 0.0;
+        if (!(stream >> pid >> x >> y >> z))
+            throw ReadError("EnSight: truncated ASCII measured particle coordinates");
+        pts[i * 3 + 0] = x;
+        pts[i * 3 + 1] = y;
+        pts[i * 3 + 2] = z;
+    }
+    return pts;
+}
+
+/// Read an EnSight Gold `per measured node` variable file (ASCII, C Binary,
+/// or Fortran Binary) into `rOut` of length `NumMeasured * NumComp`.
+void ensight_read_measured_variable(const std::string& rPath, EnsightEncoding Preferred,
+                                    std::size_t NumMeasured, std::size_t NumComp,
+                                    std::vector<double>& rOut) {
+    const detail::FileSource source = ensight_read_whole_file(rPath, "measured variable file");
+    const std::string_view data = source.View();
+    const std::size_t total = NumMeasured * NumComp;
+    rOut.assign(total, 0.0);
+
+    auto read_binary = [&](std::string_view rPayload, std::size_t Offset, bool Swap) {
+        EnsightBinaryCursor cur(rPayload, Offset, Swap);
+        cur.ReadFloats(total, rOut.data());
+    };
+
+    if (Preferred == EnsightEncoding::Fortran || ensight_is_fortran_geometry(data)) {
+        try {
+            const auto unframed = ensight_unframe_fortran(data, "measured variable file");
+            if (unframed && unframed->mBytes.size() >= 80 + total * 4) {
+                read_binary(unframed->mBytes, 80, unframed->mSwap);
+                return;
+            }
+        } catch (const ReadError&) {  // NOLINT(bugprone-empty-catch): a framing miss falls through
+            // Fall through to C Binary / ASCII detection.
+        }
+    }
+
+    const std::size_t head = std::min<std::size_t>(data.size(), 80);
+    const bool has_nul = data.substr(0, head).find('\0') != std::string_view::npos;
+    const bool has_nl = data.substr(0, head).find('\n') != std::string_view::npos;
+    const bool exact_bin = data.size() == 80 + total * 4;
+    const bool looks_binary =
+        (Preferred == EnsightEncoding::CBinary && (exact_bin || (has_nul && !has_nl))) ||
+        (has_nul && !has_nl) || (exact_bin && !has_nl);
+
+    if (looks_binary && data.size() >= 80 + total * 4) {
+        read_binary(data, 80, false);
+        return;
+    }
+
+    // ASCII: 1 description line, then NumMeasured * NumComp floats.
+    detail::TextStream stream(data);
+    std::string desc;
+    if (!getline(stream, desc))
+        throw ReadError("EnSight: empty measured variable file");
+    for (std::size_t i = 0; i < total; ++i) {
+        if (!(stream >> rOut[i]))
+            throw ReadError("EnSight: truncated ASCII measured variable file");
+    }
+}
+
 }  // namespace
 
 Mesh read_ensight(const std::string& rPath) {
@@ -156477,29 +157553,83 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     };
     long file_number = 0;
     bool have_file_number = false;
-    if (have_case && case_info.mGeoIsWildcard) {
-        file_number = resolve_file_number();
-        have_file_number = true;
-        geo_path = dir + ensight_resolve_wildcard(case_info.mGeoPattern, file_number);
-        if (case_info.mChangeCoordsOnly) {
-            // Connectivity from the first file, coordinates from the step's.
-            const std::string first =
-                dir + ensight_resolve_wildcard(case_info.mGeoPattern, case_info.mFileNameStart);
-            mesh = read_geo(first, &layout, encoding);
-            if (geo_path != first) {
-                EnsightEncoding moved_encoding = encoding;
-                Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
-                if (moved.NumPoints() != mesh.NumPoints() || moved.PointDim() != mesh.PointDim())
-                    throw ReadError(
-                        "EnSight: a change_coords_only geometry file holds a different number of "
-                        "points than the first");
-                mesh.AssignPoints(moved.Points());
+    if (!have_case || !case_info.mGeoPath.empty()) {
+        if (have_case && case_info.mGeoIsWildcard) {
+            file_number = resolve_file_number();
+            have_file_number = true;
+            geo_path = dir + ensight_resolve_wildcard(case_info.mGeoPattern, file_number);
+            if (case_info.mChangeCoordsOnly) {
+                // Connectivity from the first file, coordinates from the step's.
+                const std::string first =
+                    dir + ensight_resolve_wildcard(case_info.mGeoPattern, case_info.mFileNameStart);
+                mesh = read_geo(first, &layout, encoding);
+                if (geo_path != first) {
+                    EnsightEncoding moved_encoding = encoding;
+                    Mesh moved = read_geo(geo_path, nullptr, moved_encoding);
+                    if (moved.NumPoints() != mesh.NumPoints() ||
+                        moved.PointDim() != mesh.PointDim())
+                        throw ReadError(
+                            "EnSight: a change_coords_only geometry file holds a different number "
+                            "of "
+                            "points than the first");
+                    mesh.AssignPoints(moved.Points());
+                }
+            } else {
+                mesh = read_geo(geo_path, &layout, encoding);
             }
         } else {
             mesh = read_geo(geo_path, &layout, encoding);
         }
-    } else {
-        mesh = read_geo(geo_path, &layout, encoding);
+    }
+
+    const std::size_t model_npts = mesh.NumPoints();
+    const std::size_t model_nblocks = mesh.NumCellBlocks();
+    std::size_t measured_npts = 0;
+    EnsightEncoding measured_encoding = encoding;
+    if (have_case && !case_info.mMeasuredPath.empty()) {
+        std::string meas_path = case_info.mMeasuredPath;
+        if (case_info.mMeasuredIsWildcard) {
+            if (!have_file_number) {
+                file_number = resolve_file_number();
+                have_file_number = true;
+            }
+            meas_path = dir + ensight_resolve_wildcard(case_info.mMeasuredPattern, file_number);
+        }
+        const std::vector<double> meas_pts =
+            ensight_read_measured_geo(meas_path, measured_encoding);
+        measured_npts = meas_pts.size() / 3;
+        if (measured_npts > 0) {
+            NDArray all_pts(DType::Float64, {model_npts + measured_npts, std::size_t{3}});
+            auto* dst = all_pts.As<double>();
+            if (model_npts > 0) {
+                const detail::DoubleView mv(mesh.Points());
+                const std::size_t dim = mesh.PointDim();
+                for (std::size_t i = 0; i < model_npts; ++i) {
+                    dst[i * 3 + 0] = dim > 0 ? mv[i * dim + 0] : 0.0;
+                    dst[i * 3 + 1] = dim > 1 ? mv[i * dim + 1] : 0.0;
+                    dst[i * 3 + 2] = dim > 2 ? mv[i * dim + 2] : 0.0;
+                }
+            }
+            std::copy(meas_pts.begin(), meas_pts.end(), dst + model_npts * 3);
+            mesh.AssignPoints(std::move(all_pts));
+
+            NDArray vconn(DType::Int64, {measured_npts, std::size_t{1}});
+            auto* vc = vconn.As<std::int64_t>();
+            for (std::size_t i = 0; i < measured_npts; ++i)
+                vc[i] = static_cast<std::int64_t>(model_npts + i);
+            mesh.AddCellBlock("vertex", std::move(vconn));
+
+            if (mesh.HasCellData("ensight:part")) {
+                std::vector<NDArray> parts;
+                parts.reserve(model_nblocks + 1);
+                for (std::size_t bi = 0; bi < model_nblocks; ++bi)
+                    parts.push_back(mesh.CellData("ensight:part", bi));
+                NDArray vpart(DType::Int64, {measured_npts});
+                std::fill_n(vpart.As<std::int64_t>(), measured_npts, std::int64_t{0});
+                parts.push_back(std::move(vpart));
+                mesh.AddCellData("ensight:part", std::move(parts));
+            }
+        }
     }
 
     if (!have_case || !rOptions.WantsAnyData() ||
@@ -156519,13 +157649,15 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     if (!have_file_number)
         file_number = resolve_file_number();
 
+    const std::size_t total_npts = model_npts + measured_npts;
     for (const EnsightVariableEntry& var : case_info.mVariables) {
         if (!rOptions.WantsArray(var.mName))
             continue;
-        const bool per_node = var.mKind.find("per node") != std::string::npos;
+        const bool per_measured = var.mKind.find("per measured node") != std::string::npos;
+        const bool per_node = !per_measured && var.mKind.find("per node") != std::string::npos;
         const bool per_element = var.mKind.find("per element") != std::string::npos;
-        if (!per_node && !per_element)
-            continue;  // a kind this reader does not (yet) understand
+        if (!per_node && !per_element && !per_measured)
+            continue;
         const std::size_t ncomp = ensight_variable_ncomp(var.mKind);
         const bool tensor_symm = ensight_starts_with(var.mKind, "tensor symm");
         const std::string resolved = var.mFilePattern.find('*') != std::string::npos
@@ -156533,21 +157665,50 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
                                          : var.mFilePattern;
         const std::string var_path = dir + resolved;
 
-        if (per_node) {
-            NDArray arr;
-            ensight_read_variable_file_auto(var_path, encoding, true, ncomp, layout,
-                                            mesh.NumPoints(), &arr, nullptr);
+        if (per_measured) {
+            if (measured_npts == 0)
+                continue;
+            std::vector<double> mvals;
+            ensight_read_measured_variable(var_path, measured_encoding, measured_npts, ncomp,
+                                           mvals);
             if (tensor_symm)
-                ensight_swap_tensor_symm_last_two(arr.As<double>(), mesh.NumPoints());
+                ensight_swap_tensor_symm_last_two(mvals.data(), measured_npts);
+            NDArray arr = ncomp == 1 ? NDArray(DType::Float64, {total_npts})
+                                     : NDArray(DType::Float64, {total_npts, ncomp});
+            double* dst = arr.As<double>();
+            std::fill_n(dst, model_npts * ncomp, std::nan(""));
+            std::copy(mvals.begin(), mvals.end(), dst + model_npts * ncomp);
             mesh.AddPointData(var.mName, std::move(arr));
+        } else if (per_node) {
+            NDArray arr;
+            ensight_read_variable_file_auto(var_path, encoding, true, ncomp, layout, model_npts,
+                                            &arr, nullptr);
+            if (tensor_symm)
+                ensight_swap_tensor_symm_last_two(arr.As<double>(), model_npts);
+            if (measured_npts > 0) {
+                NDArray padded = ncomp == 1 ? NDArray(DType::Float64, {total_npts})
+                                            : NDArray(DType::Float64, {total_npts, ncomp});
+                double* dst = padded.As<double>();
+                std::copy_n(arr.As<double>(), model_npts * ncomp, dst);
+                std::fill_n(dst + model_npts * ncomp, measured_npts * ncomp, std::nan(""));
+                mesh.AddPointData(var.mName, std::move(padded));
+            } else {
+                mesh.AddPointData(var.mName, std::move(arr));
+            }
         } else {
-            std::vector<NDArray> blocks(mesh.NumCellBlocks());
+            std::vector<NDArray> blocks(model_nblocks);
             ensight_read_variable_file_auto(var_path, encoding, false, ncomp, layout, 0, nullptr,
                                             &blocks);
             if (tensor_symm)
                 for (NDArray& blk : blocks)
                     if (blk.Size() > 0)
                         ensight_swap_tensor_symm_last_two(blk.As<double>(), blk.Shape()[0]);
+            if (measured_npts > 0) {
+                NDArray pad = ncomp == 1 ? NDArray(DType::Float64, {measured_npts})
+                                         : NDArray(DType::Float64, {measured_npts, ncomp});
+                std::fill_n(pad.As<double>(), measured_npts * ncomp, std::nan(""));
+                blocks.push_back(std::move(pad));
+            }
             mesh.AddCellData(var.mName, std::move(blocks));
         }
     }
@@ -157535,7 +158696,9 @@ void EnsightSeriesWriter::Finalize() {
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <filesystem>
 #include <map>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -157829,6 +158992,84 @@ std::string exo_group_name(const std::vector<std::string>& rNames,
     return std::string(pPrefix) + " " + std::to_string(id);
 }
 
+// --- assemblies (Exodus 8) -----------------------------------------------------
+
+struct ExoRawAssembly {
+    std::string mName;
+    std::int64_t mId = 0;
+    int mType = 1;
+    std::vector<std::int64_t> mMembers;  // the members' file ids
+};
+
+std::int64_t exo_att_int(int Ncid, int Varid, const char* pName) {
+    long long v = 0;
+    if (nc_get_att_longlong(Ncid, Varid, pName, &v) != NC_NOERR)
+        return 0;
+    return static_cast<std::int64_t>(v);
+}
+
+std::string exo_att_text(int Ncid, int Varid, const char* pName) {
+    std::size_t len = 0;
+    if (nc_inq_attlen(Ncid, Varid, pName, &len) != NC_NOERR || len == 0)
+        return {};
+    std::string out(len, '\0');
+    if (nc_get_att_text(Ncid, Varid, pName, out.data()) != NC_NOERR)
+        return {};
+    return out.substr(0, out.find('\0'));
+}
+
+/// Member ids to the names of the regions the reader makes of them (an assembly's
+/// own name for a nested one); an id the file does not define is dropped with a
+/// warning. Twin of `_resolve_assemblies`.
+std::vector<ExodusAssembly> exo_resolve_assemblies(const std::vector<ExoRawAssembly>& rRaw,
+                                                   const std::vector<std::string>& rEbNames,
+                                                   const std::vector<std::int64_t>& rEbIds,
+                                                   const std::vector<std::string>& rNsNames,
+                                                   const std::vector<std::int64_t>& rNsIds,
+                                                   const std::vector<std::string>& rSsNames,
+                                                   const std::vector<std::int64_t>& rSsIds) {
+    std::vector<ExodusAssembly> out;
+    std::size_t dropped = 0;
+    for (const ExoRawAssembly& raw : rRaw) {
+        ExodusAssembly a;
+        a.mName = raw.mName.empty() ? "Assembly " + std::to_string(raw.mId) : raw.mName;
+        a.mId = raw.mId;
+        a.mType = raw.mType;
+        for (const std::int64_t id : raw.mMembers) {
+            const auto find = [&](const std::vector<std::int64_t>& rIds,
+                                  const std::vector<std::string>& rNames, const char* pPrefix) {
+                for (std::size_t k = 0; k < rIds.size(); ++k)
+                    if (rIds[k] == id)
+                        return exo_group_name(rNames, rIds, k, pPrefix);
+                return std::string();
+            };
+            std::string name;
+            if (raw.mType == 1)
+                name = find(rEbIds, rEbNames, "Block");
+            else if (raw.mType == 2)
+                name = find(rNsIds, rNsNames, "Nodeset");
+            else if (raw.mType == 3)
+                name = find(rSsIds, rSsNames, "Sideset");
+            else if (raw.mType == 16)
+                for (const ExoRawAssembly& other : rRaw)
+                    if (other.mId == id)
+                        name = other.mName.empty() ? "Assembly " + std::to_string(other.mId)
+                                                   : other.mName;
+            if (name.empty())
+                ++dropped;
+            else
+                a.mMembers.push_back(name);
+        }
+        out.push_back(std::move(a));
+    }
+    if (dropped)
+        log::warn("Exodus: {} assembly member(s) name an entity the file does not define; dropped",
+                  dropped);
+    std::sort(out.begin(), out.end(),
+              [](const ExodusAssembly& rA, const ExodusAssembly& rB) { return rA.mId < rB.mId; });
+    return out;
+}
+
 // Turn Exodus's element blocks, node sets and side sets into named regions.
 //
 // Runs after the cell blocks are in the mesh, because Cell/Side entries are
@@ -158033,7 +159274,90 @@ NDArray column_stack(const std::vector<const NDArray*>& rCols) {
 
 }  // namespace
 
+namespace {
+
+/// The members of the Nemesis family @p rPath names, in piece order, or nothing
+/// when it names a plain file. A member is `<base>.<N>.<p>` with `<base>` an
+/// Exodus name (`.e`, `.exo`, `.ex2`, `.g`, `.gen`), `N` the piece count and `p`
+/// the 0-based piece, zero-padded or not; a missing @p rPath whose members exist
+/// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
+std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
+    namespace fs = std::filesystem;
+    static const std::regex member_re(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                      std::regex::icase);
+    const fs::path path(rPath);
+    std::string base;
+    std::smatch m;
+    const std::string name = path.filename().string();
+    std::error_code ec;
+    if (std::regex_match(name, m, member_re)) {
+        base = m[1].str();
+    } else if (!fs::exists(path, ec)) {
+        base = name;
+    } else {
+        return {};
+    }
+    // Every `<base>.<N>.<p>` beside it, by N.
+    std::map<long long, std::map<long long, std::string>> by_count;
+    const fs::path dir = path.parent_path().empty() ? fs::path(".") : path.parent_path();
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string other = entry.path().filename().string();
+        std::smatch mm;
+        if (!std::regex_match(other, mm, member_re) || mm[1].str() != base)
+            continue;
+        if (mm[2].length() > 9 || mm[3].length() > 9)
+            continue;
+        by_count[std::stoll(mm[2].str())][std::stoll(mm[3].str())] = entry.path().string();
+    }
+    if (by_count.empty())
+        return {};
+    // The piece count the path names, or the only one there is.
+    long long count = by_count.begin()->first;
+    if (!m.empty())
+        count = std::stoll(m[2].str());
+    else if (by_count.size() > 1)
+        throw ReadError("Exodus: '" + rPath + "' names several Nemesis families (" +
+                        std::to_string(by_count.size()) + " piece counts); read one member");
+    const auto& members = by_count[count];
+    std::vector<std::string> out;
+    for (long long p = 0; p < count; ++p) {
+        const auto it = members.find(p);
+        if (it == members.end())
+            throw ReadError("Exodus: Nemesis family '" + base + "' has no member for piece " +
+                            std::to_string(p) + " of " + std::to_string(count));
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions);
+
+}  // namespace
+
 Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    const std::vector<std::string> family = exo_nemesis_family(rPath);
+    if (family.empty())
+        return exo_read_one(rPath, rInfo, rOptions);
+    // A Nemesis family: every member (or the one `piece` names) read alone and
+    // merged by the number maps, which are the global ids.
+    ReadOptions child = rOptions;
+    child.mPiece = 0;
+    child.mPieceSet = false;
+    if (rOptions.mPieceSet)
+        return exo_read_one(family[rOptions.ResolvePiece(family.size())], rInfo, child);
+    std::vector<Mesh> pieces;
+    pieces.reserve(family.size());
+    for (std::size_t p = 0; p < family.size(); ++p) {
+        ExodusInfo other;
+        pieces.push_back(exo_read_one(family[p], p == 0 ? rInfo : other, child));
+    }
+    return detail::merge_by_global_id(pieces, "Exodus");
+}
+
+namespace {
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
     detail::library_preflight_netcdf(rPath);
     int ncid;
@@ -158080,6 +159404,7 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
     // indices, which only exist once the blocks are ordered and added.
     std::vector<std::string> eb_names, ns_names, ss_names;
     std::vector<std::int64_t> eb_ids, ns_ids, ss_ids;
+    std::vector<ExoRawAssembly> raw_assemblies;
     std::vector<std::int64_t> node_num_map, elem_num_map;  // global ids, 1-based
     std::map<int, std::vector<std::int64_t>> node_sets;    // set k -> node ids (1-based)
     std::map<int, std::vector<std::int64_t>> side_elems;   // set k -> element ids (1-based)
@@ -158102,13 +159427,26 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
         std::string key(namebuf);
         std::vector<std::size_t> dims = var_dims(ncid, varid);
 
-        if (key == "info_records" || key == "qa_records") {
+        if (key == "info_records") {
             // Provenance strings. NDArray has no string dtype, so these ride the
             // ExodusInfo side channel (MedInfo's pattern) rather than the mesh.
             // Reading them used to throw, which made every file SEACAS/Cubit/
             // Sierra writes unreadable wherever no Python fallback exists.
             std::vector<std::string> recs = read_names(ncid, varid);
             rInfo.mInfoRecords.insert(rInfo.mInfoRecords.end(), recs.begin(), recs.end());
+        } else if (key == "qa_records") {
+            // (num_qa_rec, four, len_string): four strings per record.
+            const std::vector<std::string> recs = read_names(ncid, varid);
+            for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
+                rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
+        } else if (key.starts_with("assembly_entity")) {
+            // An assembly: its members' ids, `_id`, `_type` and `_name` attributes.
+            ExoRawAssembly raw;
+            raw.mMembers = read_ints(ncid, varid);
+            raw.mId = exo_att_int(ncid, varid, "_id");
+            raw.mType = static_cast<int>(exo_att_int(ncid, varid, "_type"));
+            raw.mName = exo_att_text(ncid, varid, "_name");
+            raw_assemblies.push_back(std::move(raw));
         } else if (key == "eb_names") {
             eb_names = read_names(ncid, varid);
         } else if (key == "ns_names") {
@@ -158408,6 +159746,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     exo_add_regions(mesh, block_types, eb_names, eb_ids, ns_names, ns_ids, node_sets, ss_names,
                     ss_ids, side_elems, side_sides);
+    rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
+                                               ss_names, ss_ids);
     exo_add_attributes(mesh, block_keys, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
@@ -158545,6 +159885,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_exodus(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
@@ -158750,7 +160092,107 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
     }
 }
 
-void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime) {
+/// The assemblies as `assembly_entity<id>` variables (SEACAS's layout: the
+/// members' ids over `num_entity_assembly<id>`, `_id`, `_type`, `_name` and
+/// `_typename` attributes), their member names mapped to the ids this write gives
+/// the blocks and sets; a name that is not one is dropped with a warning, and an
+/// assembly left empty is not written (Exodus refuses one). Twin of
+/// `_write_assemblies`.
+void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
+                        const std::vector<ExoWriteSet>& rSideSets,
+                        const std::vector<ExodusAssembly>& rAssemblies) {
+    const std::vector<std::string> blocks = exo_block_names_from_regions(rMesh);
+    std::size_t dropped = 0;
+    for (const ExodusAssembly& a : rAssemblies) {
+        std::vector<long long> ids;
+        for (const std::string& m : a.mMembers) {
+            bool found = false;
+            if (a.mType == 1) {
+                for (std::size_t k = 0; k < blocks.size() && !found; ++k)
+                    if (blocks[k] == m) {
+                        ids.push_back(static_cast<long long>(k));
+                        found = true;
+                    }
+            } else if (a.mType == 2 || a.mType == 3) {
+                for (const ExoWriteSet& set : a.mType == 2 ? rNodeSets : rSideSets)
+                    if (!found && set.mName == m) {
+                        ids.push_back(set.mId);
+                        found = true;
+                    }
+            } else if (a.mType == 16) {
+                for (const ExodusAssembly& other : rAssemblies)
+                    if (!found && other.mName == m) {
+                        ids.push_back(other.mId);
+                        found = true;
+                    }
+            }
+            dropped += found ? 0 : 1;
+        }
+        if (ids.empty()) {
+            log::warn("Exodus: assembly '{}' has no member this mesh holds; not written", a.mName);
+            continue;
+        }
+        const std::string id = std::to_string(a.mId);
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, ("num_entity_assembly" + id).c_str(), ids.size(), &dim),
+              "assembly dim", true);
+        check(nc_def_var(Ncid, ("assembly_entity" + id).c_str(), NC_INT64, 1, &dim, &var),
+              "assembly", true);
+        const long long aid = a.mId;
+        check(nc_put_att_longlong(Ncid, var, "_id", NC_INT64, 1, &aid), "assembly id", true);
+        check(nc_put_att_int(Ncid, var, "_type", NC_INT, 1, &a.mType), "assembly type", true);
+        check(nc_put_att_text(Ncid, var, "_name", a.mName.size() + 1, a.mName.c_str()),
+              "assembly name", true);
+        const char* type_name = a.mType == 1    ? "element block"
+                                : a.mType == 2  ? "node set"
+                                : a.mType == 3  ? "side set"
+                                : a.mType == 16 ? "assembly"
+                                                : "unknown";
+        check(nc_put_att_text(Ncid, var, "_typename", std::strlen(type_name) + 1, type_name),
+              "assembly typename", true);
+        check(nc_put_var_longlong(Ncid, var, ids.data()), "assembly members", true);
+    }
+    if (dropped)
+        log::warn("Exodus: {} assembly member(s) name no block or set of this mesh; dropped",
+                  dropped);
+}
+
+/// `info_records` (80 bytes each) and `qa_records` (four strings of at most 32
+/// bytes each); nothing is defined when there are none. Twin of
+/// `_write_info_records` and `_write_qa_records`.
+void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::size_t StringSize,
+                       const ExodusInfo& rInfo) {
+    const auto put = [&](int Var, std::size_t Row, std::size_t Col, const std::string& rText,
+                         std::size_t Max, bool Qa) {
+        const std::size_t n = std::min(rText.size(), Max);
+        if (n == 0)
+            return;
+        std::size_t start[3] = {Row, Qa ? Col : 0, 0};
+        std::size_t count[3] = {1, Qa ? 1 : n, n};
+        check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
+    };
+    if (!rInfo.mInfoRecords.empty()) {
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
+        int dims[2] = {dim, LineDim};
+        check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
+        for (std::size_t k = 0; k < rInfo.mInfoRecords.size(); ++k)
+            put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
+    }
+    if (!rInfo.mQaRecords.empty()) {
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
+        int dims[3] = {dim, FourDim, StringDim};
+        check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);
+        for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+            for (std::size_t c = 0; c < 4; ++c)
+                put(var, k, c, rInfo.mQaRecords[k][c], std::min<std::size_t>(32, StringSize - 1),
+                    true);
+    }
+}
+
+void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
+                    const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
@@ -159281,6 +160723,9 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         }
     }
 
+    if (pInfo)
+        exo_write_records(ncid, d_line, d_four, d_str, string_size, *pInfo);
+
     // Global variables: `field_data` entries named `exodus:global:<name>`.
     if (EmitStep) {
         static const std::string kGlobalPrefix = "exodus:global:";
@@ -159317,6 +160762,8 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
 
     exo_put_sets(ncid, d_str, node_sets, false);
     exo_put_sets(ncid, d_str, side_sets, true);
+    if (pInfo && !pInfo->mAssemblies.empty())
+        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, pInfo->mAssemblies);
     if (EmitStep) {
         // Set variables: `field_data["exodus:nset:<set>:<name>"]` (and `sset`) as `name_nset_var`
         // and `vals_nset_var{v}ns{s}`, one value per node (side) of the set in its own order.
@@ -159447,6 +160894,11 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 void write_exodus(const std::string& rPath, const Mesh& rMesh) {
     detail::LibraryLock lock;
     exo_write_file(rPath, rMesh, true, false);
+}
+
+void write_exodus(const std::string& rPath, const Mesh& rMesh, const ExodusInfo& rInfo) {
+    detail::LibraryLock lock;
+    exo_write_file(rPath, rMesh, true, false, &rInfo);
 }
 
 struct ExodusTimeSeriesWriter::Impl {
@@ -168469,6 +169921,13 @@ private:
 // The binary chunk: little-endian whatever the host is.
 /// The field-data key of an embedded texture (PNG bytes), read and written.
 constexpr const char* kGltfTextureKey = "texture:png";
+/// Morph targets: `point_data["gltf:morph:<k>"]` (k = 0, 1, ...) are the
+/// targets' POSITION displacements; the field-data entries below their default
+/// weights and a LINEAR weights animation.
+constexpr const char* kGltfMorphPrefix = "gltf:morph:";
+constexpr const char* kGltfMorphWeights = "gltf:morph:weights";
+constexpr const char* kGltfMorphTimes = "gltf:morph:times";
+constexpr const char* kGltfMorphAnimation = "gltf:morph:animation";
 
 class GltfBin {
 public:
@@ -168909,6 +170368,92 @@ std::string gltf_available_arrays(const Mesh& rMesh) {
     return out.empty() ? "none" : out;
 }
 
+struct GltfMorph {
+    std::vector<std::vector<float>> mTargets;  // per target, 3 per input point
+    std::vector<float> mWeights;               // one per target
+    std::vector<float> mTimes;                 // the animation's key times
+    std::vector<float> mAnimation;             // times x targets
+};
+
+// The morph targets of @p rMesh (see kGltfMorphPrefix); @p rUsed marks the
+// exported points, whose displacements must be finite.
+GltfMorph gltf_morph(const Mesh& rMesh, const std::vector<char>& rUsed) {
+    GltfMorph out;
+    const std::size_t n = rMesh.NumPoints();
+    for (std::size_t k = 0;; ++k) {
+        const std::string name = kGltfMorphPrefix + std::to_string(k);
+        if (!rMesh.HasPointData(name))
+            break;
+        const NDArray& arr = rMesh.PointData(name);
+        bool ok = arr.Shape().size() == 2 && arr.Shape()[0] == n && arr.Shape()[1] == 3;
+        std::vector<float> delta;
+        if (ok) {
+            const detail::DoubleView values(arr);
+            delta.resize(n * 3);
+            for (std::size_t i = 0; i < n * 3; ++i) {
+                delta[i] = static_cast<float>(values[i]);
+                ok = ok && (!rUsed[i / 3] || std::isfinite(delta[i]));
+            }
+        }
+        if (!ok) {
+            log::warn(
+                "gltf: point_data '{}' is not a finite (n, 3) displacement; morph targets "
+                "omitted.",
+                name);
+            return {};
+        }
+        out.mTargets.push_back(std::move(delta));
+    }
+    const std::size_t nt = out.mTargets.size();
+    if (nt == 0)
+        return out;
+    out.mWeights.assign(nt, 0.0F);
+    if (rMesh.HasFieldData(kGltfMorphWeights)) {
+        const NDArray& arr = rMesh.FieldData(kGltfMorphWeights);
+        const detail::DoubleView values(arr);
+        bool ok = arr.Size() == nt;
+        for (std::size_t i = 0; ok && i < nt; ++i)
+            ok = std::isfinite(values[i]);
+        if (ok)
+            for (std::size_t i = 0; i < nt; ++i)
+                out.mWeights[i] = static_cast<float>(values[i]);
+        else
+            log::warn("gltf: field_data '{}' is not {} finite weights; zero weights written.",
+                      kGltfMorphWeights, nt);
+    }
+    if (rMesh.HasFieldData(kGltfMorphTimes) || rMesh.HasFieldData(kGltfMorphAnimation)) {
+        bool ok = rMesh.HasFieldData(kGltfMorphTimes) && rMesh.HasFieldData(kGltfMorphAnimation);
+        if (ok) {
+            const NDArray& times = rMesh.FieldData(kGltfMorphTimes);
+            const NDArray& anim = rMesh.FieldData(kGltfMorphAnimation);
+            const std::size_t steps = times.Size();
+            ok = steps > 0 && anim.Size() == steps * nt;
+            if (ok) {
+                const detail::DoubleView t(times);
+                const detail::DoubleView w(anim);
+                for (std::size_t i = 0; ok && i < steps; ++i) {
+                    out.mTimes.push_back(static_cast<float>(t[i]));
+                    ok = std::isfinite(out.mTimes.back()) && out.mTimes.back() >= 0.0F &&
+                         (i == 0 || out.mTimes[i - 1] < out.mTimes[i]);
+                }
+                for (std::size_t i = 0; ok && i < steps * nt; ++i) {
+                    out.mAnimation.push_back(static_cast<float>(w[i]));
+                    ok = std::isfinite(out.mAnimation.back());
+                }
+            }
+        }
+        if (!ok) {
+            log::warn(
+                "gltf: field_data '{}' and '{}' are not increasing non-negative key times "
+                "and a (times, {}) weight table; the animation is omitted.",
+                kGltfMorphTimes, kGltfMorphAnimation, nt);
+            out.mTimes.clear();
+            out.mAnimation.clear();
+        }
+    }
+    return out;
+}
+
 struct GltfField {
     std::string mName;
     std::string mAttr;
@@ -168952,10 +170497,10 @@ struct GltfAccessor {
     std::size_t mCount = 0;
     std::size_t mNumComp = 1;
     bool mMinMax = false;
-    std::array<double, 3> mMin{0, 0, 0};
-    std::array<double, 3> mMax{0, 0, 0};
+    std::array<double, 4> mMin{0, 0, 0, 0};
+    std::array<double, 4> mMax{0, 0, 0, 0};
     std::string mName;
-    int mTarget = kGltfTargetArray;
+    int mTarget = kGltfTargetArray;  // 0: no buffer-view target (animation data)
     std::size_t mOffset = 0;
     std::size_t mLength = 0;
 };
@@ -168964,6 +170509,7 @@ struct GltfPrimOut {
     int mMode = kGltfModeTriangles;
     int mIndices = -1;
     std::vector<std::pair<std::string, int>> mAttrs;
+    std::vector<int> mTargets;  // one POSITION displacement accessor per morph target
 };
 
 struct GltfNodeOut {
@@ -169215,7 +170761,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     if (rOpt.mFields) {
         std::vector<std::string> taken;
         for (const std::string& name : rMesh.PointDataNames()) {
-            if (name == "normals" || (name == "uv" && !texcoord.empty()))
+            if (name == "normals" || (name == "uv" && !texcoord.empty()) ||
+                name.starts_with(kGltfMorphPrefix))
                 continue;
             const NDArray& arr = rMesh.PointData(name);
             const std::vector<std::size_t>& shape = arr.Shape();
@@ -169258,6 +170805,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         }
     }
 
+    const GltfMorph morph = gltf_morph(rMesh, used);
+
     // Point normals, for a POINTS primitive.
     std::vector<Vec3> point_normals;
     std::vector<char> point_normal_ok;
@@ -169291,13 +170840,13 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         a.mOffset = bin.Size();
         a.mLength = rData.size() * 4;
         if (MinMax && a.mCount > 0) {
-            for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t k = 0; k < NumComp; ++k) {
                 a.mMin[k] = rData[k];
                 a.mMax[k] = rData[k];
             }
             for (std::size_t v = 1; v < a.mCount; ++v)
-                for (std::size_t k = 0; k < 3; ++k) {
-                    const double x = rData[v * 3 + k];
+                for (std::size_t k = 0; k < NumComp; ++k) {
+                    const double x = rData[v * NumComp + k];
                     a.mMin[k] = x < a.mMin[k] ? x : a.mMin[k];
                     a.mMax[k] = x > a.mMax[k] ? x : a.mMax[k];
                 }
@@ -169343,6 +170892,15 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                     position[v * 3 + k] = static_cast<float>(p[k] - center[k]);
             }
             po.mAttrs.emplace_back("POSITION", add_floats(position, 3, true, ""));
+            for (const std::vector<float>& delta : morph.mTargets) {
+                std::vector<float> d(nv * 3);
+                for (std::size_t v = 0; v < nv; ++v) {
+                    const std::size_t p = static_cast<std::size_t>(pb->mVertices[v].mPoint);
+                    for (std::size_t k = 0; k < 3; ++k)
+                        d[v * 3 + k] = delta[p * 3 + k];
+                }
+                po.mTargets.push_back(add_floats(d, 3, true, ""));
+            }
 
             if (pb->mMode == kGltfModeTriangles && rOpt.mNormals) {
                 std::vector<float> normal(nv * 3);
@@ -169410,6 +170968,14 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         log::warn(
             "gltf: nothing to export (no surface, line or vertex cells); writing an empty "
             "scene.");
+    // The weights animation: its key times and its weights, one row per time.
+    int anim_input = -1, anim_output = -1;
+    if (!out_nodes.empty() && !morph.mTimes.empty()) {
+        anim_input = add_floats(morph.mTimes, 1, true, "");
+        accessors[static_cast<std::size_t>(anim_input)].mTarget = 0;
+        anim_output = add_floats(morph.mAnimation, 1, false, "");
+        accessors[static_cast<std::size_t>(anim_output)].mTarget = 0;
+    }
 
     // ---- the root transform ----
     GltfUpAxis up = rOpt.mUpAxis;
@@ -169561,9 +171127,27 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                 js.Int(0);
                 js.Key("mode");
                 js.Int(po.mMode);
+                if (!po.mTargets.empty()) {
+                    js.Key("targets");
+                    js.BeginArray();
+                    for (int t : po.mTargets) {
+                        js.BeginObject();
+                        js.Key("POSITION");
+                        js.Int(t);
+                        js.EndObject();
+                    }
+                    js.EndArray();
+                }
                 js.EndObject();
             }
             js.EndArray();
+            if (!morph.mTargets.empty()) {
+                js.Key("weights");
+                js.BeginArray();
+                for (float w : morph.mWeights)
+                    js.Num(w);
+                js.EndArray();
+            }
             js.EndObject();
         }
         js.EndArray();
@@ -169608,6 +171192,43 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         js.EndObject();
         js.EndArray();
 
+        if (anim_input >= 0) {
+            js.Key("animations");
+            js.BeginArray();
+            js.BeginObject();
+            js.Key("name");
+            js.Str("gltf:morph:animation");
+            js.Key("channels");
+            js.BeginArray();
+            for (std::size_t i = 0; i < out_nodes.size(); ++i) {
+                js.BeginObject();
+                js.Key("sampler");
+                js.Int(0);
+                js.Key("target");
+                js.BeginObject();
+                js.Key("node");
+                js.Int(static_cast<std::int64_t>(i + 1));
+                js.Key("path");
+                js.Str("weights");
+                js.EndObject();
+                js.EndObject();
+            }
+            js.EndArray();
+            js.Key("samplers");
+            js.BeginArray();
+            js.BeginObject();
+            js.Key("input");
+            js.Int(anim_input);
+            js.Key("interpolation");
+            js.Str("LINEAR");
+            js.Key("output");
+            js.Int(anim_output);
+            js.EndObject();
+            js.EndArray();
+            js.EndObject();
+            js.EndArray();
+        }
+
         js.Key("accessors");
         js.BeginArray();
         for (std::size_t i = 0; i < accessors.size(); ++i) {
@@ -169624,13 +171245,13 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
             if (a.mMinMax) {
                 js.Key("max");
                 js.BeginArray();
-                for (double v : a.mMax)
-                    js.Num(v);
+                for (std::size_t k = 0; k < a.mNumComp; ++k)
+                    js.Num(a.mMax[k]);
                 js.EndArray();
                 js.Key("min");
                 js.BeginArray();
-                for (double v : a.mMin)
-                    js.Num(v);
+                for (std::size_t k = 0; k < a.mNumComp; ++k)
+                    js.Num(a.mMin[k]);
                 js.EndArray();
             }
             if (!a.mName.empty()) {
@@ -169651,8 +171272,10 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
             js.Int(static_cast<std::int64_t>(a.mOffset));
             js.Key("byteLength");
             js.Int(static_cast<std::int64_t>(a.mLength));
-            js.Key("target");
-            js.Int(a.mTarget);
+            if (a.mTarget != 0) {
+                js.Key("target");
+                js.Int(a.mTarget);
+            }
             js.EndObject();
         }
         if (textured) {
@@ -169824,6 +171447,114 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
     }
 }
 
+struct GltfSeriesWriter::Impl {
+    std::string mPath;
+    GltfWriteOptions mOptions;
+    Mesh mBase;
+    std::vector<double> mBasePoints;  // N * 3
+    std::vector<double> mTimes;
+    std::vector<std::vector<double>> mStepPoints;  // for steps 1..S-1
+    bool mFinalized = false;
+};
+
+GltfSeriesWriter::GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mPath = rPath;
+    mpImpl->mOptions = rOptions;
+}
+
+GltfSeriesWriter::~GltfSeriesWriter() {
+    if (mpImpl && !mpImpl->mFinalized) {
+        try {
+            Finalize();
+        } catch (...) {  // NOLINT(bugprone-empty-catch): a destructor must not throw
+        }
+    }
+}
+
+GltfSeriesWriter::GltfSeriesWriter(GltfSeriesWriter&&) noexcept = default;
+GltfSeriesWriter& GltfSeriesWriter::operator=(GltfSeriesWriter&&) noexcept = default;
+
+void GltfSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (mpImpl->mFinalized)
+        throw WriteError(std::string(kGltfPrefix) + "GltfSeriesWriter is already finalized");
+    if (!std::isfinite(Time) || Time < 0.0)
+        throw WriteError(std::string(kGltfPrefix) + "series time must be finite and non-negative");
+    if (!mpImpl->mTimes.empty() && Time <= mpImpl->mTimes.back())
+        throw WriteError(std::string(kGltfPrefix) + "series times must be strictly increasing");
+
+    const std::size_t n = rMesh.NumPoints();
+    const NDArray& pts_arr = rMesh.Points();
+    const std::size_t dim = pts_arr.Shape().size() >= 2 ? pts_arr.Shape()[1] : 0;
+    const detail::DoubleView pv(pts_arr);
+    std::vector<double> pts(n * 3, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t c = 0; c < std::min<std::size_t>(dim, 3); ++c) {
+            const double v = pv[i * dim + c];
+            if (!std::isfinite(v))
+                throw WriteError(std::string(kGltfPrefix) +
+                                 "non-finite point coordinate in series");
+            pts[i * 3 + c] = v;
+        }
+    }
+
+    if (mpImpl->mTimes.empty()) {
+        mpImpl->mBase = detail::clone_mesh(rMesh);
+        mpImpl->mBasePoints = std::move(pts);
+    } else {
+        if (n != mpImpl->mBasePoints.size() / 3)
+            throw WriteError(std::string(kGltfPrefix) +
+                             "series step point count does not match step 0");
+        mpImpl->mStepPoints.push_back(std::move(pts));
+    }
+    mpImpl->mTimes.push_back(Time);
+}
+
+std::size_t GltfSeriesWriter::NumSteps() const noexcept {
+    return mpImpl ? mpImpl->mTimes.size() : 0u;
+}
+
+void GltfSeriesWriter::Finalize() {
+    if (!mpImpl || mpImpl->mFinalized)
+        return;
+    mpImpl->mFinalized = true;
+    const std::size_t s = mpImpl->mTimes.size();
+    if (s == 0) {
+        write_gltf(mpImpl->mPath, Mesh{}, mpImpl->mOptions);
+        return;
+    }
+    if (s == 1) {
+        write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+        return;
+    }
+    const std::size_t n = mpImpl->mBasePoints.size() / 3;
+    const std::size_t nk = s - 1;
+    for (std::size_t k = 0; k < nk; ++k) {
+        NDArray delta(DType::Float64, {n, static_cast<std::size_t>(3)});
+        auto* dst = delta.As<double>();
+        for (std::size_t i = 0; i < n * 3; ++i)
+            dst[i] = mpImpl->mStepPoints[k][i] - mpImpl->mBasePoints[i];
+        mpImpl->mBase.AddPointData(std::string(kGltfMorphPrefix) + std::to_string(k),
+                                   std::move(delta));
+    }
+    NDArray weights(DType::Float64, {nk});
+    std::fill_n(weights.As<double>(), nk, 0.0);
+    mpImpl->mBase.AddFieldData(kGltfMorphWeights, std::move(weights));
+
+    NDArray times(DType::Float64, {s});
+    std::copy(mpImpl->mTimes.begin(), mpImpl->mTimes.end(), times.As<double>());
+    mpImpl->mBase.AddFieldData(kGltfMorphTimes, std::move(times));
+
+    NDArray anim(DType::Float64, {s, nk});
+    std::fill_n(anim.As<double>(), s * nk, 0.0);
+    auto* a = anim.As<double>();
+    for (std::size_t k = 0; k < nk; ++k)
+        a[(k + 1) * nk + k] = 1.0;
+    mpImpl->mBase.AddFieldData(kGltfMorphAnimation, std::move(anim));
+
+    write_gltf(mpImpl->mPath, mpImpl->mBase, mpImpl->mOptions);
+}
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/gltf.cpp =====
 // ===== begin src/cpp/src/formats/gltf_read.cpp =====
@@ -169837,11 +171568,20 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
 #include <initializer_list>
 #include <ios>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+// External includes
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+#include <draco/compression/decode.h>
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+#include <meshoptimizer.h>
+#endif
 
 // Project includes
 
@@ -170042,6 +171782,8 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
+    std::vector<char> mFallback;  // an EXT_meshopt_compression fallback: no bytes
+    mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
 };
 
 GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
@@ -170052,6 +171794,14 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         const std::uint64_t length = gltfr_uint_or(b, "byteLength", 0, "buffer");
         const JsonValue* uri = gltfr_get(b, "uri");
         std::string bytes;
+        const JsonValue* ext = gltfr_get(b, "extensions");
+        const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+        const JsonValue* fallback = mx != nullptr ? mx->Find("fallback") : nullptr;
+        if (uri == nullptr && fallback != nullptr && fallback->IsBool() && fallback->mBool) {
+            out.mData.emplace_back();
+            out.mFallback.push_back(1);
+            continue;
+        }
         if (uri == nullptr) {
             if (i != 0 || !rFile.mHasBin)
                 gltfr_fail("buffer " + std::to_string(i) + " has no uri and no GLB BIN chunk");
@@ -170064,8 +171814,83 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         if (bytes.size() < length)
             gltfr_fail("buffer " + std::to_string(i) + " is shorter than its byteLength");
         out.mData.push_back(std::move(bytes));
+        out.mFallback.push_back(0);
     }
     return out;
+}
+
+// The bytes of a buffer view compressed with EXT_meshopt_compression (@p rExt),
+// decoded once: `count` elements of `byteStride` bytes.
+const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_t View,
+                                      const JsonValue& rExt) {
+    auto it = rBuffers.mDecoded.find(View);
+    if (it != rBuffers.mDecoded.end())
+        return it->second;
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+    (void)rExt;
+    gltfr_fail(
+        "EXT_meshopt_compression needs a build with meshoptimizer "
+        "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+#else
+    const std::uint64_t buffer =
+        gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "EXT_meshopt_compression");
+    if (buffer >= rBuffers.mData.size() || rBuffers.mFallback[buffer] != 0)
+        gltfr_fail("a meshopt buffer view names no buffer with data");
+    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "EXT_meshopt_compression");
+    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "EXT_meshopt_compression");
+    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "EXT_meshopt_compression");
+    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "EXT_meshopt_compression");
+    const std::string& src = rBuffers.mData[buffer];
+    if (offset > src.size() || length > src.size() - offset)
+        gltfr_fail("a meshopt buffer view runs past the end of its buffer");
+    if (count > kGltfrMaxCount || stride == 0 || stride > 256)
+        gltfr_fail("a meshopt buffer view has a count or byteStride out of range");
+    const JsonValue* mode_value = rExt.Find("mode");
+    const JsonValue* filter_value = rExt.Find("filter");
+    const std::string mode =
+        mode_value != nullptr && mode_value->IsString() ? mode_value->mString : std::string();
+    const std::string filter = filter_value != nullptr && filter_value->IsString()
+                                   ? filter_value->mString
+                                   : std::string("NONE");
+    std::string out(static_cast<std::size_t>(count * stride), '\0');
+    const auto* data = reinterpret_cast<const unsigned char*>(src.data()) + offset;
+    const auto n = static_cast<std::size_t>(count);
+    const auto size = static_cast<std::size_t>(stride);
+    int rc = -1;
+    if (mode == "ATTRIBUTES") {
+        if (stride % 4 != 0)
+            gltfr_fail("a meshopt ATTRIBUTES byteStride is not a multiple of 4");
+        rc =
+            meshopt_decodeVertexBuffer(out.data(), n, size, data, static_cast<std::size_t>(length));
+    } else if (mode == "TRIANGLES" || mode == "INDICES") {
+        if (stride != 2 && stride != 4)
+            gltfr_fail("a meshopt index byteStride is not 2 or 4");
+        if (mode == "TRIANGLES" && count % 3 != 0)
+            gltfr_fail("a meshopt TRIANGLES count is not a multiple of 3");
+        rc = mode == "TRIANGLES" ? meshopt_decodeIndexBuffer(out.data(), n, size, data,
+                                                             static_cast<std::size_t>(length))
+                                 : meshopt_decodeIndexSequence(out.data(), n, size, data,
+                                                               static_cast<std::size_t>(length));
+    } else {
+        gltfr_fail("unknown meshopt mode '" + mode + "'");
+    }
+    if (rc != 0)
+        gltfr_fail("a meshopt buffer view does not decode");
+    if (filter != "NONE") {
+        if (mode != "ATTRIBUTES")
+            gltfr_fail("a meshopt filter on index data");
+        if (filter == "OCTAHEDRAL" && (stride == 4 || stride == 8))
+            meshopt_decodeFilterOct(out.data(), n, size);
+        else if (filter == "QUATERNION" && stride == 8)
+            meshopt_decodeFilterQuat(out.data(), n, size);
+        else if (filter == "EXPONENTIAL")
+            meshopt_decodeFilterExp(out.data(), n, size);
+        else
+            gltfr_fail("meshopt filter '" + filter + "' does not fit a byteStride of " +
+                       std::to_string(stride));
+    }
+    return rBuffers.mDecoded.emplace(View, std::move(out)).first->second;
+#endif
 }
 
 int gltfr_component_size(std::uint64_t Type) {
@@ -170151,16 +171976,26 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
     if (View >= views.size())
         gltfr_fail("a bufferView index is out of range");
     const JsonValue& v = gltfr_object(&views[View], "bufferViews[" + std::to_string(View) + "]");
-    if (const JsonValue* ext = gltfr_get(v, "extensions"))
-        if (ext->Find("EXT_meshopt_compression") != nullptr)
-            gltfr_fail("EXT_meshopt_compression is not supported");
-    const std::uint64_t buffer = gltfr_uint_or(v, "buffer", std::uint64_t(-1), "bufferView");
-    if (buffer >= rBuffers.mData.size())
-        gltfr_fail("a bufferView names a buffer that does not exist");
-    const std::uint64_t offset = gltfr_uint_or(v, "byteOffset", 0, "bufferView");
-    const std::uint64_t length = gltfr_uint_or(v, "byteLength", 0, "bufferView");
-    if (offset + length > rBuffers.mData[buffer].size())
-        gltfr_fail("a bufferView runs past the end of its buffer");
+    const JsonValue* ext = gltfr_get(v, "extensions");
+    const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+    const std::string* bytes = nullptr;
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+    if (mx != nullptr) {
+        bytes = &gltfr_meshopt_view(rBuffers, View, *mx);
+        length = bytes->size();
+    } else {
+        const std::uint64_t buffer = gltfr_uint_or(v, "buffer", std::uint64_t(-1), "bufferView");
+        if (buffer >= rBuffers.mData.size())
+            gltfr_fail("a bufferView names a buffer that does not exist");
+        if (rBuffers.mFallback[buffer] != 0)
+            gltfr_fail("a bufferView reads a meshopt fallback buffer, which holds no data");
+        bytes = &rBuffers.mData[buffer];
+        offset = gltfr_uint_or(v, "byteOffset", 0, "bufferView");
+        length = gltfr_uint_or(v, "byteLength", 0, "bufferView");
+        if (offset > bytes->size() || length > bytes->size() - offset)
+            gltfr_fail("a bufferView runs past the end of its buffer");
+    }
     rStride = ElemSize;
     if (UseViewStride) {
         const std::uint64_t s = gltfr_uint_or(v, "byteStride", 0, "bufferView");
@@ -170175,8 +172010,7 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
         if (last > length)
             gltfr_fail("an accessor runs past the end of its bufferView");
     }
-    return reinterpret_cast<const unsigned char*>(rBuffers.mData[buffer].data()) + offset +
-           ByteOffset;
+    return reinterpret_cast<const unsigned char*>(bytes->data()) + offset + ByteOffset;
 }
 
 GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rBuffers,
@@ -170251,6 +172085,178 @@ GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rB
         }
     }
     return out;
+}
+
+// ---- Draco ------------------------------------------------------------- //
+
+// A primitive compressed with KHR_draco_mesh_compression, decoded: its points,
+// its triangles (a list) when it is a mesh, and the attributes the extension
+// names, each shaped by the primitive's accessor for that attribute.
+struct GltfrDraco {
+    std::size_t mPoints = 0;
+    bool mHasFaces = false;
+    std::vector<std::uint64_t> mIndex;
+    std::map<std::string, GltfrAccessor> mAttrs;
+};
+
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+// glTF's integer normalization (as gltfr_component applies it) of @p Value.
+double gltfr_normalized(double Value, std::uint64_t Type) {
+    switch (Type) {
+        case 5120:
+            return std::max(Value / 127.0, -1.0);
+        case 5121:
+            return Value / 255.0;
+        case 5122:
+            return std::max(Value / 32767.0, -1.0);
+        case 5123:
+            return Value / 65535.0;
+        default:
+            return Value;
+    }
+}
+
+#endif  // MESHIOPLUSPLUS_HAS_DRACO
+
+GltfrDraco gltfr_draco(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const JsonValue& rExt,
+                       const JsonValue& rAttrs) {
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+    (void)rFile;
+    (void)rBuffers;
+    (void)rExt;
+    (void)rAttrs;
+    gltfr_fail("KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
+#else
+    const JsonValue* view = rExt.Find("bufferView");
+    if (view == nullptr)
+        gltfr_fail("KHR_draco_mesh_compression has no bufferView");
+    const std::uint64_t vi = gltfr_uint(*view, "KHR_draco_mesh_compression.bufferView");
+    const auto& views = gltfr_list(rFile.mRoot, "bufferViews");
+    if (vi >= views.size())
+        gltfr_fail("a bufferView index is out of range");
+    const std::uint64_t length =
+        gltfr_uint_or(gltfr_object(&views[vi], "bufferView"), "byteLength", 0, "bufferView");
+    std::uint64_t stride = 0;
+    const unsigned char* bytes = gltfr_span(rFile, rBuffers, vi, 0, 1, length, stride, false);
+    draco::DecoderBuffer buffer;
+    buffer.Init(reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(length));
+    draco::Decoder decoder;
+    auto decoded = decoder.DecodePointCloudFromBuffer(&buffer);
+    if (!decoded.ok())
+        gltfr_fail("a Draco buffer does not decode: " + decoded.status().error_msg_string());
+    const std::unique_ptr<draco::PointCloud> cloud = std::move(decoded).value();
+    GltfrDraco out;
+    out.mPoints = cloud->num_points();
+    if (out.mPoints > kGltfrMaxCount)
+        gltfr_fail("a Draco buffer holds too many points");
+    if (const auto* mesh = dynamic_cast<const draco::Mesh*>(cloud.get())) {
+        out.mHasFaces = true;
+        out.mIndex.reserve(static_cast<std::size_t>(mesh->num_faces()) * 3);
+        for (draco::FaceIndex f(0); f < mesh->num_faces(); ++f)
+            for (int k = 0; k < 3; ++k)
+                out.mIndex.push_back(mesh->face(f)[k].value());
+    }
+    const JsonValue& ids =
+        gltfr_object(rExt.Find("attributes"), "KHR_draco_mesh_compression.attributes");
+    for (const auto& member : ids.mMembers) {
+        const JsonValue* ref = rAttrs.Find(member.mKey);
+        if (ref == nullptr)
+            continue;
+        const draco::PointAttribute* attr = cloud->GetAttributeByUniqueId(
+            static_cast<std::uint32_t>(gltfr_uint(member.mValue, "Draco attribute id")));
+        if (attr == nullptr)
+            gltfr_fail("the Draco buffer has no attribute for " + member.mKey);
+        // The accessor gives the type, the component type and `normalized`.
+        const auto& list = gltfr_list(rFile.mRoot, "accessors");
+        const std::uint64_t ai = gltfr_uint(*ref, member.mKey);
+        if (ai >= list.size())
+            gltfr_fail("an accessor index is out of range");
+        const JsonValue& a = gltfr_object(&list[ai], "accessor");
+        GltfrAccessor acc;
+        const JsonValue* type = gltfr_get(a, "type");
+        if (type == nullptr || !type->IsString())
+            gltfr_fail("an accessor has no type");
+        acc.mType = type->mString;
+        acc.mNumComp = gltfr_type_components(acc.mType);
+        acc.mComponentType = gltfr_uint_or(a, "componentType", 0, "accessor");
+        (void)gltfr_component_size(acc.mComponentType);
+        const JsonValue* norm = gltfr_get(a, "normalized");
+        acc.mNormalized = norm != nullptr && norm->IsBool() && norm->mBool;
+        if (const JsonValue* name = gltfr_get(a, "name"))
+            if (name->IsString())
+                acc.mName = name->mString;
+        if (static_cast<std::size_t>(attr->num_components()) != acc.mNumComp)
+            gltfr_fail("the Draco attribute for " + member.mKey + " has " +
+                       std::to_string(attr->num_components()) + " components, its accessor " +
+                       std::to_string(acc.mNumComp));
+        acc.mCount = out.mPoints;
+        acc.mValues.resize(out.mPoints * acc.mNumComp);
+        const draco::DataType dt = attr->data_type();
+        const auto csize = static_cast<std::size_t>(draco::DataTypeLength(dt));
+        for (std::size_t i = 0; i < out.mPoints; ++i) {
+            const std::uint8_t* src = attr->GetAddress(
+                attr->mapped_index(draco::PointIndex(static_cast<std::uint32_t>(i))));
+            for (std::size_t c = 0; c < acc.mNumComp; ++c) {
+                const std::uint8_t* q = src + c * csize;
+                double v = 0.0;
+                switch (dt) {
+                    case draco::DT_INT8: {
+                        std::int8_t x;
+                        std::memcpy(&x, q, 1);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT8:
+                        v = q[0];
+                        break;
+                    case draco::DT_INT16: {
+                        std::int16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT16: {
+                        std::uint16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_INT32: {
+                        std::int32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT32: {
+                        std::uint32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT32: {
+                        float x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT64: {
+                        std::memcpy(&v, q, 8);
+                        break;
+                    }
+                    default:
+                        gltfr_fail("the Draco attribute for " + member.mKey +
+                                   " has an unsupported data type");
+                }
+                acc.mValues[i * acc.mNumComp + c] =
+                    acc.mNormalized && dt != draco::DT_FLOAT32 && dt != draco::DT_FLOAT64
+                        ? gltfr_normalized(v, acc.mComponentType)
+                        : v;
+            }
+        }
+        out.mAttrs.emplace(member.mKey, std::move(acc));
+    }
+    return out;
+#endif
 }
 
 // ---- transforms ---------------------------------------------------------- //
@@ -170415,7 +172421,10 @@ struct GltfrState {
     std::vector<std::int64_t> mCells[3];
     std::map<std::string, std::array<std::vector<std::int64_t>, 3>> mRegions;
     std::map<std::string, GltfrField> mFields;
+    std::map<std::string, std::int64_t> mFeatureMeta;
     std::set<std::string> mWarned;
+    std::vector<double> mMorphWeights;  // the first morphed mesh's default weights
+    std::set<std::size_t> mMorphNodes;  // the nodes whose mesh has that many targets
     bool mWantData = true;
     const ReadOptions* mpRead = nullptr;
 };
@@ -170435,10 +172444,7 @@ std::string gltfr_field_name(const std::string& rAttr, const GltfrAccessor& rAcc
 void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const JsonValue& rPrim,
                      const GltfrMat4& rWorld, const std::array<double, 3>& rOffset,
                      const std::string& rRegion, GltfrState& rState) {
-    if (const JsonValue* ext = gltfr_get(rPrim, "extensions"))
-        if (ext->Find("KHR_draco_mesh_compression") != nullptr)
-            gltfr_fail("KHR_draco_mesh_compression is not supported");
-    const std::uint64_t mode = gltfr_uint_or(rPrim, "mode", 4, "primitive");
+    std::uint64_t mode = gltfr_uint_or(rPrim, "mode", 4, "primitive");
     if (mode > 6)
         gltfr_fail("unknown primitive mode " + std::to_string(mode));
     const JsonValue& attrs = gltfr_object(gltfr_get(rPrim, "attributes"), "primitive.attributes");
@@ -170448,8 +172454,23 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
             log::warn("gltf: a primitive without POSITION is skipped.");
         return;
     }
-    const GltfrAccessor pos =
-        gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*position, "POSITION"));
+    // A Draco primitive decodes its own points, triangles and attributes.
+    std::unique_ptr<GltfrDraco> draco;
+    if (const JsonValue* ext = gltfr_get(rPrim, "extensions"))
+        if (const JsonValue* dx = ext->Find("KHR_draco_mesh_compression")) {
+            if (mode != 0 && mode != 4 && mode != 5)
+                gltfr_fail("a Draco primitive is not POINTS, TRIANGLES or TRIANGLE_STRIP");
+            draco = std::make_unique<GltfrDraco>(gltfr_draco(rFile, rBuffers, *dx, attrs));
+        }
+    auto accessor = [&](const std::string& rKey, const JsonValue& rRef) {
+        if (draco) {
+            auto it = draco->mAttrs.find(rKey);
+            if (it != draco->mAttrs.end())
+                return it->second;
+        }
+        return gltfr_read_accessor(rFile, rBuffers, gltfr_uint(rRef, rKey));
+    };
+    const GltfrAccessor pos = accessor("POSITION", *position);
     if (pos.mNumComp != 3)
         gltfr_fail("POSITION is not VEC3");
     const std::size_t nv = pos.mCount;
@@ -170459,7 +172480,19 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
 
     // indices
     std::vector<std::uint64_t> index;
-    if (const JsonValue* ii = gltfr_get(rPrim, "indices")) {
+    if (draco && mode != 0) {
+        if (!draco->mHasFaces)
+            gltfr_fail("a Draco TRIANGLES primitive decodes to a point cloud");
+        for (std::uint64_t v : draco->mIndex)
+            if (v >= nv)
+                gltfr_fail("an index is out of range");
+        index = std::move(draco->mIndex);
+        mode = 4;  // Draco gives a triangle list
+    } else if (draco) {
+        index.resize(nv);
+        for (std::size_t i = 0; i < nv; ++i)
+            index[i] = i;
+    } else if (const JsonValue* ii = gltfr_get(rPrim, "indices")) {
         const GltfrAccessor acc = gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*ii, "indices"));
         if (acc.mNumComp != 1 || (acc.mComponentType != 5121 && acc.mComponentType != 5123 &&
                                   acc.mComponentType != 5125))
@@ -170490,19 +172523,78 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
         }
     }
 
-    // attributes
+    // EXT_mesh_features: map feature IDs to point_data["gltf:feature_id:<label_or_idx>"]
     std::map<std::string, GltfrField> local;
+    std::set<std::string> consumed_attrs;
+    if (rState.mWantData) {
+        if (const JsonValue* pext = gltfr_get(rPrim, "extensions")) {
+            if (const JsonValue* mf = pext->Find("EXT_mesh_features")) {
+                const JsonValue& mf_obj = gltfr_object(mf, "EXT_mesh_features");
+                const auto& fids = gltfr_list(mf_obj, "featureIds");
+                for (std::size_t fi = 0; fi < fids.size(); ++fi) {
+                    const JsonValue& fid = gltfr_object(&fids[fi], "EXT_mesh_features.featureIds");
+                    const JsonValue* fc = gltfr_get(fid, "featureCount");
+                    if (fc == nullptr)
+                        gltfr_fail("EXT_mesh_features.featureIds entry has no featureCount");
+                    (void)gltfr_uint(*fc, "featureId.featureCount");
+                    std::string label;
+                    if (const JsonValue* lb = gltfr_get(fid, "label"))
+                        if (lb->IsString() && !lb->mString.empty())
+                            label = lb->mString;
+                    if (label.empty())
+                        label = std::to_string(fi);
+                    const std::string name = "gltf:feature_id:" + label;
+                    if (const JsonValue* attr = gltfr_get(fid, "attribute")) {
+                        const std::string akey =
+                            "_FEATURE_ID_" +
+                            std::to_string(gltfr_uint(*attr, "featureId.attribute"));
+                        consumed_attrs.insert(akey);
+                        const JsonValue* aref = attrs.Find(akey);
+                        if (aref == nullptr)
+                            gltfr_fail("EXT_mesh_features names missing attribute " + akey);
+                        if (rState.mpRead->WantsArray(name)) {
+                            const GltfrAccessor acc = accessor(akey, *aref);
+                            if (acc.mCount != nv || acc.mNumComp != 1)
+                                gltfr_fail("EXT_mesh_features attribute " + akey +
+                                           " must be one SCALAR per vertex");
+                            local.emplace(name, GltfrField{1, acc.mValues, false});
+                        }
+                    } else if (gltfr_get(fid, "texture") != nullptr) {
+                        if (rState.mWarned.insert("ext_mf_tex").second)
+                            log::warn("gltf: EXT_mesh_features texture feature IDs are skipped.");
+                        continue;
+                    } else {
+                        if (rState.mpRead->WantsArray(name)) {
+                            std::vector<double> implicit(nv);
+                            for (std::size_t i = 0; i < nv; ++i)
+                                implicit[i] = static_cast<double>(i);
+                            local.emplace(name, GltfrField{1, std::move(implicit), false});
+                        }
+                    }
+                    if (const JsonValue* pt = gltfr_get(fid, "propertyTable"))
+                        rState.mFeatureMeta.emplace(
+                            name + ":property_table",
+                            static_cast<std::int64_t>(gltfr_uint(*pt, "featureId.propertyTable")));
+                    if (const JsonValue* nf = gltfr_get(fid, "nullFeatureId"))
+                        rState.mFeatureMeta.emplace(
+                            name + ":null",
+                            static_cast<std::int64_t>(gltfr_uint(*nf, "featureId.nullFeatureId")));
+                }
+            }
+        }
+    }
+
+    // attributes
     if (rState.mWantData) {
         for (const auto& member : attrs.mMembers) {
-            if (member.mKey == "POSITION")
+            if (member.mKey == "POSITION" || consumed_attrs.count(member.mKey) > 0)
                 continue;
             if (!member.mValue.IsNumber())
                 continue;
             if (member.mKey.empty() || (member.mKey[0] != '_' && member.mKey != "COLOR_0" &&
                                         member.mKey != "NORMAL" && member.mKey != "TEXCOORD_0"))
                 continue;
-            const GltfrAccessor acc =
-                gltfr_read_accessor(rFile, rBuffers, gltfr_uint(member.mValue, member.mKey));
+            const GltfrAccessor acc = accessor(member.mKey, member.mValue);
             if (acc.mCount != nv)
                 gltfr_fail("attribute " + member.mKey + " does not have one value per vertex");
             const std::string name = gltfr_field_name(member.mKey, acc, static_cast<int>(mode));
@@ -170515,6 +172607,30 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
             if (!local.emplace(name, GltfrField{acc.mNumComp, std::move(values), false}).second &&
                 rState.mWarned.insert("dup:" + name).second)
                 log::warn("gltf: two attributes map to '{}'; the first is kept.", name);
+        }
+    }
+    // morph targets: POSITION displacements, turned like directions
+    if (rState.mWantData) {
+        const JsonValue* targets = gltfr_get(rPrim, "targets");
+        if (targets != nullptr && !targets->IsArray())
+            gltfr_fail("primitive.targets is not an array");
+        for (std::size_t k = 0; targets != nullptr && k < targets->mItems.size(); ++k) {
+            const JsonValue& target = gltfr_object(&targets->mItems[k], "primitive.targets");
+            const std::string name = "gltf:morph:" + std::to_string(k);
+            const JsonValue* tp = target.Find("POSITION");
+            if (tp == nullptr || !rState.mpRead->WantsArray(name))
+                continue;
+            const GltfrAccessor acc =
+                gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*tp, "targets.POSITION"));
+            if (acc.mNumComp != 3 || acc.mCount != nv)
+                gltfr_fail("a morph target's POSITION is not one VEC3 per vertex");
+            std::vector<double> delta(nv * 3);
+            for (std::size_t i = 0; i < nv; ++i)
+                for (std::size_t r = 0; r < 3; ++r)
+                    delta[i * 3 + r] = rWorld[r] * acc.mValues[i * 3] +
+                                       rWorld[4 + r] * acc.mValues[i * 3 + 1] +
+                                       rWorld[8 + r] * acc.mValues[i * 3 + 2] + 0.0;
+            local.emplace(name, GltfrField{3, std::move(delta), false});
         }
     }
     for (auto& [name, field] : local) {
@@ -170620,11 +172736,27 @@ void gltfr_walk(const GltfrFile& rFile, const GltfrBuffers& rBuffers, std::size_
         const JsonValue& m = gltfr_object(&meshes[mi], "meshes[" + std::to_string(mi) + "]");
         const JsonValue* name = gltfr_get(node, "name");
         const std::string region = name && name->IsString() ? name->mString : std::string();
+        std::size_t targets = 0;
         for (const JsonValue& prim : gltfr_list(m, "primitives")) {
-            if (gltfr_get(prim, "targets") != nullptr && rState.mWarned.insert("morph").second)
-                log::warn("gltf: morph targets are skipped.");
+            targets = std::max(targets, gltfr_list(prim, "targets").size());
             gltfr_primitive(rFile, rBuffers, gltfr_object(&prim, "primitive"), world, rOffset,
                             region, rState);
+        }
+        if (targets > 0 && (rState.mMorphNodes.empty() || rState.mMorphWeights.size() == targets)) {
+            // The node's weights override the mesh's; both default to zero.
+            const JsonValue* w = gltfr_get(node, "weights");
+            if (w == nullptr)
+                w = gltfr_get(m, "weights");
+            std::vector<double> weights(targets, 0.0);
+            if (w != nullptr)
+                weights = gltfr_numbers(*w, targets, "mesh.weights");
+            if (rState.mMorphNodes.empty())
+                rState.mMorphWeights = weights;
+            else if (weights != rState.mMorphWeights && rState.mWarned.insert("weights").second)
+                log::warn("gltf: meshes disagree on their morph weights; the first are kept.");
+            rState.mMorphNodes.insert(NodeIndex);
+        } else if (targets > 0 && rState.mWarned.insert("ntargets").second) {
+            log::warn("gltf: meshes disagree on their number of morph targets.");
         }
     }
     if (const JsonValue* children = gltfr_get(node, "children")) {
@@ -170636,6 +172768,381 @@ void gltfr_walk(const GltfrFile& rFile, const GltfrBuffers& rBuffers, std::size_
     }
 }
 
+struct GltfrSmComp {
+    DType mDtype = DType::Float64;
+    std::size_t mSize = 0;
+    bool mSigned = false;
+    bool mFloat = false;
+};
+
+bool gltfr_sm_comp_info(const std::string& rCompType, GltfrSmComp& rOut) {
+    if (rCompType == "INT8") {
+        rOut = {DType::Int8, 1, true, false};
+        return true;
+    }
+    if (rCompType == "UINT8") {
+        rOut = {DType::UInt8, 1, false, false};
+        return true;
+    }
+    if (rCompType == "INT16") {
+        rOut = {DType::Int16, 2, true, false};
+        return true;
+    }
+    if (rCompType == "UINT16") {
+        rOut = {DType::UInt16, 2, false, false};
+        return true;
+    }
+    if (rCompType == "INT32") {
+        rOut = {DType::Int32, 4, true, false};
+        return true;
+    }
+    if (rCompType == "UINT32") {
+        rOut = {DType::UInt32, 4, false, false};
+        return true;
+    }
+    if (rCompType == "INT64") {
+        rOut = {DType::Int64, 8, true, false};
+        return true;
+    }
+    if (rCompType == "UINT64") {
+        rOut = {DType::UInt64, 8, false, false};
+        return true;
+    }
+    if (rCompType == "FLOAT32") {
+        rOut = {DType::Float32, 4, true, true};
+        return true;
+    }
+    if (rCompType == "FLOAT64") {
+        rOut = {DType::Float64, 8, true, true};
+        return true;
+    }
+    return false;
+}
+
+std::size_t gltfr_sm_type_components(const std::string& rType) {
+    if (rType == "SCALAR")
+        return 1;
+    if (rType == "VEC2")
+        return 2;
+    if (rType == "VEC3")
+        return 3;
+    if (rType == "VEC4" || rType == "MAT2")
+        return 4;
+    if (rType == "MAT3")
+        return 9;
+    if (rType == "MAT4")
+        return 16;
+    return 0;
+}
+
+double gltfr_sm_read_scalar(const unsigned char* pSrc, const GltfrSmComp& rInfo, bool Normalized) {
+    auto load = [&](auto Dummy) {
+        decltype(Dummy) v{};
+        std::memcpy(&v, pSrc, sizeof(v));
+        return v;
+    };
+    double v = 0.0;
+    double norm_denom = 1.0;
+    switch (rInfo.mDtype) {
+        case DType::Int8:
+            v = static_cast<double>(load(std::int8_t{}));
+            norm_denom = 127.0;
+            break;
+        case DType::UInt8:
+            v = static_cast<double>(load(std::uint8_t{}));
+            norm_denom = 255.0;
+            break;
+        case DType::Int16:
+            v = static_cast<double>(load(std::int16_t{}));
+            norm_denom = 32767.0;
+            break;
+        case DType::UInt16:
+            v = static_cast<double>(load(std::uint16_t{}));
+            norm_denom = 65535.0;
+            break;
+        case DType::Int32:
+            v = static_cast<double>(load(std::int32_t{}));
+            norm_denom = 2147483647.0;
+            break;
+        case DType::UInt32:
+            v = static_cast<double>(load(std::uint32_t{}));
+            norm_denom = 4294967295.0;
+            break;
+        case DType::Int64:
+            v = static_cast<double>(load(std::int64_t{}));
+            norm_denom = 9223372036854775807.0;
+            break;
+        case DType::UInt64:
+            v = static_cast<double>(load(std::uint64_t{}));
+            norm_denom = 18446744073709551615.0;
+            break;
+        case DType::Float32:
+            v = static_cast<double>(load(float{}));
+            break;
+        case DType::Float64:
+            v = load(double{});
+            break;
+        default:
+            break;
+    }
+    if (Normalized && !rInfo.mFloat) {
+        v /= norm_denom;
+        if (rInfo.mSigned && v < -1.0)
+            v = -1.0;
+    }
+    return v;
+}
+
+std::vector<double> gltfr_sm_read_transform(const JsonValue* pProp, const JsonValue& rDef,
+                                            const char* pKey, std::size_t TotalComp,
+                                            double DefaultVal, bool& rHasAny) {
+    const JsonValue* v = pProp != nullptr ? gltfr_get(*pProp, pKey) : nullptr;
+    if (v == nullptr)
+        v = gltfr_get(rDef, pKey);
+    if (v == nullptr)
+        return std::vector<double>(TotalComp, DefaultVal);
+    rHasAny = true;
+    if (v->IsNumber())
+        return std::vector<double>(TotalComp, v->mNumber);
+    if (v->IsArray()) {
+        const auto nums =
+            gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
+        return nums;
+    }
+    gltfr_fail(std::string("EXT_structural_metadata ") + pKey + " must be a number or array");
+}
+
+void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& rBuffers,
+                                   const ReadOptions& rReadOptions, std::set<std::string>& rWarned,
+                                   Mesh& rMesh) {
+    const JsonValue* root_ext = gltfr_get(rFile.mRoot, "extensions");
+    if (root_ext == nullptr)
+        return;
+    const JsonValue* sm = root_ext->Find("EXT_structural_metadata");
+    if (sm == nullptr)
+        return;
+    const JsonValue& sm_obj = gltfr_object(sm, "EXT_structural_metadata");
+    const JsonValue* schema_val = gltfr_get(sm_obj, "schema");
+    if (schema_val == nullptr) {
+        if (gltfr_get(sm_obj, "schemaUri") != nullptr && rWarned.insert("ext_sm_uri").second)
+            log::warn("gltf: EXT_structural_metadata external schemaUri is skipped.");
+        return;
+    }
+    const JsonValue& schema = gltfr_object(schema_val, "EXT_structural_metadata.schema");
+    const JsonValue* classes_val = gltfr_get(schema, "classes");
+    const JsonValue* enums_val = gltfr_get(schema, "enums");
+    const auto& tables = gltfr_list(sm_obj, "propertyTables");
+    if (tables.empty() || classes_val == nullptr)
+        return;
+    const JsonValue& classes = gltfr_object(classes_val, "schema.classes");
+
+    for (std::size_t ti = 0; ti < tables.size(); ++ti) {
+        const JsonValue& table =
+            gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
+        const JsonValue* cls_val = gltfr_get(table, "class");
+        if (cls_val == nullptr || !cls_val->IsString())
+            gltfr_fail("EXT_structural_metadata propertyTable has no class");
+        const JsonValue* cnt_val = gltfr_get(table, "count");
+        if (cnt_val == nullptr)
+            gltfr_fail("EXT_structural_metadata propertyTable has no count");
+        const std::uint64_t count_u = gltfr_uint(*cnt_val, "propertyTable.count");
+        if (count_u > kGltfrMaxCount)
+            gltfr_fail("EXT_structural_metadata propertyTable count is too large");
+        const std::size_t count = static_cast<std::size_t>(count_u);
+        const JsonValue* cls_def_val = classes.Find(cls_val->mString);
+        if (cls_def_val == nullptr)
+            gltfr_fail("EXT_structural_metadata propertyTable references unknown class '" +
+                       cls_val->mString + "'");
+        const JsonValue& cls_def = gltfr_object(cls_def_val, "schema.classes." + cls_val->mString);
+        const JsonValue* cls_props_val = gltfr_get(cls_def, "properties");
+        const JsonValue* tbl_props_val = gltfr_get(table, "properties");
+        if (cls_props_val == nullptr || tbl_props_val == nullptr)
+            continue;
+        const JsonValue& cls_props = gltfr_object(cls_props_val, "class.properties");
+        const JsonValue& tbl_props = gltfr_object(tbl_props_val, "propertyTable.properties");
+
+        std::string table_label;
+        if (const JsonValue* nm = gltfr_get(table, "name"))
+            if (nm->IsString() && !nm->mString.empty())
+                table_label = nm->mString;
+        if (table_label.empty())
+            table_label = std::to_string(ti);
+
+        for (const auto& member : tbl_props.mMembers) {
+            const std::string& prop_name = member.mKey;
+            std::string field_key = "gltf:metadata:";
+            field_key.append(table_label).append(":").append(prop_name);
+            if (!rReadOptions.WantsArray(field_key))
+                continue;
+            const JsonValue* pdef_val = cls_props.Find(prop_name);
+            if (pdef_val == nullptr)
+                continue;
+            const JsonValue& pdef = gltfr_object(pdef_val, "class.properties." + prop_name);
+            const JsonValue& pval =
+                gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
+            const JsonValue* type_val = gltfr_get(pdef, "type");
+            if (type_val == nullptr || !type_val->IsString())
+                gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no type");
+            const std::string& ptype = type_val->mString;
+            const JsonValue* arr_flag = gltfr_get(pdef, "array");
+            const bool is_array = arr_flag != nullptr && arr_flag->IsBool() && arr_flag->mBool;
+            std::size_t arr_len = 1;
+            if (is_array) {
+                const JsonValue* acnt = gltfr_get(pdef, "count");
+                if (acnt == nullptr) {
+                    if (rWarned.insert("ext_sm_vararr").second)
+                        log::warn(
+                            "gltf: EXT_structural_metadata variable-length array properties are "
+                            "skipped.");
+                    continue;
+                }
+                const std::uint64_t al = gltfr_uint(*acnt, "property.count");
+                if (al == 0 || al > 1024)
+                    gltfr_fail("EXT_structural_metadata fixed array count is out of range");
+                arr_len = static_cast<std::size_t>(al);
+            }
+            const JsonValue* val_view_j = gltfr_get(pval, "values");
+            if (val_view_j == nullptr)
+                gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no values");
+            const std::uint64_t val_view = gltfr_uint(*val_view_j, "property.values");
+
+            if (ptype == "BOOLEAN") {
+                const std::size_t total = count * arr_len;
+                const std::size_t nbytes = (total + 7) / 8;
+                std::uint64_t stride = 0;
+                const unsigned char* src =
+                    gltfr_span(rFile, rBuffers, val_view, 0, 1, nbytes, stride, false);
+                std::vector<std::size_t> shape = arr_len == 1
+                                                     ? std::vector<std::size_t>{count}
+                                                     : std::vector<std::size_t>{count, arr_len};
+                NDArray out(DType::UInt8, shape);
+                auto* dst = out.As<std::uint8_t>();
+                for (std::size_t i = 0; i < total; ++i)
+                    dst[i] = static_cast<std::uint8_t>((src[i / 8] >> (i % 8)) & 1u);
+                rMesh.AddFieldData(field_key, std::move(out));
+                detail::set_bool_marker(rMesh, "field", field_key);
+                continue;
+            }
+            if (ptype == "STRING") {
+                if (is_array) {
+                    if (rWarned.insert("ext_sm_strarr").second)
+                        log::warn(
+                            "gltf: EXT_structural_metadata string-array properties are skipped.");
+                    continue;
+                }
+                const JsonValue* off_view_j = gltfr_get(pval, "stringOffsets");
+                if (off_view_j == nullptr)
+                    gltfr_fail("EXT_structural_metadata STRING property '" + prop_name +
+                               "' has no stringOffsets");
+                const std::uint64_t off_view = gltfr_uint(*off_view_j, "property.stringOffsets");
+                std::string off_type = "UINT32";
+                if (const JsonValue* ot = gltfr_get(pval, "stringOffsetType"))
+                    if (ot->IsString())
+                        off_type = ot->mString;
+                GltfrSmComp off_info;
+                if (!gltfr_sm_comp_info(off_type, off_info) || off_info.mSigned || off_info.mFloat)
+                    gltfr_fail("EXT_structural_metadata unsupported stringOffsetType '" + off_type +
+                               "'");
+                std::uint64_t ostride = 0;
+                const unsigned char* osrc = gltfr_span(rFile, rBuffers, off_view, 0, off_info.mSize,
+                                                       count + 1, ostride, false);
+                std::vector<std::uint64_t> offsets(count + 1);
+                for (std::size_t i = 0; i <= count; ++i) {
+                    const unsigned char* p = osrc + i * off_info.mSize;
+                    std::uint64_t v = 0;
+                    if (off_info.mSize == 1) {
+                        v = p[0];
+                    } else if (off_info.mSize == 2) {
+                        std::uint16_t u = 0;
+                        std::memcpy(&u, p, 2);
+                        v = u;
+                    } else if (off_info.mSize == 4) {
+                        std::uint32_t u = 0;
+                        std::memcpy(&u, p, 4);
+                        v = u;
+                    } else {
+                        std::memcpy(&v, p, 8);
+                    }
+                    if (i > 0 && v < offsets[i - 1])
+                        gltfr_fail("EXT_structural_metadata stringOffsets are not monotonic");
+                    offsets[i] = v;
+                }
+                const std::uint64_t total_bytes = offsets.back();
+                std::uint64_t vstride = 0;
+                const unsigned char* vsrc =
+                    gltfr_span(rFile, rBuffers, val_view, 0, 1, total_bytes, vstride, false);
+                std::vector<std::string> strings;
+                strings.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                    strings.emplace_back(reinterpret_cast<const char*>(vsrc + offsets[i]),
+                                         static_cast<std::size_t>(offsets[i + 1] - offsets[i]));
+                detail::set_field_strings(rMesh, field_key, strings);
+                continue;
+            }
+
+            std::size_t ncomp = 0;
+            std::string comp_type;
+            if (ptype == "ENUM") {
+                ncomp = 1;
+                comp_type = "UINT16";
+                const JsonValue* et = gltfr_get(pdef, "enumType");
+                if (et != nullptr && et->IsString() && enums_val != nullptr &&
+                    enums_val->IsObject()) {
+                    if (const JsonValue* edef = enums_val->Find(et->mString))
+                        if (const JsonValue* vt = gltfr_get(*edef, "valueType"))
+                            if (vt->IsString())
+                                comp_type = vt->mString;
+                }
+            } else {
+                ncomp = gltfr_sm_type_components(ptype);
+                if (ncomp == 0)
+                    gltfr_fail("EXT_structural_metadata unsupported property type '" + ptype + "'");
+                const JsonValue* ct = gltfr_get(pdef, "componentType");
+                if (ct == nullptr || !ct->IsString())
+                    gltfr_fail("EXT_structural_metadata property '" + prop_name +
+                               "' has no componentType");
+                comp_type = ct->mString;
+            }
+            GltfrSmComp info;
+            if (!gltfr_sm_comp_info(comp_type, info))
+                gltfr_fail("EXT_structural_metadata unsupported componentType '" + comp_type + "'");
+            const std::size_t total_comp = ncomp * arr_len;
+            const std::size_t elem_bytes = total_comp * info.mSize;
+            std::uint64_t stride = 0;
+            const unsigned char* src =
+                gltfr_span(rFile, rBuffers, val_view, 0, elem_bytes, count, stride, false);
+            std::vector<std::size_t> shape = total_comp == 1
+                                                 ? std::vector<std::size_t>{count}
+                                                 : std::vector<std::size_t>{count, total_comp};
+            const JsonValue* norm_j = gltfr_get(pdef, "normalized");
+            const bool normalized =
+                norm_j != nullptr && norm_j->IsBool() && norm_j->mBool && !info.mFloat;
+            bool has_scale = false;
+            bool has_offset = false;
+            const std::vector<double> scale =
+                gltfr_sm_read_transform(&pval, pdef, "scale", total_comp, 1.0, has_scale);
+            const std::vector<double> offset =
+                gltfr_sm_read_transform(&pval, pdef, "offset", total_comp, 0.0, has_offset);
+            if (!normalized && !has_scale && !has_offset) {
+                NDArray out(info.mDtype, shape);
+                if (count * elem_bytes > 0)
+                    std::memcpy(out.Data(), src, count * elem_bytes);
+                rMesh.AddFieldData(field_key, std::move(out));
+            } else {
+                NDArray out(DType::Float64, shape);
+                auto* dst = out.As<double>();
+                for (std::size_t i = 0; i < count; ++i)
+                    for (std::size_t c = 0; c < total_comp; ++c) {
+                        const double v = gltfr_sm_read_scalar(
+                            src + (i * total_comp + c) * info.mSize, info, normalized);
+                        dst[i * total_comp + c] = v * scale[c] + offset[c];
+                    }
+                rMesh.AddFieldData(field_key, std::move(out));
+            }
+        }
+    }
+}
+
 }  // namespace
 
 Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
@@ -170644,27 +173151,23 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
     for (const JsonValue& ext : gltfr_list(file.mRoot, "extensionsRequired")) {
         if (!ext.IsString())
             continue;
-        if (ext.mString == "KHR_draco_mesh_compression" || ext.mString == "EXT_meshopt_compression")
-            gltfr_fail(ext.mString + " is not supported");
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+        if (ext.mString == "KHR_draco_mesh_compression")
+            gltfr_fail(
+                "KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+        if (ext.mString == "EXT_meshopt_compression")
+            gltfr_fail(
+                "EXT_meshopt_compression needs a build with meshoptimizer "
+                "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+#endif
     }
     const GltfrBuffers buffers = gltfr_buffers(file);
 
     GltfrState state;
     state.mWantData = rReadOptions.WantsAnyData();
     state.mpRead = &rReadOptions;
-
-    std::vector<std::string> skipped;
-    for (const char* key : {"animations", "skins"})
-        if (!gltfr_list(file.mRoot, key).empty())
-            skipped.emplace_back(key);
-    if (gltfr_list(file.mRoot, "images").size() > 1)
-        skipped.emplace_back("images beyond the first");
-    if (!skipped.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < skipped.size(); ++i)
-            joined += (i ? ", " : "") + skipped[i];
-        log::warn("gltf: {} are skipped.", joined);
-    }
 
     // The scene's roots.
     const auto& nodes = gltfr_list(file.mRoot, "nodes");
@@ -170703,6 +173206,93 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
                            shift, offset, visited, state);
         } else {
             gltfr_walk(file, buffers, root, gltfr_identity(), offset, visited, state);
+        }
+    }
+
+    // The morph weights animation: the first sampler driving a morphed node's
+    // weights; every other channel (node transforms, skins) is skipped.
+    std::vector<double> anim_times, anim_weights;
+    bool other_channels = false;
+    for (const JsonValue& anim : gltfr_list(file.mRoot, "animations")) {
+        const JsonValue& a = gltfr_object(&anim, "animation");
+        for (const JsonValue& ch : gltfr_list(a, "channels")) {
+            const JsonValue& channel = gltfr_object(&ch, "animation.channel");
+            const JsonValue& target = gltfr_object(gltfr_get(channel, "target"), "channel.target");
+            const JsonValue* path = gltfr_get(target, "path");
+            const JsonValue* node = gltfr_get(target, "node");
+            const bool weights = path != nullptr && path->IsString() &&
+                                 path->mString == "weights" && node != nullptr &&
+                                 state.mMorphNodes.count(static_cast<std::size_t>(
+                                     gltfr_uint(*node, "channel.target.node"))) > 0;
+            if (!weights || !state.mWantData) {
+                other_channels = true;
+                continue;
+            }
+            if (!anim_times.empty())
+                continue;
+            const JsonValue* sv = gltfr_get(channel, "sampler");
+            if (sv == nullptr)
+                gltfr_fail("an animation channel has no sampler");
+            const auto& samplers = gltfr_list(a, "samplers");
+            const std::uint64_t si = gltfr_uint(*sv, "channel.sampler");
+            if (si >= samplers.size())
+                gltfr_fail("an animation sampler index is out of range");
+            const JsonValue& sampler = gltfr_object(&samplers[si], "animation.sampler");
+            const JsonValue* in = gltfr_get(sampler, "input");
+            const JsonValue* out = gltfr_get(sampler, "output");
+            if (in == nullptr || out == nullptr)
+                gltfr_fail("an animation sampler has no input or output");
+            const JsonValue* interp = gltfr_get(sampler, "interpolation");
+            const std::string how =
+                interp != nullptr && interp->IsString() ? interp->mString : std::string("LINEAR");
+            const GltfrAccessor ti =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*in, "sampler.input"));
+            const GltfrAccessor to =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*out, "sampler.output"));
+            const std::size_t nk = state.mMorphWeights.size();
+            const std::size_t per = how == "CUBICSPLINE" ? 3 : 1;
+            if (ti.mNumComp != 1 || to.mNumComp != 1 || to.mCount != ti.mCount * nk * per)
+                gltfr_fail("a weights animation does not hold one weight per target and key time");
+            if (how != "LINEAR")
+                log::warn("gltf: a {} weights animation is read as its key values.", how);
+            anim_times = ti.mValues;
+            for (std::size_t i = 0; i < ti.mCount; ++i)
+                for (std::size_t k = 0; k < nk; ++k)
+                    anim_weights.push_back(to.mValues[(i * per + (per == 3 ? 1 : 0)) * nk + k]);
+        }
+    }
+    std::vector<std::string> skipped;
+    if (other_channels)
+        skipped.emplace_back("animations");
+    if (!gltfr_list(file.mRoot, "skins").empty())
+        skipped.emplace_back("skins");
+    if (gltfr_list(file.mRoot, "images").size() > 1)
+        skipped.emplace_back("images beyond the first");
+    if (!skipped.empty()) {
+        std::string joined;
+        for (std::size_t i = 0; i < skipped.size(); ++i)
+            joined += (i ? ", " : "") + skipped[i];
+        log::warn("gltf: {} are skipped.", joined);
+    }
+
+    // Evaluate morph animation weights for the requested time_step (if any).
+    std::size_t active_step = 0;
+    if (!anim_times.empty()) {
+        active_step = rReadOptions.ResolveTimeStep(anim_times.size());
+        const std::size_t nk = state.mMorphWeights.size();
+        const std::size_t nverts = state.mPoints.size() / 3;
+        for (std::size_t k = 0; k < nk; ++k) {
+            const double w = anim_weights[active_step * nk + k];
+            if (w == 0.0)
+                continue;
+            const auto it = state.mFields.find("gltf:morph:" + std::to_string(k));
+            if (it == state.mFields.end() || it->second.mDropped || it->second.mNumComp != 3)
+                continue;
+            for (std::size_t i = 0; i < nverts * 3; ++i) {
+                const double d = it->second.mData[i];
+                if (std::isfinite(d))
+                    state.mPoints[i] = (state.mPoints[i] + w * d) + 0.0;
+            }
         }
     }
 
@@ -170774,9 +173364,52 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         std::copy(ids.begin(), ids.end(), arr.As<std::int64_t>());
         mesh.AddRegion(Region(name, RegionKind::Cell, std::move(arr)));
     }
-    if (state.mWantData)
+    if (state.mWantData) {
         gltfr_add_texture(file, buffers, mesh);
+        for (const auto& [k, v] : state.mFeatureMeta) {
+            if (!rReadOptions.WantsArray(k))
+                continue;
+            NDArray arr(DType::Int64, {1});
+            arr.As<std::int64_t>()[0] = v;
+            mesh.AddFieldData(k, std::move(arr));
+        }
+        gltfr_add_structural_metadata(file, buffers, rReadOptions, state.mWarned, mesh);
+    }
+    if (state.mWantData && !state.mMorphNodes.empty()) {
+        const std::size_t nk = state.mMorphWeights.size();
+        NDArray weights(DType::Float64, {nk});
+        std::copy(state.mMorphWeights.begin(), state.mMorphWeights.end(), weights.As<double>());
+        mesh.AddFieldData("gltf:morph:weights", std::move(weights));
+        if (!anim_times.empty()) {
+            NDArray times(DType::Float64, {anim_times.size()});
+            std::copy(anim_times.begin(), anim_times.end(), times.As<double>());
+            mesh.AddFieldData("gltf:morph:times", std::move(times));
+            NDArray table(DType::Float64, {anim_times.size(), nk});
+            std::copy(anim_weights.begin(), anim_weights.end(), table.As<double>());
+            mesh.AddFieldData("gltf:morph:animation", std::move(table));
+            if (rReadOptions.WantsArray("meshio:time")) {
+                NDArray t(DType::Float64, {1});
+                t.As<double>()[0] = anim_times[active_step];
+                mesh.AddFieldData("meshio:time", std::move(t));
+            }
+        }
+    }
     return mesh;
+}
+
+MeshMetadata read_gltf_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    ReadOptions full = rOptions;
+    full.mMetadataOnly = false;
+    const Mesh mesh = read_gltf(rPath, GltfReadOptions{}, full);
+    MeshMetadata meta = metadata_from_mesh(mesh);
+    meta.mFormat = "gltf";
+    meta.mFellBackToFullRead = true;
+    if (mesh.HasFieldData("gltf:morph:times")) {
+        const NDArray& times = mesh.FieldData("gltf:morph:times");
+        const auto* p = times.As<double>();
+        meta.mTimeValues.assign(p, p + times.Size());
+    }
+    return meta;
 }
 
 }  // namespace meshioplusplus
@@ -172110,9 +174743,14 @@ GmshEntities41 read_entities_41(GmshCursor& rCur, bool is_ascii, int data_size,
     return out;
 }
 
+/// `rParams` gets the parametric coordinates of the nodes of parametric blocks (`u`
+/// on a curve, `u v` on a surface, `u v w` in a volume: as many as the entity's
+/// dimension), three per node in file order, NaN where a node has fewer; it stays
+/// empty when no block is parametric.
 void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoints,
                    std::vector<std::int64_t>& rTags,
-                   std::vector<std::array<std::int64_t, 2>>& rDimTags, bool version40) {
+                   std::vector<std::array<std::int64_t, 2>>& rDimTags, bool version40,
+                   std::vector<double>& rParams) {
     auto rd_size = [&]() -> std::int64_t {
         return is_ascii ? rCur.next_int() : static_cast<std::int64_t>(rCur.read_uint(data_size));
     };
@@ -172147,14 +174785,47 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
             if (dim < 0 || dim > 3)
                 throw ReadError("Gmsh: node entity dimension outside 0..3");
         }
-        int parametric = rd_int();
-        if (parametric != 0)
-            throw ReadError("parametric Gmsh nodes not supported");
+        const int parametric = rd_int();
+        if (parametric != 0 && parametric != 1)
+            throw ReadError("Gmsh: a node block's parametric flag is not 0 or 1");
+        if (parametric && version40)
+            throw ReadError("Gmsh: parametric nodes are read in MSH 4.1 files, not 4.0");
+        // A parametric node carries as many parameters as its entity's dimension.
+        const std::size_t nparam = parametric ? static_cast<std::size_t>(dim) : 0;
+        if (nparam > 3)
+            throw ReadError("Gmsh: node entity dimension outside 0..3");
         std::int64_t nb = rCur.count(rd_size());
         const std::size_t nbz = static_cast<std::size_t>(nb);
         if (idx + nbz > static_cast<std::size_t>(num_nodes))
             throw ReadError("Gmsh: $Nodes blocks hold more nodes than declared");
-        if (version40) {
+        const auto rd_params = [&](std::size_t Node) {
+            if (rParams.empty())
+                rParams.assign(static_cast<std::size_t>(num_nodes) * 3,
+                               std::numeric_limits<double>::quiet_NaN());
+            for (std::size_t c = 0; c < nparam; ++c)
+                rParams[(Node * 3) + c] = rd_dbl();
+        };
+        if (nparam > 0) {
+            // Parametric blocks go through the serial reads: each node's record is
+            // longer than the bulk paths below assume.
+            if (!is_ascii)
+                rCur.need(nbz * ((version40 ? 4 : static_cast<std::size_t>(data_size)) +
+                                 ((3 + nparam) * 8)));
+            if (!version40)
+                for (std::size_t i = 0; i < nbz; ++i)
+                    rTags[idx + i] = rd_size() - 1;
+            for (std::size_t i = 0; i < nbz; ++i) {
+                if (version40) {
+                    const std::int64_t tag = rd_int();
+                    if (tag < 1)
+                        throw ReadError("Gmsh: a node tag below 1");
+                    rTags[idx + i] = tag - 1;
+                }
+                for (std::size_t c = 0; c < 3; ++c)
+                    pp[(idx + i) * 3 + c] = rd_dbl();
+                rd_params(idx + i);
+            }
+        } else if (version40) {
             // 4.0 interleaves int32 tags with coordinates, rather than
             // storing the two separate lists introduced by 4.1.
             if (!is_ascii)
@@ -172364,6 +175035,7 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
     NDArray points(DType::Float64, {0, 3});
     std::vector<std::int64_t> point_tags;
     std::vector<std::array<std::int64_t, 2>> dim_tags;
+    std::vector<double> params;  // gmsh:parametric, when a node block is parametric
     std::vector<E41> eblocks;
     GmshEntities41 entities;
     bool have_entities = false;
@@ -172385,7 +175057,8 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             entities = read_entities_41(rCur, is_ascii, data_size, version40);
             have_entities = true;
         } else if (env == "Nodes")
-            read_nodes_41(rCur, is_ascii, data_size, points, point_tags, dim_tags, version40);
+            read_nodes_41(rCur, is_ascii, data_size, points, point_tags, dim_tags, version40,
+                          params);
         else if (env == "Elements")
             read_elements_41(rCur, is_ascii, data_size, eblocks,
                              have_entities ? &entities : nullptr, version40);
@@ -172466,6 +175139,12 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             dt.As<std::int64_t>()[i * 2 + 1] = dim_tags[i][1];
         });
         mesh.AddPointData("gmsh:dim_tags", std::move(dt));
+    }
+    // The parametric coordinates of the nodes of parametric blocks (Mesh.SaveParametric).
+    if (!params.empty() && rOpts.WantsAnyData() && rOpts.WantsArray("gmsh:parametric")) {
+        NDArray pa(DType::Float64, {params.size() / 3, 3});
+        std::memcpy(pa.Data(), params.data(), params.size() * sizeof(double));
+        mesh.AddPointData("gmsh:parametric", std::move(pa));
     }
 
     // Every element node must name a node the file defined.
@@ -172611,13 +175290,15 @@ void gmsh_scan_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, GmshMeta
     // Binary: advance by the exact payload size instead of scanning, since raw
     // bytes could otherwise contain anything that looks like a terminator.
     for (std::int64_t b = 0; b < num_blocks; ++b) {
-        rCur.read_i32();  // dim
+        const int dim = rCur.read_i32();
         rCur.read_i32();  // entity tag
-        rCur.read_i32();  // parametric
+        const int parametric = rCur.read_i32();
+        const std::size_t nparam =
+            parametric == 1 && dim >= 0 && dim <= 3 ? static_cast<std::size_t>(dim) : 0;
         const auto in_block = static_cast<std::size_t>(
             rCur.count(static_cast<std::int64_t>(rCur.read_uint(data_size))));
         rCur.skip(in_block * static_cast<std::size_t>(data_size));
-        rCur.skip(in_block * 3u * 8u);
+        rCur.skip(in_block * (3u + nparam) * 8u);
     }
     rCur.skip_to_end("Nodes");
 }
@@ -174366,8 +177047,16 @@ void GmshSeriesWriter::Finalize() {
 // System includes
 #include <ctime>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
+#include <cctype>
+#include <set>
+#include <functional>
+#include <array>
+#include <limits>
+#include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -174377,11 +177066,332 @@ namespace meshioplusplus {
 
 namespace {
 
-const std::unordered_map<std::string, std::string>& h5m_to_meshio() {
-    static const std::unordered_map<std::string, std::string> m = {
-        {"Edge2", "line"}, {"Hex8", "hexahedron"}, {"Prism6", "wedge"}, {"Pyramid5", "pyramid"},
-        {"Quad4", "quad"}, {"Tri3", "triangle"},   {"Tet4", "tetra"}};
-    return m;
+// An element group of a MOAB file: MOAB names it after its entity type and node
+// count (`WriteHDF5`'s "%s%d"), and tags it with the type's enum value.
+struct H5mType {
+    const char* mGroup;
+    const char* mMeshio;
+    int mEnum;
+};
+// Twin of `_TYPES` in h5m/_h5m.py.
+constexpr H5mType kH5mTypes[] = {
+    {"Edge2", "line", 1},         {"Edge3", "line3", 1},        {"Tri3", "triangle", 2},
+    {"Tri6", "triangle6", 2},     {"Tri7", "triangle7", 2},     {"Quad4", "quad", 3},
+    {"Quad8", "quad8", 3},        {"Quad9", "quad9", 3},        {"Tet4", "tetra", 5},
+    {"Tet10", "tetra10", 5},      {"Pyramid5", "pyramid", 6},   {"Pyramid13", "pyramid13", 6},
+    {"Prism6", "wedge", 7},       {"Prism15", "wedge15", 7},    {"Hex8", "hexahedron", 9},
+    {"Hex20", "hexahedron20", 9}, {"Hex27", "hexahedron27", 9},
+};
+
+const H5mType* h5m_type_of_group(const std::string& rGroup) {
+    for (const H5mType& t : kH5mTypes)
+        if (rGroup == t.mGroup)
+            return &t;
+    return nullptr;
+}
+
+const H5mType* h5m_type_of_meshio(std::string_view Type) {
+    for (const H5mType& t : kH5mTypes)
+        if (Type == t.mMeshio)
+            return &t;
+    return nullptr;
+}
+
+/// `rConn` (any integer dtype) shifted by @p Shift and gathered through @p pOrder
+/// (`nullptr`: unchanged), in the same dtype.
+NDArray h5m_shift_conn(const NDArray& rConn, std::int64_t Shift, const std::vector<int>* pOrder,
+                       bool Reading) {
+    NDArray out(rConn.Dtype(), rConn.Shape());
+    const std::size_t k = rConn.Ndim() >= 2 ? rConn.Shape()[1] : 1;
+    const std::size_t n = k ? rConn.Size() / k : 0;
+    const auto run = [&]<class T>() {
+        const T* src = rConn.As<T>();
+        T* dst = out.As<T>();
+        for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t c = 0; c < k; ++c) {
+                const std::size_t from = pOrder ? static_cast<std::size_t>((*pOrder)[c]) : c;
+                dst[(r * k) + c] =
+                    static_cast<T>(static_cast<std::int64_t>(src[(r * k) + from]) + Shift);
+            }
+    };
+    if (rConn.Size() == 0)
+        return out;
+    switch (rConn.Dtype()) {
+        case DType::Int32:
+            run.template operator()<std::int32_t>();
+            break;
+        case DType::Int64:
+            run.template operator()<std::int64_t>();
+            break;
+        case DType::UInt32:
+            run.template operator()<std::uint32_t>();
+            break;
+        case DType::UInt64:
+            run.template operator()<std::uint64_t>();
+            break;
+        default:
+            if (Reading)
+                throw ReadError("H5M: unexpected connectivity dtype");
+            throw WriteError("H5M: unexpected connectivity dtype");
+    }
+    return out;
+}
+
+/// The registry entry `tstt/tags/<name>` of a dense tag: its committed datatype and
+/// `class = 2` (mhdf_DENSE_TYPE). A tag written on nodes and elements has one entry.
+void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& rArr) {
+    if (h5::exists(TsttTags, rName))
+        return;
+    h5::Hid g = h5::create_group(TsttTags, rName);
+    h5::Hid t = [&]() -> h5::Hid {
+        if (rArr.Ndim() >= 2) {
+            hsize_t k = rArr.Shape()[1];
+            return {H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose};
+        }
+        return {H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose};
+    }();
+    H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    h5::write_attr_int(g, "class", 2);
+}
+
+/// A zero-filled array of @p Rows rows of @p Dt, each row shaped as @p Shape's
+/// trailing dimensions.
+NDArray h5m_zero_rows(DType Dt, std::vector<std::size_t> Shape, std::size_t Rows) {
+    if (Shape.empty())
+        Shape.push_back(Rows);
+    else
+        Shape[0] = Rows;
+    NDArray out(Dt, Shape);
+    if (out.Size() > 0)
+        std::memset(out.Data(), 0, out.Nbytes());
+    return out;
+}
+
+// --- sets as regions ------------------------------------------------------------
+
+/// One element group's handles: the first, how many, and the global cell index
+/// of its first cell in the mesh read.
+struct H5mBlockRange {
+    std::int64_t mFirst;
+    std::int64_t mCount;
+    std::int64_t mOffset;
+};
+
+std::vector<std::int64_t> h5m_ints(hid_t Loc, const std::string& rName) {
+    std::vector<std::int64_t> out;
+    if (!h5::exists(Loc, rName))
+        return out;
+    const NDArray a = h5::read_dataset(Loc, rName);
+    const detail::Int64View v(a);
+    out.resize(a.Size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = v[i];
+    return out;
+}
+
+/// A sparse set tag (`tstt/tags/<name>/id_list` and `values`) as handle -> value:
+/// a string for an opaque or fixed-string tag (cut at its first NUL), else the
+/// first number, printed. Twin of `_sparse_tag`.
+std::map<std::int64_t, std::string> h5m_sparse_tag(hid_t Tags, const std::string& rName,
+                                                   std::map<std::int64_t, std::int64_t>* pInts) {
+    std::map<std::int64_t, std::string> out;
+    if (!h5::exists(Tags, rName))
+        return out;
+    h5::Hid g = h5::open_group(Tags, rName);
+    if (!h5::exists(g, "id_list") || !h5::exists(g, "values"))
+        return out;
+    const std::vector<std::int64_t> ids = h5m_ints(g, "id_list");
+    h5::Hid d(H5Dopen2(g, "values", H5P_DEFAULT), H5Dclose);
+    h5::Hid type(H5Dget_type(d), H5Tclose);
+    const H5T_class_t cls = H5Tget_class(type);
+    if (cls == H5T_OPAQUE || cls == H5T_STRING) {
+        const std::size_t width = H5Tget_size(type);
+        h5::Hid space(H5Dget_space(d), H5Sclose);
+        const auto n = static_cast<std::size_t>(H5Sget_simple_extent_npoints(space));
+        if (width == 0 || n != ids.size() || H5Tis_variable_str(type) > 0)
+            return out;
+        std::vector<char> buf(n * width);
+        if (H5Dread(d, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
+            throw ReadError("H5M: cannot read the values of tag " + rName);
+        for (std::size_t i = 0; i < n; ++i) {
+            const char* at = buf.data() + (i * width);
+            out[ids[i]] = std::string(at, strnlen(at, width));
+        }
+        return out;
+    }
+    const std::vector<std::int64_t> values = h5m_ints(g, "values");
+    if (values.size() < ids.size() || ids.empty())
+        return out;
+    const std::size_t per = values.size() / ids.size();
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        out[ids[i]] = std::to_string(values[i * per]);
+        if (pInts)
+            (*pInts)[ids[i]] = values[i * per];
+    }
+    return out;
+}
+
+/// The `tstt/sets` of a MOAB file as regions: a DAGMC geometry set by its
+/// `CATEGORY` (`dagmc:<category>:<GLOBAL_ID>`; a volume holds its child surfaces'
+/// cells), a group by its `NAME` (the cells of its member sets), and a set
+/// tagged `MATERIAL_SET`, `NEUMANN_SET` or `DIRICHLET_SET` as
+/// `<tag lowercase>:<value>`. Twin of `_set_regions` in `h5m/_h5m.py`.
+std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int64_t NumPoints,
+                                    const std::vector<H5mBlockRange>& rBlocks) {
+    std::vector<Region> regions;
+    if (!h5::exists(Tstt, "sets") || !h5::exists(Tstt, "sets/list"))
+        return regions;
+    h5::Hid sets = h5::open_group(Tstt, "sets");
+    const std::vector<std::int64_t> table = h5m_ints(sets, "list");
+    const std::size_t nsets = table.size() / 4;
+    if (nsets == 0)
+        return regions;
+    std::int64_t set_start = 0;
+    {
+        h5::Hid list(H5Dopen2(sets, "list", H5P_DEFAULT), H5Dclose);
+        if (h5::has_attr(list, "start_id"))
+            set_start = h5::read_attr_int(list, "start_id");
+    }
+    const std::vector<std::int64_t> contents = h5m_ints(sets, "contents");
+    const std::vector<std::int64_t> children = h5m_ints(sets, "children");
+    const auto span = [&](std::size_t Column, std::size_t K) {
+        const std::int64_t lo = K ? table[((K - 1) * 4) + Column] + 1 : 0;
+        return std::make_pair(lo, table[(K * 4) + Column] + 1);
+    };
+    struct Direct {
+        std::vector<std::int64_t> mPoints, mCells, mSets;
+    };
+    std::vector<Direct> direct(nsets);
+    for (std::size_t k = 0; k < nsets; ++k) {
+        const auto [lo, hi] = span(0, k);
+        if (lo > hi || hi > static_cast<std::int64_t>(contents.size()) || lo < 0)
+            throw ReadError("H5M: set " + std::to_string(set_start + static_cast<std::int64_t>(k)) +
+                            " names contents outside the file");
+        std::vector<std::int64_t> hs;
+        if (table[(k * 4) + 3] & 0x8) {  // mhdf_SET_RANGE_BIT: (start, count) pairs
+            for (std::int64_t i = lo; i + 1 < hi; i += 2) {
+                const std::int64_t first = contents[static_cast<std::size_t>(i)];
+                const std::int64_t count = contents[static_cast<std::size_t>(i + 1)];
+                if (count < 0 || count > (std::int64_t{1} << 40))
+                    throw ReadError("H5M: a set's range is implausible");
+                for (std::int64_t h = first; h < first + count; ++h)
+                    hs.push_back(h);
+            }
+        } else {
+            hs.assign(contents.begin() + lo, contents.begin() + hi);
+        }
+        Direct& d = direct[k];
+        for (const std::int64_t h : hs) {
+            if (h >= NodeStart && h < NodeStart + NumPoints) {
+                d.mPoints.push_back(h - NodeStart);
+            } else if (h >= set_start && h < set_start + static_cast<std::int64_t>(nsets)) {
+                d.mSets.push_back(h - set_start);
+            } else {
+                for (const H5mBlockRange& b : rBlocks)
+                    if (h >= b.mFirst && h < b.mFirst + b.mCount)
+                        d.mCells.push_back(h - b.mFirst + b.mOffset);
+            }
+        }
+    }
+    std::map<std::int64_t, std::string> category, name;
+    std::array<std::map<std::int64_t, std::int64_t>, 3> cubit;
+    static constexpr const char* cubit_names[3][2] = {{"MATERIAL_SET", "material_set"},
+                                                      {"NEUMANN_SET", "neumann_set"},
+                                                      {"DIRICHLET_SET", "dirichlet_set"}};
+    if (h5::exists(Tstt, "tags")) {
+        h5::Hid tags = h5::open_group(Tstt, "tags");
+        category = h5m_sparse_tag(tags, "CATEGORY", nullptr);
+        name = h5m_sparse_tag(tags, "NAME", nullptr);
+        for (std::size_t c = 0; c < 3; ++c)
+            h5m_sparse_tag(tags, cubit_names[c][0], &cubit[c]);
+    }
+    std::vector<std::int64_t> gid(nsets, -1);
+    if (h5::exists(sets, "tags/GLOBAL_ID")) {
+        h5::Hid stags = h5::open_group(sets, "tags");
+        const std::vector<std::int64_t> ids = h5m_ints(stags, "GLOBAL_ID");
+        for (std::size_t k = 0; k < nsets && k < ids.size(); ++k)
+            gid[k] = ids[k];
+    }
+    const auto category_of = [&](std::size_t K) -> std::string {
+        const auto it = category.find(set_start + static_cast<std::int64_t>(K));
+        return it == category.end() ? std::string() : it->second;
+    };
+    std::function<void(std::size_t, std::set<std::size_t>&, std::set<std::int64_t>&)> cells_of =
+        [&](std::size_t K, std::set<std::size_t>& rSeen, std::set<std::int64_t>& rOut) {
+            if (!rSeen.insert(K).second)
+                return;
+            rOut.insert(direct[K].mCells.begin(), direct[K].mCells.end());
+            std::vector<std::int64_t> subs = direct[K].mSets;
+            if (category_of(K) == "Volume") {
+                const auto [lo, hi] = span(1, K);
+                for (std::int64_t i = std::max<std::int64_t>(lo, 0);
+                     i < hi && i < static_cast<std::int64_t>(children.size()); ++i) {
+                    const std::int64_t c = children[static_cast<std::size_t>(i)] - set_start;
+                    if (c >= 0 && c < static_cast<std::int64_t>(nsets))
+                        subs.push_back(c);
+                }
+            }
+            for (const std::int64_t c : subs)
+                cells_of(static_cast<std::size_t>(c), rSeen, rOut);
+        };
+    const auto make = [](const std::string& rName, RegionKind Kind, int Dim, std::int64_t Tag,
+                         const std::set<std::int64_t>& rEntries) {
+        NDArray a(DType::Int64, {rEntries.size()});
+        std::copy(rEntries.begin(), rEntries.end(), a.As<std::int64_t>());
+        return Region(rName, Kind, Dim, Tag, std::move(a));
+    };
+    const auto points_of = [&](std::size_t K) {
+        std::set<std::int64_t> out(direct[K].mPoints.begin(), direct[K].mPoints.end());
+        for (const std::int64_t c : direct[K].mSets)
+            out.insert(direct[static_cast<std::size_t>(c)].mPoints.begin(),
+                       direct[static_cast<std::size_t>(c)].mPoints.end());
+        return out;
+    };
+    static const std::map<std::string, int> geom_dim = {
+        {"Vertex", 0}, {"Curve", 1}, {"Surface", 2}, {"Volume", 3}};
+    for (std::size_t k = 0; k < nsets; ++k) {
+        const std::int64_t handle = set_start + static_cast<std::int64_t>(k);
+        const std::string cat = category_of(k);
+        const auto geom = geom_dim.find(cat);
+        std::string lower = cat;
+        for (char& ch : lower)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (geom != geom_dim.end()) {
+            const std::string label = "dagmc:" + lower + ":" + std::to_string(gid[k]);
+            if (geom->second == 0) {
+                regions.push_back(make(label, RegionKind::Point, 0, gid[k], points_of(k)));
+            } else {
+                std::set<std::size_t> seen;
+                std::set<std::int64_t> cells;
+                cells_of(k, seen, cells);
+                regions.push_back(make(label, RegionKind::Cell, geom->second, gid[k], cells));
+            }
+        } else if (cat == "Group" || (cat.empty() && name.count(handle))) {
+            const auto it = name.find(handle);
+            const std::string label =
+                it != name.end() ? it->second : "group:" + std::to_string(gid[k]);
+            std::set<std::size_t> seen;
+            std::set<std::int64_t> cells;
+            cells_of(k, seen, cells);
+            regions.push_back(make(label, RegionKind::Cell, -1, gid[k], cells));
+        }
+        for (std::size_t c = 0; c < 3; ++c) {
+            const auto it = cubit[c].find(handle);
+            if (it == cubit[c].end())
+                continue;
+            const std::string label =
+                std::string(cubit_names[c][1]) + ":" + std::to_string(it->second);
+            if (c == 2) {
+                regions.push_back(make(label, RegionKind::Point, -1, it->second, points_of(k)));
+            } else {
+                std::set<std::size_t> seen;
+                std::set<std::int64_t> cells;
+                cells_of(k, seen, cells);
+                regions.push_back(make(label, RegionKind::Cell, -1, it->second, cells));
+            }
+        }
+    }
+    return regions;
 }
 
 // The MOAB element-type enum (h5py's special_dtype(enum=...)).
@@ -174472,37 +177482,91 @@ Mesh read_h5m(const std::string& rPath) {
             mesh.AddPointData(name, h5::read_dataset(tags, name));
     }
 
+    std::vector<H5mBlockRange> block_ranges;
     if (h5::exists(tstt, "elements")) {
         h5::Hid elements = h5::open_group(tstt, "elements");
-        for (const std::string& h5m_type : h5::group_links(elements)) {
-            auto it = h5m_to_meshio().find(h5m_type);
-            if (it == h5m_to_meshio().end())
-                throw ReadError("H5M: unknown element type " + h5m_type);
-            h5::Hid g = h5::open_group(elements, h5m_type);
-            NDArray conn = h5::read_dataset(g, "connectivity");
+        // Dense element tags, per block in block order: a tag one block lacks is
+        // zero there (MOAB's default value is not read).
+        std::vector<std::map<std::string, NDArray>> block_tags;
+        std::vector<std::size_t> block_rows;
+        std::map<std::string, std::pair<DType, std::vector<std::size_t>>> first_of;
+        // Blocks in MOAB's handle order (each connectivity's start_id), which is the
+        // order a writer gave them; a group without one comes last, by name.
+        std::vector<std::pair<std::int64_t, std::string>> groups;
+        for (const std::string& group : h5::group_links(elements)) {
+            std::int64_t start = std::numeric_limits<std::int64_t>::max();
+            h5::Hid g = h5::open_group(elements, group);
+            if (h5::exists(g, "connectivity")) {
+                h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+                if (h5::has_attr(d, "start_id"))
+                    start = h5::read_attr_int(d, "start_id");
+            }
+            groups.emplace_back(start, group);
+        }
+        std::stable_sort(groups.begin(), groups.end(),
+                         [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+        for (const auto& [start, group] : groups) {
+            const H5mType* type = h5m_type_of_group(group);
+            if (!type)
+                throw ReadError("H5M: unknown element type " + group);
+            h5::Hid g = h5::open_group(elements, group);
+            const NDArray raw = h5::read_dataset(g, "connectivity");
+            const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+            if (raw.Ndim() != 2 || raw.Shape()[1] != static_cast<std::size_t>(cell_type_num_nodes(
+                                                         cell_type_from_name(type->mMeshio))))
+                throw ReadError("H5M: " + group + "/connectivity has the wrong shape");
             // h5m indices are 1-based.
-            for (std::size_t i = 0; i < conn.Size(); ++i) {
-                switch (conn.Dtype()) {
-                    case DType::Int32:
-                        conn.As<std::int32_t>()[i] -= 1;
-                        break;
-                    case DType::Int64:
-                        conn.As<std::int64_t>()[i] -= 1;
-                        break;
-                    case DType::UInt32:
-                        conn.As<std::uint32_t>()[i] -= 1;
-                        break;
-                    case DType::UInt64:
-                        conn.As<std::uint64_t>()[i] -= 1;
-                        break;
-                    default:
-                        throw ReadError("H5M: unexpected connectivity dtype");
+            if (start != std::numeric_limits<std::int64_t>::max()) {
+                std::int64_t offset = 0;
+                for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
+                    offset += static_cast<std::int64_t>(mesh.Cells(b).NumCells());
+                block_ranges.push_back({start, static_cast<std::int64_t>(raw.Shape()[0]), offset});
+            }
+            mesh.AddCellBlock(type->mMeshio,
+                              h5m_shift_conn(raw, -1, order ? &order->mToMeshio : nullptr, true));
+            block_rows.push_back(raw.Shape()[0]);
+            block_tags.emplace_back();
+            if (h5::exists(g, "tags")) {
+                h5::Hid tags = h5::open_group(g, "tags");
+                for (const std::string& name : h5::group_links(tags)) {
+                    NDArray arr = h5::read_dataset(tags, name);
+                    if (arr.Ndim() == 0 || arr.Shape()[0] != raw.Shape()[0])
+                        throw ReadError(std::string("H5M: element tag ")
+                                            .append(name)
+                                            .append(" of ")
+                                            .append(group)
+                                            .append(" does not have a value per element"));
+                    block_tags.back().emplace(name, std::move(arr));
                 }
             }
-            mesh.AddCellBlock(it->second, std::move(conn));
+        }
+        for (const auto& tags : block_tags)
+            for (const auto& [name, arr] : tags)
+                first_of.emplace(name, std::make_pair(arr.Dtype(), arr.Shape()));
+        for (const auto& [name, like] : first_of) {
+            std::vector<NDArray> per_block;
+            for (std::size_t b = 0; b < block_tags.size(); ++b) {
+                auto it = block_tags[b].find(name);
+                if (it == block_tags[b].end()) {
+                    per_block.push_back(h5m_zero_rows(like.first, like.second, block_rows[b]));
+                } else {
+                    if (it->second.Dtype() != like.first)
+                        throw ReadError("H5M: element tag " + name +
+                                        " has different types in different element groups");
+                    per_block.push_back(std::move(it->second));
+                }
+            }
+            mesh.AddCellData(name, std::move(per_block));
         }
     }
-    // Element tags (cell data) and sets are not read (matching the Python reader).
+    {
+        h5::Hid coords(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        const std::int64_t node_start =
+            h5::has_attr(coords, "start_id") ? h5::read_attr_int(coords, "start_id") : 1;
+        for (Region& region : h5m_set_regions(
+                 tstt, node_start, static_cast<std::int64_t>(mesh.NumPoints()), block_ranges))
+            mesh.AddRegion(std::move(region));
+    }
 
     return mesh;
 }
@@ -174542,18 +177606,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
         h5::Hid tags = h5::create_group(nodes, "tags");
         for (const auto& kv : pd) {
             write_tag_dataset(tags, kv.first, *kv.second, gzip_level);
-            // Global tag entry: committed datatype + dense-class attribute.
-            h5::Hid g = h5::create_group(tstt_tags, kv.first);
-            h5::Hid t = [&]() -> h5::Hid {
-                if (kv.second->Ndim() >= 2) {
-                    hsize_t k = kv.second->Shape()[1];
-                    return h5::Hid(H5Tarray_create2(h5::file_type(kv.second->Dtype()), 1, &k),
-                                   H5Tclose);
-                }
-                return h5::Hid(H5Tcopy(h5::file_type(kv.second->Dtype())), H5Tclose);
-            }();
-            H5Tcommit2(g, "type", t, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
-            h5::write_attr_int(g, "class", 2);
+            h5m_register_tag(tstt_tags, kv.first, *kv.second);
         }
     }
 
@@ -174564,63 +177617,50 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
 
     write_history(tstt, gzip_level);
 
-    struct H5mType {
-        const char* mName;
-        int mType;
-    };
-    static const std::unordered_map<std::string, H5mType> meshio_to_h5m = {
-        {"line", {"Edge2", 1}}, {"triangle", {"Tri3", 2}}, {"tetra", {"Tet4", 5}}};
-
-    for (const auto cb : rMesh.CellRange()) {
-        auto it = meshio_to_h5m.find(cb.Type());
-        if (it == meshio_to_h5m.end())
-            continue;  // unsupported type: skipped with a warning in Python
-        h5::Hid g = h5::create_group(elements, it->second.mName);
+    const std::vector<std::string> cell_names = rMesh.CellDataNames();
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const H5mType* type = h5m_type_of_meshio(cb.Type());
+        if (!type) {
+            log::warn("Unsupported H5M element type '{}'. Skipping.", std::string(cb.Type()));
+            continue;
+        }
+        if (h5::exists(elements, type->mGroup))
+            throw WriteError(std::string("H5M: two cell blocks of type ") + type->mMeshio +
+                             "; merge them first, a file has one element group per type");
+        h5::Hid g = h5::create_group(elements, type->mGroup);
         {
             h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
             h5::Hid a(H5Acreate2(g, "element_type", elem_dt, space, H5P_DEFAULT, H5P_DEFAULT),
                       H5Aclose);
-            int v = it->second.mType;
+            int v = type->mEnum;
             H5Awrite(a, elem_dt, &v);
         }
-        // 1-based connectivity, preserving the integer dtype.
-        const NDArray& cconn = cb.Conn();
-        NDArray conn(cconn.Dtype(), cconn.Shape());
-        // One dtype switch per block: each element is read as read_int reads it,
-        // shifted to 1-based and stored back in the same dtype.
-        const auto shift = [&]<class T>() {
-            const T* src = cconn.As<T>();
-            T* dst = conn.As<T>();
-            for (std::size_t i = 0; i < cconn.Size(); ++i)
-                dst[i] = static_cast<T>(static_cast<std::int64_t>(src[i]) + 1);
-        };
-        if (cconn.Size() > 0) {
-            switch (cconn.Dtype()) {
-                case DType::Int32:
-                    shift.template operator()<std::int32_t>();
-                    break;
-                case DType::Int64:
-                    shift.template operator()<std::int64_t>();
-                    break;
-                case DType::UInt32:
-                    shift.template operator()<std::uint32_t>();
-                    break;
-                case DType::UInt64:
-                    shift.template operator()<std::uint64_t>();
-                    break;
-                default:
-                    throw WriteError("H5M: unexpected connectivity dtype");
-            }
-        }
-        h5::write_dataset(g, "connectivity", conn, gzip_level);
+        // 1-based connectivity in MOAB's node order, preserving the integer dtype.
+        const detail::NodeOrder* order = detail::node_order("h5m", type->mMeshio);
+        h5::write_dataset(
+            g, "connectivity",
+            h5m_shift_conn(cb.Conn(), 1, order ? &order->mFromMeshio : nullptr, false), gzip_level);
         {
             h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
             h5::write_attr_int(d, "start_id", global_id);
         }
         global_id += static_cast<std::int64_t>(cb.NumCells());
+        // Cell data as dense element tags of this group.
+        bool any = false;
+        for (const std::string& name : cell_names)
+            any = any || b < rMesh.CellDataNumBlocks(name);
+        if (!any)
+            continue;
+        h5::Hid tags = h5::create_group(g, "tags");
+        for (const std::string& name : cell_names) {
+            if (b >= rMesh.CellDataNumBlocks(name))
+                continue;
+            const NDArray& arr = rMesh.CellData(name, b);
+            write_tag_dataset(tags, name, arr, gzip_level);
+            h5m_register_tag(tstt_tags, name, arr);
+        }
     }
-    // Cell data is not written: the Python writer's cell-data path is broken
-    // upstream (iterates a list as a dict) and the reader ignores element tags.
 
     // empty set group -- MOAB wants this
     h5::Hid sets = h5::create_group(tstt, "sets");
@@ -174914,6 +177954,10 @@ void write_ip(const std::string& rPath, const Mesh& rMesh) {
 // ===== end src/cpp/src/formats/ip.cpp =====
 // ===== begin src/cpp/src/formats/las.cpp =====
 #include <algorithm>
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+#include <lazperf/readers.hpp>
+#include <lazperf/writers.hpp>
+#endif
 #include <array>
 #include <bit>
 #include <cmath>
@@ -175164,9 +178208,13 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     const std::size_t offset = las_get<std::uint32_t>(d, 96);
     const std::size_t nvlr = las_get<std::uint32_t>(d, 100);
     const int format = static_cast<unsigned char>(d[104]) & 0x3F;  // bits 6-7: LAZ compression
-    if (static_cast<unsigned char>(d[104]) & 0xC0)
-        throw ReadError("meshio++: las: '" + rPath +
-                        "' is LAZ-compressed; meshio++ reads uncompressed LAS (LAZ needs LASzip)");
+    const bool compressed = (static_cast<unsigned char>(d[104]) & 0xC0) != 0;
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (compressed)
+        throw Unsupported("meshio++: las: '" + rPath +
+                          "' is LAZ-compressed; rebuild with -DMESHIOPLUSPLUS_WITH_LAZ=ON "
+                          "(lazperf) or install meshioplusplus[laz]");
+#endif
     if (format > 10)
         throw ReadError("meshio++: las: point format " + std::to_string(format) + " is not read");
     const std::size_t record = las_get<std::uint16_t>(d, 105);
@@ -175183,10 +178231,27 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     }
     if (header > d.size() || offset > d.size() || offset < header)
         throw ReadError("meshio++: las: the header size or point offset is out of range");
-    if (count > (d.size() - offset) / record)
+    std::string
+        decompressed;  // NOLINT(bugprone-unused-local-non-trivial-variable): LAZ builds only
+    const char* point_base = d.data() + offset;
+    if (compressed) {
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        try {
+            lazperf::reader::named_file reader(rPath);
+            count = reader.pointCount();
+            decompressed.resize(static_cast<std::size_t>(count) * record);
+            for (std::uint64_t i = 0; i < count; ++i)
+                reader.readPoint(decompressed.data() + static_cast<std::size_t>(i) * record);
+            point_base = decompressed.data();
+        } catch (const std::exception& rEx) {
+            throw ReadError("meshio++: laz: failed decoding '" + rPath + "': " + rEx.what());
+        }
+#endif
+    } else if (count > (d.size() - offset) / record) {
         throw ReadError("meshio++: las: the header promises " + std::to_string(count) +
                         " points but the file holds " +
                         std::to_string((d.size() - offset) / record));
+    }
     // The VLRs, verbatim.
     std::size_t at = header;
     for (std::size_t k = 0; k < nvlr; ++k) {
@@ -175209,7 +178274,7 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
         values.emplace_back(f.mType, std::vector<std::size_t>{wanted.back() ? n : 0});
     }
     for (std::size_t i = 0; i < n; ++i) {
-        const char* p = d.data() + offset + i * every * record;
+        const char* p = point_base + i * every * record;
         for (std::size_t c = 0; c < 3; ++c)
             pts.As<double>()[i * 3 + c] =
                 las_get<std::int32_t>(std::string_view(p, 12), 4 * c) * scale[c] + origin[c];
@@ -175380,6 +178445,41 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     os.write(out.data(), static_cast<std::streamsize>(out.size()));
     if (!os)
         throw WriteError("meshio++: las: failed writing " + rPath);
+}
+
+void write_laz(const std::string& rPath, const Mesh& rMesh) {
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+    // Encode uncompressed LAS 1.4 bytes first, then compress through lazperf.
+    const std::string tmp = rPath + ".tmp.las";
+    write_las(tmp, rMesh);
+    try {
+        const detail::FileSource src =
+            detail::open_source(tmp, "meshio++: laz: could not reopen temp LAS: " + tmp);
+        const std::string_view d = src.View();
+        const int format = static_cast<unsigned char>(d[104]) & 0x3F;
+        const std::size_t record = las_get<std::uint16_t>(d, 105);
+        const std::size_t offset = las_get<std::uint32_t>(d, 96);
+        const std::uint64_t count = las_get<std::uint64_t>(d, 247);
+        lazperf::writer::named_file::config cfg;
+        cfg.scale = {las_get<double>(d, 131), las_get<double>(d, 139), las_get<double>(d, 147)};
+        cfg.offset = {las_get<double>(d, 155), las_get<double>(d, 163), las_get<double>(d, 171)};
+        cfg.pdrf = format;
+        lazperf::writer::named_file writer(rPath, cfg);
+        for (std::uint64_t i = 0; i < count; ++i)
+            writer.writePoint(d.data() + offset + static_cast<std::size_t>(i) * record);
+        writer.close();
+        std::remove(tmp.c_str());
+    } catch (const std::exception& rEx) {
+        std::remove(tmp.c_str());
+        throw WriteError("meshio++: laz: failed encoding '" + rPath + "': " + rEx.what());
+    }
+#else
+    (void)rPath;
+    (void)rMesh;
+    throw Unsupported(
+        "meshio++: laz: writing LAZ requires lazperf (-DMESHIOPLUSPLUS_WITH_LAZ=ON) "
+        "or meshioplusplus[laz]");
+#endif
 }
 
 }  // namespace meshioplusplus
@@ -177317,7 +180417,18 @@ constexpr std::int64_t lsd_max_std_id = 99999999;
 enum class LsdFamily { Solid, TShell, Shell, Beam, Discrete, Mass, Node, Part, Segment };
 
 // Meshio++ cell types an LS-DYNA element card can produce, in a fixed order.
-enum class LsdType { Vertex, Line, Triangle, Quad, Tetra, Pyramid, Wedge, Hexahedron, Tetra10 };
+enum class LsdType {
+    Vertex,
+    Line,
+    Triangle,
+    Quad,
+    Tetra,
+    Pyramid,
+    Wedge,
+    Hexahedron,
+    Tetra10,
+    Hexahedron20
+};
 
 const char* lsd_type_name(LsdType Type) {
     switch (Type) {
@@ -177339,6 +180450,8 @@ const char* lsd_type_name(LsdType Type) {
             return "hexahedron";
         case LsdType::Tetra10:
             return "tetra10";
+        case LsdType::Hexahedron20:
+            return "hexahedron20";
     }
     return "";
 }
@@ -177363,6 +180476,8 @@ std::size_t lsd_type_nodes(LsdType Type) {
             return 8;
         case LsdType::Tetra10:
             return 10;
+        case LsdType::Hexahedron20:
+            return 20;
     }
     return 0;
 }
@@ -177493,7 +180608,7 @@ struct LsdElement {
     std::int64_t mEid;
     std::int64_t mPid;
     LsdType mType;
-    std::array<std::int64_t, 10> mNodes;
+    std::array<std::int64_t, 20> mNodes;
     int mGroup;  // one per element keyword, so blocks follow the deck's sections
 };
 
@@ -177646,7 +180761,11 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())),
         tokens.end());
     std::size_t extras = 0;
-    if (kind == "SOLID" && opts.empty()) {
+    const bool h20 = kind == "SOLID" && opts.size() == 1 && opts[0] == "H20";
+    const bool plain_other =
+        (kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
+        opts.empty();
+    if ((kind == "SOLID" && opts.empty()) || h20 || plain_other) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
         extras = 2;
     } else if (kind == "SOLID" && !opts.empty() &&
@@ -177658,8 +180777,6 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                    return o == "THICKNESS" || o == "BETA" || o == "MCID" || o == "OFFSET";
                })) {
         extras = opts.size();
-    } else if ((kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
-               opts.empty()) {
     } else if (kind == "SOLID" || kind == "SHELL" || kind == "TSHELL" || kind == "BEAM" ||
                kind == "DISCRETE" || kind == "MASS") {
         lsd_warn_once(rDeck, rKeyword, "LS-DYNA: *" + rKeyword + " is not supported; skipped");
@@ -177706,7 +180823,27 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         auto f = detail::split_card_view(line.mText, lsd_layout_element(), rCtx.mMode);
         el.mEid = lsd_int(f, 0, where);
         el.mPid = lsd_int(f, 1, where);
-        if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
+        if (h20) {
+            // *ELEMENT_SOLID_H20: "eid pid", then n1..n10 and n11..n20 on two
+            // cards, in LS-DYNA's edge order (1-2, 2-3, 3-4, 4-1, 5-6 ... 8-5,
+            // 1-5 ... 4-8), which is VTK's.
+            for (std::size_t c = 0; c < 2; ++c) {
+                if (j >= rBlock.size())
+                    throw ReadError("LS-DYNA: truncated *ELEMENT_SOLID_H20 card" + where);
+                const auto g =
+                    detail::split_card_view(rBlock[j].mText, lsd_layout_element(), rCtx.mMode);
+                ++j;
+                for (std::size_t k = 0; k < 10; ++k) {
+                    const std::int64_t n = lsd_int(g, k, where);
+                    if (n == 0)
+                        throw ReadError("LS-DYNA: *ELEMENT_SOLID_H20 element " +
+                                        std::to_string(el.mEid) + " has fewer than 20 nodes" +
+                                        where);
+                    el.mNodes[(c * 10) + k] = n;
+                }
+            }
+            el.mType = LsdType::Hexahedron20;
+        } else if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
             bool two_line = false;
             if (family == LsdFamily::Solid) {
                 two_line = true;
@@ -178255,7 +181392,7 @@ std::optional<LsdFamily> lsd_type_family(const std::string& rType) {
     if (rType == "triangle" || rType == "quad")
         return LsdFamily::Shell;
     if (rType == "tetra" || rType == "pyramid" || rType == "wedge" || rType == "hexahedron" ||
-        rType == "tetra10")
+        rType == "tetra10" || rType == "hexahedron20")
         return LsdFamily::Solid;
     return std::nullopt;
 }
@@ -178277,6 +181414,8 @@ LsdType lsd_type_of(const std::string& rType) {
         return LsdType::Wedge;
     if (rType == "tetra10")
         return LsdType::Tetra10;
+    if (rType == "hexahedron20")
+        return LsdType::Hexahedron20;
     return LsdType::Hexahedron;
 }
 
@@ -178471,10 +181610,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 throw WriteError("LS-DYNA writer: unsupported cell type '" + type + "'");
             const LsdFamily family = *fam_opt;
             const LsdType ltype = lsd_type_of(type);
-            const bool two_line = ltype == LsdType::Tetra10;
+            const bool h20 = ltype == LsdType::Hexahedron20;
+            const bool two_line = ltype == LsdType::Tetra10 || h20;
             const detail::Int64View conn(cb.Conn());
             const std::size_t k = cb.NodesPerCell();
-            out += std::string("*") + lsd_family_keyword(family) + "\n";
+            out += std::string("*") + lsd_family_keyword(family) + (h20 ? "_H20\n" : "\n");
             for (std::size_t r = 0; r < cb.NumCells(); ++r, ++g) {
                 std::vector<std::int64_t> row(k);
                 for (std::size_t c = 0; c < k; ++c)
@@ -178506,8 +181646,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 lsd_put_int(out, pid, 8);
                 if (two_line)
                     out += '\n';
-                for (std::int64_t v : nodes)
-                    lsd_put_int(out, v + 1, 8);
+                for (std::size_t c = 0; c < nodes.size(); ++c) {
+                    if (h20 && c == 10)
+                        out += '\n';  // n11..n20 on a third card
+                    lsd_put_int(out, nodes[c] + 1, 8);
+                }
                 out += '\n';
             }
             os << out;
@@ -191075,14 +194218,14 @@ namespace {
 
 /// The `rKey` point data (a row per vertex, NaN where none) as the keyword `pRows` and its
 /// `pAt` pairs; nothing when every row is NaN or the array is absent.
-void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
-                                const char* pRows, const char* pAt) {
-    if (!rMesh.HasPointData(pKey))
-        return;
-    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
-    const NDArray& array = rMesh.PointData(pKey);
-    const detail::DoubleView nv(array);
+/// The vertices whose row of point data @p pKey (a row per vertex, NaN where none)
+/// has no NaN: the rows the ASCII and binary writers emit, in vertex order.
+std::vector<std::size_t> medit_vertex_vector_rows(const Mesh& rMesh, const char* pKey) {
     std::vector<std::size_t> present;
+    if (!rMesh.HasPointData(pKey))
+        return present;
+    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     for (std::size_t i = 0; i < n; ++i) {
         bool ok = true;
         for (std::size_t c = 0; c < d; ++c)
@@ -191090,8 +194233,16 @@ void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char
         if (ok)
             present.push_back(i);
     }
+    return present;
+}
+
+void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
+                                const char* pRows, const char* pAt) {
+    const std::vector<std::size_t> present = medit_vertex_vector_rows(rMesh, pKey);
     if (present.empty())
         return;
+    const std::size_t d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     const detail::CNumber num;
     std::string buf = std::string("\n") + pRows + "\n" + std::to_string(present.size()) + "\n";
     for (const std::size_t i : present) {
@@ -191218,6 +194369,12 @@ namespace {
 constexpr int kMbEnd = 54;
 constexpr int kMbMaxCode = 198;
 constexpr int kMbVertices = 4;
+// GmfNormals and GmfTangents (rows of the mesh's dimension), GmfNormalAtVertices and
+// GmfTangentAtVertices (vertex, row pairs), as libMeshb numbers them.
+constexpr int kMbNormalAtVertices = 20;
+constexpr int kMbTangents = 59;
+constexpr int kMbNormals = 60;
+constexpr int kMbTangentAtVertices = 61;
 
 bool medit_is_reserved(int Code) {
     return Code == 0 || Code == 2 || Code == 11 || Code == 12 || Code == 51;
@@ -191398,6 +194555,8 @@ Mesh read_medit_binary(const std::string& rPath) {
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>> id_lists;
     std::vector<MeditStagedBlock> blocks;
     std::unordered_map<std::string, std::vector<int>> perms;
+    std::vector<double> normals, tangents;
+    std::vector<std::int64_t> normal_at, tangent_at;
     const DType fdtype = version == 1 ? DType::Float32 : DType::Float64;
 
     std::int64_t kw = 0, next = 0;
@@ -191460,6 +194619,21 @@ Mesh read_medit_binary(const std::string& rPath) {
             for (std::int64_t& v : tuples)
                 v = c.Int(isize);
             perms[ordering->mType] = medit_ordering_permutation(*ordering, tuples);
+        } else if (kw == kMbNormals || kw == kMbTangents) {
+            const auto d = static_cast<std::size_t>(dim);
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (d * fsize), "Medit", "vector");
+            std::vector<double>& rows = kw == kMbNormals ? normals : tangents;
+            rows.resize(n * d);
+            for (double& x : rows)
+                x = c.Real(fsize);
+        } else if (kw == kMbNormalAtVertices || kw == kMbTangentAtVertices) {
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (2 * isize), "Medit", "pair");
+            std::vector<std::int64_t>& at = kw == kMbNormalAtVertices ? normal_at : tangent_at;
+            at.resize(n * 2);
+            for (std::int64_t& x : at)
+                x = c.Int(isize);
         } else if (idl) {
             const std::size_t n =
                 detail::checked_count(c.Int(isize), c.Left() / isize, "Medit", "entry");
@@ -191473,7 +194647,8 @@ Mesh read_medit_binary(const std::string& rPath) {
         }
     }
 
-    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists);
+    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists,
+                             normals, normal_at, tangents, tangent_at);
 }
 
 void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
@@ -191483,9 +194658,13 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         throw WriteError("Medit: a binary file holds 2-D or 3-D points, not " + std::to_string(d) +
                          "-D");
     const NDArray* vlabels = pick_first_int(rMesh);
-    if (vlabels && rMesh.PointDataNames().size() > 1)
+    const std::size_t vector_arrays = (rMesh.HasPointData("medit:normal") ? 1U : 0U) +
+                                      (rMesh.HasPointData("medit:tangent") ? 1U : 0U);
+    if (vlabels && rMesh.PointDataNames().size() > 1 + vector_arrays)
         log::warn("Medit can only write one point data array. Picking the first integer one.");
     const std::string clabel_key = pick_first_int_cell(rMesh);
+    const std::vector<std::size_t> normal_rows = medit_vertex_vector_rows(rMesh, "medit:normal");
+    const std::vector<std::size_t> tangent_rows = medit_vertex_vector_rows(rMesh, "medit:tangent");
 
     // Which blocks are written, and does everything fit 32-bit integers?
     struct Block {
@@ -191594,6 +194773,26 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         for (const std::int64_t id : ids)
             medit_put_int(out, id + 1, isize);
     }
+    // `medit:normal` and `medit:tangent` as the ASCII writer emits them: the rows of
+    // the vertices that have one, then the (vertex, row) pairs.
+    const auto vectors = [&](const char* pKey, const std::vector<std::size_t>& rRows, int RowsCode,
+                             int AtCode) {
+        if (rRows.empty())
+            return;
+        const detail::DoubleView nv(rMesh.PointData(pKey));
+        const auto count = static_cast<std::int64_t>(rRows.size());
+        header(RowsCode, count, static_cast<std::int64_t>(rRows.size() * d * 8));
+        for (const std::size_t i : rRows)
+            for (std::size_t c = 0; c < d; ++c)
+                medit_put_double(out, nv[i * d + c]);
+        header(AtCode, count, static_cast<std::int64_t>(rRows.size() * 2 * isize));
+        for (std::size_t k = 0; k < rRows.size(); ++k) {
+            medit_put_int(out, static_cast<std::int64_t>(rRows[k] + 1), isize);
+            medit_put_int(out, static_cast<std::int64_t>(k + 1), isize);
+        }
+    };
+    vectors("medit:normal", normal_rows, kMbNormals, kMbNormalAtVertices);
+    vectors("medit:tangent", tangent_rows, kMbTangents, kMbTangentAtVertices);
     medit_put_int(out, kMbEnd, 4);
     medit_put_int(out, 0, psize);
 
@@ -208204,6 +211403,551 @@ void NastranOp2SeriesWriter::Finalize() {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/nastran_op2.cpp =====
+// ===== begin src/cpp/src/formats/nek5000.cpp =====
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+struct NekPointKey {
+    std::uint64_t mX, mY, mZ;
+    bool operator==(const NekPointKey& rOther) const noexcept {
+        return mX == rOther.mX && mY == rOther.mY && mZ == rOther.mZ;
+    }
+};
+
+struct NekPointHash {
+    std::size_t operator()(const NekPointKey& rK) const noexcept {
+        std::size_t h = std::hash<std::uint64_t>{}(rK.mX);
+        h ^= std::hash<std::uint64_t>{}(rK.mY) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<std::uint64_t>{}(rK.mZ) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+std::uint64_t nek_double_bits(double V) noexcept {
+    if (V == 0.0)
+        V = 0.0;
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &V, sizeof(bits));
+    return bits;
+}
+
+void nek_read_exact(std::ifstream& rIn, void* pDst, std::size_t N, const char* pWhat) {
+    if (N == 0)
+        return;
+    rIn.read(static_cast<char*>(pDst), static_cast<std::streamsize>(N));
+    if (static_cast<std::size_t>(rIn.gcount()) != N)
+        throw ReadError(std::string("meshio++: nek5000: unexpected EOF reading ") + pWhat);
+}
+
+bool nek_detect_swap(std::ifstream& rIn) {
+    std::uint32_t raw = 0;
+    nek_read_exact(rIn, &raw, 4, "endianness tag");
+    float f = 0.0f;
+    std::memcpy(&f, &raw, 4);
+    if (std::fabs(f - 6.54321f) < 1e-3f)
+        return false;
+    const std::uint32_t swapped = detail::bswap32(raw);
+    std::memcpy(&f, &swapped, 4);
+    if (std::fabs(f - 6.54321f) < 1e-3f)
+        return true;
+    throw ReadError("meshio++: nek5000: invalid endianness tag (expected 6.54321)");
+}
+
+std::int32_t nek_read_i32(std::ifstream& rIn, bool Swap, const char* pWhat) {
+    std::uint32_t raw = 0;
+    nek_read_exact(rIn, &raw, 4, pWhat);
+    if (Swap)
+        raw = detail::bswap32(raw);
+    std::int32_t out = 0;
+    std::memcpy(&out, &raw, 4);
+    return out;
+}
+
+std::int64_t nek_read_i64(std::ifstream& rIn, bool Swap, const char* pWhat) {
+    std::uint64_t raw = 0;
+    nek_read_exact(rIn, &raw, 8, pWhat);
+    if (Swap)
+        raw = detail::bswap64(raw);
+    std::int64_t out = 0;
+    std::memcpy(&out, &raw, 8);
+    return out;
+}
+
+double nek_read_f64(std::ifstream& rIn, bool Swap, const char* pWhat) {
+    std::uint64_t raw = 0;
+    nek_read_exact(rIn, &raw, 8, pWhat);
+    if (Swap)
+        raw = detail::bswap64(raw);
+    double out = 0.0;
+    std::memcpy(&out, &raw, 8);
+    return out;
+}
+
+void nek_read_reals(std::ifstream& rIn, double* pDst, std::size_t Count, int WordSize, bool Swap,
+                    const char* pWhat) {
+    if (WordSize == 8) {
+        nek_read_exact(rIn, pDst, Count * 8, pWhat);
+        if (Swap) {
+            for (std::size_t i = 0; i < Count; ++i) {
+                std::uint64_t bits = 0;
+                std::memcpy(&bits, pDst + i, 8);
+                bits = detail::bswap64(bits);
+                std::memcpy(pDst + i, &bits, 8);
+            }
+        }
+    } else if (WordSize == 4) {
+        std::vector<std::uint32_t> tmp(Count);
+        nek_read_exact(rIn, tmp.data(), Count * 4, pWhat);
+        for (std::size_t i = 0; i < Count; ++i) {
+            std::uint32_t bits = Swap ? detail::bswap32(tmp[i]) : tmp[i];
+            float f = 0.0f;
+            std::memcpy(&f, &bits, 4);
+            pDst[i] = static_cast<double>(f);
+        }
+    } else {
+        throw ReadError("meshio++: nek5000: unsupported float word size " +
+                        std::to_string(WordSize));
+    }
+}
+
+std::vector<std::string> nek_split_ws(const std::string& rText) {
+    std::vector<std::string> tokens;
+    std::size_t i = 0;
+    while (i < rText.size()) {
+        while (i < rText.size() &&
+               (std::isspace(static_cast<unsigned char>(rText[i])) || rText[i] == '\0'))
+            ++i;
+        const std::size_t j = i;
+        while (i < rText.size() && !std::isspace(static_cast<unsigned char>(rText[i])) &&
+               rText[i] != '\0')
+            ++i;
+        if (i > j)
+            tokens.push_back(rText.substr(j, i - j));
+    }
+    return tokens;
+}
+
+std::string nek_trim_bc(const char* pRaw, std::size_t Len) {
+    std::string s(pRaw, strnlen(pRaw, Len));
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
+        s.pop_back();
+    std::size_t first = 0;
+    while (first < s.size() && std::isspace(static_cast<unsigned char>(s[first])))
+        ++first;
+    return s.substr(first);
+}
+
+Mesh nek_read_re2(std::ifstream& rIn, const std::string& rHeader, bool IsV4) {
+    const auto toks = nek_split_ws(rHeader);
+    if (toks.size() < 4)
+        throw ReadError("meshio++: nek5000: malformed .re2 header");
+    const std::int64_t nelgt = std::stoll(toks[1]);
+    const int ndim = std::stoi(toks[2]);
+    if (nelgt < 0 || (ndim != 2 && ndim != 3))
+        throw ReadError("meshio++: nek5000: invalid .re2 element count or dimension");
+    const bool swap = nek_detect_swap(rIn);
+
+    const std::size_t nverts = (ndim == 2) ? 4u : 8u;
+    const std::size_t ne = static_cast<std::size_t>(nelgt);
+
+    std::vector<double> coords;
+    std::unordered_map<NekPointKey, std::int64_t, NekPointHash> pt_map;
+    auto intern_point = [&](double x, double y, double z) -> std::int64_t {
+        const NekPointKey k{nek_double_bits(x), nek_double_bits(y), nek_double_bits(z)};
+        const auto it = pt_map.find(k);
+        if (it != pt_map.end())
+            return it->second;
+        const std::int64_t id = static_cast<std::int64_t>(coords.size() / 3);
+        coords.push_back(x);
+        coords.push_back(y);
+        coords.push_back(z);
+        pt_map.emplace(k, id);
+        return id;
+    };
+
+    NDArray conn(DType::Int64, {ne, nverts});
+    auto* cptr = conn.As<std::int64_t>();
+    std::vector<double> xbuf(nverts), ybuf(nverts), zbuf(nverts, 0.0);
+    for (std::size_t e = 0; e < ne; ++e) {
+        if (IsV4)
+            (void)nek_read_i32(rIn, swap, "element group");
+        else
+            (void)nek_read_f64(rIn, swap, "element group");
+        nek_read_reals(rIn, xbuf.data(), nverts, 8, swap, "element x");
+        nek_read_reals(rIn, ybuf.data(), nverts, 8, swap, "element y");
+        if (ndim == 3)
+            nek_read_reals(rIn, zbuf.data(), nverts, 8, swap, "element z");
+        for (std::size_t v = 0; v < nverts; ++v)
+            cptr[e * nverts + v] = intern_point(xbuf[v], ybuf[v], ndim == 3 ? zbuf[v] : 0.0);
+    }
+
+    // Curved sides section.
+    std::int64_t ncurve = 0;
+    if (rIn.peek() != std::char_traits<char>::eof()) {
+        ncurve = IsV4 ? nek_read_i64(rIn, swap, "ncurve")
+                      : static_cast<std::int64_t>(std::llround(nek_read_f64(rIn, swap, "ncurve")));
+        if (ncurve < 0)
+            throw ReadError("meshio++: nek5000: negative curved-side count");
+        const std::size_t rec_bytes = IsV4 ? (4 + 4 + 5 * 8 + 8) : (8 + 8 + 5 * 8 + 8);
+        std::vector<char> skip(rec_bytes);
+        for (std::int64_t c = 0; c < ncurve; ++c)
+            nek_read_exact(rIn, skip.data(), rec_bytes, "curved side record");
+    }
+
+    // Boundary condition section -> RegionKind::Side regions.
+    std::map<std::string, std::vector<std::array<std::int64_t, 2>>> bc_sides;
+    if (rIn.peek() != std::char_traits<char>::eof()) {
+        const std::int64_t nbc =
+            IsV4 ? nek_read_i64(rIn, swap, "nbc")
+                 : static_cast<std::int64_t>(std::llround(nek_read_f64(rIn, swap, "nbc")));
+        if (nbc < 0)
+            throw ReadError("meshio++: nek5000: negative boundary condition count");
+        for (std::int64_t i = 0; i < nbc; ++i) {
+            std::int64_t e1 = 0, f1 = 0;
+            if (IsV4) {
+                e1 = nek_read_i32(rIn, swap, "bc element");
+                f1 = nek_read_i32(rIn, swap, "bc face");
+            } else {
+                e1 = static_cast<std::int64_t>(std::llround(nek_read_f64(rIn, swap, "bc element")));
+                f1 = static_cast<std::int64_t>(std::llround(nek_read_f64(rIn, swap, "bc face")));
+            }
+            double params[5];
+            nek_read_reals(rIn, params, 5, 8, swap, "bc params");
+            char bctype[8] = {0};
+            nek_read_exact(rIn, bctype, 8, "bc type");
+            const std::string tag = nek_trim_bc(bctype, 8);
+            if (!tag.empty() && e1 >= 1 && static_cast<std::size_t>(e1) <= ne && f1 >= 1)
+                bc_sides[tag].push_back({e1 - 1, f1 - 1});
+        }
+    }
+
+    Mesh mesh;
+    const std::size_t npts = coords.size() / 3;
+    NDArray pts(DType::Float64, {npts, 3});
+    if (!coords.empty())
+        std::memcpy(pts.Data(), coords.data(), coords.size() * sizeof(double));
+    mesh.AssignPoints(std::move(pts));
+    mesh.AddCellBlock(ndim == 2 ? "quad" : "hexahedron", std::move(conn));
+    if (ncurve > 0) {
+        NDArray nc(DType::Int64, {1});
+        nc.As<std::int64_t>()[0] = ncurve;
+        mesh.AddFieldData("nek5000:num_curved", std::move(nc));
+    }
+    for (const auto& [tag, sides] : bc_sides) {
+        NDArray idx(DType::Int64, {sides.size(), 2});
+        auto* p = idx.As<std::int64_t>();
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            p[i * 2] = sides[i][0];
+            p[i * 2 + 1] = sides[i][1];
+        }
+        Region reg;
+        reg.mName = tag;
+        reg.mKind = RegionKind::Side;
+        reg.mEntries = std::move(idx);
+        mesh.AddRegion(std::move(reg));
+    }
+    return mesh;
+}
+
+Mesh nek_read_fld(std::ifstream& rIn, const std::string& rHeader, const ReadOptions& rOptions) {
+    const auto toks = nek_split_ws(rHeader);
+    // #std wdsizo nx ny nz nel nelgt time istep fid nfileo rdcode
+    if (toks.size() < 12)
+        throw ReadError("meshio++: nek5000: malformed #std .fld header");
+    const int wdsizo = std::stoi(toks[1]);
+    const int nx = std::stoi(toks[2]);
+    const int ny = std::stoi(toks[3]);
+    const int nz = std::stoi(toks[4]);
+    const std::int64_t nel_i = std::stoll(toks[5]);
+    const char* tptr = toks[7].c_str();
+    const char* tend = tptr;
+    const double sim_time = detail::parse_double(tptr, tend);
+    const std::string& rdcode = toks[11];
+
+    if (nx < 2 || ny < 2 || nz < 1 || nel_i <= 0)
+        throw ReadError("meshio++: nek5000: invalid #std dimensions or element count");
+    const int ndim = (nz == 1) ? 2 : 3;
+    const std::size_t nel = static_cast<std::size_t>(nel_i);
+    const std::size_t npts_el =
+        static_cast<std::size_t>(nx) * static_cast<std::size_t>(ny) * static_cast<std::size_t>(nz);
+
+    const bool has_x = rdcode.find('X') != std::string::npos;
+    const bool has_u = rdcode.find('U') != std::string::npos;
+    const bool has_p = rdcode.find('P') != std::string::npos;
+    const bool has_t = rdcode.find('T') != std::string::npos;
+    int num_scalars = 0;
+    const std::size_t spos = rdcode.find('S');
+    if (spos != std::string::npos && spos + 2 < rdcode.size() &&
+        std::isdigit(static_cast<unsigned char>(rdcode[spos + 1])) &&
+        std::isdigit(static_cast<unsigned char>(rdcode[spos + 2]))) {
+        num_scalars = (rdcode[spos + 1] - '0') * 10 + (rdcode[spos + 2] - '0');
+    }
+    if (!has_x)
+        throw ReadError(
+            "meshio++: nek5000: .fld file does not contain coordinates ('X' absent "
+            "from rdcode)");
+
+    const bool swap = nek_detect_swap(rIn);
+    // Skip element mapping (int32[nel]).
+    std::vector<std::uint32_t> elmap(nel);
+    nek_read_exact(rIn, elmap.data(), nel * 4, "element map");
+
+    // Precompute lexicographic -> VTK Lagrange index map for this (nx, ny, nz).
+    std::vector<std::size_t> lex_to_vtk(npts_el);
+    if (nx == ny && (ndim == 2 || nx == nz)) {
+        const int order = nx - 1;
+        for (std::size_t idx = 0; idx < npts_el; ++idx)
+            lex_to_vtk[idx] = static_cast<std::size_t>(
+                lagrange::vtk_tensor_index(static_cast<int>(idx), order, ndim));
+    } else {
+        for (std::size_t idx = 0; idx < npts_el; ++idx)
+            lex_to_vtk[idx] = idx;
+    }
+
+    const std::size_t total_pts = nel * npts_el;
+    NDArray pts(DType::Float64, {total_pts, 3});
+    double* pptr = pts.As<double>();
+    NDArray conn(DType::Int64, {nel, npts_el});
+    auto* cptr = conn.As<std::int64_t>();
+    std::vector<double> buf(npts_el);
+    for (std::size_t e = 0; e < nel; ++e) {
+        const std::size_t base = e * npts_el;
+        for (int c = 0; c < ndim; ++c) {
+            nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld coordinates");
+            for (std::size_t k = 0; k < npts_el; ++k)
+                pptr[(base + lex_to_vtk[k]) * 3 + static_cast<std::size_t>(c)] = buf[k];
+        }
+        if (ndim == 2) {
+            for (std::size_t k = 0; k < npts_el; ++k)
+                pptr[(base + k) * 3 + 2] = 0.0;
+        }
+        for (std::size_t k = 0; k < npts_el; ++k)
+            cptr[e * npts_el + k] = static_cast<std::int64_t>(base + k);
+    }
+
+    Mesh mesh;
+    mesh.AssignPoints(std::move(pts));
+    const std::string ctype =
+        (ndim == 2)
+            ? (npts_el == 4 ? std::string("quad") : "quad" + std::to_string(npts_el))
+            : (npts_el == 8 ? std::string("hexahedron") : "hexahedron" + std::to_string(npts_el));
+    mesh.AddCellBlock(ctype, std::move(conn));
+
+    NDArray t_arr(DType::Float64, {1});
+    t_arr.As<double>()[0] = sim_time;
+    mesh.AddFieldData("meshio:time", std::move(t_arr));
+
+    if (!rOptions.WantsAnyData())
+        return mesh;
+
+    if (has_u) {
+        NDArray vel(DType::Float64, {total_pts, 3});
+        double* vptr = vel.As<double>();
+        std::fill(vptr, vptr + total_pts * 3, 0.0);
+        for (std::size_t e = 0; e < nel; ++e) {
+            const std::size_t base = e * npts_el;
+            for (int c = 0; c < ndim; ++c) {
+                nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld velocity");
+                for (std::size_t k = 0; k < npts_el; ++k)
+                    vptr[(base + lex_to_vtk[k]) * 3 + static_cast<std::size_t>(c)] = buf[k];
+            }
+        }
+        if (rOptions.WantsArray("velocity"))
+            mesh.AddPointData("velocity", std::move(vel));
+    }
+    if (has_p) {
+        NDArray pres(DType::Float64, {total_pts});
+        double* dst = pres.As<double>();
+        for (std::size_t e = 0; e < nel; ++e) {
+            const std::size_t base = e * npts_el;
+            nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld pressure");
+            for (std::size_t k = 0; k < npts_el; ++k)
+                dst[base + lex_to_vtk[k]] = buf[k];
+        }
+        if (rOptions.WantsArray("pressure"))
+            mesh.AddPointData("pressure", std::move(pres));
+    }
+    if (has_t) {
+        NDArray temp(DType::Float64, {total_pts});
+        double* dst = temp.As<double>();
+        for (std::size_t e = 0; e < nel; ++e) {
+            const std::size_t base = e * npts_el;
+            nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld temperature");
+            for (std::size_t k = 0; k < npts_el; ++k)
+                dst[base + lex_to_vtk[k]] = buf[k];
+        }
+        if (rOptions.WantsArray("temperature"))
+            mesh.AddPointData("temperature", std::move(temp));
+    }
+    for (int s = 0; s < num_scalars; ++s) {
+        NDArray sc(DType::Float64, {total_pts});
+        double* dst = sc.As<double>();
+        for (std::size_t e = 0; e < nel; ++e) {
+            const std::size_t base = e * npts_el;
+            nek_read_reals(rIn, buf.data(), npts_el, wdsizo, swap, "fld scalar");
+            for (std::size_t k = 0; k < npts_el; ++k)
+                dst[base + lex_to_vtk[k]] = buf[k];
+        }
+        const std::string sname = "scalar_" + std::to_string(s);
+        if (rOptions.WantsArray(sname))
+            mesh.AddPointData(sname, std::move(sc));
+    }
+    return mesh;
+}
+
+}  // namespace
+
+Mesh read_nek5000(const std::string& rPath, const ReadOptions& rOptions) {
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    if (!in)
+        throw ReadError("meshio++: nek5000: cannot open '" + rPath + "'");
+    char magic[5] = {0};
+    nek_read_exact(in, magic, 5, "header magic");
+    const std::string tag(magic, 5);
+    if (tag == "#v002" || tag == "#v004") {
+        char rest[75] = {0};
+        nek_read_exact(in, rest, 75, ".re2 header");
+        return nek_read_re2(in, tag + std::string(rest, 75), tag == "#v004");
+    }
+    if (tag == "#std ") {
+        char rest[127] = {0};
+        nek_read_exact(in, rest, 127, ".fld header");
+        return nek_read_fld(in, tag + std::string(rest, 127), rOptions);
+    }
+    throw ReadError("meshio++: nek5000: unrecognized header magic '" + tag +
+                    "' (expected #v002, #v004, or #std)");
+}
+
+void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
+    int ndim = 0;
+    std::vector<std::size_t> blocks;
+    std::size_t nel = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::string& t = cb.Type();
+        if (t == "quad") {
+            if (ndim == 3)
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+            ndim = 2;
+        } else if (t == "hexahedron") {
+            if (ndim == 2)
+                throw WriteError(
+                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks");
+            ndim = 3;
+        } else {
+            throw WriteError("meshio++: nek5000: unsupported cell type '" + t +
+                             "' (write quad or hexahedron)");
+        }
+        blocks.push_back(b);
+        nel += cb.NumCells();
+    }
+    if (ndim == 0)
+        throw WriteError("meshio++: nek5000: mesh has no quad or hexahedron cells");
+
+    auto out = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!out)
+        throw WriteError("meshio++: nek5000: cannot open '" + rPath + "' for writing");
+
+    // 80-byte #v002 ASCII header.
+    char hdr[80];
+    std::memset(hdr, ' ', sizeof(hdr));
+    const std::string htxt =
+        "#v002 " + std::to_string(nel) + " " + std::to_string(ndim) + " " + std::to_string(nel);
+    std::memcpy(hdr,
+                htxt.data(),  // NOLINT(bugprone-not-null-terminated-result): space-padded field
+                std::min<std::size_t>(htxt.size(), sizeof(hdr)));
+    out.write(hdr, sizeof(hdr));
+
+    // Endianness test float32 = 6.54321f.
+    const float etag = 6.54321f;
+    out.write(reinterpret_cast<const char*>(&etag), 4);
+
+    const detail::DoubleView pv(rMesh.Points());
+    const std::size_t pd = rMesh.PointDim();
+    const std::size_t nverts = (ndim == 2) ? 4u : 8u;
+    std::vector<double> xbuf(nverts), ybuf(nverts), zbuf(nverts, 0.0);
+    const double group = 0.0;
+    for (std::size_t b : blocks) {
+        const auto cb = rMesh.Cells(b);
+        const detail::Int64View cv(cb.Conn());
+        for (std::size_t e = 0; e < cb.NumCells(); ++e) {
+            for (std::size_t v = 0; v < nverts; ++v) {
+                const std::size_t nid = static_cast<std::size_t>(cv[e * nverts + v]);
+                xbuf[v] = pv[nid * pd];
+                ybuf[v] = pd > 1 ? pv[nid * pd + 1] : 0.0;
+                if (ndim == 3)
+                    zbuf[v] = pd > 2 ? pv[nid * pd + 2] : 0.0;
+            }
+            out.write(reinterpret_cast<const char*>(&group), 8);
+            out.write(reinterpret_cast<const char*>(xbuf.data()),
+                      static_cast<std::streamsize>(nverts * 8));
+            out.write(reinterpret_cast<const char*>(ybuf.data()),
+                      static_cast<std::streamsize>(nverts * 8));
+            if (ndim == 3)
+                out.write(reinterpret_cast<const char*>(zbuf.data()),
+                          static_cast<std::streamsize>(nverts * 8));
+        }
+    }
+
+    // 0 curved sides.
+    const double ncurve = 0.0;
+    out.write(reinterpret_cast<const char*>(&ncurve), 8);
+
+    // Side regions -> BC records.
+    struct BcOut {
+        double mElem;
+        double mFace;
+        char mTag[8];
+    };
+    std::vector<BcOut> bcs;
+    for (std::size_t ri = 0; ri < rMesh.NumRegions(); ++ri) {
+        const Region& reg = rMesh.Region(ri);
+        if (reg.mKind != RegionKind::Side || reg.mEntries.Shape().size() != 2 ||
+            reg.mEntries.Shape()[1] != 2)
+            continue;
+        const std::size_t n = reg.mEntries.Shape()[0];
+        const detail::Int64View iv(reg.mEntries);
+        for (std::size_t i = 0; i < n; ++i) {
+            BcOut rec{};
+            rec.mElem = static_cast<double>(iv[i * 2] + 1);
+            rec.mFace = static_cast<double>(iv[i * 2 + 1] + 1);
+            std::memset(rec.mTag, ' ', sizeof(rec.mTag));
+            std::memcpy(rec.mTag, reg.mName.data(),
+                        std::min<std::size_t>(reg.mName.size(), sizeof(rec.mTag)));
+            bcs.push_back(rec);
+        }
+    }
+    const double nbc = static_cast<double>(bcs.size());
+    out.write(reinterpret_cast<const char*>(&nbc), 8);
+    const double zeros[5] = {0.0, 0.0, 0.0, 0.0, 0.0};
+    for (const auto& rec : bcs) {
+        out.write(reinterpret_cast<const char*>(&rec.mElem), 8);
+        out.write(reinterpret_cast<const char*>(&rec.mFace), 8);
+        out.write(reinterpret_cast<const char*>(zeros), sizeof(zeros));
+        out.write(rec.mTag, 8);
+    }
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/nek5000.cpp =====
 // ===== begin src/cpp/src/formats/netgen.cpp =====
 #include <algorithm>
 #include <cctype>
@@ -209290,14 +213034,16 @@ Mesh read_obj(const std::string& rPath) {
     }
     if (has_vn) {
         NDArray vn_array(DType::Float64, {np, vn.mWidth});
-        std::memcpy(vn_array.As<double>(), corner_vn.data(), corner_vn.size() * sizeof(double));
+        if (!corner_vn.empty())  // an empty array has a null buffer; memcpy needs both non-null
+            std::memcpy(vn_array.As<double>(), corner_vn.data(), corner_vn.size() * sizeof(double));
         mesh.AddPointData("obj:vn", std::move(vn_array));
     } else if (vn.mRows > 0) {
         mesh.AddPointData("obj:vn", raw_rows(vn));
     }
     if (has_uv) {
         NDArray uv_array(DType::Float64, {np, 2});
-        std::memcpy(uv_array.As<double>(), uv.data(), uv.size() * sizeof(double));
+        if (!uv.empty())
+            std::memcpy(uv_array.As<double>(), uv.data(), uv.size() * sizeof(double));
         mesh.AddPointData("uv", std::move(uv_array));
     }
     if ((has_uv || has_vn) && np > np_in) {
@@ -213907,6 +217653,323 @@ void OpenFoamSeriesWriter::Finalize() {
         throw WriteError("OpenFOAM: series: no step was written");
 }
 
+namespace {
+
+std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rRaw) {
+    const std::size_t nfaces = rRaw.mFaces.size();
+    std::int64_t max_cell = -1;
+    for (std::int64_t c : rRaw.mOwner)
+        max_cell = std::max(max_cell, c);
+    for (std::int64_t c : rRaw.mNeighbour)
+        max_cell = std::max(max_cell, c);
+    if (max_cell < 0)
+        return {};
+    const std::size_t ncells = static_cast<std::size_t>(max_cell + 1);
+
+    std::vector<std::array<double, 3>> fc(nfaces, {0.0, 0.0, 0.0});
+    std::vector<std::array<double, 3>> sf(nfaces, {0.0, 0.0, 0.0});
+    for (std::size_t f = 0; f < nfaces; ++f) {
+        const Face& face = rRaw.mFaces[f];
+        const std::size_t nf = face.size();
+        if (nf < 3)
+            continue;
+        std::array<double, 3> f_est{0.0, 0.0, 0.0};
+        for (std::int64_t vi : face) {
+            const auto& p = rRaw.mPoints[static_cast<std::size_t>(vi)];
+            f_est[0] += p[0];
+            f_est[1] += p[1];
+            f_est[2] += p[2];
+        }
+        const double inv = 1.0 / static_cast<double>(nf);
+        f_est[0] *= inv;
+        f_est[1] *= inv;
+        f_est[2] *= inv;
+
+        std::array<double, 3> sum_sf{0.0, 0.0, 0.0};
+        std::array<double, 3> sum_c{0.0, 0.0, 0.0};
+        double sum_a = 0.0;
+        for (std::size_t i = 0; i < nf; ++i) {
+            const auto& p1 = rRaw.mPoints[static_cast<std::size_t>(face[i])];
+            const auto& p2 = rRaw.mPoints[static_cast<std::size_t>(face[(i + 1) % nf])];
+            const double ax = p1[0] - f_est[0], ay = p1[1] - f_est[1], az = p1[2] - f_est[2];
+            const double bx = p2[0] - f_est[0], by = p2[1] - f_est[1], bz = p2[2] - f_est[2];
+            const double cx = 0.5 * (ay * bz - az * by);
+            const double cy = 0.5 * (az * bx - ax * bz);
+            const double cz = 0.5 * (ax * by - ay * bx);
+            const double area = std::sqrt(cx * cx + cy * cy + cz * cz);
+            sum_sf[0] += cx;
+            sum_sf[1] += cy;
+            sum_sf[2] += cz;
+            sum_a += area;
+            const double tx = (f_est[0] + p1[0] + p2[0]) / 3.0;
+            const double ty = (f_est[1] + p1[1] + p2[1]) / 3.0;
+            const double tz = (f_est[2] + p1[2] + p2[2]) / 3.0;
+            sum_c[0] += area * tx;
+            sum_c[1] += area * ty;
+            sum_c[2] += area * tz;
+        }
+        sf[f] = sum_sf;
+        if (sum_a > 0.0) {
+            fc[f] = {sum_c[0] / sum_a, sum_c[1] / sum_a, sum_c[2] / sum_a};
+        } else {
+            fc[f] = f_est;
+        }
+    }
+
+    std::vector<std::array<double, 3>> c_est(ncells, {0.0, 0.0, 0.0});
+    std::vector<std::size_t> c_cnt(ncells, 0);
+    for (std::size_t f = 0; f < rRaw.mOwner.size(); ++f) {
+        const std::size_t c = static_cast<std::size_t>(rRaw.mOwner[f]);
+        for (int k = 0; k < 3; ++k)
+            c_est[c][static_cast<std::size_t>(k)] += fc[f][static_cast<std::size_t>(k)];
+        ++c_cnt[c];
+    }
+    for (std::size_t f = 0; f < rRaw.mNeighbour.size(); ++f) {
+        const std::size_t c = static_cast<std::size_t>(rRaw.mNeighbour[f]);
+        for (int k = 0; k < 3; ++k)
+            c_est[c][static_cast<std::size_t>(k)] += fc[f][static_cast<std::size_t>(k)];
+        ++c_cnt[c];
+    }
+    for (std::size_t c = 0; c < ncells; ++c)
+        if (c_cnt[c] > 0)
+            for (int k = 0; k < 3; ++k)
+                c_est[c][static_cast<std::size_t>(k)] /= static_cast<double>(c_cnt[c]);
+
+    std::vector<std::array<double, 3>> cc(ncells, {0.0, 0.0, 0.0});
+    std::vector<double> cvol(ncells, 0.0);
+    auto accum = [&](std::size_t Cell, std::size_t FaceIdx, double Sign) {
+        const double dx = fc[FaceIdx][0] - c_est[Cell][0];
+        const double dy = fc[FaceIdx][1] - c_est[Cell][1];
+        const double dz = fc[FaceIdx][2] - c_est[Cell][2];
+        const double v =
+            (Sign * (sf[FaceIdx][0] * dx + sf[FaceIdx][1] * dy + sf[FaceIdx][2] * dz)) / 3.0;
+        cvol[Cell] += v;
+        for (int k = 0; k < 3; ++k) {
+            const double pk = 0.75 * fc[FaceIdx][static_cast<std::size_t>(k)] +
+                              0.25 * c_est[Cell][static_cast<std::size_t>(k)];
+            cc[Cell][static_cast<std::size_t>(k)] += v * pk;
+        }
+    };
+    for (std::size_t f = 0; f < rRaw.mOwner.size(); ++f)
+        accum(static_cast<std::size_t>(rRaw.mOwner[f]), f, 1.0);
+    for (std::size_t f = 0; f < rRaw.mNeighbour.size(); ++f)
+        accum(static_cast<std::size_t>(rRaw.mNeighbour[f]), f, -1.0);
+    for (std::size_t c = 0; c < ncells; ++c) {
+        if (std::abs(cvol[c]) > 0.0) {
+            for (int k = 0; k < 3; ++k)
+                cc[c][static_cast<std::size_t>(k)] /= cvol[c];
+        } else {
+            cc[c] = c_est[c];
+        }
+    }
+    return cc;
+}
+
+std::vector<std::array<double, 3>> foam_cloud_barycentric_to_cartesian(
+    const fs::path& rCaseRoot, const std::vector<std::array<double, 4>>& rBary,
+    const std::vector<std::int64_t>& rCelli, const std::vector<std::int64_t>& rTetFacei,
+    const std::vector<std::int64_t>& rTetPti) {
+    const std::size_t n = rBary.size();
+    if (rCelli.size() != n || rTetFacei.size() != n || rTetPti.size() != n)
+        throw ReadError("OpenFOAM: cloud barycentric arrays disagree in length");
+    const fs::path poly = rCaseRoot / "constant" / "polyMesh";
+    if (!foam_file_exists(poly / "points") || !foam_file_exists(poly / "faces") ||
+        !foam_file_exists(poly / "owner"))
+        throw ReadError(
+            "OpenFOAM: barycentric cloud reconstruction requires constant/polyMesh "
+            "(points, faces, owner)");
+    const RawPolyMesh raw = read_raw_polymesh(poly);
+    foam_check_polymesh(raw);
+    const std::vector<std::array<double, 3>> cc = foam_cloud_cell_centres(raw);
+    std::vector<std::int64_t> base_pts;
+    if (foam_file_exists(poly / "tetBasePtIs"))
+        base_pts = read_int_list(poly / "tetBasePtIs");
+
+    std::vector<std::array<double, 3>> out(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::int64_t ci = rCelli[i];
+        const std::int64_t fi = rTetFacei[i];
+        const std::int64_t pi = rTetPti[i];
+        if (ci < 0 || static_cast<std::size_t>(ci) >= cc.size())
+            throw ReadError("OpenFOAM: cloud particle celli out of range");
+        if (fi < 0 || static_cast<std::size_t>(fi) >= raw.mFaces.size())
+            throw ReadError("OpenFOAM: cloud particle tetFacei out of range");
+        const Face& face = raw.mFaces[static_cast<std::size_t>(fi)];
+        const std::size_t nf = face.size();
+        if (nf < 3 || pi < 1 || static_cast<std::size_t>(pi) >= nf - 1)
+            throw ReadError("OpenFOAM: cloud particle tetPti out of range");
+        std::size_t base = 0;
+        if (static_cast<std::size_t>(fi) < base_pts.size() &&
+            base_pts[static_cast<std::size_t>(fi)] >= 0)
+            base = static_cast<std::size_t>(base_pts[static_cast<std::size_t>(fi)]) % nf;
+        const std::size_t i1 = base;
+        const std::size_t i2 = (base + static_cast<std::size_t>(pi)) % nf;
+        const std::size_t i3 = (base + static_cast<std::size_t>(pi) + 1) % nf;
+        const bool is_owner = static_cast<std::size_t>(fi) < raw.mOwner.size() &&
+                              raw.mOwner[static_cast<std::size_t>(fi)] == ci;
+        const auto& v0 = cc[static_cast<std::size_t>(ci)];
+        const auto& v1 = raw.mPoints[static_cast<std::size_t>(face[i1])];
+        const auto& v2 = raw.mPoints[static_cast<std::size_t>(face[is_owner ? i2 : i3])];
+        const auto& v3 = raw.mPoints[static_cast<std::size_t>(face[is_owner ? i3 : i2])];
+        const auto& b = rBary[i];
+        for (std::size_t k = 0; k < 3; ++k)
+            out[i][k] = b[0] * v0[k] + b[1] * v1[k] + b[2] * v2[k] + b[3] * v3[k];
+    }
+    return out;
+}
+
+std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& rPath) {
+    const FoamText source = read_whole(rPath.string());
+    const std::string_view raw = source.View();
+    const FoamFormat fmt = detect_format(raw);
+    if (fmt.mBinary) {
+        auto [n, start] = data_start(raw);
+        if (n < 0)
+            throw ReadError("OpenFOAM: negative barycentric coordinate count");
+        const std::size_t count = static_cast<std::size_t>(n);
+        const std::size_t sb = static_cast<std::size_t>(fmt.mScalarBytes);
+        foam_check_binary_extent(raw, start, n, 4 * sb, "barycentric coordinates");
+        std::vector<std::array<double, 4>> out(count);
+        const char* p = raw.data() + start;
+        for (std::size_t i = 0; i < count; ++i)
+            for (std::size_t c = 0; c < 4; ++c) {
+                const char* src = p + (i * 4 + c) * sb;
+                out[i][c] =
+                    sb == 4 ? static_cast<double>(read_le<float>(src)) : read_le<double>(src);
+            }
+        return out;
+    }
+    std::string body = strip_comments_and_header(raw);
+    if (const std::size_t close = body.find('}'); close != std::string::npos)
+        body.erase(0, close + 1);
+    const std::size_t open = body.find('(');
+    if (open == std::string::npos)
+        throw ReadError("OpenFOAM: malformed barycentric coordinates file");
+    const long long n = std::strtoll(body.substr(0, open).c_str(), nullptr, 10);
+    if (n < 0)
+        throw ReadError("OpenFOAM: negative barycentric coordinate count");
+    std::vector<double> vals;
+    detail::TextStream ts(std::string_view(body).substr(open + 1));
+    std::string tok;
+    while (ts >> tok) {
+        for (char& ch : tok)
+            if (ch == '(' || ch == ')')
+                ch = ' ';
+        detail::TextStream inner(tok);
+        double v = 0.0;
+        while (inner >> v)
+            vals.push_back(v);
+    }
+    const std::size_t count = static_cast<std::size_t>(n);
+    if (vals.size() < count * 4)
+        throw ReadError("OpenFOAM: truncated barycentric coordinates file");
+    std::vector<std::array<double, 4>> out(count);
+    for (std::size_t i = 0; i < count; ++i)
+        for (std::size_t c = 0; c < 4; ++c)
+            out[i][c] = vals[i * 4 + c];
+    return out;
+}
+
+std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCaseRoot,
+                                                             const fs::path& rCloudDir,
+                                                             const std::string& rCloud) {
+    if (foam_file_exists(rCloudDir / "coordinates")) {
+        const std::string cls = foam_field_file_class(rCloudDir / "coordinates");
+        if (cls.find("barycentric") != std::string::npos) {
+            if (!foam_file_exists(rCloudDir / "celli") ||
+                !foam_file_exists(rCloudDir / "tetFacei") ||
+                !foam_file_exists(rCloudDir / "tetPti"))
+                throw ReadError("OpenFOAM: barycentric coordinates in cloud '" + rCloud +
+                                "' require sibling celli, tetFacei and tetPti files");
+            return foam_cloud_barycentric_to_cartesian(
+                rCaseRoot, foam_read_barycentric_field(rCloudDir / "coordinates"),
+                read_int_list(rCloudDir / "celli"), read_int_list(rCloudDir / "tetFacei"),
+                read_int_list(rCloudDir / "tetPti"));
+        }
+        return read_points(rCloudDir / "coordinates");
+    }
+    if (!foam_file_exists(rCloudDir / "positions"))
+        throw ReadError("OpenFOAM: the cloud '" + rCloud +
+                        "' has neither a `coordinates` nor a `positions` file");
+    const FoamText source = read_whole((rCloudDir / "positions").string());
+    const std::string_view raw = source.View();
+    if (detect_format(raw).mBinary)
+        throw ReadError("OpenFOAM: binary `positions` file in cloud '" + rCloud +
+                        "' is not supported; use `coordinates` or ASCII `positions`");
+    std::string body = strip_comments_and_header(raw);
+    if (const std::size_t close = body.find('}'); close != std::string::npos)
+        body.erase(0, close + 1);
+    const std::size_t outer = body.find('(');
+    if (outer == std::string::npos)
+        throw ReadError("OpenFOAM: malformed `positions` file in cloud '" + rCloud + "'");
+    const long long n_raw = std::strtoll(body.substr(0, outer).c_str(), nullptr, 10);
+    if (n_raw < 0)
+        throw ReadError("OpenFOAM: negative particle count in `positions`");
+    const std::size_t n = static_cast<std::size_t>(n_raw);
+    if (n == 0)
+        return {};
+    // Parse each `(c0 c1 ...) celli` entry inside the outer `(...)`.
+    std::vector<std::array<double, 3>> cart;
+    std::vector<std::array<double, 4>> bary;
+    std::vector<std::int64_t> celli;
+    std::size_t pos = outer + 1;
+    bool is_bary = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        std::size_t lp = body.find('(', pos);
+        if (lp == std::string::npos)
+            throw ReadError("OpenFOAM: truncated `positions` file in cloud '" + rCloud + "'");
+        // Handle both `((a b c d) celli)` and `(a b c d) celli`.
+        std::size_t next_nonspace = lp + 1;
+        while (next_nonspace < body.size() &&
+               std::isspace(static_cast<unsigned char>(body[next_nonspace])))
+            ++next_nonspace;
+        bool had_outer = false;
+        if (next_nonspace < body.size() && body[next_nonspace] == '(') {
+            lp = next_nonspace;
+            had_outer = true;
+        }
+        const std::size_t rp = body.find(')', lp + 1);
+        if (rp == std::string::npos)
+            throw ReadError("OpenFOAM: truncated tuple in `positions` file");
+        std::vector<double> tuple;
+        detail::TextStream ts(std::string_view(body).substr(lp + 1, rp - lp - 1));
+        double v = 0.0;
+        while (ts >> v)
+            tuple.push_back(v);
+        if (i == 0)
+            is_bary = (tuple.size() == 4);
+        if ((is_bary && tuple.size() != 4) || (!is_bary && tuple.size() != 3))
+            throw ReadError("OpenFOAM: unexpected coordinate tuple size in `positions`");
+        // Next integer token after `)` is celli.
+        detail::TextStream after(std::string_view(body).substr(rp + 1));
+        std::int64_t ci = 0;
+        if (!(after >> ci))
+            throw ReadError("OpenFOAM: missing celli after tuple in `positions`");
+        if (is_bary) {
+            bary.push_back({tuple[0], tuple[1], tuple[2], tuple[3]});
+            celli.push_back(ci);
+        } else {
+            cart.push_back({tuple[0], tuple[1], tuple[2]});
+        }
+        pos = rp + 1;
+        if (had_outer) {
+            const std::size_t outer_rp = body.find(')', pos);
+            if (outer_rp != std::string::npos)
+                pos = outer_rp + 1;
+        }
+    }
+    if (!is_bary)
+        return cart;
+    if (!foam_file_exists(rCloudDir / "tetFacei") || !foam_file_exists(rCloudDir / "tetPti"))
+        throw ReadError("OpenFOAM: barycentric `positions` in cloud '" + rCloud +
+                        "' require sibling `tetFacei` and `tetPti` files");
+    return foam_cloud_barycentric_to_cartesian(rCaseRoot, bary, celli,
+                                               read_int_list(rCloudDir / "tetFacei"),
+                                               read_int_list(rCloudDir / "tetPti"));
+}
+
+}  // namespace
+
 Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                          const ReadOptions& rOptions) {
     const fs::path path(rPath);
@@ -213928,16 +217991,8 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
               [](const FoamTimeDir& a, const FoamTimeDir& b) { return a.mValue < b.mValue; });
     const fs::path dir =
         case_root / times[rOptions.ResolveTimeStep(times.size())].mName / "lagrangian" / rCloud;
-    // Cartesian positions: `coordinates` (a `vectorField`). The barycentric `positions` file
-    // names a tetrahedron of the mesh per particle and needs the mesh to be turned into
-    // coordinates, which this reader does not do.
-    if (!foam_file_exists(dir / "coordinates"))
-        throw ReadError(
-            "OpenFOAM: the cloud '" + rCloud +
-            "' has no Cartesian `coordinates` file (its "
-            "`positions` are barycentric: write the cloud with `writeLagrangianPositions` off, or "
-            "convert it)");
-    const std::vector<std::array<double, 3>> coords = read_points(dir / "coordinates");
+    const std::vector<std::array<double, 3>> coords =
+        foam_read_cloud_positions(case_root, dir, rCloud);
     const std::size_t n = coords.size();
     Mesh mesh;
     NDArray pts(DType::Float64, {n, 3});
@@ -213952,15 +218007,59 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
             conn.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
         mesh.AddCellBlock("vertex", std::move(conn));
     }
-    // The per-particle fields: ASCII list files of `n` entries (scalar, vector, tensor, label).
+    // The per-particle fields: ASCII or binary list files of `n` entries.
     for (const std::string& name : foam_field_files(dir)) {
         if (name == "coordinates" || name == "positions" || !rOptions.WantsAnyData() ||
             !rOptions.WantsArray(name))
             continue;
-        const FoamText source = read_whole((dir / name).string());
+        const fs::path fpath = dir / name;
+        const FoamText source = read_whole(fpath.string());
         const std::string_view raw = source.View();
-        if (detect_format(raw).mBinary) {
-            log::warn("OpenFOAM: the binary cloud field '{}' is not read", name);
+        const FoamFormat fmt = detect_format(raw);
+        if (fmt.mBinary) {
+            const std::string cls = foam_field_file_class(fpath);
+            std::size_t width = 0;
+            bool is_label = false;
+            if (cls == "scalarField" || cls == "scalarIOField") {
+                width = 1;
+            } else if (cls == "vectorField" || cls == "vectorIOField") {
+                width = 3;
+            } else if (cls == "symmTensorField" || cls == "symmTensorIOField") {
+                width = 6;
+            } else if (cls == "tensorField" || cls == "tensorIOField") {
+                width = 9;
+            } else if (cls == "labelField" || cls == "labelIOField") {
+                width = 1;
+                is_label = true;
+            } else {
+                log::warn("OpenFOAM: binary cloud field '{}' of class '{}' is not read", name, cls);
+                continue;
+            }
+            auto [count, start] = data_start(raw);
+            if (count < 0 || static_cast<std::size_t>(count) != n)
+                continue;
+            if (is_label) {
+                const std::size_t lb = static_cast<std::size_t>(fmt.mLabelBytes);
+                foam_check_binary_extent(raw, start, count, lb, name.c_str());
+                NDArray arr(DType::Int64, {n});
+                auto* dst = arr.As<std::int64_t>();
+                const char* p = raw.data() + start;
+                for (std::size_t i = 0; i < n; ++i)
+                    dst[i] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(p + i * 4))
+                                     : read_le<std::int64_t>(p + i * 8);
+                mesh.AddPointData(name, std::move(arr));
+            } else {
+                const std::size_t sb = static_cast<std::size_t>(fmt.mScalarBytes);
+                foam_check_binary_extent(raw, start, count, width * sb, name.c_str());
+                NDArray arr(DType::Float64, width == 1 ? std::vector<std::size_t>{n}
+                                                       : std::vector<std::size_t>{n, width});
+                auto* dst = arr.As<double>();
+                const char* p = raw.data() + start;
+                for (std::size_t i = 0; i < n * width; ++i)
+                    dst[i] = sb == 4 ? static_cast<double>(read_le<float>(p + i * 4))
+                                     : read_le<double>(p + i * 8);
+                mesh.AddPointData(name, std::move(arr));
+            }
             continue;
         }
         std::string body = strip_comments_and_header(raw);
@@ -217827,6 +221926,269 @@ MeshMetadata read_pvd_metadata(const std::string& rPath, const ReadOptions& rOpt
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/pvd.cpp =====
+// ===== begin src/cpp/src/formats/pvtk_structured.cpp =====
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// External includes
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+struct PvsKind {
+    const char* mFormat;  ///< "pvti", "pvtr" or "pvts"
+    const char* mRoot;    ///< the index's root element and VTKFile type
+    Mesh (*mRead)(const std::string&, const ReadOptions&);
+};
+
+constexpr PvsKind kPvsImage{"pvti", "PImageData", &read_vti};
+constexpr PvsKind kPvsRectilinear{"pvtr", "PRectilinearGrid", &read_vtr};
+constexpr PvsKind kPvsStructured{"pvts", "PStructuredGrid", &read_vts};
+
+using PvsExtent = std::array<std::int64_t, 6>;
+
+PvsExtent pvs_extent(const char* pText, const char* pWhat, const PvsKind& rKind) {
+    PvsExtent out{};
+    std::size_t n = 0;
+    const std::string_view text(pText ? pText : "");
+    std::size_t at = 0;
+    while (at < text.size()) {
+        while (at < text.size() &&
+               (text[at] == ' ' || text[at] == '\t' || text[at] == '\n' || text[at] == '\r'))
+            ++at;
+        if (at >= text.size())
+            break;
+        std::int64_t v = 0;
+        const auto [ptr, ec] = std::from_chars(text.data() + at, text.data() + text.size(), v);
+        if (ec != std::errc() || n == 6)
+            throw ReadError(std::string("meshio++: ") + rKind.mFormat + ": " + pWhat +
+                            " needs six integers");
+        out[n++] = v;
+        at = static_cast<std::size_t>(ptr - text.data());
+    }
+    if (n != 6)
+        throw ReadError(std::string("meshio++: ") + rKind.mFormat + ": " + pWhat +
+                        " needs six integers");
+    return out;
+}
+
+struct PvsIndex {
+    PvsExtent mWhole{};
+    std::vector<std::pair<PvsExtent, fs::path>> mPieces;
+};
+
+PvsIndex pvs_parse(const PvsKind& rKind, const std::string& rPath) {
+    const std::string head = std::string("meshio++: ") + rKind.mFormat + ": ";
+    pugi::xml_document doc;
+    const pugi::xml_parse_result parsed = doc.load_file(rPath.c_str());
+    if (!parsed)
+        throw ReadError(head + "could not parse " + rPath + ": " + parsed.description());
+    const pugi::xml_node root = doc.child("VTKFile");
+    if (!root || std::string(root.attribute("type").as_string()) != rKind.mRoot)
+        throw ReadError(head + "expected a VTKFile of type " + rKind.mRoot + ": " + rPath);
+    const pugi::xml_node body = root.child(rKind.mRoot);
+    if (!body)
+        throw ReadError(head + "expected tag '" + rKind.mRoot + "': " + rPath);
+    PvsIndex index;
+    index.mWhole =
+        pvs_extent(body.attribute("WholeExtent").as_string(nullptr), "WholeExtent", rKind);
+    for (const pugi::xml_node piece : body.children("Piece")) {
+        const fs::path path = pidx::resolve_path(rPath, piece.attribute("Source").as_string(""),
+                                                 rKind.mFormat, "Source");
+        index.mPieces.emplace_back(
+            pvs_extent(piece.attribute("Extent").as_string(nullptr), "a piece's Extent", rKind),
+            path);
+    }
+    return index;
+}
+
+/// Global lattice indices of a piece's points (or, @p Cells, its cells), `i`
+/// fastest. Twin of `_local_to_global`.
+std::vector<std::int64_t> pvs_local_to_global(const PvsExtent& rExt, const PvsExtent& rWhole,
+                                              bool Cells) {
+    std::array<std::int64_t, 3> n{}, count{}, off{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        n[a] = rWhole[(2 * a) + 1] - rWhole[2 * a] + 1;
+        count[a] = rExt[(2 * a) + 1] - rExt[2 * a] + 1;
+        off[a] = rExt[2 * a] - rWhole[2 * a];
+        if (Cells) {
+            n[a] = std::max<std::int64_t>(n[a] - 1, 1);
+            count[a] = std::max<std::int64_t>(count[a] - 1, 1);
+        }
+    }
+    std::vector<std::int64_t> out;
+    if (count[0] < 1 || count[1] < 1 || count[2] < 1)
+        return out;
+    out.reserve(static_cast<std::size_t>(count[0] * count[1] * count[2]));
+    for (std::int64_t k = 0; k < count[2]; ++k)
+        for (std::int64_t j = 0; j < count[1]; ++j)
+            for (std::int64_t i = 0; i < count[0]; ++i)
+                out.push_back((i + off[0]) + (n[0] * ((j + off[1]) + (n[1] * (k + off[2])))));
+    return out;
+}
+
+/// Rows of @p rSrc scattered into @p rDst at @p rRows (same dtype and row shape).
+void pvs_scatter(NDArray& rDst, const NDArray& rSrc, const std::vector<std::int64_t>& rRows) {
+    const std::size_t rows = rSrc.Shape().empty() ? 0 : rSrc.Shape()[0];
+    const std::size_t width = rows ? rSrc.Nbytes() / rows : 0;
+    const std::byte* src = rSrc.Data();
+    std::byte* dst = rDst.Data();
+    for (std::size_t r = 0; r < rows && r < rRows.size(); ++r)
+        std::memcpy(dst + (static_cast<std::size_t>(rRows[r]) * width), src + (r * width), width);
+}
+
+/// A zero array of @p Rows rows shaped and typed as @p rLike's rows.
+NDArray pvs_zeros_like(const NDArray& rLike, std::size_t Rows) {
+    std::vector<std::size_t> shape = rLike.Shape();
+    if (shape.empty())
+        shape.push_back(Rows);
+    else
+        shape[0] = Rows;
+    return {rLike.Dtype(), shape};
+}
+
+Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions& rOpts) {
+    const std::string head = std::string("meshio++: ") + rKind.mFormat + ": ";
+    const PvsIndex index = pvs_parse(rKind, rPath);
+    const ReadOptions child = pidx::child_options(rOpts);
+    std::array<std::int64_t, 3> n{};
+    for (std::size_t a = 0; a < 3; ++a)
+        n[a] = index.mWhole[(2 * a) + 1] - index.mWhole[2 * a] + 1;
+    if (n[0] < 1 || n[1] < 1 || n[2] < 1)
+        throw ReadError(head + "WholeExtent holds no points");
+    if (rOpts.mPieceSet) {
+        if (index.mPieces.empty())
+            throw ReadError(head + "piece " + std::to_string(rOpts.mPiece) +
+                            " is out of range; the index has 0 piece(s)");
+        return rKind.mRead(index.mPieces[rOpts.ResolvePiece(index.mPieces.size())].second.string(),
+                           child);
+    }
+
+    const auto num_points = static_cast<std::size_t>(n[0] * n[1] * n[2]);
+    NDArray points(DType::Float64, {num_points, 3});
+    std::vector<char> placed(num_points, 0);
+    std::map<std::string, NDArray> point_data, cell_data;
+
+    std::vector<std::int64_t> conn, offsets, types;
+    detail::vtk_structured_cells(n, conn, offsets, types, /*VolumeOnly=*/false);
+    const std::size_t num_cells = types.size();
+    int axes = 0;
+    for (const std::int64_t v : n)
+        axes += v > 1 ? 1 : 0;
+    static constexpr const char* cell_type_names[] = {"vertex", "line", "quad", "hexahedron"};
+    const std::size_t width = std::size_t{1} << axes;
+
+    Mesh out;
+    std::vector<Region> regions;
+    for (std::size_t number = 0; number < index.mPieces.size(); ++number) {
+        const auto& [ext, path] = index.mPieces[number];
+        const Mesh piece = rKind.mRead(path.string(), child);
+        const std::vector<std::int64_t> gp = pvs_local_to_global(ext, index.mWhole, false);
+        if (piece.NumPoints() != gp.size())
+            throw ReadError(head + "piece '" + path.string() + "' has " +
+                            std::to_string(piece.NumPoints()) + " points but its Extent holds " +
+                            std::to_string(gp.size()));
+        for (const std::int64_t g : gp)
+            if (g < 0 || static_cast<std::size_t>(g) >= num_points)
+                throw ReadError(head + "piece '" + path.string() +
+                                "' has an Extent outside WholeExtent");
+        {
+            const detail::DoubleView pv(piece.Points());
+            const std::size_t dim = piece.PointDim();
+            double* dst = points.As<double>();
+            for (std::size_t r = 0; r < gp.size(); ++r) {
+                const auto g = static_cast<std::size_t>(gp[r]);
+                for (std::size_t c = 0; c < 3; ++c)
+                    dst[(g * 3) + c] = c < dim ? pv[(r * dim) + c] : 0.0;
+                placed[g] = 1;
+            }
+        }
+        for (const std::string& name : piece.PointDataNames()) {
+            const NDArray& arr = piece.PointData(name);
+            auto it = point_data.find(name);
+            if (it == point_data.end())
+                it = point_data.emplace(name, pvs_zeros_like(arr, num_points)).first;
+            if (it->second.Dtype() == arr.Dtype() &&
+                it->second.Nbytes() / num_points == (gp.empty() ? 0 : arr.Nbytes() / gp.size()))
+                pvs_scatter(it->second, arr, gp);
+        }
+        if (piece.NumCellBlocks() == 0)
+            continue;
+        const std::vector<std::int64_t> gc = pvs_local_to_global(ext, index.mWhole, true);
+        if (gc.size() != piece.Cells(0).NumCells())
+            continue;
+        for (const std::string& name : piece.CellDataNames()) {
+            if (piece.CellDataNumBlocks(name) == 0)
+                continue;
+            const NDArray& arr = piece.CellData(name, 0);
+            auto it = cell_data.find(name);
+            if (it == cell_data.end())
+                it = cell_data.emplace(name, pvs_zeros_like(arr, num_cells)).first;
+            if (it->second.Dtype() == arr.Dtype() &&
+                it->second.Nbytes() / std::max<std::size_t>(num_cells, 1) ==
+                    (gc.empty() ? 0 : arr.Nbytes() / gc.size()))
+                pvs_scatter(it->second, arr, gc);
+        }
+        NDArray entries(DType::Int64, {gc.size()});
+        std::vector<std::int64_t> sorted = gc;
+        std::sort(sorted.begin(), sorted.end());
+        std::memcpy(entries.Data(), sorted.data(), sorted.size() * sizeof(std::int64_t));
+        regions.emplace_back("piece_" + std::to_string(number), RegionKind::Cell, -1,
+                             static_cast<std::int64_t>(number), std::move(entries));
+    }
+    for (const char p : placed)
+        if (!p)
+            throw ReadError(head + "the pieces do not cover WholeExtent");
+
+    out.AssignPoints(std::move(points));
+    for (auto& [name, arr] : point_data)
+        out.AddPointData(name, std::move(arr));
+    if (num_cells) {
+        NDArray cells(DType::Int64, {num_cells, width});
+        std::memcpy(cells.Data(), conn.data(), conn.size() * sizeof(std::int64_t));
+        out.AddCellBlock(cell_type_names[axes], std::move(cells));
+        for (auto& [name, arr] : cell_data) {
+            std::vector<NDArray> blocks;
+            blocks.push_back(std::move(arr));
+            out.AddCellData(name, std::move(blocks));
+        }
+    }
+    for (Region& region : regions)
+        out.AddRegion(std::move(region));
+    return out;
+}
+
+}  // namespace
+
+Mesh read_pvti(const std::string& rPath, const ReadOptions& rOpts) {
+    return pvs_read(kPvsImage, rPath, rOpts);
+}
+
+Mesh read_pvtr(const std::string& rPath, const ReadOptions& rOpts) {
+    return pvs_read(kPvsRectilinear, rPath, rOpts);
+}
+
+Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts) {
+    return pvs_read(kPvsStructured, rPath, rOpts);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/pvtk_structured.cpp =====
 // ===== begin src/cpp/src/formats/pvtu.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -218384,6 +222746,674 @@ MeshMetadata read_pvtp_metadata(const std::string& rPath, const ReadOptions& rOp
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/pvtu.cpp =====
+// ===== begin src/cpp/src/formats/pyfr.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// External includes
+#include <hdf5.h>
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+struct PyfrPointKey {
+    std::uint64_t mX, mY, mZ;
+    bool operator==(const PyfrPointKey& rOther) const noexcept {
+        return mX == rOther.mX && mY == rOther.mY && mZ == rOther.mZ;
+    }
+};
+
+struct PyfrPointHash {
+    std::size_t operator()(const PyfrPointKey& rK) const noexcept {
+        std::size_t h = std::hash<std::uint64_t>{}(rK.mX);
+        h ^= std::hash<std::uint64_t>{}(rK.mY) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<std::uint64_t>{}(rK.mZ) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+std::uint64_t pyfr_double_bits(double V) noexcept {
+    if (V == 0.0)
+        V = 0.0;  // normalize -0.0 -> +0.0
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &V, sizeof(bits));
+    return bits;
+}
+
+int pyfr_etype_rank(const std::string& rEtype) {
+    if (rEtype == "tri")
+        return 0;
+    if (rEtype == "quad")
+        return 1;
+    if (rEtype == "tet")
+        return 2;
+    if (rEtype == "pyr")
+        return 3;
+    if (rEtype == "pri")
+        return 4;
+    if (rEtype == "hex")
+        return 5;
+    return -1;
+}
+
+std::string pyfr_cell_type_from_spt(const std::string& rEtype, std::size_t NSpts) {
+    if (rEtype == "tri") {
+        if (NSpts == 3)
+            return "triangle";
+        if (NSpts == 6)
+            return "triangle6";
+        if (NSpts > 3)
+            return "vtk_lagrange_triangle";
+    } else if (rEtype == "quad") {
+        if (NSpts == 4)
+            return "quad";
+        if (NSpts == 9)
+            return "quad9";
+        if (NSpts > 4)
+            return "vtk_lagrange_quadrilateral";
+    } else if (rEtype == "tet") {
+        if (NSpts == 4)
+            return "tetra";
+        if (NSpts == 10)
+            return "tetra10";
+        if (NSpts > 4)
+            return "vtk_lagrange_tetra";
+    } else if (rEtype == "hex") {
+        if (NSpts == 8)
+            return "hexahedron";
+        if (NSpts == 27)
+            return "hexahedron27";
+        if (NSpts > 8)
+            return "vtk_lagrange_hexahedron";
+    } else if (rEtype == "pri") {
+        if (NSpts == 6)
+            return "wedge";
+        if (NSpts == 15)
+            return "wedge15";
+        if (NSpts == 18)
+            return "wedge18";
+        if (NSpts > 6)
+            return "vtk_lagrange_wedge";
+    } else if (rEtype == "pyr") {
+        if (NSpts == 5)
+            return "pyramid";
+        if (NSpts == 13)
+            return "pyramid13";
+    }
+    throw ReadError("meshio++: pyfr: unsupported element '" + rEtype + "' with " +
+                    std::to_string(NSpts) + " shape points");
+}
+
+std::string pyfr_etype_from_cell(const std::string& rCellType) {
+    if (rCellType == "triangle" || rCellType == "triangle6" || rCellType == "vtk_lagrange_triangle")
+        return "tri";
+    if (rCellType == "quad" || rCellType == "quad9" || rCellType == "vtk_lagrange_quadrilateral")
+        return "quad";
+    if (rCellType == "tetra" || rCellType == "tetra10" || rCellType == "vtk_lagrange_tetra")
+        return "tet";
+    if (rCellType == "pyramid" || rCellType == "pyramid13")
+        return "pyr";
+    if (rCellType == "wedge" || rCellType == "wedge15" || rCellType == "wedge18" ||
+        rCellType == "vtk_lagrange_wedge")
+        return "pri";
+    if (rCellType == "hexahedron" || rCellType == "hexahedron27" ||
+        rCellType == "vtk_lagrange_hexahedron")
+        return "hex";
+    throw WriteError("meshio++: pyfr: unsupported cell type '" + rCellType +
+                     "' (expected triangle/quad/tetra/pyramid/wedge/hexahedron)");
+}
+
+bool pyfr_parse_spt_name(const std::string& rName, std::string& rEtype, int& rPart) {
+    if (!rName.starts_with("spt_"))
+        return false;
+    const std::size_t ppos = rName.rfind("_p");
+    if (ppos == std::string::npos || ppos <= 4 || ppos + 2 >= rName.size())
+        return false;
+    const std::string etype = rName.substr(4, ppos - 4);
+    if (pyfr_etype_rank(etype) < 0)
+        return false;
+    const std::string pstr = rName.substr(ppos + 2);
+    for (char c : pstr)
+        if (!std::isdigit(static_cast<unsigned char>(c)))
+            return false;
+    rEtype = etype;
+    rPart = std::stoi(pstr);
+    return true;
+}
+
+bool pyfr_parse_bcon_name(const std::string& rName, std::string& rBcName, int& rPart) {
+    if (!rName.starts_with("bcon_"))
+        return false;
+    const std::size_t ppos = rName.rfind("_p");
+    if (ppos == std::string::npos || ppos <= 5 || ppos + 2 >= rName.size())
+        return false;
+    const std::string pstr = rName.substr(ppos + 2);
+    for (char c : pstr)
+        if (!std::isdigit(static_cast<unsigned char>(c)))
+            return false;
+    rBcName = rName.substr(5, ppos - 5);
+    rPart = std::stoi(pstr);
+    return true;
+}
+
+std::string pyfr_read_scalar_string(hid_t File, const std::string& rName) {
+    if (!h5::exists(File, rName))
+        return {};
+    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    if (!dset.Valid())
+        return {};
+    h5::Hid dtype(H5Dget_type(dset), H5Tclose);
+    if (!dtype.Valid() || H5Tget_class(dtype) != H5T_STRING)
+        return {};
+    if (H5Tis_variable_str(dtype) > 0) {
+        h5::Hid mem(H5Tcopy(H5T_C_S1), H5Tclose);
+        H5Tset_size(mem, H5T_VARIABLE);
+        char* raw = nullptr;
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, static_cast<void*>(&raw)) < 0 || !raw)
+            return {};
+        std::string out(raw);
+        H5free_memory(raw);
+        return out;
+    }
+    const std::size_t sz = H5Tget_size(dtype);
+    if (sz == 0)
+        return {};
+    std::string buf(sz, '\0');
+    if (H5Dread(dset, dtype, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
+        return {};
+    const std::size_t nul = buf.find('\0');
+    if (nul != std::string::npos)
+        buf.resize(nul);
+    return buf;
+}
+
+void pyfr_write_scalar_string(hid_t File, const std::string& rName, const std::string& rText) {
+    h5::Hid dtype(H5Tcopy(H5T_C_S1), H5Tclose);
+    H5Tset_size(dtype, std::max<std::size_t>(1, rText.size()));
+    H5Tset_strpad(dtype, H5T_STR_NULLPAD);
+    h5::Hid space(H5Screate(H5S_SCALAR), H5Sclose);
+    h5::Hid dset(
+        H5Dcreate2(File, rName.c_str(), dtype, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+        H5Dclose);
+    if (!dset.Valid())
+        throw WriteError("meshio++: pyfr: cannot create string dataset '" + rName + "'");
+    const std::string padded = rText.empty() ? std::string(1, '\0') : rText;
+    if (H5Dwrite(dset, dtype, H5S_ALL, H5S_ALL, H5P_DEFAULT, padded.data()) < 0)
+        throw WriteError("meshio++: pyfr: cannot write string dataset '" + rName + "'");
+}
+
+struct PyfrBconRow {
+    std::string mEtype;
+    std::int64_t mElem = 0;
+    std::int64_t mFace = 0;
+};
+
+std::vector<PyfrBconRow> pyfr_read_bcon(hid_t File, const std::string& rName) {
+    std::vector<PyfrBconRow> rows;
+    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    if (!dset.Valid())
+        return rows;
+    h5::Hid space(H5Dget_space(dset), H5Sclose);
+    const int ndim = H5Sget_simple_extent_ndims(space);
+    if (ndim != 1)
+        return rows;
+    hsize_t n = 0;
+    H5Sget_simple_extent_dims(space, &n, nullptr);
+    if (n == 0)
+        return rows;
+    h5::Hid ftype(H5Dget_type(dset), H5Tclose);
+    if (!ftype.Valid() || H5Tget_class(ftype) != H5T_COMPOUND)
+        return rows;
+    const int nmem = H5Tget_nmembers(ftype);
+    if (nmem < 3)
+        return rows;
+
+    // Build a portable memory compound layout reading the first 3 members:
+    // member 0 = etype (string), member 1 = eidx (int64), member 2 = fidx (int64).
+    const auto member_name = [&](int idx) {
+        char* raw = H5Tget_member_name(ftype, static_cast<unsigned>(idx));
+        std::string s = raw ? raw : "";
+        if (raw)
+            H5free_memory(raw);
+        return s;
+    };
+    const std::string m0 = member_name(0);
+    const std::string m1 = member_name(1);
+    const std::string m2 = member_name(2);
+
+    // A damaged file can declare members that overlap, run past the record or
+    // carry other classes; HDF5's compound conversion reads out of bounds on those.
+    const std::size_t record = H5Tget_size(ftype);
+    for (int k = 0; k < 3; ++k) {
+        h5::Hid mt(H5Tget_member_type(ftype, static_cast<unsigned>(k)), H5Tclose);
+        if (!mt.Valid() || H5Tget_class(mt) != (k == 0 ? H5T_STRING : H5T_INTEGER) ||
+            H5Tget_member_offset(ftype, static_cast<unsigned>(k)) + H5Tget_size(mt) > record)
+            return rows;
+    }
+    if (m0 == m1 || m0 == m2 || m1 == m2)
+        return rows;
+
+    h5::Hid t0(H5Tget_member_type(ftype, 0), H5Tclose);
+    const bool vlen0 = (H5Tget_class(t0) == H5T_STRING && H5Tis_variable_str(t0) > 0);
+
+    if (vlen0) {
+        struct RowVlen {
+            char* etype;
+            std::int64_t elem;
+            std::int64_t face;
+        };
+        h5::Hid str_t(H5Tcopy(H5T_C_S1), H5Tclose);
+        H5Tset_size(str_t, H5T_VARIABLE);
+        h5::Hid mem(H5Tcreate(H5T_COMPOUND, sizeof(RowVlen)), H5Tclose);
+        H5Tinsert(mem, m0.c_str(), HOFFSET(RowVlen, etype), str_t);
+        H5Tinsert(mem, m1.c_str(), HOFFSET(RowVlen, elem), H5T_NATIVE_INT64);
+        H5Tinsert(mem, m2.c_str(), HOFFSET(RowVlen, face), H5T_NATIVE_INT64);
+        std::vector<RowVlen> buf(static_cast<std::size_t>(n));
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) >= 0) {
+            rows.reserve(buf.size());
+            for (const auto& r : buf) {
+                std::string et = r.etype ? r.etype : "";
+                if (r.etype)
+                    H5free_memory(r.etype);
+                rows.push_back({std::move(et), r.elem, r.face});
+            }
+        }
+    } else {
+        struct RowFixed {
+            char etype[16];
+            std::int64_t elem;
+            std::int64_t face;
+        };
+        h5::Hid str_t(H5Tcopy(H5T_C_S1), H5Tclose);
+        H5Tset_size(str_t, 16);
+        H5Tset_strpad(str_t, H5T_STR_NULLTERM);
+        h5::Hid mem(H5Tcreate(H5T_COMPOUND, sizeof(RowFixed)), H5Tclose);
+        H5Tinsert(mem, m0.c_str(), HOFFSET(RowFixed, etype), str_t);
+        H5Tinsert(mem, m1.c_str(), HOFFSET(RowFixed, elem), H5T_NATIVE_INT64);
+        H5Tinsert(mem, m2.c_str(), HOFFSET(RowFixed, face), H5T_NATIVE_INT64);
+        std::vector<RowFixed> buf(static_cast<std::size_t>(n));
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) >= 0) {
+            rows.reserve(buf.size());
+            for (const auto& r : buf) {
+                std::string et(r.etype, strnlen(r.etype, 16));
+                rows.push_back({std::move(et), r.elem, r.face});
+            }
+        }
+    }
+    return rows;
+}
+
+std::string pyfr_trim(std::string s) {
+    auto not_ws = [](unsigned char c) { return !std::isspace(c); };
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), not_ws));
+    s.erase(std::find_if(s.rbegin(), s.rend(), not_ws).base(), s.end());
+    return s;
+}
+
+void pyfr_parse_stats(const std::string& rStats, std::vector<std::string>& rFields, bool& rHasTime,
+                      double& rTime) {
+    rFields.clear();
+    rHasTime = false;
+    rTime = 0.0;
+    std::size_t pos = 0;
+    while (pos < rStats.size()) {
+        std::size_t nl = rStats.find('\n', pos);
+        if (nl == std::string::npos)
+            nl = rStats.size();
+        const std::string line = pyfr_trim(rStats.substr(pos, nl - pos));
+        pos = nl + 1;
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        const std::string key = pyfr_trim(line.substr(0, eq));
+        const std::string val = pyfr_trim(line.substr(eq + 1));
+        if (key == "fields") {
+            std::size_t f0 = 0;
+            while (f0 < val.size()) {
+                std::size_t comma = val.find(',', f0);
+                if (comma == std::string::npos)
+                    comma = val.size();
+                const std::string f = pyfr_trim(val.substr(f0, comma - f0));
+                if (!f.empty())
+                    rFields.push_back(f);
+                f0 = comma + 1;
+            }
+        } else if (key == "tcurr") {
+            const char* p = val.c_str();
+            const char* end = p;
+            const double t = detail::parse_double(p, end);
+            if (end != p) {
+                rHasTime = true;
+                rTime = t;
+            }
+        }
+    }
+}
+
+}  // namespace
+
+Mesh read_pyfr(const std::string& rPath, const PyfrReadOptions& rPyfrOptions,
+               const ReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    h5::SilenceErrors silence;
+    h5::Hid file = h5::open_file_read(rPath);
+
+    struct SptEntry {
+        int mRank;
+        int mPart;
+        std::string mEtype;
+        std::string mName;
+    };
+    std::vector<SptEntry> spts;
+    std::vector<std::tuple<std::string, int, std::string>> bcons;
+    for (const std::string& link : h5::link_names(file)) {
+        std::string etype;
+        int part = 0;
+        if (pyfr_parse_spt_name(link, etype, part)) {
+            spts.push_back({pyfr_etype_rank(etype), part, etype, link});
+        } else if (pyfr_parse_bcon_name(link, etype, part)) {
+            bcons.emplace_back(etype, part, link);
+        }
+    }
+    if (spts.empty())
+        throw ReadError("meshio++: pyfr: no 'spt_<type>_p<n>' datasets found in '" + rPath + "'");
+    std::sort(spts.begin(), spts.end(), [](const SptEntry& a, const SptEntry& b) {
+        return std::tie(a.mRank, a.mPart, a.mName) < std::tie(b.mRank, b.mPart, b.mName);
+    });
+    std::sort(bcons.begin(), bcons.end());
+
+    std::vector<double> coords;
+    std::unordered_map<PyfrPointKey, std::int64_t, PyfrPointHash> pt_map;
+    auto intern_point = [&](double x, double y, double z) -> std::int64_t {
+        const PyfrPointKey k{pyfr_double_bits(x), pyfr_double_bits(y), pyfr_double_bits(z)};
+        const auto it = pt_map.find(k);
+        if (it != pt_map.end())
+            return it->second;
+        const std::int64_t id = static_cast<std::int64_t>(coords.size() / 3);
+        coords.push_back(x);
+        coords.push_back(y);
+        coords.push_back(z);
+        pt_map.emplace(k, id);
+        return id;
+    };
+
+    struct BlockInfo {
+        std::string mEtype;
+        int mPart = 0;
+        std::size_t mNumElems = 0;
+        std::size_t mGlobalOffset = 0;
+    };
+    std::vector<BlockInfo> blocks;
+    std::map<std::pair<std::string, int>, std::pair<std::size_t, std::size_t>> lookup;
+    std::vector<std::pair<std::string, NDArray>> cell_blocks;
+    std::size_t global_cell = 0;
+
+    for (const auto& entry : spts) {
+        const NDArray arr = h5::read_dataset(file, entry.mName);
+        if (arr.Shape().size() != 3)
+            throw ReadError("meshio++: pyfr: dataset '" + entry.mName +
+                            "' must have shape (n_spts, n_elems, ndims)");
+        const std::size_t n_spts = arr.Shape()[0];
+        const std::size_t n_elems = arr.Shape()[1];
+        const std::size_t ndims = arr.Shape()[2];
+        if (ndims != 2 && ndims != 3)
+            throw ReadError("meshio++: pyfr: dataset '" + entry.mName +
+                            "' has invalid spatial dimension " + std::to_string(ndims));
+        const std::string ctype = pyfr_cell_type_from_spt(entry.mEtype, n_spts);
+        const detail::DoubleView dv(arr);
+        NDArray conn(DType::Int64, {n_elems, n_spts});
+        auto* cptr = conn.As<std::int64_t>();
+        for (std::size_t e = 0; e < n_elems; ++e) {
+            for (std::size_t s = 0; s < n_spts; ++s) {
+                const std::size_t base = (s * n_elems + e) * ndims;
+                const double x = dv[base];
+                const double y = dv[base + 1];
+                const double z = ndims == 3 ? dv[base + 2] : 0.0;
+                cptr[e * n_spts + s] = intern_point(x, y, z);
+            }
+        }
+        blocks.push_back({entry.mEtype, entry.mPart, n_elems, global_cell});
+        lookup.emplace(std::make_pair(entry.mEtype, entry.mPart),
+                       std::make_pair(global_cell, n_elems));
+        global_cell += n_elems;
+        cell_blocks.emplace_back(ctype, std::move(conn));
+    }
+
+    Mesh mesh;
+    const std::size_t npts = coords.size() / 3;
+    NDArray pts(DType::Float64, {npts, 3});
+    if (!coords.empty())
+        std::memcpy(pts.Data(), coords.data(), coords.size() * sizeof(double));
+    mesh.AssignPoints(std::move(pts));
+    for (auto& [ctype, conn] : cell_blocks)
+        mesh.AddCellBlock(ctype, std::move(conn));
+
+    // Boundary conditions -> RegionKind::Side regions.
+    std::map<std::string, std::vector<std::array<std::int64_t, 2>>> bc_sides;
+    for (const auto& [bc_name, part, dname] : bcons) {
+        auto& sides = bc_sides[bc_name];
+        for (const auto& row : pyfr_read_bcon(file, dname)) {
+            const auto it = lookup.find({row.mEtype, part});
+            if (it == lookup.end())
+                continue;
+            if (row.mElem < 0 || static_cast<std::size_t>(row.mElem) >= it->second.second)
+                continue;
+            sides.push_back({static_cast<std::int64_t>(it->second.first) + row.mElem, row.mFace});
+        }
+    }
+    for (const auto& [bc_name, sides] : bc_sides) {
+        NDArray idx(DType::Int64, {sides.size(), 2});
+        auto* p = idx.As<std::int64_t>();
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            p[i * 2] = sides[i][0];
+            p[i * 2 + 1] = sides[i][1];
+        }
+        Region reg;
+        reg.mName = bc_name;
+        reg.mKind = RegionKind::Side;
+        reg.mEntries = std::move(idx);
+        mesh.AddRegion(std::move(reg));
+    }
+
+    // Optional companion .pyfrs solution file.
+    if (!rPyfrOptions.mSolution.empty() && rOptions.WantsAnyData()) {
+        h5::Hid sfile = h5::open_file_read(rPyfrOptions.mSolution);
+        std::vector<std::string> field_names;
+        bool has_time = false;
+        double tcurr = 0.0;
+        pyfr_parse_stats(pyfr_read_scalar_string(sfile, "stats"), field_names, has_time, tcurr);
+        if (has_time) {
+            NDArray t(DType::Float64, {1});
+            t.As<double>()[0] = tcurr;
+            mesh.AddFieldData("meshio:time", std::move(t));
+        }
+
+        // Inspect all matching soln_<etype>_p<part> datasets.
+        std::size_t n_vars_global = field_names.size();
+        std::vector<NDArray> solns(blocks.size());
+        std::vector<bool> has_soln(blocks.size(), false);
+        for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+            const std::string sname =
+                "soln_" + blocks[bi].mEtype + "_p" + std::to_string(blocks[bi].mPart);
+            if (!h5::exists(sfile, sname))
+                continue;
+            NDArray s = h5::read_dataset(sfile, sname);
+            if (s.Shape().size() != 3 || s.Shape()[2] != blocks[bi].mNumElems)
+                throw ReadError("meshio++: pyfr: solution dataset '" + sname +
+                                "' shape does not match mesh element count");
+            if (n_vars_global == 0)
+                n_vars_global = s.Shape()[1];
+            solns[bi] = std::move(s);
+            has_soln[bi] = true;
+        }
+        if (field_names.empty()) {
+            for (std::size_t v = 0; v < n_vars_global; ++v)
+                field_names.push_back("field_" + std::to_string(v));
+        }
+        for (std::size_t v = 0; v < n_vars_global && v < field_names.size(); ++v) {
+            if (!rOptions.WantsArray(field_names[v]))
+                continue;
+            std::vector<NDArray> per_block;
+            per_block.reserve(blocks.size());
+            for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+                const std::size_t ne = blocks[bi].mNumElems;
+                NDArray arr(DType::Float64, {ne});
+                double* out = arr.As<double>();
+                if (!has_soln[bi] || v >= solns[bi].Shape()[1]) {
+                    std::fill(out, out + ne, std::numeric_limits<double>::quiet_NaN());
+                } else {
+                    const std::size_t nupts = solns[bi].Shape()[0];
+                    const std::size_t nvars = solns[bi].Shape()[1];
+                    const detail::DoubleView dv(solns[bi]);
+                    for (std::size_t e = 0; e < ne; ++e) {
+                        double sum = 0.0;
+                        for (std::size_t u = 0; u < nupts; ++u)
+                            sum += dv[(u * nvars + v) * ne + e];
+                        out[e] = nupts > 0 ? sum / static_cast<double>(nupts) : 0.0;
+                    }
+                }
+                per_block.push_back(std::move(arr));
+            }
+            if (!per_block.empty())
+                mesh.AddCellData(field_names[v], std::move(per_block));
+        }
+    }
+
+    return mesh;
+}
+
+void write_pyfr(const std::string& rPath, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    h5::SilenceErrors silence;
+
+    const detail::DoubleView pv(rMesh.Points());
+    const std::size_t nn = rMesh.NumPoints();
+    const std::size_t pd = rMesh.PointDim();
+
+    bool is_3d = false;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const std::string etype = pyfr_etype_from_cell(rMesh.Cells(b).Type());
+        if (etype == "tet" || etype == "pyr" || etype == "pri" || etype == "hex")
+            is_3d = true;
+    }
+    for (std::size_t i = 0; pd > 2 && i < nn && !is_3d; ++i)
+        if (pv[i * pd + 2] != 0.0)
+            is_3d = true;
+    const std::size_t ndims = is_3d ? 3 : 2;
+
+    h5::Hid file = h5::create_file(rPath);
+    pyfr_write_scalar_string(file, "mesh_uuid", "meshioplusplus-pyfr-mesh");
+
+    struct WrittenBlock {
+        std::string mEtype;
+        int mPart = 0;
+        std::size_t mGlobalStart = 0;
+        std::size_t mNumElems = 0;
+    };
+    std::vector<WrittenBlock> written;
+    std::map<std::string, int> next_part;
+    std::size_t global_cell = 0;
+
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::string etype = pyfr_etype_from_cell(cb.Type());
+        const int part = next_part[etype]++;
+        const std::size_t ne = cb.NumCells();
+        const std::size_t nspts = cb.NodesPerCell();
+        NDArray spt(DType::Float64, {nspts, ne, ndims});
+        double* out = spt.As<double>();
+        const detail::Int64View cv(cb.Conn());
+        for (std::size_t e = 0; e < ne; ++e) {
+            for (std::size_t s = 0; s < nspts; ++s) {
+                const std::size_t nid = static_cast<std::size_t>(cv[e * nspts + s]);
+                const std::size_t dst = (s * ne + e) * ndims;
+                out[dst] = pv[nid * pd];
+                out[dst + 1] = pd > 1 ? pv[nid * pd + 1] : 0.0;
+                if (ndims == 3)
+                    out[dst + 2] = pd > 2 ? pv[nid * pd + 2] : 0.0;
+            }
+        }
+        const std::string dname = "spt_" + etype + "_p" + std::to_string(part);
+        h5::write_dataset(file, dname, spt);
+        written.push_back({etype, part, global_cell, ne});
+        global_cell += ne;
+    }
+
+    // Write Side regions as bcon_<name>_p<part> compound datasets.
+    struct BconDiskRow {
+        char f0[4];
+        std::int32_t f1;
+        std::int8_t f2;
+        std::int16_t f3;
+    };
+    h5::Hid str4(H5Tcopy(H5T_C_S1), H5Tclose);
+    H5Tset_size(str4, 4);
+    H5Tset_strpad(str4, H5T_STR_NULLPAD);
+    h5::Hid bcon_type(H5Tcreate(H5T_COMPOUND, sizeof(BconDiskRow)), H5Tclose);
+    H5Tinsert(bcon_type, "f0", HOFFSET(BconDiskRow, f0), str4);
+    H5Tinsert(bcon_type, "f1", HOFFSET(BconDiskRow, f1), H5T_NATIVE_INT32);
+    H5Tinsert(bcon_type, "f2", HOFFSET(BconDiskRow, f2), H5T_NATIVE_INT8);
+    H5Tinsert(bcon_type, "f3", HOFFSET(BconDiskRow, f3), H5T_NATIVE_INT16);
+
+    for (std::size_t ri = 0; ri < rMesh.NumRegions(); ++ri) {
+        const Region& reg = rMesh.Region(ri);
+        if (reg.mKind != RegionKind::Side || reg.mEntries.Shape().size() != 2 ||
+            reg.mEntries.Shape()[1] != 2)
+            continue;
+        std::map<int, std::vector<BconDiskRow>> by_part;
+        const std::size_t n = reg.mEntries.Shape()[0];
+        const detail::Int64View iv(reg.mEntries);
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t gcid = static_cast<std::size_t>(iv[i * 2]);
+            const std::int64_t fidx = iv[i * 2 + 1];
+            for (const auto& wb : written) {
+                if (gcid >= wb.mGlobalStart && gcid < wb.mGlobalStart + wb.mNumElems) {
+                    BconDiskRow row{};
+                    std::memcpy(row.f0, wb.mEtype.data(),
+                                std::min(wb.mEtype.size(), sizeof(row.f0)));
+                    row.f1 = static_cast<std::int32_t>(gcid - wb.mGlobalStart);
+                    row.f2 = static_cast<std::int8_t>(fidx);
+                    row.f3 = 0;
+                    by_part[wb.mPart].push_back(row);
+                    break;
+                }
+            }
+        }
+        for (const auto& [part, rows] : by_part) {
+            const hsize_t dim = rows.size();
+            h5::Hid space(H5Screate_simple(1, &dim, nullptr), H5Sclose);
+            const std::string dname = "bcon_" + reg.mName + "_p" + std::to_string(part);
+            h5::Hid dset(H5Dcreate2(file, dname.c_str(), bcon_type, space, H5P_DEFAULT, H5P_DEFAULT,
+                                    H5P_DEFAULT),
+                         H5Dclose);
+            if (!dset.Valid() ||
+                H5Dwrite(dset, bcon_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, rows.data()) < 0)
+                throw WriteError("meshio++: pyfr: cannot write '" + dname + "'");
+        }
+    }
+}
+
+}  // namespace meshioplusplus
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/pyfr.cpp =====
 // ===== begin src/cpp/src/formats/radioss.cpp =====
 #include <algorithm>
 #include <array>
@@ -231834,7 +236864,7 @@ NDArray ug_take(const NDArray& rIn, const std::vector<std::size_t>& rIndex) {
 struct UgFile {
     int mNcid = -1;
     std::string mTopology;
-    int mNodeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
+    int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
     std::vector<double> mTimes;
 };
 
@@ -231858,14 +236888,16 @@ UgFile ug_scan(int Ncid) {
     char name[NC_MAX_NAME + 1] = {0};
     ug_check(nc_inq_varname(Ncid, topo, name), "inq_varname");
     f.mTopology = name;
-    if (ug_att_int(Ncid, topo, "topology_dimension").value_or(2) == 3)
-        throw ReadError("meshio++: ugrid_nc: '" + f.mTopology +
-                        "' is a volume (3-D) topology; meshio++ reads 1-D and 2-D UGRID meshes");
     const std::vector<std::string> coords = ug_split(ug_att(Ncid, topo, "node_coordinates"));
     if (coords.size() < 2)
         throw ReadError("meshio++: ugrid_nc: '" + f.mTopology +
                         "' needs at least two node_coordinates");
     f.mNodeDim = ug_dimids(Ncid, ug_varid(Ncid, coords[0])).at(0);
+    const std::string vol_dim = ug_att(Ncid, topo, "volume_dimension");
+    const std::string vols = ug_att(Ncid, topo, "volume_node_connectivity");
+    if (!vols.empty())
+        f.mVolumeDim =
+            vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0) : ug_dimid(Ncid, vol_dim);
     const std::string face_dim = ug_att(Ncid, topo, "face_dimension");
     const std::string faces = ug_att(Ncid, topo, "face_node_connectivity");
     if (!faces.empty())
@@ -231881,8 +236913,8 @@ UgFile ug_scan(int Ncid) {
         if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty())
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
-        if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mFaceDim &&
-            dims[0] != f.mEdgeDim)
+        if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
+            dims[0] != f.mFaceDim && dims[0] != f.mEdgeDim)
             f.mTimeDim = dims[0];
     }
     if (f.mTimeDim >= 0) {
@@ -231915,6 +236947,56 @@ struct UgOpen {
     UgOpen& operator=(const UgOpen&) = delete;
 };
 
+/// Map UGRID 3-D volume_shape_type flag value (0..3) or node count to meshio++ cell type.
+std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeCode,
+                                std::size_t RowIndex) {
+    if (ShapeCode.has_value()) {
+        switch (*ShapeCode) {
+            case 0:
+                if (NodeCount != 4)
+                    throw ReadError("meshio++: ugrid_nc: tetrahedron volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "tetra";
+            case 1:
+                if (NodeCount != 6)
+                    throw ReadError("meshio++: ugrid_nc: wedge volume " + std::to_string(RowIndex) +
+                                    " has " + std::to_string(NodeCount) + " nodes");
+                return "wedge";
+            case 2:
+                if (NodeCount != 8)
+                    throw ReadError("meshio++: ugrid_nc: hexahedron volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "hexahedron";
+            case 3:
+                if (NodeCount != 5)
+                    throw ReadError("meshio++: ugrid_nc: pyramid volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "pyramid";
+            default:
+                throw ReadError("meshio++: ugrid_nc: unsupported volume_shape_type " +
+                                std::to_string(*ShapeCode) + " at volume " +
+                                std::to_string(RowIndex));
+        }
+    }
+    switch (NodeCount) {
+        case 4:
+            return "tetra";
+        case 5:
+            return "pyramid";
+        case 6:
+            return "wedge";
+        case 8:
+            return "hexahedron";
+        default:
+            throw ReadError("meshio++: ugrid_nc: volume " + std::to_string(RowIndex) + " has " +
+                            std::to_string(NodeCount) +
+                            " nodes (expected 4, 5, 6, or 8 for tetra/pyramid/wedge/hexahedron)");
+    }
+}
+
 }  // namespace
 
 Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
@@ -231944,6 +237026,42 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         const std::string crs = ug_grid_mapping_crs(ncid, ug_varid(ncid, coords[0]));
         if (!crs.empty())
             detail::set_mesh_crs(mesh, crs);
+    }
+
+    // 3-D volumes grouped in canonical order: tetra, pyramid, wedge, hexahedron.
+    std::vector<std::vector<std::size_t>> vol_blocks;
+    const std::string vol_var = ug_att(ncid, topo, "volume_node_connectivity");
+    if (!vol_var.empty()) {
+        const auto vols = ug_connectivity(ncid, vol_var, f.mVolumeDim, nn);
+        std::vector<int> shape_codes;
+        const std::string shape_var = ug_att(ncid, topo, "volume_shape_type");
+        if (!shape_var.empty() && !vols.empty()) {
+            const int sv = ug_varid(ncid, shape_var);
+            ug_require_count(ncid, sv, shape_var, vols.size());
+            shape_codes.resize(vols.size());
+            ug_check(nc_get_var_int(ncid, sv, shape_codes.data()), shape_var.c_str());
+        }
+        std::map<std::string, std::vector<std::size_t>> by_type;
+        for (std::size_t r = 0; r < vols.size(); ++r) {
+            std::optional<int> code;
+            if (!shape_codes.empty())
+                code.emplace(shape_codes[r]);
+            const std::string ctype = ug_volume_cell_type(vols[r].size(), code, r);
+            by_type[ctype].push_back(r);
+        }
+        for (const char* ctype : {"tetra", "pyramid", "wedge", "hexahedron"}) {
+            const auto it = by_type.find(ctype);
+            if (it == by_type.end())
+                continue;
+            const auto& rows = it->second;
+            const std::size_t width = vols[rows[0]].size();
+            NDArray conn(DType::Int64, {rows.size(), width});
+            for (std::size_t k = 0; k < rows.size(); ++k)
+                std::copy(vols[rows[k]].begin(), vols[rows[k]].end(),
+                          conn.As<std::int64_t>() + k * width);
+            mesh.AddCellBlock(ctype, std::move(conn));
+            vol_blocks.push_back(rows);
+        }
     }
 
     // Faces grouped by node count: triangle, quad, then each larger count.
@@ -231997,18 +237115,19 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     if (!rOptions.WantsAnyData())
         return mesh;
 
-    // Data variables: node -> point data, face/edge -> cell data (merged by name).
-    std::map<std::string, NDArray> face_data, edge_data;
+    // Data variables: node -> point data, volume/face/edge -> cell data (merged by name).
+    std::map<std::string, NDArray> vol_data, face_data, edge_data;
     int nvars = 0;
     ug_check(nc_inq_nvars(ncid, &nvars), "inq_nvars");
     for (int v = 0; v < nvars; ++v) {
         if (ug_att(ncid, v, "mesh") != f.mTopology)
             continue;
         const std::string location = ug_att(ncid, v, "location");
-        const int loc_dim = location == "node"   ? f.mNodeDim
-                            : location == "face" ? f.mFaceDim
-                            : location == "edge" ? f.mEdgeDim
-                                                 : -1;
+        const int loc_dim = location == "node"     ? f.mNodeDim
+                            : location == "volume" ? f.mVolumeDim
+                            : location == "face"   ? f.mFaceDim
+                            : location == "edge"   ? f.mEdgeDim
+                                                   : -1;
         char vname[NC_MAX_NAME + 1] = {0};
         ug_check(nc_inq_varname(ncid, v, vname), "inq_varname");
         std::string name = ug_att(ncid, v, kUgNameAtt);
@@ -232041,22 +237160,35 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
                                 : std::vector<std::size_t>{shape[0], width});
         if (location == "node")
             mesh.AddPointData(name, std::move(data));
+        else if (location == "volume")
+            vol_data.insert_or_assign(name, std::move(data));
         else if (location == "face")
             face_data.insert_or_assign(name, std::move(data));
         else
             edge_data.insert_or_assign(name, std::move(data));
     }
     std::vector<std::string> names;
-    for (const auto& kv : face_data)
-        names.push_back(kv.first);
-    for (const auto& kv : edge_data)
-        if (!face_data.count(kv.first))
-            names.push_back(kv.first);
+    auto push_names = [&](const std::map<std::string, NDArray>& rMap) {
+        for (const auto& kv : rMap)
+            if (std::find(names.begin(), names.end(), kv.first) == names.end())
+                names.push_back(kv.first);
+    };
+    push_names(vol_data);
+    push_names(face_data);
+    push_names(edge_data);
+    std::sort(names.begin(), names.end());
     for (const std::string& name : names) {
+        const auto vit = vol_data.find(name);
         const auto fit = face_data.find(name);
         const auto eit = edge_data.find(name);
-        const NDArray& like = fit != face_data.end() ? fit->second : eit->second;
+        const NDArray& like = vit != vol_data.end()    ? vit->second
+                              : fit != face_data.end() ? fit->second
+                                                       : eit->second;
         std::vector<NDArray> blocks;
+        blocks.reserve(vol_blocks.size() + face_blocks.size() + 1);
+        for (const auto& rows : vol_blocks)
+            blocks.push_back(vit != vol_data.end() ? ug_take(vit->second, rows)
+                                                   : ug_padding(like, rows.size()));
         for (const auto& rows : face_blocks)
             blocks.push_back(fit != face_data.end() ? ug_take(fit->second, rows)
                                                     : ug_padding(like, rows.size()));
@@ -232097,6 +237229,11 @@ void ug_define_data(int Ncid, const std::string& rName, const std::string& rVarN
                     std::vector<std::pair<int, NDArray>>& rPending) {
     std::vector<int> dims = {LocDim};
     const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+    std::size_t loc_len = 0;
+    ug_check(nc_inq_dimlen(Ncid, LocDim, &loc_len), rVarName.c_str(), true);
+    if (rows != loc_len)
+        throw WriteError("meshio++: ugrid_nc: '" + rName + "' holds " + std::to_string(rows) +
+                         " rows, its " + rLocation + " dimension has " + std::to_string(loc_len));
     const std::size_t width = rows ? rArray.Size() / rows : 0;
     if (width != 1) {
         int comp = -1;
@@ -232136,55 +237273,74 @@ NDArray ug_concat(const std::vector<NDArray>& rParts) {
     return out;
 }
 
-}  // namespace
+int ug_volume_shape_code(const std::string& rType) {
+    if (rType == "tetra")
+        return 0;
+    if (rType == "wedge")
+        return 1;
+    if (rType == "hexahedron")
+        return 2;
+    if (rType == "pyramid")
+        return 3;
+    return -1;
+}
 
-void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
-    detail::LibraryLock lock;
-    std::vector<std::size_t> face_blocks, line_blocks;
-    std::size_t max_nodes = 0, num_faces = 0, num_edges = 0;
+struct UgWriteTopo {
+    int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1;
+    std::vector<std::size_t> mVolumeBlocks, mFaceBlocks, mLineBlocks;
+    std::size_t mNumPoints = 0;
+    std::size_t mNumBlocks = 0;
+};
+
+/// Define and write nodes, CRS, and volume/face/edge topology into an open NetCDF-4 file.
+UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
+    UgWriteTopo out;
+    out.mNumPoints = rMesh.NumPoints();
+    out.mNumBlocks = rMesh.NumCellBlocks();
+    std::size_t max_vol_nodes = 0, num_volumes = 0;
+    std::size_t max_face_nodes = 0, num_faces = 0, num_edges = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
         const std::string type = cb.Type();
-        if (type == "triangle" || type == "quad" || type == "polygon") {
-            face_blocks.push_back(b);
+        if (ug_volume_shape_code(type) >= 0) {
+            out.mVolumeBlocks.push_back(b);
+            num_volumes += cb.NumCells();
+            max_vol_nodes = std::max(max_vol_nodes, cb.NodesPerCell());
+        } else if (type == "triangle" || type == "quad" || type == "polygon") {
+            out.mFaceBlocks.push_back(b);
             num_faces += cb.NumCells();
             for (std::size_t r = 0; r < cb.NumCells(); ++r)
-                max_nodes = std::max(max_nodes, cb.IsRagged() ? cb.RowSize(r) : cb.NodesPerCell());
+                max_face_nodes =
+                    std::max(max_face_nodes, cb.IsRagged() ? cb.RowSize(r) : cb.NodesPerCell());
         } else if (type == "line") {
-            line_blocks.push_back(b);
+            out.mLineBlocks.push_back(b);
             num_edges += cb.NumCells();
         } else {
             throw WriteError("meshio++: ugrid_nc: a '" + type +
-                             "' block has no UGRID 1-D or 2-D topology; write triangles, quads, "
-                             "polygons and lines");
+                             "' block has no UGRID topology; write tetra/pyramid/wedge/"
+                             "hexahedron, triangles, quads, polygons and lines");
         }
     }
-    int ncid = -1;
-    ug_check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
-    struct Closer {
-        int mId;
-        ~Closer() { nc_close(mId); }
-    } closer{ncid};
     constexpr std::string_view conv = "CF-1.8 UGRID-1.0";
-    ug_check(nc_put_att_text(ncid, NC_GLOBAL, "Conventions", conv.size(), conv.data()),
+    ug_check(nc_put_att_text(Ncid, NC_GLOBAL, "Conventions", conv.size(), conv.data()),
              "Conventions", true);
     const std::size_t nn = rMesh.NumPoints();
-    int node_dim = -1, face_dim = -1, max_dim = -1, edge_dim = -1, two_dim = -1;
-    ug_check(nc_def_dim(ncid, "nmesh_node", nn, &node_dim), "def_dim", true);
+    int max_vol_dim = -1, max_face_dim = -1, two_dim = -1;
+    ug_check(nc_def_dim(Ncid, "nmesh_node", nn, &out.mNodeDim), "def_dim", true);
     const detail::DoubleView pv(rMesh.Points());
     const std::size_t pd = rMesh.PointDim();
-    bool with_z = false;
+    bool with_z = !out.mVolumeBlocks.empty();
     for (std::size_t i = 0; pd > 2 && i < nn && !with_z; ++i)
         with_z = pv[i * pd + 2] != 0.0;
     int topo = -1;
-    ug_check(nc_def_var(ncid, "mesh", NC_INT, 0, nullptr, &topo), "def_var", true);
+    ug_check(nc_def_var(Ncid, "mesh", NC_INT, 0, nullptr, &topo), "def_var", true);
     const auto text = [&](int Var, const char* pName, const std::string& rValue) {
-        ug_check(nc_put_att_text(ncid, Var, pName, rValue.size(), rValue.c_str()), pName, true);
+        ug_check(nc_put_att_text(Ncid, Var, pName, rValue.size(), rValue.c_str()), pName, true);
     };
     text(topo, "cf_role", "mesh_topology");
     text(topo, "long_name", "Topology data of the mesh");
-    const int tdim = face_blocks.empty() ? 1 : 2;
-    ug_check(nc_put_att_int(ncid, topo, "topology_dimension", NC_INT, 1, &tdim),
+    const int tdim = !out.mVolumeBlocks.empty() ? 3 : !out.mFaceBlocks.empty() ? 2 : 1;
+    ug_check(nc_put_att_int(Ncid, topo, "topology_dimension", NC_INT, 1, &tdim),
              "topology_dimension", true);
     text(topo, "node_coordinates",
          with_z ? "mesh_node_x mesh_node_y mesh_node_z" : "mesh_node_x mesh_node_y");
@@ -232193,8 +237349,8 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
         if (std::string(axis) == "z" && !with_z)
             break;
         int v = -1;
-        ug_check(nc_def_var(ncid, (std::string("mesh_node_") + axis).c_str(), NC_DOUBLE, 1,
-                            &node_dim, &v),
+        ug_check(nc_def_var(Ncid, (std::string("mesh_node_") + axis).c_str(), NC_DOUBLE, 1,
+                            &out.mNodeDim, &v),
                  "def_var", true);
         text(v, "standard_name", std::string("projection_") + axis + "_coordinate");
         coord_vars.push_back(v);
@@ -232202,7 +237358,7 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
     // The mesh's CRS as a CF grid_mapping variable the coordinates name.
     if (const std::string crs = detail::mesh_crs(rMesh); !crs.empty()) {
         int gm = -1;
-        ug_check(nc_def_var(ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
+        ug_check(nc_def_var(Ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
         if (crs.find('[') != std::string::npos) {
             text(gm, "crs_wkt", crs);
         } else {
@@ -232210,7 +237366,7 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
             if (crs.rfind("EPSG:", 0) == 0) {
                 try {
                     const int code = std::stoi(crs.substr(5));
-                    ug_check(nc_put_att_int(ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
+                    ug_check(nc_put_att_int(Ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
                 } catch (const std::exception&) {
                 }
             }
@@ -232218,93 +237374,305 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
         for (const int v : coord_vars)
             text(v, "grid_mapping", "mesh_crs");
     }
-    int face_var = -1, edge_var = -1;
+    int vol_var = -1, shape_var = -1, face_var = -1, edge_var = -1;
     const int fill = -1, zero = 0;
-    if (!face_blocks.empty()) {
-        ug_check(nc_def_dim(ncid, "nmesh_face", num_faces, &face_dim), "def_dim", true);
-        ug_check(nc_def_dim(ncid, "nmesh_face_max_nodes", max_nodes, &max_dim), "def_dim", true);
-        const int fdims[2] = {face_dim, max_dim};
-        ug_check(nc_def_var(ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
-        ug_check(nc_def_var_fill(ncid, face_var, 0, &fill), "def_var_fill", true);
+    if (!out.mVolumeBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_volume", num_volumes, &out.mVolumeDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim), "def_dim",
+                 true);
+        const int vdims[2] = {out.mVolumeDim, max_vol_dim};
+        ug_check(nc_def_var(Ncid, "mesh_volume_nodes", NC_INT, 2, vdims, &vol_var), "def_var",
+                 true);
+        ug_check(nc_def_var_fill(Ncid, vol_var, 0, &fill), "def_var_fill", true);
+        text(vol_var, "cf_role", "volume_node_connectivity");
+        ug_check(nc_put_att_int(Ncid, vol_var, "start_index", NC_INT, 1, &zero), "start_index",
+                 true);
+        ug_check(nc_def_var(Ncid, "mesh_volume_shape_type", NC_INT, 1, &out.mVolumeDim, &shape_var),
+                 "def_var", true);
+        const int flag_vals[4] = {0, 1, 2, 3};
+        ug_check(nc_put_att_int(Ncid, shape_var, "flag_values", NC_INT, 4, flag_vals),
+                 "flag_values", true);
+        text(shape_var, "flag_meanings", "tetrahedron wedge hexahedron pyramid");
+        text(topo, "volume_node_connectivity", "mesh_volume_nodes");
+        text(topo, "volume_dimension", "nmesh_volume");
+        text(topo, "volume_shape_type", "mesh_volume_shape_type");
+    }
+    if (!out.mFaceBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_face", num_faces, &out.mFaceDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim), "def_dim",
+                 true);
+        const int fdims[2] = {out.mFaceDim, max_face_dim};
+        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
+        ug_check(nc_def_var_fill(Ncid, face_var, 0, &fill), "def_var_fill", true);
         text(face_var, "cf_role", "face_node_connectivity");
-        ug_check(nc_put_att_int(ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
+        ug_check(nc_put_att_int(Ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
         text(topo, "face_node_connectivity", "mesh_face_nodes");
         text(topo, "face_dimension", "nmesh_face");
     }
-    if (!line_blocks.empty()) {
-        ug_check(nc_def_dim(ncid, "nmesh_edge", num_edges, &edge_dim), "def_dim", true);
-        ug_check(nc_def_dim(ncid, "Two", 2, &two_dim), "def_dim", true);
-        const int edims[2] = {edge_dim, two_dim};
-        ug_check(nc_def_var(ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
+    if (!out.mLineBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_edge", num_edges, &out.mEdgeDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "Two", 2, &two_dim), "def_dim", true);
+        const int edims[2] = {out.mEdgeDim, two_dim};
+        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
         text(edge_var, "cf_role", "edge_node_connectivity");
-        ug_check(nc_put_att_int(ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
+        ug_check(nc_put_att_int(Ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
         text(topo, "edge_node_connectivity", "mesh_edge_nodes");
         text(topo, "edge_dimension", "nmesh_edge");
     }
-
-    std::vector<std::pair<int, NDArray>> pending;
-    for (const std::string& name : rMesh.PointDataNames())
-        ug_define_data(ncid, name, ug_sanitize(name), "node", node_dim, rMesh.PointData(name),
-                       pending);
-    for (const std::string& name : rMesh.CellDataNames()) {
-        if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
-            continue;
-        std::vector<NDArray> fparts, eparts;
-        for (std::size_t b : face_blocks)
-            fparts.push_back(rMesh.CellData(name, b));
-        for (std::size_t b : line_blocks)
-            eparts.push_back(rMesh.CellData(name, b));
-        if (!fparts.empty())
-            ug_define_data(ncid, name, ug_sanitize(name), "face", face_dim, ug_concat(fparts),
-                           pending);
-        if (!eparts.empty())
-            ug_define_data(ncid, name, ug_sanitize(name) + (fparts.empty() ? "" : "_edge"), "edge",
-                           edge_dim, ug_concat(eparts), pending);
-    }
-    ug_check(nc_enddef(ncid), "enddef", true);
-
     for (std::size_t c = 0; c < coord_vars.size(); ++c) {
         std::vector<double> col(nn);
         for (std::size_t i = 0; i < nn; ++i)
             col[i] = c < pd ? pv[i * pd + c] : 0.0;
         if (nn)
-            ug_check(nc_put_var_double(ncid, coord_vars[c], col.data()), "put coordinates", true);
+            ug_check(nc_put_var_double(Ncid, coord_vars[c], col.data()), "put coordinates", true);
+    }
+    if (vol_var >= 0) {
+        std::vector<int> conn(num_volumes * max_vol_nodes, fill);
+        std::vector<int> shapes(num_volumes, 0);
+        std::size_t r0 = 0;
+        for (std::size_t b : out.mVolumeBlocks) {
+            const auto cb = rMesh.Cells(b);
+            const int code = ug_volume_shape_code(cb.Type());
+            const detail::Int64View cv(cb.Conn());
+            const std::size_t npc = cb.NodesPerCell();
+            for (std::size_t r = 0; r < cb.NumCells(); ++r, ++r0) {
+                shapes[r0] = code;
+                for (std::size_t k = 0; k < npc; ++k)
+                    conn[r0 * max_vol_nodes + k] = static_cast<int>(cv[r * npc + k]);
+            }
+        }
+        if (!conn.empty()) {
+            ug_check(nc_put_var_int(Ncid, vol_var, conn.data()), "put volumes", true);
+            ug_check(nc_put_var_int(Ncid, shape_var, shapes.data()), "put volume shapes", true);
+        }
     }
     if (face_var >= 0) {
-        std::vector<int> conn(num_faces * max_nodes, fill);
+        std::vector<int> conn(num_faces * max_face_nodes, fill);
         std::size_t r0 = 0;
-        for (std::size_t b : face_blocks) {
+        for (std::size_t b : out.mFaceBlocks) {
             const auto cb = rMesh.Cells(b);
             for (std::size_t r = 0; r < cb.NumCells(); ++r, ++r0) {
                 if (cb.IsRagged()) {
                     const auto row = cb.Row(r);
                     for (std::size_t k = 0; k < cb.RowSize(r); ++k)
-                        conn[r0 * max_nodes + k] = static_cast<int>(row[k]);
+                        conn[r0 * max_face_nodes + k] = static_cast<int>(row[k]);
                 } else {
                     const detail::Int64View cv(cb.Conn());
                     for (std::size_t k = 0; k < cb.NodesPerCell(); ++k)
-                        conn[r0 * max_nodes + k] = static_cast<int>(cv[r * cb.NodesPerCell() + k]);
+                        conn[r0 * max_face_nodes + k] =
+                            static_cast<int>(cv[r * cb.NodesPerCell() + k]);
                 }
             }
         }
         if (!conn.empty())
-            ug_check(nc_put_var_int(ncid, face_var, conn.data()), "put faces", true);
+            ug_check(nc_put_var_int(Ncid, face_var, conn.data()), "put faces", true);
     }
     if (edge_var >= 0) {
         std::vector<int> conn;
-        for (std::size_t b : line_blocks) {
+        for (std::size_t b : out.mLineBlocks) {
             const detail::Int64View cv(rMesh.Cells(b).Conn());
             for (std::size_t k = 0; k < rMesh.Cells(b).NumCells() * 2; ++k)
                 conn.push_back(static_cast<int>(cv[k]));
         }
         if (!conn.empty())
-            ug_check(nc_put_var_int(ncid, edge_var, conn.data()), "put edges", true);
+            ug_check(nc_put_var_int(Ncid, edge_var, conn.data()), "put edges", true);
+    }
+    return out;
+}
+
+}  // namespace
+
+void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    int ncid = -1;
+    ug_check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
+    struct Closer {
+        int mId;
+        ~Closer() { nc_close(mId); }
+    } closer{ncid};
+    const UgWriteTopo topo = ug_write_topology(ncid, rMesh);
+
+    std::vector<std::pair<int, NDArray>> pending;
+    for (const std::string& name : rMesh.PointDataNames())
+        ug_define_data(ncid, name, ug_sanitize(name), "node", topo.mNodeDim, rMesh.PointData(name),
+                       pending);
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
+            continue;
+        std::vector<NDArray> vparts, fparts, eparts;
+        for (std::size_t b : topo.mVolumeBlocks)
+            vparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : topo.mFaceBlocks)
+            fparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : topo.mLineBlocks)
+            eparts.push_back(rMesh.CellData(name, b));
+        if (!vparts.empty())
+            ug_define_data(ncid, name, ug_sanitize(name), "volume", topo.mVolumeDim,
+                           ug_concat(vparts), pending);
+        if (!fparts.empty())
+            ug_define_data(ncid, name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"), "face",
+                           topo.mFaceDim, ug_concat(fparts), pending);
+        if (!eparts.empty())
+            ug_define_data(ncid, name,
+                           ug_sanitize(name) + ((vparts.empty() && fparts.empty()) ? "" : "_edge"),
+                           "edge", topo.mEdgeDim, ug_concat(eparts), pending);
     }
     for (const auto& [varid, data] : pending)
         if (data.Size() > 0)
             ug_check(nc_put_var(ncid, varid, data.Data()), "put data", true);
+}
+
+struct UgridNcSeriesWriter::Impl {
+    std::string mPath;
+    int mNcid = -1;
+    int mTimeDim = -1;
+    int mTimeVar = -1;
+    std::size_t mStep = 0;
+    bool mTopologyWritten = false;
+    UgWriteTopo mTopo;
+    std::map<std::string, int> mVars;
+
+    explicit Impl(std::string Path) : mPath(std::move(Path)) {}
+    ~Impl() { Close(); }
+
+    void Close() {
+        if (mNcid >= 0) {
+            detail::LibraryLock lock;
+            nc_close(mNcid);
+            mNcid = -1;
+        }
+    }
+
+    int GetOrDefineStepVar(const std::string& rName, const std::string& rVarName,
+                           const std::string& rLocation, int LocDim, const NDArray& rArray) {
+        const auto it = mVars.find(rVarName);
+        if (it != mVars.end())
+            return it->second;
+        std::vector<int> dims = {mTimeDim, LocDim};
+        const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+        const std::size_t width = rows ? rArray.Size() / rows : 0;
+        if (width != 1) {
+            int comp = -1;
+            ug_check(nc_def_dim(mNcid, ("n" + rVarName + "_comp").c_str(), width, &comp), "def_dim",
+                     true);
+            dims.push_back(comp);
+        }
+        int varid = -1;
+        ug_check(nc_def_var(mNcid, rVarName.c_str(), detail::nc::nc_type_of(rArray.Dtype()),
+                            static_cast<int>(dims.size()), dims.data(), &varid),
+                 rVarName.c_str(), true);
+        ug_check(nc_put_att_text(mNcid, varid, "mesh", 4, "mesh"), "mesh", true);
+        ug_check(nc_put_att_text(mNcid, varid, "location", rLocation.size(), rLocation.c_str()),
+                 "location", true);
+        if (rVarName != rName)
+            ug_check(nc_put_att_text(mNcid, varid, kUgNameAtt, rName.size(), rName.c_str()),
+                     kUgNameAtt, true);
+        mVars.emplace(rVarName, varid);
+        return varid;
+    }
+
+    void WriteStepSlice(int VarId, std::size_t Step, const NDArray& rArray) {
+        if (rArray.Size() == 0)
+            return;
+        const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+        const std::size_t width = rows ? rArray.Size() / rows : 0;
+        std::vector<std::size_t> start = {Step, 0};
+        std::vector<std::size_t> count = {1, rows};
+        if (width != 1) {
+            start.push_back(0);
+            count.push_back(width);
+        }
+        ug_check(nc_put_vara(mNcid, VarId, start.data(), count.data(), rArray.Data()),
+                 "put step data", true);
+    }
+};
+
+UgridNcSeriesWriter::UgridNcSeriesWriter(const std::string& rPath)
+    : mImpl(std::make_unique<Impl>(rPath)) {}
+
+UgridNcSeriesWriter::~UgridNcSeriesWriter() = default;
+UgridNcSeriesWriter::UgridNcSeriesWriter(UgridNcSeriesWriter&&) noexcept = default;
+UgridNcSeriesWriter& UgridNcSeriesWriter::operator=(UgridNcSeriesWriter&&) noexcept = default;
+
+void UgridNcSeriesWriter::WritePointsCells(const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    if (mImpl->mTopologyWritten)
+        throw WriteError("meshio++: ugrid_nc: WritePointsCells has already been called");
+    ug_check(nc_create(mImpl->mPath.c_str(), NC_CLOBBER | NC_NETCDF4, &mImpl->mNcid), "create",
+             true);
+    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time",
+             true);
+    ug_check(nc_def_var(mImpl->mNcid, "time", NC_DOUBLE, 1, &mImpl->mTimeDim, &mImpl->mTimeVar),
+             "def_var time", true);
+    ug_check(nc_put_att_text(mImpl->mNcid, mImpl->mTimeVar, "standard_name", 4, "time"),
+             "standard_name", true);
+    mImpl->mTopo = ug_write_topology(mImpl->mNcid, rMesh);
+    mImpl->mTopologyWritten = true;
+}
+
+void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    if (!mImpl->mTopologyWritten || mImpl->mNcid < 0)
+        throw WriteError("meshio++: ugrid_nc: call WritePointsCells before WriteData");
+    const std::size_t step = mImpl->mStep++;
+    ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& arr = rMesh.PointData(name);
+        const int vid =
+            mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
+        mImpl->WriteStepSlice(vid, step, arr);
+    }
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (rMesh.CellDataNumBlocks(name) != mImpl->mTopo.mNumBlocks)
+            continue;
+        std::vector<NDArray> vparts, fparts, eparts;
+        for (std::size_t b : mImpl->mTopo.mVolumeBlocks)
+            vparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : mImpl->mTopo.mFaceBlocks)
+            fparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : mImpl->mTopo.mLineBlocks)
+            eparts.push_back(rMesh.CellData(name, b));
+        if (!vparts.empty()) {
+            const NDArray arr = ug_concat(vparts);
+            const int vid = mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "volume",
+                                                      mImpl->mTopo.mVolumeDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+        if (!fparts.empty()) {
+            const NDArray arr = ug_concat(fparts);
+            const int vid =
+                mImpl->GetOrDefineStepVar(name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"),
+                                          "face", mImpl->mTopo.mFaceDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+        if (!eparts.empty()) {
+            const NDArray arr = ug_concat(eparts);
+            const int vid = mImpl->GetOrDefineStepVar(
+                name, ug_sanitize(name) + ((vparts.empty() && fparts.empty()) ? "" : "_edge"),
+                "edge", mImpl->mTopo.mEdgeDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+    }
+}
+
+void UgridNcSeriesWriter::WriteStep(double Time, const Mesh& rMesh) {
+    if (!mImpl->mTopologyWritten)
+        WritePointsCells(rMesh);
+    WriteData(Time, rMesh);
+}
+
+void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    WriteStep(Time, rMesh);
+}
+
+void UgridNcSeriesWriter::Finalize() {
+    Close();
+}
+
+void UgridNcSeriesWriter::Close() {
+    mImpl->Close();
 }
 
 }  // namespace meshioplusplus
@@ -235783,6 +241151,8 @@ const char* vtkhdf_type_name(VtkhdfType Type) {
             return "PartitionedDataSetCollection";
         case VtkhdfType::MultiBlockDataSet:
             return "MultiBlockDataSet";
+        case VtkhdfType::ImageData:
+            return "ImageData";
     }
     return "UnstructuredGrid";
 }
@@ -236615,6 +241985,31 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
     return blocks;
 }
 
+/// A composite's step count: the blocks' common count (a block with one step is
+/// static, read at every step); blocks that disagree are refused by name. Twin of
+/// `_composite_step_count`.
+std::size_t vtkhdf_composite_steps(const std::vector<VtkhdfBlock>& rBlocks,
+                                   std::vector<double>* pValues) {
+    std::size_t count = 1;
+    std::string first;
+    for (const auto& b : rBlocks) {
+        const VtkhdfSteps steps(b.mGroup);
+        if (steps.Count() <= 1)
+            continue;
+        if (count > 1 && steps.Count() != count)
+            throw ReadError("meshio++: vtkhdf: blocks '" + first + "' and '" + b.mName +
+                            "' carry different numbers of time steps (" + std::to_string(count) +
+                            " and " + std::to_string(steps.Count()) + ")");
+        if (count == 1) {
+            count = steps.Count();
+            first = b.mName;
+            if (pValues)
+                *pValues = steps.Values();
+        }
+    }
+    return count;
+}
+
 VtkhdfSteps vtkhdf_check_no_time(hid_t G, const std::string& rWhere) {
     VtkhdfSteps steps(G);
     if (steps.Count() > 1)
@@ -236715,7 +242110,9 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
     std::vector<std::string> empty_groups;
     std::vector<VtkhdfBlock> blocks = vtkhdf_composite_blocks(G, rKind, &empty_groups);
     const VtkhdfSteps root_steps = vtkhdf_check_no_time(G, kVtkhdfRoot);
-    (void)rOpts.ResolveTimeStep(root_steps.Count());  // 0 / -1 are the only steps of a static file
+    // A transient composite (VTK 9.7's vtkHDFWriter writes one) keeps a Steps group
+    // per block; every block is read at the requested step, a static one at 0.
+    const std::size_t step = rOpts.ResolveTimeStep(vtkhdf_composite_steps(blocks, nullptr));
 
     struct Planned {
         std::string mType;
@@ -236728,8 +242125,10 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
         if (!vtkhdf_is_leaf(btype))
             throw ReadError("meshio++: vtkhdf: composite block '" + b.mName + "' has Type '" +
                             btype + "'; only UnstructuredGrid and PolyData blocks are supported");
-        (void)vtkhdf_check_no_time(b.mGroup, "block '" + b.mName + "'");
-        plan.push_back({btype, vtkhdf_ints(b.mGroup, "NumberOfPoints").size()});
+        const VtkhdfSteps steps(b.mGroup);
+        const std::size_t k = steps.Count() > 1 ? step : 0;
+        plan.push_back(
+            {btype, steps.Parts(k, vtkhdf_ints(b.mGroup, "NumberOfPoints").size()).second});
     }
 
     VtkhdfLeaf root_fd;
@@ -236743,7 +242142,8 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
         for (std::size_t i = 0; i < plan.size(); ++i) {
             if (flat < plan[i].mNumParts) {
                 const VtkhdfSteps steps(blocks[i].mGroup);
-                VtkhdfLeaf leaf = vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps, 0,
+                VtkhdfLeaf leaf = vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps,
+                                                   steps.Count() > 1 ? step : 0,
                                                    static_cast<std::int64_t>(flat), rOpts);
                 for (auto& kv : root_fd.mFieldData)
                     leaf.mFieldData.emplace(kv.first, std::move(kv.second));
@@ -236758,7 +242158,8 @@ Mesh vtkhdf_read_composite(hid_t G, const std::string& rKind, const ReadOptions&
     std::vector<std::string> piece_names;
     for (std::size_t i = 0; i < blocks.size(); ++i) {
         const VtkhdfSteps steps(blocks[i].mGroup);
-        leaves.push_back(vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps, 0, -1, rOpts));
+        leaves.push_back(vtkhdf_read_leaf(blocks[i].mGroup, plan[i].mType, steps,
+                                          steps.Count() > 1 ? step : 0, -1, rOpts));
         for (std::size_t j = 0; j < plan[i].mNumParts; ++j)
             piece_names.push_back(plan[i].mNumParts == 1
                                       ? blocks[i].mName
@@ -237184,6 +242585,62 @@ void vtkhdf_write_polydata_group(hid_t Grp, const Mesh& rMesh, int Gzip,
     vtkhdf_write_data_groups(Grp, rMesh, cells, bases, nullptr, Gzip);
 }
 
+/// A double array attribute (`Origin`, `Spacing`, `Direction`).
+void vtkhdf_put_attr_doubles(hid_t Loc, const char* pName, const std::vector<double>& rValues) {
+    const hsize_t n = rValues.size();
+    Hid space(H5Screate_simple(1, &n, nullptr), H5Sclose);
+    Hid attr(H5Acreate2(Loc, pName, H5T_IEEE_F64LE, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    if (attr.Get() < 0 || H5Awrite(attr, H5T_NATIVE_DOUBLE, rValues.data()) < 0)
+        throw WriteError(std::string("meshio++: vtkhdf: cannot write the ") + pName + " attribute");
+}
+
+/// `rArr` (one row per point or cell of the lattice, x fastest) as VTK stores an
+/// `ImageData` array: shaped `(nz, ny, nx[, components])`. No copy.
+NDArray vtkhdf_image_view(const NDArray& rArr, const std::array<std::int64_t, 3>& rN) {
+    std::vector<std::size_t> shape = {static_cast<std::size_t>(rN[2]),
+                                      static_cast<std::size_t>(rN[1]),
+                                      static_cast<std::size_t>(rN[0])};
+    for (std::size_t i = 1; i < rArr.Shape().size(); ++i)
+        shape.push_back(rArr.Shape()[i]);
+    return NDArray::MakeView(rArr.Dtype(), shape, const_cast<std::byte*>(rArr.Data()));
+}
+
+/// An `ImageData` group, the layout of VTK's `vtkHDFWriter`: the lattice's attributes
+/// and its point and cell arrays shaped `(nz, ny, nx[, c])`. Twin of `_write_image`.
+void vtkhdf_write_image_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<int, int> Version) {
+    detail::LatticeSpec spec;
+    if (!detail::lattice_from_mesh(rMesh, spec))
+        throw WriteError(
+            "meshio++: vtkhdf: ImageData is a regular lattice, and this mesh is not one: it "
+            "needs exactly one hexahedron block whose points tile an axis-aligned box with "
+            "uniform spacing; write it as an UnstructuredGrid instead");
+    vtkhdf_write_type_and_version(Grp, "ImageData", Version);
+    h5::write_attr_int_array(Grp, "WholeExtent",
+                             {0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]});
+    vtkhdf_put_attr_doubles(Grp, "Origin", {spec.mOrigin.begin(), spec.mOrigin.end()});
+    vtkhdf_put_attr_doubles(Grp, "Spacing", {spec.mSpacing.begin(), spec.mSpacing.end()});
+    vtkhdf_put_attr_doubles(Grp, "Direction", {1, 0, 0, 0, 1, 0, 0, 0, 1});
+    const std::array<std::int64_t, 3> points{spec.mDims[0] + 1, spec.mDims[1] + 1,
+                                             spec.mDims[2] + 1};
+    Hid pd = h5::create_group(Grp, "PointData");
+    for (const auto& name : rMesh.PointDataNames()) {
+        vtkhdf_check_name(name, "point_data");
+        vtkhdf_put(pd, name, vtkhdf_image_view(rMesh.PointData(name), points), Gzip);
+    }
+    Hid cd = h5::create_group(Grp, "CellData");
+    for (const auto& name : rMesh.CellDataNames()) {
+        vtkhdf_check_name(name, "cell_data");
+        if (rMesh.CellDataNumBlocks(name) == 0)
+            continue;
+        vtkhdf_put(cd, name, vtkhdf_image_view(rMesh.CellData(name, 0), spec.mDims), Gzip);
+    }
+    Hid fd = h5::create_group(Grp, "FieldData");
+    for (const auto& name : rMesh.FieldDataNames()) {
+        vtkhdf_check_name(name, "field_data");
+        vtkhdf_put(fd, name, vtkhdf_flat_view(rMesh.FieldData(name)), Gzip);
+    }
+}
+
 // VTKHDF's composite carving is now the shared detail::carve_by_region (roadmap
 // §1.1, adopted so EnSight Gold's multi-part writer does not reimplement the same
 // region-vs-block fallback). `detail::MeshPart` is VTKHDF's own former `VtkhdfPiece`
@@ -237242,6 +242699,8 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
         vtkhdf_write_ug_group(root, rMesh, nullptr, GzipLevel, ver);
     } else if (Type == VtkhdfType::PolyData) {
         vtkhdf_write_polydata_group(root, rMesh, GzipLevel, ver);
+    } else if (Type == VtkhdfType::ImageData) {
+        vtkhdf_write_image_group(root, rMesh, GzipLevel, ver);
     } else {
         const std::vector<VtkhdfPiece> pieces = vtkhdf_carve(rMesh);
         vtkhdf_write_type_and_version(root, vtkhdf_type_name(Type), ver);
@@ -237354,48 +242813,322 @@ std::vector<double> vtkhdf_attr_doubles(hid_t Loc, const char* pName) {
     return out;
 }
 
-// A static `ImageData` file as its lattice: the points (x fastest, at `Origin + Direction *
+// An `ImageData` file as its lattice: the points (x fastest, at `Origin + Direction *
 // (Spacing * index)`), the hexahedra (quads or lines when a direction has one point) and the
-// `PointData`/`CellData` datasets, one row per point or cell. The twin of the Python
-// `_read_image_data`.
-Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts) {
-    if (h5::exists(Root, "Steps"))
-        throw ReadError("meshio++: vtkhdf: a transient ImageData file is not supported");
-    if (rOpts.mTimeStep != 0 && rOpts.mTimeStep != -1)
-        throw ReadError("meshio++: vtkhdf: time step " + std::to_string(rOpts.mTimeStep) +
-                        " is out of range; the file has 1 step");
-    if (!h5::has_attr(Root, "WholeExtent"))
-        throw ReadError("meshio++: vtkhdf: ImageData has no WholeExtent attribute");
-    const std::vector<std::int64_t> ext = h5::read_attr_int_array(Root, "WholeExtent");
-    if (ext.size() != 6)
-        throw ReadError("meshio++: vtkhdf: WholeExtent needs six integers");
-    const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
-    const std::vector<double> spacing = vtkhdf_attr_doubles(Root, "Spacing");
-    if (origin.size() != 3 || spacing.size() != 3)
-        throw ReadError("meshio++: vtkhdf: Origin and Spacing need three numbers");
-    std::vector<double> dir = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    if (h5::has_attr(Root, "Direction")) {
-        dir = vtkhdf_attr_doubles(Root, "Direction");
-        if (dir.size() != 9)
-            throw ReadError("meshio++: vtkhdf: Direction needs nine numbers");
-    }
-    const std::int64_t ni = ext[1] - ext[0] + 1, nj = ext[3] - ext[2] + 1, nk = ext[5] - ext[4] + 1;
-    if (ni < 1 || nj < 1 || nk < 1)
-        throw ReadError("meshio++: vtkhdf: WholeExtent holds no points");
-    const std::size_t num_points = static_cast<std::size_t>(ni * nj * nk);
+// `PointData`/`CellData` datasets, one row per point or cell. A transient file (a `Steps`
+// group, as VTK's `vtkHDFWriter` writes one) stacks the images of a temporal array on a
+// leading axis, `Steps/<Point|Cell>DataOffsets/<name>` giving each step's image; an array
+// without offsets is static. The twin of the Python `_read_image_data`.
+// The points and point counts of a `StructuredGrid` (`Points` shaped `(nk, nj, ni, 3)`) or
+// `RectilinearGrid` (`X/Y/ZCoordinates`) group, whose `Dimensions` attribute holds the
+// point counts, as VTK's `vtkHDFWriter` writes them. Twin of `_structured_points`.
+NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind,
+                                 std::array<std::int64_t, 3>& rN) {
+    if (!h5::has_attr(Root, "Dimensions"))
+        throw ReadError("meshio++: vtkhdf: " + rKind + " has no Dimensions attribute");
+    const std::vector<std::int64_t> dims = h5::read_attr_int_array(Root, "Dimensions");
+    if (dims.size() != 3 || *std::min_element(dims.begin(), dims.end()) < 1)
+        throw ReadError("meshio++: vtkhdf: Dimensions needs three positive integers");
+    rN = {dims[0], dims[1], dims[2]};
+    const auto num_points = static_cast<std::size_t>(dims[0] * dims[1] * dims[2]);
     NDArray pts(DType::Float64, {num_points, 3});
     double* pp = pts.As<double>();
+    if (rKind == "StructuredGrid") {
+        if (!h5::exists(Root, "Points"))
+            throw ReadError("meshio++: vtkhdf: StructuredGrid has no Points dataset");
+        const NDArray raw = h5::read_dataset(Root, "Points");
+        if (raw.Size() != num_points * 3)
+            throw ReadError("meshio++: vtkhdf: Points holds " + std::to_string(raw.Size() / 3) +
+                            " points, not the " + std::to_string(num_points) + " of Dimensions");
+        const detail::DoubleView view(raw);
+        for (std::size_t i = 0; i < num_points * 3; ++i)
+            pp[i] = view[i];
+        return pts;
+    }
+    std::array<std::vector<double>, 3> axes;
+    static constexpr const char* axis_names[] = {"XCoordinates", "YCoordinates", "ZCoordinates"};
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (!h5::exists(Root, axis_names[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: RectilinearGrid has no ") +
+                            axis_names[a] + " dataset");
+        const NDArray raw = h5::read_dataset(Root, axis_names[a]);
+        if (raw.Size() != static_cast<std::size_t>(rN[a]))
+            throw ReadError(std::string("meshio++: vtkhdf: ") + axis_names[a] + " holds " +
+                            std::to_string(raw.Size()) + " values, not " + std::to_string(rN[a]));
+        const detail::DoubleView view(raw);
+        for (std::size_t i = 0; i < raw.Size(); ++i)
+            axes[a].push_back(view[i]);
+    }
     std::size_t at = 0;
-    for (std::int64_t k = 0; k < nk; ++k)
-        for (std::int64_t j = 0; j < nj; ++j)
-            for (std::int64_t i = 0; i < ni; ++i, ++at) {
-                const double idx[3] = {static_cast<double>(ext[0] + i) * spacing[0],
-                                       static_cast<double>(ext[2] + j) * spacing[1],
-                                       static_cast<double>(ext[4] + k) * spacing[2]};
-                for (std::size_t r = 0; r < 3; ++r)
-                    pp[at * 3 + r] = origin[r] + dir[r * 3] * idx[0] + dir[r * 3 + 1] * idx[1] +
-                                     dir[r * 3 + 2] * idx[2];
+    for (std::int64_t k = 0; k < rN[2]; ++k)
+        for (std::int64_t j = 0; j < rN[1]; ++j)
+            for (std::int64_t i = 0; i < rN[0]; ++i, ++at) {
+                pp[(at * 3) + 0] = axes[0][static_cast<std::size_t>(i)];
+                pp[(at * 3) + 1] = axes[1][static_cast<std::size_t>(j)];
+                pp[(at * 3) + 2] = axes[2][static_cast<std::size_t>(k)];
             }
+    return pts;
+}
+
+/// Floor division (an AMR box's cell index can be negative).
+std::int64_t vtkhdf_floor_div(std::int64_t A, std::int64_t B) {
+    const std::int64_t q = A / B;
+    return (A % B != 0 && ((A < 0) != (B < 0))) ? q - 1 : q;
+}
+
+// An `OverlappingAMR` file, as vtkHDFReader reads it: per `Level<k>` group its `Spacing`
+// and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a
+// lattice at `Origin + lo * Spacing` with its own nodes, and the level's arrays
+// concatenated box after box. One block per level, `vtkhdf:amr:level` per cell and the
+// `vtkhdf:amr:blanked` mask (uint8) of the cells a finer level's box covers. Twin of the
+// Python `_read_amr`.
+Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
+    if (h5::exists(Root, "Steps"))
+        throw ReadError("meshio++: vtkhdf: a transient OverlappingAMR file is not read");
+    if (rOpts.mTimeStep != 0 && rOpts.mTimeStep != -1)
+        throw ReadError("meshio++: vtkhdf: time_step " + std::to_string(rOpts.mTimeStep) +
+                        " is out of range; the file has 1 step(s)");
+    if (!h5::has_attr(Root, "Origin"))
+        throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Origin attribute");
+    const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
+    struct Level {
+        std::string mName;
+        std::vector<std::array<std::int64_t, 6>> mBoxes;
+        std::vector<double> mSpacing;
+    };
+    std::vector<Level> levels;
+    while (h5::exists(Root, "Level" + std::to_string(levels.size()))) {
+        Level lv;
+        lv.mName = "Level" + std::to_string(levels.size());
+        h5::Hid g = h5::open_group(Root, lv.mName);
+        if (!h5::has_attr(g, "Spacing") || !h5::exists(g, "AMRBox"))
+            throw ReadError("meshio++: vtkhdf: " + lv.mName +
+                            " needs a Spacing attribute and an AMRBox dataset");
+        lv.mSpacing = vtkhdf_attr_doubles(g, "Spacing");
+        const NDArray raw = h5::read_dataset(g, "AMRBox");
+        if (raw.Size() % 6 != 0 || lv.mSpacing.size() != 3)
+            throw ReadError("meshio++: vtkhdf: " + lv.mName + "/AMRBox is not a multiple of 6");
+        for (std::size_t b = 0; b < raw.Size() / 6; ++b) {
+            std::array<std::int64_t, 6> box{};
+            for (std::size_t c = 0; c < 6; ++c)
+                box[c] = detail::read_int(raw, (b * 6) + c);
+            lv.mBoxes.push_back(box);
+        }
+        levels.push_back(std::move(lv));
+    }
+    if (levels.empty() || origin.size() != 3)
+        throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin");
+
+    std::vector<double> pts;
+    Mesh mesh;
+    std::vector<NDArray> level_of, blanked;
+    std::map<std::string, std::map<std::size_t, NDArray>> point_arrays, cell_arrays;
+    std::vector<std::size_t> nodes_per_level, cells_per_level;
+    std::int64_t offset = 0;
+    std::vector<std::pair<std::string, std::vector<std::int64_t>>> blocks;
+    std::vector<std::size_t> block_width;
+    for (std::size_t li = 0; li < levels.size(); ++li) {
+        const Level& lv = levels[li];
+        std::array<std::int64_t, 3> ratio{1, 1, 1};
+        if (li + 1 < levels.size())
+            for (std::size_t a = 0; a < 3; ++a)
+                ratio[a] = std::max<std::int64_t>(
+                    std::llround(lv.mSpacing[a] / levels[li + 1].mSpacing[a]), 1);
+        std::string type;
+        std::vector<std::int64_t> conn;
+        std::vector<std::uint8_t> mask;
+        std::size_t width = 0, nodes_here = 0;
+        for (const auto& box : lv.mBoxes) {
+            std::array<std::int64_t, 3> lo{box[0], box[2], box[4]}, cells{}, nodes{};
+            for (std::size_t a = 0; a < 3; ++a) {
+                cells[a] = std::max<std::int64_t>(box[(2 * a) + 1] - box[2 * a] + 1, 0);
+                nodes[a] = cells[a] + 1;
+            }
+            for (std::int64_t k = 0; k < nodes[2]; ++k)
+                for (std::int64_t j = 0; j < nodes[1]; ++j)
+                    for (std::int64_t i = 0; i < nodes[0]; ++i) {
+                        const std::int64_t idx[3] = {i, j, k};
+                        for (std::size_t a = 0; a < 3; ++a)
+                            pts.push_back(origin[a] +
+                                          static_cast<double>(lo[a] + idx[a]) * lv.mSpacing[a]);
+                    }
+            std::string box_type;
+            std::vector<std::int64_t> box_conn;
+            std::size_t npc = 0;
+            detail::lattice_cells(nodes[0], nodes[1], nodes[2], box_type, box_conn, npc);
+            if (!type.empty() && box_type != type)
+                throw ReadError("meshio++: vtkhdf: " + lv.mName +
+                                " mixes boxes of different dimensions");
+            type = box_type;
+            width = npc;
+            for (const std::int64_t c : box_conn)
+                conn.push_back(c + offset);
+            const std::int64_t box_nodes = nodes[0] * nodes[1] * nodes[2];
+            offset += box_nodes;
+            nodes_here += static_cast<std::size_t>(box_nodes);
+            const std::array<std::int64_t, 3> cn{std::max<std::int64_t>(cells[0], 1),
+                                                 std::max<std::int64_t>(cells[1], 1),
+                                                 std::max<std::int64_t>(cells[2], 1)};
+            for (std::int64_t k = 0; k < cn[2]; ++k)
+                for (std::int64_t j = 0; j < cn[1]; ++j)
+                    for (std::int64_t i = 0; i < cn[0]; ++i) {
+                        const std::int64_t c[3] = {lo[0] + i, lo[1] + j, lo[2] + k};
+                        bool covered = false;
+                        if (li + 1 < levels.size())
+                            for (const auto& fine : levels[li + 1].mBoxes) {
+                                bool in = true;
+                                for (std::size_t a = 0; a < 3 && in; ++a) {
+                                    const std::int64_t flo =
+                                        vtkhdf_floor_div(fine[2 * a], ratio[a]);
+                                    const std::int64_t fhi =
+                                        vtkhdf_floor_div(fine[(2 * a) + 1], ratio[a]);
+                                    in = c[a] >= flo && c[a] <= fhi;
+                                }
+                                covered = covered || in;
+                            }
+                        mask.push_back(covered ? 1 : 0);
+                    }
+        }
+        const std::size_t ncells = width ? conn.size() / width : 0;
+        blocks.emplace_back(type.empty() ? "hexahedron" : type, std::move(conn));
+        block_width.push_back(width ? width : 8);
+        nodes_per_level.push_back(nodes_here);
+        cells_per_level.push_back(ncells);
+        NDArray lvl(DType::Int64, {ncells});
+        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(li));
+        level_of.push_back(std::move(lvl));
+        NDArray bl(DType::UInt8, {mask.size()});
+        std::copy(mask.begin(), mask.end(), bl.As<std::uint8_t>());
+        blanked.push_back(std::move(bl));
+        h5::Hid g = h5::open_group(Root, lv.mName);
+        for (const auto& [group, rows] : {std::make_pair(std::string("PointData"), nodes_here),
+                                          std::make_pair(std::string("CellData"), ncells)}) {
+            if (!rOpts.WantsAnyData() || !h5::exists(g, group))
+                continue;
+            for (const auto& name : vtkhdf_dataset_names(g, group)) {
+                if (!rOpts.WantsArray(name))
+                    continue;
+                h5::Hid sub = h5::open_group(g, group);
+                NDArray data = h5::read_dataset(sub, name);
+                if (data.Shape().empty() || data.Shape()[0] != rows)
+                    throw ReadError(std::string("meshio++: vtkhdf: ")
+                                        .append(lv.mName)
+                                        .append("/")
+                                        .append(group)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" does not hold a value per ")
+                                        .append(group == "PointData" ? "node" : "cell")
+                                        .append(" of its boxes"));
+                (group == "PointData" ? point_arrays : cell_arrays)[name].emplace(li,
+                                                                                  std::move(data));
+            }
+        }
+    }
+    NDArray points(DType::Float64, {pts.size() / 3, 3});
+    std::copy(pts.begin(), pts.end(), points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    for (std::size_t li = 0; li < blocks.size(); ++li) {
+        const std::size_t w = block_width[li];
+        NDArray c(DType::Int64, {blocks[li].second.size() / w, w});
+        std::copy(blocks[li].second.begin(), blocks[li].second.end(), c.As<std::int64_t>());
+        mesh.AddCellBlock(blocks[li].first, std::move(c));
+    }
+    const auto fill = [](std::map<std::size_t, NDArray>& rPer, std::size_t L, std::size_t Rows) {
+        auto it = rPer.find(L);
+        if (it != rPer.end())
+            return std::move(it->second);
+        const NDArray& like = rPer.begin()->second;
+        std::vector<std::size_t> shape = like.Shape();
+        shape[0] = Rows;
+        return NDArray(like.Dtype(), shape);
+    };
+    for (auto& [name, per] : point_arrays) {
+        std::vector<NDArray> parts;
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, nodes_per_level[li]));
+        std::vector<const NDArray*> ptrs;
+        for (const NDArray& p : parts)
+            ptrs.push_back(&p);
+        mesh.AddPointData(name, vtkhdf_concat_rows(ptrs, name));
+    }
+    for (auto& [name, per] : cell_arrays) {
+        std::vector<NDArray> parts;
+        parts.reserve(levels.size());
+        for (std::size_t li = 0; li < levels.size(); ++li)
+            parts.push_back(fill(per, li, cells_per_level[li]));
+        mesh.AddCellData(name, std::move(parts));
+    }
+    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:level"))
+        mesh.AddCellData("vtkhdf:amr:level", std::move(level_of));
+    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:blanked"))
+        mesh.AddCellData("vtkhdf:amr:blanked", std::move(blanked));
+    return mesh;
+}
+
+Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts,
+                            const std::string& rKind = "ImageData") {
+    std::int64_t num_steps = 1;
+    const bool transient = h5::exists(Root, "Steps");
+    if (transient) {
+        h5::Hid steps = h5::open_group(Root, "Steps");
+        if (!h5::has_attr(steps, "NSteps"))
+            throw ReadError("meshio++: vtkhdf: '/VTKHDF/Steps' has no NSteps");
+        num_steps = h5::read_attr_int(steps, "NSteps");
+        if (num_steps < 1)
+            throw ReadError("meshio++: vtkhdf: NSteps is zero; the file has no data");
+    }
+    const std::int64_t step = rOpts.mTimeStep < 0 ? rOpts.mTimeStep + num_steps : rOpts.mTimeStep;
+    if (step < 0 || step >= num_steps)
+        throw ReadError("meshio++: vtkhdf: time_step " + std::to_string(rOpts.mTimeStep) +
+                        " is out of range; the file has " + std::to_string(num_steps) + " step(s)");
+    std::int64_t ni = 0, nj = 0, nk = 0;
+    NDArray pts;
+    if (rKind != "ImageData") {
+        if (transient)
+            throw ReadError("meshio++: vtkhdf: a transient " + rKind + " file is not read yet");
+        std::array<std::int64_t, 3> n{};
+        pts = vtkhdf_structured_points(Root, rKind, n);
+        ni = n[0];
+        nj = n[1];
+        nk = n[2];
+    } else {
+        if (!h5::has_attr(Root, "WholeExtent"))
+            throw ReadError("meshio++: vtkhdf: ImageData has no WholeExtent attribute");
+        const std::vector<std::int64_t> ext = h5::read_attr_int_array(Root, "WholeExtent");
+        if (ext.size() != 6)
+            throw ReadError("meshio++: vtkhdf: WholeExtent needs six integers");
+        const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
+        const std::vector<double> spacing = vtkhdf_attr_doubles(Root, "Spacing");
+        if (origin.size() != 3 || spacing.size() != 3)
+            throw ReadError("meshio++: vtkhdf: Origin and Spacing need three numbers");
+        std::vector<double> dir = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (h5::has_attr(Root, "Direction")) {
+            dir = vtkhdf_attr_doubles(Root, "Direction");
+            if (dir.size() != 9)
+                throw ReadError("meshio++: vtkhdf: Direction needs nine numbers");
+        }
+        ni = ext[1] - ext[0] + 1;
+        nj = ext[3] - ext[2] + 1;
+        nk = ext[5] - ext[4] + 1;
+        if (ni < 1 || nj < 1 || nk < 1)
+            throw ReadError("meshio++: vtkhdf: WholeExtent holds no points");
+        pts = NDArray(DType::Float64, {static_cast<std::size_t>(ni * nj * nk), 3});
+        double* pp = pts.As<double>();
+        std::size_t at = 0;
+        for (std::int64_t k = 0; k < nk; ++k)
+            for (std::int64_t j = 0; j < nj; ++j)
+                for (std::int64_t i = 0; i < ni; ++i, ++at) {
+                    const double idx[3] = {static_cast<double>(ext[0] + i) * spacing[0],
+                                           static_cast<double>(ext[2] + j) * spacing[1],
+                                           static_cast<double>(ext[4] + k) * spacing[2]};
+                    for (std::size_t r = 0; r < 3; ++r)
+                        pp[at * 3 + r] = origin[r] + dir[r * 3] * idx[0] + dir[r * 3 + 1] * idx[1] +
+                                         dir[r * 3 + 2] * idx[2];
+                }
+    }
+    const std::size_t num_points = static_cast<std::size_t>(ni * nj * nk);
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
     std::string type;
@@ -237418,6 +243151,32 @@ Mesh vtkhdf_read_image_data(hid_t Root, const ReadOptions& rOpts) {
                 continue;
             h5::Hid g = h5::open_group(Root, pGroup);
             NDArray data = h5::read_dataset(g, name);
+            const std::string offsets = std::string(Point ? "Point" : "Cell") + "DataOffsets";
+            if (transient && h5::exists(Root, "Steps/" + offsets + "/" + name)) {
+                // This step's image off the leading (time) axis.
+                h5::Hid table = h5::open_group(Root, "Steps/" + offsets);
+                const NDArray starts = h5::read_dataset(table, name);
+                const std::size_t images = data.Shape().empty() ? 0 : data.Shape()[0];
+                if (static_cast<std::size_t>(step) >= starts.Size() || images == 0)
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" has no entry for step ")
+                                        .append(std::to_string(step)));
+                const std::int64_t first = detail::read_int(starts, static_cast<std::size_t>(step));
+                if (first < 0 || static_cast<std::size_t>(first) >= images)
+                    throw ReadError(std::string("meshio++: vtkhdf: Steps/")
+                                        .append(offsets)
+                                        .append("/")
+                                        .append(name)
+                                        .append(" points outside its dataset"));
+                const std::size_t bytes = data.Nbytes() / images;
+                NDArray one = NDArray::Uninit(data.Dtype(), {bytes / dtype_size(data.Dtype())});
+                std::memcpy(one.Data(), data.Data() + (static_cast<std::size_t>(first) * bytes),
+                            bytes);
+                data = std::move(one);
+            }
             if (Rows == 0 || data.Size() % Rows != 0)
                 throw ReadError(std::string("meshio++: vtkhdf: ") + pGroup + "/" + name +
                                 " does not hold " + std::to_string(Rows) + " values");
@@ -237446,8 +243205,10 @@ Mesh read_vtkhdf(const std::string& rPath, const ReadOptions& rOpts) {
     Hid f = vtkhdf_open(rPath, root, kind);
     if (vtkhdf_is_composite(kind))
         return vtkhdf_read_composite(root, kind, rOpts);
-    if (kind == "ImageData")
-        return vtkhdf_read_image_data(root, rOpts);
+    if (kind == "ImageData" || kind == "StructuredGrid" || kind == "RectilinearGrid")
+        return vtkhdf_read_image_data(root, rOpts, kind);
+    if (kind == "OverlappingAMR")
+        return vtkhdf_read_amr(root, rOpts);
     if (!vtkhdf_is_leaf(kind))
         throw ReadError("meshio++: vtkhdf: Type '" + kind +
                         "' is not supported; this build reads UnstructuredGrid, PolyData, "
@@ -237478,8 +243239,10 @@ MeshMetadata read_vtkhdf_metadata(const std::string& rPath, const ReadOptions& r
     std::string kind;
     Hid f = vtkhdf_open(rPath, root, kind);
     std::vector<double> times;
-    if (vtkhdf_is_leaf(kind))
+    if (vtkhdf_is_leaf(kind) || kind == "ImageData")
         times = VtkhdfSteps(root).Values();
+    else if (vtkhdf_is_composite(kind))
+        (void)vtkhdf_composite_steps(vtkhdf_composite_blocks(root, kind, nullptr), &times);
 
     MeshMetadata meta;
     bool native = false;
@@ -299557,6 +305320,26 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep, {{"VMin", cr.mVMin}, {"VMax", cr.mVMax}});
         return std::move(cr.mMesh);
     }
+    if (op == "BakeTexture") {
+        BakeTextureOptions opts;
+        opts.mArray = pipe_text(rStep, "Array", "");
+        opts.mWidth = static_cast<std::int64_t>(pipe_number(rStep, "Width", 512.0));
+        opts.mHeight = static_cast<std::int64_t>(pipe_number(rStep, "Height", 512.0));
+        opts.mCmap = pipe_text(rStep, "Cmap", "viridis");
+        if (pipe_find(rStep, "VMin"))
+            opts.mVMin = pipe_number(rStep, "VMin", 0.0);
+        if (pipe_find(rStep, "VMax"))
+            opts.mVMax = pipe_number(rStep, "VMax", 0.0);
+        opts.mComponent = static_cast<std::int64_t>(pipe_number(rStep, "Component", -1.0));
+        BakeTextureResult br = bake_texture(mesh, opts);
+        for (const std::string& w : br.mWarnings)
+            rReport.mWarnings.push_back(w);
+        pipe_push_step(rReport, rStep,
+                       {{"VMin", br.mVMin},
+                        {"VMax", br.mVMax},
+                        {"CoveredPixels", static_cast<double>(br.mCoveredPixels)}});
+        return std::move(br.mMesh);
+    }
     if (op == "EditRegions") {
         // One edit per step: a pipeline value is flat, and a list of edits is
         // just a list of steps.
@@ -301245,13 +307028,13 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                    rOp == "DataKeep" || rOp == "DataRename" || rOp == "DataAverage" ||
                    rOp == "PointDataToCellData" || rOp == "CellDataToPointData" ||
                    rOp == "Gradient" || rOp == "Hessian" || rOp == "TensorInvariants" ||
-                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "Transform" ||
-                   rOp == "Regions" || rOp == "Quality" || rOp == "FvmQuality" ||
-                   rOp == "CheckConformity" || rOp == "CheckTetrahedra" || rOp == "EstimateError" ||
-                   rOp == "ErrorSize" || rOp == "SurfaceDistance" || rOp == "Deviation" ||
-                   rOp == "Thickness" || rOp == "ComputeCurvature" || rOp == "ComputeNormals" ||
-                   rOp == "ComputePointNormals" || rOp == "CriticalPoints" || rOp == "Eigenmodes" ||
-                   rOp == "SpectralDescriptors";
+                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
+                   rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
+                   rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
+                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
+                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
+                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
+                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
         };
         if (!pipe_preserves_structured(step.mOp)) {
             std::vector<std::string> drop_keys;
@@ -321067,7 +326850,8 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
            rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" || rFormat == "femap" ||
            rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" || rFormat == "med" ||
            rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" || rFormat == "ensight" ||
-           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd";
+           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd" || rFormat == "gltf" ||
+           rFormat == "ugrid_nc";
 }
 
 std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFormat) {
@@ -321091,7 +326875,7 @@ std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFor
 
 bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy) {
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-    if (rFormat == "exodus") {
+    if (rFormat == "exodus" || rFormat == "ugrid_nc") {
         rWhy.clear();
         return true;
     }
@@ -321112,16 +326896,19 @@ bool sequence_write_supports_time(const std::string& rFormat, std::string& rWhy)
         rFormat == "femap" || rFormat == "frd" || rFormat == "radioss_th" ||
         rFormat == "nastran_op2" || rFormat == "lsdyna_binout" || rFormat == "abaqus_fil" ||
         rFormat == "nastran_h5" || rFormat == "radioss_anim" || rFormat == "xplt" ||
-        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" ||
-        rFormat == "ansys_rst" || rFormat == "lsdyna_d3plot" || rFormat == "openfoam" ||
-        rFormat == "unv" || rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot") {
+        rFormat == "vtx" || rFormat == "szplt" || rFormat == "marc_t19" || rFormat == "ansys_rst" ||
+        rFormat == "lsdyna_d3plot" || rFormat == "openfoam" || rFormat == "unv" ||
+        rFormat == "gmsh" || rFormat == "ensight" || rFormat == "tecplot" || rFormat == "gltf") {
         rWhy.clear();
         return true;
     }
-    rWhy = "meshio++: sequence: format '" + rFormat +
-           "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
-           "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', 'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', 'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med' and 'exodus' can); "
-           "write one file per step with an Output path containing '{step}' instead";
+    rWhy =
+        "meshio++: sequence: format '" + rFormat +
+        "' cannot hold a multi-step series (only 'xdmf', 'gid', 'vtkhdf', 'pvd', 'femap', "
+        "'frd', 'radioss_th', 'radioss_anim', 'xplt', 'vtx', 'szplt', 'marc_t19', 'ansys_rst', "
+        "'lsdyna_d3plot', 'openfoam', 'nastran_op2', 'nastran_h5', 'lsdyna_binout', 'abaqus_fil', "
+        "'unv', 'gmsh', 'ensight', 'cgns', 'tecplot', 'med', 'gltf', 'ugrid_nc' and 'exodus' can); "
+        "write one file per step with an Output path containing '{step}' instead";
     return false;
 }
 
@@ -321431,6 +327218,8 @@ inline constexpr SeqSeriesFormat kSeqSeriesFormats[] = {
     {"cgns", "CGNS", "CGNS"},
     {"tecplot", "Tecplot", "Tecplot"},
     {"med", "MED", "MED"},
+    {"gltf", "glTF", nullptr},
+    {"ugrid_nc", "UGRID netCDF", "UGRID netCDF"},
 };
 
 const SeqSeriesFormat& seq_series_format(const std::string& rFormat) {
@@ -321559,6 +327348,14 @@ std::unique_ptr<SeqSeriesSink> seq_make_series_sink(const std::string& rFormat,
         frd_opts.mBinary = rOptions.mEncoding == WriteEncoding::Binary;
         return std::make_unique<SeqStepSink<FrdSeriesWriter>>(rPath, frd_opts);
     }
+    if (rFormat == "gltf") {
+        GltfWriteOptions gltf_opts;
+        if (rOptions.mEncoding == WriteEncoding::Ascii)
+            gltf_opts.mContainer = GltfContainer::Json;
+        else if (rOptions.mEncoding == WriteEncoding::Binary)
+            gltf_opts.mContainer = GltfContainer::Binary;
+        return std::make_unique<SeqStepSink<GltfSeriesWriter>>(rPath, gltf_opts);
+    }
     if (rFormat == "radioss_th")
         return std::make_unique<SeqStepSink<RadiossThSeriesWriter>>(rPath);
     if (rFormat == "nastran_op2")
@@ -321566,6 +327363,10 @@ std::unique_ptr<SeqSeriesSink> seq_make_series_sink(const std::string& rFormat,
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "nastran_h5")
         return std::make_unique<SeqStepSink<NastranH5SeriesWriter>>(rPath);
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+    if (rFormat == "ugrid_nc")
+        return std::make_unique<SeqStepSink<UgridNcSeriesWriter>>(rPath);
 #endif
     if (rFormat == "radioss_anim")
         return std::make_unique<SeqStepSink<RadiossAnimSeriesWriter>>(rPath);
@@ -337312,6 +343113,7 @@ bool regions_equal(const Region& rA, const Region& rB) {
 #include <cctype>
 #include <filesystem>
 #include <ios>
+#include <regex>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -337356,7 +343158,8 @@ detail::Compression registry_compression(const std::string& rPath) {
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
     static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam"};
+                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
+                                         "pvti",   "pvtr",     "pvts"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -337750,7 +343553,8 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx =
              [](const std::string& path, const ReadOptions& opts) {
                  return meshioplusplus::read_gltf(path, GltfReadOptions{}, opts);
-             }},
+             },
+         .mMetadata = meshioplusplus::read_gltf_metadata},
         // DXF R2000 drawings (roadmap 7.6.4): LINE/ARC/CIRCLE/LWPOLYLINE/SPLINE in,
         // a line mesh or a fit_curves sketch out.
         {.mName = "dxf", .mRead = meshioplusplus::read_dxf, .mWrite = meshioplusplus::write_dxf},
@@ -337776,6 +343580,24 @@ const std::vector<RegistryRow>& registry_rows() {
              [](const std::string& rPath, const ReadOptions& rOpts) {
                  return meshioplusplus::read_las(rPath, rOpts);
              }},
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        {.mName = "laz",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_las(rPath); },
+         .mWrite = meshioplusplus::write_laz,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_las(rPath, rOpts);
+             }},
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_E57
+        {.mName = "e57",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_e57(rPath); },
+         .mWrite = meshioplusplus::write_e57,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_e57(rPath, {}, rOpts);
+             }},
+#endif
         {.mName = "selafin",
          .mRead = [](const std::string& rPath) { return meshioplusplus::read_selafin(rPath); },
          .mWrite = meshioplusplus::write_selafin,
@@ -337883,6 +343705,17 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_pvtu,
          .mMetadata = meshioplusplus::read_pvtu_metadata},
+        // Parallel indexes of structured data: read only (a general mesh is not
+        // a lattice; write the whole lattice as a .vti/.vtr/.vts).
+        {.mName = "pvti",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
+         .mReadEx = meshioplusplus::read_pvti},
+        {.mName = "pvtr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
+         .mReadEx = meshioplusplus::read_pvtr},
+        {.mName = "pvts",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
+         .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },
          .mWrite =
@@ -337931,6 +343764,13 @@ const std::vector<RegistryRow>& registry_rows() {
         {.mName = "xyz",
          .mRead = [](const std::string& path) { return meshioplusplus::read_xyz(path); },
          .mWrite = [](const std::string& p, const Mesh& mm) { meshioplusplus::write_xyz(p, mm); }},
+        {.mName = "nek5000",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_nek5000(path); },
+         .mWrite = meshioplusplus::write_nek5000,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_nek5000(path, opts);
+             }},
         // Side-channel info (cell-tag family names) is not carried by the flat
         // bindings -- v1 limitation, see doc/wasm.md and doc/c_api.md. Ansys
         // components travel as regions since v16.3.0, so they survive here.
@@ -338031,6 +343871,13 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "pyfr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
+         .mWrite = meshioplusplus::write_pyfr,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_pyfr(path, {}, opts);
+             }},
         {.mName = "med",
          .mRead =
              [](const std::string& path) {
@@ -338070,12 +343917,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mMetadata = meshioplusplus::read_med_metadata},
 #endif
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-        // Explicit lambda, not `&read_exodus`: the overload set now also holds
-        // the ExodusInfo form, and taking its address would be ambiguous. The
-        // provenance strings are dropped here, as MedInfo's are.
+        // Explicit lambdas, not `&read_exodus`/`&write_exodus`: both overload sets
+        // also hold the ExodusInfo form, and taking their address would be
+        // ambiguous. The provenance strings are dropped here, as MedInfo's are.
         {.mName = "exodus",
          .mRead = [](const std::string& path) { return meshioplusplus::read_exodus(path); },
-         .mWrite = meshioplusplus::write_exodus,
+         .mWrite = [](const std::string& path,
+                      const Mesh& mesh) { meshioplusplus::write_exodus(path, mesh); },
          // Exodus honours mTimeStep rather than the narrowing options -- being
          // "options-aware" is not one capability but several, and a time series
          // is the one this format has. IWYU pragma: keep
@@ -338227,6 +344075,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
+        {".laz", "laz"},
+        {".e57", "e57"},
         {".pial", "freesurfer"},
         {".white", "freesurfer"},
         {".inflated", "freesurfer"},
@@ -338262,6 +344112,9 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vtr", "vtr"},
         {".vtm", "vtm"},
         {".pvd", "pvd"},
+        {".pvti", "pvti"},
+        {".pvtr", "pvtr"},
+        {".pvts", "pvts"},
         {".pvtu", "pvtu"},
         {".pvtp", "pvtp"},
         {".vtp", "vtp"},
@@ -338285,6 +344138,9 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".hdf", "vtkhdf"},
         {".med", "med"},
         {".h5", "nastran_h5"},
+        {".pyfrm", "pyfr"},
+        {".re2", "nek5000"},
+        {".fld", "nek5000"},
         {".bp", "vtx"},
         {".szplt", "szplt"},
         {".e", "exodus"},
@@ -338347,6 +344203,13 @@ bool registry_is_d3plot_member(const std::string& rPath) {
     return fs::is_regular_file(path.parent_path() / path.filename().string().substr(0, 6), ec);
 }
 
+// A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
+// `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
+bool registry_is_nemesis_member(const std::string& rName) {
+    static const std::regex member_re(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, member_re);
+}
+
 std::string basename_of(const std::string& rPath) {
     auto pos = rPath.find_last_of("/\\");
     return pos == std::string::npos ? rPath : rPath.substr(pos + 1);
@@ -338368,6 +344231,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "lsdyna_d3plot";
     if (is_binout_filename(base))
         return "lsdyna_binout";
+    // A Nemesis member (`mesh.e.4.0`) reads its whole family through the Exodus reader.
+    if (registry_is_nemesis_member(base))
+        return "exodus";
     // OpenRadioss animation files: `<run>A001`..., no extension.
     if (base.find('.') == std::string::npos && is_radioss_anim_filename(base))
         return "radioss_anim";
@@ -338506,7 +344372,7 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF
@@ -338520,6 +344386,14 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_TECIO
     if (rFormat == "szplt")
         return "TecIO";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (rFormat == "laz")
+        return "lazperf";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_E57
+    if (rFormat == "e57")
+        return "libE57Format";
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so

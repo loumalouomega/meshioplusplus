@@ -72,12 +72,15 @@
  */
 
 // System includes
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 
 // Project includes
 #include "meshioplusplus/export.hpp"
+#include "meshioplusplus/formats/time_series_common.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 #include "meshioplusplus/read_options.hpp"
@@ -177,5 +180,34 @@ struct GltfReadOptions {
  */
 MESHIOPLUSPLUS_API Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions = {},
                                   const ReadOptions& rReadOptions = {});
+
+/**
+ * @brief Inspect a glTF 2.0 file's metadata, populating `mTimeValues` when a
+ *        morph weights animation is present.
+ */
+MESHIOPLUSPLUS_API MeshMetadata read_gltf_metadata(const std::string& rPath,
+                                                   const ReadOptions& rOptions = {});
+
+/**
+ * @brief Write a time series of deforming point positions as a single glTF 2.0
+ *        file whose morph targets and LINEAR weights animation step through them.
+ *
+ * Step 0 supplies the base mesh; each subsequent step supplies deformed point
+ * positions (matching step 0's point count) at a strictly increasing non-negative
+ * time. `Finalize()` writes the file via `write_gltf`.
+ */
+class MESHIOPLUSPLUS_API GltfSeriesWriter {
+public:
+    explicit GltfSeriesWriter(const std::string& rPath, const GltfWriteOptions& rOptions = {});
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(GltfSeriesWriter);
+
+    void Write(double Time, const Mesh& rMesh);
+    std::size_t NumSteps() const noexcept;
+    void Finalize();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
 
 }  // namespace meshioplusplus

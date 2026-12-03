@@ -75,7 +75,18 @@ constexpr std::int64_t lsd_max_std_id = 99999999;
 enum class LsdFamily { Solid, TShell, Shell, Beam, Discrete, Mass, Node, Part, Segment };
 
 // Meshio++ cell types an LS-DYNA element card can produce, in a fixed order.
-enum class LsdType { Vertex, Line, Triangle, Quad, Tetra, Pyramid, Wedge, Hexahedron, Tetra10 };
+enum class LsdType {
+    Vertex,
+    Line,
+    Triangle,
+    Quad,
+    Tetra,
+    Pyramid,
+    Wedge,
+    Hexahedron,
+    Tetra10,
+    Hexahedron20
+};
 
 const char* lsd_type_name(LsdType Type) {
     switch (Type) {
@@ -97,6 +108,8 @@ const char* lsd_type_name(LsdType Type) {
             return "hexahedron";
         case LsdType::Tetra10:
             return "tetra10";
+        case LsdType::Hexahedron20:
+            return "hexahedron20";
     }
     return "";
 }
@@ -121,6 +134,8 @@ std::size_t lsd_type_nodes(LsdType Type) {
             return 8;
         case LsdType::Tetra10:
             return 10;
+        case LsdType::Hexahedron20:
+            return 20;
     }
     return 0;
 }
@@ -251,7 +266,7 @@ struct LsdElement {
     std::int64_t mEid;
     std::int64_t mPid;
     LsdType mType;
-    std::array<std::int64_t, 10> mNodes;
+    std::array<std::int64_t, 20> mNodes;
     int mGroup;  // one per element keyword, so blocks follow the deck's sections
 };
 
@@ -404,7 +419,11 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         tokens.begin() + static_cast<std::int64_t>(std::min<std::size_t>(2, tokens.size())),
         tokens.end());
     std::size_t extras = 0;
-    if (kind == "SOLID" && opts.empty()) {
+    const bool h20 = kind == "SOLID" && opts.size() == 1 && opts[0] == "H20";
+    const bool plain_other =
+        (kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
+        opts.empty();
+    if ((kind == "SOLID" && opts.empty()) || h20 || plain_other) {
     } else if (kind == "SOLID" && opts.size() == 1 && opts[0] == "ORTHO") {
         extras = 2;
     } else if (kind == "SOLID" && !opts.empty() &&
@@ -416,8 +435,6 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                    return o == "THICKNESS" || o == "BETA" || o == "MCID" || o == "OFFSET";
                })) {
         extras = opts.size();
-    } else if ((kind == "TSHELL" || kind == "BEAM" || kind == "DISCRETE" || kind == "MASS") &&
-               opts.empty()) {
     } else if (kind == "SOLID" || kind == "SHELL" || kind == "TSHELL" || kind == "BEAM" ||
                kind == "DISCRETE" || kind == "MASS") {
         lsd_warn_once(rDeck, rKeyword, "LS-DYNA: *" + rKeyword + " is not supported; skipped");
@@ -464,7 +481,27 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         auto f = detail::split_card_view(line.mText, lsd_layout_element(), rCtx.mMode);
         el.mEid = lsd_int(f, 0, where);
         el.mPid = lsd_int(f, 1, where);
-        if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
+        if (h20) {
+            // *ELEMENT_SOLID_H20: "eid pid", then n1..n10 and n11..n20 on two
+            // cards, in LS-DYNA's edge order (1-2, 2-3, 3-4, 4-1, 5-6 ... 8-5,
+            // 1-5 ... 4-8), which is VTK's.
+            for (std::size_t c = 0; c < 2; ++c) {
+                if (j >= rBlock.size())
+                    throw ReadError("LS-DYNA: truncated *ELEMENT_SOLID_H20 card" + where);
+                const auto g =
+                    detail::split_card_view(rBlock[j].mText, lsd_layout_element(), rCtx.mMode);
+                ++j;
+                for (std::size_t k = 0; k < 10; ++k) {
+                    const std::int64_t n = lsd_int(g, k, where);
+                    if (n == 0)
+                        throw ReadError("LS-DYNA: *ELEMENT_SOLID_H20 element " +
+                                        std::to_string(el.mEid) + " has fewer than 20 nodes" +
+                                        where);
+                    el.mNodes[(c * 10) + k] = n;
+                }
+            }
+            el.mType = LsdType::Hexahedron20;
+        } else if (family == LsdFamily::Solid || family == LsdFamily::TShell) {
             bool two_line = false;
             if (family == LsdFamily::Solid) {
                 two_line = true;
@@ -1013,7 +1050,7 @@ std::optional<LsdFamily> lsd_type_family(const std::string& rType) {
     if (rType == "triangle" || rType == "quad")
         return LsdFamily::Shell;
     if (rType == "tetra" || rType == "pyramid" || rType == "wedge" || rType == "hexahedron" ||
-        rType == "tetra10")
+        rType == "tetra10" || rType == "hexahedron20")
         return LsdFamily::Solid;
     return std::nullopt;
 }
@@ -1035,6 +1072,8 @@ LsdType lsd_type_of(const std::string& rType) {
         return LsdType::Wedge;
     if (rType == "tetra10")
         return LsdType::Tetra10;
+    if (rType == "hexahedron20")
+        return LsdType::Hexahedron20;
     return LsdType::Hexahedron;
 }
 
@@ -1229,10 +1268,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 throw WriteError("LS-DYNA writer: unsupported cell type '" + type + "'");
             const LsdFamily family = *fam_opt;
             const LsdType ltype = lsd_type_of(type);
-            const bool two_line = ltype == LsdType::Tetra10;
+            const bool h20 = ltype == LsdType::Hexahedron20;
+            const bool two_line = ltype == LsdType::Tetra10 || h20;
             const detail::Int64View conn(cb.Conn());
             const std::size_t k = cb.NodesPerCell();
-            out += std::string("*") + lsd_family_keyword(family) + "\n";
+            out += std::string("*") + lsd_family_keyword(family) + (h20 ? "_H20\n" : "\n");
             for (std::size_t r = 0; r < cb.NumCells(); ++r, ++g) {
                 std::vector<std::int64_t> row(k);
                 for (std::size_t c = 0; c < k; ++c)
@@ -1264,8 +1304,11 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
                 lsd_put_int(out, pid, 8);
                 if (two_line)
                     out += '\n';
-                for (std::int64_t v : nodes)
-                    lsd_put_int(out, v + 1, 8);
+                for (std::size_t c = 0; c < nodes.size(); ++c) {
+                    if (h20 && c == 10)
+                        out += '\n';  // n11..n20 on a third card
+                    lsd_put_int(out, nodes[c] + 1, 8);
+                }
                 out += '\n';
             }
             os << out;

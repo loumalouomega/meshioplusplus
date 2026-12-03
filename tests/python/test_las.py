@@ -110,3 +110,35 @@ def test_any_point_set_writes_and_errors(tmp_path, reader):
     bad.write_bytes(b"not a las file" * 30)
     with pytest.raises(mio.ReadError, match="LASF"):
         reader(bad)
+
+
+def test_laz_round_trip(tmp_path):
+    """LAZ-compressed LAS round-trips via laspy[lazrs] (or lazperf when built in)."""
+    laspy = pytest.importorskip("laspy")
+    pts = np.array(
+        [[1.0, 2.0, 3.0], [4.5, 5.5, 6.5], [7.25, 8.25, 9.25], [10.0, 11.0, 12.0]],
+        dtype=float,
+    )
+    mesh = mio.Mesh(
+        pts,
+        [("vertex", np.arange(4, dtype=np.int64).reshape(-1, 1))],
+        point_data={
+            "intensity": np.array([10, 20, 30, 40], dtype=np.uint16),
+            "classification": np.array([2, 3, 2, 5], dtype=np.uint8),
+            "red": np.array([100, 200, 300, 400], dtype=np.uint16),
+            "green": np.array([110, 210, 310, 410], dtype=np.uint16),
+            "blue": np.array([120, 220, 320, 420], dtype=np.uint16),
+        },
+    )
+    path = tmp_path / "cloud.laz"
+    mio.write(path, mesh)
+    # Verify laspy sees a genuine LAZ-compressed file.
+    with laspy.open(path) as reader:
+        assert reader.header.point_count == 4
+    back = mio.read(path)
+    np.testing.assert_allclose(back.points, pts, atol=1e-3)
+    np.testing.assert_array_equal(back.point_data["intensity"], [10, 20, 30, 40])
+    np.testing.assert_array_equal(back.point_data["classification"], [2, 3, 2, 5])
+    np.testing.assert_array_equal(back.point_data["red"], [100, 200, 300, 400])
+    thin = mio.las.read(path, every=2)
+    assert len(thin.points) == 2

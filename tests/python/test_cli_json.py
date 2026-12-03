@@ -1394,3 +1394,23 @@ def test_check_tetrahedra_exit_codes(files, tmp_path):
         assert _native(["check-tetrahedra", files["tets"]])[0] == 0
         assert _native(["check-tetrahedra", bad])[0] == 1
         assert _native(["check-tetrahedra", missing])[0] == 2
+
+
+def test_native_convert_compression_gzips_an_openfoam_case(tmp_path):
+    if NATIVE is None:
+        pytest.skip("no native CLI built")
+    infile = tmp_path / "in.vtu"
+    mio.write(
+        infile,
+        mio.Mesh(
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], [("tetra", [[0, 1, 2, 3]])]
+        ),
+    )
+    case = tmp_path / "case" / "case.foam"
+    code, _ = _native(["convert", str(infile), str(case), "--compression", "gzip"])
+    assert code == 0
+    assert (case.parent / "constant" / "polyMesh" / "points.gz").is_file()
+    code, _ = _native(
+        ["convert", str(infile), str(tmp_path / "o.vtu"), "--compression", "gzip"]
+    )
+    assert code != 0

@@ -27,6 +27,7 @@
 #include <cctype>
 #include <filesystem>
 #include <ios>
+#include <regex>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -78,6 +79,7 @@
 #include "meshioplusplus/formats/ensight.hpp"
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/ugrid_nc.hpp"
+#include "meshioplusplus/formats/e57.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
 #include "meshioplusplus/formats/flux.hpp"
@@ -98,11 +100,13 @@
 #include "meshioplusplus/formats/nastran.hpp"
 #include "meshioplusplus/formats/nastran_op2.hpp"
 #include "meshioplusplus/formats/nastran_h5.hpp"
+#include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/formats/pcd.hpp"
 #include "meshioplusplus/formats/permas.hpp"
+#include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/ply.hpp"
 #include "meshioplusplus/formats/stl.hpp"
 #include "meshioplusplus/formats/su2.hpp"
@@ -119,6 +123,7 @@
 #include "meshioplusplus/formats/vtr.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/formats/pvtp.hpp"
+#include "meshioplusplus/formats/pvtk_structured.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/formats/vtkhdf.hpp"
 #include "meshioplusplus/formats/vtx.hpp"
@@ -168,7 +173,8 @@ detail::Compression registry_compression(const std::string& rPath) {
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
     static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam"};
+                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
+                                         "pvti",   "pvtr",     "pvts"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -562,7 +568,8 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx =
              [](const std::string& path, const ReadOptions& opts) {
                  return meshioplusplus::read_gltf(path, GltfReadOptions{}, opts);
-             }},
+             },
+         .mMetadata = meshioplusplus::read_gltf_metadata},
         // DXF R2000 drawings (roadmap 7.6.4): LINE/ARC/CIRCLE/LWPOLYLINE/SPLINE in,
         // a line mesh or a fit_curves sketch out.
         {.mName = "dxf", .mRead = meshioplusplus::read_dxf, .mWrite = meshioplusplus::write_dxf},
@@ -588,6 +595,24 @@ const std::vector<RegistryRow>& registry_rows() {
              [](const std::string& rPath, const ReadOptions& rOpts) {
                  return meshioplusplus::read_las(rPath, rOpts);
              }},
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+        {.mName = "laz",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_las(rPath); },
+         .mWrite = meshioplusplus::write_laz,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_las(rPath, rOpts);
+             }},
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_E57
+        {.mName = "e57",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_e57(rPath); },
+         .mWrite = meshioplusplus::write_e57,
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_e57(rPath, {}, rOpts);
+             }},
+#endif
         {.mName = "selafin",
          .mRead = [](const std::string& rPath) { return meshioplusplus::read_selafin(rPath); },
          .mWrite = meshioplusplus::write_selafin,
@@ -695,6 +720,17 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_pvtu,
          .mMetadata = meshioplusplus::read_pvtu_metadata},
+        // Parallel indexes of structured data: read only (a general mesh is not
+        // a lattice; write the whole lattice as a .vti/.vtr/.vts).
+        {.mName = "pvti",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
+         .mReadEx = meshioplusplus::read_pvti},
+        {.mName = "pvtr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
+         .mReadEx = meshioplusplus::read_pvtr},
+        {.mName = "pvts",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
+         .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },
          .mWrite =
@@ -743,6 +779,13 @@ const std::vector<RegistryRow>& registry_rows() {
         {.mName = "xyz",
          .mRead = [](const std::string& path) { return meshioplusplus::read_xyz(path); },
          .mWrite = [](const std::string& p, const Mesh& mm) { meshioplusplus::write_xyz(p, mm); }},
+        {.mName = "nek5000",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_nek5000(path); },
+         .mWrite = meshioplusplus::write_nek5000,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_nek5000(path, opts);
+             }},
         // Side-channel info (cell-tag family names) is not carried by the flat
         // bindings -- v1 limitation, see doc/wasm.md and doc/c_api.md. Ansys
         // components travel as regions since v16.3.0, so they survive here.
@@ -843,6 +886,13 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "pyfr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
+         .mWrite = meshioplusplus::write_pyfr,
+         .mReadEx =
+             [](const std::string& path, const ReadOptions& opts) {
+                 return meshioplusplus::read_pyfr(path, {}, opts);
+             }},
         {.mName = "med",
          .mRead =
              [](const std::string& path) {
@@ -882,12 +932,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mMetadata = meshioplusplus::read_med_metadata},
 #endif
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
-        // Explicit lambda, not `&read_exodus`: the overload set now also holds
-        // the ExodusInfo form, and taking its address would be ambiguous. The
-        // provenance strings are dropped here, as MedInfo's are.
+        // Explicit lambdas, not `&read_exodus`/`&write_exodus`: both overload sets
+        // also hold the ExodusInfo form, and taking their address would be
+        // ambiguous. The provenance strings are dropped here, as MedInfo's are.
         {.mName = "exodus",
          .mRead = [](const std::string& path) { return meshioplusplus::read_exodus(path); },
-         .mWrite = meshioplusplus::write_exodus,
+         .mWrite = [](const std::string& path,
+                      const Mesh& mesh) { meshioplusplus::write_exodus(path, mesh); },
          // Exodus honours mTimeStep rather than the narrowing options -- being
          // "options-aware" is not one capability but several, and a time series
          // is the one this format has. IWYU pragma: keep
@@ -1039,6 +1090,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
+        {".laz", "laz"},
+        {".e57", "e57"},
         {".pial", "freesurfer"},
         {".white", "freesurfer"},
         {".inflated", "freesurfer"},
@@ -1074,6 +1127,9 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vtr", "vtr"},
         {".vtm", "vtm"},
         {".pvd", "pvd"},
+        {".pvti", "pvti"},
+        {".pvtr", "pvtr"},
+        {".pvts", "pvts"},
         {".pvtu", "pvtu"},
         {".pvtp", "pvtp"},
         {".vtp", "vtp"},
@@ -1097,6 +1153,9 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".hdf", "vtkhdf"},
         {".med", "med"},
         {".h5", "nastran_h5"},
+        {".pyfrm", "pyfr"},
+        {".re2", "nek5000"},
+        {".fld", "nek5000"},
         {".bp", "vtx"},
         {".szplt", "szplt"},
         {".e", "exodus"},
@@ -1159,6 +1218,13 @@ bool registry_is_d3plot_member(const std::string& rPath) {
     return fs::is_regular_file(path.parent_path() / path.filename().string().substr(0, 6), ec);
 }
 
+// A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
+// `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
+bool registry_is_nemesis_member(const std::string& rName) {
+    static const std::regex member_re(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
+    return std::regex_match(rName, member_re);
+}
+
 std::string basename_of(const std::string& rPath) {
     auto pos = rPath.find_last_of("/\\");
     return pos == std::string::npos ? rPath : rPath.substr(pos + 1);
@@ -1180,6 +1246,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "lsdyna_d3plot";
     if (is_binout_filename(base))
         return "lsdyna_binout";
+    // A Nemesis member (`mesh.e.4.0`) reads its whole family through the Exodus reader.
+    if (registry_is_nemesis_member(base))
+        return "exodus";
     // OpenRadioss animation files: `<run>A001`..., no extension.
     if (base.find('.') == std::string::npos && is_radioss_anim_filename(base))
         return "radioss_anim";
@@ -1318,7 +1387,7 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF
@@ -1332,6 +1401,14 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_TECIO
     if (rFormat == "szplt")
         return "TecIO";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_LAZ
+    if (rFormat == "laz")
+        return "lazperf";
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_E57
+    if (rFormat == "e57")
+        return "libE57Format";
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so

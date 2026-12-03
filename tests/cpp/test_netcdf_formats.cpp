@@ -376,4 +376,47 @@ TEST(Exodus, IsAnOptionsAwareReader) {
     EXPECT_TRUE(meshioplusplus::registry_reader_supports_options("exodus"));
 }
 
+TEST(Exodus, InfoAndQaRecordsRoundTripWithoutGrowing) {
+    meshioplusplus::ExodusInfo info;
+    info.mInfoRecords = {"a note", std::string(90, 'n')};
+    info.mQaRecords = {{"CUBIT", "15.2", "2024/01/01", "12:00:00"},
+                       {std::string(40, 'q'), "1", "2026/12/02", "08:00:00"}};
+    const std::string path = mt::temp_path(".e");
+    meshioplusplus::write_exodus(path, mt::tri_mesh(), info);
+    for (int pass = 0; pass < 2; ++pass) {
+        meshioplusplus::ExodusInfo back;
+        const meshioplusplus::Mesh mesh = meshioplusplus::read_exodus(path, back);
+        ASSERT_EQ(back.mInfoRecords.size(), 2U);
+        EXPECT_EQ(back.mInfoRecords[0], "a note");
+        EXPECT_EQ(back.mInfoRecords[1], std::string(80, 'n'));  // cut to 80 bytes
+        ASSERT_EQ(back.mQaRecords.size(), 2U);
+        EXPECT_EQ(back.mQaRecords[0][0], "CUBIT");
+        EXPECT_EQ(back.mQaRecords[0][3], "12:00:00");
+        EXPECT_EQ(back.mQaRecords[1][0], std::string(32, 'q'));  // cut to 32 bytes
+        meshioplusplus::write_exodus(path, mesh, back);          // written back as read
+    }
+    std::filesystem::remove(path);
+}
+
+TEST(Exodus, AssembliesRoundTripByMemberName) {
+    meshioplusplus::Mesh mesh = mt::tet_mesh();
+    meshioplusplus::NDArray all(meshioplusplus::DType::Int64, {mesh.Cells(0).NumCells()});
+    for (std::size_t i = 0; i < all.Size(); ++i)
+        all.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+    mesh.AddRegion(
+        meshioplusplus::Region("fuel", meshioplusplus::RegionKind::Cell, 3, 10, std::move(all)));
+    meshioplusplus::ExodusInfo info;
+    info.mAssemblies = {{"core", 100, 1, {"fuel", "missing"}}, {"top", 200, 16, {"core"}}};
+    const std::string path = mt::temp_path(".e");
+    meshioplusplus::write_exodus(path, mesh, info);
+    meshioplusplus::ExodusInfo back;
+    meshioplusplus::read_exodus(path, back);
+    ASSERT_EQ(back.mAssemblies.size(), 2U);
+    EXPECT_EQ(back.mAssemblies[0].mName, "core");
+    EXPECT_EQ(back.mAssemblies[0].mMembers, (std::vector<std::string>{"fuel"}));
+    EXPECT_EQ(back.mAssemblies[1].mType, 16);
+    EXPECT_EQ(back.mAssemblies[1].mMembers, (std::vector<std::string>{"core"}));
+    std::filesystem::remove(path);
+}
+
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF

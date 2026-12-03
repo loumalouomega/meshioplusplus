@@ -5264,6 +5264,9 @@
   "dxf": {
    "kind": "module"
   },
+  "e57": {
+   "kind": "module"
+  },
   "edge_index": {
    "kind": "function",
    "signature": {
@@ -8467,6 +8470,9 @@
   "nastran_op2": {
    "kind": "module"
   },
+  "nek5000": {
+   "kind": "module"
+  },
   "netgen": {
    "kind": "module"
   },
@@ -9653,6 +9659,9 @@
    "kind": "module"
   },
   "pvtu": {
+   "kind": "module"
+  },
+  "pyfr": {
    "kind": "module"
   },
   "radioss": {

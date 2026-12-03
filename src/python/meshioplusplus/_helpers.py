@@ -16,6 +16,7 @@ from ._files import (
     is_buffer,
     is_d3plot_filename,
     is_d3plot_member,
+    is_nemesis_member,
     is_radioss_anim_filename,
     is_radioss_th_filename,
     is_z88_filename,
@@ -293,6 +294,9 @@ def _filetypes_from_path(path: Path) -> list[str]:
         is_d3plot_filename(path) or is_d3plot_member(path)
     ) and "lsdyna_d3plot" not in out:
         out = ["lsdyna_d3plot"] + out
+    # A Nemesis member (``mesh.e.4.0``) reads its whole family as Exodus.
+    if is_nemesis_member(path) and "exodus" not in out:
+        out = ["exodus"] + out
     # LS-DYNA's binary output database: ``binout``, no extension.
     if is_binout_filename(path) and "lsdyna_binout" not in out:
         out = ["lsdyna_binout"] + out
@@ -562,7 +566,14 @@ def _metadata_from_mesh(mesh, file_format: Union[str, None]) -> dict:
         # step and no record of how many there were -- empty unless the format's
         # reader attached the full series as a `.time_values` side channel on
         # the mesh itself (the Exodus reader does this; see `_exodus.py`).
-        "time_values": [float(v) for v in getattr(mesh, "time_values", []) or []],
+        "time_values": [
+            float(v)
+            for v in (
+                getattr(mesh, "time_values", None)
+                if getattr(mesh, "time_values", None) is not None
+                else []
+            )
+        ],
         # The mesh is already in memory (this path always fully reads), so
         # regions cost nothing extra to report -- mirrors metadata_from_mesh.
         "regions": [

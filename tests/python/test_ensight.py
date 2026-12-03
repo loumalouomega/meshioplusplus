@@ -731,3 +731,83 @@ def test_series_writer_refuses_a_different_mesh(tmp_path):
         )
         with pytest.raises(meshioplusplus.WriteError):
             writer.write(1.0, other)
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_measured_geometry_and_variables(tmp_path, binary):
+    import struct
+
+    # Write a 1-triangle model with 1 per-node scalar and 1 per-element scalar.
+    model = meshioplusplus.Mesh(
+        np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        [("triangle", np.array([[0, 1, 2]], dtype=np.int64))],
+        point_data={"T": np.array([10.0, 20.0, 30.0])},
+        cell_data={"p": [np.array([5.0])]},
+    )
+    case = tmp_path / "m.case"
+    meshioplusplus.ensight.write(str(case), model, binary=binary)
+
+    # Create a 2-particle measured geometry file and a per measured node scalar + vector.
+    mpts = np.array([[0.25, 0.25, 0.5], [0.5, 0.25, 1.0]], dtype=np.float32)
+    mtemp = np.array([100.0, 200.0], dtype=np.float32)
+    mvel = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float32)
+    mgeo = tmp_path / "particles.geo"
+    mscl = tmp_path / "p_temp.scl"
+    mvec = tmp_path / "p_vel.vec"
+    if binary:
+
+        def _s80(s):
+            return s.encode("ascii").ljust(80, b"\x00")[:80]
+
+        mgeo.write_bytes(
+            _s80("C Binary")
+            + _s80("measured particles")
+            + _s80("particle coordinates")
+            + struct.pack("<i", 2)
+            + struct.pack("<2i", 1, 2)
+            + mpts.astype("<f4").tobytes()
+        )
+        mscl.write_bytes(_s80("p_temp") + mtemp.astype("<f4").tobytes())
+        mvec.write_bytes(_s80("p_vel") + mvel.astype("<f4").tobytes())
+    else:
+        mgeo.write_text(
+            "measured particles\n"
+            "particle coordinates\n"
+            "2\n"
+            "1 0.25 0.25 0.5\n"
+            "2 0.5 0.25 1.0\n"
+        )
+        mscl.write_text("p_temp\n100.0 200.0\n")
+        mvec.write_text("p_vel\n1.0 2.0 3.0 4.0 5.0 6.0\n")
+
+    # Patch the generated .case file to add measured: and per measured node variables.
+    txt = case.read_text()
+    txt = txt.replace(
+        "GEOMETRY\n",
+        "GEOMETRY\nmeasured: particles.geo\n",
+    )
+    txt += (
+        "scalar per measured node: p_temp p_temp.scl\n"
+        "vector per measured node: p_vel p_vel.vec\n"
+    )
+    case.write_text(txt)
+
+    core = meshioplusplus.ensight.read(str(case))
+    twin = _ensight.read(str(case))
+    for m in (core, twin):
+        assert m.points.shape == (5, 3)
+        np.testing.assert_allclose(m.points[3:], mpts, atol=1e-6)
+        assert [cb.type for cb in m.cells] == ["triangle", "vertex"]
+        np.testing.assert_array_equal(m.cells[1].data, [[3], [4]])
+        # Model per-node scalar padded with NaN on measured points
+        np.testing.assert_allclose(m.point_data["T"][:3], [10.0, 20.0, 30.0])
+        assert np.all(np.isnan(m.point_data["T"][3:]))
+        # Measured per-node scalar/vector padded with NaN on model points
+        assert np.all(np.isnan(m.point_data["p_temp"][:3]))
+        np.testing.assert_allclose(m.point_data["p_temp"][3:], mtemp, atol=1e-5)
+        assert np.all(np.isnan(m.point_data["p_vel"][:3]))
+        np.testing.assert_allclose(m.point_data["p_vel"][3:], mvel, atol=1e-5)
+        # Model per-element scalar padded with NaN on added vertex block
+        assert len(m.cell_data["p"]) == 2
+        np.testing.assert_allclose(m.cell_data["p"][0], [5.0])
+        assert np.all(np.isnan(m.cell_data["p"][1]))

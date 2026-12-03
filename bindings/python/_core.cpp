@@ -88,6 +88,7 @@
 #endif
 #include "meshioplusplus/formats/dex.hpp"
 #include "meshioplusplus/formats/dxf.hpp"
+#include "meshioplusplus/formats/e57.hpp"
 #include "meshioplusplus/formats/plot3d.hpp"
 #include "meshioplusplus/formats/adcirc.hpp"
 #include "meshioplusplus/formats/gifti.hpp"
@@ -110,7 +111,9 @@
 #include "meshioplusplus/formats/mphtxt.hpp"
 #include "meshioplusplus/formats/nastran.hpp"
 #include "meshioplusplus/formats/nastran_h5.hpp"
+#include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/nastran_op2.hpp"
+#include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
@@ -134,6 +137,7 @@
 #include "meshioplusplus/formats/vtr.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/formats/pvtp.hpp"
+#include "meshioplusplus/formats/pvtk_structured.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
@@ -2277,6 +2281,16 @@ PYBIND11_MODULE(_core, m) {
 #else
     m.attr("__has_lzma__") = false;
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+    m.attr("__has_draco__") = true;
+#else
+    m.attr("__has_draco__") = false;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    m.attr("__has_meshopt__") = true;
+#else
+    m.attr("__has_meshopt__") = false;
+#endif
 #ifdef MESHIOPLUSPLUS_HAS_KAHIP
     m.attr("__has_kahip__") = true;
 #else
@@ -2581,6 +2595,23 @@ PYBIND11_MODULE(_core, m) {
     // plus one .vtu/.vtp piece per part. allow_ragged=true like vtm -- a piece is a
     // standalone file that may hold jagged blocks. `write_pieces_codec` takes the
     // list `partition` returns; `ghosts` is "keep" or "drop".
+    // Parallel indexes of structured data (.pvti / .pvtr / .pvts), read only:
+    // every piece placed by its Extent in the WholeExtent lattice.
+    for (const auto& [name, format, fn] :
+         {std::tuple{"pvti_read", "pvti", &meshioplusplus::read_pvti},
+          std::tuple{"pvtr_read", "pvtr", &meshioplusplus::read_pvtr},
+          std::tuple{"pvts_read", "pvts", &meshioplusplus::read_pvts}}) {
+        m.def(name,
+              guard_read(format,
+                         [fn](const std::string& path, bool points_only, py::object arrays,
+                              py::object piece) {
+                             return meshioplusplus_py::mesh_to_py(core_nogil(
+                                 [&, opts = core_read_options(points_only, arrays, 0, piece, false,
+                                                              "keep")] { return fn(path, opts); }));
+                         }),
+              py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
+              py::arg("piece") = py::none());
+    }
     core_def_parallel_xml(m, "pvtu", &meshioplusplus::write_pvtu_codec,
                           &meshioplusplus::write_pvtu_pieces_codec, &meshioplusplus::read_pvtu);
     core_def_parallel_xml(m, "pvtp", &meshioplusplus::write_pvtp_codec,
@@ -9324,6 +9355,28 @@ PYBIND11_MODULE(_core, m) {
         },
         py::arg("path"));
     core_def_write(m, "las_write", &meshioplusplus::write_las);
+    core_def_write(m, "laz_write", &meshioplusplus::write_laz);
+#ifdef MESHIOPLUSPLUS_HAS_LAZ
+    m.attr("__has_laz__") = true;
+#else
+    m.attr("__has_laz__") = false;
+#endif
+    core_def_write(m, "e57_write", &meshioplusplus::write_e57);
+    m.def("e57_read",
+          guard_read("e57",
+                     [](const std::string& path, int scan, bool apply_pose) {
+                         meshioplusplus::E57ReadOptions eopts;
+                         eopts.mScan = scan;
+                         eopts.mApplyPose = apply_pose;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_e57(path, eopts); }));
+                     }),
+          py::arg("path"), py::arg("scan") = -1, py::arg("apply_pose") = true);
+#ifdef MESHIOPLUSPLUS_HAS_E57
+    m.attr("__has_e57__") = true;
+#else
+    m.attr("__has_e57__") = false;
+#endif
     m.def("las_read",
           guard_read(
               "las",
@@ -10987,6 +11040,8 @@ finalizes.
                 type = meshioplusplus::VtkhdfType::PartitionedDataSetCollection;
             else if (dataset_type == "MultiBlockDataSet")
                 type = meshioplusplus::VtkhdfType::MultiBlockDataSet;
+            else if (dataset_type == "ImageData")
+                type = meshioplusplus::VtkhdfType::ImageData;
             else
                 throw meshioplusplus::WriteError("meshio++: vtkhdf: unknown dataset_type '" +
                                                  dataset_type + "'");
@@ -11024,6 +11079,16 @@ finalizes.
                    }),
         py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
         py::arg("time_step") = 0);
+    core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
+    m.def("pyfr_read",
+          guard_read("pyfr",
+                     [](const std::string& path, const std::string& solution) {
+                         meshioplusplus::PyfrReadOptions popts;
+                         popts.mSolution = solution;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_pyfr(path, popts); }));
+                     }),
+          py::arg("path"), py::arg("solution") = "");
 
     // Transient (time-series) VTKHDF -- the C++ `VtkhdfTimeSeriesWriter`, exposed
     // explicitly like `XdmfTimeSeriesWriter` above (no shim swap under the Python
@@ -11289,13 +11354,51 @@ data. Usable as a context manager; ``__exit__`` finalizes.
         // accepted (copied out of their Python lists).
         const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
             pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
-        core_nogil([&] { return meshioplusplus::write_exodus(path, cpp); });
+        // `mesh.info` and `mesh.qa_records` (the reader's side channel) as the
+        // file's info and QA records.
+        meshioplusplus::ExodusInfo info;
+        const py::object pyinfo = py::getattr(pymesh, "info", py::none());
+        if (!pyinfo.is_none())
+            for (const py::handle line : pyinfo)
+                info.mInfoRecords.push_back(py::str(line).cast<std::string>());
+        const py::object pyqa = py::getattr(pymesh, "qa_records", py::none());
+        if (!pyqa.is_none()) {
+            for (const py::handle record : pyqa) {
+                const auto fields = py::cast<std::vector<py::object>>(record);
+                if (fields.size() != 4)
+                    throw py::value_error(
+                        "Exodus: a QA record holds four strings (code, version, date, time)");
+                info.mQaRecords.push_back({py::str(fields[0]).cast<std::string>(),
+                                           py::str(fields[1]).cast<std::string>(),
+                                           py::str(fields[2]).cast<std::string>(),
+                                           py::str(fields[3]).cast<std::string>()});
+            }
+        }
+        const py::object pyasm = py::getattr(pymesh, "exodus_assemblies", py::none());
+        if (!pyasm.is_none()) {
+            for (const py::handle item : pyasm) {
+                const py::dict d = py::reinterpret_borrow<py::dict>(item);
+                meshioplusplus::ExodusAssembly a;
+                a.mName = py::str(d["name"]).cast<std::string>();
+                a.mId = d["id"].cast<std::int64_t>();
+                a.mType = d["type"].cast<int>();
+                for (const py::handle m : d["members"])
+                    a.mMembers.push_back(py::str(m).cast<std::string>());
+                info.mAssemblies.push_back(std::move(a));
+            }
+        }
+        core_nogil([&] { return meshioplusplus::write_exodus(path, cpp, info); });
     });
     m.def("exodus_read",
           guard_read("exodus",
-                     [](const std::string& path, int time_step) {
+                     [](const std::string& path, int time_step, py::object piece) {
                          meshioplusplus::ReadOptions opts;
                          opts.mTimeStep = time_step;
+                         // `piece` reads one member of a Nemesis family alone.
+                         if (!piece.is_none()) {
+                             opts.mPiece = piece.cast<std::int64_t>();
+                             opts.mPieceSet = true;
+                         }
                          meshioplusplus::ExodusInfo info;
                          py::object pymesh = meshioplusplus_py::mesh_to_py(core_nogil(
                              [&] { return meshioplusplus::read_exodus(path, info, opts); }));
@@ -11303,9 +11406,24 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                          // they ride the ExodusInfo side channel and land here, so the C++
                          // path produces the same `mesh.info` the Python reference does.
                          pymesh.attr("info") = py::cast(info.mInfoRecords);
+                         py::list qa;
+                         for (const auto& record : info.mQaRecords)
+                             qa.append(
+                                 py::cast(std::vector<std::string>(record.begin(), record.end())));
+                         pymesh.attr("qa_records") = qa;
+                         py::list assemblies;
+                         for (const auto& a : info.mAssemblies) {
+                             py::dict d;
+                             d["name"] = a.mName;
+                             d["id"] = a.mId;
+                             d["type"] = a.mType;
+                             d["members"] = py::cast(a.mMembers);
+                             assemblies.append(d);
+                         }
+                         pymesh.attr("exodus_assemblies") = assemblies;
                          return pymesh;
                      }),
-          py::arg("path"), py::arg("time_step") = 0);
+          py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());
     m.def("ugrid_nc_write", [](const std::string& path, py::object pymesh) {
         meshioplusplus_py::PyMeshRefs refs;
         const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
@@ -11328,11 +11446,45 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                 [&] { return meshioplusplus::read_ugrid_nc_metadata(path, {}).mTimeValues; });
         },
         py::arg("path"));
+    py::class_<meshioplusplus::UgridNcSeriesWriter>(m, "UgridNcSeriesWriter")
+        .def(py::init<const std::string&>(), py::arg("path"))
+        .def("write_points_cells",
+             [](meshioplusplus::UgridNcSeriesWriter& self, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WritePointsCells(cpp); });
+             })
+        .def("write_data",
+             [](meshioplusplus::UgridNcSeriesWriter& self, double time, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WriteData(time, cpp); });
+             })
+        .def("write_step",
+             [](meshioplusplus::UgridNcSeriesWriter& self, double time, py::object pymesh) {
+                 meshioplusplus_py::PyMeshRefs refs;
+                 const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+                     pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+                 core_nogil([&] { self.WriteStep(time, cpp); });
+             })
+        .def("close", [](meshioplusplus::UgridNcSeriesWriter& self) { self.Close(); });
 #endif
 
     // DOLFIN XML writer / reader (.xml).
     core_def_write(m, "dolfin_write", &meshioplusplus::write_dolfin);
     core_def_read(m, "dolfin_read", "dolfin", &meshioplusplus::read_dolfin);
+
+    // Nek5000 / NekRS binary .re2 mesh and #std .fld field format.
+    core_def_write(m, "nek5000_write", &meshioplusplus::write_nek5000);
+    m.def("nek5000_read",
+          guard_read("nek5000",
+                     [](const std::string& path) {
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_nek5000(path); }));
+                     }),
+          py::arg("path"));
 
     // Ansys/Fluent writer / reader (.msh, ascii + binary).
     m.def("ansys_write", [](const std::string& path, py::object pymesh, bool binary) {
@@ -11667,18 +11819,42 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     // glTF reader: a general glTF 2.0 / GLB reader; `weld` merges the vertices
     // the writer split per smooth fan.
     m.def("gltf_read",
-          guard_read(
-              "gltf",
-              [](const std::string& path, bool points_only, py::object arrays, bool weld) {
-                  meshioplusplus::GltfReadOptions gopts;
-                  gopts.mWeld = weld;
-                  return meshioplusplus_py::mesh_to_py(core_nogil(
-                      [&, opts = core_read_options(points_only, arrays, 0, py::none(), false)] {
-                          return meshioplusplus::read_gltf(path, gopts, opts);
-                      }));
-              }),
+          guard_read("gltf",
+                     [](const std::string& path, bool points_only, py::object arrays, bool weld,
+                        int time_step) {
+                         meshioplusplus::GltfReadOptions gopts;
+                         gopts.mWeld = weld;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&, opts = core_read_options(points_only, arrays, time_step,
+                                                                     py::none(), false)] {
+                                 return meshioplusplus::read_gltf(path, gopts, opts);
+                             }));
+                     }),
           py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
-          py::arg("weld") = false);
+          py::arg("weld") = false, py::arg("time_step") = 0);
+
+    core_def_step_writer(
+        py::class_<meshioplusplus::GltfSeriesWriter>(m, "GltfSeriesWriter")
+            .def(py::init([](const std::string& path, const std::string& container,
+                             const std::string& up_axis, bool recenter, double scale,
+                             bool by_region, double split_angle, const std::string& normal_weight,
+                             bool normals, bool fields) {
+                     meshioplusplus::GltfWriteOptions opts;
+                     opts.mContainer = meshioplusplus::gltf_container_from_name(container);
+                     opts.mUpAxis = meshioplusplus::gltf_up_axis_from_name(up_axis);
+                     opts.mRecenter = recenter;
+                     opts.mScale = scale;
+                     opts.mByRegion = by_region;
+                     opts.mSplitAngle = split_angle;
+                     opts.mNormalWeight = meshioplusplus::sdf_weight_from_name(normal_weight);
+                     opts.mNormals = normals;
+                     opts.mFields = fields;
+                     return std::make_unique<meshioplusplus::GltfSeriesWriter>(path, opts);
+                 }),
+                 py::arg("path"), py::arg("container") = "auto", py::arg("up_axis") = "auto",
+                 py::arg("recenter") = true, py::arg("scale") = 1.0, py::arg("by_region") = true,
+                 py::arg("split_angle") = 30.0, py::arg("normal_weight") = "angle",
+                 py::arg("normals") = true, py::arg("fields") = true));
 
     // SVG / TikZ drawing readers: only the structure the writers above emit, as a
     // planar (z = 0) mesh. `strict=False` is ReadOptions::mLenient: read a

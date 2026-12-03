@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -73,6 +74,73 @@ def is_d3plot_member(path: Any) -> bool:
     if not lower[6:].isascii():
         return False
     return os.path.isfile(os.path.join(os.path.dirname(text), name[:6]))
+
+
+_NEMESIS_MEMBER = re.compile(r"(.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+)", re.IGNORECASE)
+
+
+def is_nemesis_member(path: Any) -> bool:
+    """Whether ``path``'s basename is a Nemesis member's: ``<base>.<N>.<p>``, with
+    ``<base>`` an Exodus name (``.e``, ``.exo``, ``.ex2``, ``.g``, ``.gen``). Twin of
+    ``registry_is_nemesis_member``."""
+    try:
+        name = os.path.basename(str(os.fspath(path)))
+    except TypeError:
+        return False
+    return _NEMESIS_MEMBER.fullmatch(name) is not None
+
+
+def nemesis_family(path: Any) -> list:
+    """The members of the Nemesis family ``path`` names, in piece order, or ``[]``
+    for a plain file: a member names its family, and so does a missing base whose
+    ``<base>.<N>.<p>`` members sit beside it. Twin of ``exo_nemesis_family``."""
+    from ._exceptions import ReadError
+
+    try:
+        text = str(os.fspath(path))
+    except TypeError:
+        return []
+    name = os.path.basename(text)
+    match = _NEMESIS_MEMBER.fullmatch(name)
+    if match:
+        base = match.group(1)
+    elif not os.path.exists(text):
+        base = name
+    else:
+        return []
+    directory = os.path.dirname(text) or "."
+    by_count = {}
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return []
+    for other in entries:
+        m = _NEMESIS_MEMBER.fullmatch(other)
+        if not m or m.group(1) != base or len(m.group(2)) > 9 or len(m.group(3)) > 9:
+            continue
+        by_count.setdefault(int(m.group(2)), {})[int(m.group(3))] = os.path.join(
+            os.path.dirname(text), other
+        )
+    if not by_count:
+        return []
+    if match:
+        count = int(match.group(2))
+    elif len(by_count) > 1:
+        raise ReadError(
+            f"Exodus: '{text}' names several Nemesis families ({len(by_count)} "
+            "piece counts); read one member"
+        )
+    else:
+        count = next(iter(by_count))
+    members = by_count.get(count, {})
+    out = []
+    for p in range(count):
+        if p not in members:
+            raise ReadError(
+                f"Exodus: Nemesis family '{base}' has no member for piece {p} of {count}"
+            )
+        out.append(members[p])
+    return out
 
 
 def is_radioss_anim_filename(path: Any) -> bool:

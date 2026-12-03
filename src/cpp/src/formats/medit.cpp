@@ -782,14 +782,14 @@ namespace {
 
 /// The `rKey` point data (a row per vertex, NaN where none) as the keyword `pRows` and its
 /// `pAt` pairs; nothing when every row is NaN or the array is absent.
-void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
-                                const char* pRows, const char* pAt) {
-    if (!rMesh.HasPointData(pKey))
-        return;
-    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
-    const NDArray& array = rMesh.PointData(pKey);
-    const detail::DoubleView nv(array);
+/// The vertices whose row of point data @p pKey (a row per vertex, NaN where none)
+/// has no NaN: the rows the ASCII and binary writers emit, in vertex order.
+std::vector<std::size_t> medit_vertex_vector_rows(const Mesh& rMesh, const char* pKey) {
     std::vector<std::size_t> present;
+    if (!rMesh.HasPointData(pKey))
+        return present;
+    const std::size_t n = rMesh.NumPoints(), d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     for (std::size_t i = 0; i < n; ++i) {
         bool ok = true;
         for (std::size_t c = 0; c < d; ++c)
@@ -797,8 +797,16 @@ void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char
         if (ok)
             present.push_back(i);
     }
+    return present;
+}
+
+void medit_write_vertex_vectors(std::ostream& rOs, const Mesh& rMesh, const char* pKey,
+                                const char* pRows, const char* pAt) {
+    const std::vector<std::size_t> present = medit_vertex_vector_rows(rMesh, pKey);
     if (present.empty())
         return;
+    const std::size_t d = rMesh.PointDim();
+    const detail::DoubleView nv(rMesh.PointData(pKey));
     const detail::CNumber num;
     std::string buf = std::string("\n") + pRows + "\n" + std::to_string(present.size()) + "\n";
     for (const std::size_t i : present) {
@@ -925,6 +933,12 @@ namespace {
 constexpr int kMbEnd = 54;
 constexpr int kMbMaxCode = 198;
 constexpr int kMbVertices = 4;
+// GmfNormals and GmfTangents (rows of the mesh's dimension), GmfNormalAtVertices and
+// GmfTangentAtVertices (vertex, row pairs), as libMeshb numbers them.
+constexpr int kMbNormalAtVertices = 20;
+constexpr int kMbTangents = 59;
+constexpr int kMbNormals = 60;
+constexpr int kMbTangentAtVertices = 61;
 
 bool medit_is_reserved(int Code) {
     return Code == 0 || Code == 2 || Code == 11 || Code == 12 || Code == 51;
@@ -1105,6 +1119,8 @@ Mesh read_medit_binary(const std::string& rPath) {
     std::vector<std::pair<const MeditIdList*, std::vector<std::int64_t>>> id_lists;
     std::vector<MeditStagedBlock> blocks;
     std::unordered_map<std::string, std::vector<int>> perms;
+    std::vector<double> normals, tangents;
+    std::vector<std::int64_t> normal_at, tangent_at;
     const DType fdtype = version == 1 ? DType::Float32 : DType::Float64;
 
     std::int64_t kw = 0, next = 0;
@@ -1167,6 +1183,21 @@ Mesh read_medit_binary(const std::string& rPath) {
             for (std::int64_t& v : tuples)
                 v = c.Int(isize);
             perms[ordering->mType] = medit_ordering_permutation(*ordering, tuples);
+        } else if (kw == kMbNormals || kw == kMbTangents) {
+            const auto d = static_cast<std::size_t>(dim);
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (d * fsize), "Medit", "vector");
+            std::vector<double>& rows = kw == kMbNormals ? normals : tangents;
+            rows.resize(n * d);
+            for (double& x : rows)
+                x = c.Real(fsize);
+        } else if (kw == kMbNormalAtVertices || kw == kMbTangentAtVertices) {
+            const std::size_t n =
+                detail::checked_count(c.Int(isize), c.Left() / (2 * isize), "Medit", "pair");
+            std::vector<std::int64_t>& at = kw == kMbNormalAtVertices ? normal_at : tangent_at;
+            at.resize(n * 2);
+            for (std::int64_t& x : at)
+                x = c.Int(isize);
         } else if (idl) {
             const std::size_t n =
                 detail::checked_count(c.Int(isize), c.Left() / isize, "Medit", "entry");
@@ -1180,7 +1211,8 @@ Mesh read_medit_binary(const std::string& rPath) {
         }
     }
 
-    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists);
+    return medit_finish_mesh(std::move(mesh), have_points, blocks, perms, point_ref, id_lists,
+                             normals, normal_at, tangents, tangent_at);
 }
 
 void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
@@ -1190,9 +1222,13 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         throw WriteError("Medit: a binary file holds 2-D or 3-D points, not " + std::to_string(d) +
                          "-D");
     const NDArray* vlabels = pick_first_int(rMesh);
-    if (vlabels && rMesh.PointDataNames().size() > 1)
+    const std::size_t vector_arrays = (rMesh.HasPointData("medit:normal") ? 1U : 0U) +
+                                      (rMesh.HasPointData("medit:tangent") ? 1U : 0U);
+    if (vlabels && rMesh.PointDataNames().size() > 1 + vector_arrays)
         log::warn("Medit can only write one point data array. Picking the first integer one.");
     const std::string clabel_key = pick_first_int_cell(rMesh);
+    const std::vector<std::size_t> normal_rows = medit_vertex_vector_rows(rMesh, "medit:normal");
+    const std::vector<std::size_t> tangent_rows = medit_vertex_vector_rows(rMesh, "medit:tangent");
 
     // Which blocks are written, and does everything fit 32-bit integers?
     struct Block {
@@ -1301,6 +1337,26 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
         for (const std::int64_t id : ids)
             medit_put_int(out, id + 1, isize);
     }
+    // `medit:normal` and `medit:tangent` as the ASCII writer emits them: the rows of
+    // the vertices that have one, then the (vertex, row) pairs.
+    const auto vectors = [&](const char* pKey, const std::vector<std::size_t>& rRows, int RowsCode,
+                             int AtCode) {
+        if (rRows.empty())
+            return;
+        const detail::DoubleView nv(rMesh.PointData(pKey));
+        const auto count = static_cast<std::int64_t>(rRows.size());
+        header(RowsCode, count, static_cast<std::int64_t>(rRows.size() * d * 8));
+        for (const std::size_t i : rRows)
+            for (std::size_t c = 0; c < d; ++c)
+                medit_put_double(out, nv[i * d + c]);
+        header(AtCode, count, static_cast<std::int64_t>(rRows.size() * 2 * isize));
+        for (std::size_t k = 0; k < rRows.size(); ++k) {
+            medit_put_int(out, static_cast<std::int64_t>(rRows[k] + 1), isize);
+            medit_put_int(out, static_cast<std::int64_t>(k + 1), isize);
+        }
+    };
+    vectors("medit:normal", normal_rows, kMbNormals, kMbNormalAtVertices);
+    vectors("medit:tangent", tangent_rows, kMbTangents, kMbTangentAtVertices);
     medit_put_int(out, kMbEnd, 4);
     medit_put_int(out, 0, psize);
 

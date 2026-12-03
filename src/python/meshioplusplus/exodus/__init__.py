@@ -11,16 +11,19 @@ _HAS_NETCDF = getattr(_core, "__has_netcdf__", False)
 TimeSeriesWriter = getattr(_core, "ExodusTimeSeriesWriter", _PyTimeSeriesWriter)
 
 
-def read(filename, time_step=0):
+def read(filename, time_step=0, piece=None):
     """Read an Exodus II file (C++ core when built with netCDF, Python fallback).
 
     :param time_step: which step of a multi-step file to materialize; 0 (the
         default) is the first, negative counts from the end. Out of range is an
         error naming the available count.
+    :param piece: for a Nemesis family (``mesh.e.4.0`` and its siblings, which a
+        read of any member or of the missing base reads whole, merged by the
+        number maps), read this member alone; negative counts from the end.
     """
     if _HAS_NETCDF and not is_buffer(filename, "r"):
         try:
-            return _core.exodus_read(str(filename), time_step=time_step)
+            return _core.exodus_read(str(filename), time_step=time_step, piece=piece)
         except Exception as exc:
             # A recognised refusal from the core retries on the Python twin (see
             # `core_declined`). A genuine user error (an out-of-range time step)
@@ -28,14 +31,14 @@ def read(filename, time_step=0):
             # same way, so declining costs a slower answer, not a wrong one.
             if not core_declined(exc, "exodus", "read", filename):
                 raise
-    return _py_read(filename, time_step=time_step)
+    return _py_read(filename, time_step=time_step, piece=piece)
 
 
 def write(filename, mesh):
     """Write an Exodus II file (C++ core when built with netCDF, Python fallback)."""
-    # `mesh.info` (the file's QA and information records) has no slot in the core's
-    # mesh, so a mesh that carries it is written by the twin, which keeps it.
-    if _HAS_NETCDF and not is_buffer(filename, "w") and not getattr(mesh, "info", None):
+    # `mesh.info` and `mesh.qa_records` (the file's info and QA records) ride the
+    # binding's ExodusInfo side channel, so both engines write them.
+    if _HAS_NETCDF and not is_buffer(filename, "w"):
         try:
             _core.exodus_write(str(filename), mesh)
             return

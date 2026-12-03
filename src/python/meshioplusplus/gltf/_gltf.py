@@ -387,6 +387,12 @@ def _linear(byte: int) -> float:
 
 #: The field-data key of an embedded texture (PNG bytes), read and written.
 TEXTURE_KEY = "texture:png"
+# Morph targets: point_data "gltf:morph:<k>" (POSITION displacements), with
+# their default weights and a LINEAR weights animation in field_data.
+MORPH_PREFIX = "gltf:morph:"
+MORPH_WEIGHTS = "gltf:morph:weights"
+MORPH_TIMES = "gltf:morph:times"
+MORPH_ANIMATION = "gltf:morph:animation"
 
 
 def _render(
@@ -637,7 +643,11 @@ def _render(
     if fields_on:
         taken = []
         for name in sorted(mesh.point_data):
-            if name == "normals" or (name == "uv" and texcoord is not None):
+            if (
+                name == "normals"
+                or (name == "uv" and texcoord is not None)
+                or name.startswith(MORPH_PREFIX)
+            ):
                 continue
             arr = np.asarray(mesh.point_data[name])
             ncomp = 0
@@ -666,6 +676,8 @@ def _render(
                 )
                 continue
             fields.append((name, _attr_name(name, taken), ncomp, data))
+
+    morph = _morph(mesh, used)
 
     # point normals for a POINTS primitive
     point_normals = None
@@ -738,6 +750,7 @@ def _render(
                 po["indices"] = add_indices(pb.indices)
             position = (points[pidx] - center_arr).astype(np.float32)
             po["attrs"].append(("POSITION", add_floats(position, 3, True, "")))
+            po["targets"] = [add_floats(d[pidx], 3, True, "") for d in morph[0]]
 
             if pb.mode == _MODE_TRIANGLES and normals:
                 gid = np.array([k[1] for k in pb.vertices], dtype=np.int64)
@@ -778,6 +791,13 @@ def _render(
         warn(
             "gltf: nothing to export (no surface, line or vertex cells); writing an empty scene."
         )
+    # the weights animation: its key times and its weights, one row per time
+    anim_input = anim_output = -1
+    if out_nodes and morph[2] is not None:
+        anim_input = add_floats(morph[2], 1, True, "")
+        accessors[anim_input]["target"] = 0
+        anim_output = add_floats(morph[3], 1, False, "")
+        accessors[anim_output]["target"] = 0
 
     # ---- an embedded texture (field_data["texture:png"]) when TEXCOORD_0 is written ----
     has_uv = any(
@@ -845,8 +865,13 @@ def _render(
                     prim["indices"] = po["indices"]
                 prim["material"] = 0
                 prim["mode"] = po["mode"]
+                if po["targets"]:
+                    prim["targets"] = [{"POSITION": t} for t in po["targets"]]
                 prims.append(prim)
-            meshes.append({"name": nm, "primitives": prims})
+            out_mesh = {"name": nm, "primitives": prims}
+            if morph[0]:
+                out_mesh["weights"] = [float(w) for w in morph[1]]
+            meshes.append(out_mesh)
         doc["meshes"] = meshes
         base_c = 1.0 if color_active or textured else 0.8
         pbr = {"baseColorFactor": [base_c, base_c, base_c, 1.0]}
@@ -859,6 +884,23 @@ def _render(
             material["extensions"] = {"KHR_materials_unlit": {}}
         material["doubleSided"] = True
         doc["materials"] = [material]
+        if anim_input >= 0:
+            doc["animations"] = [
+                {
+                    "name": MORPH_ANIMATION,
+                    "channels": [
+                        {"sampler": 0, "target": {"node": i + 1, "path": "weights"}}
+                        for i in range(len(out_nodes))
+                    ],
+                    "samplers": [
+                        {
+                            "input": anim_input,
+                            "interpolation": "LINEAR",
+                            "output": anim_output,
+                        }
+                    ],
+                }
+            ]
         acc_json = []
         for i, a in enumerate(accessors):
             aj = {
@@ -879,7 +921,7 @@ def _render(
                 "buffer": 0,
                 "byteOffset": a["offset"],
                 "byteLength": a["length"],
-                "target": a["target"],
+                **({"target": a["target"]} if a["target"] else {}),
             }
             for a in accessors
         ]
@@ -900,6 +942,72 @@ def _render(
             doc["images"] = [{"bufferView": len(accessors), "mimeType": "image/png"}]
             doc["samplers"] = [{}]
     return _dumps(doc).encode("utf-8"), b"".join(bin_parts)
+
+
+def _morph(mesh, used):
+    """The morph targets of ``mesh``: (displacements, weights, times, table).
+
+    ``point_data["gltf:morph:<k>"]`` (k = 0, 1, ...) are the targets' POSITION
+    displacements; ``field_data`` holds their default weights and a LINEAR
+    weights animation (twin of ``gltf_morph``).
+    """
+    n = len(mesh.points)
+    targets = []
+    k = 0
+    while f"{MORPH_PREFIX}{k}" in mesh.point_data:
+        name = f"{MORPH_PREFIX}{k}"
+        arr = np.asarray(mesh.point_data[name])
+        ok = arr.ndim == 2 and arr.shape == (n, 3)
+        if ok:
+            delta = np.asarray(arr, dtype=np.float64).astype(np.float32)
+            ok = bool(np.all(np.isfinite(delta[used])))
+        if not ok:
+            warn(
+                f"gltf: point_data '{name}' is not a finite (n, 3) displacement; "
+                "morph targets omitted."
+            )
+            return [], None, None, None
+        targets.append(delta)
+        k += 1
+    nt = len(targets)
+    if not nt:
+        return [], None, None, None
+    weights = np.zeros(nt, dtype=np.float32)
+    if MORPH_WEIGHTS in mesh.field_data:
+        w = np.asarray(mesh.field_data[MORPH_WEIGHTS], dtype=np.float64).reshape(-1)
+        if w.size == nt and np.all(np.isfinite(w)):
+            weights = w.astype(np.float32)
+        else:
+            warn(
+                f"gltf: field_data '{MORPH_WEIGHTS}' is not {nt} finite weights; zero "
+                "weights written."
+            )
+    times = table = None
+    fd = mesh.field_data
+    if MORPH_TIMES in fd or MORPH_ANIMATION in fd:
+        ok = MORPH_TIMES in fd and MORPH_ANIMATION in fd
+        if ok:
+            t = np.asarray(fd[MORPH_TIMES], dtype=np.float64).reshape(-1)
+            t = t.astype(np.float32)
+            w = np.asarray(fd[MORPH_ANIMATION], dtype=np.float64).reshape(-1)
+            w = w.astype(np.float32)
+            ok = (
+                t.size > 0
+                and w.size == t.size * nt
+                and bool(np.all(np.isfinite(t)))
+                and bool(np.all(t >= 0.0))
+                and bool(np.all(t[1:] > t[:-1]))
+                and bool(np.all(np.isfinite(w)))
+            )
+        if ok:
+            times, table = t, w
+        else:
+            warn(
+                f"gltf: field_data '{MORPH_TIMES}' and '{MORPH_ANIMATION}' are not "
+                "increasing non-negative key times and a (times, "
+                f"{nt}) weight table; the animation is omitted."
+            )
+    return targets, weights, times, table
 
 
 def _glb(json_bytes: bytes, bin_bytes: bytes) -> bytes:
@@ -1054,3 +1162,100 @@ def write_buffer(
         nan_color,
     )
     buffer.write(_glb(json_bytes, bin_bytes))
+
+
+class SeriesWriter:
+    """Python twin of ``GltfSeriesWriter``: writes a time series of point
+    positions as a single glTF 2.0 file with morph targets and a LINEAR weights
+    animation."""
+
+    def __init__(self, filename, **kwargs):
+        self._filename = str(filename)
+        self._kwargs = dict(kwargs)
+        self._base = None
+        self._base_pts = None
+        self._times = []
+        self._step_pts = []
+        self._finalized = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            self.finalize()
+        return False
+
+    @property
+    def num_steps(self):
+        return len(self._times)
+
+    def write(self, time, mesh):
+        if self._finalized:
+            raise WriteError("gltf: SeriesWriter is already finalized")
+        t = float(time)
+        if not np.isfinite(t) or t < 0.0:
+            raise WriteError("gltf: series time must be finite and non-negative")
+        if self._times and t <= self._times[-1]:
+            raise WriteError("gltf: series times must be strictly increasing")
+        raw = np.asarray(mesh.points, dtype=np.float64)
+        n = len(raw)
+        pts = np.zeros((n, 3), dtype=np.float64)
+        if n > 0 and raw.ndim == 2:
+            d = min(raw.shape[1], 3)
+            pts[:, :d] = raw[:, :d]
+        if not np.all(np.isfinite(pts)):
+            raise WriteError("gltf: non-finite point coordinate in series")
+        if not self._times:
+            from .._mesh import CellBlock, Mesh
+
+            self._base = Mesh(
+                pts.copy(),
+                [CellBlock(cb.type, cb.data.copy()) for cb in mesh.cells],
+                point_data={
+                    k: np.array(v, copy=True) for k, v in mesh.point_data.items()
+                },
+                cell_data={
+                    k: [np.array(a, copy=True) for a in v]
+                    for k, v in mesh.cell_data.items()
+                },
+                field_data={
+                    k: (list(v) if isinstance(v, list) else np.array(v, copy=True))
+                    for k, v in mesh.field_data.items()
+                },
+                regions=list(mesh.regions) if mesh.regions else None,
+            )
+            self._base_pts = pts
+        else:
+            if n != len(self._base_pts):
+                raise WriteError("gltf: series step point count does not match step 0")
+            self._step_pts.append(pts)
+        self._times.append(t)
+
+    def finalize(self):
+        if self._finalized:
+            return
+        self._finalized = True
+        s = len(self._times)
+        if s == 0:
+            from .._mesh import Mesh
+
+            write(self._filename, Mesh(np.zeros((0, 3)), []), **self._kwargs)
+            return
+        if s == 1:
+            write(self._filename, self._base, **self._kwargs)
+            return
+        nk = s - 1
+        for k in range(nk):
+            self._base.point_data[f"gltf:morph:{k}"] = (
+                self._step_pts[k] - self._base_pts
+            )
+        self._base.field_data["gltf:morph:weights"] = np.zeros(nk, dtype=np.float64)
+        self._base.field_data["gltf:morph:times"] = np.asarray(
+            self._times, dtype=np.float64
+        )
+        anim = np.zeros((s, nk), dtype=np.float64)
+        for k in range(nk):
+            anim[k + 1, k] = 1.0
+        self._base.field_data["gltf:morph:animation"] = anim
+        write(self._filename, self._base, **self._kwargs)

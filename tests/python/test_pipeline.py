@@ -1588,3 +1588,52 @@ def test_deviation_step_agrees_in_both_engines(tmp_path):
         meshioplusplus.run_pipeline(bad)
     with pytest.raises(RuntimeError, match="failed"):
         _core.run_pipeline_json(json.dumps(bad))
+
+
+def test_bake_texture_pipeline(tmp_path):
+    """BakeTexture runs identically in Python and C++ pipeline engines."""
+    if not hasattr(_core, "bake_texture"):
+        pytest.skip("core predates bake_texture")
+    mesh = meshioplusplus.icosa_sphere(1.0, 1)
+    mesh.point_data["height"] = mesh.points[:, 2].copy()
+    in_path = tmp_path / "in.vtu"
+    meshioplusplus.write(in_path, mesh, compression=None)
+    py_out = tmp_path / "py.vtu"
+    cpp_out = tmp_path / "cpp.vtu"
+
+    def make_cfg(out_path):
+        return {
+            "Version": 1,
+            "Input": {"Path": str(in_path)},
+            "Operations": [
+                {"Op": "Parameterize"},
+                {
+                    "Op": "BakeTexture",
+                    "Array": "height",
+                    "Width": 64,
+                    "Height": 64,
+                    "Cmap": "turbo",
+                },
+            ],
+            "Output": {"Path": str(out_path)},
+        }
+
+    py_report = meshioplusplus.run_pipeline(make_cfg(py_out))
+    assert py_report["steps"][1]["CoveredPixels"] > 0
+    assert py_report["steps"][1]["VMin"] < py_report["steps"][1]["VMax"]
+    out_py = meshioplusplus.read(py_out)
+    assert "texture:png" in out_py.field_data
+    assert bytes(out_py.field_data["texture:png"]).startswith(b"\x89PNG\r\n\x1a\n")
+
+    try:
+        cpp_report = _core.run_pipeline_json(json.dumps(make_cfg(cpp_out)))
+    except RuntimeError as exc:
+        if "no JSON parser" in str(exc):
+            return
+        raise
+    assert py_report["steps"][1] == pytest.approx(cpp_report["steps"][1])
+    out_cpp = meshioplusplus.read(cpp_out)
+    assert "texture:png" in out_cpp.field_data
+    assert np.array_equal(
+        out_py.field_data["texture:png"], out_cpp.field_data["texture:png"]
+    )

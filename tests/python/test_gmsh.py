@@ -1510,3 +1510,73 @@ def test_ghost_elements_become_partition_ghost(tmp_path, monkeypatch):
         mesh = meshioplusplus.read(path, "gmsh")
         assert [list(b) for b in mesh.cell_data["partition:ghost"]] == [[0, 1, 1]]
         assert "gmsh:section:GhostElements" in mesh.field_data
+
+
+# A MSH 4.1 file with parametric node blocks (Gmsh's Mesh.SaveParametric): a
+# point (never parametric), a curve's interior node (one parameter, u) and a
+# surface node (two, u v), built by hand in the layout Gmsh writes.
+_PARAMETRIC_NODES = [
+    # dim, entity, parametric, [(tag, x, y, z, params...)]
+    (0, 1, 0, [(1, 0.0, 0.0, 0.0)]),
+    (1, 1, 1, [(2, 0.5, 0.0, 0.0, 0.25)]),
+    (2, 1, 1, [(3, 0.5, 0.5, 0.0, 0.5, 0.75)]),
+]
+
+
+def _parametric_msh(path, binary):
+    import struct
+
+    total = sum(len(b[3]) for b in _PARAMETRIC_NODES)
+    out = [b"$MeshFormat\n", f"4.1 {int(binary)} 8\n".encode()]
+    if binary:
+        out.append(struct.pack("<i", 1) + b"\n")
+    out.append(b"$EndMeshFormat\n$Nodes\n")
+    if binary:
+        out.append(struct.pack("<4Q", len(_PARAMETRIC_NODES), total, 1, total))
+        for dim, entity, parametric, nodes in _PARAMETRIC_NODES:
+            out.append(struct.pack("<3i", dim, entity, parametric))
+            out.append(struct.pack("<Q", len(nodes)))
+            out.append(b"".join(struct.pack("<Q", n[0]) for n in nodes))
+            out.append(b"".join(struct.pack(f"<{len(n) - 1}d", *n[1:]) for n in nodes))
+        out.append(b"\n")
+    else:
+        lines = [f"{len(_PARAMETRIC_NODES)} {total} 1 {total}"]
+        for dim, entity, parametric, nodes in _PARAMETRIC_NODES:
+            lines.append(f"{dim} {entity} {parametric} {len(nodes)}")
+            lines += [str(n[0]) for n in nodes]
+            lines += [" ".join(repr(v) for v in n[1:]) for n in nodes]
+        out.append(("\n".join(lines) + "\n").encode())
+    out.append(b"$EndNodes\n$Elements\n")
+    if binary:
+        out.append(struct.pack("<4Q", 1, 1, 1, 1))
+        out.append(struct.pack("<3i", 2, 1, 2) + struct.pack("<Q", 1))
+        out.append(struct.pack("<4Q", 1, 1, 2, 3) + b"\n")
+    else:
+        out.append(b"1 1 1 1\n2 1 2 1\n1 1 2 3\n")
+    out.append(b"$EndElements\n")
+    path.write_bytes(b"".join(out))
+    return path
+
+
+@pytest.mark.parametrize("binary", [False, True])
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_parametric_nodes_are_read(tmp_path, binary, engine):
+    from meshioplusplus.gmsh import main as gmsh_main
+
+    path = _parametric_msh(tmp_path / "p.msh", binary)
+    if engine == "core":
+        from meshioplusplus import _core
+
+        if not hasattr(_core, "gmsh_read"):
+            pytest.skip("no native gmsh reader")
+        mesh = _core.gmsh_read(str(path))
+    else:
+        mesh = gmsh_main.read(path)
+    np.testing.assert_array_equal(mesh.points, [[0, 0, 0], [0.5, 0, 0], [0.5, 0.5, 0]])
+    nan = np.nan
+    np.testing.assert_array_equal(
+        mesh.point_data["gmsh:parametric"],
+        [[nan, nan, nan], [0.25, nan, nan], [0.5, 0.75, nan]],
+    )
+    assert mesh.point_data["gmsh:dim_tags"].tolist() == [[0, 1], [1, 1], [2, 1]]
+    assert [c.type for c in mesh.cells] == ["triangle"]

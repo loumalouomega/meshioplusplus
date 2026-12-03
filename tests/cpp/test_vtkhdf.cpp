@@ -33,6 +33,7 @@
 
 #include <hdf5.h>
 
+#include "meshioplusplus/detail/grid_lattice.hpp"
 #include "meshioplusplus/detail/hdf5_util.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -809,21 +810,27 @@ TEST(Vtkhdf, EmptyCompositeIsRefused) {
         meshioplusplus::WriteError);
 }
 
-TEST(Vtkhdf, TransientCompositesAreRefusedByName) {
+TEST(Vtkhdf, CompositeBlocksWithDifferentStepCountsAreRefused) {
     VtkhdfTempFile f;
     meshioplusplus::write_vtkhdf(f.mPath, vtkhdf_test_region_mesh(), 4,
                                  meshioplusplus::VtkhdfType::PartitionedDataSetCollection);
     {
         h5::Hid file(H5Fopen(f.mPath.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
-        h5::Hid z = h5::open_group(file, "VTKHDF/zeta");
-        h5::Hid s = h5::create_group(z, "Steps");
-        h5::write_attr_int(s, "NSteps", 3);
+        h5::Hid root = h5::open_group(file, "VTKHDF");
+        std::int64_t count = 3;
+        for (const std::string& name : h5::group_links(root)) {
+            if (name == "Assembly" || count < 2)
+                continue;
+            h5::Hid block = h5::open_group(root, name);
+            h5::Hid s = h5::create_group(block, "Steps");
+            h5::write_attr_int(s, "NSteps", count--);
+        }
     }
     try {
         meshioplusplus::read_vtkhdf(f.mPath);
         FAIL();
     } catch (const meshioplusplus::ReadError& e) {
-        EXPECT_NE(std::string(e.what()).find("transient composite"), std::string::npos);
+        EXPECT_NE(std::string(e.what()).find("different numbers of time steps"), std::string::npos);
     }
 }
 
@@ -989,6 +996,82 @@ TEST(Vtkhdf, ResolvePieceCountsFromTheEndAndNamesTheCount) {
         o.mPiece = bad;
         EXPECT_THROW(o.ResolvePiece(3), meshioplusplus::ReadError) << bad;
     }
+}
+
+TEST(VtkhdfImageData, WritesALatticeAsVtkDoesAndRefusesAnythingElse) {
+    meshioplusplus::detail::LatticeSpec spec;
+    spec.mOrigin = {1.0, 2.0, 3.0};
+    spec.mSpacing = {0.5, 0.25, 2.0};
+    spec.mDims = {3, 2, 1};
+    meshioplusplus::Mesh mesh = meshioplusplus::detail::lattice_build_mesh(spec);
+    std::vector<double> u(mesh.NumPoints());
+    std::iota(u.begin(), u.end(), 0.0);
+    mesh.AddPointData("u", mt::data_array(u));
+    const std::string path = mt::temp_path(".vtkhdf");
+    meshioplusplus::write_vtkhdf(path, mesh, 4, meshioplusplus::VtkhdfType::ImageData);
+    {
+        namespace h5 = meshioplusplus::h5;
+        h5::Hid f = h5::open_file_read(path);
+        h5::Hid root = h5::open_group(f, "VTKHDF");
+        EXPECT_EQ(h5::read_attr_string(root, "Type"), "ImageData");
+        EXPECT_EQ(h5::read_attr_int_array(root, "WholeExtent"),
+                  (std::vector<std::int64_t>{0, 3, 0, 2, 0, 1}));
+        h5::Hid pd = h5::open_group(root, "PointData");
+        EXPECT_EQ(h5::dataset_shape(pd, "u"), (std::vector<std::size_t>{2, 3, 4}));  // nz, ny, nx
+    }
+    const meshioplusplus::Mesh back = meshioplusplus::read_vtkhdf(path);
+    ASSERT_EQ(back.NumPoints(), mesh.NumPoints());
+    EXPECT_EQ(back.PointData("u").As<double>()[5], 5.0);
+    EXPECT_THROW(meshioplusplus::write_vtkhdf(path, mt::tet_mesh(), 4,
+                                              meshioplusplus::VtkhdfType::ImageData),
+                 meshioplusplus::WriteError);
+    std::filesystem::remove(path);
+}
+
+namespace {
+
+void vtkhdf_test_put_doubles(hid_t Loc, const char* pName, std::vector<double> Values) {
+    const hsize_t n = Values.size();
+    h5::Hid space(H5Screate_simple(1, &n, nullptr), H5Sclose);
+    h5::Hid a(H5Acreate2(Loc, pName, H5T_IEEE_F64LE, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    H5Awrite(a, H5T_NATIVE_DOUBLE, Values.data());
+}
+
+meshioplusplus::NDArray vtkhdf_test_ints(std::vector<std::int32_t> Values,
+                                         std::vector<std::size_t> Shape) {
+    meshioplusplus::NDArray a(meshioplusplus::DType::Int32, Shape);
+    std::copy(Values.begin(), Values.end(), a.As<std::int32_t>());
+    return a;
+}
+
+}  // namespace
+
+TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        h5::write_attr_int_array(g, "Version", {2, 2});
+        h5::write_attr_string_fixed(g, "Type", "OverlappingAMR");
+        vtkhdf_test_put_doubles(g, "Origin", {1, 0, 0});
+        h5::Hid l0 = h5::create_group(g, "Level0");
+        vtkhdf_test_put_doubles(l0, "Spacing", {1, 1, 1});
+        h5::write_dataset(l0, "AMRBox", vtkhdf_test_ints({0, 1, 0, 1, 0, 0}, {1, 6}));
+        h5::Hid l1 = h5::create_group(g, "Level1");
+        vtkhdf_test_put_doubles(l1, "Spacing", {0.5, 0.5, 0.5});
+        h5::write_dataset(l1, "AMRBox", vtkhdf_test_ints({2, 3, 0, 1, 0, 1}, {1, 6}));
+    }
+    const mt::Mesh mesh = meshioplusplus::read_vtkhdf(f.mPath);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2U);
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 4U);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 8U);
+    EXPECT_EQ(mesh.NumPoints(), 45U);
+    EXPECT_EQ(mesh.Points().As<double>()[18 * 3], 2.0);
+    const meshioplusplus::NDArray& blanked = mesh.CellData("vtkhdf:amr:blanked", 0);
+    // KRATOS and NATIVE meshes widen the UInt8 flag, so read it dtype-agnostically.
+    EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 0), 0.0);
+    EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 1), 1.0);
+    EXPECT_EQ(mesh.CellData("vtkhdf:amr:level", 1).As<std::int64_t>()[0], 1);
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

@@ -255,6 +255,17 @@ const std::vector<NodeOrderSource>& node_order_sources() {
                                                  9,  10, 11, 16, 17, 18, 19, 12, 13,
                                                  14, 15, 23, 24, 25, 26, 21, 22, 20}},
         {"exodus", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        // MOAB `.h5m`: MOAB's canonical numbering (CN, `MBCNArrays.hpp`) lists the
+        // corners, then a node per edge in its edge order, then per face, then the
+        // body: the vertical edges of a prism or hexahedron before the top ring, and
+        // `Hex27`'s face centres y-, x+, y+, x-, z-, z+. Edge3, Tri6/7, Quad8/9,
+        // Tet10 and Pyramid13 are VTK's order.
+        {"h5m", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        {"h5m", "hexahedron20", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                              10, 11, 16, 17, 18, 19, 12, 13, 14, 15}},
+        {"h5m", "hexahedron27", D::ToMeshio, {0,  1,  2,  3,  4,  5,  6,  7,  8,
+                                              9,  10, 11, 16, 17, 18, 19, 12, 13,
+                                              14, 15, 23, 21, 20, 22, 24, 25, 26}},
     };
     return sources;
 }

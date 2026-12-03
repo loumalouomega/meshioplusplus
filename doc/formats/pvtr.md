@@ -18,5 +18,5 @@ mesh = meshioplusplus.read("grid.pvtr")
 one = meshioplusplus.pvtr.read("grid.pvtr", piece=2)
 ```
 
-Python only: the native core does not read it, and the native CLI does not know the extension.
+Both engines read it: the C++ core (`read_pvtr` in `formats/pvtk_structured.hpp`, and so the native CLI, the C API and every binding built on the registry) and its Python twin, which agree on every point, cell, array and region; a VTK-written index reads as VTK's own parallel reader reads it (`tests/python/test_pvt_structured.py`).
 To write one, write the whole lattice as a `.vtr`; there is no writer (a general mesh is not a lattice, so the write side cannot meet the round-trip conformance contract).

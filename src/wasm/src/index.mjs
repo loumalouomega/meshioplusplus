@@ -289,6 +289,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   deviationRegions: (mesh: Mesh, options: {tolerance: number, field?: string, prefix?: string, minArea?: number}) => {mesh: Mesh, regions: {name: string, sign: number, numCells: number, area: number, extreme: number, mean: number, volume: number, centroid: Float64Array, bounds: Float64Array}[], numExcess: number, numMissing: number, numDropped: number, warnings: string[]},
  *   exaggerate: (mesh: Mesh, options?: {field?: string, scale?: number, clamp?: number, smoothFraction?: number}) => {mesh: Mesh, clamp: number, radius: number, numMoved: number, warnings: string[]},
  *   colorize: (mesh: Mesh, options: {field: string, cmap?: string, vmin?: number, vmax?: number, symmetric?: boolean, steps?: number, nanColor?: string, component?: number}) => {mesh: Mesh, vmin: number, vmax: number, location: string},
+ *   bakeTexture: (mesh: Mesh, options: {array: string, width?: number, height?: number, cmap?: string, vmin?: number, vmax?: number, component?: number}) => {mesh: Mesh, image: Uint8ClampedArray, width: number, height: number, vmin: number, vmax: number, coveredPixels: number, warnings: string[]},
  *   tetrahedralize: (mesh: Mesh, options?: {backend?: 'auto' | 'netgen' | 'octree', maxSize?: number, maxVolume?: number, grading?: number, optimizeSteps?: number, maxCells?: number, faceArray?: string}) => {mesh: Mesh, numTetrahedra: number, numPoints: number, numNewPoints: number, numRegions: number, numBoundaryTriangles: number, boundaryPreserved: boolean, hausdorffToSurface: number, minDihedralDeg: number, maxDihedralDeg: number, volume: number, backend: string, warnings: string[]},
  *   projectToCad: (mesh: Mesh, info: object, options?: {faceArray?: string, edgeArray?: string, maxDistance?: number, trimSamples?: number}) => {mesh: Mesh, numProjected: number, numOnEdges: number, numOnCurves: number, numCorners: number, numAmbiguous: number, numTooFar: number, numFailed: number, numOutsideTrim: number, maxMove: number, outsideTrim: number[], warnings: string[]},
  *   cropBbox: (mesh: Mesh, lo: number[], hi: number[], mode?: string, recordIds?: boolean, returnMaps?: boolean) => Mesh | {mesh: Mesh, pointMap: Int32Array, cellMaps: Int32Array[]},
@@ -481,6 +482,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   createExodusTimeSeriesWriter: (path: string) => ExodusTimeSeriesWriter,
  *   medMeshNames: (path: string) => string[],
  *   readMedNamed: (path: string, name: string, options?: object) => Mesh,
+ *   readOpenfoamCloud: (path: string, cloud: string, options?: object) => Mesh,
  *   writeMedMulti: (path: string, meshes: Mesh[], names: string[], options?: object) => void,
  *   writeGltf: (path: string, mesh: Mesh, options?: object) => string[],
  *   openSequence: (source: string|string[], options?: object) => SequenceReader,
@@ -615,6 +617,8 @@ export async function loadMeshioPlusPlus(
         medMeshNames: (path) => Module.medMeshNames(path),
         readMedNamed: (path, name, { timeStep = 0, lenient = false } = {}) =>
             Module.readMedNamed(path, name, timeStep, lenient),
+        readOpenfoamCloud: (path, cloud, { timeStep = 0, lenient = false } = {}) =>
+            Module.readOpenfoamCloud(path, cloud, timeStep, lenient),
         writeMedMulti: (path, meshes, names, { version = '4.1.0' } = {}) =>
             Module.writeMedMulti(path, meshes, names, version),
         // Selective reads (see doc/selective_read.md). `arrays: null` reads
@@ -1349,6 +1353,7 @@ export async function loadMeshioPlusPlus(
         deviationRegions: (mesh, options = {}) => Module.deviationRegions(mesh, options),
         exaggerate: (mesh, options = {}) => Module.exaggerate(mesh, options),
         colorize: (mesh, options = {}) => Module.colorize(mesh, options),
+        bakeTexture: (mesh, options = {}) => Module.bakeTexture(mesh, options),
         tetrahedralize: (mesh, options) => Module.tetrahedralize(mesh, options),
         tessellate: (mesh, levels = 2, curved = true, fields = true, recordStencil = false) =>
             Module.tessellate(mesh, levels, curved, fields, recordStencil),

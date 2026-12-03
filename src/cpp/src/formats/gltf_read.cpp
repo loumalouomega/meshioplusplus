@@ -29,11 +29,20 @@
 #include <initializer_list>
 #include <ios>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+// External includes
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+#include <draco/compression/decode.h>
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+#include <meshoptimizer.h>
+#endif
 
 // Project includes
 #include "meshioplusplus/detail/classic_stream.hpp"
@@ -48,6 +57,7 @@
 #include "meshioplusplus/read_options.hpp"
 #include "../detail/exact_weld.hpp"
 #include "../detail/json_value.hpp"
+#include "../detail/string_field.hpp"
 
 namespace meshioplusplus {
 namespace {
@@ -246,6 +256,8 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
+    std::vector<char> mFallback;  // an EXT_meshopt_compression fallback: no bytes
+    mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
 };
 
 GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
@@ -256,6 +268,14 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         const std::uint64_t length = gltfr_uint_or(b, "byteLength", 0, "buffer");
         const JsonValue* uri = gltfr_get(b, "uri");
         std::string bytes;
+        const JsonValue* ext = gltfr_get(b, "extensions");
+        const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+        const JsonValue* fallback = mx != nullptr ? mx->Find("fallback") : nullptr;
+        if (uri == nullptr && fallback != nullptr && fallback->IsBool() && fallback->mBool) {
+            out.mData.emplace_back();
+            out.mFallback.push_back(1);
+            continue;
+        }
         if (uri == nullptr) {
             if (i != 0 || !rFile.mHasBin)
                 gltfr_fail("buffer " + std::to_string(i) + " has no uri and no GLB BIN chunk");
@@ -268,8 +288,83 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         if (bytes.size() < length)
             gltfr_fail("buffer " + std::to_string(i) + " is shorter than its byteLength");
         out.mData.push_back(std::move(bytes));
+        out.mFallback.push_back(0);
     }
     return out;
+}
+
+// The bytes of a buffer view compressed with EXT_meshopt_compression (@p rExt),
+// decoded once: `count` elements of `byteStride` bytes.
+const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_t View,
+                                      const JsonValue& rExt) {
+    auto it = rBuffers.mDecoded.find(View);
+    if (it != rBuffers.mDecoded.end())
+        return it->second;
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+    (void)rExt;
+    gltfr_fail(
+        "EXT_meshopt_compression needs a build with meshoptimizer "
+        "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+#else
+    const std::uint64_t buffer =
+        gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "EXT_meshopt_compression");
+    if (buffer >= rBuffers.mData.size() || rBuffers.mFallback[buffer] != 0)
+        gltfr_fail("a meshopt buffer view names no buffer with data");
+    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "EXT_meshopt_compression");
+    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "EXT_meshopt_compression");
+    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "EXT_meshopt_compression");
+    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "EXT_meshopt_compression");
+    const std::string& src = rBuffers.mData[buffer];
+    if (offset > src.size() || length > src.size() - offset)
+        gltfr_fail("a meshopt buffer view runs past the end of its buffer");
+    if (count > kGltfrMaxCount || stride == 0 || stride > 256)
+        gltfr_fail("a meshopt buffer view has a count or byteStride out of range");
+    const JsonValue* mode_value = rExt.Find("mode");
+    const JsonValue* filter_value = rExt.Find("filter");
+    const std::string mode =
+        mode_value != nullptr && mode_value->IsString() ? mode_value->mString : std::string();
+    const std::string filter = filter_value != nullptr && filter_value->IsString()
+                                   ? filter_value->mString
+                                   : std::string("NONE");
+    std::string out(static_cast<std::size_t>(count * stride), '\0');
+    const auto* data = reinterpret_cast<const unsigned char*>(src.data()) + offset;
+    const auto n = static_cast<std::size_t>(count);
+    const auto size = static_cast<std::size_t>(stride);
+    int rc = -1;
+    if (mode == "ATTRIBUTES") {
+        if (stride % 4 != 0)
+            gltfr_fail("a meshopt ATTRIBUTES byteStride is not a multiple of 4");
+        rc =
+            meshopt_decodeVertexBuffer(out.data(), n, size, data, static_cast<std::size_t>(length));
+    } else if (mode == "TRIANGLES" || mode == "INDICES") {
+        if (stride != 2 && stride != 4)
+            gltfr_fail("a meshopt index byteStride is not 2 or 4");
+        if (mode == "TRIANGLES" && count % 3 != 0)
+            gltfr_fail("a meshopt TRIANGLES count is not a multiple of 3");
+        rc = mode == "TRIANGLES" ? meshopt_decodeIndexBuffer(out.data(), n, size, data,
+                                                             static_cast<std::size_t>(length))
+                                 : meshopt_decodeIndexSequence(out.data(), n, size, data,
+                                                               static_cast<std::size_t>(length));
+    } else {
+        gltfr_fail("unknown meshopt mode '" + mode + "'");
+    }
+    if (rc != 0)
+        gltfr_fail("a meshopt buffer view does not decode");
+    if (filter != "NONE") {
+        if (mode != "ATTRIBUTES")
+            gltfr_fail("a meshopt filter on index data");
+        if (filter == "OCTAHEDRAL" && (stride == 4 || stride == 8))
+            meshopt_decodeFilterOct(out.data(), n, size);
+        else if (filter == "QUATERNION" && stride == 8)
+            meshopt_decodeFilterQuat(out.data(), n, size);
+        else if (filter == "EXPONENTIAL")
+            meshopt_decodeFilterExp(out.data(), n, size);
+        else
+            gltfr_fail("meshopt filter '" + filter + "' does not fit a byteStride of " +
+                       std::to_string(stride));
+    }
+    return rBuffers.mDecoded.emplace(View, std::move(out)).first->second;
+#endif
 }
 
 int gltfr_component_size(std::uint64_t Type) {
@@ -355,16 +450,26 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
     if (View >= views.size())
         gltfr_fail("a bufferView index is out of range");
     const JsonValue& v = gltfr_object(&views[View], "bufferViews[" + std::to_string(View) + "]");
-    if (const JsonValue* ext = gltfr_get(v, "extensions"))
-        if (ext->Find("EXT_meshopt_compression") != nullptr)
-            gltfr_fail("EXT_meshopt_compression is not supported");
-    const std::uint64_t buffer = gltfr_uint_or(v, "buffer", std::uint64_t(-1), "bufferView");
-    if (buffer >= rBuffers.mData.size())
-        gltfr_fail("a bufferView names a buffer that does not exist");
-    const std::uint64_t offset = gltfr_uint_or(v, "byteOffset", 0, "bufferView");
-    const std::uint64_t length = gltfr_uint_or(v, "byteLength", 0, "bufferView");
-    if (offset + length > rBuffers.mData[buffer].size())
-        gltfr_fail("a bufferView runs past the end of its buffer");
+    const JsonValue* ext = gltfr_get(v, "extensions");
+    const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+    const std::string* bytes = nullptr;
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+    if (mx != nullptr) {
+        bytes = &gltfr_meshopt_view(rBuffers, View, *mx);
+        length = bytes->size();
+    } else {
+        const std::uint64_t buffer = gltfr_uint_or(v, "buffer", std::uint64_t(-1), "bufferView");
+        if (buffer >= rBuffers.mData.size())
+            gltfr_fail("a bufferView names a buffer that does not exist");
+        if (rBuffers.mFallback[buffer] != 0)
+            gltfr_fail("a bufferView reads a meshopt fallback buffer, which holds no data");
+        bytes = &rBuffers.mData[buffer];
+        offset = gltfr_uint_or(v, "byteOffset", 0, "bufferView");
+        length = gltfr_uint_or(v, "byteLength", 0, "bufferView");
+        if (offset > bytes->size() || length > bytes->size() - offset)
+            gltfr_fail("a bufferView runs past the end of its buffer");
+    }
     rStride = ElemSize;
     if (UseViewStride) {
         const std::uint64_t s = gltfr_uint_or(v, "byteStride", 0, "bufferView");
@@ -379,8 +484,7 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
         if (last > length)
             gltfr_fail("an accessor runs past the end of its bufferView");
     }
-    return reinterpret_cast<const unsigned char*>(rBuffers.mData[buffer].data()) + offset +
-           ByteOffset;
+    return reinterpret_cast<const unsigned char*>(bytes->data()) + offset + ByteOffset;
 }
 
 GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rBuffers,
@@ -455,6 +559,178 @@ GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rB
         }
     }
     return out;
+}
+
+// ---- Draco ------------------------------------------------------------- //
+
+// A primitive compressed with KHR_draco_mesh_compression, decoded: its points,
+// its triangles (a list) when it is a mesh, and the attributes the extension
+// names, each shaped by the primitive's accessor for that attribute.
+struct GltfrDraco {
+    std::size_t mPoints = 0;
+    bool mHasFaces = false;
+    std::vector<std::uint64_t> mIndex;
+    std::map<std::string, GltfrAccessor> mAttrs;
+};
+
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+// glTF's integer normalization (as gltfr_component applies it) of @p Value.
+double gltfr_normalized(double Value, std::uint64_t Type) {
+    switch (Type) {
+        case 5120:
+            return std::max(Value / 127.0, -1.0);
+        case 5121:
+            return Value / 255.0;
+        case 5122:
+            return std::max(Value / 32767.0, -1.0);
+        case 5123:
+            return Value / 65535.0;
+        default:
+            return Value;
+    }
+}
+
+#endif  // MESHIOPLUSPLUS_HAS_DRACO
+
+GltfrDraco gltfr_draco(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const JsonValue& rExt,
+                       const JsonValue& rAttrs) {
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+    (void)rFile;
+    (void)rBuffers;
+    (void)rExt;
+    (void)rAttrs;
+    gltfr_fail("KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
+#else
+    const JsonValue* view = rExt.Find("bufferView");
+    if (view == nullptr)
+        gltfr_fail("KHR_draco_mesh_compression has no bufferView");
+    const std::uint64_t vi = gltfr_uint(*view, "KHR_draco_mesh_compression.bufferView");
+    const auto& views = gltfr_list(rFile.mRoot, "bufferViews");
+    if (vi >= views.size())
+        gltfr_fail("a bufferView index is out of range");
+    const std::uint64_t length =
+        gltfr_uint_or(gltfr_object(&views[vi], "bufferView"), "byteLength", 0, "bufferView");
+    std::uint64_t stride = 0;
+    const unsigned char* bytes = gltfr_span(rFile, rBuffers, vi, 0, 1, length, stride, false);
+    draco::DecoderBuffer buffer;
+    buffer.Init(reinterpret_cast<const char*>(bytes), static_cast<std::size_t>(length));
+    draco::Decoder decoder;
+    auto decoded = decoder.DecodePointCloudFromBuffer(&buffer);
+    if (!decoded.ok())
+        gltfr_fail("a Draco buffer does not decode: " + decoded.status().error_msg_string());
+    const std::unique_ptr<draco::PointCloud> cloud = std::move(decoded).value();
+    GltfrDraco out;
+    out.mPoints = cloud->num_points();
+    if (out.mPoints > kGltfrMaxCount)
+        gltfr_fail("a Draco buffer holds too many points");
+    if (const auto* mesh = dynamic_cast<const draco::Mesh*>(cloud.get())) {
+        out.mHasFaces = true;
+        out.mIndex.reserve(static_cast<std::size_t>(mesh->num_faces()) * 3);
+        for (draco::FaceIndex f(0); f < mesh->num_faces(); ++f)
+            for (int k = 0; k < 3; ++k)
+                out.mIndex.push_back(mesh->face(f)[k].value());
+    }
+    const JsonValue& ids =
+        gltfr_object(rExt.Find("attributes"), "KHR_draco_mesh_compression.attributes");
+    for (const auto& member : ids.mMembers) {
+        const JsonValue* ref = rAttrs.Find(member.mKey);
+        if (ref == nullptr)
+            continue;
+        const draco::PointAttribute* attr = cloud->GetAttributeByUniqueId(
+            static_cast<std::uint32_t>(gltfr_uint(member.mValue, "Draco attribute id")));
+        if (attr == nullptr)
+            gltfr_fail("the Draco buffer has no attribute for " + member.mKey);
+        // The accessor gives the type, the component type and `normalized`.
+        const auto& list = gltfr_list(rFile.mRoot, "accessors");
+        const std::uint64_t ai = gltfr_uint(*ref, member.mKey);
+        if (ai >= list.size())
+            gltfr_fail("an accessor index is out of range");
+        const JsonValue& a = gltfr_object(&list[ai], "accessor");
+        GltfrAccessor acc;
+        const JsonValue* type = gltfr_get(a, "type");
+        if (type == nullptr || !type->IsString())
+            gltfr_fail("an accessor has no type");
+        acc.mType = type->mString;
+        acc.mNumComp = gltfr_type_components(acc.mType);
+        acc.mComponentType = gltfr_uint_or(a, "componentType", 0, "accessor");
+        (void)gltfr_component_size(acc.mComponentType);
+        const JsonValue* norm = gltfr_get(a, "normalized");
+        acc.mNormalized = norm != nullptr && norm->IsBool() && norm->mBool;
+        if (const JsonValue* name = gltfr_get(a, "name"))
+            if (name->IsString())
+                acc.mName = name->mString;
+        if (static_cast<std::size_t>(attr->num_components()) != acc.mNumComp)
+            gltfr_fail("the Draco attribute for " + member.mKey + " has " +
+                       std::to_string(attr->num_components()) + " components, its accessor " +
+                       std::to_string(acc.mNumComp));
+        acc.mCount = out.mPoints;
+        acc.mValues.resize(out.mPoints * acc.mNumComp);
+        const draco::DataType dt = attr->data_type();
+        const auto csize = static_cast<std::size_t>(draco::DataTypeLength(dt));
+        for (std::size_t i = 0; i < out.mPoints; ++i) {
+            const std::uint8_t* src = attr->GetAddress(
+                attr->mapped_index(draco::PointIndex(static_cast<std::uint32_t>(i))));
+            for (std::size_t c = 0; c < acc.mNumComp; ++c) {
+                const std::uint8_t* q = src + c * csize;
+                double v = 0.0;
+                switch (dt) {
+                    case draco::DT_INT8: {
+                        std::int8_t x;
+                        std::memcpy(&x, q, 1);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT8:
+                        v = q[0];
+                        break;
+                    case draco::DT_INT16: {
+                        std::int16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT16: {
+                        std::uint16_t x;
+                        std::memcpy(&x, q, 2);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_INT32: {
+                        std::int32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_UINT32: {
+                        std::uint32_t x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT32: {
+                        float x;
+                        std::memcpy(&x, q, 4);
+                        v = x;
+                        break;
+                    }
+                    case draco::DT_FLOAT64: {
+                        std::memcpy(&v, q, 8);
+                        break;
+                    }
+                    default:
+                        gltfr_fail("the Draco attribute for " + member.mKey +
+                                   " has an unsupported data type");
+                }
+                acc.mValues[i * acc.mNumComp + c] =
+                    acc.mNormalized && dt != draco::DT_FLOAT32 && dt != draco::DT_FLOAT64
+                        ? gltfr_normalized(v, acc.mComponentType)
+                        : v;
+            }
+        }
+        out.mAttrs.emplace(member.mKey, std::move(acc));
+    }
+    return out;
+#endif
 }
 
 // ---- transforms ---------------------------------------------------------- //
@@ -619,7 +895,10 @@ struct GltfrState {
     std::vector<std::int64_t> mCells[3];
     std::map<std::string, std::array<std::vector<std::int64_t>, 3>> mRegions;
     std::map<std::string, GltfrField> mFields;
+    std::map<std::string, std::int64_t> mFeatureMeta;
     std::set<std::string> mWarned;
+    std::vector<double> mMorphWeights;  // the first morphed mesh's default weights
+    std::set<std::size_t> mMorphNodes;  // the nodes whose mesh has that many targets
     bool mWantData = true;
     const ReadOptions* mpRead = nullptr;
 };
@@ -639,10 +918,7 @@ std::string gltfr_field_name(const std::string& rAttr, const GltfrAccessor& rAcc
 void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const JsonValue& rPrim,
                      const GltfrMat4& rWorld, const std::array<double, 3>& rOffset,
                      const std::string& rRegion, GltfrState& rState) {
-    if (const JsonValue* ext = gltfr_get(rPrim, "extensions"))
-        if (ext->Find("KHR_draco_mesh_compression") != nullptr)
-            gltfr_fail("KHR_draco_mesh_compression is not supported");
-    const std::uint64_t mode = gltfr_uint_or(rPrim, "mode", 4, "primitive");
+    std::uint64_t mode = gltfr_uint_or(rPrim, "mode", 4, "primitive");
     if (mode > 6)
         gltfr_fail("unknown primitive mode " + std::to_string(mode));
     const JsonValue& attrs = gltfr_object(gltfr_get(rPrim, "attributes"), "primitive.attributes");
@@ -652,8 +928,23 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
             log::warn("gltf: a primitive without POSITION is skipped.");
         return;
     }
-    const GltfrAccessor pos =
-        gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*position, "POSITION"));
+    // A Draco primitive decodes its own points, triangles and attributes.
+    std::unique_ptr<GltfrDraco> draco;
+    if (const JsonValue* ext = gltfr_get(rPrim, "extensions"))
+        if (const JsonValue* dx = ext->Find("KHR_draco_mesh_compression")) {
+            if (mode != 0 && mode != 4 && mode != 5)
+                gltfr_fail("a Draco primitive is not POINTS, TRIANGLES or TRIANGLE_STRIP");
+            draco = std::make_unique<GltfrDraco>(gltfr_draco(rFile, rBuffers, *dx, attrs));
+        }
+    auto accessor = [&](const std::string& rKey, const JsonValue& rRef) {
+        if (draco) {
+            auto it = draco->mAttrs.find(rKey);
+            if (it != draco->mAttrs.end())
+                return it->second;
+        }
+        return gltfr_read_accessor(rFile, rBuffers, gltfr_uint(rRef, rKey));
+    };
+    const GltfrAccessor pos = accessor("POSITION", *position);
     if (pos.mNumComp != 3)
         gltfr_fail("POSITION is not VEC3");
     const std::size_t nv = pos.mCount;
@@ -663,7 +954,19 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
 
     // indices
     std::vector<std::uint64_t> index;
-    if (const JsonValue* ii = gltfr_get(rPrim, "indices")) {
+    if (draco && mode != 0) {
+        if (!draco->mHasFaces)
+            gltfr_fail("a Draco TRIANGLES primitive decodes to a point cloud");
+        for (std::uint64_t v : draco->mIndex)
+            if (v >= nv)
+                gltfr_fail("an index is out of range");
+        index = std::move(draco->mIndex);
+        mode = 4;  // Draco gives a triangle list
+    } else if (draco) {
+        index.resize(nv);
+        for (std::size_t i = 0; i < nv; ++i)
+            index[i] = i;
+    } else if (const JsonValue* ii = gltfr_get(rPrim, "indices")) {
         const GltfrAccessor acc = gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*ii, "indices"));
         if (acc.mNumComp != 1 || (acc.mComponentType != 5121 && acc.mComponentType != 5123 &&
                                   acc.mComponentType != 5125))
@@ -694,19 +997,78 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
         }
     }
 
-    // attributes
+    // EXT_mesh_features: map feature IDs to point_data["gltf:feature_id:<label_or_idx>"]
     std::map<std::string, GltfrField> local;
+    std::set<std::string> consumed_attrs;
+    if (rState.mWantData) {
+        if (const JsonValue* pext = gltfr_get(rPrim, "extensions")) {
+            if (const JsonValue* mf = pext->Find("EXT_mesh_features")) {
+                const JsonValue& mf_obj = gltfr_object(mf, "EXT_mesh_features");
+                const auto& fids = gltfr_list(mf_obj, "featureIds");
+                for (std::size_t fi = 0; fi < fids.size(); ++fi) {
+                    const JsonValue& fid = gltfr_object(&fids[fi], "EXT_mesh_features.featureIds");
+                    const JsonValue* fc = gltfr_get(fid, "featureCount");
+                    if (fc == nullptr)
+                        gltfr_fail("EXT_mesh_features.featureIds entry has no featureCount");
+                    (void)gltfr_uint(*fc, "featureId.featureCount");
+                    std::string label;
+                    if (const JsonValue* lb = gltfr_get(fid, "label"))
+                        if (lb->IsString() && !lb->mString.empty())
+                            label = lb->mString;
+                    if (label.empty())
+                        label = std::to_string(fi);
+                    const std::string name = "gltf:feature_id:" + label;
+                    if (const JsonValue* attr = gltfr_get(fid, "attribute")) {
+                        const std::string akey =
+                            "_FEATURE_ID_" +
+                            std::to_string(gltfr_uint(*attr, "featureId.attribute"));
+                        consumed_attrs.insert(akey);
+                        const JsonValue* aref = attrs.Find(akey);
+                        if (aref == nullptr)
+                            gltfr_fail("EXT_mesh_features names missing attribute " + akey);
+                        if (rState.mpRead->WantsArray(name)) {
+                            const GltfrAccessor acc = accessor(akey, *aref);
+                            if (acc.mCount != nv || acc.mNumComp != 1)
+                                gltfr_fail("EXT_mesh_features attribute " + akey +
+                                           " must be one SCALAR per vertex");
+                            local.emplace(name, GltfrField{1, acc.mValues, false});
+                        }
+                    } else if (gltfr_get(fid, "texture") != nullptr) {
+                        if (rState.mWarned.insert("ext_mf_tex").second)
+                            log::warn("gltf: EXT_mesh_features texture feature IDs are skipped.");
+                        continue;
+                    } else {
+                        if (rState.mpRead->WantsArray(name)) {
+                            std::vector<double> implicit(nv);
+                            for (std::size_t i = 0; i < nv; ++i)
+                                implicit[i] = static_cast<double>(i);
+                            local.emplace(name, GltfrField{1, std::move(implicit), false});
+                        }
+                    }
+                    if (const JsonValue* pt = gltfr_get(fid, "propertyTable"))
+                        rState.mFeatureMeta.emplace(
+                            name + ":property_table",
+                            static_cast<std::int64_t>(gltfr_uint(*pt, "featureId.propertyTable")));
+                    if (const JsonValue* nf = gltfr_get(fid, "nullFeatureId"))
+                        rState.mFeatureMeta.emplace(
+                            name + ":null",
+                            static_cast<std::int64_t>(gltfr_uint(*nf, "featureId.nullFeatureId")));
+                }
+            }
+        }
+    }
+
+    // attributes
     if (rState.mWantData) {
         for (const auto& member : attrs.mMembers) {
-            if (member.mKey == "POSITION")
+            if (member.mKey == "POSITION" || consumed_attrs.count(member.mKey) > 0)
                 continue;
             if (!member.mValue.IsNumber())
                 continue;
             if (member.mKey.empty() || (member.mKey[0] != '_' && member.mKey != "COLOR_0" &&
                                         member.mKey != "NORMAL" && member.mKey != "TEXCOORD_0"))
                 continue;
-            const GltfrAccessor acc =
-                gltfr_read_accessor(rFile, rBuffers, gltfr_uint(member.mValue, member.mKey));
+            const GltfrAccessor acc = accessor(member.mKey, member.mValue);
             if (acc.mCount != nv)
                 gltfr_fail("attribute " + member.mKey + " does not have one value per vertex");
             const std::string name = gltfr_field_name(member.mKey, acc, static_cast<int>(mode));
@@ -719,6 +1081,30 @@ void gltfr_primitive(const GltfrFile& rFile, const GltfrBuffers& rBuffers, const
             if (!local.emplace(name, GltfrField{acc.mNumComp, std::move(values), false}).second &&
                 rState.mWarned.insert("dup:" + name).second)
                 log::warn("gltf: two attributes map to '{}'; the first is kept.", name);
+        }
+    }
+    // morph targets: POSITION displacements, turned like directions
+    if (rState.mWantData) {
+        const JsonValue* targets = gltfr_get(rPrim, "targets");
+        if (targets != nullptr && !targets->IsArray())
+            gltfr_fail("primitive.targets is not an array");
+        for (std::size_t k = 0; targets != nullptr && k < targets->mItems.size(); ++k) {
+            const JsonValue& target = gltfr_object(&targets->mItems[k], "primitive.targets");
+            const std::string name = "gltf:morph:" + std::to_string(k);
+            const JsonValue* tp = target.Find("POSITION");
+            if (tp == nullptr || !rState.mpRead->WantsArray(name))
+                continue;
+            const GltfrAccessor acc =
+                gltfr_read_accessor(rFile, rBuffers, gltfr_uint(*tp, "targets.POSITION"));
+            if (acc.mNumComp != 3 || acc.mCount != nv)
+                gltfr_fail("a morph target's POSITION is not one VEC3 per vertex");
+            std::vector<double> delta(nv * 3);
+            for (std::size_t i = 0; i < nv; ++i)
+                for (std::size_t r = 0; r < 3; ++r)
+                    delta[i * 3 + r] = rWorld[r] * acc.mValues[i * 3] +
+                                       rWorld[4 + r] * acc.mValues[i * 3 + 1] +
+                                       rWorld[8 + r] * acc.mValues[i * 3 + 2] + 0.0;
+            local.emplace(name, GltfrField{3, std::move(delta), false});
         }
     }
     for (auto& [name, field] : local) {
@@ -824,11 +1210,27 @@ void gltfr_walk(const GltfrFile& rFile, const GltfrBuffers& rBuffers, std::size_
         const JsonValue& m = gltfr_object(&meshes[mi], "meshes[" + std::to_string(mi) + "]");
         const JsonValue* name = gltfr_get(node, "name");
         const std::string region = name && name->IsString() ? name->mString : std::string();
+        std::size_t targets = 0;
         for (const JsonValue& prim : gltfr_list(m, "primitives")) {
-            if (gltfr_get(prim, "targets") != nullptr && rState.mWarned.insert("morph").second)
-                log::warn("gltf: morph targets are skipped.");
+            targets = std::max(targets, gltfr_list(prim, "targets").size());
             gltfr_primitive(rFile, rBuffers, gltfr_object(&prim, "primitive"), world, rOffset,
                             region, rState);
+        }
+        if (targets > 0 && (rState.mMorphNodes.empty() || rState.mMorphWeights.size() == targets)) {
+            // The node's weights override the mesh's; both default to zero.
+            const JsonValue* w = gltfr_get(node, "weights");
+            if (w == nullptr)
+                w = gltfr_get(m, "weights");
+            std::vector<double> weights(targets, 0.0);
+            if (w != nullptr)
+                weights = gltfr_numbers(*w, targets, "mesh.weights");
+            if (rState.mMorphNodes.empty())
+                rState.mMorphWeights = weights;
+            else if (weights != rState.mMorphWeights && rState.mWarned.insert("weights").second)
+                log::warn("gltf: meshes disagree on their morph weights; the first are kept.");
+            rState.mMorphNodes.insert(NodeIndex);
+        } else if (targets > 0 && rState.mWarned.insert("ntargets").second) {
+            log::warn("gltf: meshes disagree on their number of morph targets.");
         }
     }
     if (const JsonValue* children = gltfr_get(node, "children")) {
@@ -840,6 +1242,381 @@ void gltfr_walk(const GltfrFile& rFile, const GltfrBuffers& rBuffers, std::size_
     }
 }
 
+struct GltfrSmComp {
+    DType mDtype = DType::Float64;
+    std::size_t mSize = 0;
+    bool mSigned = false;
+    bool mFloat = false;
+};
+
+bool gltfr_sm_comp_info(const std::string& rCompType, GltfrSmComp& rOut) {
+    if (rCompType == "INT8") {
+        rOut = {DType::Int8, 1, true, false};
+        return true;
+    }
+    if (rCompType == "UINT8") {
+        rOut = {DType::UInt8, 1, false, false};
+        return true;
+    }
+    if (rCompType == "INT16") {
+        rOut = {DType::Int16, 2, true, false};
+        return true;
+    }
+    if (rCompType == "UINT16") {
+        rOut = {DType::UInt16, 2, false, false};
+        return true;
+    }
+    if (rCompType == "INT32") {
+        rOut = {DType::Int32, 4, true, false};
+        return true;
+    }
+    if (rCompType == "UINT32") {
+        rOut = {DType::UInt32, 4, false, false};
+        return true;
+    }
+    if (rCompType == "INT64") {
+        rOut = {DType::Int64, 8, true, false};
+        return true;
+    }
+    if (rCompType == "UINT64") {
+        rOut = {DType::UInt64, 8, false, false};
+        return true;
+    }
+    if (rCompType == "FLOAT32") {
+        rOut = {DType::Float32, 4, true, true};
+        return true;
+    }
+    if (rCompType == "FLOAT64") {
+        rOut = {DType::Float64, 8, true, true};
+        return true;
+    }
+    return false;
+}
+
+std::size_t gltfr_sm_type_components(const std::string& rType) {
+    if (rType == "SCALAR")
+        return 1;
+    if (rType == "VEC2")
+        return 2;
+    if (rType == "VEC3")
+        return 3;
+    if (rType == "VEC4" || rType == "MAT2")
+        return 4;
+    if (rType == "MAT3")
+        return 9;
+    if (rType == "MAT4")
+        return 16;
+    return 0;
+}
+
+double gltfr_sm_read_scalar(const unsigned char* pSrc, const GltfrSmComp& rInfo, bool Normalized) {
+    auto load = [&](auto Dummy) {
+        decltype(Dummy) v{};
+        std::memcpy(&v, pSrc, sizeof(v));
+        return v;
+    };
+    double v = 0.0;
+    double norm_denom = 1.0;
+    switch (rInfo.mDtype) {
+        case DType::Int8:
+            v = static_cast<double>(load(std::int8_t{}));
+            norm_denom = 127.0;
+            break;
+        case DType::UInt8:
+            v = static_cast<double>(load(std::uint8_t{}));
+            norm_denom = 255.0;
+            break;
+        case DType::Int16:
+            v = static_cast<double>(load(std::int16_t{}));
+            norm_denom = 32767.0;
+            break;
+        case DType::UInt16:
+            v = static_cast<double>(load(std::uint16_t{}));
+            norm_denom = 65535.0;
+            break;
+        case DType::Int32:
+            v = static_cast<double>(load(std::int32_t{}));
+            norm_denom = 2147483647.0;
+            break;
+        case DType::UInt32:
+            v = static_cast<double>(load(std::uint32_t{}));
+            norm_denom = 4294967295.0;
+            break;
+        case DType::Int64:
+            v = static_cast<double>(load(std::int64_t{}));
+            norm_denom = 9223372036854775807.0;
+            break;
+        case DType::UInt64:
+            v = static_cast<double>(load(std::uint64_t{}));
+            norm_denom = 18446744073709551615.0;
+            break;
+        case DType::Float32:
+            v = static_cast<double>(load(float{}));
+            break;
+        case DType::Float64:
+            v = load(double{});
+            break;
+        default:
+            break;
+    }
+    if (Normalized && !rInfo.mFloat) {
+        v /= norm_denom;
+        if (rInfo.mSigned && v < -1.0)
+            v = -1.0;
+    }
+    return v;
+}
+
+std::vector<double> gltfr_sm_read_transform(const JsonValue* pProp, const JsonValue& rDef,
+                                            const char* pKey, std::size_t TotalComp,
+                                            double DefaultVal, bool& rHasAny) {
+    const JsonValue* v = pProp != nullptr ? gltfr_get(*pProp, pKey) : nullptr;
+    if (v == nullptr)
+        v = gltfr_get(rDef, pKey);
+    if (v == nullptr)
+        return std::vector<double>(TotalComp, DefaultVal);
+    rHasAny = true;
+    if (v->IsNumber())
+        return std::vector<double>(TotalComp, v->mNumber);
+    if (v->IsArray()) {
+        const auto nums =
+            gltfr_numbers(*v, TotalComp, std::string("EXT_structural_metadata.") + pKey);
+        return nums;
+    }
+    gltfr_fail(std::string("EXT_structural_metadata ") + pKey + " must be a number or array");
+}
+
+void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& rBuffers,
+                                   const ReadOptions& rReadOptions, std::set<std::string>& rWarned,
+                                   Mesh& rMesh) {
+    const JsonValue* root_ext = gltfr_get(rFile.mRoot, "extensions");
+    if (root_ext == nullptr)
+        return;
+    const JsonValue* sm = root_ext->Find("EXT_structural_metadata");
+    if (sm == nullptr)
+        return;
+    const JsonValue& sm_obj = gltfr_object(sm, "EXT_structural_metadata");
+    const JsonValue* schema_val = gltfr_get(sm_obj, "schema");
+    if (schema_val == nullptr) {
+        if (gltfr_get(sm_obj, "schemaUri") != nullptr && rWarned.insert("ext_sm_uri").second)
+            log::warn("gltf: EXT_structural_metadata external schemaUri is skipped.");
+        return;
+    }
+    const JsonValue& schema = gltfr_object(schema_val, "EXT_structural_metadata.schema");
+    const JsonValue* classes_val = gltfr_get(schema, "classes");
+    const JsonValue* enums_val = gltfr_get(schema, "enums");
+    const auto& tables = gltfr_list(sm_obj, "propertyTables");
+    if (tables.empty() || classes_val == nullptr)
+        return;
+    const JsonValue& classes = gltfr_object(classes_val, "schema.classes");
+
+    for (std::size_t ti = 0; ti < tables.size(); ++ti) {
+        const JsonValue& table =
+            gltfr_object(&tables[ti], "EXT_structural_metadata.propertyTables");
+        const JsonValue* cls_val = gltfr_get(table, "class");
+        if (cls_val == nullptr || !cls_val->IsString())
+            gltfr_fail("EXT_structural_metadata propertyTable has no class");
+        const JsonValue* cnt_val = gltfr_get(table, "count");
+        if (cnt_val == nullptr)
+            gltfr_fail("EXT_structural_metadata propertyTable has no count");
+        const std::uint64_t count_u = gltfr_uint(*cnt_val, "propertyTable.count");
+        if (count_u > kGltfrMaxCount)
+            gltfr_fail("EXT_structural_metadata propertyTable count is too large");
+        const std::size_t count = static_cast<std::size_t>(count_u);
+        const JsonValue* cls_def_val = classes.Find(cls_val->mString);
+        if (cls_def_val == nullptr)
+            gltfr_fail("EXT_structural_metadata propertyTable references unknown class '" +
+                       cls_val->mString + "'");
+        const JsonValue& cls_def = gltfr_object(cls_def_val, "schema.classes." + cls_val->mString);
+        const JsonValue* cls_props_val = gltfr_get(cls_def, "properties");
+        const JsonValue* tbl_props_val = gltfr_get(table, "properties");
+        if (cls_props_val == nullptr || tbl_props_val == nullptr)
+            continue;
+        const JsonValue& cls_props = gltfr_object(cls_props_val, "class.properties");
+        const JsonValue& tbl_props = gltfr_object(tbl_props_val, "propertyTable.properties");
+
+        std::string table_label;
+        if (const JsonValue* nm = gltfr_get(table, "name"))
+            if (nm->IsString() && !nm->mString.empty())
+                table_label = nm->mString;
+        if (table_label.empty())
+            table_label = std::to_string(ti);
+
+        for (const auto& member : tbl_props.mMembers) {
+            const std::string& prop_name = member.mKey;
+            std::string field_key = "gltf:metadata:";
+            field_key.append(table_label).append(":").append(prop_name);
+            if (!rReadOptions.WantsArray(field_key))
+                continue;
+            const JsonValue* pdef_val = cls_props.Find(prop_name);
+            if (pdef_val == nullptr)
+                continue;
+            const JsonValue& pdef = gltfr_object(pdef_val, "class.properties." + prop_name);
+            const JsonValue& pval =
+                gltfr_object(&member.mValue, "propertyTable.properties." + prop_name);
+            const JsonValue* type_val = gltfr_get(pdef, "type");
+            if (type_val == nullptr || !type_val->IsString())
+                gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no type");
+            const std::string& ptype = type_val->mString;
+            const JsonValue* arr_flag = gltfr_get(pdef, "array");
+            const bool is_array = arr_flag != nullptr && arr_flag->IsBool() && arr_flag->mBool;
+            std::size_t arr_len = 1;
+            if (is_array) {
+                const JsonValue* acnt = gltfr_get(pdef, "count");
+                if (acnt == nullptr) {
+                    if (rWarned.insert("ext_sm_vararr").second)
+                        log::warn(
+                            "gltf: EXT_structural_metadata variable-length array properties are "
+                            "skipped.");
+                    continue;
+                }
+                const std::uint64_t al = gltfr_uint(*acnt, "property.count");
+                if (al == 0 || al > 1024)
+                    gltfr_fail("EXT_structural_metadata fixed array count is out of range");
+                arr_len = static_cast<std::size_t>(al);
+            }
+            const JsonValue* val_view_j = gltfr_get(pval, "values");
+            if (val_view_j == nullptr)
+                gltfr_fail("EXT_structural_metadata property '" + prop_name + "' has no values");
+            const std::uint64_t val_view = gltfr_uint(*val_view_j, "property.values");
+
+            if (ptype == "BOOLEAN") {
+                const std::size_t total = count * arr_len;
+                const std::size_t nbytes = (total + 7) / 8;
+                std::uint64_t stride = 0;
+                const unsigned char* src =
+                    gltfr_span(rFile, rBuffers, val_view, 0, 1, nbytes, stride, false);
+                std::vector<std::size_t> shape = arr_len == 1
+                                                     ? std::vector<std::size_t>{count}
+                                                     : std::vector<std::size_t>{count, arr_len};
+                NDArray out(DType::UInt8, shape);
+                auto* dst = out.As<std::uint8_t>();
+                for (std::size_t i = 0; i < total; ++i)
+                    dst[i] = static_cast<std::uint8_t>((src[i / 8] >> (i % 8)) & 1u);
+                rMesh.AddFieldData(field_key, std::move(out));
+                detail::set_bool_marker(rMesh, "field", field_key);
+                continue;
+            }
+            if (ptype == "STRING") {
+                if (is_array) {
+                    if (rWarned.insert("ext_sm_strarr").second)
+                        log::warn(
+                            "gltf: EXT_structural_metadata string-array properties are skipped.");
+                    continue;
+                }
+                const JsonValue* off_view_j = gltfr_get(pval, "stringOffsets");
+                if (off_view_j == nullptr)
+                    gltfr_fail("EXT_structural_metadata STRING property '" + prop_name +
+                               "' has no stringOffsets");
+                const std::uint64_t off_view = gltfr_uint(*off_view_j, "property.stringOffsets");
+                std::string off_type = "UINT32";
+                if (const JsonValue* ot = gltfr_get(pval, "stringOffsetType"))
+                    if (ot->IsString())
+                        off_type = ot->mString;
+                GltfrSmComp off_info;
+                if (!gltfr_sm_comp_info(off_type, off_info) || off_info.mSigned || off_info.mFloat)
+                    gltfr_fail("EXT_structural_metadata unsupported stringOffsetType '" + off_type +
+                               "'");
+                std::uint64_t ostride = 0;
+                const unsigned char* osrc = gltfr_span(rFile, rBuffers, off_view, 0, off_info.mSize,
+                                                       count + 1, ostride, false);
+                std::vector<std::uint64_t> offsets(count + 1);
+                for (std::size_t i = 0; i <= count; ++i) {
+                    const unsigned char* p = osrc + i * off_info.mSize;
+                    std::uint64_t v = 0;
+                    if (off_info.mSize == 1) {
+                        v = p[0];
+                    } else if (off_info.mSize == 2) {
+                        std::uint16_t u = 0;
+                        std::memcpy(&u, p, 2);
+                        v = u;
+                    } else if (off_info.mSize == 4) {
+                        std::uint32_t u = 0;
+                        std::memcpy(&u, p, 4);
+                        v = u;
+                    } else {
+                        std::memcpy(&v, p, 8);
+                    }
+                    if (i > 0 && v < offsets[i - 1])
+                        gltfr_fail("EXT_structural_metadata stringOffsets are not monotonic");
+                    offsets[i] = v;
+                }
+                const std::uint64_t total_bytes = offsets.back();
+                std::uint64_t vstride = 0;
+                const unsigned char* vsrc =
+                    gltfr_span(rFile, rBuffers, val_view, 0, 1, total_bytes, vstride, false);
+                std::vector<std::string> strings;
+                strings.reserve(count);
+                for (std::size_t i = 0; i < count; ++i)
+                    strings.emplace_back(reinterpret_cast<const char*>(vsrc + offsets[i]),
+                                         static_cast<std::size_t>(offsets[i + 1] - offsets[i]));
+                detail::set_field_strings(rMesh, field_key, strings);
+                continue;
+            }
+
+            std::size_t ncomp = 0;
+            std::string comp_type;
+            if (ptype == "ENUM") {
+                ncomp = 1;
+                comp_type = "UINT16";
+                const JsonValue* et = gltfr_get(pdef, "enumType");
+                if (et != nullptr && et->IsString() && enums_val != nullptr &&
+                    enums_val->IsObject()) {
+                    if (const JsonValue* edef = enums_val->Find(et->mString))
+                        if (const JsonValue* vt = gltfr_get(*edef, "valueType"))
+                            if (vt->IsString())
+                                comp_type = vt->mString;
+                }
+            } else {
+                ncomp = gltfr_sm_type_components(ptype);
+                if (ncomp == 0)
+                    gltfr_fail("EXT_structural_metadata unsupported property type '" + ptype + "'");
+                const JsonValue* ct = gltfr_get(pdef, "componentType");
+                if (ct == nullptr || !ct->IsString())
+                    gltfr_fail("EXT_structural_metadata property '" + prop_name +
+                               "' has no componentType");
+                comp_type = ct->mString;
+            }
+            GltfrSmComp info;
+            if (!gltfr_sm_comp_info(comp_type, info))
+                gltfr_fail("EXT_structural_metadata unsupported componentType '" + comp_type + "'");
+            const std::size_t total_comp = ncomp * arr_len;
+            const std::size_t elem_bytes = total_comp * info.mSize;
+            std::uint64_t stride = 0;
+            const unsigned char* src =
+                gltfr_span(rFile, rBuffers, val_view, 0, elem_bytes, count, stride, false);
+            std::vector<std::size_t> shape = total_comp == 1
+                                                 ? std::vector<std::size_t>{count}
+                                                 : std::vector<std::size_t>{count, total_comp};
+            const JsonValue* norm_j = gltfr_get(pdef, "normalized");
+            const bool normalized =
+                norm_j != nullptr && norm_j->IsBool() && norm_j->mBool && !info.mFloat;
+            bool has_scale = false;
+            bool has_offset = false;
+            const std::vector<double> scale =
+                gltfr_sm_read_transform(&pval, pdef, "scale", total_comp, 1.0, has_scale);
+            const std::vector<double> offset =
+                gltfr_sm_read_transform(&pval, pdef, "offset", total_comp, 0.0, has_offset);
+            if (!normalized && !has_scale && !has_offset) {
+                NDArray out(info.mDtype, shape);
+                if (count * elem_bytes > 0)
+                    std::memcpy(out.Data(), src, count * elem_bytes);
+                rMesh.AddFieldData(field_key, std::move(out));
+            } else {
+                NDArray out(DType::Float64, shape);
+                auto* dst = out.As<double>();
+                for (std::size_t i = 0; i < count; ++i)
+                    for (std::size_t c = 0; c < total_comp; ++c) {
+                        const double v = gltfr_sm_read_scalar(
+                            src + (i * total_comp + c) * info.mSize, info, normalized);
+                        dst[i * total_comp + c] = v * scale[c] + offset[c];
+                    }
+                rMesh.AddFieldData(field_key, std::move(out));
+            }
+        }
+    }
+}
+
 }  // namespace
 
 Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
@@ -848,27 +1625,23 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
     for (const JsonValue& ext : gltfr_list(file.mRoot, "extensionsRequired")) {
         if (!ext.IsString())
             continue;
-        if (ext.mString == "KHR_draco_mesh_compression" || ext.mString == "EXT_meshopt_compression")
-            gltfr_fail(ext.mString + " is not supported");
+#ifndef MESHIOPLUSPLUS_HAS_DRACO
+        if (ext.mString == "KHR_draco_mesh_compression")
+            gltfr_fail(
+                "KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
+#endif
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+        if (ext.mString == "EXT_meshopt_compression")
+            gltfr_fail(
+                "EXT_meshopt_compression needs a build with meshoptimizer "
+                "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+#endif
     }
     const GltfrBuffers buffers = gltfr_buffers(file);
 
     GltfrState state;
     state.mWantData = rReadOptions.WantsAnyData();
     state.mpRead = &rReadOptions;
-
-    std::vector<std::string> skipped;
-    for (const char* key : {"animations", "skins"})
-        if (!gltfr_list(file.mRoot, key).empty())
-            skipped.emplace_back(key);
-    if (gltfr_list(file.mRoot, "images").size() > 1)
-        skipped.emplace_back("images beyond the first");
-    if (!skipped.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < skipped.size(); ++i)
-            joined += (i ? ", " : "") + skipped[i];
-        log::warn("gltf: {} are skipped.", joined);
-    }
 
     // The scene's roots.
     const auto& nodes = gltfr_list(file.mRoot, "nodes");
@@ -907,6 +1680,93 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
                            shift, offset, visited, state);
         } else {
             gltfr_walk(file, buffers, root, gltfr_identity(), offset, visited, state);
+        }
+    }
+
+    // The morph weights animation: the first sampler driving a morphed node's
+    // weights; every other channel (node transforms, skins) is skipped.
+    std::vector<double> anim_times, anim_weights;
+    bool other_channels = false;
+    for (const JsonValue& anim : gltfr_list(file.mRoot, "animations")) {
+        const JsonValue& a = gltfr_object(&anim, "animation");
+        for (const JsonValue& ch : gltfr_list(a, "channels")) {
+            const JsonValue& channel = gltfr_object(&ch, "animation.channel");
+            const JsonValue& target = gltfr_object(gltfr_get(channel, "target"), "channel.target");
+            const JsonValue* path = gltfr_get(target, "path");
+            const JsonValue* node = gltfr_get(target, "node");
+            const bool weights = path != nullptr && path->IsString() &&
+                                 path->mString == "weights" && node != nullptr &&
+                                 state.mMorphNodes.count(static_cast<std::size_t>(
+                                     gltfr_uint(*node, "channel.target.node"))) > 0;
+            if (!weights || !state.mWantData) {
+                other_channels = true;
+                continue;
+            }
+            if (!anim_times.empty())
+                continue;
+            const JsonValue* sv = gltfr_get(channel, "sampler");
+            if (sv == nullptr)
+                gltfr_fail("an animation channel has no sampler");
+            const auto& samplers = gltfr_list(a, "samplers");
+            const std::uint64_t si = gltfr_uint(*sv, "channel.sampler");
+            if (si >= samplers.size())
+                gltfr_fail("an animation sampler index is out of range");
+            const JsonValue& sampler = gltfr_object(&samplers[si], "animation.sampler");
+            const JsonValue* in = gltfr_get(sampler, "input");
+            const JsonValue* out = gltfr_get(sampler, "output");
+            if (in == nullptr || out == nullptr)
+                gltfr_fail("an animation sampler has no input or output");
+            const JsonValue* interp = gltfr_get(sampler, "interpolation");
+            const std::string how =
+                interp != nullptr && interp->IsString() ? interp->mString : std::string("LINEAR");
+            const GltfrAccessor ti =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*in, "sampler.input"));
+            const GltfrAccessor to =
+                gltfr_read_accessor(file, buffers, gltfr_uint(*out, "sampler.output"));
+            const std::size_t nk = state.mMorphWeights.size();
+            const std::size_t per = how == "CUBICSPLINE" ? 3 : 1;
+            if (ti.mNumComp != 1 || to.mNumComp != 1 || to.mCount != ti.mCount * nk * per)
+                gltfr_fail("a weights animation does not hold one weight per target and key time");
+            if (how != "LINEAR")
+                log::warn("gltf: a {} weights animation is read as its key values.", how);
+            anim_times = ti.mValues;
+            for (std::size_t i = 0; i < ti.mCount; ++i)
+                for (std::size_t k = 0; k < nk; ++k)
+                    anim_weights.push_back(to.mValues[(i * per + (per == 3 ? 1 : 0)) * nk + k]);
+        }
+    }
+    std::vector<std::string> skipped;
+    if (other_channels)
+        skipped.emplace_back("animations");
+    if (!gltfr_list(file.mRoot, "skins").empty())
+        skipped.emplace_back("skins");
+    if (gltfr_list(file.mRoot, "images").size() > 1)
+        skipped.emplace_back("images beyond the first");
+    if (!skipped.empty()) {
+        std::string joined;
+        for (std::size_t i = 0; i < skipped.size(); ++i)
+            joined += (i ? ", " : "") + skipped[i];
+        log::warn("gltf: {} are skipped.", joined);
+    }
+
+    // Evaluate morph animation weights for the requested time_step (if any).
+    std::size_t active_step = 0;
+    if (!anim_times.empty()) {
+        active_step = rReadOptions.ResolveTimeStep(anim_times.size());
+        const std::size_t nk = state.mMorphWeights.size();
+        const std::size_t nverts = state.mPoints.size() / 3;
+        for (std::size_t k = 0; k < nk; ++k) {
+            const double w = anim_weights[active_step * nk + k];
+            if (w == 0.0)
+                continue;
+            const auto it = state.mFields.find("gltf:morph:" + std::to_string(k));
+            if (it == state.mFields.end() || it->second.mDropped || it->second.mNumComp != 3)
+                continue;
+            for (std::size_t i = 0; i < nverts * 3; ++i) {
+                const double d = it->second.mData[i];
+                if (std::isfinite(d))
+                    state.mPoints[i] = (state.mPoints[i] + w * d) + 0.0;
+            }
         }
     }
 
@@ -978,9 +1838,52 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         std::copy(ids.begin(), ids.end(), arr.As<std::int64_t>());
         mesh.AddRegion(Region(name, RegionKind::Cell, std::move(arr)));
     }
-    if (state.mWantData)
+    if (state.mWantData) {
         gltfr_add_texture(file, buffers, mesh);
+        for (const auto& [k, v] : state.mFeatureMeta) {
+            if (!rReadOptions.WantsArray(k))
+                continue;
+            NDArray arr(DType::Int64, {1});
+            arr.As<std::int64_t>()[0] = v;
+            mesh.AddFieldData(k, std::move(arr));
+        }
+        gltfr_add_structural_metadata(file, buffers, rReadOptions, state.mWarned, mesh);
+    }
+    if (state.mWantData && !state.mMorphNodes.empty()) {
+        const std::size_t nk = state.mMorphWeights.size();
+        NDArray weights(DType::Float64, {nk});
+        std::copy(state.mMorphWeights.begin(), state.mMorphWeights.end(), weights.As<double>());
+        mesh.AddFieldData("gltf:morph:weights", std::move(weights));
+        if (!anim_times.empty()) {
+            NDArray times(DType::Float64, {anim_times.size()});
+            std::copy(anim_times.begin(), anim_times.end(), times.As<double>());
+            mesh.AddFieldData("gltf:morph:times", std::move(times));
+            NDArray table(DType::Float64, {anim_times.size(), nk});
+            std::copy(anim_weights.begin(), anim_weights.end(), table.As<double>());
+            mesh.AddFieldData("gltf:morph:animation", std::move(table));
+            if (rReadOptions.WantsArray("meshio:time")) {
+                NDArray t(DType::Float64, {1});
+                t.As<double>()[0] = anim_times[active_step];
+                mesh.AddFieldData("meshio:time", std::move(t));
+            }
+        }
+    }
     return mesh;
+}
+
+MeshMetadata read_gltf_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    ReadOptions full = rOptions;
+    full.mMetadataOnly = false;
+    const Mesh mesh = read_gltf(rPath, GltfReadOptions{}, full);
+    MeshMetadata meta = metadata_from_mesh(mesh);
+    meta.mFormat = "gltf";
+    meta.mFellBackToFullRead = true;
+    if (mesh.HasFieldData("gltf:morph:times")) {
+        const NDArray& times = mesh.FieldData("gltf:morph:times");
+        const auto* p = times.As<double>();
+        meta.mTimeValues.assign(p, p + times.Size());
+    }
+    return meta;
 }
 
 }  // namespace meshioplusplus

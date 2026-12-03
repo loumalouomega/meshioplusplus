@@ -29,4 +29,5 @@ meshioplusplus bake-texture part_uv.vtu part.glb --array height --width 1024 --h
 
 ## Bindings
 
-Python, both CLIs (`bake-texture`) and the MCP server (`bake_texture`). The C API and the flat bindings (Fortran, Julia, R, Octave/MATLAB, WASM) and a pipeline step are not there yet.
+Python, C API (`mio_bake_texture`), Fortran (`mio_bake_texture`), Julia (`bake_texture`), R (`mio_bake_texture`), Octave/MATLAB (`mio.bake_texture`), WASM (`bakeTexture`), both CLIs (`bake-texture`), the pipeline (`BakeTexture`), and the MCP server (`bake_texture`).
+

@@ -29,7 +29,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <filesystem>
 #include <map>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,6 +39,7 @@
 
 // Project includes
 #include "../detail/library_lock.hpp"
+#include "../detail/merge_by_global_id.hpp"
 #include "../detail/netcdf_util.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
@@ -342,6 +345,84 @@ std::string exo_group_name(const std::vector<std::string>& rNames,
     return std::string(pPrefix) + " " + std::to_string(id);
 }
 
+// --- assemblies (Exodus 8) -----------------------------------------------------
+
+struct ExoRawAssembly {
+    std::string mName;
+    std::int64_t mId = 0;
+    int mType = 1;
+    std::vector<std::int64_t> mMembers;  // the members' file ids
+};
+
+std::int64_t exo_att_int(int Ncid, int Varid, const char* pName) {
+    long long v = 0;
+    if (nc_get_att_longlong(Ncid, Varid, pName, &v) != NC_NOERR)
+        return 0;
+    return static_cast<std::int64_t>(v);
+}
+
+std::string exo_att_text(int Ncid, int Varid, const char* pName) {
+    std::size_t len = 0;
+    if (nc_inq_attlen(Ncid, Varid, pName, &len) != NC_NOERR || len == 0)
+        return {};
+    std::string out(len, '\0');
+    if (nc_get_att_text(Ncid, Varid, pName, out.data()) != NC_NOERR)
+        return {};
+    return out.substr(0, out.find('\0'));
+}
+
+/// Member ids to the names of the regions the reader makes of them (an assembly's
+/// own name for a nested one); an id the file does not define is dropped with a
+/// warning. Twin of `_resolve_assemblies`.
+std::vector<ExodusAssembly> exo_resolve_assemblies(const std::vector<ExoRawAssembly>& rRaw,
+                                                   const std::vector<std::string>& rEbNames,
+                                                   const std::vector<std::int64_t>& rEbIds,
+                                                   const std::vector<std::string>& rNsNames,
+                                                   const std::vector<std::int64_t>& rNsIds,
+                                                   const std::vector<std::string>& rSsNames,
+                                                   const std::vector<std::int64_t>& rSsIds) {
+    std::vector<ExodusAssembly> out;
+    std::size_t dropped = 0;
+    for (const ExoRawAssembly& raw : rRaw) {
+        ExodusAssembly a;
+        a.mName = raw.mName.empty() ? "Assembly " + std::to_string(raw.mId) : raw.mName;
+        a.mId = raw.mId;
+        a.mType = raw.mType;
+        for (const std::int64_t id : raw.mMembers) {
+            const auto find = [&](const std::vector<std::int64_t>& rIds,
+                                  const std::vector<std::string>& rNames, const char* pPrefix) {
+                for (std::size_t k = 0; k < rIds.size(); ++k)
+                    if (rIds[k] == id)
+                        return exo_group_name(rNames, rIds, k, pPrefix);
+                return std::string();
+            };
+            std::string name;
+            if (raw.mType == 1)
+                name = find(rEbIds, rEbNames, "Block");
+            else if (raw.mType == 2)
+                name = find(rNsIds, rNsNames, "Nodeset");
+            else if (raw.mType == 3)
+                name = find(rSsIds, rSsNames, "Sideset");
+            else if (raw.mType == 16)
+                for (const ExoRawAssembly& other : rRaw)
+                    if (other.mId == id)
+                        name = other.mName.empty() ? "Assembly " + std::to_string(other.mId)
+                                                   : other.mName;
+            if (name.empty())
+                ++dropped;
+            else
+                a.mMembers.push_back(name);
+        }
+        out.push_back(std::move(a));
+    }
+    if (dropped)
+        log::warn("Exodus: {} assembly member(s) name an entity the file does not define; dropped",
+                  dropped);
+    std::sort(out.begin(), out.end(),
+              [](const ExodusAssembly& rA, const ExodusAssembly& rB) { return rA.mId < rB.mId; });
+    return out;
+}
+
 // Turn Exodus's element blocks, node sets and side sets into named regions.
 //
 // Runs after the cell blocks are in the mesh, because Cell/Side entries are
@@ -546,7 +627,90 @@ NDArray column_stack(const std::vector<const NDArray*>& rCols) {
 
 }  // namespace
 
+namespace {
+
+/// The members of the Nemesis family @p rPath names, in piece order, or nothing
+/// when it names a plain file. A member is `<base>.<N>.<p>` with `<base>` an
+/// Exodus name (`.e`, `.exo`, `.ex2`, `.g`, `.gen`), `N` the piece count and `p`
+/// the 0-based piece, zero-padded or not; a missing @p rPath whose members exist
+/// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
+std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
+    namespace fs = std::filesystem;
+    static const std::regex member_re(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
+                                      std::regex::icase);
+    const fs::path path(rPath);
+    std::string base;
+    std::smatch m;
+    const std::string name = path.filename().string();
+    std::error_code ec;
+    if (std::regex_match(name, m, member_re)) {
+        base = m[1].str();
+    } else if (!fs::exists(path, ec)) {
+        base = name;
+    } else {
+        return {};
+    }
+    // Every `<base>.<N>.<p>` beside it, by N.
+    std::map<long long, std::map<long long, std::string>> by_count;
+    const fs::path dir = path.parent_path().empty() ? fs::path(".") : path.parent_path();
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string other = entry.path().filename().string();
+        std::smatch mm;
+        if (!std::regex_match(other, mm, member_re) || mm[1].str() != base)
+            continue;
+        if (mm[2].length() > 9 || mm[3].length() > 9)
+            continue;
+        by_count[std::stoll(mm[2].str())][std::stoll(mm[3].str())] = entry.path().string();
+    }
+    if (by_count.empty())
+        return {};
+    // The piece count the path names, or the only one there is.
+    long long count = by_count.begin()->first;
+    if (!m.empty())
+        count = std::stoll(m[2].str());
+    else if (by_count.size() > 1)
+        throw ReadError("Exodus: '" + rPath + "' names several Nemesis families (" +
+                        std::to_string(by_count.size()) + " piece counts); read one member");
+    const auto& members = by_count[count];
+    std::vector<std::string> out;
+    for (long long p = 0; p < count; ++p) {
+        const auto it = members.find(p);
+        if (it == members.end())
+            throw ReadError("Exodus: Nemesis family '" + base + "' has no member for piece " +
+                            std::to_string(p) + " of " + std::to_string(count));
+        out.push_back(it->second);
+    }
+    return out;
+}
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions);
+
+}  // namespace
+
 Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    const std::vector<std::string> family = exo_nemesis_family(rPath);
+    if (family.empty())
+        return exo_read_one(rPath, rInfo, rOptions);
+    // A Nemesis family: every member (or the one `piece` names) read alone and
+    // merged by the number maps, which are the global ids.
+    ReadOptions child = rOptions;
+    child.mPiece = 0;
+    child.mPieceSet = false;
+    if (rOptions.mPieceSet)
+        return exo_read_one(family[rOptions.ResolvePiece(family.size())], rInfo, child);
+    std::vector<Mesh> pieces;
+    pieces.reserve(family.size());
+    for (std::size_t p = 0; p < family.size(); ++p) {
+        ExodusInfo other;
+        pieces.push_back(exo_read_one(family[p], p == 0 ? rInfo : other, child));
+    }
+    return detail::merge_by_global_id(pieces, "Exodus");
+}
+
+namespace {
+
+Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
     detail::library_preflight_netcdf(rPath);
     int ncid;
@@ -593,6 +757,7 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
     // indices, which only exist once the blocks are ordered and added.
     std::vector<std::string> eb_names, ns_names, ss_names;
     std::vector<std::int64_t> eb_ids, ns_ids, ss_ids;
+    std::vector<ExoRawAssembly> raw_assemblies;
     std::vector<std::int64_t> node_num_map, elem_num_map;  // global ids, 1-based
     std::map<int, std::vector<std::int64_t>> node_sets;    // set k -> node ids (1-based)
     std::map<int, std::vector<std::int64_t>> side_elems;   // set k -> element ids (1-based)
@@ -615,13 +780,26 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
         std::string key(namebuf);
         std::vector<std::size_t> dims = var_dims(ncid, varid);
 
-        if (key == "info_records" || key == "qa_records") {
+        if (key == "info_records") {
             // Provenance strings. NDArray has no string dtype, so these ride the
             // ExodusInfo side channel (MedInfo's pattern) rather than the mesh.
             // Reading them used to throw, which made every file SEACAS/Cubit/
             // Sierra writes unreadable wherever no Python fallback exists.
             std::vector<std::string> recs = read_names(ncid, varid);
             rInfo.mInfoRecords.insert(rInfo.mInfoRecords.end(), recs.begin(), recs.end());
+        } else if (key == "qa_records") {
+            // (num_qa_rec, four, len_string): four strings per record.
+            const std::vector<std::string> recs = read_names(ncid, varid);
+            for (std::size_t k = 0; k + 3 < recs.size(); k += 4)
+                rInfo.mQaRecords.push_back({recs[k], recs[k + 1], recs[k + 2], recs[k + 3]});
+        } else if (key.starts_with("assembly_entity")) {
+            // An assembly: its members' ids, `_id`, `_type` and `_name` attributes.
+            ExoRawAssembly raw;
+            raw.mMembers = read_ints(ncid, varid);
+            raw.mId = exo_att_int(ncid, varid, "_id");
+            raw.mType = static_cast<int>(exo_att_int(ncid, varid, "_type"));
+            raw.mName = exo_att_text(ncid, varid, "_name");
+            raw_assemblies.push_back(std::move(raw));
         } else if (key == "eb_names") {
             eb_names = read_names(ncid, varid);
         } else if (key == "ns_names") {
@@ -921,6 +1099,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     exo_add_regions(mesh, block_types, eb_names, eb_ids, ns_names, ns_ids, node_sets, ss_names,
                     ss_ids, side_elems, side_sides);
+    rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
+                                               ss_names, ss_ids);
     exo_add_attributes(mesh, block_keys, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
@@ -1058,6 +1238,8 @@ Mesh read_exodus(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions&
 
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_exodus(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
@@ -1263,7 +1445,107 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
     }
 }
 
-void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime) {
+/// The assemblies as `assembly_entity<id>` variables (SEACAS's layout: the
+/// members' ids over `num_entity_assembly<id>`, `_id`, `_type`, `_name` and
+/// `_typename` attributes), their member names mapped to the ids this write gives
+/// the blocks and sets; a name that is not one is dropped with a warning, and an
+/// assembly left empty is not written (Exodus refuses one). Twin of
+/// `_write_assemblies`.
+void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
+                        const std::vector<ExoWriteSet>& rSideSets,
+                        const std::vector<ExodusAssembly>& rAssemblies) {
+    const std::vector<std::string> blocks = exo_block_names_from_regions(rMesh);
+    std::size_t dropped = 0;
+    for (const ExodusAssembly& a : rAssemblies) {
+        std::vector<long long> ids;
+        for (const std::string& m : a.mMembers) {
+            bool found = false;
+            if (a.mType == 1) {
+                for (std::size_t k = 0; k < blocks.size() && !found; ++k)
+                    if (blocks[k] == m) {
+                        ids.push_back(static_cast<long long>(k));
+                        found = true;
+                    }
+            } else if (a.mType == 2 || a.mType == 3) {
+                for (const ExoWriteSet& set : a.mType == 2 ? rNodeSets : rSideSets)
+                    if (!found && set.mName == m) {
+                        ids.push_back(set.mId);
+                        found = true;
+                    }
+            } else if (a.mType == 16) {
+                for (const ExodusAssembly& other : rAssemblies)
+                    if (!found && other.mName == m) {
+                        ids.push_back(other.mId);
+                        found = true;
+                    }
+            }
+            dropped += found ? 0 : 1;
+        }
+        if (ids.empty()) {
+            log::warn("Exodus: assembly '{}' has no member this mesh holds; not written", a.mName);
+            continue;
+        }
+        const std::string id = std::to_string(a.mId);
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, ("num_entity_assembly" + id).c_str(), ids.size(), &dim),
+              "assembly dim", true);
+        check(nc_def_var(Ncid, ("assembly_entity" + id).c_str(), NC_INT64, 1, &dim, &var),
+              "assembly", true);
+        const long long aid = a.mId;
+        check(nc_put_att_longlong(Ncid, var, "_id", NC_INT64, 1, &aid), "assembly id", true);
+        check(nc_put_att_int(Ncid, var, "_type", NC_INT, 1, &a.mType), "assembly type", true);
+        check(nc_put_att_text(Ncid, var, "_name", a.mName.size() + 1, a.mName.c_str()),
+              "assembly name", true);
+        const char* type_name = a.mType == 1    ? "element block"
+                                : a.mType == 2  ? "node set"
+                                : a.mType == 3  ? "side set"
+                                : a.mType == 16 ? "assembly"
+                                                : "unknown";
+        check(nc_put_att_text(Ncid, var, "_typename", std::strlen(type_name) + 1, type_name),
+              "assembly typename", true);
+        check(nc_put_var_longlong(Ncid, var, ids.data()), "assembly members", true);
+    }
+    if (dropped)
+        log::warn("Exodus: {} assembly member(s) name no block or set of this mesh; dropped",
+                  dropped);
+}
+
+/// `info_records` (80 bytes each) and `qa_records` (four strings of at most 32
+/// bytes each); nothing is defined when there are none. Twin of
+/// `_write_info_records` and `_write_qa_records`.
+void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::size_t StringSize,
+                       const ExodusInfo& rInfo) {
+    const auto put = [&](int Var, std::size_t Row, std::size_t Col, const std::string& rText,
+                         std::size_t Max, bool Qa) {
+        const std::size_t n = std::min(rText.size(), Max);
+        if (n == 0)
+            return;
+        std::size_t start[3] = {Row, Qa ? Col : 0, 0};
+        std::size_t count[3] = {1, Qa ? 1 : n, n};
+        check(nc_put_vara_text(Ncid, Var, start, count, rText.data()), "records", true);
+    };
+    if (!rInfo.mInfoRecords.empty()) {
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, "num_info", rInfo.mInfoRecords.size(), &dim), "num_info", true);
+        int dims[2] = {dim, LineDim};
+        check(nc_def_var(Ncid, "info_records", NC_CHAR, 2, dims, &var), "info_records", true);
+        for (std::size_t k = 0; k < rInfo.mInfoRecords.size(); ++k)
+            put(var, k, 0, rInfo.mInfoRecords[k], 80, false);
+    }
+    if (!rInfo.mQaRecords.empty()) {
+        int dim = 0, var = 0;
+        check(nc_def_dim(Ncid, "num_qa_rec", rInfo.mQaRecords.size(), &dim), "num_qa_rec", true);
+        int dims[3] = {dim, FourDim, StringDim};
+        check(nc_def_var(Ncid, "qa_records", NC_CHAR, 3, dims, &var), "qa_records", true);
+        for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+            for (std::size_t c = 0; c < 4; ++c)
+                put(var, k, c, rInfo.mQaRecords[k][c], std::min<std::size_t>(32, StringSize - 1),
+                    true);
+    }
+}
+
+void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
+                    const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
@@ -1794,6 +2076,9 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
         }
     }
 
+    if (pInfo)
+        exo_write_records(ncid, d_line, d_four, d_str, string_size, *pInfo);
+
     // Global variables: `field_data` entries named `exodus:global:<name>`.
     if (EmitStep) {
         static const std::string kGlobalPrefix = "exodus:global:";
@@ -1830,6 +2115,8 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
 
     exo_put_sets(ncid, d_str, node_sets, false);
     exo_put_sets(ncid, d_str, side_sets, true);
+    if (pInfo && !pInfo->mAssemblies.empty())
+        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, pInfo->mAssemblies);
     if (EmitStep) {
         // Set variables: `field_data["exodus:nset:<set>:<name>"]` (and `sset`) as `name_nset_var`
         // and `vals_nset_var{v}ns{s}`, one value per node (side) of the set in its own order.
@@ -1960,6 +2247,11 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 void write_exodus(const std::string& rPath, const Mesh& rMesh) {
     detail::LibraryLock lock;
     exo_write_file(rPath, rMesh, true, false);
+}
+
+void write_exodus(const std::string& rPath, const Mesh& rMesh, const ExodusInfo& rInfo) {
+    detail::LibraryLock lock;
+    exo_write_file(rPath, rMesh, true, false, &rInfo);
 }
 
 struct ExodusTimeSeriesWriter::Impl {

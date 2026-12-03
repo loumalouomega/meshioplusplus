@@ -82,6 +82,7 @@
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/operations/data_manage.hpp"
 #include "meshioplusplus/formats/med.hpp"
+#include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 #include "meshioplusplus/operations/decimate_volume.hpp"
 #include "meshioplusplus/operations/mmg.hpp"
@@ -782,12 +783,14 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                                          {{"float-format", {"-f"}, true},
                                           {"ascii", {"-a"}, false},
                                           {"appended", {}, false},
+                                          {"compression", {}, true},
                                           {"sets-to-int-data", {"-s"}, false},
                                           {"int-data-to-sets", {"-d"}, false},
                                           {"points-only", {}, false},
                                           {"arrays", {}, true},
                                           {"time-step", {}, true},
                                           {"mesh-name", {}, true},
+                                          {"cloud", {}, true},
                                           {"piece", {}, true},
                                           {"lenient", {}, false},
                                           {"drop-ghosts", {}, false}},
@@ -863,7 +866,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         // A multi-step input aimed at a single-step output must not quietly
         // become step 0: route it here so the driver refuses by name. An
         // explicit --time-step IS a deliberate single-step selection.
-        if (!sequence && !has_opt(p, "time-step") && !has_opt(p, "mesh-name"))
+        if (!sequence && !has_opt(p, "time-step") && !has_opt(p, "mesh-name") &&
+            !has_opt(p, "cloud"))
             sequence = meshioplusplus::sequence_num_steps(infile, in_fmt) > 1;
     }
     if (sequence && (has_flag(p, "sets-to-int-data") || has_flag(p, "int-data-to-sets")))
@@ -872,6 +876,10 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     if (has_opt(p, "mesh-name") && (sequence || opts.mPointsOnly || has_opt(p, "arrays")))
         throw std::invalid_argument(
             "--mesh-name cannot be combined with sequences or selective arrays");
+    if (has_opt(p, "cloud") && (sequence || has_opt(p, "mesh-name")))
+        throw std::invalid_argument("--cloud cannot be combined with sequences or --mesh-name");
+    if (sequence && has_opt(p, "compression"))
+        throw std::invalid_argument("--compression is not available for a sequence");
     if (sequence)
         return convert_sequence(p, infile, outfile, in_fmt, out_fmt, opts, ascii, appended,
                                 float_fmt, extra_inputs);
@@ -908,6 +916,11 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     // JSON keeps its NURBS faces, loops and edges rather than its sampling.
     std::optional<meshioplusplus::BrepInfo> brep;
     Mesh mesh = [&]() -> Mesh {
+        if (has_opt(p, "cloud")) {
+            if (!in_fmt.empty() && in_fmt != "openfoam")
+                throw std::invalid_argument("--cloud is only supported for OpenFOAM inputs");
+            return meshioplusplus::read_openfoam_cloud(infile, opt_value(p, "cloud"), opts);
+        }
         if (!has_opt(p, "mesh-name")) {
             std::string from, to;
             try {
@@ -978,6 +991,24 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     } else if (color) {
         write_colored_variant(outfile, mesh, target_fmt, opt_value(p, "color-by"), component, cmap,
                               vmin, vmax, opt_value(p, "nan-color"), has_flag(p, "colorbar"));
+    } else if (has_opt(p, "compression")) {
+        // OpenFOAM's writeCompression: the registry's zlib codec gzips every
+        // file of the case.
+        const std::string fmt = meshioplusplus::resolve_format(outfile, out_fmt);
+        if (opt_value(p, "compression") != "gzip")
+            throw std::runtime_error("--compression: expected gzip, got '" +
+                                     opt_value(p, "compression") + "'");
+        if (fmt != "openfoam")
+            throw std::runtime_error("--compression: format '" + fmt +
+                                     "' has no gzipped variant here (only openfoam does)");
+        if (appended)
+            throw std::runtime_error("--compression and --appended are mutually exclusive");
+        meshioplusplus::WriteOptions wopts;
+        wopts.mCodec = meshioplusplus::detail::VtkCodec::Zlib;
+        wopts.mCodecSet = true;
+        if (ascii)
+            wopts.mEncoding = meshioplusplus::WriteEncoding::Ascii;
+        meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
     } else if (ascii) {
         std::string fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
         if (!write_binary_variant(outfile, mesh, fmt, /*binary=*/false, float_fmt))
@@ -11032,6 +11063,7 @@ const CliVerb kCliVerbs[] = {
      "                            (ShapeFix, then sewing) before it is read\n"
      "                            --appended writes a .vtu's arrays as raw binary in\n"
      "                            one <AppendedData> section (no base64)\n"
+     "                            --compression gzip gzips an OpenFOAM case's files\n"
      "                            'out_*.vtu' (quoted) or repeated --input fans a\n"
      "                            sequence IN; an out_{step}.vtu output fans one OUT\n"
      "                            (--times, --time-from, --sequence/--no-sequence)\n"

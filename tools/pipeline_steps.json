@@ -417,6 +417,15 @@
       {"name": "NanColor", "kind": "text", "default": "#808080"},
       {"name": "Component", "kind": "number", "default": -1.0}
     ]},
+    {"op": "BakeTexture", "keys": [
+      {"name": "Array", "kind": "text", "default": ""},
+      {"name": "Width", "kind": "number", "default": 512.0},
+      {"name": "Height", "kind": "number", "default": 512.0},
+      {"name": "Cmap", "kind": "text", "default": "viridis"},
+      {"name": "VMin"},
+      {"name": "VMax"},
+      {"name": "Component", "kind": "number", "default": -1.0}
+    ]},
     {"op": "Snapshot", "keys": [
       {"name": "Path", "kind": "text", "default": ""},
       {"name": "Width"},

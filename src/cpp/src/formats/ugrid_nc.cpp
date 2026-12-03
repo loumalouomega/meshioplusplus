@@ -240,7 +240,7 @@ NDArray ug_take(const NDArray& rIn, const std::vector<std::size_t>& rIndex) {
 struct UgFile {
     int mNcid = -1;
     std::string mTopology;
-    int mNodeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
+    int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
     std::vector<double> mTimes;
 };
 
@@ -264,14 +264,16 @@ UgFile ug_scan(int Ncid) {
     char name[NC_MAX_NAME + 1] = {0};
     ug_check(nc_inq_varname(Ncid, topo, name), "inq_varname");
     f.mTopology = name;
-    if (ug_att_int(Ncid, topo, "topology_dimension").value_or(2) == 3)
-        throw ReadError("meshio++: ugrid_nc: '" + f.mTopology +
-                        "' is a volume (3-D) topology; meshio++ reads 1-D and 2-D UGRID meshes");
     const std::vector<std::string> coords = ug_split(ug_att(Ncid, topo, "node_coordinates"));
     if (coords.size() < 2)
         throw ReadError("meshio++: ugrid_nc: '" + f.mTopology +
                         "' needs at least two node_coordinates");
     f.mNodeDim = ug_dimids(Ncid, ug_varid(Ncid, coords[0])).at(0);
+    const std::string vol_dim = ug_att(Ncid, topo, "volume_dimension");
+    const std::string vols = ug_att(Ncid, topo, "volume_node_connectivity");
+    if (!vols.empty())
+        f.mVolumeDim =
+            vol_dim.empty() ? ug_dimids(Ncid, ug_varid(Ncid, vols)).at(0) : ug_dimid(Ncid, vol_dim);
     const std::string face_dim = ug_att(Ncid, topo, "face_dimension");
     const std::string faces = ug_att(Ncid, topo, "face_node_connectivity");
     if (!faces.empty())
@@ -287,8 +289,8 @@ UgFile ug_scan(int Ncid) {
         if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty())
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
-        if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mFaceDim &&
-            dims[0] != f.mEdgeDim)
+        if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
+            dims[0] != f.mFaceDim && dims[0] != f.mEdgeDim)
             f.mTimeDim = dims[0];
     }
     if (f.mTimeDim >= 0) {
@@ -321,6 +323,56 @@ struct UgOpen {
     UgOpen& operator=(const UgOpen&) = delete;
 };
 
+/// Map UGRID 3-D volume_shape_type flag value (0..3) or node count to meshio++ cell type.
+std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeCode,
+                                std::size_t RowIndex) {
+    if (ShapeCode.has_value()) {
+        switch (*ShapeCode) {
+            case 0:
+                if (NodeCount != 4)
+                    throw ReadError("meshio++: ugrid_nc: tetrahedron volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "tetra";
+            case 1:
+                if (NodeCount != 6)
+                    throw ReadError("meshio++: ugrid_nc: wedge volume " + std::to_string(RowIndex) +
+                                    " has " + std::to_string(NodeCount) + " nodes");
+                return "wedge";
+            case 2:
+                if (NodeCount != 8)
+                    throw ReadError("meshio++: ugrid_nc: hexahedron volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "hexahedron";
+            case 3:
+                if (NodeCount != 5)
+                    throw ReadError("meshio++: ugrid_nc: pyramid volume " +
+                                    std::to_string(RowIndex) + " has " + std::to_string(NodeCount) +
+                                    " nodes");
+                return "pyramid";
+            default:
+                throw ReadError("meshio++: ugrid_nc: unsupported volume_shape_type " +
+                                std::to_string(*ShapeCode) + " at volume " +
+                                std::to_string(RowIndex));
+        }
+    }
+    switch (NodeCount) {
+        case 4:
+            return "tetra";
+        case 5:
+            return "pyramid";
+        case 6:
+            return "wedge";
+        case 8:
+            return "hexahedron";
+        default:
+            throw ReadError("meshio++: ugrid_nc: volume " + std::to_string(RowIndex) + " has " +
+                            std::to_string(NodeCount) +
+                            " nodes (expected 4, 5, 6, or 8 for tetra/pyramid/wedge/hexahedron)");
+    }
+}
+
 }  // namespace
 
 Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
@@ -350,6 +402,42 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         const std::string crs = ug_grid_mapping_crs(ncid, ug_varid(ncid, coords[0]));
         if (!crs.empty())
             detail::set_mesh_crs(mesh, crs);
+    }
+
+    // 3-D volumes grouped in canonical order: tetra, pyramid, wedge, hexahedron.
+    std::vector<std::vector<std::size_t>> vol_blocks;
+    const std::string vol_var = ug_att(ncid, topo, "volume_node_connectivity");
+    if (!vol_var.empty()) {
+        const auto vols = ug_connectivity(ncid, vol_var, f.mVolumeDim, nn);
+        std::vector<int> shape_codes;
+        const std::string shape_var = ug_att(ncid, topo, "volume_shape_type");
+        if (!shape_var.empty() && !vols.empty()) {
+            const int sv = ug_varid(ncid, shape_var);
+            ug_require_count(ncid, sv, shape_var, vols.size());
+            shape_codes.resize(vols.size());
+            ug_check(nc_get_var_int(ncid, sv, shape_codes.data()), shape_var.c_str());
+        }
+        std::map<std::string, std::vector<std::size_t>> by_type;
+        for (std::size_t r = 0; r < vols.size(); ++r) {
+            std::optional<int> code;
+            if (!shape_codes.empty())
+                code.emplace(shape_codes[r]);
+            const std::string ctype = ug_volume_cell_type(vols[r].size(), code, r);
+            by_type[ctype].push_back(r);
+        }
+        for (const char* ctype : {"tetra", "pyramid", "wedge", "hexahedron"}) {
+            const auto it = by_type.find(ctype);
+            if (it == by_type.end())
+                continue;
+            const auto& rows = it->second;
+            const std::size_t width = vols[rows[0]].size();
+            NDArray conn(DType::Int64, {rows.size(), width});
+            for (std::size_t k = 0; k < rows.size(); ++k)
+                std::copy(vols[rows[k]].begin(), vols[rows[k]].end(),
+                          conn.As<std::int64_t>() + k * width);
+            mesh.AddCellBlock(ctype, std::move(conn));
+            vol_blocks.push_back(rows);
+        }
     }
 
     // Faces grouped by node count: triangle, quad, then each larger count.
@@ -403,18 +491,19 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     if (!rOptions.WantsAnyData())
         return mesh;
 
-    // Data variables: node -> point data, face/edge -> cell data (merged by name).
-    std::map<std::string, NDArray> face_data, edge_data;
+    // Data variables: node -> point data, volume/face/edge -> cell data (merged by name).
+    std::map<std::string, NDArray> vol_data, face_data, edge_data;
     int nvars = 0;
     ug_check(nc_inq_nvars(ncid, &nvars), "inq_nvars");
     for (int v = 0; v < nvars; ++v) {
         if (ug_att(ncid, v, "mesh") != f.mTopology)
             continue;
         const std::string location = ug_att(ncid, v, "location");
-        const int loc_dim = location == "node"   ? f.mNodeDim
-                            : location == "face" ? f.mFaceDim
-                            : location == "edge" ? f.mEdgeDim
-                                                 : -1;
+        const int loc_dim = location == "node"     ? f.mNodeDim
+                            : location == "volume" ? f.mVolumeDim
+                            : location == "face"   ? f.mFaceDim
+                            : location == "edge"   ? f.mEdgeDim
+                                                   : -1;
         char vname[NC_MAX_NAME + 1] = {0};
         ug_check(nc_inq_varname(ncid, v, vname), "inq_varname");
         std::string name = ug_att(ncid, v, kUgNameAtt);
@@ -447,22 +536,35 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
                                 : std::vector<std::size_t>{shape[0], width});
         if (location == "node")
             mesh.AddPointData(name, std::move(data));
+        else if (location == "volume")
+            vol_data.insert_or_assign(name, std::move(data));
         else if (location == "face")
             face_data.insert_or_assign(name, std::move(data));
         else
             edge_data.insert_or_assign(name, std::move(data));
     }
     std::vector<std::string> names;
-    for (const auto& kv : face_data)
-        names.push_back(kv.first);
-    for (const auto& kv : edge_data)
-        if (!face_data.count(kv.first))
-            names.push_back(kv.first);
+    auto push_names = [&](const std::map<std::string, NDArray>& rMap) {
+        for (const auto& kv : rMap)
+            if (std::find(names.begin(), names.end(), kv.first) == names.end())
+                names.push_back(kv.first);
+    };
+    push_names(vol_data);
+    push_names(face_data);
+    push_names(edge_data);
+    std::sort(names.begin(), names.end());
     for (const std::string& name : names) {
+        const auto vit = vol_data.find(name);
         const auto fit = face_data.find(name);
         const auto eit = edge_data.find(name);
-        const NDArray& like = fit != face_data.end() ? fit->second : eit->second;
+        const NDArray& like = vit != vol_data.end()    ? vit->second
+                              : fit != face_data.end() ? fit->second
+                                                       : eit->second;
         std::vector<NDArray> blocks;
+        blocks.reserve(vol_blocks.size() + face_blocks.size() + 1);
+        for (const auto& rows : vol_blocks)
+            blocks.push_back(vit != vol_data.end() ? ug_take(vit->second, rows)
+                                                   : ug_padding(like, rows.size()));
         for (const auto& rows : face_blocks)
             blocks.push_back(fit != face_data.end() ? ug_take(fit->second, rows)
                                                     : ug_padding(like, rows.size()));
@@ -503,6 +605,11 @@ void ug_define_data(int Ncid, const std::string& rName, const std::string& rVarN
                     std::vector<std::pair<int, NDArray>>& rPending) {
     std::vector<int> dims = {LocDim};
     const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+    std::size_t loc_len = 0;
+    ug_check(nc_inq_dimlen(Ncid, LocDim, &loc_len), rVarName.c_str(), true);
+    if (rows != loc_len)
+        throw WriteError("meshio++: ugrid_nc: '" + rName + "' holds " + std::to_string(rows) +
+                         " rows, its " + rLocation + " dimension has " + std::to_string(loc_len));
     const std::size_t width = rows ? rArray.Size() / rows : 0;
     if (width != 1) {
         int comp = -1;
@@ -542,55 +649,74 @@ NDArray ug_concat(const std::vector<NDArray>& rParts) {
     return out;
 }
 
-}  // namespace
+int ug_volume_shape_code(const std::string& rType) {
+    if (rType == "tetra")
+        return 0;
+    if (rType == "wedge")
+        return 1;
+    if (rType == "hexahedron")
+        return 2;
+    if (rType == "pyramid")
+        return 3;
+    return -1;
+}
 
-void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
-    detail::LibraryLock lock;
-    std::vector<std::size_t> face_blocks, line_blocks;
-    std::size_t max_nodes = 0, num_faces = 0, num_edges = 0;
+struct UgWriteTopo {
+    int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1;
+    std::vector<std::size_t> mVolumeBlocks, mFaceBlocks, mLineBlocks;
+    std::size_t mNumPoints = 0;
+    std::size_t mNumBlocks = 0;
+};
+
+/// Define and write nodes, CRS, and volume/face/edge topology into an open NetCDF-4 file.
+UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
+    UgWriteTopo out;
+    out.mNumPoints = rMesh.NumPoints();
+    out.mNumBlocks = rMesh.NumCellBlocks();
+    std::size_t max_vol_nodes = 0, num_volumes = 0;
+    std::size_t max_face_nodes = 0, num_faces = 0, num_edges = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
         const std::string type = cb.Type();
-        if (type == "triangle" || type == "quad" || type == "polygon") {
-            face_blocks.push_back(b);
+        if (ug_volume_shape_code(type) >= 0) {
+            out.mVolumeBlocks.push_back(b);
+            num_volumes += cb.NumCells();
+            max_vol_nodes = std::max(max_vol_nodes, cb.NodesPerCell());
+        } else if (type == "triangle" || type == "quad" || type == "polygon") {
+            out.mFaceBlocks.push_back(b);
             num_faces += cb.NumCells();
             for (std::size_t r = 0; r < cb.NumCells(); ++r)
-                max_nodes = std::max(max_nodes, cb.IsRagged() ? cb.RowSize(r) : cb.NodesPerCell());
+                max_face_nodes =
+                    std::max(max_face_nodes, cb.IsRagged() ? cb.RowSize(r) : cb.NodesPerCell());
         } else if (type == "line") {
-            line_blocks.push_back(b);
+            out.mLineBlocks.push_back(b);
             num_edges += cb.NumCells();
         } else {
             throw WriteError("meshio++: ugrid_nc: a '" + type +
-                             "' block has no UGRID 1-D or 2-D topology; write triangles, quads, "
-                             "polygons and lines");
+                             "' block has no UGRID topology; write tetra/pyramid/wedge/"
+                             "hexahedron, triangles, quads, polygons and lines");
         }
     }
-    int ncid = -1;
-    ug_check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
-    struct Closer {
-        int mId;
-        ~Closer() { nc_close(mId); }
-    } closer{ncid};
     constexpr std::string_view conv = "CF-1.8 UGRID-1.0";
-    ug_check(nc_put_att_text(ncid, NC_GLOBAL, "Conventions", conv.size(), conv.data()),
+    ug_check(nc_put_att_text(Ncid, NC_GLOBAL, "Conventions", conv.size(), conv.data()),
              "Conventions", true);
     const std::size_t nn = rMesh.NumPoints();
-    int node_dim = -1, face_dim = -1, max_dim = -1, edge_dim = -1, two_dim = -1;
-    ug_check(nc_def_dim(ncid, "nmesh_node", nn, &node_dim), "def_dim", true);
+    int max_vol_dim = -1, max_face_dim = -1, two_dim = -1;
+    ug_check(nc_def_dim(Ncid, "nmesh_node", nn, &out.mNodeDim), "def_dim", true);
     const detail::DoubleView pv(rMesh.Points());
     const std::size_t pd = rMesh.PointDim();
-    bool with_z = false;
+    bool with_z = !out.mVolumeBlocks.empty();
     for (std::size_t i = 0; pd > 2 && i < nn && !with_z; ++i)
         with_z = pv[i * pd + 2] != 0.0;
     int topo = -1;
-    ug_check(nc_def_var(ncid, "mesh", NC_INT, 0, nullptr, &topo), "def_var", true);
+    ug_check(nc_def_var(Ncid, "mesh", NC_INT, 0, nullptr, &topo), "def_var", true);
     const auto text = [&](int Var, const char* pName, const std::string& rValue) {
-        ug_check(nc_put_att_text(ncid, Var, pName, rValue.size(), rValue.c_str()), pName, true);
+        ug_check(nc_put_att_text(Ncid, Var, pName, rValue.size(), rValue.c_str()), pName, true);
     };
     text(topo, "cf_role", "mesh_topology");
     text(topo, "long_name", "Topology data of the mesh");
-    const int tdim = face_blocks.empty() ? 1 : 2;
-    ug_check(nc_put_att_int(ncid, topo, "topology_dimension", NC_INT, 1, &tdim),
+    const int tdim = !out.mVolumeBlocks.empty() ? 3 : !out.mFaceBlocks.empty() ? 2 : 1;
+    ug_check(nc_put_att_int(Ncid, topo, "topology_dimension", NC_INT, 1, &tdim),
              "topology_dimension", true);
     text(topo, "node_coordinates",
          with_z ? "mesh_node_x mesh_node_y mesh_node_z" : "mesh_node_x mesh_node_y");
@@ -599,8 +725,8 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
         if (std::string(axis) == "z" && !with_z)
             break;
         int v = -1;
-        ug_check(nc_def_var(ncid, (std::string("mesh_node_") + axis).c_str(), NC_DOUBLE, 1,
-                            &node_dim, &v),
+        ug_check(nc_def_var(Ncid, (std::string("mesh_node_") + axis).c_str(), NC_DOUBLE, 1,
+                            &out.mNodeDim, &v),
                  "def_var", true);
         text(v, "standard_name", std::string("projection_") + axis + "_coordinate");
         coord_vars.push_back(v);
@@ -608,7 +734,7 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
     // The mesh's CRS as a CF grid_mapping variable the coordinates name.
     if (const std::string crs = detail::mesh_crs(rMesh); !crs.empty()) {
         int gm = -1;
-        ug_check(nc_def_var(ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
+        ug_check(nc_def_var(Ncid, "mesh_crs", NC_INT, 0, nullptr, &gm), "def_var", true);
         if (crs.find('[') != std::string::npos) {
             text(gm, "crs_wkt", crs);
         } else {
@@ -616,7 +742,7 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
             if (crs.rfind("EPSG:", 0) == 0) {
                 try {
                     const int code = std::stoi(crs.substr(5));
-                    ug_check(nc_put_att_int(ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
+                    ug_check(nc_put_att_int(Ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
                 } catch (const std::exception&) {
                 }
             }
@@ -624,93 +750,305 @@ void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
         for (const int v : coord_vars)
             text(v, "grid_mapping", "mesh_crs");
     }
-    int face_var = -1, edge_var = -1;
+    int vol_var = -1, shape_var = -1, face_var = -1, edge_var = -1;
     const int fill = -1, zero = 0;
-    if (!face_blocks.empty()) {
-        ug_check(nc_def_dim(ncid, "nmesh_face", num_faces, &face_dim), "def_dim", true);
-        ug_check(nc_def_dim(ncid, "nmesh_face_max_nodes", max_nodes, &max_dim), "def_dim", true);
-        const int fdims[2] = {face_dim, max_dim};
-        ug_check(nc_def_var(ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
-        ug_check(nc_def_var_fill(ncid, face_var, 0, &fill), "def_var_fill", true);
+    if (!out.mVolumeBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_volume", num_volumes, &out.mVolumeDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_volume_max_nodes", max_vol_nodes, &max_vol_dim), "def_dim",
+                 true);
+        const int vdims[2] = {out.mVolumeDim, max_vol_dim};
+        ug_check(nc_def_var(Ncid, "mesh_volume_nodes", NC_INT, 2, vdims, &vol_var), "def_var",
+                 true);
+        ug_check(nc_def_var_fill(Ncid, vol_var, 0, &fill), "def_var_fill", true);
+        text(vol_var, "cf_role", "volume_node_connectivity");
+        ug_check(nc_put_att_int(Ncid, vol_var, "start_index", NC_INT, 1, &zero), "start_index",
+                 true);
+        ug_check(nc_def_var(Ncid, "mesh_volume_shape_type", NC_INT, 1, &out.mVolumeDim, &shape_var),
+                 "def_var", true);
+        const int flag_vals[4] = {0, 1, 2, 3};
+        ug_check(nc_put_att_int(Ncid, shape_var, "flag_values", NC_INT, 4, flag_vals),
+                 "flag_values", true);
+        text(shape_var, "flag_meanings", "tetrahedron wedge hexahedron pyramid");
+        text(topo, "volume_node_connectivity", "mesh_volume_nodes");
+        text(topo, "volume_dimension", "nmesh_volume");
+        text(topo, "volume_shape_type", "mesh_volume_shape_type");
+    }
+    if (!out.mFaceBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_face", num_faces, &out.mFaceDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "nmesh_face_max_nodes", max_face_nodes, &max_face_dim), "def_dim",
+                 true);
+        const int fdims[2] = {out.mFaceDim, max_face_dim};
+        ug_check(nc_def_var(Ncid, "mesh_face_nodes", NC_INT, 2, fdims, &face_var), "def_var", true);
+        ug_check(nc_def_var_fill(Ncid, face_var, 0, &fill), "def_var_fill", true);
         text(face_var, "cf_role", "face_node_connectivity");
-        ug_check(nc_put_att_int(ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
+        ug_check(nc_put_att_int(Ncid, face_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
         text(topo, "face_node_connectivity", "mesh_face_nodes");
         text(topo, "face_dimension", "nmesh_face");
     }
-    if (!line_blocks.empty()) {
-        ug_check(nc_def_dim(ncid, "nmesh_edge", num_edges, &edge_dim), "def_dim", true);
-        ug_check(nc_def_dim(ncid, "Two", 2, &two_dim), "def_dim", true);
-        const int edims[2] = {edge_dim, two_dim};
-        ug_check(nc_def_var(ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
+    if (!out.mLineBlocks.empty()) {
+        ug_check(nc_def_dim(Ncid, "nmesh_edge", num_edges, &out.mEdgeDim), "def_dim", true);
+        ug_check(nc_def_dim(Ncid, "Two", 2, &two_dim), "def_dim", true);
+        const int edims[2] = {out.mEdgeDim, two_dim};
+        ug_check(nc_def_var(Ncid, "mesh_edge_nodes", NC_INT, 2, edims, &edge_var), "def_var", true);
         text(edge_var, "cf_role", "edge_node_connectivity");
-        ug_check(nc_put_att_int(ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
+        ug_check(nc_put_att_int(Ncid, edge_var, "start_index", NC_INT, 1, &zero), "start_index",
                  true);
         text(topo, "edge_node_connectivity", "mesh_edge_nodes");
         text(topo, "edge_dimension", "nmesh_edge");
     }
-
-    std::vector<std::pair<int, NDArray>> pending;
-    for (const std::string& name : rMesh.PointDataNames())
-        ug_define_data(ncid, name, ug_sanitize(name), "node", node_dim, rMesh.PointData(name),
-                       pending);
-    for (const std::string& name : rMesh.CellDataNames()) {
-        if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
-            continue;
-        std::vector<NDArray> fparts, eparts;
-        for (std::size_t b : face_blocks)
-            fparts.push_back(rMesh.CellData(name, b));
-        for (std::size_t b : line_blocks)
-            eparts.push_back(rMesh.CellData(name, b));
-        if (!fparts.empty())
-            ug_define_data(ncid, name, ug_sanitize(name), "face", face_dim, ug_concat(fparts),
-                           pending);
-        if (!eparts.empty())
-            ug_define_data(ncid, name, ug_sanitize(name) + (fparts.empty() ? "" : "_edge"), "edge",
-                           edge_dim, ug_concat(eparts), pending);
-    }
-    ug_check(nc_enddef(ncid), "enddef", true);
-
     for (std::size_t c = 0; c < coord_vars.size(); ++c) {
         std::vector<double> col(nn);
         for (std::size_t i = 0; i < nn; ++i)
             col[i] = c < pd ? pv[i * pd + c] : 0.0;
         if (nn)
-            ug_check(nc_put_var_double(ncid, coord_vars[c], col.data()), "put coordinates", true);
+            ug_check(nc_put_var_double(Ncid, coord_vars[c], col.data()), "put coordinates", true);
+    }
+    if (vol_var >= 0) {
+        std::vector<int> conn(num_volumes * max_vol_nodes, fill);
+        std::vector<int> shapes(num_volumes, 0);
+        std::size_t r0 = 0;
+        for (std::size_t b : out.mVolumeBlocks) {
+            const auto cb = rMesh.Cells(b);
+            const int code = ug_volume_shape_code(cb.Type());
+            const detail::Int64View cv(cb.Conn());
+            const std::size_t npc = cb.NodesPerCell();
+            for (std::size_t r = 0; r < cb.NumCells(); ++r, ++r0) {
+                shapes[r0] = code;
+                for (std::size_t k = 0; k < npc; ++k)
+                    conn[r0 * max_vol_nodes + k] = static_cast<int>(cv[r * npc + k]);
+            }
+        }
+        if (!conn.empty()) {
+            ug_check(nc_put_var_int(Ncid, vol_var, conn.data()), "put volumes", true);
+            ug_check(nc_put_var_int(Ncid, shape_var, shapes.data()), "put volume shapes", true);
+        }
     }
     if (face_var >= 0) {
-        std::vector<int> conn(num_faces * max_nodes, fill);
+        std::vector<int> conn(num_faces * max_face_nodes, fill);
         std::size_t r0 = 0;
-        for (std::size_t b : face_blocks) {
+        for (std::size_t b : out.mFaceBlocks) {
             const auto cb = rMesh.Cells(b);
             for (std::size_t r = 0; r < cb.NumCells(); ++r, ++r0) {
                 if (cb.IsRagged()) {
                     const auto row = cb.Row(r);
                     for (std::size_t k = 0; k < cb.RowSize(r); ++k)
-                        conn[r0 * max_nodes + k] = static_cast<int>(row[k]);
+                        conn[r0 * max_face_nodes + k] = static_cast<int>(row[k]);
                 } else {
                     const detail::Int64View cv(cb.Conn());
                     for (std::size_t k = 0; k < cb.NodesPerCell(); ++k)
-                        conn[r0 * max_nodes + k] = static_cast<int>(cv[r * cb.NodesPerCell() + k]);
+                        conn[r0 * max_face_nodes + k] =
+                            static_cast<int>(cv[r * cb.NodesPerCell() + k]);
                 }
             }
         }
         if (!conn.empty())
-            ug_check(nc_put_var_int(ncid, face_var, conn.data()), "put faces", true);
+            ug_check(nc_put_var_int(Ncid, face_var, conn.data()), "put faces", true);
     }
     if (edge_var >= 0) {
         std::vector<int> conn;
-        for (std::size_t b : line_blocks) {
+        for (std::size_t b : out.mLineBlocks) {
             const detail::Int64View cv(rMesh.Cells(b).Conn());
             for (std::size_t k = 0; k < rMesh.Cells(b).NumCells() * 2; ++k)
                 conn.push_back(static_cast<int>(cv[k]));
         }
         if (!conn.empty())
-            ug_check(nc_put_var_int(ncid, edge_var, conn.data()), "put edges", true);
+            ug_check(nc_put_var_int(Ncid, edge_var, conn.data()), "put edges", true);
+    }
+    return out;
+}
+
+}  // namespace
+
+void write_ugrid_nc(const std::string& rPath, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    int ncid = -1;
+    ug_check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
+    struct Closer {
+        int mId;
+        ~Closer() { nc_close(mId); }
+    } closer{ncid};
+    const UgWriteTopo topo = ug_write_topology(ncid, rMesh);
+
+    std::vector<std::pair<int, NDArray>> pending;
+    for (const std::string& name : rMesh.PointDataNames())
+        ug_define_data(ncid, name, ug_sanitize(name), "node", topo.mNodeDim, rMesh.PointData(name),
+                       pending);
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
+            continue;
+        std::vector<NDArray> vparts, fparts, eparts;
+        for (std::size_t b : topo.mVolumeBlocks)
+            vparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : topo.mFaceBlocks)
+            fparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : topo.mLineBlocks)
+            eparts.push_back(rMesh.CellData(name, b));
+        if (!vparts.empty())
+            ug_define_data(ncid, name, ug_sanitize(name), "volume", topo.mVolumeDim,
+                           ug_concat(vparts), pending);
+        if (!fparts.empty())
+            ug_define_data(ncid, name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"), "face",
+                           topo.mFaceDim, ug_concat(fparts), pending);
+        if (!eparts.empty())
+            ug_define_data(ncid, name,
+                           ug_sanitize(name) + ((vparts.empty() && fparts.empty()) ? "" : "_edge"),
+                           "edge", topo.mEdgeDim, ug_concat(eparts), pending);
     }
     for (const auto& [varid, data] : pending)
         if (data.Size() > 0)
             ug_check(nc_put_var(ncid, varid, data.Data()), "put data", true);
+}
+
+struct UgridNcSeriesWriter::Impl {
+    std::string mPath;
+    int mNcid = -1;
+    int mTimeDim = -1;
+    int mTimeVar = -1;
+    std::size_t mStep = 0;
+    bool mTopologyWritten = false;
+    UgWriteTopo mTopo;
+    std::map<std::string, int> mVars;
+
+    explicit Impl(std::string Path) : mPath(std::move(Path)) {}
+    ~Impl() { Close(); }
+
+    void Close() {
+        if (mNcid >= 0) {
+            detail::LibraryLock lock;
+            nc_close(mNcid);
+            mNcid = -1;
+        }
+    }
+
+    int GetOrDefineStepVar(const std::string& rName, const std::string& rVarName,
+                           const std::string& rLocation, int LocDim, const NDArray& rArray) {
+        const auto it = mVars.find(rVarName);
+        if (it != mVars.end())
+            return it->second;
+        std::vector<int> dims = {mTimeDim, LocDim};
+        const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+        const std::size_t width = rows ? rArray.Size() / rows : 0;
+        if (width != 1) {
+            int comp = -1;
+            ug_check(nc_def_dim(mNcid, ("n" + rVarName + "_comp").c_str(), width, &comp), "def_dim",
+                     true);
+            dims.push_back(comp);
+        }
+        int varid = -1;
+        ug_check(nc_def_var(mNcid, rVarName.c_str(), detail::nc::nc_type_of(rArray.Dtype()),
+                            static_cast<int>(dims.size()), dims.data(), &varid),
+                 rVarName.c_str(), true);
+        ug_check(nc_put_att_text(mNcid, varid, "mesh", 4, "mesh"), "mesh", true);
+        ug_check(nc_put_att_text(mNcid, varid, "location", rLocation.size(), rLocation.c_str()),
+                 "location", true);
+        if (rVarName != rName)
+            ug_check(nc_put_att_text(mNcid, varid, kUgNameAtt, rName.size(), rName.c_str()),
+                     kUgNameAtt, true);
+        mVars.emplace(rVarName, varid);
+        return varid;
+    }
+
+    void WriteStepSlice(int VarId, std::size_t Step, const NDArray& rArray) {
+        if (rArray.Size() == 0)
+            return;
+        const std::size_t rows = rArray.Shape().empty() ? 1 : rArray.Shape()[0];
+        const std::size_t width = rows ? rArray.Size() / rows : 0;
+        std::vector<std::size_t> start = {Step, 0};
+        std::vector<std::size_t> count = {1, rows};
+        if (width != 1) {
+            start.push_back(0);
+            count.push_back(width);
+        }
+        ug_check(nc_put_vara(mNcid, VarId, start.data(), count.data(), rArray.Data()),
+                 "put step data", true);
+    }
+};
+
+UgridNcSeriesWriter::UgridNcSeriesWriter(const std::string& rPath)
+    : mImpl(std::make_unique<Impl>(rPath)) {}
+
+UgridNcSeriesWriter::~UgridNcSeriesWriter() = default;
+UgridNcSeriesWriter::UgridNcSeriesWriter(UgridNcSeriesWriter&&) noexcept = default;
+UgridNcSeriesWriter& UgridNcSeriesWriter::operator=(UgridNcSeriesWriter&&) noexcept = default;
+
+void UgridNcSeriesWriter::WritePointsCells(const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    if (mImpl->mTopologyWritten)
+        throw WriteError("meshio++: ugrid_nc: WritePointsCells has already been called");
+    ug_check(nc_create(mImpl->mPath.c_str(), NC_CLOBBER | NC_NETCDF4, &mImpl->mNcid), "create",
+             true);
+    ug_check(nc_def_dim(mImpl->mNcid, "time", NC_UNLIMITED, &mImpl->mTimeDim), "def_dim time",
+             true);
+    ug_check(nc_def_var(mImpl->mNcid, "time", NC_DOUBLE, 1, &mImpl->mTimeDim, &mImpl->mTimeVar),
+             "def_var time", true);
+    ug_check(nc_put_att_text(mImpl->mNcid, mImpl->mTimeVar, "standard_name", 4, "time"),
+             "standard_name", true);
+    mImpl->mTopo = ug_write_topology(mImpl->mNcid, rMesh);
+    mImpl->mTopologyWritten = true;
+}
+
+void UgridNcSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    if (!mImpl->mTopologyWritten || mImpl->mNcid < 0)
+        throw WriteError("meshio++: ugrid_nc: call WritePointsCells before WriteData");
+    const std::size_t step = mImpl->mStep++;
+    ug_check(nc_put_var1_double(mImpl->mNcid, mImpl->mTimeVar, &step, &Time), "put time", true);
+    for (const std::string& name : rMesh.PointDataNames()) {
+        const NDArray& arr = rMesh.PointData(name);
+        const int vid =
+            mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "node", mImpl->mTopo.mNodeDim, arr);
+        mImpl->WriteStepSlice(vid, step, arr);
+    }
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (rMesh.CellDataNumBlocks(name) != mImpl->mTopo.mNumBlocks)
+            continue;
+        std::vector<NDArray> vparts, fparts, eparts;
+        for (std::size_t b : mImpl->mTopo.mVolumeBlocks)
+            vparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : mImpl->mTopo.mFaceBlocks)
+            fparts.push_back(rMesh.CellData(name, b));
+        for (std::size_t b : mImpl->mTopo.mLineBlocks)
+            eparts.push_back(rMesh.CellData(name, b));
+        if (!vparts.empty()) {
+            const NDArray arr = ug_concat(vparts);
+            const int vid = mImpl->GetOrDefineStepVar(name, ug_sanitize(name), "volume",
+                                                      mImpl->mTopo.mVolumeDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+        if (!fparts.empty()) {
+            const NDArray arr = ug_concat(fparts);
+            const int vid =
+                mImpl->GetOrDefineStepVar(name, ug_sanitize(name) + (vparts.empty() ? "" : "_face"),
+                                          "face", mImpl->mTopo.mFaceDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+        if (!eparts.empty()) {
+            const NDArray arr = ug_concat(eparts);
+            const int vid = mImpl->GetOrDefineStepVar(
+                name, ug_sanitize(name) + ((vparts.empty() && fparts.empty()) ? "" : "_edge"),
+                "edge", mImpl->mTopo.mEdgeDim, arr);
+            mImpl->WriteStepSlice(vid, step, arr);
+        }
+    }
+}
+
+void UgridNcSeriesWriter::WriteStep(double Time, const Mesh& rMesh) {
+    if (!mImpl->mTopologyWritten)
+        WritePointsCells(rMesh);
+    WriteData(Time, rMesh);
+}
+
+void UgridNcSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    WriteStep(Time, rMesh);
+}
+
+void UgridNcSeriesWriter::Finalize() {
+    Close();
+}
+
+void UgridNcSeriesWriter::Close() {
+    mImpl->Close();
 }
 
 }  // namespace meshioplusplus

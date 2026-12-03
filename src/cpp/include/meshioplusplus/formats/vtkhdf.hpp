@@ -71,6 +71,10 @@ enum class VtkhdfType {
     PolyData,
     PartitionedDataSetCollection,
     MultiBlockDataSet,
+    /// A regular lattice (`WholeExtent`, `Origin`, `Spacing`, `Direction`), as VTK's
+    /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
+    /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
+    ImageData,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */

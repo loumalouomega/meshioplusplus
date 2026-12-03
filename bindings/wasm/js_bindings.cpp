@@ -234,6 +234,7 @@
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
+#include "meshioplusplus/operations/bake_texture.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"
@@ -1940,6 +1941,10 @@ val exodus_info_to_val(const meshioplusplus::ExodusInfo& rInfo) {
     val out = val::object();
     out.set("format", std::string("exodus"));
     out.set("infoRecords", string_vec_to_val(rInfo.mInfoRecords));
+    val qa = val::array();
+    for (std::size_t k = 0; k < rInfo.mQaRecords.size(); ++k)
+        qa.set(k, string_vec_to_val({rInfo.mQaRecords[k].begin(), rInfo.mQaRecords[k].end()}));
+    out.set("qaRecords", qa);
     return out;
 }
 
@@ -2238,6 +2243,16 @@ val med_read_named_js(const std::string& rPath, const std::string& rName, int ti
 #else
         throw meshioplusplus::ReadError("MED requires HDF5");
 #endif
+    });
+}
+
+val openfoam_read_cloud_js(const std::string& rPath, const std::string& rCloud, int time_step,
+                           bool lenient) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::ReadOptions opts;
+        opts.mTimeStep = time_step;
+        opts.mLenient = lenient;
+        return mesh_to_val(meshioplusplus::read_openfoam_cloud(rPath, rCloud, opts));
     });
 }
 
@@ -10969,6 +10984,50 @@ val colorize_js(const val& rMeshObj, const val& rOptions) {
     });
 }
 
+val bake_texture_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::BakeTextureOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the bakeTexture options",
+                                {"array", "width", "height", "cmap", "vmin", "vmax", "component"});
+            if (rOptions.hasOwnProperty("array"))
+                o.mArray = rOptions["array"].as<std::string>();
+            if (rOptions.hasOwnProperty("width"))
+                o.mWidth = static_cast<std::int64_t>(rOptions["width"].as<double>());
+            if (rOptions.hasOwnProperty("height"))
+                o.mHeight = static_cast<std::int64_t>(rOptions["height"].as<double>());
+            if (rOptions.hasOwnProperty("cmap"))
+                o.mCmap = rOptions["cmap"].as<std::string>();
+            if (rOptions.hasOwnProperty("vmin"))
+                o.mVMin = rOptions["vmin"].as<double>();
+            if (rOptions.hasOwnProperty("vmax"))
+                o.mVMax = rOptions["vmax"].as<double>();
+            if (rOptions.hasOwnProperty("component"))
+                o.mComponent = static_cast<std::int64_t>(rOptions["component"].as<double>());
+        }
+        meshioplusplus::BakeTextureResult r =
+            meshioplusplus::bake_texture(val_to_mesh(rMeshObj), o);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        val img = val::global("Uint8ClampedArray").new_(static_cast<std::size_t>(r.mImage.Size()));
+        if (r.mImage.Size() > 0) {
+            img.call<void>("set", val(emscripten::typed_memory_view(r.mImage.Size(),
+                                                                    r.mImage.As<std::uint8_t>())));
+        }
+        out.set("image", img);
+        out.set("width", static_cast<double>(o.mWidth));
+        out.set("height", static_cast<double>(o.mHeight));
+        out.set("vmin", r.mVMin);
+        out.set("vmax", r.mVMax);
+        out.set("coveredPixels", static_cast<double>(r.mCoveredPixels));
+        val warns = val::array();
+        for (const std::string& w : r.mWarnings)
+            warns.call<void>("push", w);
+        out.set("warnings", warns);
+        return out;
+    });
+}
+
 // thickness (roadmap 3.1.4): wall thickness or clearance per facet by a ray
 // along its normal; options {other, direction ("auto" | "inward" |
 // "outward"), maxDistance, threshold, region, regionOther}, all optional.
@@ -12097,6 +12156,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("readMesh", &read_mesh);
     emscripten::function("medMeshNames", &med_mesh_names_js);
     emscripten::function("readMedNamed", &med_read_named_js);
+    emscripten::function("readOpenfoamCloud", &openfoam_read_cloud_js);
     emscripten::function("writeMedMulti", &med_write_multi_js);
     emscripten::function("readMeshSelective", &read_mesh_selective);
     emscripten::function("readMetadata", &read_metadata_js);
@@ -12245,6 +12305,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("deviationRegions", &deviation_regions_js);
     emscripten::function("exaggerate", &exaggerate_js);
     emscripten::function("colorize", &colorize_js);
+    emscripten::function("bakeTexture", &bake_texture_js);
     emscripten::function("tetrahedralize", &tetrahedralize_js);
     emscripten::function("hasNetgen", &has_netgen_js);
     emscripten::function("hasMmg", &has_mmg_js);

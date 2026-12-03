@@ -1,13 +1,13 @@
-# LAS — ASPRS point clouds (`.las`)
+# LAS / LAZ — ASPRS point clouds (`.las`, `.laz`)
 
-The ASPRS LAS format airborne and mobile laser scanners write, versions 1.2 to 1.4 and point formats 0 to 10 (roadmap 2.4.6.1). Both engines read and write it natively (`formats/las.cpp`, `meshioplusplus.las`), and they write the same bytes. LAZ (compressed LAS) needs LASzip and is refused by name.
+The ASPRS LAS format airborne and mobile laser scanners write, versions 1.2 to 1.4 and point formats 0 to 10 (roadmap 2.4.6.1). Both engines read and write uncompressed `.las` natively (`formats/las.cpp`, `meshioplusplus.las`), and they write the same bytes. Compressed `.laz` (roadmap 2.4.6.2) is supported through `lazperf` (`-DMESHIOPLUSPLUS_WITH_LAZ=ON`) in the C++ core and `laspy[lazrs]` (`pip install 'meshioplusplus[laz]'`) in Python.
 
 | | |
 |---|---|
-| **Format name** | `las` |
-| **Extensions** | `.las` |
-| **Read / Write** | ✓ / ✓ (LAS 1.4, point formats 6 to 8) |
-| **Extra dependencies** | — |
+| **Format name** | `las`, `laz` |
+| **Extensions** | `.las`, `.laz` |
+| **Read / Write** | ✓ / ✓ (LAS 1.4, point formats 6 to 8; LAZ optional) |
+| **Extra dependencies** | None for `.las`; `lazperf` (core) or `laspy[lazrs]` (Python) for `.laz` |
 
 ## Reading
 

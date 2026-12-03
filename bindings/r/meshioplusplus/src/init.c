@@ -30,6 +30,7 @@ extern SEXP R_mio_write_gltf(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_mesh_names(SEXP);
 extern SEXP R_mio_med_read_named(SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_openfoam_read_cloud(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_write_multi(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_read_metadata(SEXP, SEXP);
 extern SEXP R_mio_num_points(SEXP);
@@ -229,6 +230,7 @@ extern SEXP R_mio_deviation(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP
 extern SEXP R_mio_deviation_regions(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_exaggerate(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_colorize(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_bake_texture(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_project_to_cad(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_meshes_equal(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_diff(SEXP, SEXP, SEXP, SEXP, SEXP);
@@ -350,6 +352,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_convert, 4),
                                               CALLDEF(R_mio_med_mesh_names, 1),
                                               CALLDEF(R_mio_med_read_named, 4),
+                                              CALLDEF(R_mio_openfoam_read_cloud, 4),
                                               CALLDEF(R_mio_med_write_multi, 4),
                                               CALLDEF(R_mio_read_metadata, 2),
                                               CALLDEF(R_mio_num_points, 1),
@@ -526,6 +529,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_deviation_regions, 5),
                                               CALLDEF(R_mio_exaggerate, 5),
                                               CALLDEF(R_mio_colorize, 9),
+                                              CALLDEF(R_mio_bake_texture, 8),
                                               CALLDEF(R_mio_project_to_cad, 6),
                                               CALLDEF(R_mio_meshes_equal, 5),
                                               CALLDEF(R_mio_diff, 5),

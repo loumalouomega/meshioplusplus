@@ -206,3 +206,21 @@ TEST(MeditVertexVectors, NormalsAndTangentsCoexistAndOutOfRangeIsRefused) {
                      "Normals\n1\n0 0 1\n\nNormalAtVertices\n1\n1 9\n", "bad_normal")),
                  meshioplusplus::ReadError);
 }
+
+TEST(MeditVertexVectors, BinaryWritesAndReadsThemBack) {
+    const Mesh mesh = meshioplusplus::read_medit(medit_vertex_vectors_file(
+        "Normals\n1\n0 0 1\n\nNormalAtVertices\n2\n1 1\n3 1\n\nTangents\n1\n1 0 "
+        "0\n\nTangentAtVertices\n1\n2 1\n",
+        "binary"));
+    const auto out = std::filesystem::temp_directory_path() / "medit_vertex_vectors_out.meshb";
+    meshioplusplus::write_medit_binary(out.string(), mesh);
+    const Mesh back = meshioplusplus::read_medit_binary(out.string());
+    for (const char* key : {"medit:normal", "medit:tangent"}) {
+        ASSERT_TRUE(back.HasPointData(key)) << key;
+        const double* a = mesh.PointData(key).As<double>();
+        const double* b = back.PointData(key).As<double>();
+        for (std::size_t i = 0; i < 9; ++i)
+            EXPECT_TRUE(a[i] == b[i] || (std::isnan(a[i]) && std::isnan(b[i]))) << key << i;
+    }
+    EXPECT_TRUE(std::isnan(back.PointData("medit:normal").As<double>()[3]));  // vertex 2
+}

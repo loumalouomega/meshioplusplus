@@ -61,6 +61,7 @@ def read_buffer(f, is_ascii: bool, data_size):
     bounding_entities = None
     cell_sets = {}
     periodic = None
+    point_params = None
     while True:
         # fast-forward over blank lines
         line, is_eof = _fast_forward_over_blank_lines(f)
@@ -79,7 +80,9 @@ def read_buffer(f, is_ascii: bool, data_size):
             # The information is passed to the processing of elements.
             physical_tags, bounding_entities = _read_entities(f, is_ascii, data_size)
         elif environ == "Nodes":
-            points, point_tags, point_entities = _read_nodes(f, is_ascii, data_size)
+            points, point_tags, point_entities, point_params = _read_nodes(
+                f, is_ascii, data_size
+            )
         elif environ == "Elements":
             cells, cell_tags, cell_sets = _read_elements(
                 f,
@@ -125,6 +128,8 @@ def read_buffer(f, is_ascii: bool, data_size):
 
     # Add node entity information to the point data
     point_data.update({"gmsh:dim_tags": point_entities})
+    if point_params is not None:
+        point_data["gmsh:parametric"] = point_params
 
     periodic = _remap_periodic(periodic, point_tags + 1)
     return Mesh(
@@ -182,6 +187,7 @@ def _read_nodes(f, is_ascii: bool, data_size):
     points = np.empty((total_num_nodes, 3), dtype=float)
     tags = np.empty(total_num_nodes, dtype=int)
     dim_tags = np.empty((total_num_nodes, 2), dtype=int)
+    params = None  # gmsh:parametric, when a node block is parametric
 
     # To save the entity block id for each node, initialize an array here,
     # populate it with num_nodes
@@ -189,8 +195,13 @@ def _read_nodes(f, is_ascii: bool, data_size):
     for _ in range(num_entity_blocks):
         # entityDim(int) entityTag(int) parametric(int) numNodes(size_t)
         dim, entity_tag, parametric = fromfile(f, c_int, 3)
-        if parametric != 0:
-            raise ReadError("parametric nodes not implemented")
+        if parametric not in (0, 1):
+            raise ReadError("Gmsh: a node block's parametric flag is not 0 or 1")
+        # A parametric node carries as many parameters as its entity's dimension
+        # (u on a curve, u v on a surface, u v w in a volume).
+        nparam = int(dim) if parametric else 0
+        if nparam > 3:
+            raise ReadError("Gmsh: node entity dimension outside 0..3")
         num_nodes = int(fromfile(f, c_size_t, 1)[0])
 
         # From <http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>:
@@ -205,7 +216,14 @@ def _read_nodes(f, is_ascii: bool, data_size):
 
         # Store the point densely and in the order in which they appear in the file.
         # x(double) y(double) z(double) (* numNodes)
-        points[ixx] = fromfile(f, c_double, num_nodes * 3).reshape((num_nodes, 3))
+        record = fromfile(f, c_double, num_nodes * (3 + nparam)).reshape(
+            (num_nodes, 3 + nparam)
+        )
+        points[ixx] = record[:, :3]
+        if nparam:
+            if params is None:
+                params = np.full((total_num_nodes, 3), np.nan)
+            params[ixx, :nparam] = record[:, 3:]
 
         # Entity tag and entity dimension of the nodes. Stored as point-data.
         dim_tags[ixx, 0] = dim
@@ -214,7 +232,7 @@ def _read_nodes(f, is_ascii: bool, data_size):
 
     _fast_forward_to_end_block(f, "Nodes")
 
-    return points, tags, dim_tags
+    return points, tags, dim_tags, params
 
 
 def _read_elements(

@@ -81,6 +81,7 @@ Core-private: no installed header names them, so they change freely. The general
 | Header | Contents |
 | --- | --- |
 | `math_utils.hpp`, `geometry_utils.hpp`, `bounding_box_utils.hpp` | The Kratos-style utility classes `MathUtils` (including `SolveSymmetric3`, non-symmetric Cramer `Solve3`, `MIO_ALWAYS_INLINE` cofactor inverse `Invert3x3`, `PackTensor3x3`, and the order statistics `MedianUpper`, `QuantileNearest` and `PercentileLinear`), `GeometryUtils` (with `PointInPolygon2D`, `TetDihedralAnglesDeg`, `TriangleVertexRings`, `QuadScaledJacobian` and `ClosedSurfaceVolume`), `BoundingBoxUtils` (including `Empty`, infinity-seeded `FromPointsOrEmpty`, and the flat `FlatBox` form with `EmptyFlat`, `ExpandAxis` and `MergeFlat` for chunked reductions) ([kernels](./geometry_kernels.md)). |
+| `merge_by_global_id.hpp` | `merge_by_global_id`: the pieces of a decomposed file merged into one mesh by `global:node_id`/`global:cell_id` (identity where a piece has none): points in ascending global id, cells grouped by (type, first cell region) in ascending global id, `partition:part`, regions remapped and unioned. The Nemesis family read uses it; its Python twin is `_merge_by_global_id.py` ([ghosts](./ghosts.md)). |
 | `cgns_units.hpp` | The SIDS units of a CGNS `DataArray_t` and `FieldUnit`: `cgns_unit_from_sids` (exponents, additional exponents, conversion scale and named units to a unit), `cgns_sids_exponents`/`cgns_sids_additional` and the SIDS unit factors; shared by the raw HDF5 and cgnslib readers ([CGNS](./formats/cgns.md#field-units)). |
 | `append_series.hpp` | `detail::append_series_write_step`: shared first-step write and subsequent-step scratch-extract-append loop for single-mesh series writers (`gmsh`, `unv`). |
 | `integer_precision.hpp` | `warn_integer_precision(format, mesh)`: the once-per-array warning that a format with no integer data field (EnSight, FRD, GiD, glTF, Marc T19, the Radioss and XPLT animations, CAE) stores an integer array above 2**24 as floating point; called by the registry's writers and by `registry_write_ex`, with the Python twin `_helpers._warn_integer_precision` ([integer widths](./id_widths.md)). |
@@ -148,6 +149,7 @@ Under `src/python/meshioplusplus/`.
 
 | Module | Contents |
 | --- | --- |
+| `_merge_by_global_id.py` | `merge_by_global_id`, the twin of `detail/merge_by_global_id.hpp`. |
 | `_units.py` | `field_unit`/`set_field_unit`, `field_unit_from_text`/`field_unit_name` (the Python twins of `units.hpp`'s `field_unit_from_text` and `field_unit_name`, over `_UNIT_TABLE`, which `test_units_table.py` holds to the core's), the length-unit tables and `mesh_crs`/`set_mesh_crs`; the Selafin, MED and CGNS twins read and write units through them. |
 | `_helpers.py` | Format dispatch and registration (`register_format`, `read`, `write`, extension lookup), and `_warn_integer_precision`, the Python twin of `integer_precision.hpp`. |
 | `_fallback.py` | Whether a declined C++ fast path may fall back to its Python twin: `core_declined`, `core_op_declined`; `MESHIOPLUSPLUS_STRICT_CORE=1` makes every fallback an error. |

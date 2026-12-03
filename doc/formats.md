@@ -46,7 +46,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`gifti`](./formats/gifti.md) | `.gii` | ✓ | ✓ | — | [1/8 cells · data P](./conformance.md#gifti) |
 | [`gltf`](./formats/gltf.md) | `.glb`, `.gltf` | ✓ | ✓ | — | [3/8 cells · data P · regions C](./conformance.md#gltf) |
 | [`gmsh` / `gmsh22`](./formats/gmsh.md) | `.msh` | ✓ | ✓ | — | [8/8 cells · data PCF · regions C](./conformance.md#gmsh) |
-| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [3/8 cells · data P](./conformance.md#h5m) |
+| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC](./conformance.md#h5m) |
 | [`hmf`](./formats/hmf.md) | `.hmf` | ✓ | ✓ | `h5py` | [8/8 cells · data PC](./conformance.md#hmf) |
 | [`iges`](./formats/iges.md) | `.igs`, `.iges` | ✓ (OpenCASCADE) | — | OpenCASCADE | [read-only](./conformance.md#iges) |
 | [`ip`](./formats/ip.md) | `.ip` | ✓ | ✓ | — | [0/8 cells · data P](./conformance.md#ip) |
@@ -100,7 +100,10 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`tikz`](./formats/tikz.md) | `.tikz` | ✓ (2-D drawing) | ✓ | — | [3/8 cells · no data](./conformance.md#tikz) |
 | [`triangle`](./formats/triangle.md) | `.node` / `.ele` / `.poly` | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#triangle) |
 | [`ugrid`](./formats/ugrid.md) | `.ugrid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#ugrid) |
-| [`ugrid_nc`](./formats/ugrid_nc.md) | `.nc` | ✓ (UGRID 1-D/2-D topologies, data by location, time steps) | ✓ | netCDF (core), `netCDF4` (Python) | [3/8 cells · data PC](./conformance.md#ugrid-nc) |
+| [`ugrid_nc`](./formats/ugrid_nc.md) | `.nc` | ✓ (UGRID 1-D/2-D/3-D topologies, data by location, time steps) | ✓ | netCDF (core), `netCDF4` (Python) | [3/8 cells · data PC](./conformance.md#ugrid-nc) |
+| [`pyfr`](./formats/pyfr.md) | `.pyfrm` | ✓ (PyFR shape points, `bcon_*` side regions, companion `.pyfrs` solutions) | ✓ | HDF5 (core), `h5py` (Python) | [6/8 cells · no data · regions S](./conformance.md#pyfr) |
+| [`nek5000`](./formats/nek5000.md) | `.re2`, `.fld` | ✓ (`.re2` `#v002`/`#v004` meshes + side BCs; `#std` `.fld` spectral-element fields) | ✓ | — | [fails](./conformance.md#nek5000) |
+| [`e57`](./formats/e57.md) | `.e57` | ✓ (multi-scan `data3D` with pose, intensity & RGB) | ✓ | `libE57Format` (core), `pye57` (Python) | [1/8 cells · no data](./conformance.md#e57) |
 | [`unv`](./formats/unv.md) | `.unv`, `.uff` | ✓ | ✓ | — | [7/8 cells · data PC · regions CP](./conformance.md#unv) |
 | [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data](./conformance.md#usd) |
 | [`vti`](./formats/vti.md) | `.vti` | ✓ | ✓ | — | [fails](./conformance.md#vti) |

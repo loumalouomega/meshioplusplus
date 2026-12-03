@@ -57,7 +57,8 @@ def write(
     """Write a static VTKHDF file (C++ core when built with HDF5, h5py fallback).
 
     ``dataset_type`` is ``"UnstructuredGrid"`` (default), ``"PolyData"``,
-    ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``; ``version`` is
+    ``"ImageData"`` (a mesh that is a lattice), ``"PartitionedDataSetCollection"``
+    or ``"MultiBlockDataSet"``; ``version`` is
     ``None`` (the oldest version covering the content) or ``(major, minor)``.
     """
     if _HAS_HDF5 and compression in (None, "gzip") and not is_buffer(filename, "w"):

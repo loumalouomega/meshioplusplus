@@ -29,6 +29,7 @@ meshioplusplus convert [options] INFILE OUTFILE
 | `--input-format FORMAT` | `-i` | Force input format (skip extension detection) |
 | `--output-format FORMAT` | `-o` | Force output format |
 | `--ascii` | `-a` | Write ASCII variant (default: binary where available) |
+| `--compression gzip` | | Gzip every file of an OpenFOAM case (`points.gz`, `faces.gz`, ..., as `writeCompression on` does; [OpenFOAM](formats/openfoam.md#compressed-cases)); any other output format, a sequence, and `--appended` are errors. Combines with `--ascii` |
 | `--appended` | | Write a `.vtu`'s arrays as raw binary in one `<AppendedData>` section, no base64 (see [VTU](formats/vtu.md)); any other output format is an error (a series output such as `.pvd`/`.pvtu`/`.pvtp` included, since its pieces are not named `vtu`), and it is mutually exclusive with `--ascii` |
 | `--float-format FMT` | `-f` | Float format string for ASCII output (default: `.16e`) |
 | `--sets-to-int-data` | `-s` | Convert point/cell sets to integer data arrays |

@@ -22,7 +22,9 @@ from meshioplusplus._helpers import (
 )
 
 # Native registry keys that Python spells differently.
-_NATIVE_ALIASES = {"ansysinp": "ansysInp", "dolfin": "dolfin-xml"}
+# The native registry names the compressed writer `laz`; Python writes `.laz`
+# through its `las` writer, which routes that suffix to the same LAZ output.
+_NATIVE_ALIASES = {"ansysinp": "ansysInp", "dolfin": "dolfin-xml", "laz": "las"}
 # Python picks among ".msh"'s writers by the mesh's tags (_pick_best_format);
 # with no mesh in hand it takes the first, and the native default is gmsh.
 _KNOWN_DIVERGENCE = {".msh"}

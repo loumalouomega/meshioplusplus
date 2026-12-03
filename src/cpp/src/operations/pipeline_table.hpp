@@ -137,6 +137,7 @@ inline const std::vector<PipeOpSpec>& pipe_op_table() {
         {"Exaggerate", {"Field", "Scale", "Clamp", "SmoothFraction"}},
         {"Colorize",
          {"Field", "Cmap", "VMin", "VMax", "Symmetric", "Steps", "NanColor", "Component"}},
+        {"BakeTexture", {"Array", "Width", "Height", "Cmap", "VMin", "VMax", "Component"}},
         {"Snapshot",
          {"Path", "Width", "Height", "Supersample", "Cols", "Rows", "Encoding", "ColorDepth",
           "PngCompress", "View", "Azimuth", "Elevation", "Roll", "Perspective", "Fov", "Zoom",
