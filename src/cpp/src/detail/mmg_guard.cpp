@@ -50,8 +50,8 @@ MmgSavedHandler* mmg_saved(unsigned char* pStorage) {
 
 }  // namespace
 
-std::mutex& mmg_mutex() {
-    static std::mutex sMutex;
+AnnotatedMutex& mmg_mutex() {
+    static AnnotatedMutex sMutex;
     return sMutex;
 }
 

@@ -8613,7 +8613,7 @@ PYBIND11_MODULE(_core, m) {
             out["max_size"] = r.mMaxSize;
             return out;
         },
-        py::arg("mesh"), py::arg("error_array") = "error:zz", py::arg("target_error"),
+        py::arg("mesh"), py::arg("error_array") = "error:zz", py::arg("target_error") = 0.0,
         py::arg("order") = 1.0, py::arg("min_size") = 0.0, py::arg("max_size") = 0.0,
         py::arg("output") = "size", py::arg("overwrite") = false);
 

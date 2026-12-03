@@ -2754,6 +2754,27 @@ def test_wraps_names_are_real_public_api():
         assert not stale, f"tool '{name}' claims unknown API names: {stale}"
 
 
+def test_mcp_parity_matches_python_api_dump():
+    """Verify TOOL_REGISTRY + _NOT_TOOLS covers every public function in tools/api/python_api.json (roadmap 3.13.3)."""
+    api_path = (
+        pathlib.Path(__file__).resolve().parents[2]
+        / "tools"
+        / "api"
+        / "python_api.json"
+    )
+    dump = json.loads(api_path.read_text(encoding="utf-8"))
+    public_funcs = {
+        name for name, meta in dump["names"].items() if meta.get("kind") == "function"
+    }
+    covered = set()
+    for spec in TOOL_REGISTRY.values():
+        covered.update(spec["wraps"])
+    missing = sorted(public_funcs - covered - _NOT_TOOLS)
+    assert (
+        not missing
+    ), f"functions in tools/api/python_api.json missing from MCP TOOL_REGISTRY/_NOT_TOOLS: {missing}"
+
+
 def test_registry_entries_are_wellformed():
     for name, spec in TOOL_REGISTRY.items():
         assert callable(spec["fn"]), name

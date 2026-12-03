@@ -82,3 +82,92 @@ def test_elset(tmp_path):
     for k, v in mesh_ref.cell_sets.items():
         for ic in range(len(mesh_ref.cells)):
             assert np.allclose(v[ic], mesh.cell_sets[k][ic])
+
+
+@pytest.mark.parametrize(
+    "mesh",
+    [
+        helpers.empty_mesh,
+        helpers.tri_mesh,
+        helpers.triangle6_mesh,
+        helpers.quad_mesh,
+        helpers.quad8_mesh,
+        helpers.tri_quad_mesh,
+        helpers.tet_mesh,
+        helpers.tet10_mesh,
+        helpers.hex_mesh,
+        helpers.hex20_mesh,
+    ],
+)
+def test_python_twin_roundtrip(mesh, tmp_path):
+    """Directly exercise _abaqus.py even when the C++ _core extension is present (roadmap 3.11.5)."""
+    from meshioplusplus.abaqus import _abaqus
+
+    helpers.write_read(tmp_path, _abaqus.write, _abaqus.read, mesh, 1.0e-15)
+
+
+@pytest.mark.parametrize(
+    "filename, ref_sum, ref_num_cells, ref_num_cell_sets",
+    [
+        ("UUea.inp", 4950.0, 50, 10),
+        ("nle1xf3c.inp", 32.215275528, 12, 3),
+        ("element_elset.inp", 6.0, 2, 3),
+        ("wInclude_main.inp", 1.5, 2, 1),
+    ],
+)
+def test_python_twin_reference_files(
+    filename, ref_sum, ref_num_cells, ref_num_cell_sets
+):
+    from meshioplusplus.abaqus import _abaqus
+
+    this_dir = pathlib.Path(__file__).resolve().parent
+    path = this_dir / "meshes" / "abaqus" / filename
+    mesh = _abaqus.read(path)
+    assert np.isclose(np.sum(mesh.points), ref_sum)
+    assert sum(len(cells.data) for cells in mesh.cells) == ref_num_cells
+    assert len(mesh.cell_sets) == ref_num_cell_sets
+
+
+def test_python_twin_nset_elset_generate_and_buffers(tmp_path):
+    import io
+
+    from meshioplusplus.abaqus import _abaqus
+
+    deck = """*HEADING
+Test deck
+** comment line
+*NODE
+1, 0.0, 0.0, 0.0
+2, 1.0, 0.0, 0.0
+3, 0.0, 1.0, 0.0
+4, 1.0, 1.0, 0.0
+*ELEMENT, TYPE=S3, ELSET=TRIS
+10, 1, 2, 3
+11, 2, 4, 3
+*NSET, NSET=EXPLICIT_NODES
+1, 2, 3
+*NSET, NSET=GEN_NODES, GENERATE
+1, 4, 1
+*ELSET, ELSET=GEN_ELEMS, GENERATE
+10, 11, 1
+*END
+"""
+    inp = tmp_path / "deck.inp"
+    inp.write_text(deck, encoding="utf-8")
+    mesh = _abaqus.read(inp)
+    assert len(mesh.points) == 4
+    assert len(mesh.cells) == 1
+    assert mesh.cells[0].type == "triangle"
+    assert len(mesh.cells[0].data) == 2
+    assert "EXPLICIT_NODES" in mesh.point_sets
+    assert "GEN_NODES" in mesh.point_sets
+    assert "TRIS" in mesh.cell_sets
+    assert "GEN_ELEMS" in mesh.cell_sets
+
+    # Write through buffer and read back through buffer
+    buf = io.StringIO()
+    _abaqus.write(buf, mesh)
+    buf.seek(0)
+    mesh2 = _abaqus.read_buffer(buf)
+    assert np.allclose(mesh2.points, mesh.points)
+    assert len(mesh2.cells[0].data) == 2

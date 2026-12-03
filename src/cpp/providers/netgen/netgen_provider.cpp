@@ -40,6 +40,7 @@ namespace nglib {
 }  // namespace nglib
 
 // Project includes
+#include "../../src/detail/thread_annotations.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "netgen_provider.hpp"
 
@@ -53,8 +54,8 @@ namespace meshioplusplus {
 namespace {
 
 // nglib's state is global: one call at a time, and one Ng_Init.
-std::mutex& netgen_mutex() {
-    static std::mutex m;
+detail::AnnotatedMutex& netgen_mutex() {
+    static detail::AnnotatedMutex m;
     return m;
 }
 
@@ -68,7 +69,7 @@ struct NgMeshGuard {
 };
 
 TetMeshRegionResult netgen_mesh_region(const TetMeshRegionRequest& rRequest) {
-    std::lock_guard<std::mutex> lock(netgen_mutex());
+    const detail::AnnotatedLockGuard<detail::AnnotatedMutex> lock(netgen_mutex());
     static std::once_flag s_init;
     std::call_once(s_init, [] { nglib::Ng_Init(); });
 

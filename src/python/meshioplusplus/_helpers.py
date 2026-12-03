@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import logging
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence, Union
 
@@ -31,12 +32,14 @@ from ._format_table import (
 from ._mesh import CellBlock, Mesh
 
 _LOG = logging.getLogger("meshioplusplus")
+_REGISTRY_LOCK = threading.RLock()
 
 
 def _load_format(module: str) -> None:
     """Import one format subpackage, which registers its formats (once)."""
-    if f"{__package__}.{module}" not in sys.modules:
-        importlib.import_module(f".{module}", __package__)
+    with _REGISTRY_LOCK:
+        if f"{__package__}.{module}" not in sys.modules:
+            importlib.import_module(f".{module}", __package__)
 
 
 def _ensure_plugins() -> None:
@@ -44,19 +47,21 @@ def _ensure_plugins() -> None:
     entry points, roadmap 7.1.3) on the first use of the registry."""
     from ._plugins import _format_state, load_format_plugins
 
-    if not _format_state["done"]:
-        load_format_plugins()  # type: ignore[no-untyped-call]
+    with _REGISTRY_LOCK:
+        if not _format_state["done"]:
+            load_format_plugins()  # type: ignore[no-untyped-call]
 
 
 def _load_all() -> None:
     """Import every format subpackage in the static table (``_format_table``)."""
     global _ALL_LOADED
-    _ensure_plugins()
-    if _ALL_LOADED:
-        return
-    for module in ALL_MODULES:
-        _load_format(module)
-    _ALL_LOADED = True
+    with _REGISTRY_LOCK:
+        _ensure_plugins()
+        if _ALL_LOADED:
+            return
+        for module in ALL_MODULES:
+            _load_format(module)
+        _ALL_LOADED = True
 
 
 _ALL_LOADED = False
@@ -239,32 +244,34 @@ def register_format(
 ) -> None:
     # ``dict`` methods throughout: a registry read through its own methods would
     # import every format, and this runs while one is being imported.
-    for ext in extensions:
-        if not dict.__contains__(extension_to_filetypes, ext):
-            extension_to_filetypes[ext] = []
-        names = dict.__getitem__(extension_to_filetypes, ext)
-        names.append(format_name)
-        order = _EXTENSION_PRIORITY.get(ext)
-        if order is not None and len(names) > 1:
-            # Stable, so formats outside the pin keep their arrival order.
-            names.sort(key=lambda n: order.index(n) if n in order else len(order))
+    with _REGISTRY_LOCK:
+        for ext in extensions:
+            if not dict.__contains__(extension_to_filetypes, ext):
+                extension_to_filetypes[ext] = []
+            names = dict.__getitem__(extension_to_filetypes, ext)
+            names.append(format_name)
+            order = _EXTENSION_PRIORITY.get(ext)
+            if order is not None and len(names) > 1:
+                # Stable, so formats outside the pin keep their arrival order.
+                names.sort(key=lambda n: order.index(n) if n in order else len(order))
 
-    if reader is not None:
-        reader_map[format_name] = reader
+        if reader is not None:
+            reader_map[format_name] = reader
 
-    dict.update(_writer_map, writer_map)
+        dict.update(_writer_map, writer_map)
 
 
 def deregister_format(format_name: str) -> None:
-    for value in extension_to_filetypes.values():
-        if format_name in value:
-            value.remove(format_name)
+    with _REGISTRY_LOCK:
+        for value in extension_to_filetypes.values():
+            if format_name in value:
+                value.remove(format_name)
 
-    if format_name in reader_map:
-        reader_map.pop(format_name)
+        if format_name in reader_map:
+            reader_map.pop(format_name)
 
-    if format_name in _writer_map:
-        _writer_map.pop(format_name)
+        if format_name in _writer_map:
+            _writer_map.pop(format_name)
 
 
 def _filetypes_from_path(path: Path) -> list[str]:

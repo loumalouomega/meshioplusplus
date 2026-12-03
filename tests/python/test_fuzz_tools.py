@@ -94,6 +94,15 @@ def test_oss_fuzz_build_publishes_registry_targets(tmp_path, list_fails, fuzz_sh
         "meshioplusplus_fuzz_mesh_cad_surface": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_triangulate_polygon_2d": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_adapt_volume": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_roundtrip": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_pipeline_json": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_c_api": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_clean": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_repair": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_convert_cells": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_decimate": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_extract_surface": "#!/bin/sh\nexit 0\n",
+        "meshioplusplus_fuzz_op_tetrahedralize": "#!/bin/sh\nexit 0\n",
         "meshioplusplus_fuzz_replay": (
             "#!/bin/sh\nexit 1\n"
             if list_fails

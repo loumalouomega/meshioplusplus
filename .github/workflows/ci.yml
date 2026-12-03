@@ -2325,6 +2325,12 @@ jobs:
         if: steps.lfs.outputs.available != 'false'
         run: pytest tests/python/ --codeblocks
 
+      - name: Verify installed package typing (mypy --strict, roadmap 3.7)
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
+        run: |
+          pip install --quiet mypy
+          mypy --strict tests/python/typing/usage.py
+
   # --------------------------------------------------------------------------
   # Coverage for BOTH layers, in one job so a single lcov capture sees the C++
   # core as exercised by the GoogleTest binary AND by the Python test-suite
