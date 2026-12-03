@@ -419,8 +419,9 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         }
         std::map<std::string, std::vector<std::size_t>> by_type;
         for (std::size_t r = 0; r < vols.size(); ++r) {
-            const std::optional<int> code =
-                shape_codes.empty() ? std::nullopt : std::optional<int>(shape_codes[r]);
+            std::optional<int> code;
+            if (!shape_codes.empty())
+                code.emplace(shape_codes[r]);
             const std::string ctype = ug_volume_cell_type(vols[r].size(), code, r);
             by_type[ctype].push_back(r);
         }
