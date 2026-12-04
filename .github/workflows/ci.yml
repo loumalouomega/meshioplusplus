@@ -3221,7 +3221,7 @@ jobs:
         id: pv
         run: |
           listing=$(curl -fsSL --retry 4 "https://www.paraview.org/files/v${{ matrix.series }}/")
-          tarball=$(grep -oE 'ParaView-[0-9.]+(-[A-Za-z0-9]+)?-MPI-Linux-Python3\.[0-9]+-x86_64\.tar\.gz' <<<"$listing" | sort -uV | tail -1)
+          tarball=$(grep -oE 'ParaView-[0-9.]+(-[A-Za-z0-9]+)?-MPI-Linux-Python3\.[0-9]+-x86_64\.tar\.gz' <<<"$listing" | grep -vE -- '-(osmesa|egl)-' | sort -uV | tail -1)
           test -n "$tarball" || { echo "no Linux tarball for ParaView ${{ matrix.series }}"; exit 1; }
           python=$(grep -oE 'Python3\.[0-9]+' <<<"$tarball" | sed 's/Python//')
           echo "tarball=$tarball" >> "$GITHUB_OUTPUT"

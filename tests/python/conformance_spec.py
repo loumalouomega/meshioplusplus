@@ -1728,7 +1728,7 @@ SPEC: dict[str, dict] = {
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
         "regions": ["side"],
-        "note": "PyFR .pyfrm holds shape points and bcon_<name>_p<n> side boundary conditions; solutions live in companion .pyfrs files.",
+        "note": "PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.",
     },
     "nek5000": {
         "cells": {"quad": "?", "hexahedron": "?"},
