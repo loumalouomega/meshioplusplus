@@ -154,7 +154,7 @@ class MeshioPlusPlusReader(VTKPythonAlgorithmBase):
     )
     def SetFileFormat(self, file_format):
         # Automatically deduce input format
-        if file_format == "automatic":
+        if file_format in ("automatic", "None", "", None):
             file_format = None
 
         if self._file_format != file_format:
@@ -394,7 +394,9 @@ class MeshioPlusPlusWriter(VTKPythonAlgorithmBase):
         """
     )
     def SetFileFormat(self, file_format):
-        file_format = None if file_format == "automatic" else file_format
+        file_format = (
+            None if file_format in ("automatic", "None", "", None) else file_format
+        )
         if self._file_format != file_format:
             self._file_format = file_format
             self.Modified()

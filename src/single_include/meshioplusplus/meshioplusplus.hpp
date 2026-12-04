@@ -59520,6 +59520,7 @@ inline Mesh mesh_from_soup(const TPoints& rPoints,
 #include <cstddef>
 #include <mutex>
 
+
 namespace meshioplusplus {
 namespace detail {
 
@@ -59528,7 +59529,7 @@ inline constexpr int kMmgSignals[] = {SIGABRT, SIGFPE, SIGILL, SIGSEGV, SIGTERM,
 inline constexpr std::size_t kMmgNumSignals = sizeof(kMmgSignals) / sizeof(kMmgSignals[0]);
 
 /// The process-wide mutex every MMG call holds; prefer `MmgCallGuard`.
-std::mutex& mmg_mutex();
+AnnotatedMutex& mmg_mutex();
 
 /// Holds `mmg_mutex()` and the host's six signal handlers for one MMG call.
 class MmgCallGuard {
@@ -59539,7 +59540,7 @@ public:
     MmgCallGuard& operator=(const MmgCallGuard&) = delete;
 
 private:
-    std::lock_guard<std::mutex> mLock;
+    AnnotatedLockGuard<AnnotatedMutex> mLock;
     // Opaque storage for the saved handlers (a `struct sigaction` each on
     // POSIX, a handler pointer on Windows), sized for the larger.
     alignas(std::max_align_t) unsigned char mSaved[kMmgNumSignals * 256];
@@ -112508,9 +112509,9 @@ MmgSavedHandler* mmg_saved(unsigned char* pStorage) {
 
 }  // namespace
 
-std::mutex& mmg_mutex() {
-    static std::mutex sMutex;
-    return sMutex;
+AnnotatedMutex& mmg_mutex() {
+    static AnnotatedMutex mutex;
+    return mutex;
 }
 
 MmgCallGuard::MmgCallGuard() : mLock(mmg_mutex()) {
@@ -152915,7 +152916,7 @@ std::vector<CaToken> ca_tokenize(std::string_view rText) {
         if (line.size() > kCaColumns) {
             const std::size_t comment = line.find('%');
             const bool beyond = line.find_first_not_of(" \t", kCaColumns) != std::string::npos &&
-                                (comment == std::string::npos || comment >= kCaColumns);
+                                comment >= kCaColumns;
             if (beyond && !warned_long) {
                 log::warn(
                     "Code_Aster .mail: line {} is longer than 80 columns; like "
@@ -167496,7 +167497,6 @@ namespace meshioplusplus {
 namespace {
 
 using gid_detail::gid_ascii_paths;
-using gid_detail::gid_has_suffix;
 using gid_detail::gid_resolve_mode;
 
 // ---------------------------------------------------------------------------
@@ -240095,8 +240095,6 @@ namespace {
 using detail::cols;
 using detail::dispatch_dtype;
 using detail::is_float_dtype;
-using detail::read_double;
-using detail::read_int;
 
 const char* vtk_dtype_str(DType dt) {
     return detail::DTypeUtils::Pick<const char*>(
@@ -244164,8 +244162,6 @@ namespace meshioplusplus {
 namespace {
 
 using detail::cols;
-using detail::read_double;
-using detail::read_int;
 using detail::vtu_ascii_ndarray;
 using detail::vtu_type_str;
 
@@ -244556,8 +244552,6 @@ namespace meshioplusplus {
 namespace {
 
 using detail::cols;
-using detail::read_double;
-using detail::read_int;
 using detail::vtu_ascii_ndarray;
 using detail::vtu_type_str;
 
@@ -267206,7 +267200,6 @@ using detail::decim_accumulate_quadrics;
 using detail::decim_count_common;
 using detail::decim_face_planes;
 using detail::decim_place;
-using detail::decim_quadric_error;
 using detail::decim_vertex_faces_csr;
 using detail::decim_vertex_ring;
 using detail::DecimCsr;
@@ -267799,7 +267792,6 @@ using detail::decim_accumulate_quadrics;
 using detail::decim_count_common;
 using detail::decim_face_planes;
 using detail::decim_place;
-using detail::decim_quadric_error;
 using detail::decim_vertex_faces_csr;
 using detail::decim_vertex_ring;
 using detail::DecimCsr;
@@ -346493,8 +346485,8 @@ namespace meshioplusplus {
 namespace {
 
 // nglib's state is global: one call at a time, and one Ng_Init.
-std::mutex& netgen_mutex() {
-    static std::mutex m;
+detail::AnnotatedMutex& netgen_mutex() {
+    static detail::AnnotatedMutex m;
     return m;
 }
 
@@ -346508,7 +346500,7 @@ struct NgMeshGuard {
 };
 
 TetMeshRegionResult netgen_mesh_region(const TetMeshRegionRequest& rRequest) {
-    std::lock_guard<std::mutex> lock(netgen_mutex());
+    const detail::AnnotatedLockGuard<detail::AnnotatedMutex> lock(netgen_mutex());
     static std::once_flag s_init;
     std::call_once(s_init, [] { nglib::Ng_Init(); });
 

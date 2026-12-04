@@ -1,0 +1,158 @@
+name: weekly-quality
+
+on:
+  schedule:
+    # Weekly on Sundays at 04:00 UTC.
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # --------------------------------------------------------------------------
+  # GCC -fanalyzer on the C API and native format parsers (roadmap 3.10.2).
+  # Slow and noisy on C++, so it runs weekly rather than on pull requests.
+  # --------------------------------------------------------------------------
+  gcc-analyzer:
+    name: GCC -fanalyzer (C API + formats)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Install native libraries
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y g++ zlib1g-dev libbz2-dev pkg-config ninja-build
+      - name: Configure with compile_commands.json
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DMESHIOPLUSPLUS_BUILD_C_API=ON
+          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
+          -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
+          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
+          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
+          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+      - name: Run GCC -fanalyzer on c_api and formats
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          db = json.loads(pathlib.Path("build/compile_commands.json").read_text())
+          targets = [
+              e for e in db
+              if "bindings/c/c_api" in e["file"] or "src/cpp/src/formats/" in e["file"]
+          ]
+          log = []
+          for entry in targets:
+              cmd = entry["command"].replace(" -c ", " -fanalyzer -fsyntax-only ")
+              proc = subprocess.run(cmd, shell=True, cwd=entry["directory"], capture_output=True, text=True)
+              if proc.stderr.strip():
+                  log.append(f"=== {entry['file']} ===\n{proc.stderr}")
+          out = pathlib.Path("gcc-analyzer.log")
+          out.write_text("\n".join(log), encoding="utf-8")
+          warnings = sum(1 for line in out.read_text().splitlines() if "warning:" in line)
+          print(f"Analyzed {len(targets)} files; {warnings} warning lines.")
+          PY
+          echo "### GCC -fanalyzer findings: $(grep -c 'warning:' gcc-analyzer.log || true)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gcc-analyzer-log
+          path: gcc-analyzer.log
+
+  # --------------------------------------------------------------------------
+  # Big-endian s390x test run under QEMU (roadmap 3.15.3). Exercises every
+  # binary reader and writer where host endianness differs from little-endian.
+  # --------------------------------------------------------------------------
+  s390x-big-endian:
+    name: Big-endian C++ tests (s390x QEMU)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Set up QEMU for s390x
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: s390x
+      - name: Build and run C++ tests on linux/s390x
+        run: |
+          docker run --rm --platform linux/s390x \
+            -v "$PWD:/work" -w /work ubuntu:24.04 bash -euxc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y g++ cmake ninja-build zlib1g-dev libbz2-dev pkg-config
+              cmake -S . -B build-s390x -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
+                -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+                -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ \
+                -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+                -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
+                -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+              cmake --build build-s390x -j 2
+              ctest --test-dir build-s390x --output-on-failure -j 2
+            '
+
+  # --------------------------------------------------------------------------
+  # Check pinned C/C++ libraries in build/deps-pins.sh against upstream latest
+  # releases (roadmap 3.14).
+  # --------------------------------------------------------------------------
+  deps-pins-check:
+    name: Check upstream C/C++ dependency pins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compare build/deps-pins.sh against upstream releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "### Dependency pin status" >> "$GITHUB_STEP_SUMMARY"
+          python3 tools/check_deps_pins.py --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # --------------------------------------------------------------------------
+  # Upstream meshio 5.3.5 compatibility suite (roadmap 3.18): runs upstream's
+  # test suite against meshio++ via sys.modules["meshio"] shim and checks that
+  # only the documented entries in tests/python/upstream_meshio_known.txt fail.
+  # --------------------------------------------------------------------------
+  upstream-meshio-compat:
+    name: Upstream meshio compatibility suite
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install native libraries and meshio++
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libbz2-dev pkg-config ninja-build
+          python -m pip install --upgrade pip
+          pip install pytest h5py netCDF4
+          pip install .
+      - name: Run upstream meshio test suite against meshio++
+        run: python3 tools/run_upstream_meshio_tests.py

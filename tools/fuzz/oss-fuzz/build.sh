@@ -21,7 +21,7 @@
 BUILD="$WORK/meshioplusplus-build"
 cmake -S "$SRC/meshioplusplus" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_TESTS=OFF \
-    -DMESHIOPLUSPLUS_BUILD_FUZZERS=ON \
+    -DMESHIOPLUSPLUS_BUILD_C_API=ON -DMESHIOPLUSPLUS_BUILD_FUZZERS=ON \
     -DMESHIOPLUSPLUS_FUZZING_ENGINE="$LIB_FUZZING_ENGINE" \
     -DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
     -DMESHIOPLUSPLUS_WITH_GIDPOST=OFF -DMESHIOPLUSPLUS_WITH_BZIP2=OFF \
@@ -29,7 +29,11 @@ cmake -S "$SRC/meshioplusplus" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build "$BUILD" --parallel "${JOBS:-4}" \
     --target meshioplusplus_fuzz_read meshioplusplus_fuzz_replay meshioplusplus_fuzz_seeds \
              meshioplusplus_fuzz_mesh_cad_surface meshioplusplus_fuzz_triangulate_polygon_2d \
-             meshioplusplus_fuzz_adapt_volume
+             meshioplusplus_fuzz_adapt_volume meshioplusplus_fuzz_roundtrip \
+             meshioplusplus_fuzz_pipeline_json meshioplusplus_fuzz_c_api \
+             meshioplusplus_fuzz_op_clean meshioplusplus_fuzz_op_repair \
+             meshioplusplus_fuzz_op_convert_cells meshioplusplus_fuzz_op_decimate \
+             meshioplusplus_fuzz_op_extract_surface meshioplusplus_fuzz_op_tetrahedralize
 # A failed registry enumeration must fail the build, not silently publish an
 # empty target set: bash does not propagate process-substitution exit status.
 "$BUILD/meshioplusplus_fuzz_replay" -list-formats > "$WORK/meshioplusplus-formats.txt"
@@ -41,7 +45,9 @@ while IFS= read -r fmt; do
     # A format without a dictionary must not leave the loop with status 1.
     true
 done < "$WORK/meshioplusplus-formats.txt"
-for op in mesh_cad_surface triangulate_polygon_2d adapt_volume; do
+for op in mesh_cad_surface triangulate_polygon_2d adapt_volume \
+          roundtrip pipeline_json c_api \
+          op_clean op_repair op_convert_cells op_decimate op_extract_surface op_tetrahedralize; do
     cp "$BUILD/meshioplusplus_fuzz_$op" "$OUT/meshioplusplus_fuzz_$op"
 done
 "$BUILD/meshioplusplus_fuzz_seeds" "$WORK/generated-seeds"

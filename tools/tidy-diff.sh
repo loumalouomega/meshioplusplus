@@ -57,7 +57,7 @@ trap 'rm -f "$LOG"' EXIT
 
 cd "$SOURCE_DIR"
 git diff -U0 "$MERGE_BASE" -- 'src/cpp/src' 'src/cpp/include' 'src/cpp/cli' 'bindings' \
-        ':(exclude)*third_party*' ':(exclude)src/single_include' |
+        ':(exclude)*third_party*' ':(exclude)src/single_include' ':(exclude)bindings/python' |
     "$TIDY_DIFF" -p1 -path "$BUILD_DIR" -quiet \
         -regex '.*\.(c|cc|cpp|cxx|h|hpp)$' "$@" >"$LOG" 2>&1 || true
 

@@ -125,7 +125,7 @@ std::vector<CaToken> ca_tokenize(std::string_view rText) {
         if (line.size() > kCaColumns) {
             const std::size_t comment = line.find('%');
             const bool beyond = line.find_first_not_of(" \t", kCaColumns) != std::string::npos &&
-                                (comment == std::string::npos || comment >= kCaColumns);
+                                comment >= kCaColumns;
             if (beyond && !warned_long) {
                 log::warn(
                     "Code_Aster .mail: line {} is longer than 80 columns; like "

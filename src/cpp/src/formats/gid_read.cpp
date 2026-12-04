@@ -62,7 +62,6 @@ namespace meshioplusplus {
 namespace {
 
 using gid_detail::gid_ascii_paths;
-using gid_detail::gid_has_suffix;
 using gid_detail::gid_resolve_mode;
 
 // ---------------------------------------------------------------------------

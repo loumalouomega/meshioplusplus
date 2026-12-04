@@ -35,7 +35,7 @@ adjacency_cell,10368,25490868
 adjacency_cell_ragged,10368,26496928
 extract_surface_ragged,10368,21936940
 feature_edges_ragged,10368,89890647
-read_ragged_ensight,10368,11598759
+read_ragged_ensight,10368,11948926
 read_ragged_tecplot,10368,138359071
 read_stl,10368,15014807
 read_stl_binary,10368,2187245

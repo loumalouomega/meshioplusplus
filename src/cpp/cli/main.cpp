@@ -238,8 +238,6 @@ using meshioplusplus::cli::cli_color_depth;
 using meshioplusplus::cli::cli_color_values;
 using meshioplusplus::cli::cli_opt_spec;
 using meshioplusplus::cli::cli_parse;
-using meshioplusplus::cli::cli_parse_numbers;
-using meshioplusplus::cli::cli_parse_rgba;
 using meshioplusplus::cli::cli_parsed;
 using meshioplusplus::cli::cli_render_options;
 using meshioplusplus::cli::cli_specs;

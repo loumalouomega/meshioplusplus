@@ -1,0 +1,31 @@
+# Known failures when running upstream meshio 5.3.5's test suite against
+# meshio++ via `sys.modules["meshio"] = meshioplusplus` (roadmap 3.18).
+# Format: <relative_nodeid>  # <classification>: <reason> (<doc citation>)
+# Every entry below is a documented intentional divergence or upstream bug fix.
+
+# Upstream bug fix: meshio++ preserves *ELSET from *INCLUDE (1 cell set instead of 0); see doc/formats/abaqus.md
+tests/test_abaqus.py::test_reference_file[wInclude_main.inp-1.5-2-0]
+
+# Documented divergence: meshio++ Fluent writer refuses empty meshes (mesh0) and writes planar 2-D meshes with ND=2 (returning (N, 2) points instead of zero-padded (N, 3)); see doc/formats/ansys.md
+tests/test_ansys.py::test[False-mesh0]
+tests/test_ansys.py::test[False-mesh1]
+tests/test_ansys.py::test[False-mesh2]
+tests/test_ansys.py::test[False-mesh3]
+tests/test_ansys.py::test[False-mesh4]
+tests/test_ansys.py::test[False-mesh5]
+tests/test_ansys.py::test[False-mesh6]
+tests/test_ansys.py::test[False-mesh8]
+tests/test_ansys.py::test[True-mesh0]
+tests/test_ansys.py::test[True-mesh1]
+tests/test_ansys.py::test[True-mesh2]
+tests/test_ansys.py::test[True-mesh3]
+tests/test_ansys.py::test[True-mesh4]
+tests/test_ansys.py::test[True-mesh5]
+tests/test_ansys.py::test[True-mesh6]
+tests/test_ansys.py::test[True-mesh8]
+
+# Documented divergence: plain .msh without Gmsh tags resolves to Fluent (ansys) in _EXTENSION_PRIORITY and writes ND=2 planar points; see doc/formats/gmsh.md and doc/formats/ansys.md
+tests/test_gmsh.py::test_generic_io
+
+# Documented divergence: meshio++ preserves MED NUM element numbering in cell_data["med:num"]; see doc/formats/med.md
+tests/test_med.py::test_reference_file_with_point_cell_data

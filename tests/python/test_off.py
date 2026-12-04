@@ -77,3 +77,37 @@ def test_mixed_face_blocks(tmp_path):
     helpers.write_read(
         tmp_path, meshioplusplus.off.write, meshioplusplus.off.read, mesh, 1.0e-15
     )
+
+
+def test_python_twin_direct(tmp_path):
+    """Directly exercise off/_off.py (roadmap 3.11.3 mutation spike)."""
+    from meshioplusplus.off import _off
+
+    # 2-D mesh write pads z=0; mixed face runs split on vertex-count change
+    pts2d = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+    mesh2d = meshioplusplus.Mesh(
+        pts2d, [("triangle", [[0, 1, 2]]), ("quad", [[0, 1, 2, 3]])]
+    )
+    out = tmp_path / "direct.off"
+    _off.write(out, mesh2d)
+    read_back = _off.read(out)
+    assert read_back.points.shape == (4, 3)
+    assert np.allclose(read_back.points[:, :2], pts2d)
+    assert np.allclose(read_back.points[:, 2], 0.0)
+    assert [b.type for b in read_back.cells] == ["triangle", "quad"]
+
+    # Comments and blank lines before counts
+    commented = tmp_path / "commented.off"
+    commented.write_text(
+        "OFF\n\n# leading comment\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n",
+        encoding="utf-8",
+    )
+    m_c = _off.read(commented)
+    assert m_c.points.shape == (3, 3)
+    assert len(m_c.cells) == 1 and m_c.cells[0].type == "triangle"
+
+    # Bad header refused
+    bad = tmp_path / "bad.off"
+    bad.write_text("NOT_OFF\n0 0 0\n", encoding="utf-8")
+    with pytest.raises(meshioplusplus.ReadError):
+        _off.read(bad)

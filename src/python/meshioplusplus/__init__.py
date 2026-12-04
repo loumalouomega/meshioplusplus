@@ -1,7 +1,7 @@
 import importlib
 import os as _os
 import sys as _sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from .__about__ import __version__
 from ._exceptions import CancelledError, ReadError, WriteError
@@ -405,7 +405,9 @@ if TYPE_CHECKING:
 # directory registered before `_core` is first imported.
 _LIB_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
 if _sys.platform == "win32" and _os.path.isdir(_LIB_DIR):  # pragma: no cover
-    _os.add_dll_directory(_LIB_DIR)
+    _add_dll_directory = getattr(_os, "add_dll_directory", None)
+    if _add_dll_directory is not None:
+        _add_dll_directory(_LIB_DIR)
 
 
 def get_cmake_dir() -> str:
@@ -1168,7 +1170,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     # ``from meshioplusplus import *`` reaches every name in ``__all__`` here,
     # so it still loads everything; the pinned order of formats that share an
     # extension (``_helpers._EXTENSION_PRIORITY``) does not depend on it.
@@ -1188,5 +1190,5 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def __dir__():
+def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))

@@ -176,21 +176,18 @@ struct PyMeshRefs {
  * The cache assumes the package is not reloaded in the process.
  */
 inline const py::object& cached_package_class(const char* pName) {
-    static std::atomic<py::object*> sMesh{nullptr};
-    static std::atomic<py::object*> sRegion{nullptr};
-    std::atomic<py::object*>& slot = (pName[0] == 'M') ? sMesh : sRegion;
-    py::object* cached = slot.load();
-    if (!cached) {
-        auto* made = new py::object(py::module_::import("meshioplusplus").attr(pName));
-        py::object* expected = nullptr;
-        if (slot.compare_exchange_strong(expected, made))
-            cached = made;
-        else {
-            delete made;  // the GIL is held: this thread lost the race
-            cached = expected;
-        }
+    PYBIND11_CONSTINIT static py::gil_safe_call_once_and_store<py::object> sMesh;
+    PYBIND11_CONSTINIT static py::gil_safe_call_once_and_store<py::object> sRegion;
+    if (pName[0] == 'M') {
+        return sMesh
+            .call_once_and_store_result(
+                []() { return py::module_::import("meshioplusplus").attr("Mesh"); })
+            .get_stored();
     }
-    return *cached;
+    return sRegion
+        .call_once_and_store_result(
+            []() { return py::module_::import("meshioplusplus").attr("Region"); })
+        .get_stored();
 }
 
 /**
@@ -198,22 +195,18 @@ inline const py::object& cached_package_class(const char* pName) {
  * up once, as `cached_package_class` does (roadmap 5.6).
  */
 inline const py::object& cached_ragged_class(bool Faces) {
-    static std::atomic<py::object*> sRows{nullptr};
-    static std::atomic<py::object*> sFaces{nullptr};
-    std::atomic<py::object*>& slot = Faces ? sFaces : sRows;
-    py::object* cached = slot.load();
-    if (!cached) {
-        auto* made = new py::object(
-            py::module_::import("meshioplusplus._ragged").attr(Faces ? "CsrFaces" : "CsrRows"));
-        py::object* expected = nullptr;
-        if (slot.compare_exchange_strong(expected, made))
-            cached = made;
-        else {
-            delete made;  // the GIL is held: this thread lost the race
-            cached = expected;
-        }
+    PYBIND11_CONSTINIT static py::gil_safe_call_once_and_store<py::object> sRows;
+    PYBIND11_CONSTINIT static py::gil_safe_call_once_and_store<py::object> sFaces;
+    if (Faces) {
+        return sFaces
+            .call_once_and_store_result(
+                []() { return py::module_::import("meshioplusplus._ragged").attr("CsrFaces"); })
+            .get_stored();
     }
-    return *cached;
+    return sRows
+        .call_once_and_store_result(
+            []() { return py::module_::import("meshioplusplus._ragged").attr("CsrRows"); })
+        .get_stored();
 }
 
 /**

@@ -45,8 +45,6 @@ namespace meshioplusplus {
 namespace {
 
 using detail::cols;
-using detail::read_double;
-using detail::read_int;
 using detail::vtu_ascii_ndarray;
 using detail::vtu_type_str;
 

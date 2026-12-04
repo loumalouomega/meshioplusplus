@@ -55,6 +55,8 @@
 #include <cstddef>
 #include <mutex>
 
+#include "thread_annotations.hpp"
+
 namespace meshioplusplus {
 namespace detail {
 
@@ -63,7 +65,7 @@ inline constexpr int kMmgSignals[] = {SIGABRT, SIGFPE, SIGILL, SIGSEGV, SIGTERM,
 inline constexpr std::size_t kMmgNumSignals = sizeof(kMmgSignals) / sizeof(kMmgSignals[0]);
 
 /// The process-wide mutex every MMG call holds; prefer `MmgCallGuard`.
-std::mutex& mmg_mutex();
+AnnotatedMutex& mmg_mutex();
 
 /// Holds `mmg_mutex()` and the host's six signal handlers for one MMG call.
 class MmgCallGuard {
@@ -74,7 +76,7 @@ public:
     MmgCallGuard& operator=(const MmgCallGuard&) = delete;
 
 private:
-    std::lock_guard<std::mutex> mLock;
+    AnnotatedLockGuard<AnnotatedMutex> mLock;
     // Opaque storage for the saved handlers (a `struct sigaction` each on
     // POSIX, a handler pointer on Windows), sized for the larger.
     alignas(std::max_align_t) unsigned char mSaved[kMmgNumSignals * 256];

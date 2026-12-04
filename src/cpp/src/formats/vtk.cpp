@@ -51,8 +51,6 @@ namespace {
 using detail::cols;
 using detail::dispatch_dtype;
 using detail::is_float_dtype;
-using detail::read_double;
-using detail::read_int;
 
 const char* vtk_dtype_str(DType dt) {
     return detail::DTypeUtils::Pick<const char*>(

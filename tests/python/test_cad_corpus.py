@@ -426,3 +426,45 @@ def test_one_model_against_gmsh_end_to_end(tmp_path):
     assert g["volume"] == pytest.approx(row["volume"], rel=1e-9) == pytest.approx(1.0)
     assert g["hausdorff_to_ours"] < 1e-9
     assert g["num_triangles"] > 0
+
+
+def test_fetch_https_7z_missing_extractor_names_requirement(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    archive = src / "chunk.7z"
+    archive.write_bytes(b"7z\xbc\xaf\x27\x1c")
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setitem(sys.modules, "py7zr", None)
+    source = {
+        "id": "abc-test",
+        "kind": "https",
+        "archive": "7z",
+        "url": archive.as_uri(),
+        "models": [{"id": "abc-test/a", "path": "a.step"}],
+    }
+    with pytest.raises(OSError, match="py7zr"):
+        corpus.fetch_https(source, tmp_path / "out")
+
+
+def test_fetch_https_7z_extracts_with_py7zr_if_installed(tmp_path, monkeypatch):
+    py7zr = pytest.importorskip("py7zr")
+    src = tmp_path / "src"
+    src.mkdir()
+    step = src / "part.step"
+    step.write_text("ISO-10303-21;\nEND-ISO-10303-21;\n", encoding="utf-8")
+    archive = src / "chunk.7z"
+    with py7zr.SevenZipFile(archive, mode="w") as z:
+        z.write(step, arcname="part.step")
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    source = {
+        "id": "abc-test",
+        "kind": "https",
+        "archive": "7z",
+        "url": archive.as_uri(),
+        "models": [{"id": "abc-test/part", "path": "part.step"}],
+    }
+    out = tmp_path / "out"
+    corpus.fetch_https(source, out)
+    assert (out / "part.step").read_text(encoding="utf-8") == step.read_text(
+        encoding="utf-8"
+    )

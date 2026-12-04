@@ -239,14 +239,32 @@ jobs:
       name: npm
       url: https://www.npmjs.com/package/@meshioplusplus/wasm
     permissions:
-      # id-token signs the OIDC exchange behind npm trusted publishing; the
-      # NPM_TOKEN fallback below covers the transition period only.
+      # id-token signs the OIDC exchange behind npm trusted publishing and
+      # build-provenance attestation; the NPM_TOKEN fallback below covers the
+      # transition period only.
       id-token: write
+      attestations: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wasm-package
           path: src/wasm
+      - name: Generate CycloneDX SBOM for WASM package (roadmap 3.14.6)
+        run: python3 tools/gen_sbom.py --artifact wasm --out meshioplusplus-wasm.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-wasm
+          path: meshioplusplus-wasm.cdx.json
+      - name: Pack tarball and attest build provenance (roadmap 3.14.5)
+        working-directory: src/wasm
+        run: npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Attest build provenance for WASM tarball (roadmap 3.14.5)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "${{ runner.temp }}/*.tgz"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
