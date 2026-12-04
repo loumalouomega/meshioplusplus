@@ -159,7 +159,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`plot3d`**: PLOT3D holds lattice blocks (`plot3d:dims`); the canonical mesh is not one, so the writer refuses it by name.
 - **`ply`**: PLY stores faces: volume cells are written as their skin.
 - **`pmsh`**: The physics-ML mesh stores tetrahedra: other volume cells are simplexified, and non-volume blocks dropped.
-- **`pyfr`**: PyFR .pyfrm holds shape points and bcon_<name>_p<n> side boundary conditions; solutions live in companion .pyfrs files.
+- **`pyfr`**: PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.
 - **`radioss`**: A starter deck holds no data arrays; a `vertex` has no element card.
 - **`radioss_anim`**: Everything is stored as 32-bit floats, so coordinates and data are approximate and integers come back as float64; the animation holds one state, so the data are the state's and field data other than the time are not kept.
 - **`radioss_th`**: A time-history file holds `radioss_th:*` field data only: points, cells, regions and other data are not kept (a warning names the field data dropped); the canonical `fd` is not a `radioss_th:` name.

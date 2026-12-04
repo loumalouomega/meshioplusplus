@@ -27,7 +27,6 @@
 #include <cctype>
 #include <filesystem>
 #include <ios>
-#include <regex>
 #include <string>
 #include <system_error>
 #include <unordered_map>
@@ -36,6 +35,7 @@
 // Project includes
 #include "meshioplusplus/registry.hpp"
 #include "detail/integer_precision.hpp"
+#include "detail/nemesis_name.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/compressed_input.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
@@ -1221,8 +1221,7 @@ bool registry_is_d3plot_member(const std::string& rPath) {
 // A Nemesis member: `<base>.<N>.<p>`, `<base>` an Exodus name (`.e`, `.exo`, `.ex2`,
 // `.g`, `.gen`), `N` and `p` digits. Twin of `is_nemesis_member` in `_files.py`.
 bool registry_is_nemesis_member(const std::string& rName) {
-    static const std::regex member_re(R"(.*\.(?:e|exo|ex2|g|gen)\.\d+\.\d+)", std::regex::icase);
-    return std::regex_match(rName, member_re);
+    return detail::is_nemesis_member(rName);
 }
 
 std::string basename_of(const std::string& rPath) {

@@ -31,8 +31,8 @@
 #include <limits>
 #include <filesystem>
 #include <map>
-#include <regex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -40,6 +40,7 @@
 // Project includes
 #include "../detail/library_lock.hpp"
 #include "../detail/merge_by_global_id.hpp"
+#include "../detail/nemesis_name.hpp"
 #include "../detail/netcdf_util.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
@@ -636,15 +637,17 @@ namespace {
 /// beside it names the family too. Twin of `nemesis_family` in `_files.py`.
 std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     namespace fs = std::filesystem;
-    static const std::regex member_re(R"((.*\.(?:e|exo|ex2|g|gen))\.(\d+)\.(\d+))",
-                                      std::regex::icase);
     const fs::path path(rPath);
     std::string base;
-    std::smatch m;
+    std::string_view matched_base;
+    std::string_view matched_count;
+    std::string_view matched_piece;
     const std::string name = path.filename().string();
     std::error_code ec;
-    if (std::regex_match(name, m, member_re)) {
-        base = m[1].str();
+    const bool matched =
+        detail::parse_nemesis_member(name, matched_base, matched_count, matched_piece);
+    if (matched) {
+        base = std::string(matched_base);
     } else if (!fs::exists(path, ec)) {
         base = name;
     } else {
@@ -655,19 +658,22 @@ std::vector<std::string> exo_nemesis_family(const std::string& rPath) {
     const fs::path dir = path.parent_path().empty() ? fs::path(".") : path.parent_path();
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         const std::string other = entry.path().filename().string();
-        std::smatch mm;
-        if (!std::regex_match(other, mm, member_re) || mm[1].str() != base)
+        std::string_view o_base;
+        std::string_view o_count;
+        std::string_view o_piece;
+        if (!detail::parse_nemesis_member(other, o_base, o_count, o_piece) || o_base != base)
             continue;
-        if (mm[2].length() > 9 || mm[3].length() > 9)
+        if (o_count.size() > 9 || o_piece.size() > 9)
             continue;
-        by_count[std::stoll(mm[2].str())][std::stoll(mm[3].str())] = entry.path().string();
+        by_count[std::stoll(std::string(o_count))][std::stoll(std::string(o_piece))] =
+            entry.path().string();
     }
     if (by_count.empty())
         return {};
     // The piece count the path names, or the only one there is.
     long long count = by_count.begin()->first;
-    if (!m.empty())
-        count = std::stoll(m[2].str());
+    if (matched)
+        count = std::stoll(std::string(matched_count));
     else if (by_count.size() > 1)
         throw ReadError("Exodus: '" + rPath + "' names several Nemesis families (" +
                         std::to_string(by_count.size()) + " piece counts); read one member");
