@@ -149,8 +149,22 @@ def _face_name(cell_type, facet):
     return None
 
 
+class _HasParts(Exception):
+    """Raised by the flat read on a ``*PART``, ``*ASSEMBLY`` or ``*INSTANCE``:
+    the deck is re-read part by part (``_abaqus_assembly``)."""
+
+
 def read(filename):
     """Reads a Abaqus inp file."""
+    try:
+        return _read_flat(filename)
+    except _HasParts:
+        from ._abaqus_assembly import read_assembly
+
+        return read_assembly(filename)
+
+
+def _read_flat(filename):
     with open_file(filename, "r") as f:
         out = read_buffer(f)
     return out
@@ -182,6 +196,8 @@ def read_buffer(f):
             continue
 
         keyword = line.partition(",")[0].strip().replace("*", "").upper()
+        if keyword in ("PART", "ASSEMBLY", "INSTANCE"):
+            raise _HasParts
         if keyword == "NODE":
             points, point_ids, line = _read_nodes(f)
         elif keyword == "ELEMENT":
@@ -245,7 +261,7 @@ def read_buffer(f):
                 ext_input_file = cd / ext_input_file
 
             # Read contents from external input file into mesh object
-            out = read(ext_input_file)
+            out = _read_flat(ext_input_file)
 
             # Merge contents of external file only if it is containing mesh data
             if len(out.points) > 0:

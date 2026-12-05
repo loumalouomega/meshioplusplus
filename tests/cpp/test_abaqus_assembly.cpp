@@ -1,0 +1,131 @@
+//  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
+// ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
+//  ░███░█████░███  ░███  █ ░ ░███    ░░░  ░███    ░███  ░███  ███     ░░███    ░███        ░███
+//  ░███░░███ ░███  ░██████   ░░█████████  ░███████████  ░███ ░███      ░███ ███████████ ███████████
+//  ░███ ░░░  ░███  ░███░░█    ░░░░░░░░███ ░███░░░░░███  ░███ ░███      ░███░░░░░███░░░ ░░░░░███░░░
+//  ░███      ░███  ░███ ░   █ ███    ░███ ░███    ░███  ░███ ░░███     ███     ░███        ░███
+//  █████     █████ ██████████░░█████████  █████   █████ █████ ░░░███████░      ░░░         ░░░
+// ░░░░░     ░░░░░ ░░░░░░░░░░  ░░░░░░░░░  ░░░░░   ░░░░░ ░░░░░    ░░░░░░░
+//
+//
+//  License:         MIT License
+//                   SPDX-License-Identifier: MIT
+//                   meshio++ default license: LICENSE
+//
+//  Main authors:    Vicente Mataix Ferrandiz
+//
+//
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/formats/abaqus.hpp"
+#include "meshioplusplus/mesh.hpp"
+
+using namespace meshioplusplus;
+
+namespace {
+
+// Roadmap 8.5: a part placed twice, the second instance translated and turned 90 degrees
+// about the z axis through (2, 0, 0); an assembly set reaching both instances.
+const char* const kAbqAssemblyDeck = R"(*Heading
+*Part, name=Plate
+*Node
+1, 0., 0., 0.
+2, 1., 0., 0.
+3, 1., 1., 0.
+4, 0., 1., 0.
+*Element, type=CPS4, elset=Body
+1, 1, 2, 3, 4
+*Nset, nset=Corner
+1,
+*Elset, elset=_Edge_S1, internal
+1,
+*Surface, type=ELEMENT, name=Edge
+_Edge_S1, S1
+*End Part
+*Assembly, name=Model
+*Instance, name=Plate-A, part=Plate
+*End Instance
+*Instance, name=Plate-B, part=PLATE
+2., 0., 0.
+2., 0., 0., 2., 0., 1., 90.
+*End Instance
+*Nset, nset=Corners
+Plate-A.Corner, Plate-B.2
+*Nset, nset=Fixed, instance=Plate-B
+3, 4
+*End Assembly
+)";
+
+std::filesystem::path abq_assembly_write(const std::string& rName, const std::string& rText) {
+    const auto path = std::filesystem::temp_directory_path() / rName;
+    std::ofstream(path) << rText;
+    return path;
+}
+
+const Region* abq_assembly_region(const Mesh& rMesh, const std::string& rName) {
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
+        if (rMesh.Region(r).mName == rName)
+            return &rMesh.Region(r);
+    return nullptr;
+}
+
+}  // namespace
+
+TEST(AbaqusAssembly, InstancesPlaceTheirPartsUnderAssemblyPaths) {
+    const auto path = abq_assembly_write("mio_abq_assembly.inp", kAbqAssemblyDeck);
+    const Mesh mesh = read_abaqus(path.string());
+    std::filesystem::remove(path);
+    ASSERT_EQ(mesh.NumPoints(), 8u);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2u);
+    const double* p = mesh.Points().As<double>();
+    // Plate-B's node 2, (1, 0, 0): (x, y, z) -> (2 - y, x, z) = (2, 1, 0).
+    EXPECT_NEAR(p[5 * 3 + 0], 2.0, 1e-15);
+    EXPECT_NEAR(p[5 * 3 + 1], 1.0, 1e-15);
+    EXPECT_EQ(p[5 * 3 + 2], 0.0);
+
+    const Region* inst = abq_assembly_region(mesh, "Model/Plate-B");
+    ASSERT_NE(inst, nullptr);
+    EXPECT_EQ(inst->mKind, RegionKind::Cell);
+    ASSERT_EQ(inst->NumEntries(), 1u);
+    EXPECT_EQ(inst->Entries()[0], 1);
+    const Region* corners = abq_assembly_region(mesh, "Model/Corners");
+    ASSERT_NE(corners, nullptr);
+    ASSERT_EQ(corners->NumEntries(), 2u);
+    EXPECT_EQ(corners->Entries()[0], 0);
+    EXPECT_EQ(corners->Entries()[1], 5);
+    const Region* fixed = abq_assembly_region(mesh, "Model/Fixed");
+    ASSERT_NE(fixed, nullptr);
+    EXPECT_EQ(fixed->Entries()[0], 6);
+    const Region* edge = abq_assembly_region(mesh, "Model/Plate-A/Edge");
+    ASSERT_NE(edge, nullptr);
+    EXPECT_EQ(edge->mKind, RegionKind::Side);
+    ASSERT_NE(abq_assembly_region(mesh, "Model/Plate-B/Body"), nullptr);
+
+    const NDArray& t = mesh.FieldData("abaqus:transform:Model/Plate-B");
+    ASSERT_EQ(t.Size(), 16u);
+    EXPECT_NEAR(t.As<double>()[1], -1.0, 1e-15);
+    EXPECT_NEAR(t.As<double>()[3], 2.0, 1e-15);
+    EXPECT_EQ(t.As<double>()[15], 1.0);
+    const NDArray& part = mesh.FieldData("abaqus:part:Model/Plate-B");
+    EXPECT_EQ(std::string(part.As<char>(), part.Size()), "PLATE");
+}
+
+TEST(AbaqusAssembly, MalformedDecksAreRefusedByName) {
+    std::string deck = kAbqAssemblyDeck;
+    deck.replace(deck.find("part=PLATE"), 10, "part=Beam");
+    const auto path = abq_assembly_write("mio_abq_assembly_bad.inp", deck);
+    try {
+        (void)read_abaqus(path.string());
+        ADD_FAILURE() << "an unknown part was accepted";
+    } catch (const ReadError& e) {
+        EXPECT_NE(std::string(e.what()).find("unknown part 'Beam'"), std::string::npos);
+    }
+    std::filesystem::remove(path);
+}
