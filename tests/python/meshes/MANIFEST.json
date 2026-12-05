@@ -74,6 +74,15 @@
    "source": "tests/python/meshes/abaqus/README.md"
   },
   {
+   "path": "tests/python/meshes/abaqus/assembly_instances.inp",
+   "bytes": 1846,
+   "sha256": "51c3ab5578ece1a3bf25e3e206f266c817a658de16dd5769c5d101c0ca680ff9",
+   "readme": "tests/python/meshes/abaqus/README.md",
+   "producer": "Abaqus / meshio++ test fixtures",
+   "licence": "MIT",
+   "source": "tests/python/meshes/abaqus/README.md"
+  },
+  {
    "path": "tests/python/meshes/abaqus/element_elset.inp",
    "bytes": 216,
    "sha256": "f6f96eed6f4ceb1160c52ff45131762c979e212e1bd7e2776999e574efc2e863",
@@ -612,6 +621,24 @@
    "producer": "tools/gen_cad_json_fixtures.py",
    "licence": "MIT",
    "source": "tools/gen_cad_json_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/cgns/facet_data_cgnslib.cgns",
+   "bytes": 20538,
+   "sha256": "fdb207a67107032047eb975009b3fea1688ae00dd99c37d8da2b5f175830a353",
+   "readme": "tests/python/meshes/cgns/README.md",
+   "producer": "cgnslib",
+   "licence": "MIT",
+   "source": "tests/python/meshes/cgns/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns/families_cgnslib.cgns",
+   "bytes": 25884,
+   "sha256": "6f97dcd8c32f845adb4c0d745be0362304b879d9245227ff9c23c17f44d33304",
+   "readme": "tests/python/meshes/cgns/README.md",
+   "producer": "cgnslib",
+   "licence": "MIT",
+   "source": "tests/python/meshes/cgns/README.md"
   },
   {
    "path": "tests/python/meshes/cgns/tri_quad_fields_cgnslib.cgns",
@@ -2723,6 +2750,24 @@
    "path": "tests/python/meshes/med/cylinder.med",
    "bytes": 23913,
    "sha256": "69557124595d36444852b9995218c81c030516162bec4f25afd1d638c0a69f8f",
+   "readme": "tests/python/meshes/med/README.md",
+   "producer": "Salome 9.2.2 / Code_Aster 13.6",
+   "licence": "MIT",
+   "source": "tests/python/meshes/med/README.md"
+  },
+  {
+   "path": "tests/python/meshes/med/elno_medcoupling.med",
+   "bytes": 17443,
+   "sha256": "f8be224f90621303941c27eaff79da10dde441cf2fe2347c7fd71130b03edd59",
+   "readme": "tests/python/meshes/med/README.md",
+   "producer": "Salome 9.2.2 / Code_Aster 13.6",
+   "licence": "MIT",
+   "source": "tests/python/meshes/med/README.md"
+  },
+  {
+   "path": "tests/python/meshes/med/gauss_medcoupling.med",
+   "bytes": 20202,
+   "sha256": "5ed14348c954223a8a9b0a8d15cc2eb50947f812e61689367485767bff4e9a1f",
    "readme": "tests/python/meshes/med/README.md",
    "producer": "Salome 9.2.2 / Code_Aster 13.6",
    "licence": "MIT",
