@@ -20,6 +20,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -486,11 +487,11 @@ AbqPlacement abq_placement(const AbqInstanceDef& rInst) {
     if (!(len > 0.0))
         throw ReadError("Abaqus: *INSTANCE '" + rInst.mName + "' rotation axis has no length");
     const double kx = dx / len, ky = dy / len, kz = dz / len;
-    const double theta = r[6] * 3.141592653589793 / 180.0;
-    const double c = std::cos(theta), s = std::sin(theta), C = 1.0 - c;
-    out.mR = {c + kx * kx * C,      kx * ky * C - kz * s, kx * kz * C + ky * s,
-              ky * kx * C + kz * s, c + ky * ky * C,      ky * kz * C - kx * s,
-              kz * kx * C - ky * s, kz * ky * C + kx * s, c + kz * kz * C};
+    const double theta = r[6] * std::numbers::pi / 180.0;  // math.pi in the Python twin
+    const double c = std::cos(theta), s = std::sin(theta), one_c = 1.0 - c;
+    out.mR = {c + kx * kx * one_c,      kx * ky * one_c - kz * s, kx * kz * one_c + ky * s,
+              ky * kx * one_c + kz * s, c + ky * ky * one_c,      ky * kz * one_c - kx * s,
+              kz * kx * one_c - ky * s, kz * ky * one_c + kx * s, c + kz * kz * one_c};
     // Translation first, then the rotation about the axis through a: x' = R (x + t - a) + a.
     const std::array<double, 3> a{r[0], r[1], r[2]};
     for (std::size_t i = 0; i < 3; ++i)
@@ -653,7 +654,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     enum class State { Top, Part, Assembly, Instance } state = State::Top;
     State before_instance = State::Top;
     for (const std::string& line : lines) {
-        if (line.rfind("**", 0) == 0)
+        if (line.starts_with("**"))
             continue;
         const std::string kw = abq_keyword(line);
         switch (state) {
@@ -740,6 +741,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::vector<AbqFile> own_files;
     own_files.reserve(instances.size());
     std::vector<Placed> placed;
+    placed.reserve(instances.size());
     for (const AbqInstanceDef& inst : instances) {
         const std::string path = detail::join_region_path({inst.mAssembly, inst.mName}, 2);
         bool own_mesh = false;
@@ -756,10 +758,13 @@ Mesh abq_read_assembly(const std::string& rPath) {
                             inst.mPart + "'");
         placed.push_back({&part_files[it->second], path, inst.mPart, abq_placement(inst)});
     }
-    if (instances.empty())
+    if (instances.empty()) {
+        placed.reserve(parts.size());
         for (std::size_t p = 0; p < parts.size(); ++p)
             placed.push_back({&part_files[p], parts[p].first, parts[p].first, AbqPlacement{}});
+    }
     std::vector<AbqFile> assembly_files;
+    assembly_files.reserve(assemblies.size());
     for (const auto& [name, body] : assemblies)
         assembly_files.push_back(parse(body));
 

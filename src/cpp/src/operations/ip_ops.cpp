@@ -247,7 +247,7 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                 detail::QuadratureRule rule;
                 if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule)) {
                     n_ip_b = rule.mPoints.size();
-                    std::vector<double> M(n_ip_b * npc, 0.0);
+                    std::vector<double> shape_rows(n_ip_b * npc, 0.0);
                     bool ok = true;
                     std::vector<double> N;
                     std::vector<std::array<double, 3>> dN;
@@ -258,10 +258,10 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                             break;
                         }
                         for (std::size_t j = 0; j < npc; ++j)
-                            M[q * npc + j] = N[j];
+                            shape_rows[q * npc + j] = N[j];
                     }
                     if (ok)
-                        has_extrap = ip_build_extrapolation_matrix(M, n_ip_b, npc, extrap);
+                        has_extrap = ip_build_extrapolation_matrix(shape_rows, n_ip_b, npc, extrap);
                 }
             }
 

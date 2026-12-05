@@ -503,8 +503,8 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
         return;
     const std::vector<std::string> paths = exo_assembly_paths(rAssemblies);
     // The region kind of each member type: 1 element block, 2 node set, 3 side set.
-    static constexpr RegionKind kKindOfType[] = {RegionKind::Point, RegionKind::Cell,
-                                                 RegionKind::Point, RegionKind::Side};
+    static constexpr RegionKind kind_of_type[] = {RegionKind::Point, RegionKind::Cell,
+                                                  RegionKind::Point, RegionKind::Side};
     // mKind: 0 none yet, else the member type, -1 mixed
     struct Gathered {
         int mKind = 0;
@@ -529,7 +529,7 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
                 }
                 const int kind = rA.mType;
                 const Region* r =
-                    kind >= 1 && kind <= 3 ? region_of(m, kKindOfType[kind]) : nullptr;
+                    kind >= 1 && kind <= 3 ? region_of(m, kind_of_type[kind]) : nullptr;
                 if (!r)
                     continue;
                 rOut.mKind = rOut.mKind == 0 || rOut.mKind == kind ? kind : -1;
@@ -546,7 +546,7 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
             empty.push_back(paths[k]);
             continue;
         }
-        const RegionKind kind = kKindOfType[g.mKind];
+        const RegionKind kind = kind_of_type[g.mKind];
         if (region_of(paths[k], kind))
             continue;  // a block or set already has the name
         const std::vector<std::int64_t>& e = g.mEntries;

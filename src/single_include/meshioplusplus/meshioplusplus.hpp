@@ -47320,6 +47320,7 @@ inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule&
     // Closed forms on [0, 1] (the Python twin's, bit for bit).
     std::vector<double> x, w;
     if (tensor == 2) {
+        // NOLINTNEXTLINE(modernize-use-std-numbers): the Python twin's formula, bit for bit.
         const double g = 0.5 / std::sqrt(3.0);
         x = {0.5 - g, 0.5 + g};
         w = {0.5, 0.5};
@@ -139659,6 +139660,7 @@ void FileSource::MoveFrom(FileSource&& rOther) noexcept {
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -140106,11 +140108,11 @@ AbqPlacement abq_placement(const AbqInstanceDef& rInst) {
     if (!(len > 0.0))
         throw ReadError("Abaqus: *INSTANCE '" + rInst.mName + "' rotation axis has no length");
     const double kx = dx / len, ky = dy / len, kz = dz / len;
-    const double theta = r[6] * 3.141592653589793 / 180.0;
-    const double c = std::cos(theta), s = std::sin(theta), C = 1.0 - c;
-    out.mR = {c + kx * kx * C,      kx * ky * C - kz * s, kx * kz * C + ky * s,
-              ky * kx * C + kz * s, c + ky * ky * C,      ky * kz * C - kx * s,
-              kz * kx * C - ky * s, kz * ky * C + kx * s, c + kz * kz * C};
+    const double theta = r[6] * std::numbers::pi / 180.0;  // math.pi in the Python twin
+    const double c = std::cos(theta), s = std::sin(theta), one_c = 1.0 - c;
+    out.mR = {c + kx * kx * one_c,      kx * ky * one_c - kz * s, kx * kz * one_c + ky * s,
+              ky * kx * one_c + kz * s, c + ky * ky * one_c,      ky * kz * one_c - kx * s,
+              kz * kx * one_c - ky * s, kz * ky * one_c + kx * s, c + kz * kz * one_c};
     // Translation first, then the rotation about the axis through a: x' = R (x + t - a) + a.
     const std::array<double, 3> a{r[0], r[1], r[2]};
     for (std::size_t i = 0; i < 3; ++i)
@@ -140273,7 +140275,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     enum class State { Top, Part, Assembly, Instance } state = State::Top;
     State before_instance = State::Top;
     for (const std::string& line : lines) {
-        if (line.rfind("**", 0) == 0)
+        if (line.starts_with("**"))
             continue;
         const std::string kw = abq_keyword(line);
         switch (state) {
@@ -140360,6 +140362,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::vector<AbqFile> own_files;
     own_files.reserve(instances.size());
     std::vector<Placed> placed;
+    placed.reserve(instances.size());
     for (const AbqInstanceDef& inst : instances) {
         const std::string path = detail::join_region_path({inst.mAssembly, inst.mName}, 2);
         bool own_mesh = false;
@@ -140376,10 +140379,13 @@ Mesh abq_read_assembly(const std::string& rPath) {
                             inst.mPart + "'");
         placed.push_back({&part_files[it->second], path, inst.mPart, abq_placement(inst)});
     }
-    if (instances.empty())
+    if (instances.empty()) {
+        placed.reserve(parts.size());
         for (std::size_t p = 0; p < parts.size(); ++p)
             placed.push_back({&part_files[p], parts[p].first, parts[p].first, AbqPlacement{}});
+    }
     std::vector<AbqFile> assembly_files;
+    assembly_files.reserve(assemblies.size());
     for (const auto& [name, body] : assemblies)
         assembly_files.push_back(parse(body));
 
@@ -151229,7 +151235,10 @@ void cgns_read_family_tree(hid_t parent, const std::string& rPrefix, std::vector
         h5::Hid node = h5::open_group(parent, child);
         if (!(h5::has_attr(node, "label") && h5::read_attr_string(node, "label") == "Family_t"))
             continue;
-        const std::string path = rPrefix.empty() ? child : rPrefix + "/" + child;
+        std::string path = rPrefix;
+        if (!path.empty())
+            path += '/';
+        path += child;
         rOut.push_back(path);
         cgns_read_family_tree(node, path, rOut, Depth + 1);
     }
@@ -152821,7 +152830,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     ids.push_back(c);
                 NDArray entries = NDArray::Uninit(DType::Int64, {ids.size()});
                 std::copy(ids.begin(), ids.end(), entries.As<std::int64_t>());
-                all_regions.push_back(Region(zone_family, RegionKind::Cell, std::move(entries)));
+                all_regions.emplace_back(zone_family, RegionKind::Cell, std::move(entries));
             }
             cgns_read_interfaces(zone, mesh, all_regions, n_zone_points, point_offset, dims_ptr);
             cgns_read_field_data(zone, mesh);
@@ -152843,7 +152852,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     // family above another empty one is implied by it.
     {
         auto holds = [](const std::string& rName, const std::string& rPath) {
-            return rName == rPath || rName.rfind(rPath + "/", 0) == 0;
+            return rName == rPath || rName.starts_with(rPath + "/");
         };
         std::vector<std::string> empty;
         for (const std::string& path : families.mPaths) {
@@ -160559,8 +160568,8 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
         return;
     const std::vector<std::string> paths = exo_assembly_paths(rAssemblies);
     // The region kind of each member type: 1 element block, 2 node set, 3 side set.
-    static constexpr RegionKind kKindOfType[] = {RegionKind::Point, RegionKind::Cell,
-                                                 RegionKind::Point, RegionKind::Side};
+    static constexpr RegionKind kind_of_type[] = {RegionKind::Point, RegionKind::Cell,
+                                                  RegionKind::Point, RegionKind::Side};
     // mKind: 0 none yet, else the member type, -1 mixed
     struct Gathered {
         int mKind = 0;
@@ -160585,7 +160594,7 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
                 }
                 const int kind = rA.mType;
                 const Region* r =
-                    kind >= 1 && kind <= 3 ? region_of(m, kKindOfType[kind]) : nullptr;
+                    kind >= 1 && kind <= 3 ? region_of(m, kind_of_type[kind]) : nullptr;
                 if (!r)
                     continue;
                 rOut.mKind = rOut.mKind == 0 || rOut.mKind == kind ? kind : -1;
@@ -160602,7 +160611,7 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
             empty.push_back(paths[k]);
             continue;
         }
-        const RegionKind kind = kKindOfType[g.mKind];
+        const RegionKind kind = kind_of_type[g.mKind];
         if (region_of(paths[k], kind))
             continue;  // a block or set already has the name
         const std::vector<std::int64_t>& e = g.mEntries;
@@ -285700,7 +285709,7 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                 detail::QuadratureRule rule;
                 if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule)) {
                     n_ip_b = rule.mPoints.size();
-                    std::vector<double> M(n_ip_b * npc, 0.0);
+                    std::vector<double> shape_rows(n_ip_b * npc, 0.0);
                     bool ok = true;
                     std::vector<double> N;
                     std::vector<std::array<double, 3>> dN;
@@ -285711,10 +285720,10 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                             break;
                         }
                         for (std::size_t j = 0; j < npc; ++j)
-                            M[q * npc + j] = N[j];
+                            shape_rows[q * npc + j] = N[j];
                     }
                     if (ok)
-                        has_extrap = ip_build_extrapolation_matrix(M, n_ip_b, npc, extrap);
+                        has_extrap = ip_build_extrapolation_matrix(shape_rows, n_ip_b, npc, extrap);
                 }
             }
 

@@ -1389,7 +1389,10 @@ void cgns_read_family_tree(hid_t parent, const std::string& rPrefix, std::vector
         h5::Hid node = h5::open_group(parent, child);
         if (!(h5::has_attr(node, "label") && h5::read_attr_string(node, "label") == "Family_t"))
             continue;
-        const std::string path = rPrefix.empty() ? child : rPrefix + "/" + child;
+        std::string path = rPrefix;
+        if (!path.empty())
+            path += '/';
+        path += child;
         rOut.push_back(path);
         cgns_read_family_tree(node, path, rOut, Depth + 1);
     }
@@ -2981,7 +2984,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     ids.push_back(c);
                 NDArray entries = NDArray::Uninit(DType::Int64, {ids.size()});
                 std::copy(ids.begin(), ids.end(), entries.As<std::int64_t>());
-                all_regions.push_back(Region(zone_family, RegionKind::Cell, std::move(entries)));
+                all_regions.emplace_back(zone_family, RegionKind::Cell, std::move(entries));
             }
             cgns_read_interfaces(zone, mesh, all_regions, n_zone_points, point_offset, dims_ptr);
             cgns_read_field_data(zone, mesh);
@@ -3003,7 +3006,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     // family above another empty one is implied by it.
     {
         auto holds = [](const std::string& rName, const std::string& rPath) {
-            return rName == rPath || rName.rfind(rPath + "/", 0) == 0;
+            return rName == rPath || rName.starts_with(rPath + "/");
         };
         std::vector<std::string> empty;
         for (const std::string& path : families.mPaths) {

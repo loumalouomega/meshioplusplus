@@ -117,6 +117,7 @@ inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule&
     // Closed forms on [0, 1] (the Python twin's, bit for bit).
     std::vector<double> x, w;
     if (tensor == 2) {
+        // NOLINTNEXTLINE(modernize-use-std-numbers): the Python twin's formula, bit for bit.
         const double g = 0.5 / std::sqrt(3.0);
         x = {0.5 - g, 0.5 + g};
         w = {0.5, 0.5};
