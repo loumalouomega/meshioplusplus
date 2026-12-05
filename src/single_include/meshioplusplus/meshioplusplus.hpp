@@ -150716,6 +150716,12 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
 constexpr const char* kCgnsFieldData = "FieldData";
 constexpr const char* kCgnsRegionName = "RegionName";
 constexpr const char* kCgnsRegionTag = "RegionTag";
+/// The `UserDefinedData_t` child of a `ZoneSubRegion_t` holding what CGNS has no place for:
+/// the region's tag, its own dimension and, when the node name is not it, its name. Inside
+/// it these are not region data arrays, which `cgnscheck` requires to hold one value per
+/// entry; files up to v20.2.0 put them directly under the node, which is still read.
+constexpr const char* kCgnsRegionMeta = "meshio";
+constexpr const char* kCgnsRegionDim = "RegionDim";
 
 /// Whether CGNS can name a node `rName` (1 to 32 characters, no `/`).
 bool cgns_valid_node_name(const std::string& rName) {
@@ -150914,9 +150920,10 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
 }
 
 /// Point and cell regions as `ZoneSubRegion_t` nodes: `GridLocation` plus a 1-based `PointList`
-/// (a cell region lists element ids), the region's dimension as the node value and its tag in a
-/// `RegionTag` child. `rStarts` holds each block's first cell index (one more than blocks) and
-/// `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
+/// (a cell region lists element ids), a valid `RegionCellDimension` as the node value (the
+/// region's own when it is one, else its cells'), and its tag, own dimension and name in the
+/// `meshio` child (`kCgnsRegionMeta`). `rStarts` holds each block's first cell index (one more than
+/// blocks) and `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
 void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::int64_t>& rStarts,
                         const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints,
                         std::vector<std::string>& rFamilies) {
@@ -150927,6 +150934,19 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
         zone_dim = std::max(
             zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
     h5::Hid zone_bc;  // created with the first BC
+    // A region's cell dimension: its own when set, else that of its first cell's block
+    // (a point region, or an empty one, takes the zone's).
+    auto region_dimension = [&](const Region& rRegion) {
+        int dim = rRegion.mDim;
+        if (dim < 0 && rRegion.mKind == RegionKind::Cell && rRegion.NumEntries() > 0) {
+            const std::int64_t e = rRegion.Entries()[0];
+            for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
+                if (rStarts[b] <= e && e < rStarts[b + 1])
+                    dim = cell_type_dimension(
+                        cell_type_from_name(std::string(rMesh.Cells(b).Type())));
+        }
+        return dim;
+    };
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k) {
         const Region& region = rMesh.Region(k);
         if (region.mKind == RegionKind::Side) {
@@ -150956,8 +150976,10 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 region.mName);
         const std::string bc_type = cgns_bc_type(rMesh, region);
         // A boundary condition named by a `/` path is a BC of a nested family (roadmap 8.5):
-        // the node takes the leaf name and a FamilyName names the family's path.
+        // the node takes the leaf name and a FamilyName names the family's path. A
+        // `FamilySpecified` BC names its family too, which is the region's name.
         const bool family_bc = !bc_type.empty() && region.mName.find('/') != std::string::npos;
+        const bool names_family = family_bc || bc_type == "FamilySpecified";
         const std::string wanted =
             family_bc ? detail::leaf_region_name(region.mName) : region.mName;
         const std::string node_name = cgns_valid_node_name(wanted) && !used.count(wanted)
@@ -150983,14 +151005,7 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             }
             std::string location = "Vertex";
             if (region.mKind == RegionKind::Cell) {
-                int dim = region.mDim;
-                if (dim < 0 && region.NumEntries() > 0) {
-                    const std::int64_t e = region.Entries()[0];
-                    for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
-                        if (rStarts[b] <= e && e < rStarts[b + 1])
-                            dim = cell_type_dimension(
-                                cell_type_from_name(std::string(rMesh.Cells(b).Type())));
-                }
+                const int dim = region_dimension(region);
                 location = dim == zone_dim - 1 ? (zone_dim == 3 ? "FaceCenter" : "EdgeCenter")
                            : dim == 1 && zone_dim == 3 ? "EdgeCenter"
                                                        : "CellCenter";
@@ -150999,10 +151014,13 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             cgns_write_node_attrs(bc, node_name, "BC_t", "C1");
             h5::write_dataset(bc, " data", cgns_padded_int8(bc_type, bc_type.size()));
             cgns_write_c1_node(bc, "GridLocation", "GridLocation_t", location);
-            if (family_bc) {
+            if (names_family) {
                 const auto parts = detail::split_region_path(region.mName);
                 const std::string path = detail::join_region_path(parts, parts.size());
-                cgns_write_c1_node(bc, "FamilyName", "FamilyName_t", "/Base/" + path);
+                // A base-level family by its bare name, the form every reader (and
+                // cgnscheck, which compares bare names) resolves; a nested one by its path.
+                cgns_write_c1_node(bc, "FamilyName", "FamilyName_t",
+                                   parts.size() == 1 ? path : "/Base/" + path);
                 if (std::find(rFamilies.begin(), rFamilies.end(), path) == rFamilies.end())
                     rFamilies.push_back(path);
             }
@@ -151013,8 +151031,12 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
         }
         h5::Hid g = cgns_create_group(zone, node_name);
         cgns_write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4");
+        // SIDS: RegionCellDimension lies in 1 .. the zone's cell dimension.
+        int cell_dim = region.mKind == RegionKind::Point ? zone_dim : region_dimension(region);
+        if (cell_dim < 1 || cell_dim > zone_dim)
+            cell_dim = zone_dim;
         NDArray dim(DType::Int32, {1});
-        dim.As<std::int32_t>()[0] = static_cast<std::int32_t>(region.mDim);
+        dim.As<std::int32_t>()[0] = static_cast<std::int32_t>(std::max(cell_dim, 1));
         h5::write_dataset(g, " data", dim);
         const std::string location = region.mKind == RegionKind::Point ? "Vertex" : "CellCenter";
         cgns_write_c1_node(g, "GridLocation", "GridLocation_t", location);
@@ -151024,14 +151046,20 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             h5::write_dataset(pl, " data", list);
         }
         {
-            h5::Hid tag = cgns_create_group(g, kCgnsRegionTag);
-            cgns_write_node_attrs(tag, kCgnsRegionTag, "DataArray_t", "I4");
-            NDArray t(DType::Int32, {1});
-            t.As<std::int32_t>()[0] = static_cast<std::int32_t>(region.mTag);
-            h5::write_dataset(tag, " data", t);
+            h5::Hid meta = cgns_create_group(g, kCgnsRegionMeta);
+            cgns_write_node_attrs(meta, kCgnsRegionMeta, "UserDefinedData_t", "MT");
+            for (const auto& [name, value] :
+                 {std::pair<const char*, int>{kCgnsRegionTag, static_cast<int>(region.mTag)},
+                  std::pair<const char*, int>{kCgnsRegionDim, region.mDim}}) {
+                h5::Hid v = cgns_create_group(meta, name);
+                cgns_write_node_attrs(v, name, "DataArray_t", "I4");
+                NDArray t(DType::Int32, {1});
+                t.As<std::int32_t>()[0] = static_cast<std::int32_t>(value);
+                h5::write_dataset(v, " data", t);
+            }
+            if (node_name != region.mName)
+                cgns_write_c1_node(meta, kCgnsRegionName, "DataArray_t", region.mName);
         }
-        if (node_name != region.mName)
-            cgns_write_c1_node(g, kCgnsRegionName, "DataArray_t", region.mName);
     }
     if (sides)
         log::warn("CGNS: {} side region(s) have no ZoneSubRegion equivalent; not written.", sides);
@@ -151118,17 +151146,27 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             if (v.Size() > 0)
                 dim = detail::read_int(v, 0);
         }
-        if (h5::exists(node, kCgnsRegionTag)) {
-            h5::Hid t = h5::open_group(node, kCgnsRegionTag);
+        // The tag, own dimension and name sit in the `meshio` child, or, in files up to
+        // v20.2.0, directly under the node (with no own dimension: the value is it).
+        const bool has_meta = h5::exists(node, kCgnsRegionMeta);
+        h5::Hid meta = has_meta ? h5::open_group(node, kCgnsRegionMeta) : h5::Hid();
+        const hid_t holder = has_meta ? meta.Get() : node.Get();
+        auto read_scalar = [&](const char* pName, std::int64_t& rOut) {
+            if (!h5::exists(holder, pName))
+                return;
+            h5::Hid t = h5::open_group(holder, pName);
             if (h5::exists(t, " data")) {
                 const NDArray v = h5::read_dataset(t, " data");
                 if (v.Size() > 0)
-                    tag = detail::read_int(v, 0);
+                    rOut = detail::read_int(v, 0);
             }
-        }
+        };
+        read_scalar(kCgnsRegionTag, tag);
+        if (has_meta)
+            read_scalar(kCgnsRegionDim, dim);
         std::string name = child;
-        if (h5::exists(node, kCgnsRegionName)) {
-            h5::Hid n = h5::open_group(node, kCgnsRegionName);
+        if (h5::exists(holder, kCgnsRegionName)) {
+            h5::Hid n = h5::open_group(holder, kCgnsRegionName);
             if (h5::exists(n, " data"))
                 name = cgns_read_c1(n);
         }

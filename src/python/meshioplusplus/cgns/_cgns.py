@@ -555,6 +555,12 @@ def _read_attr_str(obj, name):
 _FIELD_DATA = "FieldData"
 _SUBREGION_NAME = "RegionName"
 _SUBREGION_TAG = "RegionTag"
+# The ``UserDefinedData_t`` child of a ``ZoneSubRegion_t`` holding what CGNS has no
+# place for: the tag, the region's own dimension and, when the node name is not it,
+# its name. Inside it these are not region data arrays, which ``cgnscheck`` requires to
+# hold one value per entry; files up to v20.2.0 put them under the node, still read.
+_SUBREGION_META = "meshio"
+_SUBREGION_DIM = "RegionDim"
 
 
 def _valid_node_name(name):
@@ -709,13 +715,24 @@ def _written_bc_types(mesh):
 
 def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
     """Point and cell regions as ``ZoneSubRegion_t`` nodes (``GridLocation`` plus a
-    1-based ``PointList``; a cell region lists element ids). The node value is the
-    region's dimension and a ``RegionTag`` child holds its tag. Side regions and
-    cells of face-based sections have no CGNS node here and are dropped."""
+    1-based ``PointList``; a cell region lists element ids). The node value is a valid
+    ``RegionCellDimension`` (the region's own when it is one, else its cells') and the
+    ``meshio`` child holds its tag, own dimension and name. Side regions and cells of
+    face-based sections have no CGNS node here and are dropped."""
     used = set()
     skipped_sides = 0
     zone_dim = max((topological_dimension[cb.type] for cb in mesh.cells), default=0)
     zone_bc = None
+
+    def region_dimension(region):
+        # Its own when set, else that of its first cell's block.
+        dim = region.dim
+        if dim < 0 and region.kind == "cell" and len(region.entries):
+            b = int(np.searchsorted(starts[1:], int(region.entries[0]), side="right"))
+            if b < len(mesh.cells):
+                dim = topological_dimension[mesh.cells[b].type]
+        return dim
+
     for k, region in enumerate(canonical_regions(mesh)):
         if region.kind == "side":
             skipped_sides += 1
@@ -738,8 +755,10 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
                 )
             ids = firsts[block[ok]] + (ids[ok] - starts[block[ok]])
         bc_type = _bc_type(mesh, region)
-        # A BC named by a `/` path is a BC of a nested family (roadmap 8.5).
+        # A BC named by a `/` path is a BC of a nested family (roadmap 8.5). A
+        # `FamilySpecified` BC names its family too, which is the region's name.
         family_bc = bool(bc_type) and "/" in region.name
+        names_family = family_bc or bc_type == "FamilySpecified"
         wanted = region.name.rsplit("/", 1)[-1] if family_bc else region.name
         node_name = (
             wanted if _valid_node_name(wanted) and wanted not in used else f"Region{k}"
@@ -755,11 +774,7 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
                 zone_bc = _create_group(zone, "ZoneBC")
                 _write_node_attrs(zone_bc, "ZoneBC", "ZoneBC_t", "MT")
             if region.kind == "cell":
-                dim = region.dim
-                entries = np.asarray(region.entries, dtype=np.int64)
-                if dim < 0 and len(entries):
-                    b = int(np.searchsorted(starts[1:], entries[0], side="right"))
-                    dim = topological_dimension[mesh.cells[b].type]
+                dim = region_dimension(region)
                 if dim == zone_dim - 1:
                     location = "FaceCenter" if zone_dim == 3 else "EdgeCenter"
                 elif dim == 1 and zone_dim == 3:
@@ -772,9 +787,12 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
                 " data", data=np.frombuffer(_padded_bytes(bc_type, len(bc_type)), "i1")
             )
             _c1_node(bc, "GridLocation", "GridLocation_t", location)
-            if family_bc:
+            if names_family:
                 path = "/".join(p for p in region.name.split("/") if p)
-                _c1_node(bc, "FamilyName", "FamilyName_t", "/Base/" + path)
+                # A base-level family by its bare name, the form every reader (and
+                # cgnscheck, which compares bare names) resolves; a nested one by path.
+                value = path if "/" not in path else "/Base/" + path
+                _c1_node(bc, "FamilyName", "FamilyName_t", value)
                 if families is not None and path not in families:
                     families.append(path)
             pl = _create_group(bc, "PointList")
@@ -783,7 +801,11 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
             continue
         g = _create_group(zone, node_name)
         _write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4")
-        g.create_dataset(" data", data=np.array([region.dim], dtype="<i4"))
+        # SIDS: RegionCellDimension lies in 1 .. the zone's cell dimension.
+        cell_dim = zone_dim if region.kind == "point" else region_dimension(region)
+        if not 1 <= cell_dim <= zone_dim:
+            cell_dim = zone_dim
+        g.create_dataset(" data", data=np.array([max(cell_dim, 1)], dtype="<i4"))
         gl = _create_group(g, "GridLocation")
         _write_node_attrs(gl, "GridLocation", "GridLocation_t", "C1")
         gl.create_dataset(
@@ -792,11 +814,14 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
         pl = _create_group(g, "PointList")
         _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
         pl.create_dataset(" data", data=ids.astype(itype).reshape(-1, 1))
-        tag = _create_group(g, _SUBREGION_TAG)
-        _write_node_attrs(tag, _SUBREGION_TAG, "DataArray_t", "I4")
-        tag.create_dataset(" data", data=np.array([region.tag], dtype="<i4"))
+        meta = _create_group(g, _SUBREGION_META)
+        _write_node_attrs(meta, _SUBREGION_META, "UserDefinedData_t", "MT")
+        for key, value in ((_SUBREGION_TAG, region.tag), (_SUBREGION_DIM, region.dim)):
+            v = _create_group(meta, key)
+            _write_node_attrs(v, key, "DataArray_t", "I4")
+            v.create_dataset(" data", data=np.array([value], dtype="<i4"))
         if node_name != region.name:
-            _c1_node(g, _SUBREGION_NAME, "DataArray_t", region.name)
+            _c1_node(meta, _SUBREGION_NAME, "DataArray_t", region.name)
     if skipped_sides:
         warnings.warn(
             f"CGNS: {skipped_sides} side region(s) have no ZoneSubRegion equivalent; "
@@ -831,12 +856,24 @@ def _read_regions(zone, sections, n_points, n_cells_before, point_offset=0):
         if " data" in node:
             value = np.asarray(node[" data"][()]).reshape(-1)
             dim = int(value[0]) if value.size else -1
-        tag = -1
-        if _SUBREGION_TAG in node and " data" in node[_SUBREGION_TAG]:
-            tag = int(np.asarray(node[_SUBREGION_TAG][" data"][()]).reshape(-1)[0])
+        # The tag, own dimension and name sit in the `meshio` child, or, in files
+        # up to v20.2.0, under the node (with no own dimension: the value is it).
+        has_meta = _SUBREGION_META in node
+        holder = node[_SUBREGION_META] if has_meta else node
+
+        def scalar(key, default):
+            if key in holder and " data" in holder[key]:
+                value = np.asarray(holder[key][" data"][()]).reshape(-1)
+                if value.size:
+                    return int(value[0])
+            return default
+
+        tag = scalar(_SUBREGION_TAG, -1)
+        if has_meta:
+            dim = scalar(_SUBREGION_DIM, dim)
         name = child
-        if _SUBREGION_NAME in node and " data" in node[_SUBREGION_NAME]:
-            name = _read_c1(node[_SUBREGION_NAME])
+        if _SUBREGION_NAME in holder and " data" in holder[_SUBREGION_NAME]:
+            name = _read_c1(holder[_SUBREGION_NAME])
         if location == "Vertex":
             if len(ids) and (ids.min() < 1 or ids.max() > n_points):
                 raise ReadError(
