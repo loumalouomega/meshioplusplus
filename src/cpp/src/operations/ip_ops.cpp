@@ -234,19 +234,24 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
             const std::size_t npc = cb.NodesPerCell();
             const CellType ct = cell_type_from_name(cb.Type());
 
-            // Determine extrapolation strategy for this block.
-            bool is_elno = (layout.mRuleId == 0 && n_ip == npc);
+            // Determine extrapolation strategy for this block. A block of a
+            // mixed-type field holds its own count of points, NaN-padded to the
+            // field's largest: its node count for element-nodal data, its rule's
+            // for Gauss points.
+            const bool is_elno = (layout.mRuleId == 0 && npc <= n_ip);
+            std::size_t n_ip_b = is_elno ? npc : n_ip;
             bool has_extrap = false;
             std::vector<double> extrap;
 
             if (!is_elno) {
                 detail::QuadratureRule rule;
                 if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule)) {
-                    std::vector<double> M(n_ip * npc, 0.0);
+                    n_ip_b = rule.mPoints.size();
+                    std::vector<double> M(n_ip_b * npc, 0.0);
                     bool ok = true;
                     std::vector<double> N;
                     std::vector<std::array<double, 3>> dN;
-                    for (std::size_t q = 0; q < n_ip; ++q) {
+                    for (std::size_t q = 0; q < n_ip_b; ++q) {
                         if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, dN) ||
                             N.size() != npc) {
                             ok = false;
@@ -256,18 +261,18 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                             M[q * npc + j] = N[j];
                     }
                     if (ok)
-                        has_extrap = ip_build_extrapolation_matrix(M, n_ip, npc, extrap);
+                        has_extrap = ip_build_extrapolation_matrix(M, n_ip_b, npc, extrap);
                 }
             }
 
             const NDArray& conn = cb.Conn();
-            std::vector<double> ip_vals(n_ip, 0.0);
+            std::vector<double> ip_vals(n_ip_b, 0.0);
             for (std::size_t r = 0; r < n_cells; ++r) {
                 for (std::size_t c = 0; c < width; ++c) {
                     bool all_finite = true;
                     double mean = 0.0;
                     std::size_t n_fin = 0;
-                    for (std::size_t q = 0; q < n_ip; ++q) {
+                    for (std::size_t q = 0; q < n_ip_b; ++q) {
                         const double v = detail::read_double(arr, r * total_cols + q * width + c);
                         ip_vals[q] = v;
                         if (std::isfinite(v)) {
@@ -290,8 +295,8 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                             v_node = std::isfinite(ip_vals[j]) ? ip_vals[j] : mean;
                         } else if (has_extrap && all_finite) {
                             double s = 0.0;
-                            for (std::size_t q = 0; q < n_ip; ++q)
-                                s += extrap[j * n_ip + q] * ip_vals[q];
+                            for (std::size_t q = 0; q < n_ip_b; ++q)
+                                s += extrap[j * n_ip_b + q] * ip_vals[q];
                             v_node = s;
                         }
                         accum[static_cast<std::size_t>(node) * width + c] += v_node;
@@ -359,18 +364,20 @@ IpOpResult ip_to_cells(const Mesh& rMesh, const IpToCellsOptions& rOptions) {
                 const std::size_t total_cols = detail::cols(arr);
                 if (detail::rows(arr) == n_cells && total_cols >= n_ip * width) {
                     const CellType ct = cell_type_from_name(cb.Type());
+                    std::size_t n_ip_b = n_ip;
                     std::vector<double> weights(n_ip, 1.0);
                     detail::QuadratureRule rule;
                     if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule) &&
-                        rule.mWeights.size() == n_ip) {
+                        !rule.mWeights.empty() && rule.mWeights.size() == rule.mPoints.size()) {
                         weights = rule.mWeights;
+                        n_ip_b = rule.mWeights.size();
                     }
 
                     for (std::size_t r = 0; r < n_cells; ++r) {
                         for (std::size_t c = 0; c < width; ++c) {
                             double wsum = 0.0;
                             double vsum = 0.0;
-                            for (std::size_t q = 0; q < n_ip; ++q) {
+                            for (std::size_t q = 0; q < n_ip_b; ++q) {
                                 const double v =
                                     detail::read_double(arr, r * total_cols + q * width + c);
                                 if (std::isfinite(v)) {

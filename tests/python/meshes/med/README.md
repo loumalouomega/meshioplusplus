@@ -52,3 +52,41 @@ IMPR_RESU(
 
 FIN()
 ```
+
+`gauss_medcoupling.med` and `elno_medcoupling.med` were written by MEDCoupling 9.15.0 (the `medcoupling` wheel on PyPI, MED 4.2.0) to check meshio++'s Gauss-point localisations and element-nodal fields against an independent MED writer (roadmap 8.3). Both hold one `HEXA8` (the unit cube, nodes 0 to 7) and one `TETRA4` (nodes 8 to 11 at (2,0,0), (3,0,0), (2,1,0), (2,0,1)). `gauss_medcoupling.med` holds an `ON_GAUSS_PT` field `stress` (two components, values 0, 1, 2, ... in MEDCoupling's tuple order) on an 8-point `[-1, 1]^3` Gauss rule for the hexahedron (reference coordinates `-1,-1,-1  -1,1,-1  1,1,-1  1,-1,-1  -1,-1,1  -1,1,1  1,1,1  1,-1,1`, points `(±1/√3)^3` with the first coordinate fastest, weights 1) and the 4-point rule `a = 0.1381966011250105`, `b = 0.5854101966249685` for the tetrahedron (reference `0,1,0  0,0,1  0,0,0  1,0,0`, points `aaa baa aba aab`, weights 1/24). `elno_medcoupling.med` holds an `ON_GAUSS_NE` field `T` whose value at each cell node is `x + 10 y + 100 z` of that node. Both use `setTime(0.0, 1, -1)`, the default step meshio++'s strict reader accepts.
+
+```python
+import medcoupling as mc
+
+coords = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1,
+          2, 0, 0, 3, 0, 0, 2, 1, 0, 2, 0, 1]
+conn = [[0, 1, 2, 3, 4, 5, 6, 7], [8, 9, 10, 11]]
+m = mc.MEDCouplingUMesh("mesh", 3)
+m.allocateCells(2)
+m.insertNextCell(mc.NORM_HEXA8, conn[0])
+m.insertNextCell(mc.NORM_TETRA4, conn[1])
+m.setCoords(mc.DataArrayDouble(coords, 12, 3))
+m.finishInsertingCells()
+
+f = mc.MEDCouplingFieldDouble(mc.ON_GAUSS_PT, mc.ONE_TIME)
+f.setMesh(m); f.setName("stress"); f.setTime(0.0, 1, -1)
+g = 0.577350269189626
+gph = [c for z in (-g, g) for y in (-g, g) for x in (-g, g) for c in (x, y, z)]
+f.setGaussLocalizationOnType(
+    mc.NORM_HEXA8,
+    [-1, -1, -1, -1, 1, -1, 1, 1, -1, 1, -1, -1, -1, -1, 1, -1, 1, 1, 1, 1, 1, 1, -1, 1],
+    gph, [1.0] * 8)
+a, b = 0.1381966011250105, 0.5854101966249685
+f.setGaussLocalizationOnType(mc.NORM_TETRA4, [0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
+                             [a, a, a, b, a, a, a, b, a, a, a, b], [1 / 24.0] * 4)
+n = f.getNumberOfTuplesExpected()
+f.setArray(mc.DataArrayDouble([float(i) for i in range(2 * n)], n, 2))
+mc.WriteField("gauss_medcoupling.med", f, True)
+
+e = mc.MEDCouplingFieldDouble(mc.ON_GAUSS_NE, mc.ONE_TIME)
+e.setMesh(m); e.setName("T"); e.setTime(0.0, 1, -1)
+vals = [coords[3 * k] + 10 * coords[3 * k + 1] + 100 * coords[3 * k + 2]
+        for c in conn for k in c]
+e.setArray(mc.DataArrayDouble(vals, len(vals), 1))
+mc.WriteField("elno_medcoupling.med", e, True)
+```

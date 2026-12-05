@@ -71,6 +71,22 @@ mesh.cell_data = {
 }
 ```
 
+## Integration-point data {#integration-point-data}
+
+Values at a cell's integration points (Gauss points, or its nodes for element-nodal data) are ordinary `cell_data`, one row per cell of `points * width` values, point-major, annotated in `field_data`:
+
+```python
+mesh.field_data["meshio:ip:stress"] = np.array([8, 6, 3])  # points, width, rule_id
+mesh.field_data["meshio:ip_coords:stress:hexahedron"]   # float64 (points, dim), optional
+mesh.field_data["meshio:ip_weights:stress:hexahedron"]  # float64 (points,), optional
+```
+
+- **`rule_id`** is `0` for element-nodal data (one point per node, in meshio++'s node order), the exactness order of meshio++'s own quadrature rule for that order's points, or `-1` when unknown.
+- **`ip_coords` / `ip_weights`** give a cell type's rule explicitly, in meshio++'s `[0, 1]` reference frame (`[0, 1]^d` for lines, quadrilaterals and hexahedra, the unit simplex for triangles and tetrahedra, their products for wedges, the pyramid with its apex at `(0, 0, 1)`). A reader that knows where its format puts the points (MED's `/GAUSS` localisations) attaches them, mapped from the format's own reference element through the affine map between the two elements' corners; they take precedence over `rule_id`.
+- **Mixed cell types** in one field are laid out at the largest point count, and the blocks with fewer points are NaN-padded; each type's rule says how many of a row's points are real.
+
+`ip_to_points`, `ip_to_cells` and `points_to_ip` convert between this layout, point data and per-cell values; `data_info` reports the annotations. The legacy keys `abaqus:layout:<name>`, `lsdyna_d3plot:layout:<name>`, `gid:gauss_points:<name>` and `gmsh:element_node_components:<name>` are still recognised.
+
 ## Symmetric tensors
 
 A symmetric tensor stored as six components per point or cell uses the order **`xx yy zz xy yz zx`**, the order of VTK's six-component arrays and of CalculiX's `STRESS`/`TOSTRAIN` blocks. Readers keep the order the file uses rather than reordering it; the [CalculiX reader](formats/frd.md#results-and-steps) is the one that documents it, and the ones that leave a six-component array untouched (GiD's `Sxx Syy Szz Sxy Syz Sxz`, XDMF's `Tensor6`) name their own.
