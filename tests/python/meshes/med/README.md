@@ -55,6 +55,7 @@ FIN()
 
 `gauss_medcoupling.med` and `elno_medcoupling.med` were written by MEDCoupling 9.15.0 (the `medcoupling` wheel on PyPI, MED 4.2.0) to check meshio++'s Gauss-point localisations and element-nodal fields against an independent MED writer (roadmap 8.3). Both hold one `HEXA8` (the unit cube, nodes 0 to 7) and one `TETRA4` (nodes 8 to 11 at (2,0,0), (3,0,0), (2,1,0), (2,0,1)). `gauss_medcoupling.med` holds an `ON_GAUSS_PT` field `stress` (two components, values 0, 1, 2, ... in MEDCoupling's tuple order) on an 8-point `[-1, 1]^3` Gauss rule for the hexahedron (reference coordinates `-1,-1,-1  -1,1,-1  1,1,-1  1,-1,-1  -1,-1,1  -1,1,1  1,1,1  1,-1,1`, points `(±1/√3)^3` with the first coordinate fastest, weights 1) and the 4-point rule `a = 0.1381966011250105`, `b = 0.5854101966249685` for the tetrahedron (reference `0,1,0  0,0,1  0,0,0  1,0,0`, points `aaa baa aba aab`, weights 1/24). `elno_medcoupling.med` holds an `ON_GAUSS_NE` field `T` whose value at each cell node is `x + 10 y + 100 z` of that node. Both use `setTime(0.0, 1, -1)`, the default step meshio++'s strict reader accepts.
 
+<!--pytest-codeblocks:skip-->
 ```python
 import medcoupling as mc
 
