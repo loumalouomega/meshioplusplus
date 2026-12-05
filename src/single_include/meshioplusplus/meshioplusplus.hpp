@@ -46833,6 +46833,513 @@ void register_occt();
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/occt/occt_provider.hpp =====
+// ===== begin src/cpp/src/detail/quadrature.hpp =====
+/**
+ * @file detail/quadrature.hpp
+ * @brief Shared Gauss quadrature rules on reference elements (roadmap 3.4.3 / 15.1).
+ *
+ * All element rules live in the `[0, 1]` reference coordinates used by
+ * `detail/reference_element.hpp` (`lagrange::vtk_lattice`):
+ *   - Line: `[0, 1]`, measure 1.
+ *   - Triangle: `u, v >= 0, u + v <= 1`, measure 1/2.
+ *   - Quad: `[0, 1]^2`, measure 1.
+ *   - Tetra: `u, v, w >= 0, u + v + w <= 1`, measure 1/6.
+ *   - Hexahedron: `[0, 1]^3`, measure 1.
+ *   - Wedge: `Triangle x [0, 1]`, measure 1/2.
+ *   - Pyramid: `0 <= w <= 1, 0 <= u, v <= 1 - w`, measure 1/3.
+ *
+ * Weights sum to the reference element's measure so that
+ * `sum_q w_q * |det J(xi_q)| * f(xi_q)` approximates `\int_K f dK`.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// A quadrature rule in `[0, 1]` reference coordinates.
+struct QuadratureRule {
+    std::vector<std::array<double, 3>> mPoints;
+    std::vector<double> mWeights;
+};
+
+/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
+/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
+/// which the Newton rules below give only to about 1e-17).
+inline constexpr double kGaussLegendre5Nodes[5] = {
+    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
+    0.538469310105683091036314420700, 0.906179845938663992797626878299};
+inline constexpr double kGaussLegendre5Weights[5] = {
+    0.236926885056189087514264040720, 0.478628670499366468041291514836,
+    0.568888888888888888888888888889, 0.478628670499366468041291514836,
+    0.236926885056189087514264040720};
+
+/**
+ * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
+ * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
+ * fit's own Newton iteration (a 100-iteration cap, the nodes found
+ * independently), kept apart from `gauss_legendre_1d` because the two can
+ * differ by an ulp and the fit's output is pinned.
+ */
+inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    const auto n = static_cast<std::size_t>(std::max(N, 1));
+    rNodes.assign(n, 0.0);
+    rWeights.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
+                            (static_cast<double>(n) + 0.5));
+        double dp = 1.0;
+        for (int it = 0; it < 100; ++it) {
+            double p0 = 1.0, p1 = x;
+            for (std::size_t k = 2; k <= n; ++k) {
+                const double kk = static_cast<double>(k);
+                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
+                p0 = p1;
+                p1 = p2;
+            }
+            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
+            const double dx = p1 / dp;
+            x -= dx;
+            if (std::abs(dx) < 1e-16)
+                break;
+        }
+        rNodes[n - 1 - i] = x;
+        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
+    }
+}
+
+/**
+ * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
+ * ascending by node. Exact for polynomials of degree `2N - 1`.
+ */
+inline void gauss_legendre_1d(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    rNodes.resize(static_cast<std::size_t>(N));
+    rWeights.resize(static_cast<std::size_t>(N));
+    if (N <= 0)
+        return;
+    constexpr double kPi = 3.14159265358979323846;
+    const int m = (N + 1) / 2;
+    for (int i = 0; i < m; ++i) {
+        double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(N) + 0.5));
+        double pp = 0.0;
+        for (int iter = 0; iter < 50; ++iter) {
+            double p1 = 1.0;
+            double p2 = 0.0;
+            for (int j = 1; j <= N; ++j) {
+                const double p3 = p2;
+                p2 = p1;
+                p1 = ((2.0 * j - 1.0) * z * p2 - (j - 1.0) * p3) / static_cast<double>(j);
+            }
+            pp = static_cast<double>(N) * (z * p1 - p2) / (z * z - 1.0);
+            const double dz = p1 / pp;
+            z -= dz;
+            if (std::abs(dz) <= 1e-16)
+                break;
+        }
+        const double w = 2.0 / ((1.0 - z * z) * pp * pp);
+        rNodes[static_cast<std::size_t>(i)] = -z;
+        rNodes[static_cast<std::size_t>(N - 1 - i)] = z;
+        rWeights[static_cast<std::size_t>(i)] = w;
+        rWeights[static_cast<std::size_t>(N - 1 - i)] = w;
+    }
+}
+
+/// @p N-point Gauss-Legendre nodes and weights mapped to `[0, 1]`.
+inline void gauss_legendre_unit(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    gauss_legendre_1d(N, rNodes, rWeights);
+    for (std::size_t i = 0; i < rNodes.size(); ++i) {
+        rNodes[i] = 0.5 * (rNodes[i] + 1.0);
+        rWeights[i] *= 0.5;
+    }
+}
+
+/// Symmetric triangle quadrature on the unit triangle (`u, v >= 0, u+v <= 1`, area 0.5).
+inline QuadratureRule quadrature_triangle(int ExactOrder) {
+    QuadratureRule rule;
+    const auto add_sym3 = [&](double a, double b, double w_area_frac) {
+        const double w = 0.5 * w_area_frac;
+        const double c = 1.0 - a - b;
+        rule.mPoints.push_back({a, b, 0.0});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({b, c, 0.0});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({c, a, 0.0});
+        rule.mWeights.push_back(w);
+    };
+    const auto add_sym6 = [&](double a, double b, double w_area_frac) {
+        const double w = 0.5 * w_area_frac;
+        const double c = 1.0 - a - b;
+        const double p[6][2] = {{a, b}, {b, a}, {b, c}, {c, b}, {c, a}, {a, c}};
+        for (const auto& q : p) {
+            rule.mPoints.push_back({q[0], q[1], 0.0});
+            rule.mWeights.push_back(w);
+        }
+    };
+
+    if (ExactOrder <= 1) {
+        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+        rule.mWeights.push_back(0.5);
+        return rule;
+    }
+    if (ExactOrder <= 2) {
+        add_sym3(1.0 / 6.0, 1.0 / 6.0, 1.0 / 3.0);
+        return rule;
+    }
+    if (ExactOrder <= 4) {
+        // Dunavant 6-point rule, exact to degree 4, all positive weights.
+        add_sym3(0.44594849091596488632, 0.44594849091596488632, 0.22338158967801146570);
+        add_sym3(0.09157621350977074346, 0.09157621350977074346, 0.10995174365532186764);
+        return rule;
+    }
+    if (ExactOrder <= 5) {
+        // Dunavant 7-point rule, exact to degree 5, all positive weights.
+        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+        rule.mWeights.push_back(0.5 * 0.225);
+        add_sym3(0.05971587178976982046, 0.47014206410511508977, 0.13239415278850618074);
+        add_sym3(0.79742698535308732240, 0.10128650732345633880, 0.12593918054482715260);
+        return rule;
+    }
+    if (ExactOrder <= 6) {
+        // Dunavant 12-point rule, exact to degree 6, all positive weights.
+        add_sym3(0.50142650965817915742, 0.24928674517091042129, 0.11678627572637936603);
+        add_sym3(0.87382197101699554332, 0.06308901449150222834, 0.05084490637020681692);
+        add_sym6(0.05314504984481694735, 0.31035245103378440542, 0.08285107561837357519);
+        return rule;
+    }
+    // General higher-order fallback: Duffy transform from [0, 1]^2 with u = (1-a)b, v = a,
+    // Jacobian = (1 - a). Polynomial of degree p in (u,v) has degree <= p+1 in a, <= p in b.
+    const int n = (ExactOrder + 2) / 2 + 1;
+    std::vector<double> gx, gw;
+    gauss_legendre_unit(n, gx, gw);
+    for (int i = 0; i < n; ++i) {
+        const double a = gx[static_cast<std::size_t>(i)];
+        const double wa = gw[static_cast<std::size_t>(i)] * (1.0 - a);
+        for (int j = 0; j < n; ++j) {
+            const double b = gx[static_cast<std::size_t>(j)];
+            rule.mPoints.push_back({(1.0 - a) * b, a, 0.0});
+            rule.mWeights.push_back(wa * gw[static_cast<std::size_t>(j)]);
+        }
+    }
+    return rule;
+}
+
+/// Symmetric tetrahedron quadrature on the unit tet (`u,v,w >= 0, u+v+w <= 1`, volume 1/6).
+inline QuadratureRule quadrature_tetra(int ExactOrder) {
+    QuadratureRule rule;
+    constexpr double kVol = 1.0 / 6.0;
+    const auto add_sym4 = [&](double a, double w_vol_frac) {
+        const double b = 1.0 - 3.0 * a;
+        const double w = kVol * w_vol_frac;
+        rule.mPoints.push_back({a, a, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({b, a, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({a, b, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({a, a, b});
+        rule.mWeights.push_back(w);
+    };
+    const auto add_sym6 = [&](double a, double w_vol_frac) {
+        const double b = 0.5 - a;
+        const double w = kVol * w_vol_frac;
+        const double p[6][3] = {{a, a, b}, {a, b, a}, {b, a, a}, {a, b, b}, {b, a, b}, {b, b, a}};
+        for (const auto& q : p) {
+            rule.mPoints.push_back({q[0], q[1], q[2]});
+            rule.mWeights.push_back(w);
+        }
+    };
+
+    if (ExactOrder <= 1) {
+        rule.mPoints.push_back({0.25, 0.25, 0.25});
+        rule.mWeights.push_back(kVol);
+        return rule;
+    }
+    if (ExactOrder <= 2) {
+        // 4-point Keast rule, exact to degree 2, positive weights.
+        const double a = (5.0 - std::sqrt(5.0)) / 20.0;
+        add_sym4(a, 0.25);
+        return rule;
+    }
+    if (ExactOrder <= 4) {
+        // 11-point Keast / Shunn-Ham rule, exact to degree 4, all positive weights.
+        rule.mPoints.push_back({0.25, 0.25, 0.25});
+        rule.mWeights.push_back(kVol * (-0.07893333333333333));
+        // Note: use 14-point positive-weight rule for degree 4 (Shunn & Ham 2012)
+        // so all weights are strictly positive!
+        rule.mPoints.clear();
+        rule.mWeights.clear();
+        add_sym4(0.09273525031089122640, 0.07349304311636194954);
+        add_sym4(0.31088591926330060980, 0.11268792571801585080);
+        add_sym6(0.04550370412564964949, 0.04254602077708146644);
+        return rule;
+    }
+    // General higher-order fallback: Duffy transform from [0, 1]^3 with
+    // w = a, v = (1 - a) b, u = (1 - a)(1 - b) c, Jacobian = (1 - a)^2 (1 - b).
+    const int n = (ExactOrder + 3) / 2 + 1;
+    std::vector<double> gx, gw;
+    gauss_legendre_unit(n, gx, gw);
+    for (int i = 0; i < n; ++i) {
+        const double a = gx[static_cast<std::size_t>(i)];
+        const double oma = 1.0 - a;
+        const double wa = gw[static_cast<std::size_t>(i)] * oma * oma;
+        for (int j = 0; j < n; ++j) {
+            const double b = gx[static_cast<std::size_t>(j)];
+            const double omb = 1.0 - b;
+            const double wab = wa * gw[static_cast<std::size_t>(j)] * omb;
+            for (int k = 0; k < n; ++k) {
+                const double c = gx[static_cast<std::size_t>(k)];
+                rule.mPoints.push_back({oma * omb * c, oma * b, a});
+                rule.mWeights.push_back(wab * gw[static_cast<std::size_t>(k)]);
+            }
+        }
+    }
+    return rule;
+}
+
+/// Quadrature rule for a base cell family (`CellType`) exact to polynomial degree @p ExactOrder.
+inline QuadratureRule quadrature_rule(CellType Type, int ExactOrder) {
+    const int order = std::max(1, ExactOrder);
+    const int n1d = (order + 2) / 2;  // 2*n1d - 1 >= order
+    QuadratureRule rule;
+    switch (Type) {
+        case CellType::Line:
+        case CellType::Line3:
+        case CellType::VtkLagrangeCurve:
+        case CellType::VtkBezierCurve: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int i = 0; i < n1d; ++i) {
+                rule.mPoints.push_back({gx[static_cast<std::size_t>(i)], 0.0, 0.0});
+                rule.mWeights.push_back(gw[static_cast<std::size_t>(i)]);
+            }
+            return rule;
+        }
+        case CellType::Triangle:
+        case CellType::Triangle6:
+        case CellType::Triangle7:
+        case CellType::VtkLagrangeTriangle:
+        case CellType::VtkBezierTriangle:
+            return quadrature_triangle(order);
+
+        case CellType::Quad:
+        case CellType::Quad8:
+        case CellType::Quad9:
+        case CellType::VtkLagrangeQuadrilateral:
+        case CellType::VtkBezierQuadrilateral: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int j = 0; j < n1d; ++j) {
+                for (int i = 0; i < n1d; ++i) {
+                    rule.mPoints.push_back(
+                        {gx[static_cast<std::size_t>(i)], gx[static_cast<std::size_t>(j)], 0.0});
+                    rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
+                                            gw[static_cast<std::size_t>(j)]);
+                }
+            }
+            return rule;
+        }
+        case CellType::Tetra:
+        case CellType::Tetra10:
+        case CellType::VtkLagrangeTetrahedron:
+        case CellType::VtkBezierTetrahedron:
+            return quadrature_tetra(order);
+
+        case CellType::Hexahedron:
+        case CellType::Hexahedron20:
+        case CellType::Hexahedron27:
+        case CellType::VtkLagrangeHexahedron:
+        case CellType::VtkBezierHexahedron: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int k = 0; k < n1d; ++k) {
+                for (int j = 0; j < n1d; ++j) {
+                    for (int i = 0; i < n1d; ++i) {
+                        rule.mPoints.push_back({gx[static_cast<std::size_t>(i)],
+                                                gx[static_cast<std::size_t>(j)],
+                                                gx[static_cast<std::size_t>(k)]});
+                        rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
+                                                gw[static_cast<std::size_t>(j)] *
+                                                gw[static_cast<std::size_t>(k)]);
+                    }
+                }
+            }
+            return rule;
+        }
+        case CellType::Wedge:
+        case CellType::Wedge15:
+        case CellType::Wedge18:
+        case CellType::VtkLagrangeWedge:
+        case CellType::VtkBezierWedge: {
+            const QuadratureRule tri = quadrature_triangle(order);
+            std::vector<double> gz, wz;
+            gauss_legendre_unit(n1d, gz, wz);
+            for (int k = 0; k < n1d; ++k) {
+                for (std::size_t t = 0; t < tri.mPoints.size(); ++t) {
+                    rule.mPoints.push_back(
+                        {tri.mPoints[t][0], tri.mPoints[t][1], gz[static_cast<std::size_t>(k)]});
+                    rule.mWeights.push_back(tri.mWeights[t] * wz[static_cast<std::size_t>(k)]);
+                }
+            }
+            return rule;
+        }
+        case CellType::Pyramid:
+        case CellType::Pyramid13:
+        case CellType::Pyramid14:
+        case CellType::VtkLagrangePyramid:
+        case CellType::VtkBezierPyramid: {
+            // Duffy mapping from [0, 1]^3: w = c, u = (1-c)*a, v = (1-c)*b, J = (1-c)^2.
+            const int nz = (order + 4) / 2;
+            std::vector<double> gx, gw, gz, wz;
+            gauss_legendre_unit(n1d, gx, gw);
+            gauss_legendre_unit(nz, gz, wz);
+            for (int k = 0; k < nz; ++k) {
+                const double c = gz[static_cast<std::size_t>(k)];
+                const double omc = 1.0 - c;
+                const double wk = wz[static_cast<std::size_t>(k)] * omc * omc;
+                for (int j = 0; j < n1d; ++j) {
+                    for (int i = 0; i < n1d; ++i) {
+                        rule.mPoints.push_back({omc * gx[static_cast<std::size_t>(i)],
+                                                omc * gx[static_cast<std::size_t>(j)], c});
+                        rule.mWeights.push_back(wk * gw[static_cast<std::size_t>(i)] *
+                                                gw[static_cast<std::size_t>(j)]);
+                    }
+                }
+            }
+            return rule;
+        }
+        default:
+            return rule;
+    }
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/quadrature.hpp =====
+// ===== begin src/cpp/src/detail/abaqus_ip_rules.hpp =====
+/**
+ * @file detail/abaqus_ip_rules.hpp
+ * @brief Where Abaqus puts an element's integration points (roadmap 8.3).
+ *
+ * The rules whose point order the Abaqus element library documents without
+ * ambiguity, in meshio++'s `[0, 1]` reference frame: the tensor Gauss rules
+ * of the continuum quadrilaterals and hexahedra (2x2, 3x3, 2x2x2, 3x3x3, the
+ * first isoparametric coordinate fastest, then the second, then the third) and
+ * the one-point rules (reduced-integration linear elements, the linear
+ * triangle and tetrahedron) at the centroid. Abaqus' isoparametric corners are
+ * meshio++'s (no node permutation), so the `[-1, 1]` points map by `(x + 1) / 2`.
+ *
+ * Other elements (C3D10, CPS6, the wedges, shells with their section points,
+ * the modified `M`, pore-pressure `P` and coupled `T` variants) are left
+ * without a rule: their layout still reads, and `ip_to_points` uses the
+ * layout's order. The Python twin is `abaqus_ip_rule` in `abaqus_fil/_abaqus_fil.py`.
+ */
+
+// System includes
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief The integration points and weights of Abaqus element @p Name read as
+ *        meshio++ type @p Type, or false when no rule is documented here.
+ */
+inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule& rRule, int& rDim) {
+    rRule = QuadratureRule{};
+    rDim = 0;
+    int family_dim = 0;
+    std::size_t at = 0;
+    if (Name.starts_with("C3D")) {
+        family_dim = 3;
+        at = 3;
+    } else if (Name.starts_with("CPS") || Name.starts_with("CPE") || Name.starts_with("CAX")) {
+        family_dim = 2;
+        at = 3;
+    } else {
+        return false;
+    }
+    std::size_t digits = at;
+    while (digits < Name.size() && std::isdigit(static_cast<unsigned char>(Name[digits])))
+        ++digits;
+    if (digits == at)
+        return false;
+    bool reduced = false;
+    for (std::size_t i = digits; i < Name.size(); ++i) {
+        if (Name[i] == 'R')
+            reduced = true;
+        else if (Name[i] != 'H' && Name[i] != 'I')
+            return false;  // M, P, T, E, ...: a different formulation
+    }
+    int tensor = 0;  // points per direction; 0 = the centroid
+    switch (Type) {
+        case CellType::Hexahedron:
+        case CellType::Quad:
+            tensor = reduced ? 0 : 2;
+            break;
+        case CellType::Hexahedron20:
+        case CellType::Quad8:
+            tensor = reduced ? 2 : 3;
+            break;
+        case CellType::Tetra:
+        case CellType::Triangle:
+            tensor = 0;
+            break;
+        default:
+            return false;
+    }
+    const bool solid =
+        Type == CellType::Hexahedron || Type == CellType::Hexahedron20 || Type == CellType::Tetra;
+    if (solid != (family_dim == 3))
+        return false;
+    rDim = family_dim;
+    if (tensor == 0) {
+        if (Type == CellType::Tetra) {
+            rRule.mPoints.push_back({0.25, 0.25, 0.25});
+            rRule.mWeights.push_back(1.0 / 6.0);
+        } else if (Type == CellType::Triangle) {
+            rRule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+            rRule.mWeights.push_back(0.5);
+        } else {
+            rRule.mPoints.push_back({0.5, 0.5, rDim == 3 ? 0.5 : 0.0});
+            rRule.mWeights.push_back(1.0);
+        }
+        return true;
+    }
+    // Closed forms on [0, 1] (the Python twin's, bit for bit).
+    std::vector<double> x, w;
+    if (tensor == 2) {
+        const double g = 0.5 / std::sqrt(3.0);
+        x = {0.5 - g, 0.5 + g};
+        w = {0.5, 0.5};
+    } else {
+        const double g = 0.5 * std::sqrt(0.6);
+        x = {0.5 - g, 0.5, 0.5 + g};
+        w = {5.0 / 18.0, 8.0 / 18.0, 5.0 / 18.0};
+    }
+    const std::size_t n = x.size();
+    const std::size_t nk = rDim == 3 ? n : 1;
+    for (std::size_t k = 0; k < nk; ++k)
+        for (std::size_t j = 0; j < n; ++j)
+            for (std::size_t i = 0; i < n; ++i) {
+                rRule.mPoints.push_back({x[i], x[j], rDim == 3 ? x[k] : 0.0});
+                rRule.mWeights.push_back(w[i] * w[j] * (rDim == 3 ? w[k] : 1.0));
+            }
+    return true;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/abaqus_ip_rules.hpp =====
 // ===== begin src/cpp/src/detail/always_inline.hpp =====
 /**
  * @file detail/always_inline.hpp
@@ -57490,393 +57997,6 @@ void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh);
 
 #endif  // MESHIOPLUSPLUS_DETAIL_INTEGER_PRECISION_HPP
 // ===== end src/cpp/src/detail/integer_precision.hpp =====
-// ===== begin src/cpp/src/detail/quadrature.hpp =====
-/**
- * @file detail/quadrature.hpp
- * @brief Shared Gauss quadrature rules on reference elements (roadmap 3.4.3 / 15.1).
- *
- * All element rules live in the `[0, 1]` reference coordinates used by
- * `detail/reference_element.hpp` (`lagrange::vtk_lattice`):
- *   - Line: `[0, 1]`, measure 1.
- *   - Triangle: `u, v >= 0, u + v <= 1`, measure 1/2.
- *   - Quad: `[0, 1]^2`, measure 1.
- *   - Tetra: `u, v, w >= 0, u + v + w <= 1`, measure 1/6.
- *   - Hexahedron: `[0, 1]^3`, measure 1.
- *   - Wedge: `Triangle x [0, 1]`, measure 1/2.
- *   - Pyramid: `0 <= w <= 1, 0 <= u, v <= 1 - w`, measure 1/3.
- *
- * Weights sum to the reference element's measure so that
- * `sum_q w_q * |det J(xi_q)| * f(xi_q)` approximates `\int_K f dK`.
- */
-
-// System includes
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus::detail {
-
-/// A quadrature rule in `[0, 1]` reference coordinates.
-struct QuadratureRule {
-    std::vector<std::array<double, 3>> mPoints;
-    std::vector<double> mWeights;
-};
-
-/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
-/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
-/// which the Newton rules below give only to about 1e-17).
-inline constexpr double kGaussLegendre5Nodes[5] = {
-    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
-    0.538469310105683091036314420700, 0.906179845938663992797626878299};
-inline constexpr double kGaussLegendre5Weights[5] = {
-    0.236926885056189087514264040720, 0.478628670499366468041291514836,
-    0.568888888888888888888888888889, 0.478628670499366468041291514836,
-    0.236926885056189087514264040720};
-
-/**
- * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
- * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
- * fit's own Newton iteration (a 100-iteration cap, the nodes found
- * independently), kept apart from `gauss_legendre_1d` because the two can
- * differ by an ulp and the fit's output is pinned.
- */
-inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    const auto n = static_cast<std::size_t>(std::max(N, 1));
-    rNodes.assign(n, 0.0);
-    rWeights.assign(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
-                            (static_cast<double>(n) + 0.5));
-        double dp = 1.0;
-        for (int it = 0; it < 100; ++it) {
-            double p0 = 1.0, p1 = x;
-            for (std::size_t k = 2; k <= n; ++k) {
-                const double kk = static_cast<double>(k);
-                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
-                p0 = p1;
-                p1 = p2;
-            }
-            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
-            const double dx = p1 / dp;
-            x -= dx;
-            if (std::abs(dx) < 1e-16)
-                break;
-        }
-        rNodes[n - 1 - i] = x;
-        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
-    }
-}
-
-/**
- * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
- * ascending by node. Exact for polynomials of degree `2N - 1`.
- */
-inline void gauss_legendre_1d(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    rNodes.resize(static_cast<std::size_t>(N));
-    rWeights.resize(static_cast<std::size_t>(N));
-    if (N <= 0)
-        return;
-    constexpr double kPi = 3.14159265358979323846;
-    const int m = (N + 1) / 2;
-    for (int i = 0; i < m; ++i) {
-        double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(N) + 0.5));
-        double pp = 0.0;
-        for (int iter = 0; iter < 50; ++iter) {
-            double p1 = 1.0;
-            double p2 = 0.0;
-            for (int j = 1; j <= N; ++j) {
-                const double p3 = p2;
-                p2 = p1;
-                p1 = ((2.0 * j - 1.0) * z * p2 - (j - 1.0) * p3) / static_cast<double>(j);
-            }
-            pp = static_cast<double>(N) * (z * p1 - p2) / (z * z - 1.0);
-            const double dz = p1 / pp;
-            z -= dz;
-            if (std::abs(dz) <= 1e-16)
-                break;
-        }
-        const double w = 2.0 / ((1.0 - z * z) * pp * pp);
-        rNodes[static_cast<std::size_t>(i)] = -z;
-        rNodes[static_cast<std::size_t>(N - 1 - i)] = z;
-        rWeights[static_cast<std::size_t>(i)] = w;
-        rWeights[static_cast<std::size_t>(N - 1 - i)] = w;
-    }
-}
-
-/// @p N-point Gauss-Legendre nodes and weights mapped to `[0, 1]`.
-inline void gauss_legendre_unit(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    gauss_legendre_1d(N, rNodes, rWeights);
-    for (std::size_t i = 0; i < rNodes.size(); ++i) {
-        rNodes[i] = 0.5 * (rNodes[i] + 1.0);
-        rWeights[i] *= 0.5;
-    }
-}
-
-/// Symmetric triangle quadrature on the unit triangle (`u, v >= 0, u+v <= 1`, area 0.5).
-inline QuadratureRule quadrature_triangle(int ExactOrder) {
-    QuadratureRule rule;
-    const auto add_sym3 = [&](double a, double b, double w_area_frac) {
-        const double w = 0.5 * w_area_frac;
-        const double c = 1.0 - a - b;
-        rule.mPoints.push_back({a, b, 0.0});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({b, c, 0.0});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({c, a, 0.0});
-        rule.mWeights.push_back(w);
-    };
-    const auto add_sym6 = [&](double a, double b, double w_area_frac) {
-        const double w = 0.5 * w_area_frac;
-        const double c = 1.0 - a - b;
-        const double p[6][2] = {{a, b}, {b, a}, {b, c}, {c, b}, {c, a}, {a, c}};
-        for (const auto& q : p) {
-            rule.mPoints.push_back({q[0], q[1], 0.0});
-            rule.mWeights.push_back(w);
-        }
-    };
-
-    if (ExactOrder <= 1) {
-        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
-        rule.mWeights.push_back(0.5);
-        return rule;
-    }
-    if (ExactOrder <= 2) {
-        add_sym3(1.0 / 6.0, 1.0 / 6.0, 1.0 / 3.0);
-        return rule;
-    }
-    if (ExactOrder <= 4) {
-        // Dunavant 6-point rule, exact to degree 4, all positive weights.
-        add_sym3(0.44594849091596488632, 0.44594849091596488632, 0.22338158967801146570);
-        add_sym3(0.09157621350977074346, 0.09157621350977074346, 0.10995174365532186764);
-        return rule;
-    }
-    if (ExactOrder <= 5) {
-        // Dunavant 7-point rule, exact to degree 5, all positive weights.
-        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
-        rule.mWeights.push_back(0.5 * 0.225);
-        add_sym3(0.05971587178976982046, 0.47014206410511508977, 0.13239415278850618074);
-        add_sym3(0.79742698535308732240, 0.10128650732345633880, 0.12593918054482715260);
-        return rule;
-    }
-    if (ExactOrder <= 6) {
-        // Dunavant 12-point rule, exact to degree 6, all positive weights.
-        add_sym3(0.50142650965817915742, 0.24928674517091042129, 0.11678627572637936603);
-        add_sym3(0.87382197101699554332, 0.06308901449150222834, 0.05084490637020681692);
-        add_sym6(0.05314504984481694735, 0.31035245103378440542, 0.08285107561837357519);
-        return rule;
-    }
-    // General higher-order fallback: Duffy transform from [0, 1]^2 with u = (1-a)b, v = a,
-    // Jacobian = (1 - a). Polynomial of degree p in (u,v) has degree <= p+1 in a, <= p in b.
-    const int n = (ExactOrder + 2) / 2 + 1;
-    std::vector<double> gx, gw;
-    gauss_legendre_unit(n, gx, gw);
-    for (int i = 0; i < n; ++i) {
-        const double a = gx[static_cast<std::size_t>(i)];
-        const double wa = gw[static_cast<std::size_t>(i)] * (1.0 - a);
-        for (int j = 0; j < n; ++j) {
-            const double b = gx[static_cast<std::size_t>(j)];
-            rule.mPoints.push_back({(1.0 - a) * b, a, 0.0});
-            rule.mWeights.push_back(wa * gw[static_cast<std::size_t>(j)]);
-        }
-    }
-    return rule;
-}
-
-/// Symmetric tetrahedron quadrature on the unit tet (`u,v,w >= 0, u+v+w <= 1`, volume 1/6).
-inline QuadratureRule quadrature_tetra(int ExactOrder) {
-    QuadratureRule rule;
-    constexpr double kVol = 1.0 / 6.0;
-    const auto add_sym4 = [&](double a, double w_vol_frac) {
-        const double b = 1.0 - 3.0 * a;
-        const double w = kVol * w_vol_frac;
-        rule.mPoints.push_back({a, a, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({b, a, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({a, b, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({a, a, b});
-        rule.mWeights.push_back(w);
-    };
-    const auto add_sym6 = [&](double a, double w_vol_frac) {
-        const double b = 0.5 - a;
-        const double w = kVol * w_vol_frac;
-        const double p[6][3] = {{a, a, b}, {a, b, a}, {b, a, a}, {a, b, b}, {b, a, b}, {b, b, a}};
-        for (const auto& q : p) {
-            rule.mPoints.push_back({q[0], q[1], q[2]});
-            rule.mWeights.push_back(w);
-        }
-    };
-
-    if (ExactOrder <= 1) {
-        rule.mPoints.push_back({0.25, 0.25, 0.25});
-        rule.mWeights.push_back(kVol);
-        return rule;
-    }
-    if (ExactOrder <= 2) {
-        // 4-point Keast rule, exact to degree 2, positive weights.
-        const double a = (5.0 - std::sqrt(5.0)) / 20.0;
-        add_sym4(a, 0.25);
-        return rule;
-    }
-    if (ExactOrder <= 4) {
-        // 11-point Keast / Shunn-Ham rule, exact to degree 4, all positive weights.
-        rule.mPoints.push_back({0.25, 0.25, 0.25});
-        rule.mWeights.push_back(kVol * (-0.07893333333333333));
-        // Note: use 14-point positive-weight rule for degree 4 (Shunn & Ham 2012)
-        // so all weights are strictly positive!
-        rule.mPoints.clear();
-        rule.mWeights.clear();
-        add_sym4(0.09273525031089122640, 0.07349304311636194954);
-        add_sym4(0.31088591926330060980, 0.11268792571801585080);
-        add_sym6(0.04550370412564964949, 0.04254602077708146644);
-        return rule;
-    }
-    // General higher-order fallback: Duffy transform from [0, 1]^3 with
-    // w = a, v = (1 - a) b, u = (1 - a)(1 - b) c, Jacobian = (1 - a)^2 (1 - b).
-    const int n = (ExactOrder + 3) / 2 + 1;
-    std::vector<double> gx, gw;
-    gauss_legendre_unit(n, gx, gw);
-    for (int i = 0; i < n; ++i) {
-        const double a = gx[static_cast<std::size_t>(i)];
-        const double oma = 1.0 - a;
-        const double wa = gw[static_cast<std::size_t>(i)] * oma * oma;
-        for (int j = 0; j < n; ++j) {
-            const double b = gx[static_cast<std::size_t>(j)];
-            const double omb = 1.0 - b;
-            const double wab = wa * gw[static_cast<std::size_t>(j)] * omb;
-            for (int k = 0; k < n; ++k) {
-                const double c = gx[static_cast<std::size_t>(k)];
-                rule.mPoints.push_back({oma * omb * c, oma * b, a});
-                rule.mWeights.push_back(wab * gw[static_cast<std::size_t>(k)]);
-            }
-        }
-    }
-    return rule;
-}
-
-/// Quadrature rule for a base cell family (`CellType`) exact to polynomial degree @p ExactOrder.
-inline QuadratureRule quadrature_rule(CellType Type, int ExactOrder) {
-    const int order = std::max(1, ExactOrder);
-    const int n1d = (order + 2) / 2;  // 2*n1d - 1 >= order
-    QuadratureRule rule;
-    switch (Type) {
-        case CellType::Line:
-        case CellType::Line3:
-        case CellType::VtkLagrangeCurve:
-        case CellType::VtkBezierCurve: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int i = 0; i < n1d; ++i) {
-                rule.mPoints.push_back({gx[static_cast<std::size_t>(i)], 0.0, 0.0});
-                rule.mWeights.push_back(gw[static_cast<std::size_t>(i)]);
-            }
-            return rule;
-        }
-        case CellType::Triangle:
-        case CellType::Triangle6:
-        case CellType::Triangle7:
-        case CellType::VtkLagrangeTriangle:
-        case CellType::VtkBezierTriangle:
-            return quadrature_triangle(order);
-
-        case CellType::Quad:
-        case CellType::Quad8:
-        case CellType::Quad9:
-        case CellType::VtkLagrangeQuadrilateral:
-        case CellType::VtkBezierQuadrilateral: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int j = 0; j < n1d; ++j) {
-                for (int i = 0; i < n1d; ++i) {
-                    rule.mPoints.push_back(
-                        {gx[static_cast<std::size_t>(i)], gx[static_cast<std::size_t>(j)], 0.0});
-                    rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
-                                            gw[static_cast<std::size_t>(j)]);
-                }
-            }
-            return rule;
-        }
-        case CellType::Tetra:
-        case CellType::Tetra10:
-        case CellType::VtkLagrangeTetrahedron:
-        case CellType::VtkBezierTetrahedron:
-            return quadrature_tetra(order);
-
-        case CellType::Hexahedron:
-        case CellType::Hexahedron20:
-        case CellType::Hexahedron27:
-        case CellType::VtkLagrangeHexahedron:
-        case CellType::VtkBezierHexahedron: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int k = 0; k < n1d; ++k) {
-                for (int j = 0; j < n1d; ++j) {
-                    for (int i = 0; i < n1d; ++i) {
-                        rule.mPoints.push_back({gx[static_cast<std::size_t>(i)],
-                                                gx[static_cast<std::size_t>(j)],
-                                                gx[static_cast<std::size_t>(k)]});
-                        rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
-                                                gw[static_cast<std::size_t>(j)] *
-                                                gw[static_cast<std::size_t>(k)]);
-                    }
-                }
-            }
-            return rule;
-        }
-        case CellType::Wedge:
-        case CellType::Wedge15:
-        case CellType::Wedge18:
-        case CellType::VtkLagrangeWedge:
-        case CellType::VtkBezierWedge: {
-            const QuadratureRule tri = quadrature_triangle(order);
-            std::vector<double> gz, wz;
-            gauss_legendre_unit(n1d, gz, wz);
-            for (int k = 0; k < n1d; ++k) {
-                for (std::size_t t = 0; t < tri.mPoints.size(); ++t) {
-                    rule.mPoints.push_back(
-                        {tri.mPoints[t][0], tri.mPoints[t][1], gz[static_cast<std::size_t>(k)]});
-                    rule.mWeights.push_back(tri.mWeights[t] * wz[static_cast<std::size_t>(k)]);
-                }
-            }
-            return rule;
-        }
-        case CellType::Pyramid:
-        case CellType::Pyramid13:
-        case CellType::Pyramid14:
-        case CellType::VtkLagrangePyramid:
-        case CellType::VtkBezierPyramid: {
-            // Duffy mapping from [0, 1]^3: w = c, u = (1-c)*a, v = (1-c)*b, J = (1-c)^2.
-            const int nz = (order + 4) / 2;
-            std::vector<double> gx, gw, gz, wz;
-            gauss_legendre_unit(n1d, gx, gw);
-            gauss_legendre_unit(nz, gz, wz);
-            for (int k = 0; k < nz; ++k) {
-                const double c = gz[static_cast<std::size_t>(k)];
-                const double omc = 1.0 - c;
-                const double wk = wz[static_cast<std::size_t>(k)] * omc * omc;
-                for (int j = 0; j < n1d; ++j) {
-                    for (int i = 0; i < n1d; ++i) {
-                        rule.mPoints.push_back({omc * gx[static_cast<std::size_t>(i)],
-                                                omc * gx[static_cast<std::size_t>(j)], c});
-                        rule.mWeights.push_back(wk * gw[static_cast<std::size_t>(i)] *
-                                                gw[static_cast<std::size_t>(j)]);
-                    }
-                }
-            }
-            return rule;
-        }
-        default:
-            return rule;
-    }
-}
-
-}  // namespace meshioplusplus::detail
-// ===== end src/cpp/src/detail/quadrature.hpp =====
 // ===== begin src/cpp/src/detail/reference_element.hpp =====
 /**
  * @file detail/reference_element.hpp
@@ -140529,6 +140649,46 @@ struct FilElementField {
 
 }  // namespace
 
+namespace {
+
+// Attach each block's Abaqus integration-point rule (detail/abaqus_ip_rules.hpp)
+// to the per-point field @p rName: only where every cell of the block that has
+// values is one element type with a documented rule whose size is the block's
+// highest point number (a file whose element names disagree with its points,
+// as the writer's C3D8R for any hexahedron, keeps the layout alone).
+template <class Rows>
+void fil_attach_ip_rules(Mesh& rMesh, const std::string& rName, std::size_t Points,
+                         const Rows& rRows, const std::vector<std::size_t>& rBlockStart,
+                         const std::vector<std::string>& rCellElement) {
+    for (std::size_t b = 0; b < rRows.size(); ++b) {
+        std::string element;
+        bool mixed = false;
+        std::int64_t highest = 0;
+        for (std::size_t r = 0; r < rRows[b].size() && !mixed; ++r) {
+            if (!rRows[b][r] || rRows[b][r]->empty())
+                continue;
+            highest = std::max(highest, rRows[b][r]->rbegin()->first);
+            const std::string& e = rCellElement[rBlockStart[b] + r];
+            if (element.empty())
+                element = e;
+            else if (e != element)
+                mixed = true;
+        }
+        if (element.empty() || mixed)
+            continue;
+        const std::string type(rMesh.Cells(b).Type());
+        detail::QuadratureRule rule;
+        int dim = 0;
+        if (!detail::abaqus_ip_rule(element, cell_type_from_name(type), rule, dim) ||
+            rule.mPoints.size() > Points ||
+            static_cast<std::int64_t>(rule.mPoints.size()) != std::max<std::int64_t>(highest, 1))
+            continue;
+        detail::set_ip_rule(rMesh, rName, type, rule.mPoints, rule.mWeights, dim);
+    }
+}
+
+}  // namespace
+
 Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     const FilData data = fil_parse(rPath);
     const bool sw = data.mSwap;
@@ -140688,6 +140848,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     std::unordered_map<std::int64_t, std::size_t> element_index;  // label -> global cell
     std::vector<std::size_t> block_start{0};
     std::vector<std::vector<std::int64_t>> cell_nodes;  // global cell -> node labels
+    std::vector<std::string> cell_element;              // global cell -> Abaqus element type
     std::vector<int> cell_dim;
     std::vector<NDArray> id_blocks;
     for (const std::string& t : block_types) {
@@ -140708,6 +140869,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
                 throw ReadError("Abaqus .fil: element " + std::to_string(el.mLabel) +
                                 " is defined twice");
             cell_nodes.push_back(el.mNodes);
+            cell_element.push_back(el.mType);
             cell_dim.push_back(cell_type_dimension(cell_type_from_name(t)));
             ids.push_back(el.mLabel);
         }
@@ -141130,6 +141292,8 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
             mesh.AddFieldData("abaqus:layout:" + name, std::move(layout));
             detail::set_ip_layout(mesh, name, static_cast<std::int64_t>(pts),
                                   static_cast<std::int64_t>(width), f.mLocation == 2 ? 0 : -1);
+            if (f.mLocation == 0)
+                fil_attach_ip_rules(mesh, name, pts, rows, block_start, cell_element);
         }
     }
     return mesh;
@@ -145436,6 +145600,9 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
         a.As<std::int64_t>()[0] = static_cast<std::int64_t>(npc);
         a.As<std::int64_t>()[1] = static_cast<std::int64_t>(Components);
         mesh.AddFieldData("ansys:layout:" + rName, std::move(a));
+        // Element-nodal data in meshio++'s node order (roadmap 8.3).
+        detail::set_ip_layout(mesh, rName, static_cast<std::int64_t>(npc),
+                              static_cast<std::int64_t>(Components), 0);
     };
     for (auto& [name, acc] : tensors) {
         layout(name, 6);

@@ -355,3 +355,95 @@ def test_written_family_keeps_energies_matrices_and_contact_surfaces(
         ]
         for a, b in zip(source.regions, back.regions):
             np.testing.assert_array_equal(a.entries, b.entries)
+
+
+def _linear_shape(cell_type, xi):
+    u, v, w = (list(xi) + [0.0, 0.0])[:3]
+    return {
+        "triangle": lambda: [1 - u - v, u, v],
+        "quad": lambda: [(1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v],
+        "hexahedron": lambda: [
+            (1 - u) * (1 - v) * (1 - w),
+            u * (1 - v) * (1 - w),
+            u * v * (1 - w),
+            (1 - u) * v * (1 - w),
+            (1 - u) * (1 - v) * w,
+            u * (1 - v) * w,
+            u * v * w,
+            (1 - u) * v * w,
+        ],
+    }[cell_type]()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pybaqus/hex_C3D8.fil",
+        "pybaqus/quad_CPS4.fil",
+        "pybaqus/tri_CPE3.fil",
+        "pybaqus/discontinuous_numbering_2D.fil",
+    ],
+)
+def test_integration_points_sit_where_abaqus_put_them(engine, name):
+    """Abaqus' own COORD output is each integration point's position: the
+    rule attached to every field must land there (roadmap 8.3)."""
+    mesh = engine.read(MESHES / name)
+    pts, width, _ = np.asarray(mesh.field_data["meshio:ip:COORD"]).ravel()
+    for block, values in zip(mesh.cells, mesh.cell_data["COORD"]):
+        xs = np.asarray(mesh.field_data[f"meshio:ip_coords:COORD:{block.type}"])
+        weights = np.asarray(mesh.field_data[f"meshio:ip_weights:COORD:{block.type}"])
+        np.testing.assert_allclose(
+            weights.sum(), {"triangle": 0.5}.get(block.type, 1.0)
+        )
+        got = np.asarray(values).reshape(len(block.data), pts, width)[:, : len(xs)]
+        nodes = mesh.points[block.data]
+        expect = np.einsum(
+            "pk,ckd->cpd", [_linear_shape(block.type, x) for x in xs], nodes
+        )
+        dim = min(width, expect.shape[2])
+        np.testing.assert_allclose(got[..., :dim], expect[..., :dim], atol=1e-12)
+
+
+def test_abaqus_ip_rule_table():
+    rule = py_fil.abaqus_ip_rule
+    sizes = {
+        ("C3D8", "hexahedron"): 8,
+        ("C3D8H", "hexahedron"): 8,
+        ("C3D8I", "hexahedron"): 8,
+        ("C3D8R", "hexahedron"): 1,
+        ("C3D20", "hexahedron20"): 27,
+        ("C3D20RH", "hexahedron20"): 8,
+        ("C3D4", "tetra"): 1,
+        ("CPS4", "quad"): 4,
+        ("CAX4R", "quad"): 1,
+        ("CPE8", "quad8"): 9,
+        ("CPE8R", "quad8"): 4,
+        ("CPE3", "triangle"): 1,
+    }
+    for (name, cell_type), n in sizes.items():
+        points, weights = rule(name, cell_type)
+        assert len(points) == len(weights) == n, name
+    for name, cell_type in [
+        ("C3D10", "tetra10"),
+        ("C3D10M", "tetra10"),
+        ("C3D8T", "hexahedron"),
+        ("C3D8RP", "hexahedron"),
+        ("S4R", "quad"),
+        ("CPS6", "triangle6"),
+        ("C3D6", "wedge"),
+        ("CPS4", "hexahedron"),
+    ]:
+        assert rule(name, cell_type) is None, name
+    # The first isoparametric coordinate varies fastest.
+    points, _ = rule("C3D8", "hexahedron")
+    lo, hi = points[0, 0], points[1, 0]
+    assert lo < 0.5 < hi
+    np.testing.assert_allclose(points[:4, 2], lo)
+    np.testing.assert_allclose(points[2], [lo, hi, lo])
+
+
+def test_generated_model_rules(engine):
+    mesh = engine.read(MESHES / "model.fil")
+    assert len(mesh.field_data["meshio:ip_coords:S:hexahedron20"]) == 8  # C3D20R
+    assert len(mesh.field_data["meshio:ip_coords:S:hexahedron"]) == 1  # C3D8R
+    assert "meshio:ip_coords:S:quad" not in mesh.field_data  # S4R: section points

@@ -52,6 +52,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
 #include "../detail/typed_view.hpp"
+#include "../detail/integration_points.hpp"
 #include "meshioplusplus/detail/file_source.hpp"
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -1277,6 +1278,9 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
         a.As<std::int64_t>()[0] = static_cast<std::int64_t>(npc);
         a.As<std::int64_t>()[1] = static_cast<std::int64_t>(Components);
         mesh.AddFieldData("ansys:layout:" + rName, std::move(a));
+        // Element-nodal data in meshio++'s node order (roadmap 8.3).
+        detail::set_ip_layout(mesh, rName, static_cast<std::int64_t>(npc),
+                              static_cast<std::int64_t>(Components), 0);
     };
     for (auto& [name, acc] : tensors) {
         layout(name, 6);

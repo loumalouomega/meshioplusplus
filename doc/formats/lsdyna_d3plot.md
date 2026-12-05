@@ -82,6 +82,8 @@ Every state is a step of the [sequence engine](../sequences.md): `time_step` pic
 
 **Cell data.** A variable written per integration point (solids: 1 or 8) or through-thickness layer (shells and thick shells: `MAXINT`; beams: their integration points) is an array of shape `(cells, points * components)`, point-major, with `field_data["lsdyna_d3plot:layout:<name>"] = [points, components]`: the same convention as the [Abaqus `.fil`](./abaqus_fil.md) reader. A family with fewer points than the widest one, or without the variable, is NaN-padded. Point `k` means integration point `k` for a solid and layer `k` for a shell (for three layers: mid, inner, outer).
 
+The variable also carries `field_data["meshio:ip:<name>"]` ([integration-point convention](../mesh_data_model.md#integration-point-data)) but no `meshio:ip_coords` (roadmap 8.3, decided): a d3plot does not say where its points are. A shell's through-thickness stations depend on its `*SECTION_SHELL` (`NIP`, the quadrature rule `QR`, a user rule's positions), which the keyword deck holds and the d3plot does not, and a solid's eight points follow its element formulation. A quadrilateral cell also has no third coordinate to put a thickness station in, so a reader given the deck would record the stations beside the convention rather than in it.
+
 | Cell data | Families |
 |---|---|
 | `stress` (6: xx, yy, zz, xy, yz, zx), `effective_plastic_strain` | solids, thick shells, shells; beams' plastic strain per integration point too |

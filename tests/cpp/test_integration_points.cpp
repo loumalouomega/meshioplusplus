@@ -33,6 +33,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/abaqus_ip_rules.hpp"
 #include "../../src/cpp/src/detail/integration_points.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/operations/ip_ops.hpp"
@@ -135,6 +136,37 @@ TEST(IntegrationPoints, OwnCoordinatesWinAndPaddedBlocksResolve) {
     ASSERT_EQ(rule.mPoints.size(), 2u);
     EXPECT_EQ(rule.mPoints[1], own[1]);
     EXPECT_DOUBLE_EQ(rule.mWeights[0], 1.0 / 12.0);
+}
+
+TEST(IntegrationPoints, AbaqusRulesFollowTheElementLibrary) {
+    mio::detail::QuadratureRule rule;
+    int dim = 0;
+    const auto size = [&](const char* pName, mio::CellType Type) -> int {
+        return det::abaqus_ip_rule(pName, Type, rule, dim) ? static_cast<int>(rule.mPoints.size())
+                                                           : -1;
+    };
+    EXPECT_EQ(size("C3D8", mio::CellType::Hexahedron), 8);
+    EXPECT_EQ(size("C3D8IH", mio::CellType::Hexahedron), 8);
+    EXPECT_EQ(size("C3D8R", mio::CellType::Hexahedron), 1);
+    EXPECT_EQ(size("C3D20", mio::CellType::Hexahedron20), 27);
+    EXPECT_EQ(size("C3D20R", mio::CellType::Hexahedron20), 8);
+    EXPECT_EQ(size("C3D4", mio::CellType::Tetra), 1);
+    EXPECT_EQ(size("CPE8R", mio::CellType::Quad8), 4);
+    EXPECT_EQ(size("CPS3", mio::CellType::Triangle), 1);
+    EXPECT_EQ(size("C3D10", mio::CellType::Tetra10), -1);
+    EXPECT_EQ(size("C3D8T", mio::CellType::Hexahedron), -1);
+    EXPECT_EQ(size("S4R", mio::CellType::Quad), -1);
+    EXPECT_EQ(size("CPS4", mio::CellType::Hexahedron), -1);
+    // C3D8: 2x2x2, the first isoparametric coordinate fastest.
+    ASSERT_EQ(size("C3D8", mio::CellType::Hexahedron), 8);
+    const double lo = rule.mPoints[0][0], hi = rule.mPoints[1][0];
+    EXPECT_NEAR(lo, 0.5 - 0.5 / std::sqrt(3.0), 1e-15);
+    EXPECT_EQ(rule.mPoints[2], (std::array<double, 3>{lo, hi, lo}));
+    EXPECT_EQ(rule.mPoints[4], (std::array<double, 3>{lo, lo, hi}));
+    double total = 0.0;
+    for (double w : rule.mWeights)
+        total += w;
+    EXPECT_NEAR(total, 1.0, 1e-15);
 }
 
 TEST(IntegrationPoints, MixedTypeFieldExtrapolatesPerBlock) {
