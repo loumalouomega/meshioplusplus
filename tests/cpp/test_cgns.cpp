@@ -25,6 +25,7 @@
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1469,6 +1470,32 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
     EXPECT_EQ(back.FieldData("cgns:bc_type:inlet").Size(), type.size());
     ASSERT_TRUE(back.HasRegion("inlet"));
     std::filesystem::remove(path);
+}
+
+// Roadmap 8.4: a FaceCenter FlowSolution over a PointList and a BCDataSet_t, as cgnslib 3.4
+// wrote them (tests/python/meshes/cgns/README.md), land on their faces, which carry
+// meshio:side_of.
+TEST(Cgns, FacetDataWrittenByCgnslibLandsOnItsFaces) {
+    const std::filesystem::path input = std::filesystem::path(__FILE__).parent_path() / ".." /
+                                        "python" / "meshes" / "cgns" / "facet_data_cgnslib.cgns";
+    if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
+        GTEST_SKIP() << "fixture missing or a Git LFS pointer";
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
+    ASSERT_EQ(mesh.NumCellBlocks(), 2u);
+    ASSERT_EQ(std::string(mesh.Cells(1).Type()), "quad");
+    const meshioplusplus::NDArray& heat = mesh.CellData("HeatFlux", 1);
+    const meshioplusplus::NDArray& temp = mesh.CellData("Temperature", 1);
+    EXPECT_TRUE(std::isnan(read_double(heat, 0)));
+    EXPECT_DOUBLE_EQ(read_double(heat, 2), 50.0);
+    EXPECT_DOUBLE_EQ(read_double(heat, 3), 60.0);
+    EXPECT_DOUBLE_EQ(read_double(temp, 0), 300.0);
+    EXPECT_DOUBLE_EQ(read_double(temp, 1), 310.0);
+    EXPECT_TRUE(std::isnan(read_double(temp, 2)));
+    const meshioplusplus::NDArray& side_of = mesh.CellData("meshio:side_of", 1);
+    const std::int64_t expect[8] = {0, 4, 1, 4, 0, 5, 1, 5};
+    for (std::size_t i = 0; i < 8; ++i)
+        EXPECT_EQ(meshioplusplus::detail::read_int(side_of, i), expect[i]) << i;
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.CellData("meshio:side_of", 0), 0), -1);
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

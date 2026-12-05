@@ -87,6 +87,10 @@ mesh.field_data["meshio:ip_weights:stress:hexahedron"]  # float64 (points,), opt
 
 `ip_to_points`, `ip_to_cells` and `points_to_ip` convert between this layout, point data and per-cell values; `data_info` reports the annotations. The legacy keys `abaqus:layout:<name>`, `lsdyna_d3plot:layout:<name>`, `gid:gauss_points:<name>` and `gmsh:element_node_components:<name>` are still recognised.
 
+## Data on facets {#facet-data}
+
+A file that stores values on faces or edges it lists as elements of their own (CGNS `FaceCenter`/`EdgeCenter` solutions and `BCDataSet_t` arrays, UGRID netCDF `location="face"` variables of a volume topology or `location="edge"` variables of a face topology) is read as cell blocks one dimension below the mesh's, with the data on them as ordinary `cell_data`. Those facet blocks also carry `cell_data["meshio:side_of"]`, an `int64` `(n, 2)` array of each facet's owner `(global_cell, local_facet)` in the numbering a side [region](/regions) uses, found by the facet's corner nodes; every other row and block is `(-1, -1)`, as is a facet no cell owns (with a warning). This is the convention `cells_to_sides` reads, so the facet data becomes side regions and side variables, and `sides_to_cells` writes it back. A facet shared by two cells names the first. The C++ helper is `detail/side_of_tagging.hpp`, the Python one `_facets.attach_side_of`.
+
 ## Symmetric tensors
 
 A symmetric tensor stored as six components per point or cell uses the order **`xx yy zz xy yz zx`**, the order of VTK's six-component arrays and of CalculiX's `STRESS`/`TOSTRAIN` blocks. Readers keep the order the file uses rather than reordering it; the [CalculiX reader](formats/frd.md#results-and-steps) is the one that documents it, and the ones that leave a six-component array untouched (GiD's `Sxx Syy Szz Sxy Syz Sxz`, XDMF's `Tensor6`) name their own.

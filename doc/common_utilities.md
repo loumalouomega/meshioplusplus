@@ -49,6 +49,7 @@ Under `src/cpp/include/meshioplusplus/detail/`. Installed, so an inline body or 
 | `cell_faces.hpp`, `cell_edges.hpp`, `cell_subdivision.hpp` | Per-cell-type face, edge, refinement-edge and quad-face tables. |
 | `cell_index.hpp` | The global (block-major) cell index and its inverse. |
 | `cell_adjacency.hpp`, `node_adjacency.hpp`, `facet_index.hpp` | Cell-to-cell adjacency by shared node; the node graph in CSR; a cell facet found by its nodes. |
+| `src/cpp/src/detail/side_of_tagging.hpp` (core-private) | `attach_side_of(mesh, facet_blocks)`: a file's own facet blocks tagged with `cell_data["meshio:side_of"]` through `FacetIndex`, returning how many facets no cell owns ([facet data](./mesh_data_model.md#facet-data)); the CGNS and UGRID netCDF readers call it. The Python twin is `_facets.attach_side_of`. |
 | `node_order.hpp`, `vtk_cells.hpp` | Node-ordering permutations between formats and the VTK layout; cell blocks from VTK connectivity, offsets and types. |
 | `refine_templates.hpp`, `refine_hierarchy.hpp` | `refine`'s subdivision templates; the `refine:cell_id`/`refine:parent_id` hierarchy reader. |
 | `face_mesh.hpp`, `planar_skin.hpp`, `degenerate_solid.hpp` | Volume cells as a deduplicated face list; the 2-D skin of `voxelize` and `octree`; a brick with repeated nodes collapsed to its solid. |

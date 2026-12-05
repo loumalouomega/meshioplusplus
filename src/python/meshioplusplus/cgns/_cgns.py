@@ -22,6 +22,7 @@ import numpy as np
 from .. import _node_order, _provenance
 from .._common import num_nodes_per_cell
 from .._exceptions import ReadError, WriteError
+from .._facets import attach_side_of
 from .._grid import lattice_cells
 from .._mesh import Mesh, topological_dimension
 from .._regions import Region, canonical_regions
@@ -251,6 +252,156 @@ def _strip_rind(arr, rind):
             raise ReadError("CGNS: a solution's Rind is larger than its array")
         slices.append(slice(lo, arr.shape[ax] - hi))
     return arr[tuple(slices)].reshape(-1)
+
+
+# ---- Facet data: FaceCenter/EdgeCenter solutions and BCDataSet_t (roadmap 8.4) ----
+
+
+def _zone_cell(sections, element):
+    """The zone-local cell of element number ``element``, or -1 (``cgns_zone_cell``)."""
+    for first, last, start in sections:
+        if first <= element <= last:
+            return start + (element - first)
+    return -1
+
+
+def _point_set(node):
+    """The ids of ``node``'s own ``PointList``/``PointRange``, or ``None``."""
+    if "PointList" in node and " data" in node["PointList"]:
+        return [int(v) for v in np.asarray(node["PointList"][" data"][()]).ravel()]
+    if "PointRange" in node and " data" in node["PointRange"]:
+        ids = _expand_range(np.asarray(node["PointRange"][" data"][()]), None)
+        return list(ids) if ids is not None else []
+    return None
+
+
+def _grid_location(node, default):
+    if "GridLocation" in node and " data" in node["GridLocation"]:
+        return _read_c1(node["GridLocation"])
+    return default
+
+
+def _nan_rows(values, rows):
+    return np.full((rows,) + np.shape(values)[1:], np.nan)
+
+
+def _scatter_cells(values, cells, block_cells, blocks, touched):
+    """Rows of ``values`` onto zone-local ``cells`` (-1 skipped) of blocks of
+    ``block_cells`` cells: into ``blocks`` (NaN-filled when new or of another
+    width); the zone-local blocks hit go to ``touched``. Twin of
+    ``cgns_scatter_cells``."""
+    values = np.asarray(values, dtype=np.float64)
+    if len(blocks) != len(block_cells) or (
+        blocks and np.shape(blocks[0])[1:] != values.shape[1:]
+    ):
+        blocks[:] = [_nan_rows(values, nb) for nb in block_cells]
+    else:
+        blocks[:] = [np.array(b, dtype=np.float64) for b in blocks]
+    start = np.concatenate([[0], np.cumsum(block_cells)]).astype(np.int64)
+    for r, c in enumerate(cells):
+        if c < 0:
+            continue
+        b = int(np.searchsorted(start, c, side="right")) - 1
+        if b >= len(block_cells):
+            continue
+        blocks[b][c - start[b]] = values[r]
+        touched.add(b)
+
+
+def _scatter_points(values, points, n_points, array):
+    values = np.asarray(values, dtype=np.float64)
+    if array is None or array.shape[1:] != values.shape[1:]:
+        array = _nan_rows(values, n_points)
+    for r, p in enumerate(points):
+        if 1 <= p <= n_points:
+            array[p - 1] = values[r]
+    return array
+
+
+def _cells_of_dim(cell_types, block_cells, dim):
+    cells, start = [], 0
+    for t, nb in zip(cell_types, block_cells):
+        if topological_dimension.get(t) == dim:
+            cells.extend(range(start, start + nb))
+        start += nb
+    return cells
+
+
+def _read_bc_data(zone, sections, block_cells, n_points, zone_pd, zone_cd):
+    """A zone's ``BC_t/BCDataSet_t/BCData_t`` arrays into ``zone_pd``/``zone_cd``,
+    returning the zone-local blocks they land on. Twin of ``cgns_read_bc_data``:
+    a data set's own ``PointList``/``PointRange`` and ``GridLocation``, else its
+    BC's; element numbers give cell data on those elements, points point data;
+    a name a FlowSolution already uses gets ``@bc``."""
+    cells, points, touched = {}, {}, set()
+    dropped = 0
+    for child in zone:
+        if child.startswith(" ") or _read_attr_str(zone[child], "label") != "ZoneBC_t":
+            continue
+        zone_bc = zone[child]
+        for bc_name in zone_bc:
+            bc = zone_bc[bc_name]
+            if bc_name.startswith(" ") or _read_attr_str(bc, "label") != "BC_t":
+                continue
+            bc_ids = _point_set(bc)
+            bc_location = _grid_location(bc, "Vertex")
+            for ds_name in bc:
+                ds = bc[ds_name]
+                if (
+                    ds_name.startswith(" ")
+                    or _read_attr_str(ds, "label") != "BCDataSet_t"
+                ):
+                    continue
+                ids = _point_set(ds)
+                if ids is None:
+                    if bc_ids is None:
+                        continue
+                    ids = bc_ids
+                at_points = _grid_location(ds, bc_location) == "Vertex"
+                zone_cells = [] if at_points else [_zone_cell(sections, e) for e in ids]
+                dropped += sum(1 for c in zone_cells if c < 0)
+                for data_name in ds:
+                    data = ds[data_name]
+                    if (
+                        data_name.startswith(" ")
+                        or _read_attr_str(data, "label") != "BCData_t"
+                    ):
+                        continue
+                    for name, arr in _read_solution(data, data_name, len(ids)):
+                        if at_points:
+                            points[name] = _scatter_points(
+                                arr, ids, n_points, points.get(name)
+                            )
+                        else:
+                            _scatter_cells(
+                                arr,
+                                zone_cells,
+                                block_cells,
+                                cells.setdefault(name, []),
+                                touched,
+                            )
+    if dropped:
+        warnings.warn(
+            f"CGNS: {dropped} BCDataSet value(s) name elements outside the zone's "
+            "fixed-size sections; dropped.",
+            stacklevel=3,
+        )
+
+    def free(name, taken):
+        if name in taken:
+            warnings.warn(
+                f"CGNS: BCDataSet array '{name}' shares its name with a FlowSolution "
+                f"array; read as '{name}@bc'.",
+                stacklevel=4,
+            )
+            return name + "@bc"
+        return name
+
+    for name in points:
+        zone_pd[free(name, zone_pd)] = points[name]
+    for name in cells:
+        zone_cd[free(name, zone_cd)] = cells[name]
+    return touched
 
 
 def _read_solution(sol, sol_name, expected_rows, units=None):
@@ -1227,6 +1378,7 @@ def _read_spec(f, base=None):
     point_chunks = []
     cells = []
     zone_fields = []  # per zone: points, block sizes, point data, cell data
+    facet_blocks = set()  # global blocks holding facet data (roadmap 8.4)
     solution_units = {}  # array name -> 8-float SIDS unit
     field_data = {}
     regions = []
@@ -1413,10 +1565,40 @@ def _read_spec(f, base=None):
                             blocks.append(arr[row : row + nb])
                             row += nb
                         zone_cd[name] = blocks
+                elif structured_dims is None and location in (
+                    "FaceCenter",
+                    "EdgeCenter",
+                ):
+                    # Values on the zone's face (edge) elements: its PointList or
+                    # PointRange, else every element of that dimension in section
+                    # order (roadmap 8.4).
+                    zone_types = [
+                        t for t, _ in cells[len(cells) - len(zone_block_cells) :]
+                    ]
+                    zone_dim = max(topological_dimension[t] for t in zone_types)
+                    ids = _point_set(sol)
+                    if ids is not None:
+                        targets = [_zone_cell(zone_sections, e) for e in ids]
+                    else:
+                        targets = _cells_of_dim(
+                            zone_types,
+                            zone_block_cells,
+                            zone_dim - 1 if location == "FaceCenter" else 1,
+                        )
+                    touched = set()
+                    for name, arr in _read_solution(
+                        sol, child, len(targets), solution_units
+                    ):
+                        blocks = list(zone_cd.get(name, []))
+                        _scatter_cells(arr, targets, zone_block_cells, blocks, touched)
+                        zone_cd[name] = blocks
+                    first = len(cells) - len(zone_block_cells)
+                    facet_blocks.update(first + b for b in touched)
                 else:
                     warnings.warn(
                         f"CGNS: FlowSolution '{child}' has GridLocation '{location}'; "
-                        "only Vertex and CellCenter are supported, so it was not read.",
+                        "only Vertex, CellCenter and (unstructured) FaceCenter and "
+                        "EdgeCenter are supported, so it was not read.",
                         stacklevel=2,
                     )
 
@@ -1437,6 +1619,12 @@ def _read_spec(f, base=None):
         regions.extend(if_regions)
         field_data.update(if_fields)
         field_data.update(_read_field_data(zone))
+        if structured_dims is None:
+            touched = _read_bc_data(
+                zone, zone_sections, zone_block_cells, n_zone_points, zone_pd, zone_cd
+            )
+            first = len(cells) - len(zone_block_cells)
+            facet_blocks.update(first + b for b in touched)
         zone_fields.append((n_zone_points, list(zone_block_cells), zone_pd, zone_cd))
         point_offset += n_zone_points
 
@@ -1467,6 +1655,13 @@ def _read_spec(f, base=None):
     )
     if unit is not None:
         set_length_unit(out, unit)
+    missing = attach_side_of(out, facet_blocks)
+    if missing:
+        warnings.warn(
+            f"CGNS: {missing} facet(s) carrying face data are not a facet of any "
+            "cell; their meshio:side_of is (-1, -1).",
+            stacklevel=2,
+        )
     return out
 
 
