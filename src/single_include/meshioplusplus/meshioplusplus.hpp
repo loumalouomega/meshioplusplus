@@ -151548,7 +151548,7 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
                 if (!at_points)
                     for (const std::int64_t e : ids) {
                         zone_cells.push_back(cgns_zone_cell(rSections, e));
-                        dropped += zone_cells.back() < 0 ? 1 : 0;
+                        dropped += zone_cells.back() < 0 ? 1U : 0U;
                     }
                 for (const std::string& data_name : h5::group_links(ds)) {
                     if (cgns_is_reserved_name(data_name))
@@ -152851,8 +152851,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     // Families no region is in, nor below, are the tree's empty nodes (meshio:tree); a
     // family above another empty one is implied by it.
     {
-        auto holds = [](const std::string& rName, const std::string& rPath) {
-            return rName == rPath || rName.starts_with(rPath + "/");
+        auto holds = [](const std::string& rName, const std::string& rAncestor) {
+            return rName == rAncestor || rName.starts_with(rAncestor + "/");
         };
         std::vector<std::string> empty;
         for (const std::string& path : families.mPaths) {
