@@ -23,6 +23,7 @@
 #include <fstream>
 #include <string>
 
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
 #include "meshioplusplus/mesh.hpp"
@@ -114,7 +115,11 @@ TEST(AbaqusAssembly, InstancesPlaceTheirPartsUnderAssemblyPaths) {
     EXPECT_NEAR(t.As<double>()[3], 2.0, 1e-15);
     EXPECT_EQ(t.As<double>()[15], 1.0);
     const NDArray& part = mesh.FieldData("abaqus:part:Model/Plate-B");
-    EXPECT_EQ(std::string(part.As<char>(), part.Size()), "PLATE");
+    // Read element by element: the NATIVE backend canonicalizes the uint8 to a wider type.
+    std::string part_name;
+    for (std::size_t i = 0; i < part.Size(); ++i)
+        part_name.push_back(static_cast<char>(meshioplusplus::detail::read_int(part, i)));
+    EXPECT_EQ(part_name, "PLATE");
 }
 
 TEST(AbaqusAssembly, MalformedDecksAreRefusedByName) {
