@@ -57,6 +57,7 @@
 #include "../detail/open_source.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/fortran_number.hpp"
+#include "../detail/abaqus_ip_rules.hpp"
 #include "../detail/integration_points.hpp"
 
 namespace meshioplusplus {
@@ -552,6 +553,46 @@ struct FilElementField {
 
 }  // namespace
 
+namespace {
+
+// Attach each block's Abaqus integration-point rule (detail/abaqus_ip_rules.hpp)
+// to the per-point field @p rName: only where every cell of the block that has
+// values is one element type with a documented rule whose size is the block's
+// highest point number (a file whose element names disagree with its points,
+// as the writer's C3D8R for any hexahedron, keeps the layout alone).
+template <class Rows>
+void fil_attach_ip_rules(Mesh& rMesh, const std::string& rName, std::size_t Points,
+                         const Rows& rRows, const std::vector<std::size_t>& rBlockStart,
+                         const std::vector<std::string>& rCellElement) {
+    for (std::size_t b = 0; b < rRows.size(); ++b) {
+        std::string element;
+        bool mixed = false;
+        std::int64_t highest = 0;
+        for (std::size_t r = 0; r < rRows[b].size() && !mixed; ++r) {
+            if (!rRows[b][r] || rRows[b][r]->empty())
+                continue;
+            highest = std::max(highest, rRows[b][r]->rbegin()->first);
+            const std::string& e = rCellElement[rBlockStart[b] + r];
+            if (element.empty())
+                element = e;
+            else if (e != element)
+                mixed = true;
+        }
+        if (element.empty() || mixed)
+            continue;
+        const std::string type(rMesh.Cells(b).Type());
+        detail::QuadratureRule rule;
+        int dim = 0;
+        if (!detail::abaqus_ip_rule(element, cell_type_from_name(type), rule, dim) ||
+            rule.mPoints.size() > Points ||
+            static_cast<std::int64_t>(rule.mPoints.size()) != std::max<std::int64_t>(highest, 1))
+            continue;
+        detail::set_ip_rule(rMesh, rName, type, rule.mPoints, rule.mWeights, dim);
+    }
+}
+
+}  // namespace
+
 Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     const FilData data = fil_parse(rPath);
     const bool sw = data.mSwap;
@@ -711,6 +752,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     std::unordered_map<std::int64_t, std::size_t> element_index;  // label -> global cell
     std::vector<std::size_t> block_start{0};
     std::vector<std::vector<std::int64_t>> cell_nodes;  // global cell -> node labels
+    std::vector<std::string> cell_element;              // global cell -> Abaqus element type
     std::vector<int> cell_dim;
     std::vector<NDArray> id_blocks;
     for (const std::string& t : block_types) {
@@ -731,6 +773,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
                 throw ReadError("Abaqus .fil: element " + std::to_string(el.mLabel) +
                                 " is defined twice");
             cell_nodes.push_back(el.mNodes);
+            cell_element.push_back(el.mType);
             cell_dim.push_back(cell_type_dimension(cell_type_from_name(t)));
             ids.push_back(el.mLabel);
         }
@@ -1153,6 +1196,8 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
             mesh.AddFieldData("abaqus:layout:" + name, std::move(layout));
             detail::set_ip_layout(mesh, name, static_cast<std::int64_t>(pts),
                                   static_cast<std::int64_t>(width), f.mLocation == 2 ? 0 : -1);
+            if (f.mLocation == 0)
+                fil_attach_ip_rules(mesh, name, pts, rows, block_start, cell_element);
         }
     }
     return mesh;

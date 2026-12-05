@@ -42520,7 +42520,8 @@ struct SidesToCellsResult {
 
 /// Options for `cells_to_sides`.
 struct CellsToSidesOptions {
-    /// Optional region name override when a facet block has no matching `Cell` region.
+    /// Side region name for facet rows no `Cell` region holds (default `sides_<block>`); a row
+    /// a `Cell` region holds joins that region's side region (every such region).
     std::string mRegionName;
     /// If true, remove the materialized `meshio:side_of` facet blocks from the output mesh.
     bool mDropFacetBlocks = false;
@@ -46833,6 +46834,514 @@ void register_occt();
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/occt/occt_provider.hpp =====
+// ===== begin src/cpp/src/detail/quadrature.hpp =====
+/**
+ * @file detail/quadrature.hpp
+ * @brief Shared Gauss quadrature rules on reference elements (roadmap 3.4.3 / 15.1).
+ *
+ * All element rules live in the `[0, 1]` reference coordinates used by
+ * `detail/reference_element.hpp` (`lagrange::vtk_lattice`):
+ *   - Line: `[0, 1]`, measure 1.
+ *   - Triangle: `u, v >= 0, u + v <= 1`, measure 1/2.
+ *   - Quad: `[0, 1]^2`, measure 1.
+ *   - Tetra: `u, v, w >= 0, u + v + w <= 1`, measure 1/6.
+ *   - Hexahedron: `[0, 1]^3`, measure 1.
+ *   - Wedge: `Triangle x [0, 1]`, measure 1/2.
+ *   - Pyramid: `0 <= w <= 1, 0 <= u, v <= 1 - w`, measure 1/3.
+ *
+ * Weights sum to the reference element's measure so that
+ * `sum_q w_q * |det J(xi_q)| * f(xi_q)` approximates `\int_K f dK`.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// A quadrature rule in `[0, 1]` reference coordinates.
+struct QuadratureRule {
+    std::vector<std::array<double, 3>> mPoints;
+    std::vector<double> mWeights;
+};
+
+/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
+/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
+/// which the Newton rules below give only to about 1e-17).
+inline constexpr double kGaussLegendre5Nodes[5] = {
+    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
+    0.538469310105683091036314420700, 0.906179845938663992797626878299};
+inline constexpr double kGaussLegendre5Weights[5] = {
+    0.236926885056189087514264040720, 0.478628670499366468041291514836,
+    0.568888888888888888888888888889, 0.478628670499366468041291514836,
+    0.236926885056189087514264040720};
+
+/**
+ * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
+ * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
+ * fit's own Newton iteration (a 100-iteration cap, the nodes found
+ * independently), kept apart from `gauss_legendre_1d` because the two can
+ * differ by an ulp and the fit's output is pinned.
+ */
+inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    const auto n = static_cast<std::size_t>(std::max(N, 1));
+    rNodes.assign(n, 0.0);
+    rWeights.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
+                            (static_cast<double>(n) + 0.5));
+        double dp = 1.0;
+        for (int it = 0; it < 100; ++it) {
+            double p0 = 1.0, p1 = x;
+            for (std::size_t k = 2; k <= n; ++k) {
+                const double kk = static_cast<double>(k);
+                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
+                p0 = p1;
+                p1 = p2;
+            }
+            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
+            const double dx = p1 / dp;
+            x -= dx;
+            if (std::abs(dx) < 1e-16)
+                break;
+        }
+        rNodes[n - 1 - i] = x;
+        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
+    }
+}
+
+/**
+ * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
+ * ascending by node. Exact for polynomials of degree `2N - 1`.
+ */
+inline void gauss_legendre_1d(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    rNodes.resize(static_cast<std::size_t>(N));
+    rWeights.resize(static_cast<std::size_t>(N));
+    if (N <= 0)
+        return;
+    constexpr double kPi = 3.14159265358979323846;
+    const int m = (N + 1) / 2;
+    for (int i = 0; i < m; ++i) {
+        double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(N) + 0.5));
+        double pp = 0.0;
+        for (int iter = 0; iter < 50; ++iter) {
+            double p1 = 1.0;
+            double p2 = 0.0;
+            for (int j = 1; j <= N; ++j) {
+                const double p3 = p2;
+                p2 = p1;
+                p1 = ((2.0 * j - 1.0) * z * p2 - (j - 1.0) * p3) / static_cast<double>(j);
+            }
+            pp = static_cast<double>(N) * (z * p1 - p2) / (z * z - 1.0);
+            const double dz = p1 / pp;
+            z -= dz;
+            if (std::abs(dz) <= 1e-16)
+                break;
+        }
+        const double w = 2.0 / ((1.0 - z * z) * pp * pp);
+        rNodes[static_cast<std::size_t>(i)] = -z;
+        rNodes[static_cast<std::size_t>(N - 1 - i)] = z;
+        rWeights[static_cast<std::size_t>(i)] = w;
+        rWeights[static_cast<std::size_t>(N - 1 - i)] = w;
+    }
+}
+
+/// @p N-point Gauss-Legendre nodes and weights mapped to `[0, 1]`.
+inline void gauss_legendre_unit(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
+    gauss_legendre_1d(N, rNodes, rWeights);
+    for (std::size_t i = 0; i < rNodes.size(); ++i) {
+        rNodes[i] = 0.5 * (rNodes[i] + 1.0);
+        rWeights[i] *= 0.5;
+    }
+}
+
+/// Symmetric triangle quadrature on the unit triangle (`u, v >= 0, u+v <= 1`, area 0.5).
+inline QuadratureRule quadrature_triangle(int ExactOrder) {
+    QuadratureRule rule;
+    const auto add_sym3 = [&](double a, double b, double w_area_frac) {
+        const double w = 0.5 * w_area_frac;
+        const double c = 1.0 - a - b;
+        rule.mPoints.push_back({a, b, 0.0});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({b, c, 0.0});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({c, a, 0.0});
+        rule.mWeights.push_back(w);
+    };
+    const auto add_sym6 = [&](double a, double b, double w_area_frac) {
+        const double w = 0.5 * w_area_frac;
+        const double c = 1.0 - a - b;
+        const double p[6][2] = {{a, b}, {b, a}, {b, c}, {c, b}, {c, a}, {a, c}};
+        for (const auto& q : p) {
+            rule.mPoints.push_back({q[0], q[1], 0.0});
+            rule.mWeights.push_back(w);
+        }
+    };
+
+    if (ExactOrder <= 1) {
+        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+        rule.mWeights.push_back(0.5);
+        return rule;
+    }
+    if (ExactOrder <= 2) {
+        add_sym3(1.0 / 6.0, 1.0 / 6.0, 1.0 / 3.0);
+        return rule;
+    }
+    if (ExactOrder <= 4) {
+        // Dunavant 6-point rule, exact to degree 4, all positive weights.
+        add_sym3(0.44594849091596488632, 0.44594849091596488632, 0.22338158967801146570);
+        add_sym3(0.09157621350977074346, 0.09157621350977074346, 0.10995174365532186764);
+        return rule;
+    }
+    if (ExactOrder <= 5) {
+        // Dunavant 7-point rule, exact to degree 5, all positive weights.
+        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+        rule.mWeights.push_back(0.5 * 0.225);
+        add_sym3(0.05971587178976982046, 0.47014206410511508977, 0.13239415278850618074);
+        add_sym3(0.79742698535308732240, 0.10128650732345633880, 0.12593918054482715260);
+        return rule;
+    }
+    if (ExactOrder <= 6) {
+        // Dunavant 12-point rule, exact to degree 6, all positive weights.
+        add_sym3(0.50142650965817915742, 0.24928674517091042129, 0.11678627572637936603);
+        add_sym3(0.87382197101699554332, 0.06308901449150222834, 0.05084490637020681692);
+        add_sym6(0.05314504984481694735, 0.31035245103378440542, 0.08285107561837357519);
+        return rule;
+    }
+    // General higher-order fallback: Duffy transform from [0, 1]^2 with u = (1-a)b, v = a,
+    // Jacobian = (1 - a). Polynomial of degree p in (u,v) has degree <= p+1 in a, <= p in b.
+    const int n = (ExactOrder + 2) / 2 + 1;
+    std::vector<double> gx, gw;
+    gauss_legendre_unit(n, gx, gw);
+    for (int i = 0; i < n; ++i) {
+        const double a = gx[static_cast<std::size_t>(i)];
+        const double wa = gw[static_cast<std::size_t>(i)] * (1.0 - a);
+        for (int j = 0; j < n; ++j) {
+            const double b = gx[static_cast<std::size_t>(j)];
+            rule.mPoints.push_back({(1.0 - a) * b, a, 0.0});
+            rule.mWeights.push_back(wa * gw[static_cast<std::size_t>(j)]);
+        }
+    }
+    return rule;
+}
+
+/// Symmetric tetrahedron quadrature on the unit tet (`u,v,w >= 0, u+v+w <= 1`, volume 1/6).
+inline QuadratureRule quadrature_tetra(int ExactOrder) {
+    QuadratureRule rule;
+    constexpr double kVol = 1.0 / 6.0;
+    const auto add_sym4 = [&](double a, double w_vol_frac) {
+        const double b = 1.0 - 3.0 * a;
+        const double w = kVol * w_vol_frac;
+        rule.mPoints.push_back({a, a, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({b, a, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({a, b, a});
+        rule.mWeights.push_back(w);
+        rule.mPoints.push_back({a, a, b});
+        rule.mWeights.push_back(w);
+    };
+    const auto add_sym6 = [&](double a, double w_vol_frac) {
+        const double b = 0.5 - a;
+        const double w = kVol * w_vol_frac;
+        const double p[6][3] = {{a, a, b}, {a, b, a}, {b, a, a}, {a, b, b}, {b, a, b}, {b, b, a}};
+        for (const auto& q : p) {
+            rule.mPoints.push_back({q[0], q[1], q[2]});
+            rule.mWeights.push_back(w);
+        }
+    };
+
+    if (ExactOrder <= 1) {
+        rule.mPoints.push_back({0.25, 0.25, 0.25});
+        rule.mWeights.push_back(kVol);
+        return rule;
+    }
+    if (ExactOrder <= 2) {
+        // 4-point Keast rule, exact to degree 2, positive weights.
+        const double a = (5.0 - std::sqrt(5.0)) / 20.0;
+        add_sym4(a, 0.25);
+        return rule;
+    }
+    if (ExactOrder <= 4) {
+        // 11-point Keast / Shunn-Ham rule, exact to degree 4, all positive weights.
+        rule.mPoints.push_back({0.25, 0.25, 0.25});
+        rule.mWeights.push_back(kVol * (-0.07893333333333333));
+        // Note: use 14-point positive-weight rule for degree 4 (Shunn & Ham 2012)
+        // so all weights are strictly positive!
+        rule.mPoints.clear();
+        rule.mWeights.clear();
+        add_sym4(0.09273525031089122640, 0.07349304311636194954);
+        add_sym4(0.31088591926330060980, 0.11268792571801585080);
+        add_sym6(0.04550370412564964949, 0.04254602077708146644);
+        return rule;
+    }
+    // General higher-order fallback: Duffy transform from [0, 1]^3 with
+    // w = a, v = (1 - a) b, u = (1 - a)(1 - b) c, Jacobian = (1 - a)^2 (1 - b).
+    const int n = (ExactOrder + 3) / 2 + 1;
+    std::vector<double> gx, gw;
+    gauss_legendre_unit(n, gx, gw);
+    for (int i = 0; i < n; ++i) {
+        const double a = gx[static_cast<std::size_t>(i)];
+        const double oma = 1.0 - a;
+        const double wa = gw[static_cast<std::size_t>(i)] * oma * oma;
+        for (int j = 0; j < n; ++j) {
+            const double b = gx[static_cast<std::size_t>(j)];
+            const double omb = 1.0 - b;
+            const double wab = wa * gw[static_cast<std::size_t>(j)] * omb;
+            for (int k = 0; k < n; ++k) {
+                const double c = gx[static_cast<std::size_t>(k)];
+                rule.mPoints.push_back({oma * omb * c, oma * b, a});
+                rule.mWeights.push_back(wab * gw[static_cast<std::size_t>(k)]);
+            }
+        }
+    }
+    return rule;
+}
+
+/// Quadrature rule for a base cell family (`CellType`) exact to polynomial degree @p ExactOrder.
+inline QuadratureRule quadrature_rule(CellType Type, int ExactOrder) {
+    const int order = std::max(1, ExactOrder);
+    const int n1d = (order + 2) / 2;  // 2*n1d - 1 >= order
+    QuadratureRule rule;
+    switch (Type) {
+        case CellType::Line:
+        case CellType::Line3:
+        case CellType::VtkLagrangeCurve:
+        case CellType::VtkBezierCurve: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int i = 0; i < n1d; ++i) {
+                rule.mPoints.push_back({gx[static_cast<std::size_t>(i)], 0.0, 0.0});
+                rule.mWeights.push_back(gw[static_cast<std::size_t>(i)]);
+            }
+            return rule;
+        }
+        case CellType::Triangle:
+        case CellType::Triangle6:
+        case CellType::Triangle7:
+        case CellType::VtkLagrangeTriangle:
+        case CellType::VtkBezierTriangle:
+            return quadrature_triangle(order);
+
+        case CellType::Quad:
+        case CellType::Quad8:
+        case CellType::Quad9:
+        case CellType::VtkLagrangeQuadrilateral:
+        case CellType::VtkBezierQuadrilateral: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int j = 0; j < n1d; ++j) {
+                for (int i = 0; i < n1d; ++i) {
+                    rule.mPoints.push_back(
+                        {gx[static_cast<std::size_t>(i)], gx[static_cast<std::size_t>(j)], 0.0});
+                    rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
+                                            gw[static_cast<std::size_t>(j)]);
+                }
+            }
+            return rule;
+        }
+        case CellType::Tetra:
+        case CellType::Tetra10:
+        case CellType::VtkLagrangeTetrahedron:
+        case CellType::VtkBezierTetrahedron:
+            return quadrature_tetra(order);
+
+        case CellType::Hexahedron:
+        case CellType::Hexahedron20:
+        case CellType::Hexahedron27:
+        case CellType::VtkLagrangeHexahedron:
+        case CellType::VtkBezierHexahedron: {
+            std::vector<double> gx, gw;
+            gauss_legendre_unit(n1d, gx, gw);
+            for (int k = 0; k < n1d; ++k) {
+                for (int j = 0; j < n1d; ++j) {
+                    for (int i = 0; i < n1d; ++i) {
+                        rule.mPoints.push_back({gx[static_cast<std::size_t>(i)],
+                                                gx[static_cast<std::size_t>(j)],
+                                                gx[static_cast<std::size_t>(k)]});
+                        rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
+                                                gw[static_cast<std::size_t>(j)] *
+                                                gw[static_cast<std::size_t>(k)]);
+                    }
+                }
+            }
+            return rule;
+        }
+        case CellType::Wedge:
+        case CellType::Wedge15:
+        case CellType::Wedge18:
+        case CellType::VtkLagrangeWedge:
+        case CellType::VtkBezierWedge: {
+            const QuadratureRule tri = quadrature_triangle(order);
+            std::vector<double> gz, wz;
+            gauss_legendre_unit(n1d, gz, wz);
+            for (int k = 0; k < n1d; ++k) {
+                for (std::size_t t = 0; t < tri.mPoints.size(); ++t) {
+                    rule.mPoints.push_back(
+                        {tri.mPoints[t][0], tri.mPoints[t][1], gz[static_cast<std::size_t>(k)]});
+                    rule.mWeights.push_back(tri.mWeights[t] * wz[static_cast<std::size_t>(k)]);
+                }
+            }
+            return rule;
+        }
+        case CellType::Pyramid:
+        case CellType::Pyramid13:
+        case CellType::Pyramid14:
+        case CellType::VtkLagrangePyramid:
+        case CellType::VtkBezierPyramid: {
+            // Duffy mapping from [0, 1]^3: w = c, u = (1-c)*a, v = (1-c)*b, J = (1-c)^2.
+            const int nz = (order + 4) / 2;
+            std::vector<double> gx, gw, gz, wz;
+            gauss_legendre_unit(n1d, gx, gw);
+            gauss_legendre_unit(nz, gz, wz);
+            for (int k = 0; k < nz; ++k) {
+                const double c = gz[static_cast<std::size_t>(k)];
+                const double omc = 1.0 - c;
+                const double wk = wz[static_cast<std::size_t>(k)] * omc * omc;
+                for (int j = 0; j < n1d; ++j) {
+                    for (int i = 0; i < n1d; ++i) {
+                        rule.mPoints.push_back({omc * gx[static_cast<std::size_t>(i)],
+                                                omc * gx[static_cast<std::size_t>(j)], c});
+                        rule.mWeights.push_back(wk * gw[static_cast<std::size_t>(i)] *
+                                                gw[static_cast<std::size_t>(j)]);
+                    }
+                }
+            }
+            return rule;
+        }
+        default:
+            return rule;
+    }
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/quadrature.hpp =====
+// ===== begin src/cpp/src/detail/abaqus_ip_rules.hpp =====
+/**
+ * @file detail/abaqus_ip_rules.hpp
+ * @brief Where Abaqus puts an element's integration points (roadmap 8.3).
+ *
+ * The rules whose point order the Abaqus element library documents without
+ * ambiguity, in meshio++'s `[0, 1]` reference frame: the tensor Gauss rules
+ * of the continuum quadrilaterals and hexahedra (2x2, 3x3, 2x2x2, 3x3x3, the
+ * first isoparametric coordinate fastest, then the second, then the third) and
+ * the one-point rules (reduced-integration linear elements, the linear
+ * triangle and tetrahedron) at the centroid. Abaqus' isoparametric corners are
+ * meshio++'s (no node permutation), so the `[-1, 1]` points map by `(x + 1) / 2`.
+ *
+ * Other elements (C3D10, CPS6, the wedges, shells with their section points,
+ * the modified `M`, pore-pressure `P` and coupled `T` variants) are left
+ * without a rule: their layout still reads, and `ip_to_points` uses the
+ * layout's order. The Python twin is `abaqus_ip_rule` in `abaqus_fil/_abaqus_fil.py`.
+ */
+
+// System includes
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief The integration points and weights of Abaqus element @p Name read as
+ *        meshio++ type @p Type, or false when no rule is documented here.
+ */
+inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule& rRule, int& rDim) {
+    rRule = QuadratureRule{};
+    rDim = 0;
+    int family_dim = 0;
+    std::size_t at = 0;
+    if (Name.starts_with("C3D")) {
+        family_dim = 3;
+        at = 3;
+    } else if (Name.starts_with("CPS") || Name.starts_with("CPE") || Name.starts_with("CAX")) {
+        family_dim = 2;
+        at = 3;
+    } else {
+        return false;
+    }
+    std::size_t digits = at;
+    while (digits < Name.size() && std::isdigit(static_cast<unsigned char>(Name[digits])))
+        ++digits;
+    if (digits == at)
+        return false;
+    bool reduced = false;
+    for (std::size_t i = digits; i < Name.size(); ++i) {
+        if (Name[i] == 'R')
+            reduced = true;
+        else if (Name[i] != 'H' && Name[i] != 'I')
+            return false;  // M, P, T, E, ...: a different formulation
+    }
+    int tensor = 0;  // points per direction; 0 = the centroid
+    switch (Type) {
+        case CellType::Hexahedron:
+        case CellType::Quad:
+            tensor = reduced ? 0 : 2;
+            break;
+        case CellType::Hexahedron20:
+        case CellType::Quad8:
+            tensor = reduced ? 2 : 3;
+            break;
+        case CellType::Tetra:
+        case CellType::Triangle:
+            tensor = 0;
+            break;
+        default:
+            return false;
+    }
+    const bool solid =
+        Type == CellType::Hexahedron || Type == CellType::Hexahedron20 || Type == CellType::Tetra;
+    if (solid != (family_dim == 3))
+        return false;
+    rDim = family_dim;
+    if (tensor == 0) {
+        if (Type == CellType::Tetra) {
+            rRule.mPoints.push_back({0.25, 0.25, 0.25});
+            rRule.mWeights.push_back(1.0 / 6.0);
+        } else if (Type == CellType::Triangle) {
+            rRule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
+            rRule.mWeights.push_back(0.5);
+        } else {
+            rRule.mPoints.push_back({0.5, 0.5, rDim == 3 ? 0.5 : 0.0});
+            rRule.mWeights.push_back(1.0);
+        }
+        return true;
+    }
+    // Closed forms on [0, 1] (the Python twin's, bit for bit).
+    std::vector<double> x, w;
+    if (tensor == 2) {
+        // NOLINTNEXTLINE(modernize-use-std-numbers): the Python twin's formula, bit for bit.
+        const double g = 0.5 / std::sqrt(3.0);
+        x = {0.5 - g, 0.5 + g};
+        w = {0.5, 0.5};
+    } else {
+        const double g = 0.5 * std::sqrt(0.6);
+        x = {0.5 - g, 0.5, 0.5 + g};
+        w = {5.0 / 18.0, 8.0 / 18.0, 5.0 / 18.0};
+    }
+    const std::size_t n = x.size();
+    const std::size_t nk = rDim == 3 ? n : 1;
+    for (std::size_t k = 0; k < nk; ++k)
+        for (std::size_t j = 0; j < n; ++j)
+            for (std::size_t i = 0; i < n; ++i) {
+                rRule.mPoints.push_back({x[i], x[j], rDim == 3 ? x[k] : 0.0});
+                rRule.mWeights.push_back(w[i] * w[j] * (rDim == 3 ? w[k] : 1.0));
+            }
+    return true;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/abaqus_ip_rules.hpp =====
 // ===== begin src/cpp/src/detail/always_inline.hpp =====
 /**
  * @file detail/always_inline.hpp
@@ -57490,393 +57999,1458 @@ void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh);
 
 #endif  // MESHIOPLUSPLUS_DETAIL_INTEGER_PRECISION_HPP
 // ===== end src/cpp/src/detail/integer_precision.hpp =====
-// ===== begin src/cpp/src/detail/quadrature.hpp =====
+// ===== begin src/cpp/src/detail/reference_element.hpp =====
 /**
- * @file detail/quadrature.hpp
- * @brief Shared Gauss quadrature rules on reference elements (roadmap 3.4.3 / 15.1).
+ * @file detail/reference_element.hpp
+ * @brief Shared reference-element shape functions, derivatives, Jacobians,
+ *        arbitrary-order Lagrange lattices, and Bernstein-Lagrange change of
+ *        basis (roadmap 3.4.3 / 15.1 / 15.3).
  *
- * All element rules live in the `[0, 1]` reference coordinates used by
- * `detail/reference_element.hpp` (`lagrange::vtk_lattice`):
- *   - Line: `[0, 1]`, measure 1.
- *   - Triangle: `u, v >= 0, u + v <= 1`, measure 1/2.
- *   - Quad: `[0, 1]^2`, measure 1.
- *   - Tetra: `u, v, w >= 0, u + v + w <= 1`, measure 1/6.
- *   - Hexahedron: `[0, 1]^3`, measure 1.
- *   - Wedge: `Triangle x [0, 1]`, measure 1/2.
- *   - Pyramid: `0 <= w <= 1, 0 <= u, v <= 1 - w`, measure 1/3.
- *
- * Weights sum to the reference element's measure so that
- * `sum_q w_q * |det J(xi_q)| * f(xi_q)` approximates `\int_K f dK`.
+ * Moved from `formats/lagrange_common.hpp`; twin of
+ * `src/python/meshioplusplus/_lagrange.py`.
  */
 
-// System includes
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
-// Project includes
 
-namespace meshioplusplus::detail {
+namespace meshioplusplus {
+namespace lagrange {
 
-/// A quadrature rule in `[0, 1]` reference coordinates.
-struct QuadratureRule {
-    std::vector<std::array<double, 3>> mPoints;
-    std::vector<double> mWeights;
-};
+enum class Shape { Line, Triangle, Quad, Tetra, Hexahedron, Wedge };
 
-/// The 5-point Gauss-Legendre rule on `[-1, 1]` as literals, ascending, exact to
-/// degree 9 (the trim-curve arc-length integrator's; its middle node is exactly 0,
-/// which the Newton rules below give only to about 1e-17).
-inline constexpr double kGaussLegendre5Nodes[5] = {
-    -0.906179845938663992797626878299, -0.538469310105683091036314420700, 0.0,
-    0.538469310105683091036314420700, 0.906179845938663992797626878299};
-inline constexpr double kGaussLegendre5Weights[5] = {
-    0.236926885056189087514264040720, 0.478628670499366468041291514836,
-    0.568888888888888888888888888889, 0.478628670499366468041291514836,
-    0.236926885056189087514264040720};
+inline int shape_dim(Shape S) {
+    switch (S) {
+        case Shape::Line:
+            return 1;
+        case Shape::Triangle:
+        case Shape::Quad:
+            return 2;
+        default:
+            return 3;
+    }
+}
 
-/**
- * @brief The `N` Gauss-Legendre nodes and weights on `[-1, 1]` in ascending
- * order, exact for polynomials of degree `2N - 1`. The B-spline least-squares
- * fit's own Newton iteration (a 100-iteration cap, the nodes found
- * independently), kept apart from `gauss_legendre_1d` because the two can
- * differ by an ulp and the fit's output is pinned.
- */
-inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    const auto n = static_cast<std::size_t>(std::max(N, 1));
-    rNodes.assign(n, 0.0);
-    rWeights.assign(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
-                            (static_cast<double>(n) + 0.5));
-        double dp = 1.0;
+/// Number of nodes of an order-`P` cell.
+inline std::size_t num_nodes(Shape S, int P) {
+    const std::size_t p = static_cast<std::size_t>(P);
+    switch (S) {
+        case Shape::Line:
+            return p + 1;
+        case Shape::Triangle:
+            return (p + 1) * (p + 2) / 2;
+        case Shape::Quad:
+            return (p + 1) * (p + 1);
+        case Shape::Tetra:
+            return (p + 1) * (p + 2) * (p + 3) / 6;
+        case Shape::Hexahedron:
+            return (p + 1) * (p + 1) * (p + 1);
+        case Shape::Wedge:
+            return (p + 1) * (p + 1) * (p + 2) / 2;
+    }
+    return 0;
+}
+
+/// The Gauss-Lobatto points of order `P` on [0, 1], ascending.
+inline std::vector<double> gll_points(int P) {
+    std::vector<double> x(static_cast<std::size_t>(P) + 1);
+    x.front() = 0.0;
+    x.back() = 1.0;
+    // Interior points: the roots of P'_P on [-1, 1], by Newton from the
+    // Chebyshev-Gauss-Lobatto guesses; computed for the lower half and
+    // mirrored, so the set is exactly symmetric.
+    for (int k = 1; 2 * k <= P; ++k) {
+        long double t = -std::cos(3.14159265358979323846264338327950288L * k / P);
         for (int it = 0; it < 100; ++it) {
-            double p0 = 1.0, p1 = x;
-            for (std::size_t k = 2; k <= n; ++k) {
-                const double kk = static_cast<double>(k);
-                const double p2 = ((2.0 * kk - 1.0) * x * p1 - (kk - 1.0) * p0) / kk;
+            // Legendre P_P(t), P'_P(t) by recurrence.
+            long double p0 = 1.0L, p1 = t;
+            for (int n = 1; n < P; ++n) {
+                const long double p2 = ((2 * n + 1) * t * p1 - n * p0) / (n + 1);
                 p0 = p1;
                 p1 = p2;
             }
-            dp = static_cast<double>(n) * (x * p1 - p0) / (x * x - 1.0);
-            const double dx = p1 / dp;
-            x -= dx;
-            if (std::abs(dx) < 1e-16)
+            const long double d1 = P * (t * p1 - p0) / (t * t - 1.0L);
+            const long double d2 = (2.0L * t * d1 - P * (P + 1) * p1) / (1.0L - t * t);
+            const long double step = d1 / d2;
+            t -= step;
+            if (std::fabs(static_cast<double>(step)) < 1e-19)
                 break;
         }
-        rNodes[n - 1 - i] = x;
-        rWeights[n - 1 - i] = 2.0 / ((1.0 - x * x) * dp * dp);
+        const double v = static_cast<double>((1.0L + t) / 2.0L);
+        x[static_cast<std::size_t>(k)] = v;
+        x[static_cast<std::size_t>(P - k)] = 1.0 - v;
+    }
+    if (P % 2 == 0 && P > 0)
+        x[static_cast<std::size_t>(P / 2)] = 0.5;
+    return x;
+}
+
+/// Equispaced points `i/P` on [0, 1].
+inline std::vector<double> uniform_points(int P) {
+    std::vector<double> x(static_cast<std::size_t>(P) + 1);
+    for (int i = 0; i <= P; ++i)
+        x[static_cast<std::size_t>(i)] = static_cast<double>(i) / P;
+    return x;
+}
+
+/**
+ * @brief The 1-D Lagrange basis on the nodes `pNodes[0..N)` at `T`, in the
+ * product form `N_i(T) = prod_{j != i} (T - x_j) / (x_i - x_j)`, written to
+ * `pVal`; and, when `pDer` is not null, its derivative
+ * `N_i'(T) = sum_{k != i} 1 / (x_i - x_k) prod_{j != i, k} (T - x_j) / (x_i - x_j)`.
+ * Allocation-free, for the low-order closed-form elements (the quadratic and
+ * cubic tessellation and curved cells, MFEM's serendipity edge functions) that
+ * evaluate inside per-sample loops, where `lagrange_shape_and_ders`'s
+ * Bernstein-matrix route would invert a matrix per call.
+ */
+inline void nodal_basis_1d(const double* pNodes, std::size_t N, double T, double* pVal,
+                           double* pDer = nullptr) {
+    for (std::size_t i = 0; i < N; ++i) {
+        double v = 1.0;
+        for (std::size_t j = 0; j < N; ++j)
+            if (j != i)
+                v *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+        pVal[i] = v;
+        if (!pDer)
+            continue;
+        double d = 0.0;
+        for (std::size_t k = 0; k < N; ++k) {
+            if (k == i)
+                continue;
+            double term = 1.0 / (pNodes[i] - pNodes[k]);
+            for (std::size_t j = 0; j < N; ++j)
+                if (j != i && j != k)
+                    term *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
+            d += term;
+        }
+        pDer[i] = d;
+    }
+}
+
+// --- VTK node order (after MFEM's mesh/vtk.cpp) ---------------------------------------
+
+inline int vtk_triangle_index(int* pB, int Ref) {
+    int max = Ref, min = 0;
+    const int bmin = std::min(std::min(pB[0], pB[1]), pB[2]);
+    int idx = 0;
+    while (bmin > min) {
+        idx += 3 * Ref;
+        max -= 2;
+        ++min;
+        Ref -= 3;
+    }
+    for (int d = 0; d < 3; ++d) {
+        if (pB[(d + 2) % 3] == max)
+            return idx;
+        ++idx;
+    }
+    for (int d = 0; d < 3; ++d) {
+        if (pB[(d + 1) % 3] == min)
+            return idx + pB[d] - (min + 1);
+        idx += max - (min + 1);
+    }
+    return idx;
+}
+
+inline int vtk_tetra_index(int* pB, int Ref) {
+    int idx = 0, max = Ref, min = 0;
+    const int bmin = std::min(std::min(std::min(pB[0], pB[1]), pB[2]), pB[3]);
+    while (bmin > min) {
+        idx += 2 * (Ref * Ref + 1);
+        max -= 3;
+        ++min;
+        Ref -= 4;
+    }
+    static const int kVertexMax[4] = {3, 0, 1, 2};
+    static const int kEdgeMin[6][2] = {{1, 2}, {2, 3}, {0, 2}, {0, 1}, {1, 3}, {0, 3}};
+    static const int kEdgeCount[6] = {0, 1, 3, 2, 2, 2};
+    static const int kFaceMin[4] = {1, 3, 0, 2};
+    static const int kFaceB[4][3] = {{0, 2, 3}, {2, 0, 1}, {2, 1, 3}, {1, 0, 3}};
+    for (int v = 0; v < 4; ++v) {
+        if (pB[kVertexMax[v]] == max)
+            return idx;
+        ++idx;
+    }
+    for (int e = 0; e < 6; ++e) {
+        if (pB[kEdgeMin[e][0]] == min && pB[kEdgeMin[e][1]] == min)
+            return idx + pB[kEdgeCount[e]] - (min + 1);
+        idx += max - (min + 1);
+    }
+    for (int f = 0; f < 4; ++f) {
+        if (pB[kFaceMin[f]] == min) {
+            int projected[3];
+            for (int i = 0; i < 3; ++i)
+                projected[i] = pB[kFaceB[f][i]] - min;
+            return idx + vtk_triangle_index(projected, Ref) - 3 * Ref;
+        }
+        idx += (Ref + 1) * (Ref + 2) / 2 - 3 * Ref;
+    }
+    return idx;
+}
+
+inline int vtk_triangle_offset(int Ref, int I, int J) {
+    return I + Ref * (J - 1) - (J * (J + 1)) / 2;
+}
+
+inline int vtk_wedge_index(int I, int J, int K, int Ref) {
+    const int om1 = Ref - 1;
+    const int ibdr = I == 0, jbdr = J == 0, ijbdr = I + J == Ref, kbdr = K == 0 || K == Ref;
+    const int nbdr = ibdr + jbdr + ijbdr + kbdr;
+    if (nbdr == 3)
+        return (ibdr && jbdr ? 0 : (jbdr && ijbdr ? 1 : 2)) + (K ? 3 : 0);
+    int offset = 6;
+    if (nbdr == 2) {
+        if (!kbdr) {
+            offset += om1 * 6;
+            return offset + (K - 1) + ((ibdr && jbdr) ? 0 : (jbdr && ijbdr ? 1 : 2)) * om1;
+        }
+        offset += K == Ref ? 3 * om1 : 0;
+        if (jbdr)
+            return offset + I - 1;
+        offset += om1;
+        if (ijbdr)
+            return offset + J - 1;
+        offset += om1;
+        return offset + (Ref - J - 1);
+    }
+    offset += 9 * om1;
+    const int ntf = (om1 - 1) * om1 / 2;
+    const int nqf = om1 * om1;
+    if (nbdr == 1) {
+        if (kbdr) {
+            if (K > 0)
+                offset += ntf;
+            return offset + vtk_triangle_offset(Ref, I, J);
+        }
+        offset += 2 * ntf;
+        if (jbdr)
+            return offset + (I - 1) + om1 * (K - 1);
+        offset += nqf;
+        if (ijbdr)
+            return offset + (J - 1) + om1 * (K - 1);
+        offset += nqf;
+        return offset + (Ref - J - 1) + om1 * (K - 1);
+    }
+    offset += 2 * ntf + 3 * nqf;
+    return offset + vtk_triangle_offset(Ref, I, J) + ntf * (K - 1);
+}
+
+inline int vtk_tensor_index(int Idx, int Ref, int Dim) {
+    const int n = Ref + 1;
+    if (Dim == 1) {
+        if (Idx == 0 || Idx == Ref)
+            return Idx ? 1 : 0;
+        return Idx + 1;
+    }
+    if (Dim == 2) {
+        const int i = Idx % n, j = Idx / n;
+        const bool ibdr = i == 0 || i == Ref, jbdr = j == 0 || j == Ref;
+        if (ibdr && jbdr)
+            return i ? (j ? 2 : 1) : (j ? 3 : 0);
+        int offset = 4;
+        if (jbdr)
+            return (i - 1) + (j ? Ref - 1 + Ref - 1 : 0) + offset;
+        if (ibdr)
+            return (j - 1) + (i ? Ref - 1 : 2 * (Ref - 1) + Ref - 1) + offset;
+        offset += 2 * (Ref - 1 + Ref - 1);
+        return offset + (i - 1) + (Ref - 1) * (j - 1);
+    }
+    const int i = Idx % n, j = (Idx / n) % n, k = Idx / (n * n);
+    const bool ibdr = i == 0 || i == Ref, jbdr = j == 0 || j == Ref, kbdr = k == 0 || k == Ref;
+    const int nbdr = (ibdr ? 1 : 0) + (jbdr ? 1 : 0) + (kbdr ? 1 : 0);
+    if (nbdr == 3)
+        return (i ? (j ? 2 : 1) : (j ? 3 : 0)) + (k ? 4 : 0);
+    int offset = 8;
+    if (nbdr == 2) {
+        if (!ibdr)
+            return (i - 1) + (j ? Ref - 1 + Ref - 1 : 0) + (k ? 2 * (Ref - 1 + Ref - 1) : 0) +
+                   offset;
+        if (!jbdr)
+            return (j - 1) + (i ? Ref - 1 : 2 * (Ref - 1) + Ref - 1) +
+                   (k ? 2 * (Ref - 1 + Ref - 1) : 0) + offset;
+        offset += 4 * (Ref - 1) + 4 * (Ref - 1);
+        return (k - 1) + (Ref - 1) * (i ? (j ? 2 : 1) : (j ? 3 : 0)) + offset;
+    }
+    offset += 4 * (Ref - 1 + Ref - 1 + Ref - 1);
+    if (nbdr == 1) {
+        if (ibdr)
+            return (j - 1) + (Ref - 1) * (k - 1) + (i ? (Ref - 1) * (Ref - 1) : 0) + offset;
+        offset += 2 * (Ref - 1) * (Ref - 1);
+        if (jbdr)
+            return (i - 1) + (Ref - 1) * (k - 1) + (j ? (Ref - 1) * (Ref - 1) : 0) + offset;
+        offset += 2 * (Ref - 1) * (Ref - 1);
+        return (i - 1) + (Ref - 1) * (j - 1) + (k ? (Ref - 1) * (Ref - 1) : 0) + offset;
+    }
+    offset += 2 * 3 * (Ref - 1) * (Ref - 1);
+    return offset + (i - 1) + (Ref - 1) * ((j - 1) + (Ref - 1) * (k - 1));
+}
+
+/// The nodes of an order-`P` VTK Lagrange cell, in VTK order, as integer
+/// lattice coordinates (`x = i / P`).
+inline std::vector<std::array<int, 3>> vtk_lattice(Shape S, int P) {
+    std::vector<std::array<int, 3>> out(num_nodes(S, P));
+    switch (S) {
+        case Shape::Triangle: {
+            int b[3];
+            for (b[1] = 0; b[1] <= P; ++b[1])
+                for (b[0] = 0; b[0] <= P - b[1]; ++b[0]) {
+                    b[2] = P - b[0] - b[1];
+                    out[static_cast<std::size_t>(vtk_triangle_index(b, P))] = {b[0], b[1], 0};
+                }
+            break;
+        }
+        case Shape::Tetra: {
+            int b[4];
+            for (b[2] = 0; b[2] <= P; ++b[2])
+                for (b[1] = 0; b[1] <= P - b[2]; ++b[1])
+                    for (b[0] = 0; b[0] <= P - b[1] - b[2]; ++b[0]) {
+                        b[3] = P - b[0] - b[1] - b[2];
+                        out[static_cast<std::size_t>(vtk_tetra_index(b, P))] = {b[0], b[1], b[2]};
+                    }
+            break;
+        }
+        case Shape::Wedge:
+            for (int k = 0; k <= P; ++k)
+                for (int j = 0; j <= P; ++j)
+                    for (int i = 0; i <= P - j; ++i)
+                        out[static_cast<std::size_t>(vtk_wedge_index(i, j, k, P))] = {i, j, k};
+            break;
+        default: {
+            const int dim = shape_dim(S);
+            const int n = P + 1;
+            const int total = dim == 1 ? n : (dim == 2 ? n * n : n * n * n);
+            for (int idx = 0; idx < total; ++idx) {
+                const std::array<int, 3> ijk = {idx % n, dim > 1 ? (idx / n) % n : 0,
+                                                dim > 2 ? idx / (n * n) : 0};
+                out[static_cast<std::size_t>(vtk_tensor_index(idx, P, dim))] = ijk;
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+// --- Gmsh's node order (twin of _lagrange.gmsh_lattice) -------------------------------------
+//
+// The fixed-order types beyond VTK's own (triangle10, quad16, tetra20, wedge40,
+// hexahedron64, ...) are held in Gmsh's order: the corners, each edge's
+// interior nodes in the direction listed, each face's interior nodes as an
+// element of the same family (recursively), then the volume's likewise -- a
+// prism's being the inner triangle's nodes, each with its column of nodes
+// along the third direction in Gmsh's line order. Checked against Gmsh 4.15
+// for every order it has (tests/python/test_lagrange_gmsh_order.py).
+
+using LatticeNode = std::array<int, 3>;
+
+inline LatticeNode lattice_add(LatticeNode A, const LatticeNode& rB, int Scale = 1) {
+    for (int k = 0; k < 3; ++k)
+        A[static_cast<std::size_t>(k)] += Scale * rB[static_cast<std::size_t>(k)];
+    return A;
+}
+
+/// One lattice step from `rFrom` towards `rTo` on an order-`P` cell.
+inline LatticeNode lattice_step(const LatticeNode& rFrom, const LatticeNode& rTo, int P) {
+    LatticeNode d;
+    for (std::size_t k = 0; k < 3; ++k)
+        d[k] = (rTo[k] - rFrom[k]) / P;  // exact: corners are P steps apart
+    return d;
+}
+
+inline const std::vector<std::pair<int, int>>& gmsh_edges(Shape S) {
+    static const std::vector<std::pair<int, int>> line = {{0, 1}};
+    static const std::vector<std::pair<int, int>> tri = {{0, 1}, {1, 2}, {2, 0}};
+    static const std::vector<std::pair<int, int>> quad = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    static const std::vector<std::pair<int, int>> tet = {{0, 1}, {1, 2}, {2, 0},
+                                                         {3, 0}, {3, 2}, {3, 1}};
+    static const std::vector<std::pair<int, int>> hex = {{0, 1}, {0, 3}, {0, 4}, {1, 2},
+                                                         {1, 5}, {2, 3}, {2, 6}, {3, 7},
+                                                         {4, 5}, {4, 7}, {5, 6}, {6, 7}};
+    static const std::vector<std::pair<int, int>> wedge = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 4},
+                                                           {2, 5}, {3, 4}, {3, 5}, {4, 5}};
+    switch (S) {
+        case Shape::Line:
+            return line;
+        case Shape::Triangle:
+            return tri;
+        case Shape::Quad:
+            return quad;
+        case Shape::Tetra:
+            return tet;
+        case Shape::Hexahedron:
+            return hex;
+        case Shape::Wedge:
+            return wedge;
+    }
+    return line;
+}
+
+inline const std::vector<std::vector<int>>& gmsh_faces(Shape S) {
+    static const std::vector<std::vector<int>> none;
+    static const std::vector<std::vector<int>> tet = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {3, 1, 2}};
+    static const std::vector<std::vector<int>> hex = {{0, 3, 2, 1}, {0, 1, 5, 4}, {0, 4, 7, 3},
+                                                      {1, 2, 6, 5}, {2, 3, 7, 6}, {4, 5, 6, 7}};
+    static const std::vector<std::vector<int>> wedge = {
+        {0, 2, 1}, {3, 4, 5}, {0, 1, 4, 3}, {0, 3, 5, 2}, {1, 2, 5, 4}};
+    switch (S) {
+        case Shape::Tetra:
+            return tet;
+        case Shape::Hexahedron:
+            return hex;
+        case Shape::Wedge:
+            return wedge;
+        default:
+            return none;
+    }
+}
+
+/// Each corner moved one lattice step towards each of its `rAround` corners.
+inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rCorners, int P,
+                                              const std::vector<std::vector<int>>& rAround) {
+    std::vector<LatticeNode> out;
+    for (std::size_t k = 0; k < rCorners.size(); ++k) {
+        LatticeNode c = rCorners[k];
+        for (const int m : rAround[k])
+            c = lattice_add(c, lattice_step(rCorners[k], rCorners[static_cast<std::size_t>(m)], P));
+        out.push_back(c);
+    }
+    return out;
+}
+
+/// The two neighbours of each corner of an `N`-gon.
+inline std::vector<std::vector<int>> lattice_ring(int N) {
+    std::vector<std::vector<int>> out;
+    for (int k = 0; k < N; ++k)
+        out.push_back({(k + 1) % N, (k + N - 1) % N});
+    return out;
+}
+
+inline void gmsh_nodes(Shape S, const std::vector<LatticeNode>& rC, int P,
+                       std::vector<LatticeNode>& rOut) {
+    if (P == 0) {
+        rOut.push_back(rC[0]);
+        return;
+    }
+    rOut.insert(rOut.end(), rC.begin(), rC.end());
+    for (const auto& [a, b] : gmsh_edges(S)) {
+        const auto& ca = rC[static_cast<std::size_t>(a)];
+        const LatticeNode d = lattice_step(ca, rC[static_cast<std::size_t>(b)], P);
+        for (int t = 1; t < P; ++t)
+            rOut.push_back(lattice_add(ca, d, t));
+    }
+    for (const auto& face : gmsh_faces(S)) {
+        std::vector<LatticeNode> v;
+        for (const int i : face)
+            v.push_back(rC[static_cast<std::size_t>(i)]);
+        const int n = static_cast<int>(face.size());
+        const int order = n == 3 ? P - 3 : P - 2;
+        if (order >= 0)
+            gmsh_nodes(n == 3 ? Shape::Triangle : Shape::Quad, lattice_inset(v, P, lattice_ring(n)),
+                       order, rOut);
+    }
+    switch (S) {
+        case Shape::Triangle:
+            if (P >= 3)
+                gmsh_nodes(S, lattice_inset(rC, P, lattice_ring(3)), P - 3, rOut);
+            break;
+        case Shape::Quad:
+            if (P >= 2)
+                gmsh_nodes(S, lattice_inset(rC, P, lattice_ring(4)), P - 2, rOut);
+            break;
+        case Shape::Tetra:
+            if (P >= 4)
+                gmsh_nodes(S, lattice_inset(rC, P, {{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}}),
+                           P - 4, rOut);
+            break;
+        case Shape::Hexahedron:
+            if (P >= 2)
+                gmsh_nodes(S,
+                           lattice_inset(rC, P,
+                                         {{1, 3, 4},
+                                          {0, 2, 5},
+                                          {1, 3, 6},
+                                          {0, 2, 7},
+                                          {0, 5, 7},
+                                          {1, 4, 6},
+                                          {2, 5, 7},
+                                          {3, 4, 6}}),
+                           P - 2, rOut);
+            break;
+        case Shape::Wedge:
+            if (P >= 3) {
+                std::vector<LatticeNode> flat = {
+                    {rC[0][0], rC[0][1], 0}, {rC[1][0], rC[1][1], 0}, {rC[2][0], rC[2][1], 0}};
+                const LatticeNode dz = lattice_step(rC[0], rC[3], P);
+                std::vector<LatticeNode> column, tri;
+                gmsh_nodes(Shape::Line, {lattice_add(rC[0], dz), lattice_add(rC[3], dz, -1)}, P - 2,
+                           column);
+                gmsh_nodes(Shape::Triangle, lattice_inset(flat, P, lattice_ring(3)), P - 3, tri);
+                for (const auto& t : tri)
+                    for (const auto& z : column)
+                        rOut.push_back({t[0], t[1], z[2]});
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+/// The nodes of an order-`P` cell in Gmsh's order, in `vtk_lattice`'s frame.
+inline std::vector<LatticeNode> gmsh_lattice(Shape S, int P) {
+    std::vector<LatticeNode> c;
+    switch (S) {
+        case Shape::Line:
+            c = {{0, 0, 0}, {P, 0, 0}};
+            break;
+        case Shape::Triangle:
+            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}};
+            break;
+        case Shape::Quad:
+            c = {{0, 0, 0}, {P, 0, 0}, {P, P, 0}, {0, P, 0}};
+            break;
+        case Shape::Tetra:
+            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}, {0, 0, P}};
+            break;
+        case Shape::Hexahedron:
+            c = {{0, 0, 0}, {P, 0, 0}, {P, P, 0}, {0, P, 0},
+                 {0, 0, P}, {P, 0, P}, {P, P, P}, {0, P, P}};
+            break;
+        case Shape::Wedge:
+            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}, {0, 0, P}, {P, 0, P}, {0, P, P}};
+            break;
+    }
+    std::vector<LatticeNode> out;
+    gmsh_nodes(S, c, P, out);
+    return out;
+}
+
+/// `perm` with VTK Lagrange node `j` = Gmsh node `perm[j]` (twin of
+/// `_lagrange.gmsh_to_vtk_order`).
+inline std::vector<int> gmsh_to_vtk_order(Shape S, int P) {
+    const auto gmsh = gmsh_lattice(S, P);
+    const auto vtk = vtk_lattice(S, P);
+    std::vector<int> perm(vtk.size());
+    for (std::size_t j = 0; j < vtk.size(); ++j) {
+        const auto it = std::find(gmsh.begin(), gmsh.end(), vtk[j]);
+        perm[j] = static_cast<int>(it - gmsh.begin());
+    }
+    return perm;
+}
+
+/// A fixed-order type VTK has no id of its own for, written as a VTK
+/// Lagrange cell (twin of `_vtk_common.FIXED_LAGRANGE`).
+struct FixedLagrange {
+    int mVtkType = 0;
+    Shape mShape = Shape::Line;
+    int mOrder = 0;
+};
+
+/// `rType` (`triangle10`, `hexahedron64`, ...) as a VTK Lagrange cell, for
+/// orders 3 and up whose Gmsh order was checked against Gmsh: to 10, the
+/// hexahedron and prism to 9.
+inline bool fixed_lagrange(const std::string& rType, FixedLagrange& rOut) {
+    static const std::pair<const char*, std::pair<Shape, int>> shapes[] = {
+        {"line", {Shape::Line, 68}},
+        {"triangle", {Shape::Triangle, 69}},
+        {"quad", {Shape::Quad, 70}},
+        {"tetra", {Shape::Tetra, 71}},
+        {"hexahedron", {Shape::Hexahedron, 72}},
+        {"wedge", {Shape::Wedge, 73}}};
+    for (const auto& [name, info] : shapes) {
+        const std::string prefix(name);
+        if (rType.size() <= prefix.size() || rType.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        const std::string digits = rType.substr(prefix.size());
+        if (digits.find_first_not_of("0123456789") != std::string::npos || digits.size() > 4)
+            return false;
+        const std::size_t count = static_cast<std::size_t>(std::stoi(digits));
+        const int max_order =
+            info.first == Shape::Hexahedron || info.first == Shape::Wedge ? 9 : 10;
+        for (int p = 3; p <= max_order; ++p)
+            if (num_nodes(info.first, p) == count) {
+                rOut = {info.second, info.first, p};
+                return true;
+            }
+        return false;
+    }
+    return false;
+}
+
+/// Corner weights of lattice node `rIjk` of an order-`P` cell, over the common
+/// denominator `P^3`: `(corner, weight)` for every corner with a nonzero one,
+/// by corner. Barycentric on simplices, multilinear on the square and cube,
+/// their product on the prism -- so a node shared by two cells has the same
+/// weights over the corners they share.
+inline std::vector<std::pair<int, std::int64_t>> lattice_weights(Shape S, int P,
+                                                                 const std::array<int, 3>& rIjk) {
+    const std::int64_t p = P, i = rIjk[0], j = rIjk[1], k = rIjk[2];
+    std::vector<std::int64_t> w;
+    switch (S) {
+        case Shape::Line:
+            w = {(p - i) * p * p, i * p * p};
+            break;
+        case Shape::Triangle:
+            w = {(p - i - j) * p * p, i * p * p, j * p * p};
+            break;
+        case Shape::Quad:
+            w = {(p - i) * (p - j) * p, i * (p - j) * p, i * j * p, (p - i) * j * p};
+            break;
+        case Shape::Tetra:
+            w = {(p - i - j - k) * p * p, i * p * p, j * p * p, k * p * p};
+            break;
+        case Shape::Hexahedron:
+            w = {(p - i) * (p - j) * (p - k),
+                 i * (p - j) * (p - k),
+                 i * j * (p - k),
+                 (p - i) * j * (p - k),
+                 (p - i) * (p - j) * k,
+                 i * (p - j) * k,
+                 i * j * k,
+                 (p - i) * j * k};
+            break;
+        case Shape::Wedge:
+            w = {(p - i - j) * (p - k) * p, i * (p - k) * p, j * (p - k) * p,
+                 (p - i - j) * k * p,       i * k * p,       j * k * p};
+            break;
+    }
+    std::vector<std::pair<int, std::int64_t>> out;
+    for (std::size_t c = 0; c < w.size(); ++c)
+        if (w[c] != 0)
+            out.emplace_back(static_cast<int>(c), w[c]);
+    return out;
+}
+
+// --- orthogonal bases ---------------------------------------------------------------
+
+/// Jacobi P_n^{(A,0)}(x) for n = 0..N.
+inline std::vector<double> jacobi(int N, double A, double X) {
+    std::vector<double> v(static_cast<std::size_t>(N) + 1);
+    v[0] = 1.0;
+    if (N >= 1)
+        v[1] = ((A + 2.0) * X + A) / 2.0;
+    for (int n = 1; n < N; ++n) {
+        const double a1 = 2.0 * (n + 1) * (n + A + 1) * (2 * n + A);
+        const double a2 = (2 * n + A + 1) * A * A;
+        const double a3 = (2 * n + A) * (2 * n + A + 1) * (2 * n + A + 2);
+        const double a4 = 2.0 * (n + A) * n * (2 * n + A + 2);
+        v[static_cast<std::size_t>(n) + 1] = ((a2 + a3 * X) * v[static_cast<std::size_t>(n)] -
+                                              a4 * v[static_cast<std::size_t>(n) - 1]) /
+                                             a1;
+    }
+    return v;
+}
+
+/// The orthogonal basis of the cell's order-`P` space at reference point `rX`.
+inline std::vector<double> basis(Shape S, int P, const std::array<double, 3>& rX) {
+    std::vector<double> out;
+    const double r = 2.0 * rX[0] - 1.0, s = 2.0 * rX[1] - 1.0, t = 2.0 * rX[2] - 1.0;
+    switch (S) {
+        case Shape::Line: {
+            out = jacobi(P, 0.0, r);
+            break;
+        }
+        case Shape::Quad: {
+            const auto a = jacobi(P, 0.0, r), b = jacobi(P, 0.0, s);
+            for (int j = 0; j <= P; ++j)
+                for (int i = 0; i <= P; ++i)
+                    out.push_back(a[static_cast<std::size_t>(i)] * b[static_cast<std::size_t>(j)]);
+            break;
+        }
+        case Shape::Hexahedron: {
+            const auto a = jacobi(P, 0.0, r), b = jacobi(P, 0.0, s), c = jacobi(P, 0.0, t);
+            for (int k = 0; k <= P; ++k)
+                for (int j = 0; j <= P; ++j)
+                    for (int i = 0; i <= P; ++i)
+                        out.push_back(a[static_cast<std::size_t>(i)] *
+                                      b[static_cast<std::size_t>(j)] *
+                                      c[static_cast<std::size_t>(k)]);
+            break;
+        }
+        case Shape::Triangle:
+        case Shape::Wedge: {
+            const double a = std::fabs(1.0 - s) > 1e-14 ? 2.0 * (1.0 + r) / (1.0 - s) - 1.0 : -1.0;
+            const auto pa = jacobi(P, 0.0, a);
+            std::vector<double> tri;
+            for (int i = 0; i <= P; ++i) {
+                const auto pb = jacobi(P - i, 2.0 * i + 1.0, s);
+                const double f = std::pow((1.0 - s) / 2.0, i);
+                for (int j = 0; i + j <= P; ++j)
+                    tri.push_back(pa[static_cast<std::size_t>(i)] * f *
+                                  pb[static_cast<std::size_t>(j)]);
+            }
+            if (S == Shape::Triangle) {
+                out = std::move(tri);
+            } else {
+                const auto c = jacobi(P, 0.0, t);
+                for (int k = 0; k <= P; ++k)
+                    for (double v : tri)
+                        out.push_back(v * c[static_cast<std::size_t>(k)]);
+            }
+            break;
+        }
+        case Shape::Tetra: {
+            const double a = std::fabs(s + t) > 1e-14 ? 2.0 * (1.0 + r) / (-s - t) - 1.0 : -1.0;
+            const double b = std::fabs(1.0 - t) > 1e-14 ? 2.0 * (1.0 + s) / (1.0 - t) - 1.0 : -1.0;
+            const auto pa = jacobi(P, 0.0, a);
+            for (int i = 0; i <= P; ++i) {
+                const auto pb = jacobi(P - i, 2.0 * i + 1.0, b);
+                const double fb = std::pow((1.0 - b) / 2.0, i);
+                for (int j = 0; i + j <= P; ++j) {
+                    const auto pc = jacobi(P - i - j, 2.0 * (i + j) + 2.0, t);
+                    const double fc = std::pow((1.0 - t) / 2.0, i + j);
+                    for (int k = 0; i + j + k <= P; ++k)
+                        out.push_back(pa[static_cast<std::size_t>(i)] * fb *
+                                      pb[static_cast<std::size_t>(j)] * fc *
+                                      pc[static_cast<std::size_t>(k)]);
+                }
+            }
+            break;
+        }
+    }
+    return out;
+}
+
+/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
+/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
+inline std::vector<double> interpolation_matrix(
+    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
+    const std::vector<std::array<double, 3>>& rTargets) {
+    const std::size_t n = rNodes.size();
+    if (n != num_nodes(S, P))
+        throw std::runtime_error("lagrange: node count does not match the space");
+    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
+    // (n x targets); the matrix is X^T.
+    std::vector<double> a(n * n);
+    for (std::size_t m = 0; m < n; ++m) {
+        const auto v = basis(S, P, rNodes[m]);
+        for (std::size_t b = 0; b < n; ++b)
+            a[b * n + m] = v[b];
+    }
+    const std::size_t nt = rTargets.size();
+    std::vector<double> x(n * nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        const auto v = basis(S, P, rTargets[t]);
+        for (std::size_t b = 0; b < n; ++b)
+            x[b * nt + t] = v[b];
+    }
+    // LU with partial pivoting, applied to every right-hand side at once.
+    for (std::size_t c = 0; c < n; ++c) {
+        std::size_t piv = c;
+        for (std::size_t r = c + 1; r < n; ++r)
+            if (std::fabs(a[r * n + c]) > std::fabs(a[piv * n + c]))
+                piv = r;
+        if (std::fabs(a[piv * n + c]) < 1e-300)
+            throw std::runtime_error("lagrange: the node set is not unisolvent");
+        if (piv != c) {
+            for (std::size_t k = 0; k < n; ++k)
+                std::swap(a[c * n + k], a[piv * n + k]);
+            for (std::size_t k = 0; k < nt; ++k)
+                std::swap(x[c * nt + k], x[piv * nt + k]);
+        }
+        for (std::size_t r = c + 1; r < n; ++r) {
+            const double f = a[r * n + c] / a[c * n + c];
+            if (f == 0.0)
+                continue;
+            for (std::size_t k = c; k < n; ++k)
+                a[r * n + k] -= f * a[c * n + k];
+            for (std::size_t k = 0; k < nt; ++k)
+                x[r * nt + k] -= f * x[c * nt + k];
+        }
+    }
+    for (std::size_t c = n; c-- > 0;) {
+        for (std::size_t k = 0; k < nt; ++k) {
+            double v = x[c * nt + k];
+            for (std::size_t q = c + 1; q < n; ++q)
+                v -= a[c * n + q] * x[q * nt + k];
+            x[c * nt + k] = v / a[c * n + c];
+        }
+    }
+    std::vector<double> out(nt * n);
+    for (std::size_t t = 0; t < nt; ++t)
+        for (std::size_t m = 0; m < n; ++m)
+            out[t * n + m] = x[m * nt + t];
+    // Snap exact reproductions (a target that is a node) to 0/1.
+    for (double& v : out)
+        if (std::fabs(v) < 1e-14)
+            v = 0.0;
+        else if (std::fabs(v - 1.0) < 1e-14)
+            v = 1.0;
+    return out;
+}
+
+// --- Bernstein basis & Lagrange <-> Bezier change of basis (roadmap 15.3) ---
+
+/// Binomial coefficient C(n, k) as double.
+inline double binomial(int N, int K) {
+    if (K < 0 || K > N)
+        return 0.0;
+    if (K > N - K)
+        K = N - K;
+    double res = 1.0;
+    for (int i = 1; i <= K; ++i)
+        res = res * static_cast<double>(N - K + i) / static_cast<double>(i);
+    return res;
+}
+
+/// 1-D Bernstein polynomials B_{i,P}(u) and their derivatives dB/du for i=0..P on [0, 1].
+inline void bernstein1d_and_der(int P, double U, std::vector<double>& rVal,
+                                std::vector<double>& rDer) {
+    const std::size_t n = static_cast<std::size_t>(P) + 1;
+    rVal.assign(n, 0.0);
+    rDer.assign(n, 0.0);
+    if (P == 0) {
+        rVal[0] = 1.0;
+        return;
+    }
+    const double om = 1.0 - U;
+    std::vector<double> pu(n, 1.0), pom(n, 1.0);
+    for (int i = 1; i <= P; ++i) {
+        pu[static_cast<std::size_t>(i)] = pu[static_cast<std::size_t>(i - 1)] * U;
+        pom[static_cast<std::size_t>(i)] = pom[static_cast<std::size_t>(i - 1)] * om;
+    }
+    for (int i = 0; i <= P; ++i) {
+        const double c = binomial(P, i);
+        rVal[static_cast<std::size_t>(i)] =
+            c * pu[static_cast<std::size_t>(i)] * pom[static_cast<std::size_t>(P - i)];
+        double d = 0.0;
+        if (i > 0)
+            d += static_cast<double>(i) * pu[static_cast<std::size_t>(i - 1)] *
+                 pom[static_cast<std::size_t>(P - i)];
+        if (i < P)
+            d -= static_cast<double>(P - i) * pu[static_cast<std::size_t>(i)] *
+                 pom[static_cast<std::size_t>(P - i - 1)];
+        rDer[static_cast<std::size_t>(i)] = c * d;
+    }
+}
+
+/// Evaluate Bernstein basis functions and exact reference derivatives in VTK lattice order.
+inline void bernstein_basis_and_ders(Shape S, int P, const std::array<double, 3>& rX,
+                                     std::vector<double>& rVal,
+                                     std::vector<std::array<double, 3>>& rGrad) {
+    const auto lattice = vtk_lattice(S, P);
+    const std::size_t n = lattice.size();
+    rVal.assign(n, 0.0);
+    rGrad.assign(n, {0.0, 0.0, 0.0});
+    if (P == 0) {
+        if (n > 0)
+            rVal[0] = 1.0;
+        return;
+    }
+    const double u = rX[0], v = rX[1], w = rX[2];
+    switch (S) {
+        case Shape::Line: {
+            std::vector<double> bu, dbu;
+            bernstein1d_and_der(P, u, bu, dbu);
+            for (std::size_t m = 0; m < n; ++m) {
+                const auto i = static_cast<std::size_t>(lattice[m][0]);
+                rVal[m] = bu[i];
+                rGrad[m] = {dbu[i], 0.0, 0.0};
+            }
+            break;
+        }
+        case Shape::Quad: {
+            std::vector<double> bu, dbu, bv, dbv;
+            bernstein1d_and_der(P, u, bu, dbu);
+            bernstein1d_and_der(P, v, bv, dbv);
+            for (std::size_t m = 0; m < n; ++m) {
+                const auto i = static_cast<std::size_t>(lattice[m][0]);
+                const auto j = static_cast<std::size_t>(lattice[m][1]);
+                rVal[m] = bu[i] * bv[j];
+                rGrad[m] = {dbu[i] * bv[j], bu[i] * dbv[j], 0.0};
+            }
+            break;
+        }
+        case Shape::Hexahedron: {
+            std::vector<double> bu, dbu, bv, dbv, bw, dbw;
+            bernstein1d_and_der(P, u, bu, dbu);
+            bernstein1d_and_der(P, v, bv, dbv);
+            bernstein1d_and_der(P, w, bw, dbw);
+            for (std::size_t m = 0; m < n; ++m) {
+                const auto i = static_cast<std::size_t>(lattice[m][0]);
+                const auto j = static_cast<std::size_t>(lattice[m][1]);
+                const auto k = static_cast<std::size_t>(lattice[m][2]);
+                rVal[m] = bu[i] * bv[j] * bw[k];
+                rGrad[m] = {dbu[i] * bv[j] * bw[k], bu[i] * dbv[j] * bw[k], bu[i] * bv[j] * dbw[k]};
+            }
+            break;
+        }
+        case Shape::Triangle: {
+            const double l0 = 1.0 - u - v;
+            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
+            for (int k = 1; k <= P; ++k)
+                fact[static_cast<std::size_t>(k)] =
+                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
+            const auto pow_int = [](double Base, int Exp) {
+                double r = 1.0;
+                for (int e = 0; e < Exp; ++e)
+                    r *= Base;
+                return r;
+            };
+            for (std::size_t m = 0; m < n; ++m) {
+                const int i = lattice[m][0];
+                const int j = lattice[m][1];
+                const int k = P - i - j;
+                const double c =
+                    fact[static_cast<std::size_t>(P)] /
+                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
+                     fact[static_cast<std::size_t>(k)]);
+                const double pu = pow_int(u, i);
+                const double pv = pow_int(v, j);
+                const double pl = pow_int(l0, k);
+                rVal[m] = c * pu * pv * pl;
+                double du = 0.0, dv = 0.0;
+                if (i > 0)
+                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pl;
+                if (k > 0)
+                    du -= static_cast<double>(k) * pu * pv * pow_int(l0, k - 1);
+                if (j > 0)
+                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pl;
+                if (k > 0)
+                    dv -= static_cast<double>(k) * pu * pv * pow_int(l0, k - 1);
+                rGrad[m] = {c * du, c * dv, 0.0};
+            }
+            break;
+        }
+        case Shape::Tetra: {
+            const double l0 = 1.0 - u - v - w;
+            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
+            for (int k = 1; k <= P; ++k)
+                fact[static_cast<std::size_t>(k)] =
+                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
+            const auto pow_int = [](double Base, int Exp) {
+                double r = 1.0;
+                for (int e = 0; e < Exp; ++e)
+                    r *= Base;
+                return r;
+            };
+            for (std::size_t m = 0; m < n; ++m) {
+                const int i = lattice[m][0];
+                const int j = lattice[m][1];
+                const int k = lattice[m][2];
+                const int l = P - i - j - k;
+                const double c =
+                    fact[static_cast<std::size_t>(P)] /
+                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
+                     fact[static_cast<std::size_t>(k)] * fact[static_cast<std::size_t>(l)]);
+                const double pu = pow_int(u, i);
+                const double pv = pow_int(v, j);
+                const double pw = pow_int(w, k);
+                const double pl = pow_int(l0, l);
+                rVal[m] = c * pu * pv * pw * pl;
+                double du = 0.0, dv = 0.0, dw = 0.0;
+                if (i > 0)
+                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pw * pl;
+                if (l > 0)
+                    du -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
+                if (j > 0)
+                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pw * pl;
+                if (l > 0)
+                    dv -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
+                if (k > 0)
+                    dw += static_cast<double>(k) * pu * pv * pow_int(w, k - 1) * pl;
+                if (l > 0)
+                    dw -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
+                rGrad[m] = {c * du, c * dv, c * dw};
+            }
+            break;
+        }
+        case Shape::Wedge: {
+            const double l0 = 1.0 - u - v;
+            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
+            for (int k = 1; k <= P; ++k)
+                fact[static_cast<std::size_t>(k)] =
+                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
+            const auto pow_int = [](double Base, int Exp) {
+                double r = 1.0;
+                for (int e = 0; e < Exp; ++e)
+                    r *= Base;
+                return r;
+            };
+            std::vector<double> bw, dbw;
+            bernstein1d_and_der(P, w, bw, dbw);
+            for (std::size_t m = 0; m < n; ++m) {
+                const int i = lattice[m][0];
+                const int j = lattice[m][1];
+                const int k = lattice[m][2];
+                const int l = P - i - j;
+                const double c =
+                    fact[static_cast<std::size_t>(P)] /
+                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
+                     fact[static_cast<std::size_t>(l)]);
+                const double pu = pow_int(u, i);
+                const double pv = pow_int(v, j);
+                const double pl = pow_int(l0, l);
+                const double tri_v = c * pu * pv * pl;
+                double du = 0.0, dv = 0.0;
+                if (i > 0)
+                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pl;
+                if (l > 0)
+                    du -= static_cast<double>(l) * pu * pv * pow_int(l0, l - 1);
+                if (j > 0)
+                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pl;
+                if (l > 0)
+                    dv -= static_cast<double>(l) * pu * pv * pow_int(l0, l - 1);
+                const auto kw = static_cast<std::size_t>(k);
+                rVal[m] = tri_v * bw[kw];
+                rGrad[m] = {c * du * bw[kw], c * dv * bw[kw], tri_v * dbw[kw]};
+            }
+            break;
+        }
+    }
+}
+
+/// Invert a small dense row-major N x N matrix via Gaussian elimination with partial pivoting.
+inline std::vector<double> invert_small_matrix(std::vector<double> A, std::size_t N) {
+    std::vector<double> inv(N * N, 0.0);
+    for (std::size_t i = 0; i < N; ++i)
+        inv[i * N + i] = 1.0;
+    for (std::size_t c = 0; c < N; ++c) {
+        std::size_t piv = c;
+        for (std::size_t r = c + 1; r < N; ++r)
+            if (std::fabs(A[r * N + c]) > std::fabs(A[piv * N + c]))
+                piv = r;
+        if (std::fabs(A[piv * N + c]) < 1e-300)
+            throw std::runtime_error("reference_element: singular change-of-basis matrix");
+        if (piv != c) {
+            for (std::size_t k = 0; k < N; ++k) {
+                std::swap(A[c * N + k], A[piv * N + k]);
+                std::swap(inv[c * N + k], inv[piv * N + k]);
+            }
+        }
+        const double diag = A[c * N + c];
+        for (std::size_t k = 0; k < N; ++k) {
+            A[c * N + k] /= diag;
+            inv[c * N + k] /= diag;
+        }
+        for (std::size_t r = 0; r < N; ++r) {
+            if (r == c)
+                continue;
+            const double f = A[r * N + c];
+            if (f == 0.0)
+                continue;
+            for (std::size_t k = 0; k < N; ++k) {
+                A[r * N + k] -= f * A[c * N + k];
+                inv[r * N + k] -= f * inv[c * N + k];
+            }
+        }
+    }
+    return inv;
+}
+
+/// Row-major N x N matrix mapping Bezier control values -> VTK Lagrange nodal values.
+inline std::vector<double> bezier_to_lagrange_matrix(Shape S, int P) {
+    const auto lattice = vtk_lattice(S, P);
+    const std::size_t n = lattice.size();
+    std::vector<double> m(n * n, 0.0);
+    std::vector<double> bv;
+    std::vector<std::array<double, 3>> bg;
+    const double inv_p = P > 0 ? 1.0 / static_cast<double>(P) : 0.0;
+    for (std::size_t row = 0; row < n; ++row) {
+        const std::array<double, 3> xi{lattice[row][0] * inv_p, lattice[row][1] * inv_p,
+                                       lattice[row][2] * inv_p};
+        bernstein_basis_and_ders(S, P, xi, bv, bg);
+        for (std::size_t col = 0; col < n; ++col)
+            m[row * n + col] = bv[col];
+    }
+    return m;
+}
+
+/// Row-major N x N matrix mapping VTK Lagrange nodal values -> Bezier control values.
+inline std::vector<double> lagrange_to_bezier_matrix(Shape S, int P) {
+    const std::size_t n = num_nodes(S, P);
+    return invert_small_matrix(bezier_to_lagrange_matrix(S, P), n);
+}
+
+/// Evaluate VTK Lagrange shape functions and exact reference derivatives at `rX`.
+inline void lagrange_shape_and_ders(Shape S, int P, const std::array<double, 3>& rX,
+                                    std::vector<double>& rVal,
+                                    std::vector<std::array<double, 3>>& rGrad) {
+    const std::size_t n = num_nodes(S, P);
+    std::vector<double> bv;
+    std::vector<std::array<double, 3>> bg;
+    bernstein_basis_and_ders(S, P, rX, bv, bg);
+    const auto m_inv = lagrange_to_bezier_matrix(S, P);
+    // f(x) = sum_b c_b B_b(x), c = M^{-1} f_nodal => N_j(x) = sum_b (M^{-1})_{b,j} B_b(x).
+    rVal.assign(n, 0.0);
+    rGrad.assign(n, {0.0, 0.0, 0.0});
+    for (std::size_t b = 0; b < n; ++b) {
+        const double bval = bv[b];
+        const auto& bgrd = bg[b];
+        for (std::size_t j = 0; j < n; ++j) {
+            const double w = m_inv[b * n + j];
+            rVal[j] += w * bval;
+            rGrad[j][0] += w * bgrd[0];
+            rGrad[j][1] += w * bgrd[1];
+            rGrad[j][2] += w * bgrd[2];
+        }
+    }
+}
+
+}  // namespace lagrange
+
+namespace detail {
+
+/// Metadata describing a cell type's reference element for shape-function evaluation.
+struct ReferenceElementInfo {
+    lagrange::Shape mShape = lagrange::Shape::Line;
+    int mOrder = 1;
+    int mDim = 1;
+    bool mIsSerendipity = false;
+    bool mIsPyramid = false;
+    bool mIsBezier = false;
+    std::size_t mNumNodes = 0;
+};
+
+/// Infer uniform polynomial order P for a VTK Lagrange / Bezier cell from its node count.
+inline int infer_uniform_order(lagrange::Shape S, std::size_t NumNodes) {
+    for (int p = 1; p <= 10; ++p) {
+        if (lagrange::num_nodes(S, p) == NumNodes)
+            return p;
+    }
+    return 0;
+}
+
+/// Resolve a CellType + node count to its ReferenceElementInfo; returns false if unsupported.
+inline bool reference_element_info(CellType Type, std::size_t NumNodes,
+                                   ReferenceElementInfo& rOut) {
+    rOut = ReferenceElementInfo{};
+    rOut.mNumNodes = NumNodes;
+    switch (Type) {
+        case CellType::Line:
+            rOut.mShape = lagrange::Shape::Line;
+            rOut.mOrder = 1;
+            rOut.mDim = 1;
+            return NumNodes == 2;
+        case CellType::Line3:
+            rOut.mShape = lagrange::Shape::Line;
+            rOut.mOrder = 2;
+            rOut.mDim = 1;
+            return NumNodes == 3;
+        case CellType::Triangle:
+            rOut.mShape = lagrange::Shape::Triangle;
+            rOut.mOrder = 1;
+            rOut.mDim = 2;
+            return NumNodes == 3;
+        case CellType::Triangle6:
+            rOut.mShape = lagrange::Shape::Triangle;
+            rOut.mOrder = 2;
+            rOut.mDim = 2;
+            return NumNodes == 6;
+        case CellType::Quad:
+            rOut.mShape = lagrange::Shape::Quad;
+            rOut.mOrder = 1;
+            rOut.mDim = 2;
+            return NumNodes == 4;
+        case CellType::Quad8:
+            rOut.mShape = lagrange::Shape::Quad;
+            rOut.mOrder = 2;
+            rOut.mDim = 2;
+            rOut.mIsSerendipity = true;
+            return NumNodes == 8;
+        case CellType::Quad9:
+            rOut.mShape = lagrange::Shape::Quad;
+            rOut.mOrder = 2;
+            rOut.mDim = 2;
+            return NumNodes == 9;
+        case CellType::Tetra:
+            rOut.mShape = lagrange::Shape::Tetra;
+            rOut.mOrder = 1;
+            rOut.mDim = 3;
+            return NumNodes == 4;
+        case CellType::Tetra10:
+            rOut.mShape = lagrange::Shape::Tetra;
+            rOut.mOrder = 2;
+            rOut.mDim = 3;
+            return NumNodes == 10;
+        case CellType::Hexahedron:
+            rOut.mShape = lagrange::Shape::Hexahedron;
+            rOut.mOrder = 1;
+            rOut.mDim = 3;
+            return NumNodes == 8;
+        case CellType::Hexahedron20:
+            rOut.mShape = lagrange::Shape::Hexahedron;
+            rOut.mOrder = 2;
+            rOut.mDim = 3;
+            rOut.mIsSerendipity = true;
+            return NumNodes == 20;
+        case CellType::Hexahedron27:
+            rOut.mShape = lagrange::Shape::Hexahedron;
+            rOut.mOrder = 2;
+            rOut.mDim = 3;
+            return NumNodes == 27;
+        case CellType::Wedge:
+            rOut.mShape = lagrange::Shape::Wedge;
+            rOut.mOrder = 1;
+            rOut.mDim = 3;
+            return NumNodes == 6;
+        case CellType::Pyramid:
+            rOut.mShape = lagrange::Shape::Hexahedron;
+            rOut.mOrder = 1;
+            rOut.mDim = 3;
+            rOut.mIsPyramid = true;
+            return NumNodes == 5;
+        case CellType::VtkLagrangeCurve:
+        case CellType::VtkBezierCurve:
+            rOut.mShape = lagrange::Shape::Line;
+            rOut.mDim = 1;
+            rOut.mIsBezier = (Type == CellType::VtkBezierCurve);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        case CellType::VtkLagrangeTriangle:
+        case CellType::VtkBezierTriangle:
+            rOut.mShape = lagrange::Shape::Triangle;
+            rOut.mDim = 2;
+            rOut.mIsBezier = (Type == CellType::VtkBezierTriangle);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        case CellType::VtkLagrangeQuadrilateral:
+        case CellType::VtkBezierQuadrilateral:
+            rOut.mShape = lagrange::Shape::Quad;
+            rOut.mDim = 2;
+            rOut.mIsBezier = (Type == CellType::VtkBezierQuadrilateral);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        case CellType::VtkLagrangeTetrahedron:
+        case CellType::VtkBezierTetrahedron:
+            rOut.mShape = lagrange::Shape::Tetra;
+            rOut.mDim = 3;
+            rOut.mIsBezier = (Type == CellType::VtkBezierTetrahedron);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        case CellType::VtkLagrangeHexahedron:
+        case CellType::VtkBezierHexahedron:
+            rOut.mShape = lagrange::Shape::Hexahedron;
+            rOut.mDim = 3;
+            rOut.mIsBezier = (Type == CellType::VtkBezierHexahedron);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        case CellType::VtkLagrangeWedge:
+        case CellType::VtkBezierWedge:
+            rOut.mShape = lagrange::Shape::Wedge;
+            rOut.mDim = 3;
+            rOut.mIsBezier = (Type == CellType::VtkBezierWedge);
+            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
+            return rOut.mOrder > 0;
+        default: {
+            lagrange::FixedLagrange fl{};
+            if (lagrange::fixed_lagrange(cell_type_name(Type), fl) &&
+                lagrange::num_nodes(fl.mShape, fl.mOrder) == NumNodes) {
+                rOut.mShape = fl.mShape;
+                rOut.mOrder = fl.mOrder;
+                rOut.mDim = lagrange::shape_dim(fl.mShape);
+                return true;
+            }
+            return false;
+        }
     }
 }
 
 /**
- * @brief @p N-point Gauss-Legendre nodes and weights on `[-1, 1]`, sorted
- * ascending by node. Exact for polynomials of degree `2N - 1`.
+ * @brief Evaluate shape functions `rVal` and reference derivatives `rGrad` at
+ * `[0, 1]` reference point `rXi` for any supported cell type.
  */
-inline void gauss_legendre_1d(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    rNodes.resize(static_cast<std::size_t>(N));
-    rWeights.resize(static_cast<std::size_t>(N));
-    if (N <= 0)
-        return;
-    constexpr double kPi = 3.14159265358979323846;
-    const int m = (N + 1) / 2;
-    for (int i = 0; i < m; ++i) {
-        double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(N) + 0.5));
-        double pp = 0.0;
-        for (int iter = 0; iter < 50; ++iter) {
-            double p1 = 1.0;
-            double p2 = 0.0;
-            for (int j = 1; j <= N; ++j) {
-                const double p3 = p2;
-                p2 = p1;
-                p1 = ((2.0 * j - 1.0) * z * p2 - (j - 1.0) * p3) / static_cast<double>(j);
-            }
-            pp = static_cast<double>(N) * (z * p1 - p2) / (z * z - 1.0);
-            const double dz = p1 / pp;
-            z -= dz;
-            if (std::abs(dz) <= 1e-16)
-                break;
-        }
-        const double w = 2.0 / ((1.0 - z * z) * pp * pp);
-        rNodes[static_cast<std::size_t>(i)] = -z;
-        rNodes[static_cast<std::size_t>(N - 1 - i)] = z;
-        rWeights[static_cast<std::size_t>(i)] = w;
-        rWeights[static_cast<std::size_t>(N - 1 - i)] = w;
+inline bool eval_reference_shape(CellType Type, std::size_t NumNodes,
+                                 const std::array<double, 3>& rXi, std::vector<double>& rVal,
+                                 std::vector<std::array<double, 3>>& rGrad) {
+    ReferenceElementInfo info;
+    if (!reference_element_info(Type, NumNodes, info))
+        return false;
+
+    const double u = rXi[0], v = rXi[1], w = rXi[2];
+
+    if (info.mIsPyramid) {
+        // Linear 5-node pyramid on 0 <= w <= 1, 0 <= u,v <= 1-w.
+        const double omw = 1.0 - w;
+        const double denom = std::fabs(omw) > 1e-14 ? omw : 1e-14;
+        const double a = u / denom;
+        const double b = v / denom;
+        rVal = {(1.0 - a) * (1.0 - b) * omw, a * (1.0 - b) * omw, a * b * omw, (1.0 - a) * b * omw,
+                w};
+        // Derivatives via quotient rule: N0 = (1-w-u)(1-w-v)/(1-w), etc.
+        const double du0 = -(1.0 - b), dv0 = -(1.0 - a);
+        const double du1 = (1.0 - b), dv1 = -a;
+        const double du2 = b, dv2 = a;
+        const double du3 = -b, dv3 = (1.0 - a);
+        // dN/dw = d/dw [ f(u/omw, v/omw) * omw ] = -f + (a*df/da + b*df/db)
+        const double dw0 = -(1.0 - a) * (1.0 - b) + a * (-(1.0 - b)) + b * (-(1.0 - a));
+        const double dw1 = -a * (1.0 - b) + a * (1.0 - b) + b * (-a);
+        const double dw2 = -a * b + a * b + b * a;
+        const double dw3 = -(1.0 - a) * b + a * (-b) + b * (1.0 - a);
+        rGrad = {{du0, dv0, dw0}, {du1, dv1, dw1}, {du2, dv2, dw2}, {du3, dv3, dw3}, {0, 0, 1}};
+        return true;
     }
+
+    if (Type == CellType::Quad8) {
+        // Serendipity 8-node quad on [0, 1]^2 (mapped to r = 2u-1, s = 2v-1 in [-1, 1]^2).
+        const double r = 2.0 * u - 1.0, s = 2.0 * v - 1.0;
+        const double mr = 1.0 - r, pr = 1.0 + r, ms = 1.0 - s, ps = 1.0 + s;
+        rVal = {0.25 * mr * ms * (-r - s - 1.0), 0.25 * pr * ms * (r - s - 1.0),
+                0.25 * pr * ps * (r + s - 1.0),  0.25 * mr * ps * (-r + s - 1.0),
+                0.5 * (1.0 - r * r) * ms,        0.5 * pr * (1.0 - s * s),
+                0.5 * (1.0 - r * r) * ps,        0.5 * mr * (1.0 - s * s)};
+        // dr/du = 2, ds/dv = 2
+        rGrad = {{0.5 * ms * (2.0 * r + s), 0.5 * mr * (r + 2.0 * s), 0.0},
+                 {0.5 * ms * (2.0 * r - s), 0.5 * pr * (-r + 2.0 * s), 0.0},
+                 {0.5 * ps * (2.0 * r + s), 0.5 * pr * (r + 2.0 * s), 0.0},
+                 {0.5 * ps * (2.0 * r - s), 0.5 * mr * (-r + 2.0 * s), 0.0},
+                 {-2.0 * r * ms, -(1.0 - r * r), 0.0},
+                 {(1.0 - s * s), -2.0 * pr * s, 0.0},
+                 {-2.0 * r * ps, (1.0 - r * r), 0.0},
+                 {-(1.0 - s * s), -2.0 * mr * s, 0.0}};
+        return true;
+    }
+
+    if (Type == CellType::Hexahedron20) {
+        // Serendipity 20-node hex on [0, 1]^3 (mapped to r=2u-1, s=2v-1, t=2w-1).
+        const double r = 2.0 * u - 1.0, s = 2.0 * v - 1.0, t = 2.0 * w - 1.0;
+        constexpr double kC[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
+                                     {-1, -1, 1},  {1, -1, 1},  {1, 1, 1},  {-1, 1, 1}};
+        // Edge midpoints in meshio/VTK order:
+        // 8..11 bottom, 12..15 top, 16..19 vertical (0-4, 1-5, 2-6, 3-7).
+        constexpr double kE[12][3] = {{0, -1, -1}, {1, 0, -1}, {0, 1, -1}, {-1, 0, -1},
+                                      {0, -1, 1},  {1, 0, 1},  {0, 1, 1},  {-1, 0, 1},
+                                      {-1, -1, 0}, {1, -1, 0}, {1, 1, 0},  {-1, 1, 0}};
+        rVal.resize(20);
+        rGrad.resize(20);
+        for (int i = 0; i < 8; ++i) {
+            const double ri = kC[i][0], si = kC[i][1], ti = kC[i][2];
+            const double fr = 1.0 + ri * r, fs = 1.0 + si * s, ft = 1.0 + ti * t;
+            const double g = ri * r + si * s + ti * t - 2.0;
+            rVal[static_cast<std::size_t>(i)] = 0.125 * fr * fs * ft * g;
+            // d/du = 2 d/dr
+            rGrad[static_cast<std::size_t>(i)] = {
+                0.25 * ri * fs * ft * (g + fr),
+                0.25 * si * fr * ft * (g + fs),
+                0.25 * ti * fr * fs * (g + ft),
+            };
+        }
+        for (int i = 0; i < 12; ++i) {
+            const double ri = kE[i][0], si = kE[i][1], ti = kE[i][2];
+            double val = 0.0, dr = 0.0, ds = 0.0, dt = 0.0;
+            if (ri == 0.0) {
+                const double fs = 1.0 + si * s, ft = 1.0 + ti * t;
+                val = 0.25 * (1.0 - r * r) * fs * ft;
+                dr = -0.5 * r * fs * ft;
+                ds = 0.25 * (1.0 - r * r) * si * ft;
+                dt = 0.25 * (1.0 - r * r) * fs * ti;
+            } else if (si == 0.0) {
+                const double fr = 1.0 + ri * r, ft = 1.0 + ti * t;
+                val = 0.25 * fr * (1.0 - s * s) * ft;
+                dr = 0.25 * ri * (1.0 - s * s) * ft;
+                ds = -0.5 * s * fr * ft;
+                dt = 0.25 * fr * (1.0 - s * s) * ti;
+            } else {
+                const double fr = 1.0 + ri * r, fs = 1.0 + si * s;
+                val = 0.25 * fr * fs * (1.0 - t * t);
+                dr = 0.25 * ri * fs * (1.0 - t * t);
+                ds = 0.25 * fr * si * (1.0 - t * t);
+                dt = -0.5 * t * fr * fs;
+            }
+            rVal[static_cast<std::size_t>(8 + i)] = val;
+            rGrad[static_cast<std::size_t>(8 + i)] = {2.0 * dr, 2.0 * ds, 2.0 * dt};
+        }
+        return true;
+    }
+
+    if (Type == CellType::Hexahedron27) {
+        // Meshio/VTK Hexahedron27 has vertical edges 16..19 in cyclic order (0-4, 1-5, 2-6, 3-7),
+        // whereas VTK_LAGRANGE_HEXAHEDRON (p=2) has nodes 18 and 19 swapped!
+        lagrange::lagrange_shape_and_ders(lagrange::Shape::Hexahedron, 2, rXi, rVal, rGrad);
+        std::swap(rVal[18], rVal[19]);
+        std::swap(rGrad[18], rGrad[19]);
+        return true;
+    }
+
+    if (info.mIsBezier) {
+        lagrange::bernstein_basis_and_ders(info.mShape, info.mOrder, rXi, rVal, rGrad);
+        return true;
+    }
+
+    lagrange::lagrange_shape_and_ders(info.mShape, info.mOrder, rXi, rVal, rGrad);
+    return true;
 }
 
-/// @p N-point Gauss-Legendre nodes and weights mapped to `[0, 1]`.
-inline void gauss_legendre_unit(int N, std::vector<double>& rNodes, std::vector<double>& rWeights) {
-    gauss_legendre_1d(N, rNodes, rWeights);
-    for (std::size_t i = 0; i < rNodes.size(); ++i) {
-        rNodes[i] = 0.5 * (rNodes[i] + 1.0);
-        rWeights[i] *= 0.5;
+/// Physical Jacobian measure `|det J|` (or surface area / curve length factor) and
+/// physical shape gradients `nabla_x N_i` at reference point `rXi`.
+inline bool shape_eval_and_jacobian(CellType Type, const std::vector<Vec3>& rCellPoints,
+                                    const std::array<double, 3>& rXi, std::vector<double>& rVal,
+                                    std::vector<Vec3>& rPhysGrad, double& rMeasure) {
+    ReferenceElementInfo info;
+    if (!reference_element_info(Type, rCellPoints.size(), info))
+        return false;
+    std::vector<std::array<double, 3>> dndxi;
+    if (!eval_reference_shape(Type, rCellPoints.size(), rXi, rVal, dndxi))
+        return false;
+
+    const std::size_t n = rCellPoints.size();
+    // Jacobian columns J[:, d] = sum_i x_i * dN_i / dxi_d
+    Vec3 J[3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+    for (std::size_t i = 0; i < n; ++i) {
+        for (int d = 0; d < info.mDim; ++d) {
+            const double g = dndxi[i][static_cast<std::size_t>(d)];
+            J[d][0] += rCellPoints[i][0] * g;
+            J[d][1] += rCellPoints[i][1] * g;
+            J[d][2] += rCellPoints[i][2] * g;
+        }
     }
+
+    rPhysGrad.assign(n, {0.0, 0.0, 0.0});
+    if (info.mDim == 1) {
+        const double len2 = vec3_norm_sq(J[0]);
+        rMeasure = std::sqrt(len2);
+        if (!(len2 > 1e-30))
+            return false;
+        const Vec3 t = vec3_scale(J[0], 1.0 / len2);
+        for (std::size_t i = 0; i < n; ++i)
+            rPhysGrad[i] = vec3_scale(t, dndxi[i][0]);
+        return true;
+    }
+    if (info.mDim == 2) {
+        const Vec3 normal = vec3_cross(J[0], J[1]);
+        const double area2 = vec3_norm_sq(normal);
+        rMeasure = std::sqrt(area2);
+        if (!(area2 > 1e-30))
+            return false;
+        // Metric tensor G = J^T J (2x2), det(G) = |J0 x J1|^2 = area2
+        const double g00 = vec3_dot(J[0], J[0]);
+        const double g01 = vec3_dot(J[0], J[1]);
+        const double g11 = vec3_dot(J[1], J[1]);
+        const double inv_det = 1.0 / area2;
+        // Dual basis vectors e^0 = (g11 J0 - g01 J1) / det, e^1 = (-g01 J0 + g00 J1) / det
+        const Vec3 e0 = vec3_scale(vec3_sub(vec3_scale(J[0], g11), vec3_scale(J[1], g01)), inv_det);
+        const Vec3 e1 = vec3_scale(vec3_sub(vec3_scale(J[1], g00), vec3_scale(J[0], g01)), inv_det);
+        for (std::size_t i = 0; i < n; ++i) {
+            rPhysGrad[i] = vec3_add(vec3_scale(e0, dndxi[i][0]), vec3_scale(e1, dndxi[i][1]));
+        }
+        return true;
+    }
+    // 3-D volume cell: J = [J[0], J[1], J[2]], det(J) = triple_product(J[0], J[1], J[2]).
+    const double det = triple_product(J[0], J[1], J[2]);
+    rMeasure = std::abs(det);
+    if (!(rMeasure > 1e-30))
+        return false;
+    const double inv_det = 1.0 / det;
+    // Columns of J^{-T} are (J1 x J2)/det, (J2 x J0)/det, (J0 x J1)/det
+    const Vec3 r0 = vec3_scale(vec3_cross(J[1], J[2]), inv_det);
+    const Vec3 r1 = vec3_scale(vec3_cross(J[2], J[0]), inv_det);
+    const Vec3 r2 = vec3_scale(vec3_cross(J[0], J[1]), inv_det);
+    for (std::size_t i = 0; i < n; ++i) {
+        rPhysGrad[i] = {r0[0] * dndxi[i][0] + r1[0] * dndxi[i][1] + r2[0] * dndxi[i][2],
+                        r0[1] * dndxi[i][0] + r1[1] * dndxi[i][1] + r2[1] * dndxi[i][2],
+                        r0[2] * dndxi[i][0] + r1[2] * dndxi[i][1] + r2[2] * dndxi[i][2]};
+    }
+    return true;
 }
 
-/// Symmetric triangle quadrature on the unit triangle (`u, v >= 0, u+v <= 1`, area 0.5).
-inline QuadratureRule quadrature_triangle(int ExactOrder) {
-    QuadratureRule rule;
-    const auto add_sym3 = [&](double a, double b, double w_area_frac) {
-        const double w = 0.5 * w_area_frac;
-        const double c = 1.0 - a - b;
-        rule.mPoints.push_back({a, b, 0.0});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({b, c, 0.0});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({c, a, 0.0});
-        rule.mWeights.push_back(w);
-    };
-    const auto add_sym6 = [&](double a, double b, double w_area_frac) {
-        const double w = 0.5 * w_area_frac;
-        const double c = 1.0 - a - b;
-        const double p[6][2] = {{a, b}, {b, a}, {b, c}, {c, b}, {c, a}, {a, c}};
-        for (const auto& q : p) {
-            rule.mPoints.push_back({q[0], q[1], 0.0});
-            rule.mWeights.push_back(w);
-        }
-    };
-
-    if (ExactOrder <= 1) {
-        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
-        rule.mWeights.push_back(0.5);
-        return rule;
-    }
-    if (ExactOrder <= 2) {
-        add_sym3(1.0 / 6.0, 1.0 / 6.0, 1.0 / 3.0);
-        return rule;
-    }
-    if (ExactOrder <= 4) {
-        // Dunavant 6-point rule, exact to degree 4, all positive weights.
-        add_sym3(0.44594849091596488632, 0.44594849091596488632, 0.22338158967801146570);
-        add_sym3(0.09157621350977074346, 0.09157621350977074346, 0.10995174365532186764);
-        return rule;
-    }
-    if (ExactOrder <= 5) {
-        // Dunavant 7-point rule, exact to degree 5, all positive weights.
-        rule.mPoints.push_back({1.0 / 3.0, 1.0 / 3.0, 0.0});
-        rule.mWeights.push_back(0.5 * 0.225);
-        add_sym3(0.05971587178976982046, 0.47014206410511508977, 0.13239415278850618074);
-        add_sym3(0.79742698535308732240, 0.10128650732345633880, 0.12593918054482715260);
-        return rule;
-    }
-    if (ExactOrder <= 6) {
-        // Dunavant 12-point rule, exact to degree 6, all positive weights.
-        add_sym3(0.50142650965817915742, 0.24928674517091042129, 0.11678627572637936603);
-        add_sym3(0.87382197101699554332, 0.06308901449150222834, 0.05084490637020681692);
-        add_sym6(0.05314504984481694735, 0.31035245103378440542, 0.08285107561837357519);
-        return rule;
-    }
-    // General higher-order fallback: Duffy transform from [0, 1]^2 with u = (1-a)b, v = a,
-    // Jacobian = (1 - a). Polynomial of degree p in (u,v) has degree <= p+1 in a, <= p in b.
-    const int n = (ExactOrder + 2) / 2 + 1;
-    std::vector<double> gx, gw;
-    gauss_legendre_unit(n, gx, gw);
-    for (int i = 0; i < n; ++i) {
-        const double a = gx[static_cast<std::size_t>(i)];
-        const double wa = gw[static_cast<std::size_t>(i)] * (1.0 - a);
-        for (int j = 0; j < n; ++j) {
-            const double b = gx[static_cast<std::size_t>(j)];
-            rule.mPoints.push_back({(1.0 - a) * b, a, 0.0});
-            rule.mWeights.push_back(wa * gw[static_cast<std::size_t>(j)]);
-        }
-    }
-    return rule;
-}
-
-/// Symmetric tetrahedron quadrature on the unit tet (`u,v,w >= 0, u+v+w <= 1`, volume 1/6).
-inline QuadratureRule quadrature_tetra(int ExactOrder) {
-    QuadratureRule rule;
-    constexpr double kVol = 1.0 / 6.0;
-    const auto add_sym4 = [&](double a, double w_vol_frac) {
-        const double b = 1.0 - 3.0 * a;
-        const double w = kVol * w_vol_frac;
-        rule.mPoints.push_back({a, a, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({b, a, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({a, b, a});
-        rule.mWeights.push_back(w);
-        rule.mPoints.push_back({a, a, b});
-        rule.mWeights.push_back(w);
-    };
-    const auto add_sym6 = [&](double a, double w_vol_frac) {
-        const double b = 0.5 - a;
-        const double w = kVol * w_vol_frac;
-        const double p[6][3] = {{a, a, b}, {a, b, a}, {b, a, a}, {a, b, b}, {b, a, b}, {b, b, a}};
-        for (const auto& q : p) {
-            rule.mPoints.push_back({q[0], q[1], q[2]});
-            rule.mWeights.push_back(w);
-        }
-    };
-
-    if (ExactOrder <= 1) {
-        rule.mPoints.push_back({0.25, 0.25, 0.25});
-        rule.mWeights.push_back(kVol);
-        return rule;
-    }
-    if (ExactOrder <= 2) {
-        // 4-point Keast rule, exact to degree 2, positive weights.
-        const double a = (5.0 - std::sqrt(5.0)) / 20.0;
-        add_sym4(a, 0.25);
-        return rule;
-    }
-    if (ExactOrder <= 4) {
-        // 11-point Keast / Shunn-Ham rule, exact to degree 4, all positive weights.
-        rule.mPoints.push_back({0.25, 0.25, 0.25});
-        rule.mWeights.push_back(kVol * (-0.07893333333333333));
-        // Note: use 14-point positive-weight rule for degree 4 (Shunn & Ham 2012)
-        // so all weights are strictly positive!
-        rule.mPoints.clear();
-        rule.mWeights.clear();
-        add_sym4(0.09273525031089122640, 0.07349304311636194954);
-        add_sym4(0.31088591926330060980, 0.11268792571801585080);
-        add_sym6(0.04550370412564964949, 0.04254602077708146644);
-        return rule;
-    }
-    // General higher-order fallback: Duffy transform from [0, 1]^3 with
-    // w = a, v = (1 - a) b, u = (1 - a)(1 - b) c, Jacobian = (1 - a)^2 (1 - b).
-    const int n = (ExactOrder + 3) / 2 + 1;
-    std::vector<double> gx, gw;
-    gauss_legendre_unit(n, gx, gw);
-    for (int i = 0; i < n; ++i) {
-        const double a = gx[static_cast<std::size_t>(i)];
-        const double oma = 1.0 - a;
-        const double wa = gw[static_cast<std::size_t>(i)] * oma * oma;
-        for (int j = 0; j < n; ++j) {
-            const double b = gx[static_cast<std::size_t>(j)];
-            const double omb = 1.0 - b;
-            const double wab = wa * gw[static_cast<std::size_t>(j)] * omb;
-            for (int k = 0; k < n; ++k) {
-                const double c = gx[static_cast<std::size_t>(k)];
-                rule.mPoints.push_back({oma * omb * c, oma * b, a});
-                rule.mWeights.push_back(wab * gw[static_cast<std::size_t>(k)]);
-            }
-        }
-    }
-    return rule;
-}
-
-/// Quadrature rule for a base cell family (`CellType`) exact to polynomial degree @p ExactOrder.
-inline QuadratureRule quadrature_rule(CellType Type, int ExactOrder) {
-    const int order = std::max(1, ExactOrder);
-    const int n1d = (order + 2) / 2;  // 2*n1d - 1 >= order
-    QuadratureRule rule;
-    switch (Type) {
-        case CellType::Line:
-        case CellType::Line3:
-        case CellType::VtkLagrangeCurve:
-        case CellType::VtkBezierCurve: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int i = 0; i < n1d; ++i) {
-                rule.mPoints.push_back({gx[static_cast<std::size_t>(i)], 0.0, 0.0});
-                rule.mWeights.push_back(gw[static_cast<std::size_t>(i)]);
-            }
-            return rule;
-        }
-        case CellType::Triangle:
-        case CellType::Triangle6:
-        case CellType::Triangle7:
-        case CellType::VtkLagrangeTriangle:
-        case CellType::VtkBezierTriangle:
-            return quadrature_triangle(order);
-
-        case CellType::Quad:
-        case CellType::Quad8:
-        case CellType::Quad9:
-        case CellType::VtkLagrangeQuadrilateral:
-        case CellType::VtkBezierQuadrilateral: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int j = 0; j < n1d; ++j) {
-                for (int i = 0; i < n1d; ++i) {
-                    rule.mPoints.push_back(
-                        {gx[static_cast<std::size_t>(i)], gx[static_cast<std::size_t>(j)], 0.0});
-                    rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
-                                            gw[static_cast<std::size_t>(j)]);
-                }
-            }
-            return rule;
-        }
-        case CellType::Tetra:
-        case CellType::Tetra10:
-        case CellType::VtkLagrangeTetrahedron:
-        case CellType::VtkBezierTetrahedron:
-            return quadrature_tetra(order);
-
-        case CellType::Hexahedron:
-        case CellType::Hexahedron20:
-        case CellType::Hexahedron27:
-        case CellType::VtkLagrangeHexahedron:
-        case CellType::VtkBezierHexahedron: {
-            std::vector<double> gx, gw;
-            gauss_legendre_unit(n1d, gx, gw);
-            for (int k = 0; k < n1d; ++k) {
-                for (int j = 0; j < n1d; ++j) {
-                    for (int i = 0; i < n1d; ++i) {
-                        rule.mPoints.push_back({gx[static_cast<std::size_t>(i)],
-                                                gx[static_cast<std::size_t>(j)],
-                                                gx[static_cast<std::size_t>(k)]});
-                        rule.mWeights.push_back(gw[static_cast<std::size_t>(i)] *
-                                                gw[static_cast<std::size_t>(j)] *
-                                                gw[static_cast<std::size_t>(k)]);
-                    }
-                }
-            }
-            return rule;
-        }
-        case CellType::Wedge:
-        case CellType::Wedge15:
-        case CellType::Wedge18:
-        case CellType::VtkLagrangeWedge:
-        case CellType::VtkBezierWedge: {
-            const QuadratureRule tri = quadrature_triangle(order);
-            std::vector<double> gz, wz;
-            gauss_legendre_unit(n1d, gz, wz);
-            for (int k = 0; k < n1d; ++k) {
-                for (std::size_t t = 0; t < tri.mPoints.size(); ++t) {
-                    rule.mPoints.push_back(
-                        {tri.mPoints[t][0], tri.mPoints[t][1], gz[static_cast<std::size_t>(k)]});
-                    rule.mWeights.push_back(tri.mWeights[t] * wz[static_cast<std::size_t>(k)]);
-                }
-            }
-            return rule;
-        }
-        case CellType::Pyramid:
-        case CellType::Pyramid13:
-        case CellType::Pyramid14:
-        case CellType::VtkLagrangePyramid:
-        case CellType::VtkBezierPyramid: {
-            // Duffy mapping from [0, 1]^3: w = c, u = (1-c)*a, v = (1-c)*b, J = (1-c)^2.
-            const int nz = (order + 4) / 2;
-            std::vector<double> gx, gw, gz, wz;
-            gauss_legendre_unit(n1d, gx, gw);
-            gauss_legendre_unit(nz, gz, wz);
-            for (int k = 0; k < nz; ++k) {
-                const double c = gz[static_cast<std::size_t>(k)];
-                const double omc = 1.0 - c;
-                const double wk = wz[static_cast<std::size_t>(k)] * omc * omc;
-                for (int j = 0; j < n1d; ++j) {
-                    for (int i = 0; i < n1d; ++i) {
-                        rule.mPoints.push_back({omc * gx[static_cast<std::size_t>(i)],
-                                                omc * gx[static_cast<std::size_t>(j)], c});
-                        rule.mWeights.push_back(wk * gw[static_cast<std::size_t>(i)] *
-                                                gw[static_cast<std::size_t>(j)]);
-                    }
-                }
-            }
-            return rule;
-        }
-        default:
-            return rule;
-    }
-}
-
-}  // namespace meshioplusplus::detail
-// ===== end src/cpp/src/detail/quadrature.hpp =====
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/reference_element.hpp =====
 // ===== begin src/cpp/src/detail/integration_points.hpp =====
 /**
  * @file detail/integration_points.hpp
@@ -57907,7 +59481,9 @@ inline QuadratureRule quadrature_rule(CellType Type, int ExactOrder) {
  */
 
 // System includes
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -58047,9 +59623,158 @@ inline IpLayout get_ip_layout(const Mesh& rMesh, const std::string& rName) {
     return out;
 }
 
+/**
+ * @brief The corner nodes of @p Type's reference element in meshio++'s `[0, 1]`
+ *        frame, in meshio++ (VTK) node order, and the element's dimension.
+ *
+ * Higher-order types report their corners only (the first nodes of their
+ * connectivity). Returns false for a type with no reference element here
+ * (polygons, polyhedra, vertices).
+ */
+inline bool reference_corner_coords(CellType Type, std::vector<std::array<double, 3>>& rOut,
+                                    int& rDim) {
+    rOut.clear();
+    rDim = 0;
+    const int nn = cell_type_num_nodes(Type);
+    const std::size_t nodes = nn > 0 ? static_cast<std::size_t>(nn) : 0;
+    ReferenceElementInfo info;
+    if (nodes == 0 || !reference_element_info(Type, nodes, info))
+        return false;
+    rDim = info.mDim;
+    if (info.mIsPyramid) {
+        rOut = {
+            {0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {1.0, 1.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}};
+        return true;
+    }
+    for (const auto& ijk : lagrange::vtk_lattice(info.mShape, 1))
+        rOut.push_back({static_cast<double>(ijk[0]), static_cast<double>(ijk[1]),
+                        static_cast<double>(ijk[2])});
+    return !rOut.empty();
+}
+
+/// An affine map `y = A x + b` between two reference frames of one cell type.
+struct ReferenceAffine {
+    int mDim = 0;
+    std::array<std::array<double, 3>, 3> mA{};  ///< Row-major, `mDim x mDim` used.
+    std::array<double, 3> mB{};
+    double mDetAbs = 0.0;  ///< |det A|: the ratio of the two frames' measures.
+
+    std::array<double, 3> Apply(const std::array<double, 3>& rX) const {
+        std::array<double, 3> y{0.0, 0.0, 0.0};
+        for (int r = 0; r < mDim; ++r) {
+            double s = mB[static_cast<std::size_t>(r)];
+            for (int c = 0; c < mDim; ++c)
+                s += mA[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] *
+                     rX[static_cast<std::size_t>(c)];
+            y[static_cast<std::size_t>(r)] = s;
+        }
+        return y;
+    }
+};
+
+/**
+ * @brief Fit the affine map taking the reference nodes @p rFrom to @p rTo
+ *        (same count, same node correspondence) by least squares, and check it.
+ *
+ * Two reference frames of one simplex, tensor cell or prism differ by an affine
+ * map (a MED, Abaqus or Code_Aster `[-1, 1]` cube against meshio++'s `[0, 1]`
+ * one, a permuted tetrahedron, a flipped axis), so the fit is exact there; a
+ * residual above @p Tol (relative to the frames' size) means the two node sets
+ * are not affine images of each other and the function returns false.
+ */
+inline bool fit_reference_affine(const std::vector<std::array<double, 3>>& rFrom,
+                                 const std::vector<std::array<double, 3>>& rTo, int Dim,
+                                 ReferenceAffine& rOut, double Tol = 1e-9) {
+    rOut = ReferenceAffine{};
+    if (Dim < 1 || Dim > 3 || rFrom.size() != rTo.size() ||
+        rFrom.size() < static_cast<std::size_t>(Dim) + 1)
+        return false;
+    const std::size_t n = static_cast<std::size_t>(Dim) + 1;
+    // Normal equations (X^T X) c = X^T y with rows [x_0 .. x_{d-1}, 1].
+    std::vector<double> m(n * n, 0.0);
+    std::vector<std::array<double, 4>> rhs(static_cast<std::size_t>(Dim), {0.0, 0.0, 0.0, 0.0});
+    double scale = 0.0;
+    for (std::size_t k = 0; k < rFrom.size(); ++k) {
+        std::array<double, 4> row{0.0, 0.0, 0.0, 0.0};
+        for (int c = 0; c < Dim; ++c) {
+            row[static_cast<std::size_t>(c)] = rFrom[k][static_cast<std::size_t>(c)];
+            scale = std::max(scale, std::fabs(rFrom[k][static_cast<std::size_t>(c)]));
+            scale = std::max(scale, std::fabs(rTo[k][static_cast<std::size_t>(c)]));
+        }
+        row[static_cast<std::size_t>(Dim)] = 1.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            for (std::size_t j = 0; j < n; ++j)
+                m[i * n + j] += row[i] * row[j];
+            for (int r = 0; r < Dim; ++r)
+                rhs[static_cast<std::size_t>(r)][i] += row[i] * rTo[k][static_cast<std::size_t>(r)];
+        }
+    }
+    const std::vector<double> inv = lagrange::invert_small_matrix(m, n);
+    for (double v : inv)
+        if (!std::isfinite(v))
+            return false;
+    rOut.mDim = Dim;
+    for (int r = 0; r < Dim; ++r) {
+        std::array<double, 4> coef{0.0, 0.0, 0.0, 0.0};
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j)
+                coef[i] += inv[i * n + j] * rhs[static_cast<std::size_t>(r)][j];
+        for (int c = 0; c < Dim; ++c)
+            rOut.mA[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] =
+                coef[static_cast<std::size_t>(c)];
+        rOut.mB[static_cast<std::size_t>(r)] = coef[static_cast<std::size_t>(Dim)];
+    }
+    const auto& a = rOut.mA;
+    double det = 0.0;
+    if (Dim == 1)
+        det = a[0][0];
+    else if (Dim == 2)
+        det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+    else
+        det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+              a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+              a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    rOut.mDetAbs = std::fabs(det);
+    if (!(rOut.mDetAbs > 0.0) || !std::isfinite(rOut.mDetAbs))
+        return false;
+    const double tol = Tol * (1.0 + scale);
+    for (std::size_t k = 0; k < rFrom.size(); ++k) {
+        const auto y = rOut.Apply(rFrom[k]);
+        for (int r = 0; r < Dim; ++r)
+            if (std::fabs(y[static_cast<std::size_t>(r)] - rTo[k][static_cast<std::size_t>(r)]) >
+                tol)
+                return false;
+    }
+    return true;
+}
+
+/// Attach `meshio:ip_coords:<name>:<type>` and `meshio:ip_weights:<name>:<type>`.
+inline void set_ip_rule(Mesh& rMesh, const std::string& rName, const std::string& rCellType,
+                        const std::vector<std::array<double, 3>>& rPoints,
+                        const std::vector<double>& rWeights, int Dim) {
+    const std::size_t npts = rPoints.size();
+    const std::size_t d = static_cast<std::size_t>(Dim);
+    NDArray coords(DType::Float64, {npts, d});
+    double* pc = coords.As<double>();
+    for (std::size_t i = 0; i < npts; ++i)
+        for (std::size_t c = 0; c < d; ++c)
+            pc[i * d + c] = rPoints[i][c];  // NOSONAR(cpp:S3519)
+    rMesh.AddFieldData(ip_coords_key(rName, rCellType), std::move(coords));
+    NDArray weights(DType::Float64, {npts});
+    double* pw = weights.As<double>();
+    for (std::size_t i = 0; i < npts && i < rWeights.size(); ++i)
+        pw[i] = rWeights[i];  // NOSONAR(cpp:S3519)
+    rMesh.AddFieldData(ip_weights_key(rName, rCellType), std::move(weights));
+}
+
 /// Resolve the quadrature rule (`mPoints` in `[0, 1]` reference coordinates and
-/// `mWeights`) for `(rName, Type)` given `rLayout`. Returns true when a rule
-/// matching `rLayout.mPoints` is found.
+/// `mWeights`) for `(rName, Type)` given `rLayout`. Returns true when a rule is
+/// found: the type's custom coordinates first, then the layout's exactness
+/// order with exactly `rLayout.mPoints` points, then with fewer, then an order
+/// inferred from the count. A rule with fewer points than the layout is for a
+/// block of a mixed-type field whose rows are NaN-padded to the field's largest
+/// count (`points_to_ip`'s layout, a MED field over hexahedra and tetrahedra):
+/// the caller reads the first `rRule.mPoints.size()` points of such a block.
 inline bool resolve_ip_quadrature(const Mesh& rMesh, const std::string& rName, CellType Type,
                                   const IpLayout& rLayout, QuadratureRule& rRule) {
     rRule = QuadratureRule{};
@@ -58058,32 +59783,52 @@ inline bool resolve_ip_quadrature(const Mesh& rMesh, const std::string& rName, C
 
     const std::string ct_name = cell_type_name(Type);
     const std::string ckey = ip_coords_key(rName, ct_name);
-    if (rMesh.HasFieldData(ckey)) {
+    auto custom = [&](bool Exact) {
+        if (!rMesh.HasFieldData(ckey))
+            return false;
         const NDArray& coords = rMesh.FieldData(ckey);
         const std::size_t npts = rows(coords);
         const std::size_t dim = cols(coords);
-        if (static_cast<std::int64_t>(npts) == rLayout.mPoints && dim >= 1 && dim <= 3) {
-            rRule.mPoints.resize(npts, {0.0, 0.0, 0.0});
-            for (std::size_t i = 0; i < npts; ++i) {
-                for (std::size_t d = 0; d < dim; ++d)
-                    rRule.mPoints[i][d] = read_double(coords, i * dim + d);
-            }
-            const std::string wkey = ip_weights_key(rName, ct_name);
-            if (rMesh.HasFieldData(wkey) && rMesh.FieldData(wkey).Size() == npts) {
-                const NDArray& w = rMesh.FieldData(wkey);
-                rRule.mWeights.resize(npts);
-                for (std::size_t i = 0; i < npts; ++i)
-                    rRule.mWeights[i] = read_double(w, i);
-            } else {
-                rRule.mWeights.assign(npts, 1.0 / static_cast<double>(npts));
-            }
-            return true;
+        const auto n = static_cast<std::int64_t>(npts);
+        if (npts == 0 || dim < 1 || dim > 3 ||
+            (Exact ? n != rLayout.mPoints : n >= rLayout.mPoints))
+            return false;
+        rRule.mPoints.assign(npts, {0.0, 0.0, 0.0});
+        for (std::size_t i = 0; i < npts; ++i) {
+            for (std::size_t d = 0; d < dim; ++d)
+                rRule.mPoints[i][d] = read_double(coords, i * dim + d);
         }
-    }
+        const std::string wkey = ip_weights_key(rName, ct_name);
+        if (rMesh.HasFieldData(wkey) && rMesh.FieldData(wkey).Size() == npts) {
+            const NDArray& w = rMesh.FieldData(wkey);
+            rRule.mWeights.resize(npts);
+            for (std::size_t i = 0; i < npts; ++i)
+                rRule.mWeights[i] = read_double(w, i);
+        } else {
+            rRule.mWeights.assign(npts, 1.0 / static_cast<double>(npts));
+        }
+        return true;
+    };
+
+    // A type's own coordinates are the file's word on where its points are,
+    // whether its block fills the layout or is NaN-padded within it.
+    if (custom(/*Exact=*/true) || custom(/*Exact=*/false))
+        return true;
 
     if (rLayout.mRuleId >= 1) {
         QuadratureRule q = quadrature_rule(Type, static_cast<int>(rLayout.mRuleId));
         if (static_cast<std::int64_t>(q.mPoints.size()) == rLayout.mPoints) {
+            rRule = std::move(q);
+            return true;
+        }
+    }
+
+    // A padded block of a mixed-type field: the layout's exactness order on
+    // this type (a wedge's 6 points beside a pyramid's 12), before any order
+    // inferred from the padded count.
+    if (rLayout.mRuleId >= 1) {
+        QuadratureRule q = quadrature_rule(Type, static_cast<int>(rLayout.mRuleId));
+        if (!q.mPoints.empty() && static_cast<std::int64_t>(q.mPoints.size()) < rLayout.mPoints) {
             rRule = std::move(q);
             return true;
         }
@@ -61947,1458 +63692,6 @@ void render_view_angles(const RenderOptions& rOpt, double& rAzimuth, double& rEl
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/raster.hpp =====
-// ===== begin src/cpp/src/detail/reference_element.hpp =====
-/**
- * @file detail/reference_element.hpp
- * @brief Shared reference-element shape functions, derivatives, Jacobians,
- *        arbitrary-order Lagrange lattices, and Bernstein-Lagrange change of
- *        basis (roadmap 3.4.3 / 15.1 / 15.3).
- *
- * Moved from `formats/lagrange_common.hpp`; twin of
- * `src/python/meshioplusplus/_lagrange.py`.
- */
-
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
-
-
-namespace meshioplusplus {
-namespace lagrange {
-
-enum class Shape { Line, Triangle, Quad, Tetra, Hexahedron, Wedge };
-
-inline int shape_dim(Shape S) {
-    switch (S) {
-        case Shape::Line:
-            return 1;
-        case Shape::Triangle:
-        case Shape::Quad:
-            return 2;
-        default:
-            return 3;
-    }
-}
-
-/// Number of nodes of an order-`P` cell.
-inline std::size_t num_nodes(Shape S, int P) {
-    const std::size_t p = static_cast<std::size_t>(P);
-    switch (S) {
-        case Shape::Line:
-            return p + 1;
-        case Shape::Triangle:
-            return (p + 1) * (p + 2) / 2;
-        case Shape::Quad:
-            return (p + 1) * (p + 1);
-        case Shape::Tetra:
-            return (p + 1) * (p + 2) * (p + 3) / 6;
-        case Shape::Hexahedron:
-            return (p + 1) * (p + 1) * (p + 1);
-        case Shape::Wedge:
-            return (p + 1) * (p + 1) * (p + 2) / 2;
-    }
-    return 0;
-}
-
-/// The Gauss-Lobatto points of order `P` on [0, 1], ascending.
-inline std::vector<double> gll_points(int P) {
-    std::vector<double> x(static_cast<std::size_t>(P) + 1);
-    x.front() = 0.0;
-    x.back() = 1.0;
-    // Interior points: the roots of P'_P on [-1, 1], by Newton from the
-    // Chebyshev-Gauss-Lobatto guesses; computed for the lower half and
-    // mirrored, so the set is exactly symmetric.
-    for (int k = 1; 2 * k <= P; ++k) {
-        long double t = -std::cos(3.14159265358979323846264338327950288L * k / P);
-        for (int it = 0; it < 100; ++it) {
-            // Legendre P_P(t), P'_P(t) by recurrence.
-            long double p0 = 1.0L, p1 = t;
-            for (int n = 1; n < P; ++n) {
-                const long double p2 = ((2 * n + 1) * t * p1 - n * p0) / (n + 1);
-                p0 = p1;
-                p1 = p2;
-            }
-            const long double d1 = P * (t * p1 - p0) / (t * t - 1.0L);
-            const long double d2 = (2.0L * t * d1 - P * (P + 1) * p1) / (1.0L - t * t);
-            const long double step = d1 / d2;
-            t -= step;
-            if (std::fabs(static_cast<double>(step)) < 1e-19)
-                break;
-        }
-        const double v = static_cast<double>((1.0L + t) / 2.0L);
-        x[static_cast<std::size_t>(k)] = v;
-        x[static_cast<std::size_t>(P - k)] = 1.0 - v;
-    }
-    if (P % 2 == 0 && P > 0)
-        x[static_cast<std::size_t>(P / 2)] = 0.5;
-    return x;
-}
-
-/// Equispaced points `i/P` on [0, 1].
-inline std::vector<double> uniform_points(int P) {
-    std::vector<double> x(static_cast<std::size_t>(P) + 1);
-    for (int i = 0; i <= P; ++i)
-        x[static_cast<std::size_t>(i)] = static_cast<double>(i) / P;
-    return x;
-}
-
-/**
- * @brief The 1-D Lagrange basis on the nodes `pNodes[0..N)` at `T`, in the
- * product form `N_i(T) = prod_{j != i} (T - x_j) / (x_i - x_j)`, written to
- * `pVal`; and, when `pDer` is not null, its derivative
- * `N_i'(T) = sum_{k != i} 1 / (x_i - x_k) prod_{j != i, k} (T - x_j) / (x_i - x_j)`.
- * Allocation-free, for the low-order closed-form elements (the quadratic and
- * cubic tessellation and curved cells, MFEM's serendipity edge functions) that
- * evaluate inside per-sample loops, where `lagrange_shape_and_ders`'s
- * Bernstein-matrix route would invert a matrix per call.
- */
-inline void nodal_basis_1d(const double* pNodes, std::size_t N, double T, double* pVal,
-                           double* pDer = nullptr) {
-    for (std::size_t i = 0; i < N; ++i) {
-        double v = 1.0;
-        for (std::size_t j = 0; j < N; ++j)
-            if (j != i)
-                v *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
-        pVal[i] = v;
-        if (!pDer)
-            continue;
-        double d = 0.0;
-        for (std::size_t k = 0; k < N; ++k) {
-            if (k == i)
-                continue;
-            double term = 1.0 / (pNodes[i] - pNodes[k]);
-            for (std::size_t j = 0; j < N; ++j)
-                if (j != i && j != k)
-                    term *= (T - pNodes[j]) / (pNodes[i] - pNodes[j]);
-            d += term;
-        }
-        pDer[i] = d;
-    }
-}
-
-// --- VTK node order (after MFEM's mesh/vtk.cpp) ---------------------------------------
-
-inline int vtk_triangle_index(int* pB, int Ref) {
-    int max = Ref, min = 0;
-    const int bmin = std::min(std::min(pB[0], pB[1]), pB[2]);
-    int idx = 0;
-    while (bmin > min) {
-        idx += 3 * Ref;
-        max -= 2;
-        ++min;
-        Ref -= 3;
-    }
-    for (int d = 0; d < 3; ++d) {
-        if (pB[(d + 2) % 3] == max)
-            return idx;
-        ++idx;
-    }
-    for (int d = 0; d < 3; ++d) {
-        if (pB[(d + 1) % 3] == min)
-            return idx + pB[d] - (min + 1);
-        idx += max - (min + 1);
-    }
-    return idx;
-}
-
-inline int vtk_tetra_index(int* pB, int Ref) {
-    int idx = 0, max = Ref, min = 0;
-    const int bmin = std::min(std::min(std::min(pB[0], pB[1]), pB[2]), pB[3]);
-    while (bmin > min) {
-        idx += 2 * (Ref * Ref + 1);
-        max -= 3;
-        ++min;
-        Ref -= 4;
-    }
-    static const int kVertexMax[4] = {3, 0, 1, 2};
-    static const int kEdgeMin[6][2] = {{1, 2}, {2, 3}, {0, 2}, {0, 1}, {1, 3}, {0, 3}};
-    static const int kEdgeCount[6] = {0, 1, 3, 2, 2, 2};
-    static const int kFaceMin[4] = {1, 3, 0, 2};
-    static const int kFaceB[4][3] = {{0, 2, 3}, {2, 0, 1}, {2, 1, 3}, {1, 0, 3}};
-    for (int v = 0; v < 4; ++v) {
-        if (pB[kVertexMax[v]] == max)
-            return idx;
-        ++idx;
-    }
-    for (int e = 0; e < 6; ++e) {
-        if (pB[kEdgeMin[e][0]] == min && pB[kEdgeMin[e][1]] == min)
-            return idx + pB[kEdgeCount[e]] - (min + 1);
-        idx += max - (min + 1);
-    }
-    for (int f = 0; f < 4; ++f) {
-        if (pB[kFaceMin[f]] == min) {
-            int projected[3];
-            for (int i = 0; i < 3; ++i)
-                projected[i] = pB[kFaceB[f][i]] - min;
-            return idx + vtk_triangle_index(projected, Ref) - 3 * Ref;
-        }
-        idx += (Ref + 1) * (Ref + 2) / 2 - 3 * Ref;
-    }
-    return idx;
-}
-
-inline int vtk_triangle_offset(int Ref, int I, int J) {
-    return I + Ref * (J - 1) - (J * (J + 1)) / 2;
-}
-
-inline int vtk_wedge_index(int I, int J, int K, int Ref) {
-    const int om1 = Ref - 1;
-    const int ibdr = I == 0, jbdr = J == 0, ijbdr = I + J == Ref, kbdr = K == 0 || K == Ref;
-    const int nbdr = ibdr + jbdr + ijbdr + kbdr;
-    if (nbdr == 3)
-        return (ibdr && jbdr ? 0 : (jbdr && ijbdr ? 1 : 2)) + (K ? 3 : 0);
-    int offset = 6;
-    if (nbdr == 2) {
-        if (!kbdr) {
-            offset += om1 * 6;
-            return offset + (K - 1) + ((ibdr && jbdr) ? 0 : (jbdr && ijbdr ? 1 : 2)) * om1;
-        }
-        offset += K == Ref ? 3 * om1 : 0;
-        if (jbdr)
-            return offset + I - 1;
-        offset += om1;
-        if (ijbdr)
-            return offset + J - 1;
-        offset += om1;
-        return offset + (Ref - J - 1);
-    }
-    offset += 9 * om1;
-    const int ntf = (om1 - 1) * om1 / 2;
-    const int nqf = om1 * om1;
-    if (nbdr == 1) {
-        if (kbdr) {
-            if (K > 0)
-                offset += ntf;
-            return offset + vtk_triangle_offset(Ref, I, J);
-        }
-        offset += 2 * ntf;
-        if (jbdr)
-            return offset + (I - 1) + om1 * (K - 1);
-        offset += nqf;
-        if (ijbdr)
-            return offset + (J - 1) + om1 * (K - 1);
-        offset += nqf;
-        return offset + (Ref - J - 1) + om1 * (K - 1);
-    }
-    offset += 2 * ntf + 3 * nqf;
-    return offset + vtk_triangle_offset(Ref, I, J) + ntf * (K - 1);
-}
-
-inline int vtk_tensor_index(int Idx, int Ref, int Dim) {
-    const int n = Ref + 1;
-    if (Dim == 1) {
-        if (Idx == 0 || Idx == Ref)
-            return Idx ? 1 : 0;
-        return Idx + 1;
-    }
-    if (Dim == 2) {
-        const int i = Idx % n, j = Idx / n;
-        const bool ibdr = i == 0 || i == Ref, jbdr = j == 0 || j == Ref;
-        if (ibdr && jbdr)
-            return i ? (j ? 2 : 1) : (j ? 3 : 0);
-        int offset = 4;
-        if (jbdr)
-            return (i - 1) + (j ? Ref - 1 + Ref - 1 : 0) + offset;
-        if (ibdr)
-            return (j - 1) + (i ? Ref - 1 : 2 * (Ref - 1) + Ref - 1) + offset;
-        offset += 2 * (Ref - 1 + Ref - 1);
-        return offset + (i - 1) + (Ref - 1) * (j - 1);
-    }
-    const int i = Idx % n, j = (Idx / n) % n, k = Idx / (n * n);
-    const bool ibdr = i == 0 || i == Ref, jbdr = j == 0 || j == Ref, kbdr = k == 0 || k == Ref;
-    const int nbdr = (ibdr ? 1 : 0) + (jbdr ? 1 : 0) + (kbdr ? 1 : 0);
-    if (nbdr == 3)
-        return (i ? (j ? 2 : 1) : (j ? 3 : 0)) + (k ? 4 : 0);
-    int offset = 8;
-    if (nbdr == 2) {
-        if (!ibdr)
-            return (i - 1) + (j ? Ref - 1 + Ref - 1 : 0) + (k ? 2 * (Ref - 1 + Ref - 1) : 0) +
-                   offset;
-        if (!jbdr)
-            return (j - 1) + (i ? Ref - 1 : 2 * (Ref - 1) + Ref - 1) +
-                   (k ? 2 * (Ref - 1 + Ref - 1) : 0) + offset;
-        offset += 4 * (Ref - 1) + 4 * (Ref - 1);
-        return (k - 1) + (Ref - 1) * (i ? (j ? 2 : 1) : (j ? 3 : 0)) + offset;
-    }
-    offset += 4 * (Ref - 1 + Ref - 1 + Ref - 1);
-    if (nbdr == 1) {
-        if (ibdr)
-            return (j - 1) + (Ref - 1) * (k - 1) + (i ? (Ref - 1) * (Ref - 1) : 0) + offset;
-        offset += 2 * (Ref - 1) * (Ref - 1);
-        if (jbdr)
-            return (i - 1) + (Ref - 1) * (k - 1) + (j ? (Ref - 1) * (Ref - 1) : 0) + offset;
-        offset += 2 * (Ref - 1) * (Ref - 1);
-        return (i - 1) + (Ref - 1) * (j - 1) + (k ? (Ref - 1) * (Ref - 1) : 0) + offset;
-    }
-    offset += 2 * 3 * (Ref - 1) * (Ref - 1);
-    return offset + (i - 1) + (Ref - 1) * ((j - 1) + (Ref - 1) * (k - 1));
-}
-
-/// The nodes of an order-`P` VTK Lagrange cell, in VTK order, as integer
-/// lattice coordinates (`x = i / P`).
-inline std::vector<std::array<int, 3>> vtk_lattice(Shape S, int P) {
-    std::vector<std::array<int, 3>> out(num_nodes(S, P));
-    switch (S) {
-        case Shape::Triangle: {
-            int b[3];
-            for (b[1] = 0; b[1] <= P; ++b[1])
-                for (b[0] = 0; b[0] <= P - b[1]; ++b[0]) {
-                    b[2] = P - b[0] - b[1];
-                    out[static_cast<std::size_t>(vtk_triangle_index(b, P))] = {b[0], b[1], 0};
-                }
-            break;
-        }
-        case Shape::Tetra: {
-            int b[4];
-            for (b[2] = 0; b[2] <= P; ++b[2])
-                for (b[1] = 0; b[1] <= P - b[2]; ++b[1])
-                    for (b[0] = 0; b[0] <= P - b[1] - b[2]; ++b[0]) {
-                        b[3] = P - b[0] - b[1] - b[2];
-                        out[static_cast<std::size_t>(vtk_tetra_index(b, P))] = {b[0], b[1], b[2]};
-                    }
-            break;
-        }
-        case Shape::Wedge:
-            for (int k = 0; k <= P; ++k)
-                for (int j = 0; j <= P; ++j)
-                    for (int i = 0; i <= P - j; ++i)
-                        out[static_cast<std::size_t>(vtk_wedge_index(i, j, k, P))] = {i, j, k};
-            break;
-        default: {
-            const int dim = shape_dim(S);
-            const int n = P + 1;
-            const int total = dim == 1 ? n : (dim == 2 ? n * n : n * n * n);
-            for (int idx = 0; idx < total; ++idx) {
-                const std::array<int, 3> ijk = {idx % n, dim > 1 ? (idx / n) % n : 0,
-                                                dim > 2 ? idx / (n * n) : 0};
-                out[static_cast<std::size_t>(vtk_tensor_index(idx, P, dim))] = ijk;
-            }
-            break;
-        }
-    }
-    return out;
-}
-
-// --- Gmsh's node order (twin of _lagrange.gmsh_lattice) -------------------------------------
-//
-// The fixed-order types beyond VTK's own (triangle10, quad16, tetra20, wedge40,
-// hexahedron64, ...) are held in Gmsh's order: the corners, each edge's
-// interior nodes in the direction listed, each face's interior nodes as an
-// element of the same family (recursively), then the volume's likewise -- a
-// prism's being the inner triangle's nodes, each with its column of nodes
-// along the third direction in Gmsh's line order. Checked against Gmsh 4.15
-// for every order it has (tests/python/test_lagrange_gmsh_order.py).
-
-using LatticeNode = std::array<int, 3>;
-
-inline LatticeNode lattice_add(LatticeNode A, const LatticeNode& rB, int Scale = 1) {
-    for (int k = 0; k < 3; ++k)
-        A[static_cast<std::size_t>(k)] += Scale * rB[static_cast<std::size_t>(k)];
-    return A;
-}
-
-/// One lattice step from `rFrom` towards `rTo` on an order-`P` cell.
-inline LatticeNode lattice_step(const LatticeNode& rFrom, const LatticeNode& rTo, int P) {
-    LatticeNode d;
-    for (std::size_t k = 0; k < 3; ++k)
-        d[k] = (rTo[k] - rFrom[k]) / P;  // exact: corners are P steps apart
-    return d;
-}
-
-inline const std::vector<std::pair<int, int>>& gmsh_edges(Shape S) {
-    static const std::vector<std::pair<int, int>> line = {{0, 1}};
-    static const std::vector<std::pair<int, int>> tri = {{0, 1}, {1, 2}, {2, 0}};
-    static const std::vector<std::pair<int, int>> quad = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
-    static const std::vector<std::pair<int, int>> tet = {{0, 1}, {1, 2}, {2, 0},
-                                                         {3, 0}, {3, 2}, {3, 1}};
-    static const std::vector<std::pair<int, int>> hex = {{0, 1}, {0, 3}, {0, 4}, {1, 2},
-                                                         {1, 5}, {2, 3}, {2, 6}, {3, 7},
-                                                         {4, 5}, {4, 7}, {5, 6}, {6, 7}};
-    static const std::vector<std::pair<int, int>> wedge = {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 4},
-                                                           {2, 5}, {3, 4}, {3, 5}, {4, 5}};
-    switch (S) {
-        case Shape::Line:
-            return line;
-        case Shape::Triangle:
-            return tri;
-        case Shape::Quad:
-            return quad;
-        case Shape::Tetra:
-            return tet;
-        case Shape::Hexahedron:
-            return hex;
-        case Shape::Wedge:
-            return wedge;
-    }
-    return line;
-}
-
-inline const std::vector<std::vector<int>>& gmsh_faces(Shape S) {
-    static const std::vector<std::vector<int>> none;
-    static const std::vector<std::vector<int>> tet = {{0, 2, 1}, {0, 1, 3}, {0, 3, 2}, {3, 1, 2}};
-    static const std::vector<std::vector<int>> hex = {{0, 3, 2, 1}, {0, 1, 5, 4}, {0, 4, 7, 3},
-                                                      {1, 2, 6, 5}, {2, 3, 7, 6}, {4, 5, 6, 7}};
-    static const std::vector<std::vector<int>> wedge = {
-        {0, 2, 1}, {3, 4, 5}, {0, 1, 4, 3}, {0, 3, 5, 2}, {1, 2, 5, 4}};
-    switch (S) {
-        case Shape::Tetra:
-            return tet;
-        case Shape::Hexahedron:
-            return hex;
-        case Shape::Wedge:
-            return wedge;
-        default:
-            return none;
-    }
-}
-
-/// Each corner moved one lattice step towards each of its `rAround` corners.
-inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rCorners, int P,
-                                              const std::vector<std::vector<int>>& rAround) {
-    std::vector<LatticeNode> out;
-    for (std::size_t k = 0; k < rCorners.size(); ++k) {
-        LatticeNode c = rCorners[k];
-        for (const int m : rAround[k])
-            c = lattice_add(c, lattice_step(rCorners[k], rCorners[static_cast<std::size_t>(m)], P));
-        out.push_back(c);
-    }
-    return out;
-}
-
-/// The two neighbours of each corner of an `N`-gon.
-inline std::vector<std::vector<int>> lattice_ring(int N) {
-    std::vector<std::vector<int>> out;
-    for (int k = 0; k < N; ++k)
-        out.push_back({(k + 1) % N, (k + N - 1) % N});
-    return out;
-}
-
-inline void gmsh_nodes(Shape S, const std::vector<LatticeNode>& rC, int P,
-                       std::vector<LatticeNode>& rOut) {
-    if (P == 0) {
-        rOut.push_back(rC[0]);
-        return;
-    }
-    rOut.insert(rOut.end(), rC.begin(), rC.end());
-    for (const auto& [a, b] : gmsh_edges(S)) {
-        const auto& ca = rC[static_cast<std::size_t>(a)];
-        const LatticeNode d = lattice_step(ca, rC[static_cast<std::size_t>(b)], P);
-        for (int t = 1; t < P; ++t)
-            rOut.push_back(lattice_add(ca, d, t));
-    }
-    for (const auto& face : gmsh_faces(S)) {
-        std::vector<LatticeNode> v;
-        for (const int i : face)
-            v.push_back(rC[static_cast<std::size_t>(i)]);
-        const int n = static_cast<int>(face.size());
-        const int order = n == 3 ? P - 3 : P - 2;
-        if (order >= 0)
-            gmsh_nodes(n == 3 ? Shape::Triangle : Shape::Quad, lattice_inset(v, P, lattice_ring(n)),
-                       order, rOut);
-    }
-    switch (S) {
-        case Shape::Triangle:
-            if (P >= 3)
-                gmsh_nodes(S, lattice_inset(rC, P, lattice_ring(3)), P - 3, rOut);
-            break;
-        case Shape::Quad:
-            if (P >= 2)
-                gmsh_nodes(S, lattice_inset(rC, P, lattice_ring(4)), P - 2, rOut);
-            break;
-        case Shape::Tetra:
-            if (P >= 4)
-                gmsh_nodes(S, lattice_inset(rC, P, {{1, 2, 3}, {0, 2, 3}, {0, 1, 3}, {0, 1, 2}}),
-                           P - 4, rOut);
-            break;
-        case Shape::Hexahedron:
-            if (P >= 2)
-                gmsh_nodes(S,
-                           lattice_inset(rC, P,
-                                         {{1, 3, 4},
-                                          {0, 2, 5},
-                                          {1, 3, 6},
-                                          {0, 2, 7},
-                                          {0, 5, 7},
-                                          {1, 4, 6},
-                                          {2, 5, 7},
-                                          {3, 4, 6}}),
-                           P - 2, rOut);
-            break;
-        case Shape::Wedge:
-            if (P >= 3) {
-                std::vector<LatticeNode> flat = {
-                    {rC[0][0], rC[0][1], 0}, {rC[1][0], rC[1][1], 0}, {rC[2][0], rC[2][1], 0}};
-                const LatticeNode dz = lattice_step(rC[0], rC[3], P);
-                std::vector<LatticeNode> column, tri;
-                gmsh_nodes(Shape::Line, {lattice_add(rC[0], dz), lattice_add(rC[3], dz, -1)}, P - 2,
-                           column);
-                gmsh_nodes(Shape::Triangle, lattice_inset(flat, P, lattice_ring(3)), P - 3, tri);
-                for (const auto& t : tri)
-                    for (const auto& z : column)
-                        rOut.push_back({t[0], t[1], z[2]});
-            }
-            break;
-        default:
-            break;
-    }
-}
-
-/// The nodes of an order-`P` cell in Gmsh's order, in `vtk_lattice`'s frame.
-inline std::vector<LatticeNode> gmsh_lattice(Shape S, int P) {
-    std::vector<LatticeNode> c;
-    switch (S) {
-        case Shape::Line:
-            c = {{0, 0, 0}, {P, 0, 0}};
-            break;
-        case Shape::Triangle:
-            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}};
-            break;
-        case Shape::Quad:
-            c = {{0, 0, 0}, {P, 0, 0}, {P, P, 0}, {0, P, 0}};
-            break;
-        case Shape::Tetra:
-            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}, {0, 0, P}};
-            break;
-        case Shape::Hexahedron:
-            c = {{0, 0, 0}, {P, 0, 0}, {P, P, 0}, {0, P, 0},
-                 {0, 0, P}, {P, 0, P}, {P, P, P}, {0, P, P}};
-            break;
-        case Shape::Wedge:
-            c = {{0, 0, 0}, {P, 0, 0}, {0, P, 0}, {0, 0, P}, {P, 0, P}, {0, P, P}};
-            break;
-    }
-    std::vector<LatticeNode> out;
-    gmsh_nodes(S, c, P, out);
-    return out;
-}
-
-/// `perm` with VTK Lagrange node `j` = Gmsh node `perm[j]` (twin of
-/// `_lagrange.gmsh_to_vtk_order`).
-inline std::vector<int> gmsh_to_vtk_order(Shape S, int P) {
-    const auto gmsh = gmsh_lattice(S, P);
-    const auto vtk = vtk_lattice(S, P);
-    std::vector<int> perm(vtk.size());
-    for (std::size_t j = 0; j < vtk.size(); ++j) {
-        const auto it = std::find(gmsh.begin(), gmsh.end(), vtk[j]);
-        perm[j] = static_cast<int>(it - gmsh.begin());
-    }
-    return perm;
-}
-
-/// A fixed-order type VTK has no id of its own for, written as a VTK
-/// Lagrange cell (twin of `_vtk_common.FIXED_LAGRANGE`).
-struct FixedLagrange {
-    int mVtkType = 0;
-    Shape mShape = Shape::Line;
-    int mOrder = 0;
-};
-
-/// `rType` (`triangle10`, `hexahedron64`, ...) as a VTK Lagrange cell, for
-/// orders 3 and up whose Gmsh order was checked against Gmsh: to 10, the
-/// hexahedron and prism to 9.
-inline bool fixed_lagrange(const std::string& rType, FixedLagrange& rOut) {
-    static const std::pair<const char*, std::pair<Shape, int>> shapes[] = {
-        {"line", {Shape::Line, 68}},
-        {"triangle", {Shape::Triangle, 69}},
-        {"quad", {Shape::Quad, 70}},
-        {"tetra", {Shape::Tetra, 71}},
-        {"hexahedron", {Shape::Hexahedron, 72}},
-        {"wedge", {Shape::Wedge, 73}}};
-    for (const auto& [name, info] : shapes) {
-        const std::string prefix(name);
-        if (rType.size() <= prefix.size() || rType.compare(0, prefix.size(), prefix) != 0)
-            continue;
-        const std::string digits = rType.substr(prefix.size());
-        if (digits.find_first_not_of("0123456789") != std::string::npos || digits.size() > 4)
-            return false;
-        const std::size_t count = static_cast<std::size_t>(std::stoi(digits));
-        const int max_order =
-            info.first == Shape::Hexahedron || info.first == Shape::Wedge ? 9 : 10;
-        for (int p = 3; p <= max_order; ++p)
-            if (num_nodes(info.first, p) == count) {
-                rOut = {info.second, info.first, p};
-                return true;
-            }
-        return false;
-    }
-    return false;
-}
-
-/// Corner weights of lattice node `rIjk` of an order-`P` cell, over the common
-/// denominator `P^3`: `(corner, weight)` for every corner with a nonzero one,
-/// by corner. Barycentric on simplices, multilinear on the square and cube,
-/// their product on the prism -- so a node shared by two cells has the same
-/// weights over the corners they share.
-inline std::vector<std::pair<int, std::int64_t>> lattice_weights(Shape S, int P,
-                                                                 const std::array<int, 3>& rIjk) {
-    const std::int64_t p = P, i = rIjk[0], j = rIjk[1], k = rIjk[2];
-    std::vector<std::int64_t> w;
-    switch (S) {
-        case Shape::Line:
-            w = {(p - i) * p * p, i * p * p};
-            break;
-        case Shape::Triangle:
-            w = {(p - i - j) * p * p, i * p * p, j * p * p};
-            break;
-        case Shape::Quad:
-            w = {(p - i) * (p - j) * p, i * (p - j) * p, i * j * p, (p - i) * j * p};
-            break;
-        case Shape::Tetra:
-            w = {(p - i - j - k) * p * p, i * p * p, j * p * p, k * p * p};
-            break;
-        case Shape::Hexahedron:
-            w = {(p - i) * (p - j) * (p - k),
-                 i * (p - j) * (p - k),
-                 i * j * (p - k),
-                 (p - i) * j * (p - k),
-                 (p - i) * (p - j) * k,
-                 i * (p - j) * k,
-                 i * j * k,
-                 (p - i) * j * k};
-            break;
-        case Shape::Wedge:
-            w = {(p - i - j) * (p - k) * p, i * (p - k) * p, j * (p - k) * p,
-                 (p - i - j) * k * p,       i * k * p,       j * k * p};
-            break;
-    }
-    std::vector<std::pair<int, std::int64_t>> out;
-    for (std::size_t c = 0; c < w.size(); ++c)
-        if (w[c] != 0)
-            out.emplace_back(static_cast<int>(c), w[c]);
-    return out;
-}
-
-// --- orthogonal bases ---------------------------------------------------------------
-
-/// Jacobi P_n^{(A,0)}(x) for n = 0..N.
-inline std::vector<double> jacobi(int N, double A, double X) {
-    std::vector<double> v(static_cast<std::size_t>(N) + 1);
-    v[0] = 1.0;
-    if (N >= 1)
-        v[1] = ((A + 2.0) * X + A) / 2.0;
-    for (int n = 1; n < N; ++n) {
-        const double a1 = 2.0 * (n + 1) * (n + A + 1) * (2 * n + A);
-        const double a2 = (2 * n + A + 1) * A * A;
-        const double a3 = (2 * n + A) * (2 * n + A + 1) * (2 * n + A + 2);
-        const double a4 = 2.0 * (n + A) * n * (2 * n + A + 2);
-        v[static_cast<std::size_t>(n) + 1] = ((a2 + a3 * X) * v[static_cast<std::size_t>(n)] -
-                                              a4 * v[static_cast<std::size_t>(n) - 1]) /
-                                             a1;
-    }
-    return v;
-}
-
-/// The orthogonal basis of the cell's order-`P` space at reference point `rX`.
-inline std::vector<double> basis(Shape S, int P, const std::array<double, 3>& rX) {
-    std::vector<double> out;
-    const double r = 2.0 * rX[0] - 1.0, s = 2.0 * rX[1] - 1.0, t = 2.0 * rX[2] - 1.0;
-    switch (S) {
-        case Shape::Line: {
-            out = jacobi(P, 0.0, r);
-            break;
-        }
-        case Shape::Quad: {
-            const auto a = jacobi(P, 0.0, r), b = jacobi(P, 0.0, s);
-            for (int j = 0; j <= P; ++j)
-                for (int i = 0; i <= P; ++i)
-                    out.push_back(a[static_cast<std::size_t>(i)] * b[static_cast<std::size_t>(j)]);
-            break;
-        }
-        case Shape::Hexahedron: {
-            const auto a = jacobi(P, 0.0, r), b = jacobi(P, 0.0, s), c = jacobi(P, 0.0, t);
-            for (int k = 0; k <= P; ++k)
-                for (int j = 0; j <= P; ++j)
-                    for (int i = 0; i <= P; ++i)
-                        out.push_back(a[static_cast<std::size_t>(i)] *
-                                      b[static_cast<std::size_t>(j)] *
-                                      c[static_cast<std::size_t>(k)]);
-            break;
-        }
-        case Shape::Triangle:
-        case Shape::Wedge: {
-            const double a = std::fabs(1.0 - s) > 1e-14 ? 2.0 * (1.0 + r) / (1.0 - s) - 1.0 : -1.0;
-            const auto pa = jacobi(P, 0.0, a);
-            std::vector<double> tri;
-            for (int i = 0; i <= P; ++i) {
-                const auto pb = jacobi(P - i, 2.0 * i + 1.0, s);
-                const double f = std::pow((1.0 - s) / 2.0, i);
-                for (int j = 0; i + j <= P; ++j)
-                    tri.push_back(pa[static_cast<std::size_t>(i)] * f *
-                                  pb[static_cast<std::size_t>(j)]);
-            }
-            if (S == Shape::Triangle) {
-                out = std::move(tri);
-            } else {
-                const auto c = jacobi(P, 0.0, t);
-                for (int k = 0; k <= P; ++k)
-                    for (double v : tri)
-                        out.push_back(v * c[static_cast<std::size_t>(k)]);
-            }
-            break;
-        }
-        case Shape::Tetra: {
-            const double a = std::fabs(s + t) > 1e-14 ? 2.0 * (1.0 + r) / (-s - t) - 1.0 : -1.0;
-            const double b = std::fabs(1.0 - t) > 1e-14 ? 2.0 * (1.0 + s) / (1.0 - t) - 1.0 : -1.0;
-            const auto pa = jacobi(P, 0.0, a);
-            for (int i = 0; i <= P; ++i) {
-                const auto pb = jacobi(P - i, 2.0 * i + 1.0, b);
-                const double fb = std::pow((1.0 - b) / 2.0, i);
-                for (int j = 0; i + j <= P; ++j) {
-                    const auto pc = jacobi(P - i - j, 2.0 * (i + j) + 2.0, t);
-                    const double fc = std::pow((1.0 - t) / 2.0, i + j);
-                    for (int k = 0; i + j + k <= P; ++k)
-                        out.push_back(pa[static_cast<std::size_t>(i)] * fb *
-                                      pb[static_cast<std::size_t>(j)] * fc *
-                                      pc[static_cast<std::size_t>(k)]);
-                }
-            }
-            break;
-        }
-    }
-    return out;
-}
-
-/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
-/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
-inline std::vector<double> interpolation_matrix(
-    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
-    const std::vector<std::array<double, 3>>& rTargets) {
-    const std::size_t n = rNodes.size();
-    if (n != num_nodes(S, P))
-        throw std::runtime_error("lagrange: node count does not match the space");
-    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
-    // (n x targets); the matrix is X^T.
-    std::vector<double> a(n * n);
-    for (std::size_t m = 0; m < n; ++m) {
-        const auto v = basis(S, P, rNodes[m]);
-        for (std::size_t b = 0; b < n; ++b)
-            a[b * n + m] = v[b];
-    }
-    const std::size_t nt = rTargets.size();
-    std::vector<double> x(n * nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const auto v = basis(S, P, rTargets[t]);
-        for (std::size_t b = 0; b < n; ++b)
-            x[b * nt + t] = v[b];
-    }
-    // LU with partial pivoting, applied to every right-hand side at once.
-    for (std::size_t c = 0; c < n; ++c) {
-        std::size_t piv = c;
-        for (std::size_t r = c + 1; r < n; ++r)
-            if (std::fabs(a[r * n + c]) > std::fabs(a[piv * n + c]))
-                piv = r;
-        if (std::fabs(a[piv * n + c]) < 1e-300)
-            throw std::runtime_error("lagrange: the node set is not unisolvent");
-        if (piv != c) {
-            for (std::size_t k = 0; k < n; ++k)
-                std::swap(a[c * n + k], a[piv * n + k]);
-            for (std::size_t k = 0; k < nt; ++k)
-                std::swap(x[c * nt + k], x[piv * nt + k]);
-        }
-        for (std::size_t r = c + 1; r < n; ++r) {
-            const double f = a[r * n + c] / a[c * n + c];
-            if (f == 0.0)
-                continue;
-            for (std::size_t k = c; k < n; ++k)
-                a[r * n + k] -= f * a[c * n + k];
-            for (std::size_t k = 0; k < nt; ++k)
-                x[r * nt + k] -= f * x[c * nt + k];
-        }
-    }
-    for (std::size_t c = n; c-- > 0;) {
-        for (std::size_t k = 0; k < nt; ++k) {
-            double v = x[c * nt + k];
-            for (std::size_t q = c + 1; q < n; ++q)
-                v -= a[c * n + q] * x[q * nt + k];
-            x[c * nt + k] = v / a[c * n + c];
-        }
-    }
-    std::vector<double> out(nt * n);
-    for (std::size_t t = 0; t < nt; ++t)
-        for (std::size_t m = 0; m < n; ++m)
-            out[t * n + m] = x[m * nt + t];
-    // Snap exact reproductions (a target that is a node) to 0/1.
-    for (double& v : out)
-        if (std::fabs(v) < 1e-14)
-            v = 0.0;
-        else if (std::fabs(v - 1.0) < 1e-14)
-            v = 1.0;
-    return out;
-}
-
-// --- Bernstein basis & Lagrange <-> Bezier change of basis (roadmap 15.3) ---
-
-/// Binomial coefficient C(n, k) as double.
-inline double binomial(int N, int K) {
-    if (K < 0 || K > N)
-        return 0.0;
-    if (K > N - K)
-        K = N - K;
-    double res = 1.0;
-    for (int i = 1; i <= K; ++i)
-        res = res * static_cast<double>(N - K + i) / static_cast<double>(i);
-    return res;
-}
-
-/// 1-D Bernstein polynomials B_{i,P}(u) and their derivatives dB/du for i=0..P on [0, 1].
-inline void bernstein1d_and_der(int P, double U, std::vector<double>& rVal,
-                                std::vector<double>& rDer) {
-    const std::size_t n = static_cast<std::size_t>(P) + 1;
-    rVal.assign(n, 0.0);
-    rDer.assign(n, 0.0);
-    if (P == 0) {
-        rVal[0] = 1.0;
-        return;
-    }
-    const double om = 1.0 - U;
-    std::vector<double> pu(n, 1.0), pom(n, 1.0);
-    for (int i = 1; i <= P; ++i) {
-        pu[static_cast<std::size_t>(i)] = pu[static_cast<std::size_t>(i - 1)] * U;
-        pom[static_cast<std::size_t>(i)] = pom[static_cast<std::size_t>(i - 1)] * om;
-    }
-    for (int i = 0; i <= P; ++i) {
-        const double c = binomial(P, i);
-        rVal[static_cast<std::size_t>(i)] =
-            c * pu[static_cast<std::size_t>(i)] * pom[static_cast<std::size_t>(P - i)];
-        double d = 0.0;
-        if (i > 0)
-            d += static_cast<double>(i) * pu[static_cast<std::size_t>(i - 1)] *
-                 pom[static_cast<std::size_t>(P - i)];
-        if (i < P)
-            d -= static_cast<double>(P - i) * pu[static_cast<std::size_t>(i)] *
-                 pom[static_cast<std::size_t>(P - i - 1)];
-        rDer[static_cast<std::size_t>(i)] = c * d;
-    }
-}
-
-/// Evaluate Bernstein basis functions and exact reference derivatives in VTK lattice order.
-inline void bernstein_basis_and_ders(Shape S, int P, const std::array<double, 3>& rX,
-                                     std::vector<double>& rVal,
-                                     std::vector<std::array<double, 3>>& rGrad) {
-    const auto lattice = vtk_lattice(S, P);
-    const std::size_t n = lattice.size();
-    rVal.assign(n, 0.0);
-    rGrad.assign(n, {0.0, 0.0, 0.0});
-    if (P == 0) {
-        if (n > 0)
-            rVal[0] = 1.0;
-        return;
-    }
-    const double u = rX[0], v = rX[1], w = rX[2];
-    switch (S) {
-        case Shape::Line: {
-            std::vector<double> bu, dbu;
-            bernstein1d_and_der(P, u, bu, dbu);
-            for (std::size_t m = 0; m < n; ++m) {
-                const auto i = static_cast<std::size_t>(lattice[m][0]);
-                rVal[m] = bu[i];
-                rGrad[m] = {dbu[i], 0.0, 0.0};
-            }
-            break;
-        }
-        case Shape::Quad: {
-            std::vector<double> bu, dbu, bv, dbv;
-            bernstein1d_and_der(P, u, bu, dbu);
-            bernstein1d_and_der(P, v, bv, dbv);
-            for (std::size_t m = 0; m < n; ++m) {
-                const auto i = static_cast<std::size_t>(lattice[m][0]);
-                const auto j = static_cast<std::size_t>(lattice[m][1]);
-                rVal[m] = bu[i] * bv[j];
-                rGrad[m] = {dbu[i] * bv[j], bu[i] * dbv[j], 0.0};
-            }
-            break;
-        }
-        case Shape::Hexahedron: {
-            std::vector<double> bu, dbu, bv, dbv, bw, dbw;
-            bernstein1d_and_der(P, u, bu, dbu);
-            bernstein1d_and_der(P, v, bv, dbv);
-            bernstein1d_and_der(P, w, bw, dbw);
-            for (std::size_t m = 0; m < n; ++m) {
-                const auto i = static_cast<std::size_t>(lattice[m][0]);
-                const auto j = static_cast<std::size_t>(lattice[m][1]);
-                const auto k = static_cast<std::size_t>(lattice[m][2]);
-                rVal[m] = bu[i] * bv[j] * bw[k];
-                rGrad[m] = {dbu[i] * bv[j] * bw[k], bu[i] * dbv[j] * bw[k], bu[i] * bv[j] * dbw[k]};
-            }
-            break;
-        }
-        case Shape::Triangle: {
-            const double l0 = 1.0 - u - v;
-            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
-            for (int k = 1; k <= P; ++k)
-                fact[static_cast<std::size_t>(k)] =
-                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
-            const auto pow_int = [](double Base, int Exp) {
-                double r = 1.0;
-                for (int e = 0; e < Exp; ++e)
-                    r *= Base;
-                return r;
-            };
-            for (std::size_t m = 0; m < n; ++m) {
-                const int i = lattice[m][0];
-                const int j = lattice[m][1];
-                const int k = P - i - j;
-                const double c =
-                    fact[static_cast<std::size_t>(P)] /
-                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
-                     fact[static_cast<std::size_t>(k)]);
-                const double pu = pow_int(u, i);
-                const double pv = pow_int(v, j);
-                const double pl = pow_int(l0, k);
-                rVal[m] = c * pu * pv * pl;
-                double du = 0.0, dv = 0.0;
-                if (i > 0)
-                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pl;
-                if (k > 0)
-                    du -= static_cast<double>(k) * pu * pv * pow_int(l0, k - 1);
-                if (j > 0)
-                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pl;
-                if (k > 0)
-                    dv -= static_cast<double>(k) * pu * pv * pow_int(l0, k - 1);
-                rGrad[m] = {c * du, c * dv, 0.0};
-            }
-            break;
-        }
-        case Shape::Tetra: {
-            const double l0 = 1.0 - u - v - w;
-            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
-            for (int k = 1; k <= P; ++k)
-                fact[static_cast<std::size_t>(k)] =
-                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
-            const auto pow_int = [](double Base, int Exp) {
-                double r = 1.0;
-                for (int e = 0; e < Exp; ++e)
-                    r *= Base;
-                return r;
-            };
-            for (std::size_t m = 0; m < n; ++m) {
-                const int i = lattice[m][0];
-                const int j = lattice[m][1];
-                const int k = lattice[m][2];
-                const int l = P - i - j - k;
-                const double c =
-                    fact[static_cast<std::size_t>(P)] /
-                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
-                     fact[static_cast<std::size_t>(k)] * fact[static_cast<std::size_t>(l)]);
-                const double pu = pow_int(u, i);
-                const double pv = pow_int(v, j);
-                const double pw = pow_int(w, k);
-                const double pl = pow_int(l0, l);
-                rVal[m] = c * pu * pv * pw * pl;
-                double du = 0.0, dv = 0.0, dw = 0.0;
-                if (i > 0)
-                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pw * pl;
-                if (l > 0)
-                    du -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
-                if (j > 0)
-                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pw * pl;
-                if (l > 0)
-                    dv -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
-                if (k > 0)
-                    dw += static_cast<double>(k) * pu * pv * pow_int(w, k - 1) * pl;
-                if (l > 0)
-                    dw -= static_cast<double>(l) * pu * pv * pw * pow_int(l0, l - 1);
-                rGrad[m] = {c * du, c * dv, c * dw};
-            }
-            break;
-        }
-        case Shape::Wedge: {
-            const double l0 = 1.0 - u - v;
-            std::vector<double> fact(static_cast<std::size_t>(P) + 1, 1.0);
-            for (int k = 1; k <= P; ++k)
-                fact[static_cast<std::size_t>(k)] =
-                    fact[static_cast<std::size_t>(k - 1)] * static_cast<double>(k);
-            const auto pow_int = [](double Base, int Exp) {
-                double r = 1.0;
-                for (int e = 0; e < Exp; ++e)
-                    r *= Base;
-                return r;
-            };
-            std::vector<double> bw, dbw;
-            bernstein1d_and_der(P, w, bw, dbw);
-            for (std::size_t m = 0; m < n; ++m) {
-                const int i = lattice[m][0];
-                const int j = lattice[m][1];
-                const int k = lattice[m][2];
-                const int l = P - i - j;
-                const double c =
-                    fact[static_cast<std::size_t>(P)] /
-                    (fact[static_cast<std::size_t>(i)] * fact[static_cast<std::size_t>(j)] *
-                     fact[static_cast<std::size_t>(l)]);
-                const double pu = pow_int(u, i);
-                const double pv = pow_int(v, j);
-                const double pl = pow_int(l0, l);
-                const double tri_v = c * pu * pv * pl;
-                double du = 0.0, dv = 0.0;
-                if (i > 0)
-                    du += static_cast<double>(i) * pow_int(u, i - 1) * pv * pl;
-                if (l > 0)
-                    du -= static_cast<double>(l) * pu * pv * pow_int(l0, l - 1);
-                if (j > 0)
-                    dv += static_cast<double>(j) * pu * pow_int(v, j - 1) * pl;
-                if (l > 0)
-                    dv -= static_cast<double>(l) * pu * pv * pow_int(l0, l - 1);
-                const auto kw = static_cast<std::size_t>(k);
-                rVal[m] = tri_v * bw[kw];
-                rGrad[m] = {c * du * bw[kw], c * dv * bw[kw], tri_v * dbw[kw]};
-            }
-            break;
-        }
-    }
-}
-
-/// Invert a small dense row-major N x N matrix via Gaussian elimination with partial pivoting.
-inline std::vector<double> invert_small_matrix(std::vector<double> A, std::size_t N) {
-    std::vector<double> inv(N * N, 0.0);
-    for (std::size_t i = 0; i < N; ++i)
-        inv[i * N + i] = 1.0;
-    for (std::size_t c = 0; c < N; ++c) {
-        std::size_t piv = c;
-        for (std::size_t r = c + 1; r < N; ++r)
-            if (std::fabs(A[r * N + c]) > std::fabs(A[piv * N + c]))
-                piv = r;
-        if (std::fabs(A[piv * N + c]) < 1e-300)
-            throw std::runtime_error("reference_element: singular change-of-basis matrix");
-        if (piv != c) {
-            for (std::size_t k = 0; k < N; ++k) {
-                std::swap(A[c * N + k], A[piv * N + k]);
-                std::swap(inv[c * N + k], inv[piv * N + k]);
-            }
-        }
-        const double diag = A[c * N + c];
-        for (std::size_t k = 0; k < N; ++k) {
-            A[c * N + k] /= diag;
-            inv[c * N + k] /= diag;
-        }
-        for (std::size_t r = 0; r < N; ++r) {
-            if (r == c)
-                continue;
-            const double f = A[r * N + c];
-            if (f == 0.0)
-                continue;
-            for (std::size_t k = 0; k < N; ++k) {
-                A[r * N + k] -= f * A[c * N + k];
-                inv[r * N + k] -= f * inv[c * N + k];
-            }
-        }
-    }
-    return inv;
-}
-
-/// Row-major N x N matrix mapping Bezier control values -> VTK Lagrange nodal values.
-inline std::vector<double> bezier_to_lagrange_matrix(Shape S, int P) {
-    const auto lattice = vtk_lattice(S, P);
-    const std::size_t n = lattice.size();
-    std::vector<double> m(n * n, 0.0);
-    std::vector<double> bv;
-    std::vector<std::array<double, 3>> bg;
-    const double inv_p = P > 0 ? 1.0 / static_cast<double>(P) : 0.0;
-    for (std::size_t row = 0; row < n; ++row) {
-        const std::array<double, 3> xi{lattice[row][0] * inv_p, lattice[row][1] * inv_p,
-                                       lattice[row][2] * inv_p};
-        bernstein_basis_and_ders(S, P, xi, bv, bg);
-        for (std::size_t col = 0; col < n; ++col)
-            m[row * n + col] = bv[col];
-    }
-    return m;
-}
-
-/// Row-major N x N matrix mapping VTK Lagrange nodal values -> Bezier control values.
-inline std::vector<double> lagrange_to_bezier_matrix(Shape S, int P) {
-    const std::size_t n = num_nodes(S, P);
-    return invert_small_matrix(bezier_to_lagrange_matrix(S, P), n);
-}
-
-/// Evaluate VTK Lagrange shape functions and exact reference derivatives at `rX`.
-inline void lagrange_shape_and_ders(Shape S, int P, const std::array<double, 3>& rX,
-                                    std::vector<double>& rVal,
-                                    std::vector<std::array<double, 3>>& rGrad) {
-    const std::size_t n = num_nodes(S, P);
-    std::vector<double> bv;
-    std::vector<std::array<double, 3>> bg;
-    bernstein_basis_and_ders(S, P, rX, bv, bg);
-    const auto m_inv = lagrange_to_bezier_matrix(S, P);
-    // f(x) = sum_b c_b B_b(x), c = M^{-1} f_nodal => N_j(x) = sum_b (M^{-1})_{b,j} B_b(x).
-    rVal.assign(n, 0.0);
-    rGrad.assign(n, {0.0, 0.0, 0.0});
-    for (std::size_t b = 0; b < n; ++b) {
-        const double bval = bv[b];
-        const auto& bgrd = bg[b];
-        for (std::size_t j = 0; j < n; ++j) {
-            const double w = m_inv[b * n + j];
-            rVal[j] += w * bval;
-            rGrad[j][0] += w * bgrd[0];
-            rGrad[j][1] += w * bgrd[1];
-            rGrad[j][2] += w * bgrd[2];
-        }
-    }
-}
-
-}  // namespace lagrange
-
-namespace detail {
-
-/// Metadata describing a cell type's reference element for shape-function evaluation.
-struct ReferenceElementInfo {
-    lagrange::Shape mShape = lagrange::Shape::Line;
-    int mOrder = 1;
-    int mDim = 1;
-    bool mIsSerendipity = false;
-    bool mIsPyramid = false;
-    bool mIsBezier = false;
-    std::size_t mNumNodes = 0;
-};
-
-/// Infer uniform polynomial order P for a VTK Lagrange / Bezier cell from its node count.
-inline int infer_uniform_order(lagrange::Shape S, std::size_t NumNodes) {
-    for (int p = 1; p <= 10; ++p) {
-        if (lagrange::num_nodes(S, p) == NumNodes)
-            return p;
-    }
-    return 0;
-}
-
-/// Resolve a CellType + node count to its ReferenceElementInfo; returns false if unsupported.
-inline bool reference_element_info(CellType Type, std::size_t NumNodes,
-                                   ReferenceElementInfo& rOut) {
-    rOut = ReferenceElementInfo{};
-    rOut.mNumNodes = NumNodes;
-    switch (Type) {
-        case CellType::Line:
-            rOut.mShape = lagrange::Shape::Line;
-            rOut.mOrder = 1;
-            rOut.mDim = 1;
-            return NumNodes == 2;
-        case CellType::Line3:
-            rOut.mShape = lagrange::Shape::Line;
-            rOut.mOrder = 2;
-            rOut.mDim = 1;
-            return NumNodes == 3;
-        case CellType::Triangle:
-            rOut.mShape = lagrange::Shape::Triangle;
-            rOut.mOrder = 1;
-            rOut.mDim = 2;
-            return NumNodes == 3;
-        case CellType::Triangle6:
-            rOut.mShape = lagrange::Shape::Triangle;
-            rOut.mOrder = 2;
-            rOut.mDim = 2;
-            return NumNodes == 6;
-        case CellType::Quad:
-            rOut.mShape = lagrange::Shape::Quad;
-            rOut.mOrder = 1;
-            rOut.mDim = 2;
-            return NumNodes == 4;
-        case CellType::Quad8:
-            rOut.mShape = lagrange::Shape::Quad;
-            rOut.mOrder = 2;
-            rOut.mDim = 2;
-            rOut.mIsSerendipity = true;
-            return NumNodes == 8;
-        case CellType::Quad9:
-            rOut.mShape = lagrange::Shape::Quad;
-            rOut.mOrder = 2;
-            rOut.mDim = 2;
-            return NumNodes == 9;
-        case CellType::Tetra:
-            rOut.mShape = lagrange::Shape::Tetra;
-            rOut.mOrder = 1;
-            rOut.mDim = 3;
-            return NumNodes == 4;
-        case CellType::Tetra10:
-            rOut.mShape = lagrange::Shape::Tetra;
-            rOut.mOrder = 2;
-            rOut.mDim = 3;
-            return NumNodes == 10;
-        case CellType::Hexahedron:
-            rOut.mShape = lagrange::Shape::Hexahedron;
-            rOut.mOrder = 1;
-            rOut.mDim = 3;
-            return NumNodes == 8;
-        case CellType::Hexahedron20:
-            rOut.mShape = lagrange::Shape::Hexahedron;
-            rOut.mOrder = 2;
-            rOut.mDim = 3;
-            rOut.mIsSerendipity = true;
-            return NumNodes == 20;
-        case CellType::Hexahedron27:
-            rOut.mShape = lagrange::Shape::Hexahedron;
-            rOut.mOrder = 2;
-            rOut.mDim = 3;
-            return NumNodes == 27;
-        case CellType::Wedge:
-            rOut.mShape = lagrange::Shape::Wedge;
-            rOut.mOrder = 1;
-            rOut.mDim = 3;
-            return NumNodes == 6;
-        case CellType::Pyramid:
-            rOut.mShape = lagrange::Shape::Hexahedron;
-            rOut.mOrder = 1;
-            rOut.mDim = 3;
-            rOut.mIsPyramid = true;
-            return NumNodes == 5;
-        case CellType::VtkLagrangeCurve:
-        case CellType::VtkBezierCurve:
-            rOut.mShape = lagrange::Shape::Line;
-            rOut.mDim = 1;
-            rOut.mIsBezier = (Type == CellType::VtkBezierCurve);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        case CellType::VtkLagrangeTriangle:
-        case CellType::VtkBezierTriangle:
-            rOut.mShape = lagrange::Shape::Triangle;
-            rOut.mDim = 2;
-            rOut.mIsBezier = (Type == CellType::VtkBezierTriangle);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        case CellType::VtkLagrangeQuadrilateral:
-        case CellType::VtkBezierQuadrilateral:
-            rOut.mShape = lagrange::Shape::Quad;
-            rOut.mDim = 2;
-            rOut.mIsBezier = (Type == CellType::VtkBezierQuadrilateral);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        case CellType::VtkLagrangeTetrahedron:
-        case CellType::VtkBezierTetrahedron:
-            rOut.mShape = lagrange::Shape::Tetra;
-            rOut.mDim = 3;
-            rOut.mIsBezier = (Type == CellType::VtkBezierTetrahedron);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        case CellType::VtkLagrangeHexahedron:
-        case CellType::VtkBezierHexahedron:
-            rOut.mShape = lagrange::Shape::Hexahedron;
-            rOut.mDim = 3;
-            rOut.mIsBezier = (Type == CellType::VtkBezierHexahedron);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        case CellType::VtkLagrangeWedge:
-        case CellType::VtkBezierWedge:
-            rOut.mShape = lagrange::Shape::Wedge;
-            rOut.mDim = 3;
-            rOut.mIsBezier = (Type == CellType::VtkBezierWedge);
-            rOut.mOrder = infer_uniform_order(rOut.mShape, NumNodes);
-            return rOut.mOrder > 0;
-        default: {
-            lagrange::FixedLagrange fl{};
-            if (lagrange::fixed_lagrange(cell_type_name(Type), fl) &&
-                lagrange::num_nodes(fl.mShape, fl.mOrder) == NumNodes) {
-                rOut.mShape = fl.mShape;
-                rOut.mOrder = fl.mOrder;
-                rOut.mDim = lagrange::shape_dim(fl.mShape);
-                return true;
-            }
-            return false;
-        }
-    }
-}
-
-/**
- * @brief Evaluate shape functions `rVal` and reference derivatives `rGrad` at
- * `[0, 1]` reference point `rXi` for any supported cell type.
- */
-inline bool eval_reference_shape(CellType Type, std::size_t NumNodes,
-                                 const std::array<double, 3>& rXi, std::vector<double>& rVal,
-                                 std::vector<std::array<double, 3>>& rGrad) {
-    ReferenceElementInfo info;
-    if (!reference_element_info(Type, NumNodes, info))
-        return false;
-
-    const double u = rXi[0], v = rXi[1], w = rXi[2];
-
-    if (info.mIsPyramid) {
-        // Linear 5-node pyramid on 0 <= w <= 1, 0 <= u,v <= 1-w.
-        const double omw = 1.0 - w;
-        const double denom = std::fabs(omw) > 1e-14 ? omw : 1e-14;
-        const double a = u / denom;
-        const double b = v / denom;
-        rVal = {(1.0 - a) * (1.0 - b) * omw, a * (1.0 - b) * omw, a * b * omw, (1.0 - a) * b * omw,
-                w};
-        // Derivatives via quotient rule: N0 = (1-w-u)(1-w-v)/(1-w), etc.
-        const double du0 = -(1.0 - b), dv0 = -(1.0 - a);
-        const double du1 = (1.0 - b), dv1 = -a;
-        const double du2 = b, dv2 = a;
-        const double du3 = -b, dv3 = (1.0 - a);
-        // dN/dw = d/dw [ f(u/omw, v/omw) * omw ] = -f + (a*df/da + b*df/db)
-        const double dw0 = -(1.0 - a) * (1.0 - b) + a * (-(1.0 - b)) + b * (-(1.0 - a));
-        const double dw1 = -a * (1.0 - b) + a * (1.0 - b) + b * (-a);
-        const double dw2 = -a * b + a * b + b * a;
-        const double dw3 = -(1.0 - a) * b + a * (-b) + b * (1.0 - a);
-        rGrad = {{du0, dv0, dw0}, {du1, dv1, dw1}, {du2, dv2, dw2}, {du3, dv3, dw3}, {0, 0, 1}};
-        return true;
-    }
-
-    if (Type == CellType::Quad8) {
-        // Serendipity 8-node quad on [0, 1]^2 (mapped to r = 2u-1, s = 2v-1 in [-1, 1]^2).
-        const double r = 2.0 * u - 1.0, s = 2.0 * v - 1.0;
-        const double mr = 1.0 - r, pr = 1.0 + r, ms = 1.0 - s, ps = 1.0 + s;
-        rVal = {0.25 * mr * ms * (-r - s - 1.0), 0.25 * pr * ms * (r - s - 1.0),
-                0.25 * pr * ps * (r + s - 1.0),  0.25 * mr * ps * (-r + s - 1.0),
-                0.5 * (1.0 - r * r) * ms,        0.5 * pr * (1.0 - s * s),
-                0.5 * (1.0 - r * r) * ps,        0.5 * mr * (1.0 - s * s)};
-        // dr/du = 2, ds/dv = 2
-        rGrad = {{0.5 * ms * (2.0 * r + s), 0.5 * mr * (r + 2.0 * s), 0.0},
-                 {0.5 * ms * (2.0 * r - s), 0.5 * pr * (-r + 2.0 * s), 0.0},
-                 {0.5 * ps * (2.0 * r + s), 0.5 * pr * (r + 2.0 * s), 0.0},
-                 {0.5 * ps * (2.0 * r - s), 0.5 * mr * (-r + 2.0 * s), 0.0},
-                 {-2.0 * r * ms, -(1.0 - r * r), 0.0},
-                 {(1.0 - s * s), -2.0 * pr * s, 0.0},
-                 {-2.0 * r * ps, (1.0 - r * r), 0.0},
-                 {-(1.0 - s * s), -2.0 * mr * s, 0.0}};
-        return true;
-    }
-
-    if (Type == CellType::Hexahedron20) {
-        // Serendipity 20-node hex on [0, 1]^3 (mapped to r=2u-1, s=2v-1, t=2w-1).
-        const double r = 2.0 * u - 1.0, s = 2.0 * v - 1.0, t = 2.0 * w - 1.0;
-        constexpr double kC[8][3] = {{-1, -1, -1}, {1, -1, -1}, {1, 1, -1}, {-1, 1, -1},
-                                     {-1, -1, 1},  {1, -1, 1},  {1, 1, 1},  {-1, 1, 1}};
-        // Edge midpoints in meshio/VTK order:
-        // 8..11 bottom, 12..15 top, 16..19 vertical (0-4, 1-5, 2-6, 3-7).
-        constexpr double kE[12][3] = {{0, -1, -1}, {1, 0, -1}, {0, 1, -1}, {-1, 0, -1},
-                                      {0, -1, 1},  {1, 0, 1},  {0, 1, 1},  {-1, 0, 1},
-                                      {-1, -1, 0}, {1, -1, 0}, {1, 1, 0},  {-1, 1, 0}};
-        rVal.resize(20);
-        rGrad.resize(20);
-        for (int i = 0; i < 8; ++i) {
-            const double ri = kC[i][0], si = kC[i][1], ti = kC[i][2];
-            const double fr = 1.0 + ri * r, fs = 1.0 + si * s, ft = 1.0 + ti * t;
-            const double g = ri * r + si * s + ti * t - 2.0;
-            rVal[static_cast<std::size_t>(i)] = 0.125 * fr * fs * ft * g;
-            // d/du = 2 d/dr
-            rGrad[static_cast<std::size_t>(i)] = {
-                0.25 * ri * fs * ft * (g + fr),
-                0.25 * si * fr * ft * (g + fs),
-                0.25 * ti * fr * fs * (g + ft),
-            };
-        }
-        for (int i = 0; i < 12; ++i) {
-            const double ri = kE[i][0], si = kE[i][1], ti = kE[i][2];
-            double val = 0.0, dr = 0.0, ds = 0.0, dt = 0.0;
-            if (ri == 0.0) {
-                const double fs = 1.0 + si * s, ft = 1.0 + ti * t;
-                val = 0.25 * (1.0 - r * r) * fs * ft;
-                dr = -0.5 * r * fs * ft;
-                ds = 0.25 * (1.0 - r * r) * si * ft;
-                dt = 0.25 * (1.0 - r * r) * fs * ti;
-            } else if (si == 0.0) {
-                const double fr = 1.0 + ri * r, ft = 1.0 + ti * t;
-                val = 0.25 * fr * (1.0 - s * s) * ft;
-                dr = 0.25 * ri * (1.0 - s * s) * ft;
-                ds = -0.5 * s * fr * ft;
-                dt = 0.25 * fr * (1.0 - s * s) * ti;
-            } else {
-                const double fr = 1.0 + ri * r, fs = 1.0 + si * s;
-                val = 0.25 * fr * fs * (1.0 - t * t);
-                dr = 0.25 * ri * fs * (1.0 - t * t);
-                ds = 0.25 * fr * si * (1.0 - t * t);
-                dt = -0.5 * t * fr * fs;
-            }
-            rVal[static_cast<std::size_t>(8 + i)] = val;
-            rGrad[static_cast<std::size_t>(8 + i)] = {2.0 * dr, 2.0 * ds, 2.0 * dt};
-        }
-        return true;
-    }
-
-    if (Type == CellType::Hexahedron27) {
-        // Meshio/VTK Hexahedron27 has vertical edges 16..19 in cyclic order (0-4, 1-5, 2-6, 3-7),
-        // whereas VTK_LAGRANGE_HEXAHEDRON (p=2) has nodes 18 and 19 swapped!
-        lagrange::lagrange_shape_and_ders(lagrange::Shape::Hexahedron, 2, rXi, rVal, rGrad);
-        std::swap(rVal[18], rVal[19]);
-        std::swap(rGrad[18], rGrad[19]);
-        return true;
-    }
-
-    if (info.mIsBezier) {
-        lagrange::bernstein_basis_and_ders(info.mShape, info.mOrder, rXi, rVal, rGrad);
-        return true;
-    }
-
-    lagrange::lagrange_shape_and_ders(info.mShape, info.mOrder, rXi, rVal, rGrad);
-    return true;
-}
-
-/// Physical Jacobian measure `|det J|` (or surface area / curve length factor) and
-/// physical shape gradients `nabla_x N_i` at reference point `rXi`.
-inline bool shape_eval_and_jacobian(CellType Type, const std::vector<Vec3>& rCellPoints,
-                                    const std::array<double, 3>& rXi, std::vector<double>& rVal,
-                                    std::vector<Vec3>& rPhysGrad, double& rMeasure) {
-    ReferenceElementInfo info;
-    if (!reference_element_info(Type, rCellPoints.size(), info))
-        return false;
-    std::vector<std::array<double, 3>> dndxi;
-    if (!eval_reference_shape(Type, rCellPoints.size(), rXi, rVal, dndxi))
-        return false;
-
-    const std::size_t n = rCellPoints.size();
-    // Jacobian columns J[:, d] = sum_i x_i * dN_i / dxi_d
-    Vec3 J[3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
-    for (std::size_t i = 0; i < n; ++i) {
-        for (int d = 0; d < info.mDim; ++d) {
-            const double g = dndxi[i][static_cast<std::size_t>(d)];
-            J[d][0] += rCellPoints[i][0] * g;
-            J[d][1] += rCellPoints[i][1] * g;
-            J[d][2] += rCellPoints[i][2] * g;
-        }
-    }
-
-    rPhysGrad.assign(n, {0.0, 0.0, 0.0});
-    if (info.mDim == 1) {
-        const double len2 = vec3_norm_sq(J[0]);
-        rMeasure = std::sqrt(len2);
-        if (!(len2 > 1e-30))
-            return false;
-        const Vec3 t = vec3_scale(J[0], 1.0 / len2);
-        for (std::size_t i = 0; i < n; ++i)
-            rPhysGrad[i] = vec3_scale(t, dndxi[i][0]);
-        return true;
-    }
-    if (info.mDim == 2) {
-        const Vec3 normal = vec3_cross(J[0], J[1]);
-        const double area2 = vec3_norm_sq(normal);
-        rMeasure = std::sqrt(area2);
-        if (!(area2 > 1e-30))
-            return false;
-        // Metric tensor G = J^T J (2x2), det(G) = |J0 x J1|^2 = area2
-        const double g00 = vec3_dot(J[0], J[0]);
-        const double g01 = vec3_dot(J[0], J[1]);
-        const double g11 = vec3_dot(J[1], J[1]);
-        const double inv_det = 1.0 / area2;
-        // Dual basis vectors e^0 = (g11 J0 - g01 J1) / det, e^1 = (-g01 J0 + g00 J1) / det
-        const Vec3 e0 = vec3_scale(vec3_sub(vec3_scale(J[0], g11), vec3_scale(J[1], g01)), inv_det);
-        const Vec3 e1 = vec3_scale(vec3_sub(vec3_scale(J[1], g00), vec3_scale(J[0], g01)), inv_det);
-        for (std::size_t i = 0; i < n; ++i) {
-            rPhysGrad[i] = vec3_add(vec3_scale(e0, dndxi[i][0]), vec3_scale(e1, dndxi[i][1]));
-        }
-        return true;
-    }
-    // 3-D volume cell: J = [J[0], J[1], J[2]], det(J) = triple_product(J[0], J[1], J[2]).
-    const double det = triple_product(J[0], J[1], J[2]);
-    rMeasure = std::abs(det);
-    if (!(rMeasure > 1e-30))
-        return false;
-    const double inv_det = 1.0 / det;
-    // Columns of J^{-T} are (J1 x J2)/det, (J2 x J0)/det, (J0 x J1)/det
-    const Vec3 r0 = vec3_scale(vec3_cross(J[1], J[2]), inv_det);
-    const Vec3 r1 = vec3_scale(vec3_cross(J[2], J[0]), inv_det);
-    const Vec3 r2 = vec3_scale(vec3_cross(J[0], J[1]), inv_det);
-    for (std::size_t i = 0; i < n; ++i) {
-        rPhysGrad[i] = {r0[0] * dndxi[i][0] + r1[0] * dndxi[i][1] + r2[0] * dndxi[i][2],
-                        r0[1] * dndxi[i][0] + r1[1] * dndxi[i][1] + r2[1] * dndxi[i][2],
-                        r0[2] * dndxi[i][0] + r1[2] * dndxi[i][1] + r2[2] * dndxi[i][2]};
-    }
-    return true;
-}
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/reference_element.hpp =====
 // ===== begin src/cpp/src/detail/region_field_data.hpp =====
 /**
  * @file detail/region_field_data.hpp
@@ -64120,6 +64413,77 @@ inline std::uint32_t sfc_quantize(double T, int Bits) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/sfc_quantize.hpp =====
+// ===== begin src/cpp/src/detail/side_of_tagging.hpp =====
+/**
+ * @file detail/side_of_tagging.hpp
+ * @brief Tag a file's own facet blocks with `cell_data["meshio:side_of"]` (roadmap 8.4).
+ *
+ * A format that stores data on faces or edges it lists as elements (CGNS
+ * `FaceCenter` solutions and `BCDataSet_t`, UGRID `location="face"` in a
+ * volume topology) reads those facets as lower-dimensional cell blocks; this
+ * finds each facet's owner, `(global_cell, local_facet)` in the numbering a
+ * `Side` region uses, by its corner nodes (`FacetIndex`), which is the
+ * convention `cells_to_sides` reads. The Python twin is `attach_side_of` in
+ * `_facets.py`.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Add `cell_data["meshio:side_of"]`: each row of a block in @p rFacetBlocks gets the
+ *        `(global_cell, local_facet)` that owns its corners, every other row `(-1, -1)`.
+ * @return The number of facet rows no cell owns (left `(-1, -1)`); nothing is added, and 0
+ *         returned, when @p rFacetBlocks is empty or the mesh already has the array.
+ */
+inline std::size_t attach_side_of(Mesh& rMesh, const std::set<std::size_t>& rFacetBlocks) {
+    if (rFacetBlocks.empty() || rMesh.HasCellData(kSideOfName))
+        return 0;
+    const FacetIndex index(rMesh);
+    std::vector<NDArray> blocks;
+    std::size_t missing = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const std::size_t n = cb.NumCells();
+        NDArray so(DType::Int64, {n, 2});
+        std::int64_t* d = so.As<std::int64_t>();
+        std::fill(d, d + 2 * n, std::int64_t{-1});
+        const int corners = cell_corner_count(cell_type_from_name(std::string(cb.Type())));
+        if (rFacetBlocks.count(b) && !cb.IsRagged() && corners >= 2 && corners <= 4) {
+            const NDArray& conn = cb.Conn();
+            const std::size_t npc = cb.NodesPerCell();
+            std::array<std::int64_t, 4> key{};
+            for (std::size_t c = 0; c < n; ++c) {
+                for (int j = 0; j < corners; ++j)
+                    key[static_cast<std::size_t>(j)] =
+                        read_int(conn, c * npc + static_cast<std::size_t>(j));
+                const FacetHit* hit = index.Find(key.data(), static_cast<std::size_t>(corners));
+                if (hit) {
+                    d[2 * c] = hit->mFirst.mCell;
+                    d[2 * c + 1] = hit->mFirst.mFacet;
+                } else {
+                    ++missing;
+                }
+            }
+        }
+        blocks.push_back(std::move(so));
+    }
+    rMesh.AddCellData(kSideOfName, std::move(blocks));
+    return missing;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/side_of_tagging.hpp =====
 // ===== begin src/cpp/src/detail/simplexify.hpp =====
 /**
  * @file detail/simplexify.hpp
@@ -139293,7 +139657,10 @@ void FileSource::MoveFrom(FileSource&& rOther) noexcept {
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/file_source.cpp =====
 // ===== begin src/cpp/src/formats/abaqus.cpp =====
+#include <array>
 #include <cctype>
+#include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -139336,7 +139703,8 @@ std::string abaqus_upper(std::string s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 std::string_view abaqus_trim_view(std::string_view rS) {
-    return meshioplusplus::detail::TextUtils::TrimView(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
+    return meshioplusplus::detail::TextUtils::TrimView(
+        rS, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 std::string abaqus_trim(std::string_view rS) {
     return std::string(abaqus_trim_view(rS));
@@ -139396,6 +139764,16 @@ struct AbqBlock {
     std::vector<std::int64_t> mElementIds;  // the file's element ids, in row order
 };
 
+/// An `*NSET`/`*ELSET` of a part, instance or assembly body, as written: its ids and the
+/// set names (or, in an assembly, `<instance>.<id or set>`) it references.
+struct AbqRawSet {
+    std::string mName;
+    bool mNode = false;
+    std::string mInstance;  ///< The `INSTANCE=` parameter of an assembly-level set.
+    std::vector<std::int64_t> mIds;
+    std::vector<std::string> mRefs;
+};
+
 /// Everything one `.inp` file (and everything it `*INCLUDE`s) contributes.
 struct AbqFile {
     std::vector<std::vector<double>> mPoints;
@@ -139408,6 +139786,13 @@ struct AbqFile {
     std::vector<std::pair<std::string, std::vector<std::int64_t>>> mElemSets;
     // (name, [(element id or elset name, face identifier)])
     std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> mSurfaces;
+    // A part, instance or assembly body (roadmap 8.5) keeps its sets unresolved, since a
+    // set of an assembly names an instance's nodes, elements or sets.
+    bool mScoped = false;
+    // Set by the flat read on a `*PART`, `*ASSEMBLY` or `*INSTANCE`: the file is re-read
+    // by `abq_read_assembly`.
+    bool mHasParts = false;
+    std::vector<AbqRawSet> mRawSets;
 };
 
 void abq_read_file(const std::string& rPath, AbqFile& rOut, int Depth);
@@ -139490,6 +139875,10 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
         if (!kw.empty() && kw[0] == '*')
             kw = kw.substr(1);
         const std::unordered_map<std::string, std::string> params = abq_param_map(line);
+        if (!rOut.mScoped && (kw == "PART" || kw == "ASSEMBLY" || kw == "INSTANCE")) {
+            rOut.mHasParts = true;  // re-read part by part (abq_read_assembly)
+            return;
+        }
 
         if (kw == "NODE") {
             ++i;
@@ -139546,7 +139935,9 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             }
             // `*ELEMENT, ELSET=name` declares a set covering exactly this block.
             const std::string elset = abq_param(params, "ELSET");
-            if (!elset.empty())
+            if (!elset.empty() && rOut.mScoped)
+                rOut.mRawSets.push_back({elset, false, std::string(), block.mElementIds, {}});
+            else if (!elset.empty())
                 rOut.mElemSets.emplace_back(elset, block.mElementIds);
             rOut.mBlocks.push_back(std::move(block));
         } else if (kw == "NSET" || kw == "ELSET") {
@@ -139559,6 +139950,11 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             std::vector<std::int64_t> ids;
             std::vector<std::string> refs;
             abq_read_set(rows, params.count("GENERATE") > 0, ids, refs);
+            if (rOut.mScoped) {
+                rOut.mRawSets.push_back({name, is_node, abq_param(params, "INSTANCE"),
+                                         std::move(ids), std::move(refs)});
+                continue;
+            }
             // A set that names other sets is expanded once every set is known.
             for (const std::string& ref : refs) {
                 const auto& src = is_node ? rOut.mNodeSets : rOut.mElemSets;
@@ -139600,6 +139996,8 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             if (!std::filesystem::exists(p))
                 p = std::filesystem::path(rPath).parent_path() / inc;
             abq_read_file(p.string(), rOut, Depth + 1);
+            if (rOut.mHasParts)
+                return;
             ++i;
         } else {
             // There are far too many Abaqus keywords to enumerate; skip the
@@ -139620,11 +140018,485 @@ void abq_read_file(const std::string& rPath, AbqFile& rOut, int Depth) {
     abq_read_lines(lines, rPath, rOut, Depth);
 }
 
+// --- parts, assembly and instances (roadmap 8.5) -------------------------------
+//
+// A file with `*PART`s is a set of templates placed by the `*INSTANCE`s of its
+// `*ASSEMBLY`: each instance copies its part's nodes (moved by the instance's translation,
+// then its rotation) and elements. Node, element and set names are local to a part; an
+// assembly-level set reaches an instance's through `INSTANCE=` or `<instance>.<id or set>`.
+// Regions are `/` paths (detail/region_tree.hpp): `<assembly>/<instance>` holds the
+// instance's cells, `<assembly>/<instance>/<set>` a part set, `<assembly>/<set>` an
+// assembly set. The Python twin is `abaqus/_abaqus_assembly.py`.
+
+/// Every line of @p rPath with its `*INCLUDE`s spliced in, carriage returns dropped.
+void abq_expand_lines(const std::string& rPath, std::vector<std::string>& rOut, int Depth) {
+    const detail::FileSource source = detail::open_source(rPath, "Could not open file: " + rPath);
+    for (std::string_view l : detail::split_lines(source.View())) {
+        if (!l.empty() && l.back() == '\r')
+            l.remove_suffix(1);
+        if (l.size() > 1 && l[0] == '*' && l[1] != '*') {
+            const auto head = split(l, ',');
+            if (!head.empty() && abaqus_upper(abaqus_trim(head[0])) == "*INCLUDE") {
+                if (Depth > 8)
+                    throw ReadError("Abaqus: *INCLUDE nested too deeply");
+                const std::size_t eq = l.rfind('=');
+                if (eq == std::string::npos)
+                    throw ReadError("Abaqus: *INCLUDE without INPUT=");
+                const std::string inc = abaqus_trim(l.substr(eq + 1));
+                std::filesystem::path p(inc);
+                if (!std::filesystem::exists(p))
+                    p = std::filesystem::path(rPath).parent_path() / inc;
+                abq_expand_lines(p.string(), rOut, Depth + 1);
+                continue;
+            }
+        }
+        rOut.emplace_back(l);
+    }
+}
+
+/// A keyword line's keyword, upper-cased and without its `*` (empty for a data line).
+std::string abq_keyword(std::string_view rLine) {
+    if (rLine.size() < 2 || rLine[0] != '*' || rLine[1] == '*')
+        return {};
+    const auto head = split(rLine, ',');
+    std::string kw = head.empty() ? std::string() : abaqus_upper(abaqus_trim(head[0]));
+    return kw.empty() ? kw : kw.substr(1);
+}
+
+struct AbqInstanceDef {
+    std::string mName;
+    std::string mPart;
+    std::string mAssembly;
+    std::vector<std::string_view> mHeader;  ///< Data lines before the first keyword.
+    std::vector<std::string_view> mBody;    ///< From the first keyword on.
+};
+
+/// The instance's placement, `x' = R x + c` (identity unless it has a transform).
+struct AbqPlacement {
+    std::array<double, 9> mR{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::array<double, 3> mC{0, 0, 0};
+    bool mMoved = false;
+};
+
+AbqPlacement abq_placement(const AbqInstanceDef& rInst) {
+    AbqPlacement out;
+    std::vector<std::vector<double>> rows;
+    for (const std::string_view line : rInst.mHeader) {
+        std::vector<double> v;
+        for (const auto tok : split(line, ','))
+            if (!tok.empty())
+                v.push_back(detail::parse_double(std::string(tok)));
+        if (!v.empty())
+            rows.push_back(std::move(v));
+    }
+    if (rows.empty())
+        return out;
+    std::array<double, 3> t{0, 0, 0};
+    for (std::size_t k = 0; k < 3 && k < rows[0].size(); ++k)
+        t[k] = rows[0][k];
+    out.mMoved = true;
+    if (rows.size() < 2) {
+        out.mC = t;
+        return out;
+    }
+    const std::vector<double>& r = rows[1];
+    if (r.size() < 7)
+        throw ReadError("Abaqus: *INSTANCE '" + rInst.mName +
+                        "' rotation needs 7 values (two axis points and an angle)");
+    const double dx = r[3] - r[0], dy = r[4] - r[1], dz = r[5] - r[2];
+    const double len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (!(len > 0.0))
+        throw ReadError("Abaqus: *INSTANCE '" + rInst.mName + "' rotation axis has no length");
+    const double kx = dx / len, ky = dy / len, kz = dz / len;
+    const double theta = r[6] * std::numbers::pi / 180.0;  // math.pi in the Python twin
+    const double c = std::cos(theta), s = std::sin(theta), one_c = 1.0 - c;
+    out.mR = {c + kx * kx * one_c,      kx * ky * one_c - kz * s, kx * kz * one_c + ky * s,
+              ky * kx * one_c + kz * s, c + ky * ky * one_c,      ky * kz * one_c - kx * s,
+              kz * kx * one_c - ky * s, kz * ky * one_c + kx * s, c + kz * kz * one_c};
+    // Translation first, then the rotation about the axis through a: x' = R (x + t - a) + a.
+    const std::array<double, 3> a{r[0], r[1], r[2]};
+    for (std::size_t i = 0; i < 3; ++i)
+        out.mC[i] = out.mR[3 * i] * (t[0] - a[0]) + out.mR[3 * i + 1] * (t[1] - a[1]) +
+                    out.mR[3 * i + 2] * (t[2] - a[2]) + a[i];
+    return out;
+}
+
+/// A part, instance or the assembly placed in the mesh: its file ids to global indices.
+struct AbqScope {
+    const AbqFile* mFile = nullptr;
+    std::string mPath;
+    std::unordered_map<std::int64_t, std::int64_t> mNode;
+    std::unordered_map<std::int64_t, std::int64_t> mElem;
+    std::vector<std::int64_t> mCells;  ///< Its global cells, in order.
+    std::int64_t mPointBase = 0;       ///< Its first point's global index.
+    std::unordered_map<std::string, const AbqScope*> mInstances;  ///< The assembly's, by key.
+};
+
+bool abq_is_number(std::string_view rTok) {
+    return !rTok.empty() &&
+           (std::isdigit(static_cast<unsigned char>(rTok[0])) || rTok[0] == '-' || rTok[0] == '+');
+}
+
+const AbqScope& abq_instance(const AbqScope& rScope, const std::string& rName) {
+    const auto it = rScope.mInstances.find(abaqus_upper(rName));
+    if (it == rScope.mInstances.end())
+        throw ReadError("Abaqus: unknown instance '" + rName + "'");
+    return *it->second;
+}
+
+bool abq_has_set(const AbqScope& rScope, bool Node, const std::string& rName) {
+    const std::string key = abaqus_upper(rName);
+    for (const AbqRawSet& set : rScope.mFile->mRawSets)
+        if (set.mNode == Node && abaqus_upper(set.mName) == key)
+            return true;
+    return false;
+}
+
+void abq_named(const AbqScope& rScope, bool Node, const std::string& rName,
+               std::vector<std::int64_t>& rOut, int Depth);
+
+void abq_map_id(const AbqScope& rScope, bool Node, std::int64_t Id,
+                std::vector<std::int64_t>& rOut) {
+    const auto& map = Node ? rScope.mNode : rScope.mElem;
+    const auto it = map.find(Id);
+    if (it != map.end())
+        rOut.push_back(it->second);
+}
+
+/// A set's members as global indices: its ids, then each set it references.
+void abq_collect(const AbqScope& rScope, const AbqRawSet& rSet, std::vector<std::int64_t>& rOut,
+                 int Depth) {
+    const AbqScope& own = rSet.mInstance.empty() ? rScope : abq_instance(rScope, rSet.mInstance);
+    for (const std::int64_t id : rSet.mIds)
+        abq_map_id(own, rSet.mNode, id, rOut);
+    for (const std::string& ref : rSet.mRefs) {
+        const std::size_t dot = ref.find('.');
+        if (dot != std::string::npos && rSet.mInstance.empty() && !rScope.mInstances.empty()) {
+            const AbqScope& inst = abq_instance(rScope, ref.substr(0, dot));
+            const std::string rest = ref.substr(dot + 1);
+            if (abq_is_number(rest))
+                abq_map_id(inst, rSet.mNode, detail::strtoll_token(rest), rOut);
+            else
+                abq_named(inst, rSet.mNode, rest, rOut, Depth + 1);
+        } else {
+            abq_named(own, rSet.mNode, ref, rOut, Depth + 1);
+        }
+    }
+}
+
+/// Every set of @p rScope named @p rName (names are case-insensitive), merged.
+void abq_named(const AbqScope& rScope, bool Node, const std::string& rName,
+               std::vector<std::int64_t>& rOut, int Depth) {
+    if (Depth > 32)
+        throw ReadError("Abaqus: set '" + rName + "' references nest too deeply (a cycle?)");
+    const std::string key = abaqus_upper(rName);
+    bool found = false;
+    for (const AbqRawSet& set : rScope.mFile->mRawSets)
+        if (set.mNode == Node && abaqus_upper(set.mName) == key) {
+            found = true;
+            abq_collect(rScope, set, rOut, Depth);
+        }
+    if (!found)
+        throw ReadError(std::string("Abaqus: unknown ") + (Node ? "NSET" : "ELSET") + " '" + rName +
+                        "'");
+}
+
+NDArray abq_int_array(const std::vector<std::int64_t>& rValues) {
+    NDArray out = NDArray::Uninit(DType::Int64, {rValues.size()});
+    std::copy(rValues.begin(), rValues.end(), out.As<std::int64_t>());
+    return out;
+}
+
+/// The point, cell and side regions of a scope's sets and surfaces, under `<path>/`.
+void abq_scope_regions(Mesh& rMesh, const AbqScope& rScope,
+                       const std::vector<std::string>& rBlockTypes,
+                       const std::vector<std::int64_t>& rBases) {
+    const auto& sets = rScope.mFile->mRawSets;
+    for (const bool node : {true, false}) {
+        std::vector<std::string> seen;
+        for (const AbqRawSet& set : sets) {
+            if (set.mNode != node)
+                continue;
+            const std::string key = abaqus_upper(set.mName);
+            if (std::find(seen.begin(), seen.end(), key) != seen.end())
+                continue;
+            seen.push_back(key);
+            std::vector<std::int64_t> idx;
+            abq_named(rScope, node, set.mName, idx, 0);
+            rMesh.AddRegion(Region(detail::join_region_path({rScope.mPath, set.mName}, 2),
+                                   node ? RegionKind::Point : RegionKind::Cell,
+                                   abq_int_array(idx)));
+        }
+    }
+    for (const auto& [name, members] : rScope.mFile->mSurfaces) {
+        std::vector<std::int64_t> pairs;
+        for (const auto& [who, face] : members) {
+            std::vector<std::int64_t> cells;
+            const std::size_t dot = who.find('.');
+            if (dot != std::string::npos && !rScope.mInstances.empty()) {
+                const AbqScope& inst = abq_instance(rScope, who.substr(0, dot));
+                const std::string rest = who.substr(dot + 1);
+                if (abq_is_number(rest))
+                    abq_map_id(inst, false, detail::strtoll_token(rest), cells);
+                else if (abq_has_set(inst, false, rest))
+                    abq_named(inst, false, rest, cells, 0);
+            } else if (abq_has_set(rScope, false, who)) {
+                abq_named(rScope, false, who, cells, 0);
+            } else if (abq_is_number(who)) {
+                abq_map_id(rScope, false, detail::strtoll_token(who), cells);
+            }
+            for (const std::int64_t g : cells) {
+                const auto [b, row] = detail::global_to_block_row(rBases, g);
+                (void)row;
+                if (b == static_cast<std::size_t>(-1))
+                    continue;
+                const int facet = detail::abaqus_face_index(rBlockTypes[b], face);
+                if (facet < 0)
+                    continue;
+                pairs.push_back(g);
+                pairs.push_back(facet);
+            }
+        }
+        NDArray entries = NDArray::Uninit(DType::Int64, {pairs.size() / 2, 2});
+        std::copy(pairs.begin(), pairs.end(), entries.As<std::int64_t>());
+        rMesh.AddRegion(Region(detail::join_region_path({rScope.mPath, name}, 2), RegionKind::Side,
+                               std::move(entries)));
+    }
+}
+
+Mesh abq_read_assembly(const std::string& rPath) {
+    std::vector<std::string> lines;
+    abq_expand_lines(rPath, lines, 0);
+
+    // Split the file into part, instance and assembly bodies.
+    std::vector<std::pair<std::string, std::vector<std::string_view>>> parts;
+    std::vector<AbqInstanceDef> instances;
+    std::vector<std::pair<std::string, std::vector<std::string_view>>> assemblies;
+    enum class State { Top, Part, Assembly, Instance } state = State::Top;
+    State before_instance = State::Top;
+    for (const std::string& line : lines) {
+        if (line.starts_with("**"))
+            continue;
+        const std::string kw = abq_keyword(line);
+        switch (state) {
+            case State::Top:
+                if (kw == "PART") {
+                    const std::string name = abq_param(abq_param_map(line), "NAME");
+                    if (name.empty())
+                        throw ReadError("Abaqus: *PART without NAME");
+                    parts.emplace_back(name, std::vector<std::string_view>{});
+                    state = State::Part;
+                } else if (kw == "ASSEMBLY") {
+                    std::string name = abq_param(abq_param_map(line), "NAME");
+                    assemblies.emplace_back(name.empty() ? "Assembly" : name,
+                                            std::vector<std::string_view>{});
+                    state = State::Assembly;
+                } else if (kw == "INSTANCE") {
+                    if (assemblies.empty())
+                        assemblies.emplace_back("Assembly", std::vector<std::string_view>{});
+                    before_instance = State::Top;
+                    state = State::Instance;
+                }
+                break;
+            case State::Part:
+                if (kw == "END PART")
+                    state = State::Top;
+                else
+                    parts.back().second.push_back(line);
+                break;
+            case State::Assembly:
+                if (kw == "END ASSEMBLY")
+                    state = State::Top;
+                else if (kw == "INSTANCE") {
+                    before_instance = State::Assembly;
+                    state = State::Instance;
+                } else
+                    assemblies.back().second.push_back(line);
+                break;
+            case State::Instance:
+                if (kw == "END INSTANCE")
+                    state = before_instance;
+                else if (instances.empty() || !instances.back().mBody.empty() || !kw.empty())
+                    instances.back().mBody.push_back(line);
+                else
+                    instances.back().mHeader.push_back(line);
+                break;
+        }
+        if (state == State::Instance && kw == "INSTANCE") {
+            const auto params = abq_param_map(line);
+            AbqInstanceDef def;
+            def.mName = abq_param(params, "NAME");
+            def.mPart = abq_param(params, "PART");
+            def.mAssembly = assemblies.back().first;
+            if (def.mName.empty())
+                throw ReadError("Abaqus: *INSTANCE without NAME");
+            instances.push_back(std::move(def));
+        }
+    }
+    if (state == State::Part)
+        throw ReadError("Abaqus: *PART '" + parts.back().first + "' has no *END PART");
+    if (state == State::Instance)
+        throw ReadError("Abaqus: *INSTANCE '" + instances.back().mName + "' has no *END INSTANCE");
+
+    auto parse = [&](const std::vector<std::string_view>& rBody) {
+        AbqFile file;
+        file.mScoped = true;
+        abq_read_lines(rBody, rPath, file, 0);
+        return file;
+    };
+    std::vector<AbqFile> part_files;
+    std::unordered_map<std::string, std::size_t> part_index;
+    for (const auto& [name, body] : parts) {
+        part_index.emplace(abaqus_upper(name), part_files.size());
+        part_files.push_back(parse(body));
+    }
+
+    // What is placed: each instance (its own mesh data, else its part's); without any
+    // instance, every part under its own name.
+    struct Placed {
+        const AbqFile* mFile;
+        std::string mPath;
+        std::string mPart;
+        AbqPlacement mPlacement;
+    };
+    std::vector<AbqFile> own_files;
+    own_files.reserve(instances.size());
+    std::vector<Placed> placed;
+    placed.reserve(instances.size());
+    for (const AbqInstanceDef& inst : instances) {
+        const std::string path = detail::join_region_path({inst.mAssembly, inst.mName}, 2);
+        bool own_mesh = false;
+        for (const std::string_view l : inst.mBody)
+            own_mesh = own_mesh || abq_keyword(l) == "NODE";
+        if (own_mesh) {
+            own_files.push_back(parse(inst.mBody));
+            placed.push_back({&own_files.back(), path, inst.mPart, abq_placement(inst)});
+            continue;
+        }
+        const auto it = part_index.find(abaqus_upper(inst.mPart));
+        if (it == part_index.end())
+            throw ReadError("Abaqus: *INSTANCE '" + inst.mName + "' names unknown part '" +
+                            inst.mPart + "'");
+        placed.push_back({&part_files[it->second], path, inst.mPart, abq_placement(inst)});
+    }
+    if (instances.empty()) {
+        placed.reserve(parts.size());
+        for (std::size_t p = 0; p < parts.size(); ++p)
+            placed.push_back({&part_files[p], parts[p].first, parts[p].first, AbqPlacement{}});
+    }
+    std::vector<AbqFile> assembly_files;
+    assembly_files.reserve(assemblies.size());
+    for (const auto& [name, body] : assemblies)
+        assembly_files.push_back(parse(body));
+
+    // Points, in placement order, then the assemblies' own nodes.
+    std::vector<AbqScope> scopes(placed.size() + assemblies.size());
+    std::vector<std::array<double, 3>> points;
+    std::size_t dim = 0;
+    auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
+        rScope.mPointBase = static_cast<std::int64_t>(points.size());
+        for (const auto& [id, local] : rFile.mPointIds)
+            rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
+        for (const std::vector<double>& row : rFile.mPoints) {
+            std::array<double, 3> x{0, 0, 0};
+            for (std::size_t k = 0; k < 3 && k < row.size(); ++k)
+                x[k] = row[k];
+            dim = std::max(dim, std::min<std::size_t>(row.size(), 3));
+            if (rP.mMoved) {
+                std::array<double, 3> y{};
+                for (std::size_t i = 0; i < 3; ++i)
+                    y[i] = rP.mR[3 * i] * x[0] + rP.mR[3 * i + 1] * x[1] + rP.mR[3 * i + 2] * x[2] +
+                           rP.mC[i];
+                x = y;
+            }
+            points.push_back(x);
+        }
+    };
+    for (std::size_t k = 0; k < placed.size(); ++k) {
+        scopes[k].mFile = placed[k].mFile;
+        scopes[k].mPath = placed[k].mPath;
+        place_points(scopes[k], *placed[k].mFile, placed[k].mPlacement);
+    }
+    for (std::size_t a = 0; a < assemblies.size(); ++a) {
+        AbqScope& scope = scopes[placed.size() + a];
+        scope.mFile = &assembly_files[a];
+        scope.mPath = assemblies[a].first;
+        place_points(scope, assembly_files[a], AbqPlacement{});
+        for (std::size_t k = 0; k < placed.size(); ++k)
+            if (instances[k].mAssembly == assemblies[a].first)
+                scope.mInstances.emplace(abaqus_upper(instances[k].mName), &scopes[k]);
+    }
+    if (dim == 0)
+        dim = 3;
+    for (const auto& x : points)
+        for (std::size_t k = dim; k < 3; ++k)
+            if (x[k] != 0.0)
+                dim = 3;
+
+    Mesh mesh;
+    NDArray pts(DType::Float64, {points.size(), dim});
+    double* pp = pts.As<double>();
+    for (std::size_t r = 0; r < points.size(); ++r)
+        for (std::size_t c = 0; c < dim; ++c)
+            pp[r * dim + c] = points[r][c];  // NOSONAR(cpp:S3519)
+    mesh.AssignPoints(std::move(pts));
+
+    // Cells, scope by scope and block by block.
+    std::vector<std::string> block_types;
+    std::int64_t global = 0;
+    for (AbqScope& scope : scopes) {
+        const std::int64_t point_base = scope.mPointBase;
+        for (const AbqBlock& block : scope.mFile->mBlocks) {
+            const std::size_t ncells = block.mElementIds.size();
+            NDArray data(DType::Int64, {ncells, block.mNodesPerCell});
+            std::int64_t* dp = data.As<std::int64_t>();
+            for (std::size_t k = 0; k < block.mConn.size(); ++k)
+                dp[k] = block.mConn[k] + point_base;  // NOSONAR(cpp:S3519)
+            mesh.AddCellBlock(block.mType, std::move(data));
+            block_types.push_back(block.mType);
+            for (std::size_t c = 0; c < ncells; ++c) {
+                scope.mElem[block.mElementIds[c]] = global + static_cast<std::int64_t>(c);
+                scope.mCells.push_back(global + static_cast<std::int64_t>(c));
+            }
+            global += static_cast<std::int64_t>(ncells);
+        }
+    }
+    const std::vector<std::int64_t> bases = detail::block_bases(mesh);
+
+    // Regions and the instances' placements.
+    for (std::size_t k = 0; k < placed.size(); ++k) {
+        const AbqScope& scope = scopes[k];
+        mesh.AddRegion(Region(scope.mPath, RegionKind::Cell, abq_int_array(scope.mCells)));
+        abq_scope_regions(mesh, scope, block_types, bases);
+        const AbqPlacement& pl = placed[k].mPlacement;
+        NDArray transform(DType::Float64, {4, 4});
+        double* t = transform.As<double>();
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t j = 0; j < 3; ++j)
+                t[4 * i + j] = pl.mR[3 * i + j];
+            t[4 * i + 3] = pl.mC[i];
+        }
+        t[12] = t[13] = t[14] = 0.0;
+        t[15] = 1.0;
+        mesh.AddFieldData("abaqus:transform:" + scope.mPath, std::move(transform));
+        if (!placed[k].mPart.empty()) {
+            NDArray part(DType::UInt8, {placed[k].mPart.size()});
+            std::copy(placed[k].mPart.begin(), placed[k].mPart.end(), part.As<std::uint8_t>());
+            mesh.AddFieldData("abaqus:part:" + scope.mPath, std::move(part));
+        }
+    }
+    for (std::size_t a = 0; a < assemblies.size(); ++a)
+        abq_scope_regions(mesh, scopes[placed.size() + a], block_types, bases);
+    return mesh;
+}
+
 }  // namespace
 
 Mesh read_abaqus(const std::string& rPath) {
     AbqFile file;
     abq_read_file(rPath, file, 0);
+    if (file.mHasParts)
+        return abq_read_assembly(rPath);
 
     Mesh mesh;
 
@@ -140358,6 +141230,46 @@ struct FilElementField {
 
 }  // namespace
 
+namespace {
+
+// Attach each block's Abaqus integration-point rule (detail/abaqus_ip_rules.hpp)
+// to the per-point field @p rName: only where every cell of the block that has
+// values is one element type with a documented rule whose size is the block's
+// highest point number (a file whose element names disagree with its points,
+// as the writer's C3D8R for any hexahedron, keeps the layout alone).
+template <class Rows>
+void fil_attach_ip_rules(Mesh& rMesh, const std::string& rName, std::size_t Points,
+                         const Rows& rRows, const std::vector<std::size_t>& rBlockStart,
+                         const std::vector<std::string>& rCellElement) {
+    for (std::size_t b = 0; b < rRows.size(); ++b) {
+        std::string element;
+        bool mixed = false;
+        std::int64_t highest = 0;
+        for (std::size_t r = 0; r < rRows[b].size() && !mixed; ++r) {
+            if (!rRows[b][r] || rRows[b][r]->empty())
+                continue;
+            highest = std::max(highest, rRows[b][r]->rbegin()->first);
+            const std::string& e = rCellElement[rBlockStart[b] + r];
+            if (element.empty())
+                element = e;
+            else if (e != element)
+                mixed = true;
+        }
+        if (element.empty() || mixed)
+            continue;
+        const std::string type(rMesh.Cells(b).Type());
+        detail::QuadratureRule rule;
+        int dim = 0;
+        if (!detail::abaqus_ip_rule(element, cell_type_from_name(type), rule, dim) ||
+            rule.mPoints.size() > Points ||
+            static_cast<std::int64_t>(rule.mPoints.size()) != std::max<std::int64_t>(highest, 1))
+            continue;
+        detail::set_ip_rule(rMesh, rName, type, rule.mPoints, rule.mWeights, dim);
+    }
+}
+
+}  // namespace
+
 Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     const FilData data = fil_parse(rPath);
     const bool sw = data.mSwap;
@@ -140517,6 +141429,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
     std::unordered_map<std::int64_t, std::size_t> element_index;  // label -> global cell
     std::vector<std::size_t> block_start{0};
     std::vector<std::vector<std::int64_t>> cell_nodes;  // global cell -> node labels
+    std::vector<std::string> cell_element;              // global cell -> Abaqus element type
     std::vector<int> cell_dim;
     std::vector<NDArray> id_blocks;
     for (const std::string& t : block_types) {
@@ -140537,6 +141450,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
                 throw ReadError("Abaqus .fil: element " + std::to_string(el.mLabel) +
                                 " is defined twice");
             cell_nodes.push_back(el.mNodes);
+            cell_element.push_back(el.mType);
             cell_dim.push_back(cell_type_dimension(cell_type_from_name(t)));
             ids.push_back(el.mLabel);
         }
@@ -140959,6 +141873,8 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
             mesh.AddFieldData("abaqus:layout:" + name, std::move(layout));
             detail::set_ip_layout(mesh, name, static_cast<std::int64_t>(pts),
                                   static_cast<std::int64_t>(width), f.mLocation == 2 ? 0 : -1);
+            if (f.mLocation == 0)
+                fil_attach_ip_rules(mesh, name, pts, rows, block_start, cell_element);
         }
     }
     return mesh;
@@ -145265,6 +146181,9 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
         a.As<std::int64_t>()[0] = static_cast<std::int64_t>(npc);
         a.As<std::int64_t>()[1] = static_cast<std::int64_t>(Components);
         mesh.AddFieldData("ansys:layout:" + rName, std::move(a));
+        // Element-nodal data in meshio++'s node order (roadmap 8.3).
+        detail::set_ip_layout(mesh, rName, static_cast<std::int64_t>(npc),
+                              static_cast<std::int64_t>(Components), 0);
     };
     for (auto& [name, acc] : tensors) {
         layout(name, 6);
@@ -149803,6 +150722,12 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
 constexpr const char* kCgnsFieldData = "FieldData";
 constexpr const char* kCgnsRegionName = "RegionName";
 constexpr const char* kCgnsRegionTag = "RegionTag";
+/// The `UserDefinedData_t` child of a `ZoneSubRegion_t` holding what CGNS has no place for:
+/// the region's tag, its own dimension and, when the node name is not it, its name. Inside
+/// it these are not region data arrays, which `cgnscheck` requires to hold one value per
+/// entry; files up to v20.2.0 put them directly under the node, which is still read.
+constexpr const char* kCgnsRegionMeta = "meshio";
+constexpr const char* kCgnsRegionDim = "RegionDim";
 
 /// Whether CGNS can name a node `rName` (1 to 32 characters, no `/`).
 bool cgns_valid_node_name(const std::string& rName) {
@@ -149927,6 +150852,9 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
             continue;
         if (cgns_is_written_bc_type(rMesh, name))
             continue;  // the BC_t node's own value
+        if (name == detail::kRegionTreeKey ||
+            name == std::string(detail::kRegionTreeKey) + ":offsets")
+            continue;  // the tree's empty nodes are written as Family_t nodes
         // A solution array's unit travels as its SIDS DimensionalExponents.
         if (name.rfind(unit_prefix, 0) == 0) {
             const std::string array = name.substr(unit_prefix.size());
@@ -149998,11 +150926,13 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
 }
 
 /// Point and cell regions as `ZoneSubRegion_t` nodes: `GridLocation` plus a 1-based `PointList`
-/// (a cell region lists element ids), the region's dimension as the node value and its tag in a
-/// `RegionTag` child. `rStarts` holds each block's first cell index (one more than blocks) and
-/// `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
+/// (a cell region lists element ids), a valid `RegionCellDimension` as the node value (the
+/// region's own when it is one, else its cells'), and its tag, own dimension and name in the
+/// `meshio` child (`kCgnsRegionMeta`). `rStarts` holds each block's first cell index (one more than
+/// blocks) and `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
 void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::int64_t>& rStarts,
-                        const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints) {
+                        const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints,
+                        std::vector<std::string>& rFamilies) {
     std::set<std::string> used;
     std::size_t sides = 0;
     int zone_dim = 0;
@@ -150010,6 +150940,19 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
         zone_dim = std::max(
             zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
     h5::Hid zone_bc;  // created with the first BC
+    // A region's cell dimension: its own when set, else that of its first cell's block
+    // (a point region, or an empty one, takes the zone's).
+    auto region_dimension = [&](const Region& rRegion) {
+        int dim = rRegion.mDim;
+        if (dim < 0 && rRegion.mKind == RegionKind::Cell && rRegion.NumEntries() > 0) {
+            const std::int64_t e = rRegion.Entries()[0];
+            for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
+                if (rStarts[b] <= e && e < rStarts[b + 1])
+                    dim = cell_type_dimension(
+                        cell_type_from_name(std::string(rMesh.Cells(b).Type())));
+        }
+        return dim;
+    };
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k) {
         const Region& region = rMesh.Region(k);
         if (region.mKind == RegionKind::Side) {
@@ -150037,10 +150980,17 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 "CGNS: region '{}' holds cells with no element section of their own "
                 "(face-based blocks); they are not written.",
                 region.mName);
-        const std::string node_name =
-            cgns_valid_node_name(region.mName) && !used.count(region.mName)
-                ? region.mName
-                : "Region" + std::to_string(k);
+        const std::string bc_type = cgns_bc_type(rMesh, region);
+        // A boundary condition named by a `/` path is a BC of a nested family (roadmap 8.5):
+        // the node takes the leaf name and a FamilyName names the family's path. A
+        // `FamilySpecified` BC names its family too, which is the region's name.
+        const bool family_bc = !bc_type.empty() && region.mName.find('/') != std::string::npos;
+        const bool names_family = family_bc || bc_type == "FamilySpecified";
+        const std::string wanted =
+            family_bc ? detail::leaf_region_name(region.mName) : region.mName;
+        const std::string node_name = cgns_valid_node_name(wanted) && !used.count(wanted)
+                                          ? wanted
+                                          : "Region" + std::to_string(k);
         used.insert(node_name);
         bool wide = NumPoints > static_cast<std::size_t>(INT32_MAX);
         for (const std::int64_t id : ids)
@@ -150052,7 +151002,6 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             else
                 list.As<std::int32_t>()[i] = static_cast<std::int32_t>(ids[i]);
         }
-        const std::string bc_type = cgns_bc_type(rMesh, region);
         if (!bc_type.empty()) {
             // A boundary condition read from a BC_t goes back as one: its type as the
             // node's value, GridLocation from the cells' dimension against the zone's.
@@ -150062,14 +151011,7 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             }
             std::string location = "Vertex";
             if (region.mKind == RegionKind::Cell) {
-                int dim = region.mDim;
-                if (dim < 0 && region.NumEntries() > 0) {
-                    const std::int64_t e = region.Entries()[0];
-                    for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
-                        if (rStarts[b] <= e && e < rStarts[b + 1])
-                            dim = cell_type_dimension(
-                                cell_type_from_name(std::string(rMesh.Cells(b).Type())));
-                }
+                const int dim = region_dimension(region);
                 location = dim == zone_dim - 1 ? (zone_dim == 3 ? "FaceCenter" : "EdgeCenter")
                            : dim == 1 && zone_dim == 3 ? "EdgeCenter"
                                                        : "CellCenter";
@@ -150078,6 +151020,16 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             cgns_write_node_attrs(bc, node_name, "BC_t", "C1");
             h5::write_dataset(bc, " data", cgns_padded_int8(bc_type, bc_type.size()));
             cgns_write_c1_node(bc, "GridLocation", "GridLocation_t", location);
+            if (names_family) {
+                const auto parts = detail::split_region_path(region.mName);
+                const std::string path = detail::join_region_path(parts, parts.size());
+                // A base-level family by its bare name, the form every reader (and
+                // cgnscheck, which compares bare names) resolves; a nested one by its path.
+                cgns_write_c1_node(bc, "FamilyName", "FamilyName_t",
+                                   parts.size() == 1 ? path : "/Base/" + path);
+                if (std::find(rFamilies.begin(), rFamilies.end(), path) == rFamilies.end())
+                    rFamilies.push_back(path);
+            }
             h5::Hid pl = cgns_create_group(bc, "PointList");
             cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
             h5::write_dataset(pl, " data", list);
@@ -150085,8 +151037,12 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
         }
         h5::Hid g = cgns_create_group(zone, node_name);
         cgns_write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4");
+        // SIDS: RegionCellDimension lies in 1 .. the zone's cell dimension.
+        int cell_dim = region.mKind == RegionKind::Point ? zone_dim : region_dimension(region);
+        if (cell_dim < 1 || cell_dim > zone_dim)
+            cell_dim = zone_dim;
         NDArray dim(DType::Int32, {1});
-        dim.As<std::int32_t>()[0] = static_cast<std::int32_t>(region.mDim);
+        dim.As<std::int32_t>()[0] = static_cast<std::int32_t>(std::max(cell_dim, 1));
         h5::write_dataset(g, " data", dim);
         const std::string location = region.mKind == RegionKind::Point ? "Vertex" : "CellCenter";
         cgns_write_c1_node(g, "GridLocation", "GridLocation_t", location);
@@ -150096,14 +151052,20 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             h5::write_dataset(pl, " data", list);
         }
         {
-            h5::Hid tag = cgns_create_group(g, kCgnsRegionTag);
-            cgns_write_node_attrs(tag, kCgnsRegionTag, "DataArray_t", "I4");
-            NDArray t(DType::Int32, {1});
-            t.As<std::int32_t>()[0] = static_cast<std::int32_t>(region.mTag);
-            h5::write_dataset(tag, " data", t);
+            h5::Hid meta = cgns_create_group(g, kCgnsRegionMeta);
+            cgns_write_node_attrs(meta, kCgnsRegionMeta, "UserDefinedData_t", "MT");
+            for (const auto& [name, value] :
+                 {std::pair<const char*, int>{kCgnsRegionTag, static_cast<int>(region.mTag)},
+                  std::pair<const char*, int>{kCgnsRegionDim, region.mDim}}) {
+                h5::Hid v = cgns_create_group(meta, name);
+                cgns_write_node_attrs(v, name, "DataArray_t", "I4");
+                NDArray t(DType::Int32, {1});
+                t.As<std::int32_t>()[0] = static_cast<std::int32_t>(value);
+                h5::write_dataset(v, " data", t);
+            }
+            if (node_name != region.mName)
+                cgns_write_c1_node(meta, kCgnsRegionName, "DataArray_t", region.mName);
         }
-        if (node_name != region.mName)
-            cgns_write_c1_node(g, kCgnsRegionName, "DataArray_t", region.mName);
     }
     if (sides)
         log::warn("CGNS: {} side region(s) have no ZoneSubRegion equivalent; not written.", sides);
@@ -150190,17 +151152,27 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             if (v.Size() > 0)
                 dim = detail::read_int(v, 0);
         }
-        if (h5::exists(node, kCgnsRegionTag)) {
-            h5::Hid t = h5::open_group(node, kCgnsRegionTag);
+        // The tag, own dimension and name sit in the `meshio` child, or, in files up to
+        // v20.2.0, directly under the node (with no own dimension: the value is it).
+        const bool has_meta = h5::exists(node, kCgnsRegionMeta);
+        h5::Hid meta = has_meta ? h5::open_group(node, kCgnsRegionMeta) : h5::Hid();
+        const hid_t holder = has_meta ? meta.Get() : node.Get();
+        auto read_scalar = [&](const char* pName, std::int64_t& rOut) {
+            if (!h5::exists(holder, pName))
+                return;
+            h5::Hid t = h5::open_group(holder, pName);
             if (h5::exists(t, " data")) {
                 const NDArray v = h5::read_dataset(t, " data");
                 if (v.Size() > 0)
-                    tag = detail::read_int(v, 0);
+                    rOut = detail::read_int(v, 0);
             }
-        }
+        };
+        read_scalar(kCgnsRegionTag, tag);
+        if (has_meta)
+            read_scalar(kCgnsRegionDim, dim);
         std::string name = child;
-        if (h5::exists(node, kCgnsRegionName)) {
-            h5::Hid n = h5::open_group(node, kCgnsRegionName);
+        if (h5::exists(holder, kCgnsRegionName)) {
+            h5::Hid n = h5::open_group(holder, kCgnsRegionName);
             if (h5::exists(n, " data"))
                 name = cgns_read_c1(n);
         }
@@ -150245,17 +151217,80 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             dropped);
 }
 
+/// A base's `Family_t` tree (roadmap 8.5): every family's `/` path below the base, a
+/// parent before its children (CPEX 0043 family trees: `Family_t` children of a
+/// `Family_t`). The twin of the Python `_read_families`.
+struct CgnsFamilies {
+    std::string mBase;
+    std::vector<std::string> mPaths;
+};
+
+void cgns_read_family_tree(hid_t parent, const std::string& rPrefix, std::vector<std::string>& rOut,
+                           int Depth) {
+    if (Depth > 32)
+        throw ReadError("CGNS: Family_t nodes nest too deeply");
+    for (const std::string& child : h5::group_links(parent)) {
+        if (cgns_is_reserved_name(child))
+            continue;
+        h5::Hid node = h5::open_group(parent, child);
+        if (!(h5::has_attr(node, "label") && h5::read_attr_string(node, "label") == "Family_t"))
+            continue;
+        std::string path = rPrefix;
+        if (!path.empty())
+            path += '/';
+        path += child;
+        rOut.push_back(path);
+        cgns_read_family_tree(node, path, rOut, Depth + 1);
+    }
+}
+
+/// The family a `FamilyName_t` value names, as a `/` path below the base: a path
+/// (`/<base>/A/B` or `A/B`) as it is, a bare name that is a base-level family as it is,
+/// and a bare name that is the leaf of exactly one nested family as that family's path.
+std::string cgns_family_path(const CgnsFamilies& rFamilies, std::string Value) {
+    if (!Value.empty() && Value[0] == '/') {
+        auto parts = detail::split_region_path(Value);
+        if (!parts.empty() && parts.front() == rFamilies.mBase)
+            parts.erase(parts.begin());
+        return detail::join_region_path(parts, parts.size());
+    }
+    if (Value.find('/') != std::string::npos ||
+        std::find(rFamilies.mPaths.begin(), rFamilies.mPaths.end(), Value) !=
+            rFamilies.mPaths.end())
+        return Value;
+    std::string found;
+    for (const std::string& path : rFamilies.mPaths)
+        if (detail::leaf_region_name(path) == Value) {
+            if (!found.empty())
+                return Value;  // ambiguous: keep the name
+            found = path;
+        }
+    return found.empty() ? Value : found;
+}
+
+/// A node's `FamilyName` child, as a family path, or empty.
+std::string cgns_node_family(hid_t node, const CgnsFamilies& rFamilies) {
+    if (!h5::exists(node, "FamilyName"))
+        return {};
+    h5::Hid fam = h5::open_group(node, "FamilyName");
+    if (!h5::exists(fam, " data"))
+        return {};
+    const std::string family = cgns_read_c1(fam);
+    return family.empty() ? family : cgns_family_path(rFamilies, family);
+}
+
 /// The `ZoneBC_t/BC_t` children of a zone as regions, and the BC types as
 /// `field_data["cgns:bc_type:<region>"]` (the type's characters as `uint8`): the twin of
 /// the Python `_read_bcs`. A BC lists its points (`PointList`) or their range
 /// (`PointRange`) at its `GridLocation`; `Vertex` names points, the other locations name
 /// elements (the boundary elements of the file's own sections), so they become cell
-/// regions. The region is named after the BC's `FamilyName` when it has one, else after
-/// the BC, and BCs sharing a name and kind are merged.
+/// regions. The region is named after the BC's `FamilyName` when it has one (a nested
+/// family by its `/` path, roadmap 8.5), else after the BC, and BCs sharing a name and
+/// kind are merged.
 void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
                    const std::vector<CgnsSectionRange>& rSections, std::size_t NumPoints,
                    std::int64_t CellsBefore, std::int64_t PointOffset,
-                   const std::array<std::int64_t, 3>* pDims) {
+                   const std::array<std::int64_t, 3>* pDims, const CgnsFamilies& rFamilies) {
     std::vector<std::pair<std::pair<std::string, RegionKind>, std::vector<std::int64_t>>> merged;
     std::vector<std::pair<std::string, std::string>> types;
     std::size_t dropped = 0;
@@ -150297,15 +151332,9 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
                 if (h5::exists(gl, " data"))
                     location = cgns_read_c1(gl);
             }
-            std::string name = bc_name;
-            if (h5::exists(node, "FamilyName")) {
-                h5::Hid fam = h5::open_group(node, "FamilyName");
-                if (h5::exists(fam, " data")) {
-                    const std::string family = cgns_read_c1(fam);
-                    if (!family.empty())
-                        name = family;
-                }
-            }
+            std::string name = cgns_node_family(node, rFamilies);
+            if (name.empty())
+                name = bc_name;
             RegionKind kind = RegionKind::Point;
             std::vector<std::int64_t> entries;
             if (location == "Vertex") {
@@ -150364,6 +151393,204 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
         std::memcpy(chars.Data(), text.data(), text.size());
         rMesh.AddFieldData("cgns:bc_type:" + name, std::move(chars));
     }
+}
+
+// ---- Facet data: FaceCenter/EdgeCenter solutions and BCDataSet_t (roadmap 8.4) ----
+
+/// The zone-local cell of element number @p Element of a fixed-size section, or -1.
+std::int64_t cgns_zone_cell(const std::vector<CgnsSectionRange>& rSections, std::int64_t Element) {
+    for (const CgnsSectionRange& r : rSections)
+        if (r.mFirst <= Element && Element <= r.mLast)
+            return r.mStart + (Element - r.mFirst);
+    return -1;
+}
+
+/// The element (or point) numbers of @p Node's own `PointList` or `PointRange` (an
+/// unstructured zone's one-dimensional pair); false when it has neither.
+bool cgns_point_set(hid_t Node, std::vector<std::int64_t>& rIds) {
+    rIds.clear();
+    if (h5::exists(Node, "PointList")) {
+        h5::Hid pl = h5::open_group(Node, "PointList");
+        const NDArray list = h5::read_dataset(pl, " data");
+        for (std::size_t i = 0; i < list.Size(); ++i)
+            rIds.push_back(detail::read_int(list, i));
+        return true;
+    }
+    if (h5::exists(Node, "PointRange")) {
+        h5::Hid pr = h5::open_group(Node, "PointRange");
+        rIds = cgns_expand_range(h5::read_dataset(pr, " data"), nullptr);
+        return true;
+    }
+    return false;
+}
+
+/// @p Node's `GridLocation`, or @p rDefault.
+std::string cgns_grid_location(hid_t Node, const std::string& rDefault) {
+    if (h5::exists(Node, "GridLocation")) {
+        h5::Hid gl = h5::open_group(Node, "GridLocation");
+        if (h5::exists(gl, " data"))
+            return cgns_read_c1(gl);
+    }
+    return rDefault;
+}
+
+/// Scatter the rows of @p rValues onto zone-local cells @p rCells (-1: skipped) of a zone
+/// whose blocks hold @p rBlockCells cells: into @p rBlocks, created NaN-filled (or replaced
+/// when their width differs). Marks the zone-local blocks a row lands in.
+void cgns_scatter_cells(const NDArray& rValues, const std::vector<std::int64_t>& rCells,
+                        const std::vector<std::size_t>& rBlockCells, std::vector<NDArray>& rBlocks,
+                        std::set<std::size_t>& rTouched) {
+    const std::size_t k = detail::cols(rValues);
+    const bool fresh = rBlocks.size() != rBlockCells.size() ||
+                       (!rBlocks.empty() && detail::cols(rBlocks.front()) != k);
+    if (fresh) {
+        rBlocks.clear();
+        for (std::size_t nb : rBlockCells)
+            rBlocks.push_back(cgns_nan_like(rValues, nb));
+    }
+    std::vector<std::size_t> start(rBlockCells.size() + 1, 0);
+    for (std::size_t b = 0; b < rBlockCells.size(); ++b)
+        start[b + 1] = start[b] + rBlockCells[b];
+    const detail::DoubleView v(rValues);
+    for (std::size_t r = 0; r < rCells.size(); ++r) {
+        if (rCells[r] < 0)
+            continue;
+        const auto c = static_cast<std::size_t>(rCells[r]);
+        const auto b = static_cast<std::size_t>(std::upper_bound(start.begin(), start.end(), c) -
+                                                start.begin() - 1);
+        if (b >= rBlockCells.size())
+            continue;
+        double* dst = rBlocks[b].As<double>() + (c - start[b]) * k;
+        for (std::size_t i = 0; i < k; ++i)
+            dst[i] = v[r * k + i];
+        rTouched.insert(b);
+    }
+}
+
+/// Scatter the rows of @p rValues onto zone-local points @p rPoints (1-based) into
+/// @p rArray, created NaN-filled with @p NumPoints rows when empty or of another width.
+void cgns_scatter_points(const NDArray& rValues, const std::vector<std::int64_t>& rPoints,
+                         std::size_t NumPoints, NDArray& rArray) {
+    const std::size_t k = detail::cols(rValues);
+    if (rArray.Size() == 0 || detail::cols(rArray) != k)
+        rArray = cgns_nan_like(rValues, NumPoints);
+    const detail::DoubleView v(rValues);
+    double* dst = rArray.As<double>();
+    for (std::size_t r = 0; r < rPoints.size(); ++r) {
+        const std::int64_t p = rPoints[r] - 1;
+        if (p < 0 || static_cast<std::size_t>(p) >= NumPoints)
+            continue;
+        for (std::size_t i = 0; i < k; ++i)
+            dst[static_cast<std::size_t>(p) * k + i] = v[r * k + i];
+    }
+}
+
+/// The zone-local cells of every block of dimension @p Dim, block by block.
+std::vector<std::int64_t> cgns_cells_of_dim(const Mesh& rMesh, std::size_t BlocksBefore,
+                                            const std::vector<std::size_t>& rBlockCells, int Dim) {
+    std::vector<std::int64_t> cells;
+    std::int64_t start = 0;
+    for (std::size_t b = 0; b < rBlockCells.size(); ++b) {
+        const auto type = cell_type_from_name(std::string(rMesh.Cells(BlocksBefore + b).Type()));
+        if (cell_type_dimension(type) == Dim)
+            for (std::size_t c = 0; c < rBlockCells[b]; ++c)
+                cells.push_back(start + static_cast<std::int64_t>(c));
+        start += static_cast<std::int64_t>(rBlockCells[b]);
+    }
+    return cells;
+}
+
+/// A zone's `ZoneBC_t/BC_t/BCDataSet_t/BCData_t` arrays (the twin of the Python
+/// `_read_bc_data`): each `DataArray_t` lists one value per entity of the data set's
+/// `PointList`/`PointRange` (else its BC's) at its `GridLocation` (else its BC's): element
+/// numbers at `FaceCenter`, `EdgeCenter` and `CellCenter`, which become cell data on those
+/// elements (NaN elsewhere), point numbers at `Vertex`, which become point data. Arrays of one
+/// name merge across BCs; a name a FlowSolution of the zone already uses gets `@bc`.
+void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSections,
+                       const std::vector<std::size_t>& rBlockCells, std::size_t NumPoints,
+                       CgnsZoneFields& rFields, std::set<std::size_t>& rTouched) {
+    std::vector<std::string> cell_order, point_order;
+    std::map<std::string, std::vector<NDArray>> cells;
+    std::map<std::string, NDArray> points;
+    std::size_t dropped = 0;
+    for (const std::string& child : h5::group_links(Zone)) {
+        if (cgns_is_reserved_name(child))
+            continue;
+        h5::Hid zone_bc = h5::open_group(Zone, child);
+        if (!(h5::has_attr(zone_bc, "label") &&
+              h5::read_attr_string(zone_bc, "label") == "ZoneBC_t"))
+            continue;
+        for (const std::string& bc_name : h5::group_links(zone_bc)) {
+            if (cgns_is_reserved_name(bc_name))
+                continue;
+            h5::Hid bc = h5::open_group(zone_bc, bc_name);
+            if (!(h5::has_attr(bc, "label") && h5::read_attr_string(bc, "label") == "BC_t"))
+                continue;
+            std::vector<std::int64_t> bc_ids;
+            const bool bc_has_set = cgns_point_set(bc, bc_ids);
+            const std::string bc_location = cgns_grid_location(bc, "Vertex");
+            for (const std::string& ds_name : h5::group_links(bc)) {
+                if (cgns_is_reserved_name(ds_name))
+                    continue;
+                h5::Hid ds = h5::open_group(bc, ds_name);
+                if (!(h5::has_attr(ds, "label") &&
+                      h5::read_attr_string(ds, "label") == "BCDataSet_t"))
+                    continue;
+                std::vector<std::int64_t> ids;
+                if (!cgns_point_set(ds, ids)) {
+                    if (!bc_has_set)
+                        continue;
+                    ids = bc_ids;
+                }
+                const std::string location = cgns_grid_location(ds, bc_location);
+                const bool at_points = location == "Vertex";
+                std::vector<std::int64_t> zone_cells;
+                if (!at_points)
+                    for (const std::int64_t e : ids) {
+                        zone_cells.push_back(cgns_zone_cell(rSections, e));
+                        dropped += zone_cells.back() < 0 ? 1U : 0U;
+                    }
+                for (const std::string& data_name : h5::group_links(ds)) {
+                    if (cgns_is_reserved_name(data_name))
+                        continue;
+                    h5::Hid data = h5::open_group(ds, data_name);
+                    if (!(h5::has_attr(data, "label") &&
+                          h5::read_attr_string(data, "label") == "BCData_t"))
+                        continue;
+                    for (auto& [name, arr] : cgns_read_solution(data, data_name, ids.size())) {
+                        if (at_points) {
+                            if (!points.count(name))
+                                point_order.push_back(name);
+                            cgns_scatter_points(arr, ids, NumPoints, points[name]);
+                        } else {
+                            if (!cells.count(name))
+                                cell_order.push_back(name);
+                            cgns_scatter_cells(arr, zone_cells, rBlockCells, cells[name], rTouched);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (dropped)
+        log::warn(
+            "CGNS: {} BCDataSet value(s) name elements outside the zone's fixed-size "
+            "sections; dropped.",
+            dropped);
+    auto free_name = [](std::string Name, const auto& rTaken) {
+        if (rTaken.count(Name)) {
+            log::warn(
+                "CGNS: BCDataSet array '{}' shares its name with a FlowSolution array; "
+                "read as '{}@bc'.",
+                Name, Name);
+            Name += "@bc";
+        }
+        return Name;
+    };
+    for (const std::string& name : point_order)
+        rFields.AddPoint(free_name(name, rFields.mPoint), std::move(points[name]));
+    for (const std::string& name : cell_order)
+        rFields.AddCell(free_name(name, rFields.mCell), std::move(cells[name]));
 }
 
 /// The `GridConnectivity1to1_t` children of a zone's `ZoneGridConnectivity_t` as point regions
@@ -150452,6 +151679,22 @@ void cgns_add_regions(Mesh& rMesh, std::vector<Region>& rRegions) {
 }
 
 }  // namespace
+
+/// The `Family_t` nodes (a tree, CPEX 0043) under the base for the family paths of the
+/// BCs written: `A/B` makes `Family_t` `A` with a `Family_t` child `B`. The twin of the
+/// Python `_write_family_tree`.
+void cgns_write_family_tree(hid_t base, const std::vector<std::string>& rPaths) {
+    for (const std::string& path : rPaths) {
+        h5::Hid parent = h5::open_group(base, ".");
+        for (const std::string& seg : detail::split_region_path(path)) {
+            h5::Hid node = h5::exists(parent, seg) ? h5::open_group(parent, seg)
+                                                   : cgns_create_group(parent, seg);
+            if (!h5::has_attr(node, "label"))
+                cgns_write_node_attrs(node, seg, "Family_t", "MT");
+            parent = std::move(node);
+        }
+    }
+}
 
 void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     detail::LibraryLock lock;
@@ -150879,7 +152122,13 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     }
 
     cgns_write_field_data(zone, rMesh, units_written ? detail::kLengthUnitName : nullptr);
-    cgns_write_regions(zone, rMesh, region_starts, region_firsts, n_points);
+    std::vector<std::string> families;
+    cgns_write_regions(zone, rMesh, region_starts, region_firsts, n_points, families);
+    // The region tree's empty nodes (meshio:tree) are families nothing is in.
+    for (const std::string& path : detail::get_region_tree_nodes(rMesh))
+        if (std::find(families.begin(), families.end(), path) == families.end())
+            families.push_back(path);
+    cgns_write_family_tree(base, families);
 }
 
 namespace {
@@ -151000,11 +152249,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     }
 
     h5::Hid base = h5::open_group(f, base_name);
+    CgnsFamilies families;
+    families.mBase = base_name;
+    cgns_read_family_tree(base, std::string(), families.mPaths, 0);
     double length_unit = cgns_read_dimensional_units(base);
 
     Mesh mesh;
     NDArray points;  // accumulated across zones
     std::vector<NDArray> point_chunks;
+    std::set<std::size_t> facet_blocks;  // global blocks holding facet data (8.4)
     std::int64_t point_offset = 0;
     std::size_t point_dim_out = 3;
 
@@ -151505,13 +152758,58 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         }
                         zone_fields_here.AddCell(name, std::move(blocks));
                     }
+                } else if (!structured && (location == "FaceCenter" || location == "EdgeCenter")) {
+                    // Values on the zone's face (edge) elements: those its PointList or
+                    // PointRange names, else every element of that dimension in section
+                    // order (roadmap 8.4).
+                    const std::size_t blocks_before =
+                        mesh.NumCellBlocks() - zone_block_cells.size();
+                    int zone_dim = 0;
+                    for (std::size_t b = blocks_before; b < mesh.NumCellBlocks(); ++b)
+                        zone_dim = std::max(zone_dim, cell_type_dimension(cell_type_from_name(
+                                                          std::string(mesh.Cells(b).Type()))));
+                    std::vector<std::int64_t> ids, cells;
+                    if (cgns_point_set(sol, ids)) {
+                        for (const std::int64_t e : ids)
+                            cells.push_back(cgns_zone_cell(zone_sections, e));
+                    } else {
+                        cells = cgns_cells_of_dim(mesh, blocks_before, zone_block_cells,
+                                                  location == "FaceCenter" ? zone_dim - 1 : 1);
+                    }
+                    std::set<std::size_t> touched;
+                    for (auto& [name, arr] :
+                         cgns_read_solution(sol, child, cells.size(), &solution_units)) {
+                        auto [it, inserted] = cell_array_origin.emplace(name, child);
+                        if (!inserted && it->second != child)
+                            log::warn(
+                                "CGNS: cell array '{}' is written by both FlowSolution '{}' and "
+                                "'{}'; the later one wins.",
+                                name, it->second, child);
+                        it->second = child;
+                        std::vector<NDArray> blocks;
+                        if (zone_fields_here.mCell.count(name))
+                            blocks = std::move(zone_fields_here.mCell.at(name));
+                        cgns_scatter_cells(arr, cells, zone_block_cells, blocks, touched);
+                        zone_fields_here.AddCell(name, std::move(blocks));
+                    }
+                    for (const std::size_t b : touched)
+                        facet_blocks.insert(blocks_before + b);
                 } else {
                     log::warn(
-                        "CGNS: FlowSolution '{}' has GridLocation '{}'; only Vertex and "
-                        "CellCenter are supported, so it was not read.",
+                        "CGNS: FlowSolution '{}' has GridLocation '{}'; only Vertex, CellCenter "
+                        "and (unstructured) FaceCenter and EdgeCenter are supported, so it was "
+                        "not read.",
                         child, location);
                 }
             }
+        }
+        if (!structured) {
+            std::set<std::size_t> touched;
+            cgns_read_bc_data(zone, zone_sections, zone_block_cells, n_zone_points,
+                              zone_fields_here, touched);
+            const std::size_t blocks_before = mesh.NumCellBlocks() - zone_block_cells.size();
+            for (const std::size_t b : touched)
+                facet_blocks.insert(blocks_before + b);
         }
         zone_fields.push_back(std::move(zone_fields_here));
 
@@ -151520,7 +152818,20 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
             cgns_read_regions(zone, all_regions, zone_sections, n_zone_points, cells_before,
                               point_offset);
             cgns_read_bcs(zone, mesh, all_regions, zone_sections, n_zone_points, cells_before,
-                          point_offset, dims_ptr);
+                          point_offset, dims_ptr, families);
+            // A zone in a family is a cell region over the zone's cells (roadmap 8.5).
+            const std::string zone_family = cgns_node_family(zone, families);
+            if (!zone_family.empty()) {
+                std::int64_t total = 0;
+                for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
+                    total += static_cast<std::int64_t>(mesh.Cells(b).NumCells());
+                std::vector<std::int64_t> ids;
+                for (std::int64_t c = cells_before; c < total; ++c)
+                    ids.push_back(c);
+                NDArray entries = NDArray::Uninit(DType::Int64, {ids.size()});
+                std::copy(ids.begin(), ids.end(), entries.As<std::int64_t>());
+                all_regions.emplace_back(zone_family, RegionKind::Cell, std::move(entries));
+            }
             cgns_read_interfaces(zone, mesh, all_regions, n_zone_points, point_offset, dims_ptr);
             cgns_read_field_data(zone, mesh);
         }
@@ -151537,6 +152848,30 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
             set_field_unit(mesh, name, unit);
     }
     cgns_add_regions(mesh, all_regions);
+    // Families no region is in, nor below, are the tree's empty nodes (meshio:tree); a
+    // family above another empty one is implied by it.
+    {
+        auto holds = [](const std::string& rName, const std::string& rAncestor) {
+            return rName == rAncestor || rName.starts_with(rAncestor + "/");
+        };
+        std::vector<std::string> empty;
+        for (const std::string& path : families.mPaths) {
+            bool used = false;
+            for (std::size_t r = 0; r < mesh.NumRegions() && !used; ++r)
+                used = holds(mesh.Region(r).mName, path);
+            if (!used)
+                empty.push_back(path);
+        }
+        std::vector<std::string> leaves;
+        for (const std::string& path : empty) {
+            bool implied = false;
+            for (const std::string& other : empty)
+                implied = implied || (other != path && holds(other, path));
+            if (!implied)
+                leaves.push_back(path);
+        }
+        detail::set_region_tree_nodes(mesh, leaves);
+    }
     if (point_chunks.empty())
         throw ReadError(
             detail::format_compat("CGNS: base '{}' has no Unstructured zones", base_name));
@@ -151549,6 +152884,11 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     }
     if (length_unit > 0.0)
         detail::set_mesh_length_unit(mesh, length_unit);
+    if (const std::size_t missing = detail::attach_side_of(mesh, facet_blocks))
+        log::warn(
+            "CGNS: {} facet(s) carrying face data are not a facet of any cell; their "
+            "meshio:side_of is (-1, -1).",
+            missing);
     return mesh;
 }
 
@@ -158775,6 +160115,7 @@ void EnsightSeriesWriter::Finalize() {
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <filesystem>
 #include <map>
@@ -159168,14 +160509,17 @@ std::vector<ExodusAssembly> exo_resolve_assemblies(const std::vector<ExoRawAssem
  * with no such region gets an empty name, which is exactly what SEACAS itself
  * writes when it has none.
  */
-std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh) {
+std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh,
+                                                      const std::vector<std::string>& rSkip = {}) {
     std::vector<std::string> names(rMesh.NumCellBlocks());
     if (rMesh.NumRegions() == 0)
         return names;
     const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
-        if (r.mKind != RegionKind::Cell)
+        // An assembly's region (roadmap 8.5) does not name a block.
+        if (r.mKind != RegionKind::Cell ||
+            std::find(rSkip.begin(), rSkip.end(), r.mName) != rSkip.end())
             continue;
         for (std::size_t k = 0; k + 1 < bases.size(); ++k) {
             const std::size_t n = static_cast<std::size_t>(bases[k + 1] - bases[k]);
@@ -159189,6 +160533,115 @@ std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh) {
         }
     }
     return names;
+}
+
+/// Each assembly's `/` path (roadmap 8.5): its name below the first assembly listing it as
+/// a member, up to an assembly no other lists. A cycle stops at the assembly met twice.
+/// Twin of `_assembly_paths`.
+std::vector<std::string> exo_assembly_paths(const std::vector<ExodusAssembly>& rAssemblies) {
+    std::unordered_map<std::string, std::string> parent;
+    for (const ExodusAssembly& a : rAssemblies)
+        if (a.mType == 16)
+            for (const std::string& m : a.mMembers)
+                if (m != a.mName)
+                    parent.emplace(m, a.mName);
+    std::vector<std::string> out;
+    for (const ExodusAssembly& a : rAssemblies) {
+        std::vector<std::string> chain{a.mName};
+        for (auto it = parent.find(a.mName); it != parent.end(); it = parent.find(it->second)) {
+            if (std::find(chain.begin(), chain.end(), it->second) != chain.end())
+                break;
+            chain.push_back(it->second);
+        }
+        std::reverse(chain.begin(), chain.end());
+        out.push_back(detail::join_region_path(chain, chain.size()));
+    }
+    return out;
+}
+
+/// The assemblies as regions named by their path (roadmap 8.5): the union of the member
+/// blocks' cells, sets' points or sides, a nested assembly's members included. An
+/// assembly with no member, or with members of more than one kind, is an empty node of
+/// the region tree (`meshio:tree`). Twin of `_add_assembly_regions`.
+void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rAssemblies) {
+    if (rAssemblies.empty())
+        return;
+    const std::vector<std::string> paths = exo_assembly_paths(rAssemblies);
+    // The region kind of each member type: 1 element block, 2 node set, 3 side set.
+    static constexpr RegionKind kind_of_type[] = {RegionKind::Point, RegionKind::Cell,
+                                                  RegionKind::Point, RegionKind::Side};
+    // mKind: 0 none yet, else the member type, -1 mixed
+    struct Gathered {
+        int mKind = 0;
+        std::vector<std::int64_t> mEntries;
+    };
+    auto region_of = [&](const std::string& rName, RegionKind Kind) -> const Region* {
+        for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
+            if (rMesh.Region(r).mName == rName && rMesh.Region(r).mKind == Kind)
+                return &rMesh.Region(r);
+        return nullptr;
+    };
+    std::function<void(const ExodusAssembly&, Gathered&, int)> gather =
+        [&](const ExodusAssembly& rA, Gathered& rOut, int Depth) {
+            if (Depth > static_cast<int>(rAssemblies.size()))
+                return;  // a cycle
+            for (const std::string& m : rA.mMembers) {
+                if (rA.mType == 16) {
+                    for (const ExodusAssembly& child : rAssemblies)
+                        if (child.mName == m && &child != &rA)
+                            gather(child, rOut, Depth + 1);
+                    continue;
+                }
+                const int kind = rA.mType;
+                const Region* r =
+                    kind >= 1 && kind <= 3 ? region_of(m, kind_of_type[kind]) : nullptr;
+                if (!r)
+                    continue;
+                rOut.mKind = rOut.mKind == 0 || rOut.mKind == kind ? kind : -1;
+                rOut.mEntries.insert(rOut.mEntries.end(), r->Entries(),
+                                     r->Entries() + r->NumEntries() * r->Stride());
+            }
+        };
+    std::vector<std::string> empty;
+    std::vector<Region> regions;
+    for (std::size_t k = 0; k < rAssemblies.size(); ++k) {
+        Gathered g;
+        gather(rAssemblies[k], g, 0);
+        if (g.mKind <= 0 || g.mEntries.empty()) {
+            empty.push_back(paths[k]);
+            continue;
+        }
+        const RegionKind kind = kind_of_type[g.mKind];
+        if (region_of(paths[k], kind))
+            continue;  // a block or set already has the name
+        const std::vector<std::int64_t>& e = g.mEntries;
+        const std::size_t stride = kind == RegionKind::Side ? 2 : 1;
+        NDArray entries = stride == 2 ? NDArray(DType::Int64, {e.size() / 2, 2})
+                                      : NDArray(DType::Int64, {e.size()});
+        std::copy(e.begin(), e.end(), entries.As<std::int64_t>());  // AddRegion canonicalizes
+        regions.emplace_back(paths[k], kind, std::move(entries));
+    }
+    // An empty node is implied when a region or another empty node is below it.
+    auto holds = [](const std::string& rName, const std::string& rPath) {
+        return rName == rPath ||
+               (rName.size() > rPath.size() && rName.compare(0, rPath.size(), rPath) == 0 &&
+                rName[rPath.size()] == '/');
+    };
+    std::vector<std::string> tree;
+    for (const std::string& path : empty) {
+        bool implied = false;
+        for (std::size_t r = 0; r < rMesh.NumRegions() && !implied; ++r)
+            implied = holds(rMesh.Region(r).mName, path);
+        for (const Region& r : regions)
+            implied = implied || holds(r.mName, path);
+        for (const std::string& other : empty)
+            implied = implied || (other != path && holds(other, path));
+        if (!implied)
+            tree.push_back(path);
+    }
+    for (Region& r : regions)
+        rMesh.AddRegion(std::move(r));
+    detail::set_region_tree_nodes(rMesh, tree);
 }
 
 void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
@@ -159833,6 +161286,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                     ss_ids, side_elems, side_sides);
     rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
                                                ss_names, ss_ids);
+    exo_add_assembly_regions(mesh, rInfo.mAssemblies);
     exo_add_attributes(mesh, block_keys, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
@@ -160028,12 +161482,16 @@ struct ExoWriteSet {
     std::vector<long long> mSides;
 };
 
-std::vector<ExoWriteSet> exo_write_sets(const Mesh& rMesh, RegionKind Kind) {
+std::vector<ExoWriteSet> exo_write_sets(const Mesh& rMesh, RegionKind Kind,
+                                        const std::vector<std::string>& rSkip = {}) {
     std::vector<const Region*> regions;
     std::unordered_set<std::int64_t> ids;
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& region = rMesh.Region(i);
         if (region.mKind != Kind)
+            continue;
+        // An assembly's region (roadmap 8.5) goes back as the assembly, not as a set.
+        if (std::find(rSkip.begin(), rSkip.end(), region.mName) != rSkip.end())
             continue;
         if (region.mName.find('\0') != std::string::npos)
             throw WriteError("Exodus: set names cannot contain NUL characters");
@@ -160186,7 +161644,8 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
 void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
                         const std::vector<ExoWriteSet>& rSideSets,
                         const std::vector<ExodusAssembly>& rAssemblies) {
-    const std::vector<std::string> blocks = exo_block_names_from_regions(rMesh);
+    const std::vector<std::string> blocks =
+        exo_block_names_from_regions(rMesh, exo_assembly_paths(rAssemblies));
     std::size_t dropped = 0;
     for (const ExodusAssembly& a : rAssemblies) {
         std::vector<long long> ids;
@@ -160279,8 +161738,10 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
 void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
                     const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
-    const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
-    const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
+    const std::vector<std::string> assembly_paths =
+        pInfo ? exo_assembly_paths(pInfo->mAssemblies) : std::vector<std::string>{};
+    const auto node_sets = exo_write_sets(rMesh, RegionKind::Point, assembly_paths);
+    const auto side_sets = exo_write_sets(rMesh, RegionKind::Side, assembly_paths);
     std::size_t string_size = 33;
     for (const auto* sets : {&node_sets, &side_sets})
         for (const auto& set : *sets)
@@ -160410,7 +161871,8 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
     // what SEACAS emits when it has none, and omitting it keeps output for a
     // region-less mesh byte-identical to pre-v9.9.0.
     {
-        const std::vector<std::string> block_names = exo_block_names_from_regions(rMesh);
+        const std::vector<std::string> block_names =
+            exo_block_names_from_regions(rMesh, assembly_paths);
         const bool any = std::any_of(block_names.begin(), block_names.end(),
                                      [](const std::string& s) { return !s.empty(); });
         if (any) {
@@ -191222,6 +192684,8 @@ void write_mdpa(const std::string& rPath, const Mesh& rMesh, const MdpaInfo& rIn
 
 // System includes
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -191559,6 +193023,7 @@ NDArray med_field_widen(const NDArray& rArr) {
 // and written twice.
 constexpr int kMedEntityBitCell = 0;
 constexpr int kMedEntityBitNode = 3;
+constexpr int kMedEntityBitNodeElement = 4;  // element-nodal (NOE.<type>) supports
 
 // MED_CELL's geo-type bit order (index = bit position). Twin of
 // `_med41.py`'s `_GEO_ORDER["MED_CELL"]`.
@@ -191613,7 +193078,7 @@ void write_cha_bitmask(hid_t field, hid_t ts, int entity_bit, const std::string&
 h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const std::string& rName,
                                DType dt, std::size_t ncomponents, bool IsNodal,
                                const std::vector<std::string>& rMedCellTypes,
-                               const std::string& rUnit = "") {
+                               const std::string& rUnit = "", bool IsElno = false) {
     h5::Hid field = h5::create_group_crt(cha, rName);
     write_attr_bytes(field, "MAI", rMeshName);
     h5::write_attr_int(field, "TYP", med_field_type_code(dt));
@@ -191660,23 +193125,231 @@ h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const st
                 continue;
             geo_mask |= (std::int32_t{1} << static_cast<int>(oit - order.begin()));
         }
-        write_cha_bitmask(field, ts, kMedEntityBitCell, "LGC", "LCA", geo_mask);
+        // Element-nodal data lives on MED_NODE_ELEMENT, with the cells' geo order.
+        if (IsElno)
+            write_cha_bitmask(field, ts, kMedEntityBitNodeElement, "LGT", "LTA", geo_mask);
+        else
+            write_cha_bitmask(field, ts, kMedEntityBitCell, "LGC", "LCA", geo_mask);
     }
     return ts;
 }
 
+// ---- Gauss localisations (/GAUSS/<name>: COO, GAU, VAL; roadmap 8.3) ----
+
+// MED's reference element of each type, node-major in MED's node order: the
+// coordinates MEDCoupling's GaussInfo recognises
+// (MEDCouplingGaussLocalization::GetDefaultReferenceCoordinatesOf, 9.15),
+// except where that default disagrees with MED's own connectivity: triangle6
+// uses GaussInfo's [0, 1] variant (the default repeats a corner), and
+// hexahedron20/27 place each mid-node at the mid-edge (face) its connectivity
+// slot names (MEDCoupling 9.15 maps neither default nor this one correctly).
+// Written as a localisation's COO; on read the file's own COO is used (its
+// corners only, so either variant reads back the same).
+const std::vector<double>* med_reference_coords(const std::string& rType) {
+    static const std::unordered_map<std::string, std::vector<double>> table = {
+        {"line", {-1, 1}},
+        {"line3", {-1, 1, 0}},
+        {"triangle", {-1, 1, -1, -1, 1, -1}},
+        {"triangle6", {0, 0, 1, 0, 0, 1, 0.5, 0, 0.5, 0.5, 0, 0.5}},
+        {"quad", {-1, 1, -1, -1, 1, -1, 1, 1}},
+        {"quad8", {-1, 1, -1, -1, 1, -1, 1, 1, -1, 0, 0, -1, 1, 0, 0, 1}},
+        {"quad9", {-1, -1, 1, -1, 1, 1, -1, 1, 0, -1, 1, 0, 0, 1, -1, 0, 0, 0}},
+        {"tetra", {0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0}},
+        {"tetra10", {0, 1, 0,   0, 0,   1, 0,   0,   0, 1,   0, 0,   0,   0.5, 0.5,
+                     0, 0, 0.5, 0, 0.5, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0.5, 0,   0}},
+        {"pyramid", {1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1}},
+        {"wedge", {-1, 1, 0, -1, 0, 1, -1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0}},
+        {"hexahedron",
+         {-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1}},
+        {"hexahedron20",
+         {-1, -1, -1, 1, -1, -1, 1,  1, -1, -1, 1, -1, -1, -1, 1, 1,  -1, 1,  1, 1,
+          1,  -1, 1,  1, 0,  -1, -1, 1, 0,  -1, 0, 1,  -1, -1, 0, -1, 0,  -1, 1, 1,
+          0,  1,  0,  1, 1,  -1, 0,  1, -1, -1, 0, 1,  -1, 0,  1, 1,  0,  -1, 1, 0}},
+        {"hexahedron27",
+         {-1, -1, -1, 1,  -1, -1, 1,  1,  -1, -1, 1,  -1, -1, -1, 1,  1,  -1, 1, 1, 1, 1,
+          -1, 1,  1,  0,  -1, -1, 1,  0,  -1, 0,  1,  -1, -1, 0,  -1, 0,  -1, 1, 1, 0, 1,
+          0,  1,  1,  -1, 0,  1,  -1, -1, 0,  1,  -1, 0,  1,  1,  0,  -1, 1,  0, 0, 0, -1,
+          0,  -1, 0,  1,  0,  0,  0,  1,  0,  -1, 0,  0,  0,  0,  1,  0,  0,  0}},
+    };
+    auto it = table.find(rType);
+    return it == table.end() ? nullptr : &it->second;
+}
+
+// MED's geometry code of a meshio type (`dim * 100 + nodes`, the MED_*
+// constants: MED_HEXA8 308, MED_TETRA10 310, ...), or 0.
+std::int64_t med_geo_code(const std::string& rType) {
+    const CellType ct = cell_type_from_name(rType);
+    const int dim = cell_type_dimension(ct);
+    const int nodes = cell_type_num_nodes(ct);
+    return dim > 0 && nodes > 0 ? static_cast<std::int64_t>(dim) * 100 + nodes : 0;
+}
+
+// The MED corners of @p rType in meshio++'s corner order, from a node-major
+// reference table of @p Dim columns (the MED -> meshio node permutation of
+// detail/node_order.cpp, whose corner entries name corners).
+bool med_reference_corners(const std::string& rType, const double* pCoo, std::size_t NumNodes,
+                           int Dim, std::size_t NumCorners,
+                           std::vector<std::array<double, 3>>& rOut) {
+    rOut.assign(NumCorners, {0.0, 0.0, 0.0});
+    const std::vector<int>* perm = med_node_perm(rType, NumNodes, /*ToMeshio=*/true);
+    for (std::size_t j = 0; j < NumCorners; ++j) {
+        const std::size_t k = perm ? static_cast<std::size_t>((*perm)[j]) : j;
+        if (k >= NumNodes)
+            return false;
+        for (int c = 0; c < Dim; ++c)
+            rOut[j][static_cast<std::size_t>(c)] =
+                pCoo[k * static_cast<std::size_t>(Dim) + static_cast<std::size_t>(c)];
+    }
+    return true;
+}
+
+/**
+ * @brief Read `/GAUSS/<rLoc>` into meshio++'s `[0, 1]` frame.
+ *
+ * COO (the file's reference nodes) and GAU are stored component-major (MED's
+ * no-interlace); the affine map between the file's reference corners and
+ * meshio++'s carries the points, and its |det| the weights. @p rWhy names the
+ * reason on failure.
+ */
+bool med_read_localization(hid_t file, const std::string& rLoc, const std::string& rType,
+                           std::size_t Nga, detail::QuadratureRule& rRule, int& rDim,
+                           std::string& rWhy) {
+    if (!h5::exists(file, "GAUSS")) {
+        rWhy = "the file has no /GAUSS group";
+        return false;
+    }
+    h5::Hid gauss = h5::open_group(file, "GAUSS");
+    if (!h5::exists(gauss, rLoc)) {
+        rWhy = "/GAUSS/" + rLoc + " is missing";
+        return false;
+    }
+    h5::Hid loc = h5::open_group(gauss, rLoc);
+    std::vector<std::array<double, 3>> corners;
+    int dim = 0;
+    const CellType ct = cell_type_from_name(rType);
+    if (!detail::reference_corner_coords(ct, corners, dim)) {
+        rWhy = "cell type '" + rType + "' has no reference element";
+        return false;
+    }
+    const std::int64_t nbr = h5::has_attr(loc, "NBR") ? h5::read_attr_int(loc, "NBR") : -1;
+    const std::int64_t fdim =
+        h5::has_attr(loc, "DIM") ? h5::read_attr_int(loc, "DIM") : static_cast<std::int64_t>(dim);
+    if (nbr != static_cast<std::int64_t>(Nga) || fdim < dim || fdim > 3) {
+        rWhy = "NBR/DIM disagree with the field (NGA " + std::to_string(Nga) + ")";
+        return false;
+    }
+    const NDArray coo = h5::read_dataset(loc, "COO");
+    const NDArray gau = h5::read_dataset(loc, "GAU");
+    const NDArray val = h5::read_dataset(loc, "VAL");
+    const auto fd = static_cast<std::size_t>(fdim);
+    const std::size_t nnodes = static_cast<std::size_t>(cell_type_num_nodes(ct));
+    if (coo.Size() != nnodes * fd || gau.Size() != Nga * fd || val.Size() != Nga) {
+        rWhy = "COO/GAU/VAL sizes disagree with the cell type and NBR";
+        return false;
+    }
+    // Component-major -> node-major, keeping the cell's own dimensions; a
+    // localisation written in a higher space dimension must be flat in the rest.
+    auto node_major = [&](const NDArray& rA, std::size_t N, std::vector<double>& rOut) {
+        rOut.assign(N * static_cast<std::size_t>(dim), 0.0);
+        for (std::size_t c = 0; c < fd; ++c)
+            for (std::size_t i = 0; i < N; ++i) {
+                const double v = detail::read_double(rA, c * N + i);
+                if (c < static_cast<std::size_t>(dim))
+                    rOut[i * static_cast<std::size_t>(dim) + c] = v;
+                else if (std::fabs(v) > 1e-12)
+                    return false;
+            }
+        return true;
+    };
+    std::vector<double> coo_nm, gau_nm;
+    if (!node_major(coo, nnodes, coo_nm) || !node_major(gau, Nga, gau_nm)) {
+        rWhy = "the localisation is not flat in its extra dimensions";
+        return false;
+    }
+    std::vector<std::array<double, 3>> med_corners;
+    if (!med_reference_corners(rType, coo_nm.data(), nnodes, dim, corners.size(), med_corners)) {
+        rWhy = "the MED node permutation does not cover the corners";
+        return false;
+    }
+    detail::ReferenceAffine map;
+    if (!detail::fit_reference_affine(med_corners, corners, dim, map)) {
+        rWhy = "its reference element is not an affine image of meshio++'s";
+        return false;
+    }
+    rRule = detail::QuadratureRule{};
+    for (std::size_t i = 0; i < Nga; ++i) {
+        std::array<double, 3> x{0.0, 0.0, 0.0};
+        for (int c = 0; c < dim; ++c)
+            x[static_cast<std::size_t>(c)] =
+                gau_nm[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)];
+        rRule.mPoints.push_back(map.Apply(x));
+        rRule.mWeights.push_back(detail::read_double(val, i) * map.mDetAbs);
+    }
+    rDim = dim;
+    return true;
+}
+
+/// Write `/GAUSS/<rLoc>` for @p rRule (meshio++ frame) in MED's reference frame.
+bool med_write_localization(hid_t file, const std::string& rLoc, const std::string& rType,
+                            const detail::QuadratureRule& rRule) {
+    const std::vector<double>* ref = med_reference_coords(rType);
+    std::vector<std::array<double, 3>> corners;
+    int dim = 0;
+    const CellType ct = cell_type_from_name(rType);
+    if (!ref || !detail::reference_corner_coords(ct, corners, dim))
+        return false;
+    const std::size_t nnodes = static_cast<std::size_t>(cell_type_num_nodes(ct));
+    const auto d = static_cast<std::size_t>(dim);
+    if (ref->size() != nnodes * d)
+        return false;
+    std::vector<std::array<double, 3>> med_corners;
+    if (!med_reference_corners(rType, ref->data(), nnodes, dim, corners.size(), med_corners))
+        return false;
+    detail::ReferenceAffine map;
+    if (!detail::fit_reference_affine(corners, med_corners, dim, map))
+        return false;
+    const std::size_t nga = rRule.mPoints.size();
+    NDArray coo(DType::Float64, {nnodes * d});
+    NDArray gau(DType::Float64, {nga * d});
+    NDArray val(DType::Float64, {nga});
+    for (std::size_t c = 0; c < d; ++c)
+        for (std::size_t i = 0; i < nnodes; ++i)
+            coo.As<double>()[c * nnodes + i] = (*ref)[i * d + c];  // NOSONAR(cpp:S3519)
+    for (std::size_t i = 0; i < nga; ++i) {
+        const auto y = map.Apply(rRule.mPoints[i]);
+        for (std::size_t c = 0; c < d; ++c)
+            gau.As<double>()[c * nga + i] = y[c];  // NOSONAR(cpp:S3519)
+        val.As<double>()[i] =                      // NOSONAR(cpp:S3519)
+            (i < rRule.mWeights.size() ? rRule.mWeights[i] : 0.0) * map.mDetAbs;
+    }
+    h5::Hid gauss = h5::exists(file, "GAUSS") ? h5::open_group(file, "GAUSS")
+                                              : h5::create_group_crt(file, "GAUSS");
+    if (h5::exists(gauss, rLoc))
+        return true;  // a series step or a second field already wrote it
+    h5::Hid loc = h5::create_group_crt(gauss, rLoc);
+    h5::write_attr_int(loc, "DIM", dim);
+    h5::write_attr_int(loc, "GEO", med_geo_code(rType));
+    h5::write_attr_int(loc, "NBR", static_cast<std::int64_t>(nga));
+    write_attr_bytes(loc, "INM", "");
+    h5::write_dataset(loc, "COO", coo);
+    h5::write_dataset(loc, "GAU", gau);
+    h5::write_dataset(loc, "VAL", val);
+    return true;
+}
+
 // One "support" subgroup (NOE for nodal, MAI.<type> for a cell block):
-// GAU/PFL attrs, the default-profile subgroup with NBR/NGA/GAU/CO.
+// GAU/PFL attrs, the default-profile subgroup with NBR/NGA/GAU/CO. @p rLoc
+// names the support's Gauss localisation (empty: none).
 void write_cha_support(hid_t ts, const std::string& rSupportName, const NDArray& rData,
-                       std::int64_t Nga = 1) {
+                       std::int64_t Nga = 1, const std::string& rLoc = std::string()) {
     h5::Hid typ = h5::create_group_crt(ts, rSupportName);
-    write_attr_bytes(typ, "GAU", "");
+    write_attr_bytes(typ, "GAU", rLoc);
     write_attr_bytes(typ, "PFL", kProfile);
     h5::Hid profile = h5::create_group_crt(typ, kProfile);
     const std::size_t n_entities = detail::rows(rData);
     h5::write_attr_int(profile, "NBR", static_cast<std::int64_t>(n_entities));
     h5::write_attr_int(profile, "NGA", Nga);
-    write_attr_bytes(profile, "GAU", "");
+    write_attr_bytes(profile, "GAU", rLoc);
     NDArray widened = med_field_widen(rData);
     if (Nga > 1) {
         const std::size_t total_cols = detail::cols(widened);
@@ -191704,6 +193377,43 @@ void write_cha_nodal_field(hid_t cha, const std::string& rMeshName, const std::s
     write_cha_support(ts, "NOE", rData);
 }
 
+// The first @p Groups groups of @p Width columns of a 2-D array, group `j` of
+// the result taken from group `(*pPerm)[j]` (MED's ELNO node reorders; null
+// keeps the order), as Float64.
+NDArray med_permute_ip_groups(const NDArray& rA, std::size_t Groups, std::size_t Width,
+                              const std::vector<int>* pPerm) {
+    const std::size_t n = detail::rows(rA);
+    const std::size_t k = detail::cols(rA);
+    const std::size_t cols = Groups * Width;
+    NDArray out(DType::Float64, {n, cols});
+    double* d = out.As<double>();
+    for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t j = 0; j < Groups; ++j) {
+            const std::size_t src = pPerm ? static_cast<std::size_t>((*pPerm)[j]) : j;
+            for (std::size_t c = 0; c < Width; ++c) {
+                const std::size_t col = src * Width + c;
+                d[r * cols + j * Width + c] =  // NOSONAR(cpp:S3519)
+                    col < k ? detail::read_double(rA, r * k + col)
+                            : std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+    return out;
+}
+
+// The first @p Cols columns of a 2-D array (as Float64 when they are not all of it).
+NDArray med_leading_columns(const NDArray& rA, std::size_t Cols) {
+    const std::size_t n = detail::rows(rA);
+    const std::size_t k = detail::cols(rA);
+    if (Cols >= k)
+        return rA;
+    NDArray out(DType::Float64, {n, Cols});
+    double* d = out.As<double>();
+    for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t c = 0; c < Cols; ++c)
+            d[r * Cols + c] = detail::read_double(rA, r * k + c);  // NOSONAR(cpp:S3519)
+    return out;
+}
+
 void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::string& rName,
                           const Mesh& rMesh, const std::string& rDiskName) {
     // The type/component count come from the first block that actually has
@@ -191728,6 +193438,8 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
         static_cast<std::size_t>(ip.mPoints) * static_cast<std::size_t>(ip.mWidth) == ncomponents) {
         nga = ip.mPoints;
         header_components = static_cast<std::size_t>(ip.mWidth);
+        // Per-point data is regrouped (node reorder, per-type counts) as Float64.
+        dt = DType::Float64;
     }
 
     // Group blocks by MED type first: two blocks of the same type share one
@@ -191756,13 +193468,53 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
             contributing.push_back(med_type);
     }
 
-    h5::Hid ts =
-        write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
-                               /*IsNodal=*/false, contributing, med_declared_unit(rMesh, rName));
+    // Element-nodal data (rule 0: one value per cell node, in connectivity
+    // order) is MED's ELNO: a NOE.<type> support, values in MED's node order.
+    const bool elno = nga > 1 && ip.mRuleId == 0;
+    h5::Hid ts = write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
+                                        /*IsNodal=*/false, contributing,
+                                        med_declared_unit(rMesh, rName), elno);
 
-    for (const std::string& med_type : contributing)
-        write_cha_support(ts, "MAI." + med_type,
-                          med_concat_cell_data_rows(rMesh, rName, by_type[med_type]), nga);
+    // Gauss-point data names its localisation when the points are known (a
+    // `meshio:ip_coords:` rule or an exactness order): a reader then knows
+    // where each value sits, not only how many there are.
+    h5::Hid file;
+    if (nga > 1)
+        file = h5::Hid(H5Iget_file_id(cha), H5Fclose);
+    for (const std::string& med_type : contributing) {
+        std::string loc;
+        std::int64_t type_nga = nga;
+        NDArray rows = med_concat_cell_data_rows(rMesh, rName, by_type[med_type]);
+        if (elno) {
+            const auto cb = rMesh.Cells(by_type[med_type].front());
+            const std::size_t npc = cb.NodesPerCell();
+            if (npc > static_cast<std::size_t>(nga))
+                throw WriteError("MED: element-nodal field '" + rName + "' holds " +
+                                 std::to_string(nga) + " values per cell; a " +
+                                 std::string(cb.Type()) + " has " + std::to_string(npc) + " nodes");
+            rows = med_permute_ip_groups(rows, npc, header_components,
+                                         med_node_perm(std::string(cb.Type()), npc, false));
+            write_cha_support(ts, "NOE." + med_type, rows, static_cast<std::int64_t>(npc));
+            continue;
+        }
+        if (nga > 1) {
+            const std::string& mtype = rMesh.Cells(by_type[med_type].front()).Type();
+            detail::QuadratureRule rule;
+            if (detail::resolve_ip_quadrature(rMesh, rName, cell_type_from_name(mtype), ip, rule)) {
+                const std::string candidate = rDiskName.substr(0, 56) + "_" + med_type;
+                if (med_write_localization(file, candidate, mtype, rule)) {
+                    loc = candidate;
+                    type_nga = static_cast<std::int64_t>(rule.mPoints.size());
+                }
+            }
+            // A type with fewer points than the field's layout (a mixed-type
+            // field, NaN-padded) writes its own: MED sizes a support by its NGA.
+            if (type_nga < nga)
+                rows = med_leading_columns(rows,
+                                           static_cast<std::size_t>(type_nga) * header_components);
+        }
+        write_cha_support(ts, "MAI." + med_type, rows, type_nga, loc);
+    }
 }
 
 // ---- families (point/cell tags) ----
@@ -192374,6 +194126,12 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         bool field_is_elno = false;
         bool has_first_ct = false;
         CellType first_ct = CellType::Vertex;
+        struct LocRule {
+            std::string mType;
+            detail::QuadratureRule mRule;
+            int mDim;
+        };
+        std::vector<LocRule> loc_rules;
         for (const std::string& supp : supports) {
             const bool is_mai = (supp.rfind("MAI.", 0) == 0);
             const bool is_noe_el = (supp.rfind("NOE.", 0) == 0);
@@ -192400,8 +194158,30 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
                                                  &block_nga);
             if (block_nga > field_nga)
                 field_nga = block_nga;
-            if (is_noe_el)
+            if (is_noe_el) {
                 field_is_elno = true;
+                // ELNO values are in MED's node order: bring them to meshio++'s.
+                const auto cb = rMesh.Cells(b);
+                const std::size_t npc = cb.NodesPerCell();
+                if (static_cast<std::size_t>(block_nga) == npc)
+                    per_block[b] = med_permute_ip_groups(
+                        per_block[b], npc, static_cast<std::size_t>(ncomponents),
+                        med_node_perm(std::string(cb.Type()), npc, true));
+            }
+            // A named Gauss localisation: where the block's points sit.
+            const std::string loc_name = read_attr_bytes(grp, "GAU");
+            if (is_mai && block_nga > 1 && !loc_name.empty()) {
+                const std::string& mtype = rMesh.Cells(b).Type();
+                detail::QuadratureRule rule;
+                int rule_dim = 0;
+                std::string why;
+                if (med_read_localization(file, loc_name, mtype,
+                                          static_cast<std::size_t>(block_nga), rule, rule_dim, why))
+                    loc_rules.push_back({mtype, std::move(rule), rule_dim});
+                else
+                    log::warn("MED: field '{}': Gauss localisation '{}' not carried ({})",
+                              field_name, loc_name, why);
+            }
             if (!has_first_ct) {
                 first_ct = cell_type_from_name(rMesh.Cells(b).Type());
                 has_first_ct = true;
@@ -192426,12 +194206,38 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
                                                  : std::vector<std::size_t>{ncells};
             per_block[b] = NDArray(DType::Float64, shape);
         }
+        // A block with fewer Gauss points than the field's largest (hexahedra
+        // and tetrahedra in one field) is NaN-padded to the field's layout,
+        // as `points_to_ip` lays such a field out; its own count stays in its
+        // localisation.
+        if (field_nga > 1) {
+            const std::size_t want =
+                static_cast<std::size_t>(field_nga) * static_cast<std::size_t>(ncomponents);
+            for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                const NDArray& a = per_block[b];
+                const std::size_t have = detail::cols(a);
+                if (!filled[b] || have >= want)
+                    continue;
+                const std::size_t n = detail::rows(a);
+                NDArray padded(DType::Float64, {n, want});
+                double* d = padded.As<double>();
+                std::fill_n(d, padded.Size(), std::numeric_limits<double>::quiet_NaN());
+                for (std::size_t r = 0; r < n; ++r)
+                    for (std::size_t c = 0; c < have; ++c)
+                        d[r * want + c] =
+                            detail::read_double(a, r * have + c);  // NOSONAR(cpp:S3519)
+                per_block[b] = std::move(padded);
+            }
+        }
         rMesh.AddCellData(field_name, std::move(per_block));
         if (field_nga > 1 || field_is_elno) {
             const std::int64_t rule_id =
                 field_is_elno ? 0
                               : (has_first_ct ? detail::infer_ip_rule_id(first_ct, field_nga) : -1);
             detail::set_ip_layout(rMesh, field_name, field_nga, ncomponents, rule_id);
+            for (const LocRule& lr : loc_rules)
+                detail::set_ip_rule(rMesh, field_name, lr.mType, lr.mRule.mPoints,
+                                    lr.mRule.mWeights, lr.mDim);
         }
     }
 }
@@ -236749,6 +238555,7 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
 #include <limits>
 #include <map>
 #include <sstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -237281,6 +239088,19 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         if (!blocks.empty())
             mesh.AddCellData(name, std::move(blocks));
     }
+    // Data on the facets of the topology's cells (roadmap 8.4): faces of a volume topology,
+    // edges of a face topology carry meshio:side_of.
+    std::set<std::size_t> facet_blocks;
+    if (!vol_blocks.empty() && !face_data.empty())
+        for (std::size_t b = 0; b < face_blocks.size(); ++b)
+            facet_blocks.insert(vol_blocks.size() + b);
+    if (vol_blocks.empty() && !face_blocks.empty() && !edge_data.empty() && num_edges > 0)
+        facet_blocks.insert(face_blocks.size());
+    if (const std::size_t missing = detail::attach_side_of(mesh, facet_blocks))
+        log::warn(
+            "ugrid_nc: {} face(s) or edge(s) carrying data bound no cell; their "
+            "meshio:side_of is (-1, -1).",
+            missing);
     return mesh;
 }
 
@@ -283876,40 +285696,45 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
             const std::size_t npc = cb.NodesPerCell();
             const CellType ct = cell_type_from_name(cb.Type());
 
-            // Determine extrapolation strategy for this block.
-            bool is_elno = (layout.mRuleId == 0 && n_ip == npc);
+            // Determine extrapolation strategy for this block. A block of a
+            // mixed-type field holds its own count of points, NaN-padded to the
+            // field's largest: its node count for element-nodal data, its rule's
+            // for Gauss points.
+            const bool is_elno = (layout.mRuleId == 0 && npc <= n_ip);
+            std::size_t n_ip_b = is_elno ? npc : n_ip;
             bool has_extrap = false;
             std::vector<double> extrap;
 
             if (!is_elno) {
                 detail::QuadratureRule rule;
                 if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule)) {
-                    std::vector<double> M(n_ip * npc, 0.0);
+                    n_ip_b = rule.mPoints.size();
+                    std::vector<double> shape_rows(n_ip_b * npc, 0.0);
                     bool ok = true;
                     std::vector<double> N;
                     std::vector<std::array<double, 3>> dN;
-                    for (std::size_t q = 0; q < n_ip; ++q) {
+                    for (std::size_t q = 0; q < n_ip_b; ++q) {
                         if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, dN) ||
                             N.size() != npc) {
                             ok = false;
                             break;
                         }
                         for (std::size_t j = 0; j < npc; ++j)
-                            M[q * npc + j] = N[j];
+                            shape_rows[q * npc + j] = N[j];
                     }
                     if (ok)
-                        has_extrap = ip_build_extrapolation_matrix(M, n_ip, npc, extrap);
+                        has_extrap = ip_build_extrapolation_matrix(shape_rows, n_ip_b, npc, extrap);
                 }
             }
 
             const NDArray& conn = cb.Conn();
-            std::vector<double> ip_vals(n_ip, 0.0);
+            std::vector<double> ip_vals(n_ip_b, 0.0);
             for (std::size_t r = 0; r < n_cells; ++r) {
                 for (std::size_t c = 0; c < width; ++c) {
                     bool all_finite = true;
                     double mean = 0.0;
                     std::size_t n_fin = 0;
-                    for (std::size_t q = 0; q < n_ip; ++q) {
+                    for (std::size_t q = 0; q < n_ip_b; ++q) {
                         const double v = detail::read_double(arr, r * total_cols + q * width + c);
                         ip_vals[q] = v;
                         if (std::isfinite(v)) {
@@ -283932,8 +285757,8 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                             v_node = std::isfinite(ip_vals[j]) ? ip_vals[j] : mean;
                         } else if (has_extrap && all_finite) {
                             double s = 0.0;
-                            for (std::size_t q = 0; q < n_ip; ++q)
-                                s += extrap[j * n_ip + q] * ip_vals[q];
+                            for (std::size_t q = 0; q < n_ip_b; ++q)
+                                s += extrap[j * n_ip_b + q] * ip_vals[q];
                             v_node = s;
                         }
                         accum[static_cast<std::size_t>(node) * width + c] += v_node;
@@ -284001,18 +285826,20 @@ IpOpResult ip_to_cells(const Mesh& rMesh, const IpToCellsOptions& rOptions) {
                 const std::size_t total_cols = detail::cols(arr);
                 if (detail::rows(arr) == n_cells && total_cols >= n_ip * width) {
                     const CellType ct = cell_type_from_name(cb.Type());
+                    std::size_t n_ip_b = n_ip;
                     std::vector<double> weights(n_ip, 1.0);
                     detail::QuadratureRule rule;
                     if (detail::resolve_ip_quadrature(rMesh, name, ct, layout, rule) &&
-                        rule.mWeights.size() == n_ip) {
+                        !rule.mWeights.empty() && rule.mWeights.size() == rule.mPoints.size()) {
                         weights = rule.mWeights;
+                        n_ip_b = rule.mWeights.size();
                     }
 
                     for (std::size_t r = 0; r < n_cells; ++r) {
                         for (std::size_t c = 0; c < width; ++c) {
                             double wsum = 0.0;
                             double vsum = 0.0;
-                            for (std::size_t q = 0; q < n_ip; ++q) {
+                            for (std::size_t q = 0; q < n_ip_b; ++q) {
                                 const double v =
                                     detail::read_double(arr, r * total_cols + q * width + c);
                                 if (std::isfinite(v)) {
@@ -329271,40 +331098,41 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
     for (std::size_t b = 0; b < nblocks; ++b)
         bases[b + 1] = bases[b] + static_cast<std::int64_t>(rMesh.Cells(b).NumCells());
 
-    // Identify which blocks are materialized side blocks (all rows have side_of >= 0).
+    // A materialized side block has at least one row with a valid owner; a row left
+    // `(-1, -1)` (a facet no cell owns) is skipped.
     std::vector<bool> is_side_block(nblocks, false);
     for (std::size_t b = 0; b < nblocks && b < rMesh.CellDataNumBlocks(kSideOfName); ++b) {
         const NDArray& so = rMesh.CellData(kSideOfName, b);
-        if (so.Shape().size() == 2 && so.Shape()[1] == 2 && so.Shape()[0] > 0) {
-            const detail::Int64View v(so);
-            if (v[0] >= 0 && v[1] >= 0)
-                is_side_block[b] = true;
-        }
+        if (so.Shape().size() != 2 || so.Shape()[1] != 2)
+            continue;
+        const detail::Int64View v(so);
+        for (std::size_t i = 0; i < so.Shape()[0] && !is_side_block[b]; ++i)
+            is_side_block[b] = v[2 * i] >= 0 && v[2 * i + 1] >= 0;
     }
 
-    // Map each side block to its region name (from a matching Cell region, or option, or default).
-    std::vector<std::string> block_region(nblocks);
-    for (std::size_t b = 0; b < nblocks; ++b) {
-        if (!is_side_block[b])
+    // Each facet row joins the side region of every `Cell` region holding it, in region
+    // order; a row no `Cell` region holds goes to the option's name, else `sides_<block>`.
+    std::unordered_map<std::int64_t, std::vector<std::size_t>> row_regions;
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+        const Region& reg = rMesh.Region(r);
+        if (reg.mKind != RegionKind::Cell)
             continue;
-        std::string found;
-        const std::int64_t bstart = bases[b];
-        const std::int64_t bend = bases[b + 1];
-        for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
-            const Region& reg = rMesh.Region(r);
-            if (reg.mKind != RegionKind::Cell || reg.NumEntries() == 0)
+        const std::int64_t* e = reg.Entries();
+        for (std::size_t k = 0; k < reg.NumEntries(); ++k) {
+            const auto it = std::upper_bound(bases.begin(), bases.end(), e[k]);
+            if (e[k] < 0 || it == bases.begin() || it == bases.end())
                 continue;
-            const std::int64_t* e = reg.Entries();
-            if (e[0] >= bstart && e[0] < bend) {
-                found = reg.mName;
-                break;
-            }
+            const auto b = static_cast<std::size_t>(it - bases.begin() - 1);
+            if (!is_side_block[b])
+                continue;
+            auto& regs = row_regions[e[k]];
+            if (regs.empty() || regs.back() != r)
+                regs.push_back(r);
         }
-        if (found.empty())
-            found = rOptions.mRegionName.empty() ? ("sides_" + std::to_string(b))
-                                                 : rOptions.mRegionName;
-        block_region[b] = found;
     }
+    auto default_region = [&](std::size_t B) {
+        return rOptions.mRegionName.empty() ? ("sides_" + std::to_string(B)) : rOptions.mRegionName;
+    };
 
     // Build output mesh (optionally dropping facet blocks).
     Mesh out;
@@ -329349,37 +331177,59 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
         out.AddRegion(reg);
     }
 
-    // Emit Side regions and `exodus:sset:<region>:<var>` arrays from side blocks.
+    // Emit Side regions and `exodus:sset:<region>:<var>` arrays from side blocks: each
+    // region's facets as (block, row) sources, then one value per facet for every scalar
+    // cell array finite on at least one of them (NaN where a block lacks it).
+    struct SideSource {
+        std::size_t mBlock;
+        std::size_t mRow;
+    };
     std::map<std::string, std::vector<std::pair<std::int64_t, std::int64_t>>> side_entries;
-    std::map<std::string, std::map<std::string, std::vector<double>>> side_vars;
+    std::map<std::string, std::vector<SideSource>> side_sources;
     for (std::size_t b = 0; b < nblocks; ++b) {
         if (!is_side_block[b])
             continue;
-        const std::string& rname = block_region[b];
         const NDArray& so = rMesh.CellData(kSideOfName, b);
         const detail::Int64View v(so);
         const std::size_t nf = so.Shape()[0];
-        auto& pairs = side_entries[rname];
         for (std::size_t i = 0; i < nf; ++i) {
-            pairs.emplace_back(v[2 * i], v[2 * i + 1]);
+            if (v[2 * i] < 0 || v[2 * i + 1] < 0)
+                continue;
             ++res.mNumSides;
+            const std::pair<std::int64_t, std::int64_t> pair(v[2 * i], v[2 * i + 1]);
+            const auto rit = row_regions.find(bases[b] + static_cast<std::int64_t>(i));
+            if (rit == row_regions.end()) {
+                const std::string rname = default_region(b);
+                side_entries[rname].push_back(pair);
+                side_sources[rname].push_back({b, i});
+                continue;
+            }
+            for (const std::size_t r : rit->second) {
+                const std::string& rname = rMesh.Region(r).mName;
+                side_entries[rname].push_back(pair);
+                side_sources[rname].push_back({b, i});
+            }
         }
+    }
+    std::map<std::string, std::map<std::string, std::vector<double>>> side_vars;
+    for (const auto& [rname, sources] : side_sources) {
         for (const std::string& cname : rMesh.CellDataNames()) {
-            if (cname == kSideOfName || b >= rMesh.CellDataNumBlocks(cname))
+            if (cname == kSideOfName)
                 continue;
-            const NDArray& arr = rMesh.CellData(cname, b);
-            if (data_num_components(arr) != 1 || arr.Size() != nf)
-                continue;
-            const detail::DoubleView dv(arr);
+            std::vector<double> vals(sources.size(), std::numeric_limits<double>::quiet_NaN());
             bool any_finite = false;
-            for (std::size_t i = 0; i < nf; ++i)
-                if (std::isfinite(dv[i]))
-                    any_finite = true;
-            if (!any_finite)
-                continue;
-            auto& dst = side_vars[rname][cname];
-            for (std::size_t i = 0; i < nf; ++i)
-                dst.push_back(dv[i]);
+            for (std::size_t k = 0; k < sources.size(); ++k) {
+                const std::size_t b = sources[k].mBlock;
+                if (b >= rMesh.CellDataNumBlocks(cname))
+                    continue;
+                const NDArray& arr = rMesh.CellData(cname, b);
+                if (data_num_components(arr) != 1 || arr.Size() != rMesh.Cells(b).NumCells())
+                    continue;
+                vals[k] = detail::DoubleView(arr)[sources[k].mRow];
+                any_finite = any_finite || std::isfinite(vals[k]);
+            }
+            if (any_finite)
+                side_vars[rname][cname] = std::move(vals);
         }
     }
 
@@ -329404,7 +331254,7 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
                 NDArray fv(DType::Float64, {order.size()});
                 double* fp = fv.As<double>();
                 for (std::size_t i = 0; i < order.size(); ++i)
-                    fp[i] = order[i] < vals.size() ? vals[order[i]] : 0.0;
+                    fp[i] = vals[order[i]];
                 out.AddFieldData("exodus:sset:" + rname + ":" + vname, std::move(fv));
             }
         }

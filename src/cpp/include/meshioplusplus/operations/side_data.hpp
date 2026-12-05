@@ -57,7 +57,8 @@ struct SidesToCellsResult {
 
 /// Options for `cells_to_sides`.
 struct CellsToSidesOptions {
-    /// Optional region name override when a facet block has no matching `Cell` region.
+    /// Side region name for facet rows no `Cell` region holds (default `sides_<block>`); a row
+    /// a `Cell` region holds joins that region's side region (every such region).
     std::string mRegionName;
     /// If true, remove the materialized `meshio:side_of` facet blocks from the output mesh.
     bool mDropFacetBlocks = false;

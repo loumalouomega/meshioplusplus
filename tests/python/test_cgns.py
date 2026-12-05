@@ -975,3 +975,103 @@ def test_boundary_conditions_are_written_back_as_bc_t(tmp_path, write):
     assert regions["wall_pts"].entries.tolist() == [0, 1]
     assert bytes(back.field_data["cgns:bc_type:inlet"]) == b"BCInflow"
     assert bytes(back.field_data["cgns:bc_type:wall_pts"]) == b"BCWall"
+
+
+def _family_bc_mesh():
+    from meshioplusplus._regions import Region
+
+    mesh = meshioplusplus.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1.0]]),
+        [("tetra", [[0, 1, 2, 3]]), ("triangle", [[0, 2, 1], [0, 1, 3]])],
+    )
+    mesh.regions = [
+        Region("vol", "cell", np.array([0])),  # no dimension of its own
+        Region("pts", "point", np.array([0, 1]), dim=0, tag=3),
+        Region("farfield", "cell", np.array([1]), dim=2),
+        Region("fam/inlet", "cell", np.array([2]), dim=2),
+    ]
+    mesh.field_data = {
+        "cgns:bc_type:farfield": np.frombuffer(b"FamilySpecified", np.uint8).copy(),
+        "cgns:bc_type:fam/inlet": np.frombuffer(b"BCInflow", np.uint8).copy(),
+    }
+    return mesh
+
+
+@pytest.mark.skipif(
+    shutil.which("cgnscheck") is None,
+    reason="cgnscheck (cgnslib) not on PATH",
+)
+@pytest.mark.parametrize("write", _bc_writers())
+def test_cgnscheck_accepts_our_regions_and_family_bcs(tmp_path, write):
+    """A region with no dimension of its own and a point region still carry a valid
+    `RegionCellDimension`, their tag and dimension sit in a `UserDefinedData_t` (not
+    in region data arrays, which must hold one value per entry), and a
+    `FamilySpecified` BC names its family. cgnscheck still warns on the nested
+    family's BC: it compares bare names, so it cannot resolve a `/Base/fam/inlet`
+    path, and it recommends `FamilySpecified` whenever a BC names a family."""
+    p = tmp_path / "regions.cgns"
+    write(p, _family_bc_mesh())
+    r = subprocess.run(
+        ["cgnscheck", "-w3", str(p)], capture_output=True, text=True, check=False
+    )
+    lines = (r.stdout + r.stderr).splitlines()
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    assert not [ln for ln in lines if "ERROR" in ln.upper()], lines
+    assert not [ln for ln in lines if "no family name is given" in ln], lines
+    assert not [ln for ln in lines if '"farfield" not found' in ln], lines
+
+
+@pytest.mark.parametrize("write", _bc_writers())
+def test_region_metadata_and_family_bcs_round_trip(tmp_path, write):
+    h5py = pytest.importorskip("h5py")
+    p = tmp_path / "regions.cgns"
+    mesh = _family_bc_mesh()
+    write(p, mesh)
+    with h5py.File(p, "r") as f:
+        zone = f["Base/Zone1"]
+        # RegionCellDimension: the cells' own (a tetra) and the zone's for points.
+        assert zone["vol/ data"][()].tolist() == [3]
+        assert zone["pts/ data"][()].tolist() == [3]
+        assert zone["pts/meshio"].attrs["label"].tobytes().rstrip(b"\0") == (
+            b"UserDefinedData_t"
+        )
+        assert zone["pts/meshio/RegionDim/ data"][()].tolist() == [0]
+        assert zone["pts/meshio/RegionTag/ data"][()].tolist() == [3]
+        assert "RegionTag" not in zone["pts"]
+        family = zone["ZoneBC/farfield/FamilyName/ data"][()].tobytes()
+        assert family == b"farfield"
+        assert "farfield" in f["Base"]
+    readers = [_cgns.read] + ([_core.cgns_read] if _HAS_HDF5 else [])
+    for read in readers:
+        back = read(str(p))
+        rows = _region_rows(back)
+        assert ("vol", "cell", [0], -1, -1) in rows
+        assert ("pts", "point", [0, 1], 0, 3) in rows
+        names = {r.name for r in back.regions}
+        assert {"farfield", "fam/inlet"} <= names
+        assert bytes(back.field_data["cgns:bc_type:farfield"]) == b"FamilySpecified"
+
+
+def test_regions_of_the_earlier_layout_are_still_read(tmp_path):
+    """Files up to v20.2.0 hold the tag and name directly under the ZoneSubRegion_t
+    and its dimension as the node value."""
+    h5py = pytest.importorskip("h5py")
+    p = tmp_path / "old.cgns"
+    _cgns.write(str(p), _regions_mesh())
+    with h5py.File(p, "r+") as f:
+        zone = f["Base/Zone1"]
+        for name in [n for n in zone if zone[n].attrs.get("label") is not None]:
+            node = zone[name]
+            if node.attrs["label"].tobytes().rstrip(b"\0") != b"ZoneSubRegion_t":
+                continue
+            meta = node["meshio"]
+            dim = meta["RegionDim/ data"][()]
+            for key in ("RegionTag", "RegionName"):
+                if key in meta:
+                    f.copy(meta[key], node, key)
+            del node["meshio"]
+            del node[" data"]
+            node.create_dataset(" data", data=dim)
+    readers = [_cgns.read] + ([_core.cgns_read] if _HAS_HDF5 else [])
+    for read in readers:
+        assert _region_rows(read(str(p))) == _region_rows(_regions_mesh())

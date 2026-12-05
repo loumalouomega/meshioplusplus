@@ -25,6 +25,7 @@
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
 
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1108,7 +1109,7 @@ TEST(CgnsMll, TransientReadSelectsOneStepByFlowSolutionPointers) {
     ptrs.replace(32, 13, "FlowSolution2");
     cgsize_t dim2[2] = {32, 2};
     ASSERT_EQ(cg_array_write("FlowSolutionPointers", CGNS_ENUMV(Character), 2, dim2, ptrs.data()),
-             CG_OK);
+              CG_OK);
     ASSERT_EQ(cg_close(fn), CG_OK);
 
     // Metadata: two steps, native (no full read), no point/cell decode needed.
@@ -1214,7 +1215,6 @@ TEST(CgnsMll, ZonesAreReadInNameOrderWhateverTheirCreationOrder) {
 
 #endif  // MESHIOPLUSPLUS_HAS_CGNSLIB
 
-
 // --------------------------------------------------------------------------
 // NGON_n / NFACE_n -- polyhedral cells, hand-rolled in both directions
 // --------------------------------------------------------------------------
@@ -1224,22 +1224,16 @@ namespace {
 // Unit cube as a polyhedron block, faces wound outward.
 meshioplusplus::Mesh cgns_poly_cube() {
     meshioplusplus::Mesh m;
-    m.AssignPoints(mt::points_from({{0, 0, 0},
-                                    {1, 0, 0},
-                                    {1, 1, 0},
-                                    {0, 1, 0},
-                                    {0, 0, 1},
-                                    {1, 0, 1},
-                                    {1, 1, 1},
-                                    {0, 1, 1}}));
+    m.AssignPoints(mt::points_from(
+        {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}));
     m.AddPolyhedronBlock("polyhedron8", {{{
-                                             {0, 3, 2, 1},
-                                             {4, 5, 6, 7},
-                                             {0, 1, 5, 4},
-                                             {2, 3, 7, 6},
-                                             {1, 2, 6, 5},
-                                             {0, 4, 7, 3},
-                                         }}});
+                                            {0, 3, 2, 1},
+                                            {4, 5, 6, 7},
+                                            {0, 1, 5, 4},
+                                            {2, 3, 7, 6},
+                                            {1, 2, 6, 5},
+                                            {0, 4, 7, 3},
+                                        }}});
     return m;
 }
 
@@ -1300,23 +1294,23 @@ TEST(CgnsPoly, TheSharedNgonFacePoolIsNotEmittedAsCells) {
                                     {2, 0, 1}}));
     // Two cubes sharing the plane x = 1, so one face is genuinely internal.
     m.AddPolyhedronBlock("polyhedron8", {{
-                                             {
-                                                 {0, 3, 2, 1},
-                                                 {4, 5, 6, 7},
-                                                 {0, 1, 5, 4},
-                                                 {2, 3, 7, 6},
-                                                 {1, 2, 6, 5},
-                                                 {0, 4, 7, 3},
-                                             },
-                                             {
-                                                 {1, 2, 9, 8},
-                                                 {5, 11, 10, 6},
-                                                 {1, 8, 11, 5},
-                                                 {2, 6, 10, 9},
-                                                 {8, 9, 10, 11},
-                                                 {1, 5, 6, 2},
-                                             },
-                                         }});
+                                            {
+                                                {0, 3, 2, 1},
+                                                {4, 5, 6, 7},
+                                                {0, 1, 5, 4},
+                                                {2, 3, 7, 6},
+                                                {1, 2, 6, 5},
+                                                {0, 4, 7, 3},
+                                            },
+                                            {
+                                                {1, 2, 9, 8},
+                                                {5, 11, 10, 6},
+                                                {1, 8, 11, 5},
+                                                {2, 6, 10, 9},
+                                                {8, 9, 10, 11},
+                                                {1, 5, 6, 2},
+                                            },
+                                        }});
     std::string p = mt::temp_path(".cgns");
     meshioplusplus::write_cgns(p, m, -1);
 
@@ -1355,13 +1349,13 @@ TEST(CgnsPoly, AHexahedronAndAPolyhedronCoexistInOneFile) {
                                     {2, 0, 1}}));
     m.AddCellBlock("hexahedron", mt::conn_from({{0, 1, 2, 3, 4, 5, 6, 7}}));
     m.AddPolyhedronBlock("polyhedron8", {{{
-                                             {1, 2, 9, 8},
-                                             {5, 11, 10, 6},
-                                             {1, 8, 11, 5},
-                                             {2, 6, 10, 9},
-                                             {8, 9, 10, 11},
-                                             {1, 5, 6, 2},
-                                         }}});
+                                            {1, 2, 9, 8},
+                                            {5, 11, 10, 6},
+                                            {1, 8, 11, 5},
+                                            {2, 6, 10, 9},
+                                            {8, 9, 10, 11},
+                                            {1, 5, 6, 2},
+                                        }}});
     std::string p = mt::temp_path(".cgns");
     meshioplusplus::write_cgns(p, m, -1);
 
@@ -1408,7 +1402,6 @@ TEST(CgnsPoly, A3xLayoutSectionIsRefusedByName) {
     std::error_code ec;
     std::filesystem::remove(p, ec);
 }
-
 
 // The declared CGNSLibraryVersion is load-bearing for a face-based file, not
 // cosmetic: BELOW 4.0 cgnslib reads NGON_n/NFACE_n with the 3.x inline-length
@@ -1469,6 +1462,119 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
     EXPECT_EQ(back.FieldData("cgns:bc_type:inlet").Size(), type.size());
     ASSERT_TRUE(back.HasRegion("inlet"));
     std::filesystem::remove(path);
+}
+
+// A region's ZoneSubRegion value is a valid RegionCellDimension (cgnscheck rejects -1), its
+// tag and own dimension sit in a `meshio` UserDefinedData_t, and a FamilySpecified BC names
+// its family (cgnscheck warns without one).
+TEST(Cgns, RegionMetadataAndFamilySpecifiedBcsAreValidCgns) {
+    using meshioplusplus::NDArray;
+    using meshioplusplus::Region;
+    using meshioplusplus::RegionKind;
+    meshioplusplus::Mesh mesh =
+        mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "tetra", {{0, 1, 2, 3}});
+    mesh.AddCellBlock("triangle", mt::conn_from({{0, 2, 1}}));
+    auto ids = [](std::initializer_list<std::int64_t> rValues) {
+        NDArray a(meshioplusplus::DType::Int64, {rValues.size()});
+        std::copy(rValues.begin(), rValues.end(), a.As<std::int64_t>());
+        return a;
+    };
+    mesh.AddRegion(Region("vol", RegionKind::Cell, -1, -1, ids({0})));
+    mesh.AddRegion(Region("pts", RegionKind::Point, 0, 3, ids({0, 1})));
+    mesh.AddRegion(Region("farfield", RegionKind::Cell, 2, -1, ids({1})));
+    const std::string type = "FamilySpecified";
+    NDArray chars(meshioplusplus::DType::UInt8, {type.size()});
+    std::memcpy(chars.Data(), type.data(), type.size());
+    mesh.AddFieldData("cgns:bc_type:farfield", std::move(chars));
+    const std::string path = mt::temp_path(".cgns");
+    meshioplusplus::write_cgns(path, mesh, 4);
+    {
+        namespace h5 = meshioplusplus::h5;
+        h5::Hid f = h5::open_file_read(path);
+        auto first_int = [&](const char* pPath) {
+            h5::Hid g = h5::open_group(f, pPath);
+            const NDArray v = h5::read_dataset(g, " data");
+            return meshioplusplus::detail::read_int(v, 0);
+        };
+        EXPECT_EQ(first_int("Base/Zone1/vol"), 3);  // the tetra's dimension
+        EXPECT_EQ(first_int("Base/Zone1/pts"), 3);  // a point region takes the zone's
+        EXPECT_EQ(first_int("Base/Zone1/pts/meshio/RegionDim"), 0);
+        EXPECT_EQ(first_int("Base/Zone1/pts/meshio/RegionTag"), 3);
+        EXPECT_EQ(first_int("Base/Zone1/vol/meshio/RegionDim"), -1);
+        EXPECT_FALSE(h5::exists(f, "Base/Zone1/pts/RegionTag"));
+        EXPECT_TRUE(h5::exists(f, "Base/Zone1/ZoneBC/farfield/FamilyName"));
+        EXPECT_TRUE(h5::exists(f, "Base/farfield"));
+    }
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    const meshioplusplus::Mesh back =
+        meshioplusplus::read_cgns_base(path, "Base", meshioplusplus::ReadOptions{});
+#else
+    const meshioplusplus::Mesh back = meshioplusplus::read_cgns(path);
+#endif
+    bool saw_pts = false, saw_vol = false;
+    for (std::size_t r = 0; r < back.NumRegions(); ++r) {
+        const Region& region = back.Region(r);
+        if (region.mName == "pts") {
+            saw_pts = true;
+            EXPECT_EQ(region.mDim, 0);
+            EXPECT_EQ(region.mTag, 3);
+        } else if (region.mName == "vol") {
+            saw_vol = true;
+            EXPECT_EQ(region.mDim, -1);
+        }
+    }
+    EXPECT_TRUE(saw_pts);
+    EXPECT_TRUE(saw_vol);
+    EXPECT_TRUE(back.HasRegion("farfield"));
+    std::filesystem::remove(path);
+}
+
+// Roadmap 8.5: families written by cgnslib 3.4 (tests/python/meshes/cgns/README.md): the zone
+// in Fluid, two BCs in Walls (merged), one in Inflow, and Unused, a family nothing is in.
+TEST(Cgns, FamiliesWrittenByCgnslibAreRegions) {
+    const std::filesystem::path input = std::filesystem::path(__FILE__).parent_path() / ".." /
+                                        "python" / "meshes" / "cgns" / "families_cgnslib.cgns";
+    if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
+        GTEST_SKIP() << "fixture missing or a Git LFS pointer";
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
+    auto entries = [&](const std::string& rName) {
+        std::vector<std::int64_t> out;
+        for (std::size_t r = 0; r < mesh.NumRegions(); ++r)
+            if (mesh.Region(r).mName == rName)
+                out.assign(mesh.Region(r).Entries(),
+                           mesh.Region(r).Entries() + mesh.Region(r).NumEntries());
+        return out;
+    };
+    EXPECT_EQ(entries("Fluid"), (std::vector<std::int64_t>{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(entries("Walls"), (std::vector<std::int64_t>{2, 3, 4}));
+    EXPECT_EQ(entries("Inflow"), (std::vector<std::int64_t>{5}));
+    ASSERT_TRUE(mesh.HasFieldData("meshio:tree"));
+}
+
+// Roadmap 8.4: a FaceCenter FlowSolution over a PointList and a BCDataSet_t, as cgnslib 3.4
+// wrote them (tests/python/meshes/cgns/README.md), land on their faces, which carry
+// meshio:side_of.
+TEST(Cgns, FacetDataWrittenByCgnslibLandsOnItsFaces) {
+    const std::filesystem::path input = std::filesystem::path(__FILE__).parent_path() / ".." /
+                                        "python" / "meshes" / "cgns" / "facet_data_cgnslib.cgns";
+    if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
+        GTEST_SKIP() << "fixture missing or a Git LFS pointer";
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
+    ASSERT_EQ(mesh.NumCellBlocks(), 2u);
+    ASSERT_EQ(std::string(mesh.Cells(1).Type()), "quad");
+    const meshioplusplus::NDArray& heat = mesh.CellData("HeatFlux", 1);
+    const meshioplusplus::NDArray& temp = mesh.CellData("Temperature", 1);
+    EXPECT_TRUE(std::isnan(read_double(heat, 0)));
+    EXPECT_DOUBLE_EQ(read_double(heat, 2), 50.0);
+    EXPECT_DOUBLE_EQ(read_double(heat, 3), 60.0);
+    EXPECT_DOUBLE_EQ(read_double(temp, 0), 300.0);
+    EXPECT_DOUBLE_EQ(read_double(temp, 1), 310.0);
+    EXPECT_TRUE(std::isnan(read_double(temp, 2)));
+    const meshioplusplus::NDArray& side_of = mesh.CellData("meshio:side_of", 1);
+    const std::int64_t expect[8] = {0, 4, 1, 4, 0, 5, 1, 5};
+    for (std::size_t i = 0; i < 8; ++i)
+        EXPECT_EQ(meshioplusplus::detail::read_int(side_of, i), expect[i]) << i;
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.CellData("meshio:side_of", 0), 0), -1);
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

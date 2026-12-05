@@ -329,40 +329,41 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
     for (std::size_t b = 0; b < nblocks; ++b)
         bases[b + 1] = bases[b] + static_cast<std::int64_t>(rMesh.Cells(b).NumCells());
 
-    // Identify which blocks are materialized side blocks (all rows have side_of >= 0).
+    // A materialized side block has at least one row with a valid owner; a row left
+    // `(-1, -1)` (a facet no cell owns) is skipped.
     std::vector<bool> is_side_block(nblocks, false);
     for (std::size_t b = 0; b < nblocks && b < rMesh.CellDataNumBlocks(kSideOfName); ++b) {
         const NDArray& so = rMesh.CellData(kSideOfName, b);
-        if (so.Shape().size() == 2 && so.Shape()[1] == 2 && so.Shape()[0] > 0) {
-            const detail::Int64View v(so);
-            if (v[0] >= 0 && v[1] >= 0)
-                is_side_block[b] = true;
-        }
+        if (so.Shape().size() != 2 || so.Shape()[1] != 2)
+            continue;
+        const detail::Int64View v(so);
+        for (std::size_t i = 0; i < so.Shape()[0] && !is_side_block[b]; ++i)
+            is_side_block[b] = v[2 * i] >= 0 && v[2 * i + 1] >= 0;
     }
 
-    // Map each side block to its region name (from a matching Cell region, or option, or default).
-    std::vector<std::string> block_region(nblocks);
-    for (std::size_t b = 0; b < nblocks; ++b) {
-        if (!is_side_block[b])
+    // Each facet row joins the side region of every `Cell` region holding it, in region
+    // order; a row no `Cell` region holds goes to the option's name, else `sides_<block>`.
+    std::unordered_map<std::int64_t, std::vector<std::size_t>> row_regions;
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+        const Region& reg = rMesh.Region(r);
+        if (reg.mKind != RegionKind::Cell)
             continue;
-        std::string found;
-        const std::int64_t bstart = bases[b];
-        const std::int64_t bend = bases[b + 1];
-        for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
-            const Region& reg = rMesh.Region(r);
-            if (reg.mKind != RegionKind::Cell || reg.NumEntries() == 0)
+        const std::int64_t* e = reg.Entries();
+        for (std::size_t k = 0; k < reg.NumEntries(); ++k) {
+            const auto it = std::upper_bound(bases.begin(), bases.end(), e[k]);
+            if (e[k] < 0 || it == bases.begin() || it == bases.end())
                 continue;
-            const std::int64_t* e = reg.Entries();
-            if (e[0] >= bstart && e[0] < bend) {
-                found = reg.mName;
-                break;
-            }
+            const auto b = static_cast<std::size_t>(it - bases.begin() - 1);
+            if (!is_side_block[b])
+                continue;
+            auto& regs = row_regions[e[k]];
+            if (regs.empty() || regs.back() != r)
+                regs.push_back(r);
         }
-        if (found.empty())
-            found = rOptions.mRegionName.empty() ? ("sides_" + std::to_string(b))
-                                                 : rOptions.mRegionName;
-        block_region[b] = found;
     }
+    auto default_region = [&](std::size_t B) {
+        return rOptions.mRegionName.empty() ? ("sides_" + std::to_string(B)) : rOptions.mRegionName;
+    };
 
     // Build output mesh (optionally dropping facet blocks).
     Mesh out;
@@ -407,37 +408,59 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
         out.AddRegion(reg);
     }
 
-    // Emit Side regions and `exodus:sset:<region>:<var>` arrays from side blocks.
+    // Emit Side regions and `exodus:sset:<region>:<var>` arrays from side blocks: each
+    // region's facets as (block, row) sources, then one value per facet for every scalar
+    // cell array finite on at least one of them (NaN where a block lacks it).
+    struct SideSource {
+        std::size_t mBlock;
+        std::size_t mRow;
+    };
     std::map<std::string, std::vector<std::pair<std::int64_t, std::int64_t>>> side_entries;
-    std::map<std::string, std::map<std::string, std::vector<double>>> side_vars;
+    std::map<std::string, std::vector<SideSource>> side_sources;
     for (std::size_t b = 0; b < nblocks; ++b) {
         if (!is_side_block[b])
             continue;
-        const std::string& rname = block_region[b];
         const NDArray& so = rMesh.CellData(kSideOfName, b);
         const detail::Int64View v(so);
         const std::size_t nf = so.Shape()[0];
-        auto& pairs = side_entries[rname];
         for (std::size_t i = 0; i < nf; ++i) {
-            pairs.emplace_back(v[2 * i], v[2 * i + 1]);
+            if (v[2 * i] < 0 || v[2 * i + 1] < 0)
+                continue;
             ++res.mNumSides;
+            const std::pair<std::int64_t, std::int64_t> pair(v[2 * i], v[2 * i + 1]);
+            const auto rit = row_regions.find(bases[b] + static_cast<std::int64_t>(i));
+            if (rit == row_regions.end()) {
+                const std::string rname = default_region(b);
+                side_entries[rname].push_back(pair);
+                side_sources[rname].push_back({b, i});
+                continue;
+            }
+            for (const std::size_t r : rit->second) {
+                const std::string& rname = rMesh.Region(r).mName;
+                side_entries[rname].push_back(pair);
+                side_sources[rname].push_back({b, i});
+            }
         }
+    }
+    std::map<std::string, std::map<std::string, std::vector<double>>> side_vars;
+    for (const auto& [rname, sources] : side_sources) {
         for (const std::string& cname : rMesh.CellDataNames()) {
-            if (cname == kSideOfName || b >= rMesh.CellDataNumBlocks(cname))
+            if (cname == kSideOfName)
                 continue;
-            const NDArray& arr = rMesh.CellData(cname, b);
-            if (data_num_components(arr) != 1 || arr.Size() != nf)
-                continue;
-            const detail::DoubleView dv(arr);
+            std::vector<double> vals(sources.size(), std::numeric_limits<double>::quiet_NaN());
             bool any_finite = false;
-            for (std::size_t i = 0; i < nf; ++i)
-                if (std::isfinite(dv[i]))
-                    any_finite = true;
-            if (!any_finite)
-                continue;
-            auto& dst = side_vars[rname][cname];
-            for (std::size_t i = 0; i < nf; ++i)
-                dst.push_back(dv[i]);
+            for (std::size_t k = 0; k < sources.size(); ++k) {
+                const std::size_t b = sources[k].mBlock;
+                if (b >= rMesh.CellDataNumBlocks(cname))
+                    continue;
+                const NDArray& arr = rMesh.CellData(cname, b);
+                if (data_num_components(arr) != 1 || arr.Size() != rMesh.Cells(b).NumCells())
+                    continue;
+                vals[k] = detail::DoubleView(arr)[sources[k].mRow];
+                any_finite = any_finite || std::isfinite(vals[k]);
+            }
+            if (any_finite)
+                side_vars[rname][cname] = std::move(vals);
         }
     }
 
@@ -462,7 +485,7 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
                 NDArray fv(DType::Float64, {order.size()});
                 double* fp = fv.As<double>();
                 for (std::size_t i = 0; i < order.size(); ++i)
-                    fp[i] = order[i] < vals.size() ? vals[order[i]] : 0.0;
+                    fp[i] = vals[order[i]];
                 out.AddFieldData("exodus:sset:" + rname + ":" + vname, std::move(fv));
             }
         }

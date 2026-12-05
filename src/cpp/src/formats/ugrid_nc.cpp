@@ -32,6 +32,7 @@
 #include <limits>
 #include <map>
 #include <sstream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -44,6 +45,7 @@
 #include "meshioplusplus/log.hpp"
 #include "../detail/library_lock.hpp"
 #include "../detail/netcdf_util.hpp"
+#include "../detail/side_of_tagging.hpp"
 #include "../detail/typed_view.hpp"
 #include "library_preflight.hpp"
 
@@ -573,6 +575,19 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         if (!blocks.empty())
             mesh.AddCellData(name, std::move(blocks));
     }
+    // Data on the facets of the topology's cells (roadmap 8.4): faces of a volume topology,
+    // edges of a face topology carry meshio:side_of.
+    std::set<std::size_t> facet_blocks;
+    if (!vol_blocks.empty() && !face_data.empty())
+        for (std::size_t b = 0; b < face_blocks.size(); ++b)
+            facet_blocks.insert(vol_blocks.size() + b);
+    if (vol_blocks.empty() && !face_blocks.empty() && !edge_data.empty() && num_edges > 0)
+        facet_blocks.insert(face_blocks.size());
+    if (const std::size_t missing = detail::attach_side_of(mesh, facet_blocks))
+        log::warn(
+            "ugrid_nc: {} face(s) or edge(s) carrying data bound no cell; their "
+            "meshio:side_of is (-1, -1).",
+            missing);
     return mesh;
 }
 

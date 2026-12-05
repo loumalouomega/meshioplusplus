@@ -12,8 +12,11 @@ def read(filename):
     The C++ core handles the whole format the Python reference does — ``*NODE``,
     ``*ELEMENT`` (including a trailing ``ELSET=``), ``*NSET``/``*ELSET`` (with
     ``GENERATE`` and set-of-set references) and ``*INCLUDE`` — plus ``*SURFACE``,
-    which becomes a ``side`` region. The Python reader stays as the fallback for
-    anything the C++ path raises on.
+    which becomes a ``side`` region. A deck of ``*PART``s placed by the
+    ``*INSTANCE``s of an ``*ASSEMBLY`` is read part by part, with regions named
+    ``<assembly>/<instance>/<set>`` and each instance's placement in
+    ``field_data["abaqus:transform:<assembly>/<instance>"]``. The Python reader
+    stays as the fallback for anything the C++ path raises on.
     """
     if not is_buffer(filename, "r"):
         try:

@@ -419,4 +419,44 @@ TEST(Exodus, AssembliesRoundTripByMemberName) {
     std::filesystem::remove(path);
 }
 
+TEST(Exodus, AssembliesAreRegionsNamedByTheirPath) {
+    using meshioplusplus::RegionKind;
+    meshioplusplus::Mesh mesh = mt::tet_mesh();
+    meshioplusplus::NDArray all(meshioplusplus::DType::Int64, {mesh.Cells(0).NumCells()});
+    for (std::size_t i = 0; i < all.Size(); ++i)
+        all.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+    mesh.AddRegion(meshioplusplus::Region("fuel", RegionKind::Cell, 3, 10, std::move(all)));
+    meshioplusplus::NDArray inlet(meshioplusplus::DType::Int64, {2});
+    inlet.As<std::int64_t>()[0] = 0;
+    inlet.As<std::int64_t>()[1] = 1;
+    mesh.AddRegion(meshioplusplus::Region("inlet", RegionKind::Point, -1, 5, std::move(inlet)));
+    meshioplusplus::ExodusInfo info;
+    info.mAssemblies = {{"core", 1, 1, {"fuel"}},
+                        {"bcs", 2, 2, {"inlet"}},
+                        {"solids", 10, 16, {"core"}},
+                        {"sets", 20, 16, {"bcs"}},
+                        {"everything", 30, 16, {"core", "bcs"}}};
+    const std::string path = mt::temp_path(".e");
+    meshioplusplus::write_exodus(path, mesh, info);
+    meshioplusplus::ExodusInfo back;
+    const meshioplusplus::Mesh read = meshioplusplus::read_exodus(path, back);
+    const std::size_t core = read.FindRegion("solids/core", RegionKind::Cell);
+    ASSERT_NE(core, meshioplusplus::Mesh::npos);
+    EXPECT_EQ(read.Region(core).NumEntries(), mesh.Cells(0).NumCells());
+    EXPECT_NE(read.FindRegion("solids", RegionKind::Cell), meshioplusplus::Mesh::npos);
+    EXPECT_NE(read.FindRegion("sets/bcs", RegionKind::Point), meshioplusplus::Mesh::npos);
+    EXPECT_NE(read.FindRegion("fuel", RegionKind::Cell), meshioplusplus::Mesh::npos);
+    // A mixed assembly nothing else lies below is an empty node of the tree.
+    ASSERT_TRUE(read.HasFieldData("meshio:tree"));
+
+    // Written back, the derived regions are the assemblies again, not sets.
+    meshioplusplus::write_exodus(path, read, back);
+    meshioplusplus::ExodusInfo again;
+    const meshioplusplus::Mesh second = meshioplusplus::read_exodus(path, again);
+    EXPECT_EQ(second.RegionNames(), read.RegionNames());
+    ASSERT_EQ(again.mAssemblies.size(), 5U);
+    EXPECT_EQ(again.mAssemblies[0].mMembers, (std::vector<std::string>{"fuel"}));
+    std::filesystem::remove(path);
+}
+
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF

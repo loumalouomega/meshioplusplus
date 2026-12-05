@@ -102,3 +102,36 @@ def facet_nodes(mesh, cell, facet):
             return ftype, [int(row[i]) for i in local]
         base += n
     return None
+
+
+def attach_side_of(mesh, facet_blocks):
+    """Give the facet blocks ``facet_blocks`` (indices into ``mesh.cells``)
+    ``cell_data["meshio:side_of"]``: each facet's ``(global_cell, local_facet)``
+    owner found by its corners, ``(-1, -1)`` on every other row and block
+    (``doc/mesh_data_model.md``). Does nothing when ``facet_blocks`` is empty or
+    the array already exists. Returns how many facets matched no cell.
+
+    The Python twin of ``detail/side_of_tagging.hpp``; readers of formats that
+    store data on facets (CGNS ``FaceCenter``, UGRID ``location="face"``) call it.
+    """
+    import numpy as np
+
+    from ._gradient import _corner_count
+
+    if not facet_blocks or "meshio:side_of" in mesh.cell_data:
+        return 0
+    index = FacetIndex(mesh)
+    blocks, missing = [], 0
+    for b, block in enumerate(mesh.cells):
+        so = np.full((len(block.data), 2), -1, dtype=np.int64)
+        corners = _corner_count(block.type)
+        if b in facet_blocks and not isinstance(block.data, list) and 2 <= corners <= 4:
+            for c, row in enumerate(np.asarray(block.data)[:, :corners].tolist()):
+                hit = index.find(row)
+                if hit is None:
+                    missing += 1
+                else:
+                    so[c] = hit.first
+        blocks.append(so)
+    mesh.cell_data["meshio:side_of"] = blocks
+    return missing

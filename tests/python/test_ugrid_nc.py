@@ -92,6 +92,46 @@ def test_mixed_faces_edges_and_steps(tmp_path, reader, transposed, start):
         reader(path, time_step=5)
 
 
+def test_edge_data_of_a_face_topology_carries_side_of(tmp_path, reader):
+    # roadmap 8.4: edge (0, 3) is the quad's edge 3, (2, 5) edge 1 of the
+    # triangle (1, 2, 5); global cells number the triangles first.
+    path = tmp_path / "m.nc"
+    _mixed_file(path)
+    side_of = [np.asarray(b).tolist() for b in reader(path).cell_data["meshio:side_of"]]
+    assert side_of == [[[-1, -1], [-1, -1]], [[-1, -1]], [[2, 3], [0, 1]]]
+
+
+def test_face_data_of_a_volume_topology_carries_side_of(tmp_path, reader):
+    pts = np.array(
+        [[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1, 2)], dtype=float
+    )
+    hexes = [[0, 1, 4, 3, 6, 7, 10, 9], [1, 2, 5, 4, 7, 8, 11, 10]]
+    quads = [[0, 1, 4, 3], [1, 2, 5, 4], [6, 7, 10, 9]]
+    mesh = mio.Mesh(
+        pts,
+        [("hexahedron", hexes), ("quad", quads)],
+        cell_data={"flux": [np.array([1.0, 2.0]), np.array([5.0, 6.0, 7.0])]},
+    )
+    path = tmp_path / "v.nc"
+    _ugrid_nc.write(path, mesh)
+    out = reader(path)
+    side_of = [np.asarray(b).tolist() for b in out.cell_data["meshio:side_of"]]
+    # Bottom faces are facet 4 (z = 0) of each hexahedron, the top face facet 5.
+    assert side_of == [[[-1, -1], [-1, -1]], [[0, 4], [1, 4], [0, 5]]]
+    assert np.allclose(out.cell_data["flux"][1], [5.0, 6.0, 7.0])
+
+
+def test_face_data_alone_carries_no_side_of(tmp_path, reader):
+    path = tmp_path / "s.nc"
+    mesh = mio.Mesh(
+        np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]),
+        [("triangle", [[0, 1, 2]])],
+        cell_data={"h": [np.array([1.0])]},
+    )
+    _ugrid_nc.write(path, mesh)
+    assert "meshio:side_of" not in reader(path).cell_data
+
+
 def test_time_values(tmp_path):
     path = tmp_path / "m.nc"
     _mixed_file(path)

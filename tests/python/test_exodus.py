@@ -917,3 +917,106 @@ def test_an_assembly_member_the_mesh_lacks_is_dropped(tmp_path, writer, capfd):
     assert back.exodus_assemblies[0]["members"] == ["fuel", "clad"]
     assert "empty" not in [a["name"] for a in back.exodus_assemblies]
     assert "dropped" in capfd.readouterr().err
+
+
+def _regions_of(mesh):
+    return {(r.name, r.kind): np.asarray(r.entries).tolist() for r in mesh.regions}
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_assemblies_are_regions_named_by_their_path(tmp_path, reader, writer):
+    # Roadmap 8.5: an assembly is the union of its members, under the assembly
+    # that lists it.
+    writer(tmp_path / "a.e", _assembly_mesh())
+    back = reader(tmp_path / "a.e")
+    regions = _regions_of(back)
+    assert regions[("top/core", "cell")] == [0, 1]
+    assert regions[("top", "cell")] == [0, 1]
+    assert regions[("bcs", "point")] == [0, 1]
+    # The blocks and sets keep their names.
+    assert regions[("fuel", "cell")] == [0]
+    assert regions[("inlet", "point")] == [0, 1]
+    assert "meshio:tree" not in back.field_data
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_assembly_regions_go_back_as_assemblies(tmp_path, reader, writer):
+    import netCDF4
+
+    writer(tmp_path / "a.e", _assembly_mesh())
+    first = reader(tmp_path / "a.e")
+    writer(tmp_path / "b.e", first)
+    with netCDF4.Dataset(tmp_path / "b.e") as nc:
+        names = [
+            b"".join(r).decode().rstrip("\x00") for r in nc.variables["ns_names"][:]
+        ]
+        assert names == ["inlet"]  # not "bcs": that is the assembly
+        blocks = [
+            b"".join(r).decode().rstrip("\x00") for r in nc.variables["eb_names"][:]
+        ]
+        assert blocks == ["fuel", "clad"]
+    second = reader(tmp_path / "b.e")
+    assert second.exodus_assemblies == first.exodus_assemblies
+    assert _regions_of(second) == _regions_of(first)
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_a_single_block_assembly_does_not_rename_its_block(tmp_path, reader, writer):
+    mesh = _assembly_mesh()
+    mesh.exodus_assemblies = [
+        {"name": "a_fuel_only", "id": 1, "type": 1, "members": ["fuel"]}
+    ]
+    writer(tmp_path / "a.e", mesh)
+    first = reader(tmp_path / "a.e")
+    assert _regions_of(first)[("a_fuel_only", "cell")] == [0]
+    writer(tmp_path / "b.e", first)
+    second = reader(tmp_path / "b.e")
+    assert second.exodus_assemblies == mesh.exodus_assemblies
+    assert ("fuel", "cell") in _regions_of(second)
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_a_mixed_assembly_is_an_empty_tree_node(tmp_path, reader, writer):
+    mesh = _assembly_mesh()
+    mesh.exodus_assemblies = [
+        {"name": "core", "id": 1, "type": 1, "members": ["fuel", "clad"]},
+        {"name": "bcs", "id": 2, "type": 2, "members": ["inlet"]},
+        {"name": "solids", "id": 10, "type": 16, "members": ["core"]},
+        {"name": "sets", "id": 20, "type": 16, "members": ["bcs"]},
+        {"name": "everything", "id": 30, "type": 16, "members": ["core", "bcs"]},
+    ]
+    writer(tmp_path / "a.e", mesh)
+    back = reader(tmp_path / "a.e")
+    regions = _regions_of(back)
+    # The first assembly listing a member is its parent.
+    assert regions[("solids/core", "cell")] == [0, 1]
+    assert regions[("sets/bcs", "point")] == [0, 1]
+    assert ("everything", "cell") not in regions
+    assert list(back.field_data["meshio:tree"]) == ["everything"]
+
+
+def test_assembly_cycles_end():
+    from meshioplusplus.exodus._exodus import _assembly_paths
+
+    assemblies = [
+        {"name": "a", "id": 1, "type": 16, "members": ["b"]},
+        {"name": "b", "id": 2, "type": 16, "members": ["a"]},
+    ]
+    assert _assembly_paths(assemblies) == ["b/a", "a/b"]
+
+
+def test_assembly_regions_engines_agree(tmp_path):
+    pytest.importorskip("netCDF4")
+    mesh = _assembly_mesh()
+    mesh.exodus_assemblies.append(
+        {"name": "everything", "id": 30, "type": 16, "members": ["core", "bcs"]}
+    )
+    py_exodus.write(tmp_path / "a.e", mesh)
+    core = meshioplusplus.read(tmp_path / "a.e", file_format="exodus")
+    python = py_exodus.read(tmp_path / "a.e")
+    assert _regions_of(core) == _regions_of(python)
+    assert sorted(core.field_data) == sorted(python.field_data)
