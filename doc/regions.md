@@ -287,7 +287,7 @@ Two things build directly on the model above, both added in v8.7.0:
 
 ## Nested groups: the `/` convention {#nested-groups}
 
-Regions are flat — a `Region` has a name, not a parent. Formats with genuinely nested groups (Kratos SubModelParts, MDPA's nested `Begin SubModelPart`, nested `.vtm` blocks and VTKHDF assemblies, and Abaqus parts and instances, [read as `<assembly>/<instance>/<set>`](./formats/abaqus.md#parts-assembly-and-instances)) therefore **flatten the path into the name with `/`**:
+Regions are flat — a `Region` has a name, not a parent. Formats with genuinely nested groups (Kratos SubModelParts, MDPA's nested `Begin SubModelPart`, nested `.vtm` blocks and VTKHDF assemblies, Abaqus parts and instances, [read as `<assembly>/<instance>/<set>`](./formats/abaqus.md#parts-assembly-and-instances), CGNS [family trees](./formats/cgns.md) and Exodus [assemblies](./formats/exodus.md#assemblies)) therefore **flatten the path into the name with `/`**:
 
 ```
 Structure/Loads/PointLoad3D
