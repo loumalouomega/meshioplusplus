@@ -208491,7 +208491,8 @@ std::string op2_text(const std::string& rRaw, int Ws) {
 }
 
 std::string op2_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
+    return meshioplusplus::detail::TextUtils::Trim(
+        rS, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 
 struct Op2Table {
@@ -208879,6 +208880,23 @@ bool op2_bgpdt_grids(const Op2Stream& rS, const std::vector<Op2Table>& rTables, 
     return !rOut.mIds.empty();
 }
 
+/// The fields a card's rows carry besides their nodes, as `op2_read_elements` reads them.
+enum class Op2Fields { None, Cbar, Cbeam, Cgap, Cbush, Celas2, Scalar1, Conm1 };
+
+/// `pCard`'s fields, named once per record: comparing the name on every row cost one
+/// `strcmp` per row and card, whose count then hung on where the linker put the literals.
+Op2Fields op2_fields_of(const char* pCard) {
+    static constexpr std::pair<const char*, Op2Fields> card_fields[] = {
+        {"CBAR", Op2Fields::Cbar},      {"CBEAM", Op2Fields::Cbeam},
+        {"CGAP", Op2Fields::Cgap},      {"CBUSH", Op2Fields::Cbush},
+        {"CELAS2", Op2Fields::Celas2},  {"CDAMP2", Op2Fields::Scalar1},
+        {"CMASS2", Op2Fields::Scalar1}, {"CONM1", Op2Fields::Conm1}};
+    for (const auto& [name, fields] : card_fields)
+        if (std::strcmp(pCard, name) == 0)
+            return fields;
+    return Op2Fields::None;
+}
+
 std::vector<detail::NastranCardRows> op2_read_elements(
     const Op2Stream& rS, const std::vector<Op2Table>& rTables,
     const std::unordered_set<std::int64_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
@@ -208949,6 +208967,7 @@ std::vector<detail::NastranCardRows> op2_read_elements(
         rows.mWidth = static_cast<std::size_t>(spec->mCount);
         std::vector<std::int64_t>& card_comps = comps[spec->mCard];
         std::vector<double>& card_bars = bars[spec->mCard];
+        const Op2Fields fields = op2_fields_of(spec->mCard);
         for (std::size_t i = 0; i < words.size() / chosen; ++i) {
             const std::int64_t* row = words.data() + i * chosen;
             rows.mEid.push_back(row[0]);
@@ -208964,7 +208983,7 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                 return w.Float(r.mRaw.data() + (base + Word) * static_cast<std::size_t>(w.mWs));
             };
             const std::size_t row_start = card_bars.size();
-            if (std::strcmp(spec->mCard, "CBAR") == 0) {
+            if (fields == Op2Fields::Cbar) {
                 // X1..X3 at words 4 to 6, or a G0 at 4 with the flag 2 at 7; PA and PB at
                 // 8 and 9; the offsets W1A..W3A and W1B..W3B at 10 to 15.
                 const bool g0 = row[7] == 2;
@@ -208975,7 +208994,7 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                 card_bars.push_back(static_cast<double>(row[9]));
                 for (std::size_t k = 0; k < 6; ++k)
                     card_bars.push_back(fword(10 + k));
-            } else if (std::strcmp(spec->mCard, "CBEAM") == 0) {
+            } else if (fields == Op2Fields::Cbeam) {
                 // X1..X3 at words 6 to 8 when the flag at 9 names a vector (its low two bits:
                 // 0 basic, 1 global), the G0 at word 6 when it is 2; PA and PB at 10 and 11;
                 // the offsets at 12 to 17.
@@ -208989,14 +209008,14 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                 card_bars.push_back(static_cast<double>(row[11]));
                 for (std::size_t k = 0; k < 6; ++k)
                     card_bars.push_back(fword(12 + k));
-            } else if (std::strcmp(spec->mCard, "CGAP") == 0) {
+            } else if (fields == Op2Fields::Cgap) {
                 // X1..X3 at words 4 to 6 when the flag at 7 is not 2, the G0 at word 4 when it is.
                 const bool g0 = row[7] == 2;
                 for (std::size_t k = 0; k < 3; ++k)
                     card_bars.push_back(g0 ? 0.0 : fword(4 + k));
                 card_bars.push_back(g0 ? static_cast<double>(row[4]) : 0.0);
                 card_bars.insert(card_bars.end(), 8, 0.0);
-            } else if (std::strcmp(spec->mCard, "CBUSH") == 0) {
+            } else if (fields == Op2Fields::Cbush) {
                 // X1..X3 at words 4 to 6 when the flag at 7 is 0 or 1, the G0 at word 4 when it
                 // is 2; a flag of -1 orients the bush by its element system, which is not read.
                 const std::int64_t flag = row[7];
@@ -209006,18 +209025,17 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                     card_bars.push_back((flag == 0 || flag == 1) ? fword(4 + k) : 0.0);
                 card_bars.push_back(flag == 2 ? static_cast<double>(row[4]) : 0.0);
                 card_bars.insert(card_bars.end(), 8, 0.0);
-            } else if (std::strcmp(spec->mCard, "CELAS2") == 0) {
+            } else if (fields == Op2Fields::Celas2) {
                 // K at word 1, GE at 6 and S at 7.
                 card_bars.push_back(fword(1));
                 card_bars.push_back(fword(6));
                 card_bars.push_back(fword(7));
                 card_bars.insert(card_bars.end(), 9, 0.0);
-            } else if (std::strcmp(spec->mCard, "CDAMP2") == 0 ||
-                       std::strcmp(spec->mCard, "CMASS2") == 0) {
+            } else if (fields == Op2Fields::Scalar1) {
                 // B (a damper's) or M (a mass's) at word 1.
                 card_bars.push_back(fword(1));
                 card_bars.insert(card_bars.end(), 11, 0.0);
-            } else if (std::strcmp(spec->mCard, "CONM1") == 0) {
+            } else if (fields == Op2Fields::Conm1) {
                 // The mass matrix M11, M21, M22, M31, ... M66 at words 3 to 23; a coordinate
                 // system CID (word 2) other than the basic one is not read.
                 if (row[2] > 0)
