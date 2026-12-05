@@ -150840,6 +150840,9 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
             continue;
         if (cgns_is_written_bc_type(rMesh, name))
             continue;  // the BC_t node's own value
+        if (name == detail::kRegionTreeKey ||
+            name == std::string(detail::kRegionTreeKey) + ":offsets")
+            continue;  // the tree's empty nodes are written as Family_t nodes
         // A solution array's unit travels as its SIDS DimensionalExponents.
         if (name.rfind(unit_prefix, 0) == 0) {
             const std::string array = name.substr(unit_prefix.size());
@@ -150915,7 +150918,8 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
 /// `RegionTag` child. `rStarts` holds each block's first cell index (one more than blocks) and
 /// `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
 void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::int64_t>& rStarts,
-                        const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints) {
+                        const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints,
+                        std::vector<std::string>& rFamilies) {
     std::set<std::string> used;
     std::size_t sides = 0;
     int zone_dim = 0;
@@ -150950,10 +150954,15 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 "CGNS: region '{}' holds cells with no element section of their own "
                 "(face-based blocks); they are not written.",
                 region.mName);
-        const std::string node_name =
-            cgns_valid_node_name(region.mName) && !used.count(region.mName)
-                ? region.mName
-                : "Region" + std::to_string(k);
+        const std::string bc_type = cgns_bc_type(rMesh, region);
+        // A boundary condition named by a `/` path is a BC of a nested family (roadmap 8.5):
+        // the node takes the leaf name and a FamilyName names the family's path.
+        const bool family_bc = !bc_type.empty() && region.mName.find('/') != std::string::npos;
+        const std::string wanted =
+            family_bc ? detail::leaf_region_name(region.mName) : region.mName;
+        const std::string node_name = cgns_valid_node_name(wanted) && !used.count(wanted)
+                                          ? wanted
+                                          : "Region" + std::to_string(k);
         used.insert(node_name);
         bool wide = NumPoints > static_cast<std::size_t>(INT32_MAX);
         for (const std::int64_t id : ids)
@@ -150965,7 +150974,6 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             else
                 list.As<std::int32_t>()[i] = static_cast<std::int32_t>(ids[i]);
         }
-        const std::string bc_type = cgns_bc_type(rMesh, region);
         if (!bc_type.empty()) {
             // A boundary condition read from a BC_t goes back as one: its type as the
             // node's value, GridLocation from the cells' dimension against the zone's.
@@ -150991,6 +150999,13 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
             cgns_write_node_attrs(bc, node_name, "BC_t", "C1");
             h5::write_dataset(bc, " data", cgns_padded_int8(bc_type, bc_type.size()));
             cgns_write_c1_node(bc, "GridLocation", "GridLocation_t", location);
+            if (family_bc) {
+                const auto parts = detail::split_region_path(region.mName);
+                const std::string path = detail::join_region_path(parts, parts.size());
+                cgns_write_c1_node(bc, "FamilyName", "FamilyName_t", "/Base/" + path);
+                if (std::find(rFamilies.begin(), rFamilies.end(), path) == rFamilies.end())
+                    rFamilies.push_back(path);
+            }
             h5::Hid pl = cgns_create_group(bc, "PointList");
             cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
             h5::write_dataset(pl, " data", list);
@@ -151158,17 +151173,77 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             dropped);
 }
 
+/// A base's `Family_t` tree (roadmap 8.5): every family's `/` path below the base, a
+/// parent before its children (CPEX 0043 family trees: `Family_t` children of a
+/// `Family_t`). The twin of the Python `_read_families`.
+struct CgnsFamilies {
+    std::string mBase;
+    std::vector<std::string> mPaths;
+};
+
+void cgns_read_family_tree(hid_t parent, const std::string& rPrefix, std::vector<std::string>& rOut,
+                           int Depth) {
+    if (Depth > 32)
+        throw ReadError("CGNS: Family_t nodes nest too deeply");
+    for (const std::string& child : h5::group_links(parent)) {
+        if (cgns_is_reserved_name(child))
+            continue;
+        h5::Hid node = h5::open_group(parent, child);
+        if (!(h5::has_attr(node, "label") && h5::read_attr_string(node, "label") == "Family_t"))
+            continue;
+        const std::string path = rPrefix.empty() ? child : rPrefix + "/" + child;
+        rOut.push_back(path);
+        cgns_read_family_tree(node, path, rOut, Depth + 1);
+    }
+}
+
+/// The family a `FamilyName_t` value names, as a `/` path below the base: a path
+/// (`/<base>/A/B` or `A/B`) as it is, a bare name that is a base-level family as it is,
+/// and a bare name that is the leaf of exactly one nested family as that family's path.
+std::string cgns_family_path(const CgnsFamilies& rFamilies, std::string Value) {
+    if (!Value.empty() && Value[0] == '/') {
+        auto parts = detail::split_region_path(Value);
+        if (!parts.empty() && parts.front() == rFamilies.mBase)
+            parts.erase(parts.begin());
+        return detail::join_region_path(parts, parts.size());
+    }
+    if (Value.find('/') != std::string::npos ||
+        std::find(rFamilies.mPaths.begin(), rFamilies.mPaths.end(), Value) !=
+            rFamilies.mPaths.end())
+        return Value;
+    std::string found;
+    for (const std::string& path : rFamilies.mPaths)
+        if (detail::leaf_region_name(path) == Value) {
+            if (!found.empty())
+                return Value;  // ambiguous: keep the name
+            found = path;
+        }
+    return found.empty() ? Value : found;
+}
+
+/// A node's `FamilyName` child, as a family path, or empty.
+std::string cgns_node_family(hid_t node, const CgnsFamilies& rFamilies) {
+    if (!h5::exists(node, "FamilyName"))
+        return {};
+    h5::Hid fam = h5::open_group(node, "FamilyName");
+    if (!h5::exists(fam, " data"))
+        return {};
+    const std::string family = cgns_read_c1(fam);
+    return family.empty() ? family : cgns_family_path(rFamilies, family);
+}
+
 /// The `ZoneBC_t/BC_t` children of a zone as regions, and the BC types as
 /// `field_data["cgns:bc_type:<region>"]` (the type's characters as `uint8`): the twin of
 /// the Python `_read_bcs`. A BC lists its points (`PointList`) or their range
 /// (`PointRange`) at its `GridLocation`; `Vertex` names points, the other locations name
 /// elements (the boundary elements of the file's own sections), so they become cell
-/// regions. The region is named after the BC's `FamilyName` when it has one, else after
-/// the BC, and BCs sharing a name and kind are merged.
+/// regions. The region is named after the BC's `FamilyName` when it has one (a nested
+/// family by its `/` path, roadmap 8.5), else after the BC, and BCs sharing a name and
+/// kind are merged.
 void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
                    const std::vector<CgnsSectionRange>& rSections, std::size_t NumPoints,
                    std::int64_t CellsBefore, std::int64_t PointOffset,
-                   const std::array<std::int64_t, 3>* pDims) {
+                   const std::array<std::int64_t, 3>* pDims, const CgnsFamilies& rFamilies) {
     std::vector<std::pair<std::pair<std::string, RegionKind>, std::vector<std::int64_t>>> merged;
     std::vector<std::pair<std::string, std::string>> types;
     std::size_t dropped = 0;
@@ -151210,15 +151285,9 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
                 if (h5::exists(gl, " data"))
                     location = cgns_read_c1(gl);
             }
-            std::string name = bc_name;
-            if (h5::exists(node, "FamilyName")) {
-                h5::Hid fam = h5::open_group(node, "FamilyName");
-                if (h5::exists(fam, " data")) {
-                    const std::string family = cgns_read_c1(fam);
-                    if (!family.empty())
-                        name = family;
-                }
-            }
+            std::string name = cgns_node_family(node, rFamilies);
+            if (name.empty())
+                name = bc_name;
             RegionKind kind = RegionKind::Point;
             std::vector<std::int64_t> entries;
             if (location == "Vertex") {
@@ -151563,6 +151632,22 @@ void cgns_add_regions(Mesh& rMesh, std::vector<Region>& rRegions) {
 }
 
 }  // namespace
+
+/// The `Family_t` nodes (a tree, CPEX 0043) under the base for the family paths of the
+/// BCs written: `A/B` makes `Family_t` `A` with a `Family_t` child `B`. The twin of the
+/// Python `_write_family_tree`.
+void cgns_write_family_tree(hid_t base, const std::vector<std::string>& rPaths) {
+    for (const std::string& path : rPaths) {
+        h5::Hid parent = h5::open_group(base, ".");
+        for (const std::string& seg : detail::split_region_path(path)) {
+            h5::Hid node = h5::exists(parent, seg) ? h5::open_group(parent, seg)
+                                                   : cgns_create_group(parent, seg);
+            if (!h5::has_attr(node, "label"))
+                cgns_write_node_attrs(node, seg, "Family_t", "MT");
+            parent = std::move(node);
+        }
+    }
+}
 
 void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     detail::LibraryLock lock;
@@ -151990,7 +152075,13 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     }
 
     cgns_write_field_data(zone, rMesh, units_written ? detail::kLengthUnitName : nullptr);
-    cgns_write_regions(zone, rMesh, region_starts, region_firsts, n_points);
+    std::vector<std::string> families;
+    cgns_write_regions(zone, rMesh, region_starts, region_firsts, n_points, families);
+    // The region tree's empty nodes (meshio:tree) are families nothing is in.
+    for (const std::string& path : detail::get_region_tree_nodes(rMesh))
+        if (std::find(families.begin(), families.end(), path) == families.end())
+            families.push_back(path);
+    cgns_write_family_tree(base, families);
 }
 
 namespace {
@@ -152111,6 +152202,9 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     }
 
     h5::Hid base = h5::open_group(f, base_name);
+    CgnsFamilies families;
+    families.mBase = base_name;
+    cgns_read_family_tree(base, std::string(), families.mPaths, 0);
     double length_unit = cgns_read_dimensional_units(base);
 
     Mesh mesh;
@@ -152677,7 +152771,20 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
             cgns_read_regions(zone, all_regions, zone_sections, n_zone_points, cells_before,
                               point_offset);
             cgns_read_bcs(zone, mesh, all_regions, zone_sections, n_zone_points, cells_before,
-                          point_offset, dims_ptr);
+                          point_offset, dims_ptr, families);
+            // A zone in a family is a cell region over the zone's cells (roadmap 8.5).
+            const std::string zone_family = cgns_node_family(zone, families);
+            if (!zone_family.empty()) {
+                std::int64_t total = 0;
+                for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
+                    total += static_cast<std::int64_t>(mesh.Cells(b).NumCells());
+                std::vector<std::int64_t> ids;
+                for (std::int64_t c = cells_before; c < total; ++c)
+                    ids.push_back(c);
+                NDArray entries = NDArray::Uninit(DType::Int64, {ids.size()});
+                std::copy(ids.begin(), ids.end(), entries.As<std::int64_t>());
+                all_regions.push_back(Region(zone_family, RegionKind::Cell, std::move(entries)));
+            }
             cgns_read_interfaces(zone, mesh, all_regions, n_zone_points, point_offset, dims_ptr);
             cgns_read_field_data(zone, mesh);
         }
@@ -152694,6 +152801,30 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
             set_field_unit(mesh, name, unit);
     }
     cgns_add_regions(mesh, all_regions);
+    // Families no region is in, nor below, are the tree's empty nodes (meshio:tree); a
+    // family above another empty one is implied by it.
+    {
+        auto holds = [](const std::string& rName, const std::string& rPath) {
+            return rName == rPath || rName.rfind(rPath + "/", 0) == 0;
+        };
+        std::vector<std::string> empty;
+        for (const std::string& path : families.mPaths) {
+            bool used = false;
+            for (std::size_t r = 0; r < mesh.NumRegions() && !used; ++r)
+                used = holds(mesh.Region(r).mName, path);
+            if (!used)
+                empty.push_back(path);
+        }
+        std::vector<std::string> leaves;
+        for (const std::string& path : empty) {
+            bool implied = false;
+            for (const std::string& other : empty)
+                implied = implied || (other != path && holds(other, path));
+            if (!implied)
+                leaves.push_back(path);
+        }
+        detail::set_region_tree_nodes(mesh, leaves);
+    }
     if (point_chunks.empty())
         throw ReadError(
             detail::format_compat("CGNS: base '{}' has no Unstructured zones", base_name));

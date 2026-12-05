@@ -628,8 +628,8 @@ def _write_field_data(zone, mesh, skip=()):
     names = []
     bc_types = _written_bc_types(mesh)
     for name in sorted(mesh.field_data):
-        if name in skip or name in bc_types:
-            continue
+        if name in skip or name in bc_types or name == "meshio:tree":
+            continue  # the tree's empty nodes are written as Family_t nodes
         # A solution array's unit travels as its SIDS DimensionalExponents.
         if name.startswith(FIELD_UNIT_PREFIX) and (
             name[len(FIELD_UNIT_PREFIX) :] in mesh.point_data
@@ -707,7 +707,7 @@ def _written_bc_types(mesh):
     }
 
 
-def _write_regions(zone, mesh, starts, firsts, n_points):
+def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
     """Point and cell regions as ``ZoneSubRegion_t`` nodes (``GridLocation`` plus a
     1-based ``PointList``; a cell region lists element ids). The node value is the
     region's dimension and a ``RegionTag`` child holds its tag. Side regions and
@@ -737,17 +737,18 @@ def _write_regions(zone, mesh, starts, firsts, n_points):
                     stacklevel=3,
                 )
             ids = firsts[block[ok]] + (ids[ok] - starts[block[ok]])
+        bc_type = _bc_type(mesh, region)
+        # A BC named by a `/` path is a BC of a nested family (roadmap 8.5).
+        family_bc = bool(bc_type) and "/" in region.name
+        wanted = region.name.rsplit("/", 1)[-1] if family_bc else region.name
         node_name = (
-            region.name
-            if _valid_node_name(region.name) and region.name not in used
-            else f"Region{k}"
+            wanted if _valid_node_name(wanted) and wanted not in used else f"Region{k}"
         )
         used.add(node_name)
         wide = n_points > np.iinfo(np.int32).max or (
             len(ids) and ids.max() > np.iinfo(np.int32).max
         )
         itype = np.dtype("<i8") if wide else np.dtype("<i4")
-        bc_type = _bc_type(mesh, region)
         if bc_type:
             # A boundary condition read from a BC_t goes back as one.
             if zone_bc is None:
@@ -771,6 +772,11 @@ def _write_regions(zone, mesh, starts, firsts, n_points):
                 " data", data=np.frombuffer(_padded_bytes(bc_type, len(bc_type)), "i1")
             )
             _c1_node(bc, "GridLocation", "GridLocation_t", location)
+            if family_bc:
+                path = "/".join(p for p in region.name.split("/") if p)
+                _c1_node(bc, "FamilyName", "FamilyName_t", "/Base/" + path)
+                if families is not None and path not in families:
+                    families.append(path)
             pl = _create_group(bc, "PointList")
             _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
             pl.create_dataset(" data", data=ids.astype(itype).reshape(-1, 1))
@@ -957,7 +963,76 @@ def _merge_regions(regions):
     return list(merged.values())
 
 
-def _read_bcs(zone, sections, n_points, n_cells_before, point_offset=0, dims=None):
+def _read_families(base):
+    """The base's ``Family_t`` tree (roadmap 8.5): every family's ``/`` path
+    below the base, a parent before its children (CPEX 0043 family trees).
+    Twin of ``cgns_read_family_tree``."""
+    out = []
+
+    def walk(group, prefix, depth):
+        if depth > 32:
+            raise ReadError("CGNS: Family_t nodes nest too deeply")
+        for name in group:
+            if name.startswith(" "):
+                continue
+            node = group[name]
+            if not hasattr(node, "keys") or _read_attr_str(node, "label") != "Family_t":
+                continue
+            path = f"{prefix}/{name}" if prefix else name
+            out.append(path)
+            walk(node, path, depth + 1)
+
+    walk(base, "", 0)
+    return out
+
+
+def _family_path(families, base_name, value):
+    """The family a ``FamilyName_t`` value names, as a ``/`` path below the
+    base. Twin of ``cgns_family_path``."""
+    if value.startswith("/"):
+        parts = [p for p in value.split("/") if p]
+        if parts and parts[0] == base_name:
+            parts = parts[1:]
+        return "/".join(parts)
+    if "/" in value or value in families:
+        return value
+    found = [path for path in families if path.rsplit("/", 1)[-1] == value]
+    return found[0] if len(found) == 1 else value
+
+
+def _node_family(node, families, base_name):
+    if "FamilyName" in node and " data" in node["FamilyName"]:
+        family = _read_c1(node["FamilyName"])
+        if family:
+            return _family_path(families, base_name, family)
+    return ""
+
+
+def _write_family_tree(base, paths):
+    """``Family_t`` nodes under the base for the family paths of the BCs
+    written. Twin of ``cgns_write_family_tree``."""
+    for path in paths:
+        parent = base
+        for seg in [p for p in path.split("/") if p]:
+            if seg in parent:
+                node = parent[seg]
+            else:
+                node = _create_group(parent, seg)
+            if "label" not in node.attrs:
+                _write_node_attrs(node, seg, "Family_t", "MT")
+            parent = node
+
+
+def _read_bcs(
+    zone,
+    sections,
+    n_points,
+    n_cells_before,
+    point_offset=0,
+    dims=None,
+    families=(),
+    base_name=None,
+):
     """The ``ZoneBC_t/BC_t`` children as regions, and the BC types as
     ``field_data["cgns:bc_type:<region>"]`` (the type's characters as ``uint8``).
 
@@ -1001,9 +1076,7 @@ def _read_bcs(zone, sections, n_points, n_cells_before, point_offset=0, dims=Non
             location = "Vertex"
             if "GridLocation" in node and " data" in node["GridLocation"]:
                 location = _read_c1(node["GridLocation"])
-            name = bc_name
-            if "FamilyName" in node and " data" in node["FamilyName"]:
-                name = _read_c1(node["FamilyName"]) or bc_name
+            name = _node_family(node, families, base_name) or bc_name
             if location == "Vertex":
                 if len(ids) and (ids.min() < 1 or ids.max() > n_points):
                     raise ReadError(
@@ -1280,13 +1353,18 @@ def write(filename, mesh, compression="gzip", compression_opts=4):
                     )
 
     _write_field_data(zone, mesh, skip=(LENGTH_UNIT_KEY,) if units_written else ())
+    families = []
     _write_regions(
         zone,
         mesh,
         np.array(region_starts, dtype=np.int64),
         np.array(region_firsts, dtype=np.int64),
         n_points,
+        families,
     )
+    # The region tree's empty nodes (meshio:tree) are families nothing is in.
+    families += [p for p in mesh.field_data.get("meshio:tree", []) if p not in families]
+    _write_family_tree(base, families)
 
     f.close()
 
@@ -1374,6 +1452,7 @@ def _read_spec(f, base=None):
         )
     base = f[base_name]
     unit = _read_dimensional_units(base)
+    families = _read_families(base)
 
     point_chunks = []
     cells = []
@@ -1609,9 +1688,25 @@ def _read_spec(f, base=None):
             )
         )
         bc_regions, bc_types = _read_bcs(
-            zone, zone_sections, n_zone_points, cells_before, point_offset, zone_dims
+            zone,
+            zone_sections,
+            n_zone_points,
+            cells_before,
+            point_offset,
+            zone_dims,
+            families,
+            base_name,
         )
         regions.extend(bc_regions)
+        # A zone in a family is a cell region over the zone's cells (roadmap 8.5).
+        zone_family = _node_family(zone, families, base_name)
+        if zone_family:
+            total = sum(len(c[1]) for c in cells)
+            regions.append(
+                Region(
+                    zone_family, "cell", np.arange(cells_before, total, dtype=np.int64)
+                )
+            )
         field_data.update(bc_types)
         if_regions, if_fields = _read_interfaces(
             zone, n_zone_points, point_offset, zone_dims
@@ -1645,13 +1740,24 @@ def _read_spec(f, base=None):
         points = np.concatenate(
             [np.pad(c, ((0, 0), (0, dim - c.shape[1]))) for c in point_chunks], axis=0
         )
+    merged_regions = _merge_regions(regions)
+
+    # Families no region is in, nor below, are the tree's empty nodes.
+    def holds(name, path):
+        return name == path or name.startswith(path + "/")
+
+    # A family above another empty one is implied by it.
+    empty = [p for p in families if not any(holds(r.name, p) for r in merged_regions)]
+    empty = sorted(p for p in empty if not any(o != p and holds(o, p) for o in empty))
+    if empty:
+        field_data["meshio:tree"] = empty
     out = Mesh(
         points,
         cells,
         point_data=point_data,
         cell_data=cell_data,
         field_data=field_data,
-        regions=_merge_regions(regions),
+        regions=merged_regions,
     )
     if unit is not None:
         set_length_unit(out, unit)

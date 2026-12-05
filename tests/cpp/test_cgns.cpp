@@ -1472,6 +1472,28 @@ TEST(Cgns, BoundaryConditionsAreWrittenBackAsBcT) {
     std::filesystem::remove(path);
 }
 
+// Roadmap 8.5: families written by cgnslib 3.4 (tests/python/meshes/cgns/README.md): the zone
+// in Fluid, two BCs in Walls (merged), one in Inflow, and Unused, a family nothing is in.
+TEST(Cgns, FamiliesWrittenByCgnslibAreRegions) {
+    const std::filesystem::path input = std::filesystem::path(__FILE__).parent_path() / ".." /
+                                        "python" / "meshes" / "cgns" / "families_cgnslib.cgns";
+    if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
+        GTEST_SKIP() << "fixture missing or a Git LFS pointer";
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
+    auto entries = [&](const std::string& rName) {
+        std::vector<std::int64_t> out;
+        for (std::size_t r = 0; r < mesh.NumRegions(); ++r)
+            if (mesh.Region(r).mName == rName)
+                out.assign(mesh.Region(r).Entries(),
+                           mesh.Region(r).Entries() + mesh.Region(r).NumEntries());
+        return out;
+    };
+    EXPECT_EQ(entries("Fluid"), (std::vector<std::int64_t>{0, 1, 2, 3, 4, 5}));
+    EXPECT_EQ(entries("Walls"), (std::vector<std::int64_t>{2, 3, 4}));
+    EXPECT_EQ(entries("Inflow"), (std::vector<std::int64_t>{5}));
+    ASSERT_TRUE(mesh.HasFieldData("meshio:tree"));
+}
+
 // Roadmap 8.4: a FaceCenter FlowSolution over a PointList and a BCDataSet_t, as cgnslib 3.4
 // wrote them (tests/python/meshes/cgns/README.md), land on their faces, which carry
 // meshio:side_of.

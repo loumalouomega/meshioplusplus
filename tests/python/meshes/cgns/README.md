@@ -109,3 +109,61 @@ int main(int argc, char** argv) {
     return 0;
 }
 ```
+
+## `families_cgnslib.cgns`
+
+Written by cgnslib 3.4.0 itself (as above) for roadmap 8.5: the same two `HEXA_8` cells and `QUAD_4` boundary section; base-level families `Fluid`, `Walls` (with a `FamilyBC` `BCWall`), `Inflow` and `Unused`, written with `cg_family_write`; the zone in `Fluid` and the BCs `Floor` (elements 3, 4) and `Ceiling` (element 5) in `Walls`, `Inlet` (element 6, `BCInflow`) in `Inflow`, through `cg_famname_write`. cgnslib 3.4 has no family trees (`Family_t` children of a `Family_t`, CPEX 0043), so `tests/python/test_cgns_families.py` derives the nested cases from this file with h5py. `cgnscheck` reports three warnings (BCs `FamilySpecified` without a data class) and no error. The generator, compiled with `gcc mkfam.c -lcgns`:
+
+```c
+/* Families written by cgnslib 3.4: a zone in a family, two wall BCs in one family, an inlet
+   BC in another, and a family nothing is in. */
+#include <stdio.h>
+#include <stdlib.h>
+#include "cgnslib.h"
+#define CK(x) do { if (x) { fprintf(stderr, "%s:%d %s\n", __FILE__, __LINE__, cg_get_error()); exit(1); } } while (0)
+int main(int argc, char** argv) {
+    int fn, B, Z, E, BC, Fam;
+    double x[12], y[12], z[12];
+    int n = 0;
+    for (int k = 0; k < 2; ++k) for (int j = 0; j < 2; ++j) for (int i = 0; i < 3; ++i) {
+        x[n] = i; y[n] = j; z[n] = k; ++n;
+    }
+#define P(i, j, k) ((i) + 3 * (j) + 6 * (k) + 1)
+    cgsize_t hex[16] = {P(0,0,0),P(1,0,0),P(1,1,0),P(0,1,0),P(0,0,1),P(1,0,1),P(1,1,1),P(0,1,1),
+                        P(1,0,0),P(2,0,0),P(2,1,0),P(1,1,0),P(1,0,1),P(2,0,1),P(2,1,1),P(1,1,1)};
+    /* Boundary faces 3..6: the two bottom faces (z = 0), then the two top ones. */
+    cgsize_t quad[16] = {P(0,0,0),P(0,1,0),P(1,1,0),P(1,0,0), P(1,0,0),P(1,1,0),P(2,1,0),P(2,0,0),
+                         P(0,0,1),P(1,0,1),P(1,1,1),P(0,1,1), P(1,0,1),P(2,0,1),P(2,1,1),P(1,1,1)};
+    cgsize_t size[3] = {12, 2, 0};
+    CK(cg_open(argv[1], CG_MODE_WRITE, &fn));
+    CK(cg_base_write(fn, "Base", 3, 3, &B));
+    CK(cg_family_write(fn, B, "Fluid", &Fam));
+    CK(cg_family_write(fn, B, "Walls", &Fam));
+    CK(cg_fambc_write(fn, B, Fam, "WallBC", CGNS_ENUMV(BCWall), &E));
+    CK(cg_family_write(fn, B, "Inflow", &Fam));
+    CK(cg_family_write(fn, B, "Unused", &Fam));
+    CK(cg_zone_write(fn, B, "Blocks", size, CGNS_ENUMV(Unstructured), &Z));
+    CK(cg_goto(fn, B, "Zone_t", Z, "end"));
+    CK(cg_famname_write("Fluid"));
+    CK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateX", x, &E));
+    CK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateY", y, &E));
+    CK(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateZ", z, &E));
+    CK(cg_section_write(fn, B, Z, "Hexa", CGNS_ENUMV(HEXA_8), 1, 2, 0, hex, &E));
+    CK(cg_section_write(fn, B, Z, "Skin", CGNS_ENUMV(QUAD_4), 3, 6, 4, quad, &E));
+    cgsize_t floor_[2] = {3, 4}, ceiling[1] = {5}, inlet[1] = {6};
+    CK(cg_boco_write(fn, B, Z, "Floor", CGNS_ENUMV(FamilySpecified), CGNS_ENUMV(PointList), 2, floor_, &BC));
+    CK(cg_boco_gridlocation_write(fn, B, Z, BC, CGNS_ENUMV(FaceCenter)));
+    CK(cg_goto(fn, B, "Zone_t", Z, "ZoneBC_t", 1, "BC_t", BC, "end"));
+    CK(cg_famname_write("Walls"));
+    CK(cg_boco_write(fn, B, Z, "Ceiling", CGNS_ENUMV(FamilySpecified), CGNS_ENUMV(PointList), 1, ceiling, &BC));
+    CK(cg_boco_gridlocation_write(fn, B, Z, BC, CGNS_ENUMV(FaceCenter)));
+    CK(cg_goto(fn, B, "Zone_t", Z, "ZoneBC_t", 1, "BC_t", BC, "end"));
+    CK(cg_famname_write("Walls"));
+    CK(cg_boco_write(fn, B, Z, "Inlet", CGNS_ENUMV(BCInflow), CGNS_ENUMV(PointList), 1, inlet, &BC));
+    CK(cg_boco_gridlocation_write(fn, B, Z, BC, CGNS_ENUMV(FaceCenter)));
+    CK(cg_goto(fn, B, "Zone_t", Z, "ZoneBC_t", 1, "BC_t", BC, "end"));
+    CK(cg_famname_write("Inflow"));
+    CK(cg_close(fn));
+    return 0;
+}
+```
