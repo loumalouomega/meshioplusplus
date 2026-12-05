@@ -1536,7 +1536,14 @@ TEST(Cgns, FamiliesWrittenByCgnslibAreRegions) {
                                         "python" / "meshes" / "cgns" / "families_cgnslib.cgns";
     if (!std::filesystem::exists(input) || std::filesystem::file_size(input) < 1024)
         GTEST_SKIP() << "fixture missing or a Git LFS pointer";
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    // With cgnslib built, read_cgns is the MLL, which reads no families, BCs or regions;
+    // the raw-HDF5 reader under test is reached by naming the base.
+    const meshioplusplus::Mesh mesh =
+        meshioplusplus::read_cgns_base(input.string(), "Base", meshioplusplus::ReadOptions{});
+#else
     const meshioplusplus::Mesh mesh = meshioplusplus::read_cgns(input.string());
+#endif
     auto entries = [&](const std::string& rName) {
         std::vector<std::int64_t> out;
         for (std::size_t r = 0; r < mesh.NumRegions(); ++r)
