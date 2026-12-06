@@ -2801,6 +2801,7 @@ SEXP R_mio_merge(SEXP meshes, SEXP weld, SEXP atol, SEXP source_tag, SEXP data_p
     return mio_r_wrap_mesh(out);
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): the R_mio_* entry-point naming of the registration table
 SEXP R_mio_merge_partitions(SEXP pieces, SEXP drop_ghosts) {
     if (TYPEOF(pieces) != VECSXP || Rf_length(pieces) < 1) {
         Rf_error("`pieces` must be a non-empty list of mio_mesh objects");

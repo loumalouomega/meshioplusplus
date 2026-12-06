@@ -178,6 +178,7 @@ extern SEXP R_mio_surface_watertight_check(SEXP);
 extern SEXP R_mio_sample_distance(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_distance_to_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_merge(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+// NOLINTNEXTLINE(readability-identifier-naming): the R_mio_* entry-point naming of the registration table
 extern SEXP R_mio_merge_partitions(SEXP, SEXP);
 extern SEXP R_mio_interpolate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_conservative_interpolate(SEXP, SEXP, SEXP, SEXP, SEXP);
