@@ -440,7 +440,8 @@ TEST(VtxFides, MixedAndSingleCellMeshesRoundTripWithTheFidesAttributes) {
         adios2::ADIOS adios;
         adios2::IO io = adios.DeclareIO("fides_check");
         adios2::Engine engine = io.Open(path, adios2::Mode::Read);
-        ASSERT_EQ(engine.BeginStep(), adios2::StepStatus::OK);
+        // ASSERT_TRUE, not ASSERT_EQ: gtest would print the enum through adios2_core.
+        ASSERT_TRUE(engine.BeginStep() == adios2::StepStatus::OK);
         EXPECT_EQ(io.InquireAttribute<std::string>("Fides_Data_Model").Data().front(),
                   one ? "unstructured_single" : "unstructured");
         EXPECT_EQ(static_cast<bool>(io.InquireVariable<std::uint8_t>("cell_types")), !one);
