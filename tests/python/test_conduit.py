@@ -313,3 +313,15 @@ def test_conduits_own_braid_examples_read(kind):
     assert sum(len(c.data) for c in mesh.cells) > 0
     # And back: what was read writes a node Conduit accepts.
     _verify(conduit, mio.to_conduit(mesh))
+
+
+def test_a_list_of_domains_reads_as_its_first_domain():
+    """Ascent's ``ascent_data()`` is a list node: unnamed children, one per domain."""
+    conduit = _real_conduit()
+    mesh = _mixed()
+    domain = mio.to_conduit(mesh)
+    listed = conduit.Node()
+    listed.append().set(domain)
+    back = mio.from_conduit(listed)
+    assert np.array_equal(back.points, mesh.points)
+    assert [c.type for c in back.cells] == [c.type for c in mesh.cells]

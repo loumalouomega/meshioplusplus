@@ -328,8 +328,13 @@ def _domain(node, domain):
     """The one domain to read: the node itself, or its ``domain``-th child."""
     if _has(node, "coordsets"):
         return node
-    children = [c for c in _names(node) if _is_object(_get(node, c))]
-    domains = [c for c in children if _has(_get(node, c), "coordsets")]
+    if not isinstance(node, dict) and not _names(node):
+        # Ascent hands an extract a list of domains: unnamed children
+        kids = [node.child(i) for i in range(node.number_of_children())]
+        domains = [k for k in kids if _has(k, "coordsets")]
+    else:
+        children = [c for c in _names(node) if _is_object(_get(node, c))]
+        domains = [_get(node, c) for c in children if _has(_get(node, c), "coordsets")]
     if not domains:
         raise ValueError("from_conduit: the node holds no Mesh Blueprint domain")
     if domain is None:
@@ -339,7 +344,7 @@ def _domain(node, domain):
                 "first (pass domain= to choose)"
             )
         domain = 0
-    return _get(node, domains[int(domain)])
+    return domains[int(domain)]
 
 
 def _coords(node, name):
