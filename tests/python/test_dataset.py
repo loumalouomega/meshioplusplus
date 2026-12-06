@@ -666,12 +666,14 @@ def test_resume_measures_a_changed_file_again_and_reuses_a_copy(tmp_path, monkey
     calls = _counting_reads(monkeypatch)
 
     # Same bytes, new mtime: matched by digest, not read.
-    os.utime(paths[0], ns=(1, 1))
+    # A whole number of seconds: Windows timestamps have 100 ns resolution.
+    touched = 1_700_000_000 * 10**9
+    os.utime(paths[0], ns=(touched, touched))
     # New content: measured again.
     meshioplusplus.write(paths[1], _tiny_mesh(5.0))
     entry = manifest.compute_stats("sweep")
     assert calls == ["case_1.vtu"]
-    assert entry.stats[0]["MTimeNs"] == 1
+    assert entry.stats[0]["MTimeNs"] == touched
     bounds = entry.stats[1].get("BoundsMin")  # when the summary has bounds
     assert bounds is None or bounds[0] == pytest.approx(5.0)
     assert entry.stats[1]["Sha256"] != entry.stats[0]["Sha256"]
