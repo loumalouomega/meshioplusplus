@@ -61,8 +61,13 @@ git diff -U0 "$MERGE_BASE" -- 'src/cpp/src' 'src/cpp/include' 'src/cpp/cli' 'bin
     "$TIDY_DIFF" -p1 -path "$BUILD_DIR" -quiet \
         -regex '.*\.(c|cc|cpp|cxx|h|hpp)$' "$@" >"$LOG" 2>&1 || true
 
-if grep -Eq '^[^ ]+:[0-9]+:[0-9]+: (warning|error):' "$LOG"; then
-    grep -E '^[^ ]+:[0-9]+:[0-9]+: (warning|error):' "$LOG"
+# The R, Octave/MATLAB and WASM bindings include a toolchain header (R.h, mex.h,
+# emscripten/*) that the job has no include path for: that is the environment, not a
+# finding on a changed line, so it is not counted.
+FINDINGS=$(grep -E '^[^ ]+:[0-9]+:[0-9]+: (warning|error):' "$LOG" |
+    grep -Ev "error: '(R|Rinternals|mex|emscripten/[a-z_]+)\.h' file not found" || true)
+if [ -n "$FINDINGS" ]; then
+    echo "$FINDINGS"
     echo "tidy-diff: findings on changed lines (see above); fix them or NOLINT with a reason." >&2
     exit 1
 fi
