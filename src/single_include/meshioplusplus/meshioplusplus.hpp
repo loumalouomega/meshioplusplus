@@ -141814,7 +141814,8 @@ Mesh abq_read_assembly(const std::string& rPath) {
         scope.mFile = &assembly_files[a];
         scope.mPath = assemblies[a].first;
         place_points(scope, assembly_files[a], AbqPlacement{});
-        for (std::size_t k = 0; k < placed.size(); ++k)
+        // `placed` mirrors `instances`, except when there are none (parts only).
+        for (std::size_t k = 0; k < instances.size(); ++k)
             if (instances[k].mAssembly == assemblies[a].first)
                 scope.mInstances.emplace(abaqus_upper(instances[k].mName), &scopes[k]);
     }
