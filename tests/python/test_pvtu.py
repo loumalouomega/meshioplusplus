@@ -986,3 +986,23 @@ def test_ghosted_pieces_rebuild_the_serial_mesh_from_their_ids(engine, tmp_path)
     serial = np.empty_like(conn)
     serial[cell_ids] = point_ids[conn]
     np.testing.assert_array_equal(serial, np.asarray(mesh.cells[0].data))
+
+
+def test_partition_owner_is_written_and_dropped_with_the_halo(engine, tmp_path):
+    """``partition`` names each halo cell's owning piece in ``partition:owner``
+    (doc/ghosts.md); ``ghosts="drop"`` removes it with ``partition:ghost``."""
+    if not hasattr(_core, "partition"):
+        pytest.skip("ghost layers need the C++ core")
+    pieces = meshioplusplus.partition(_grid(6), 3, ghost_layers=1)
+    for p, piece in enumerate(pieces):
+        ghost = np.concatenate(piece.cell_data["partition:ghost"])
+        owner = np.concatenate(piece.cell_data["partition:owner"])
+        assert owner.dtype == np.int64
+        assert (owner[ghost == 0] == p).all()
+        assert (owner[ghost > 0] != p).all() and (ghost > 0).any()
+    engine.write_pieces(tmp_path / "own.pvtu", pieces)
+    kept = engine.read(tmp_path / "own.pvtu")
+    assert "partition:owner" in kept.cell_data
+    dropped = engine.read(tmp_path / "own.pvtu", ghosts="drop")
+    assert "partition:owner" not in dropped.cell_data
+    assert "partition:ghost" not in dropped.cell_data

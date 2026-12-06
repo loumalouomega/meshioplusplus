@@ -16,6 +16,7 @@ import re
 import numpy as np
 
 from .._common import fortran_exponent
+from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import Mesh
 
@@ -48,10 +49,13 @@ def read(filename):
     npoint = _header_value(head_text, "NB_POINT", int) or 0
 
     rows = []
-    for ln in lines[body_start:]:
+    for lineno, ln in enumerate(lines[body_start:], start=body_start + 1):
         toks = fortran_exponent(ln).split()
         if toks:
-            rows.append([float(t) for t in toks])
+            try:
+                rows.append([float(t) for t in toks])
+            except ValueError:
+                raise ReadError(f"DEX: line {lineno}: not a number") from None
         if npoint and len(rows) >= npoint:
             break
     data = np.array(rows, dtype=float) if rows else np.empty((0, _DIM + ncomp))

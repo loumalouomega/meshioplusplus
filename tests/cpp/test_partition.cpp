@@ -354,6 +354,7 @@ TEST(Partition, GhostLayersZeroIsAPartitionOfUnity) {
     for (const auto& r_piece : r.mPieces) {
         total += total_cells(r_piece.mMesh);
         EXPECT_FALSE(r_piece.mMesh.HasCellData("partition:ghost"));
+        EXPECT_FALSE(r_piece.mMesh.HasCellData("partition:owner"));
     }
     EXPECT_EQ(total, 16u);
 }
@@ -393,6 +394,26 @@ TEST(Partition, GhostLayersGrowEachPieceAndTagTheHalo) {
         EXPECT_EQ(owned_tagged, owned);
         EXPECT_EQ(owned_tagged + ghost_tagged, with_halo);
         ghost_total += ghost_tagged;
+
+        // partition:owner (doc/ghosts.md) names this piece for an owned cell
+        // and another piece for every halo cell.
+        ASSERT_TRUE(r_g.HasCellData("partition:owner"));
+        ASSERT_EQ(r_g.CellDataNumBlocks("partition:owner"), r_g.NumCellBlocks());
+        for (std::size_t b = 0; b < r_g.NumCellBlocks(); ++b) {
+            const NDArray& r_depth = r_g.CellData("partition:ghost", b);
+            const NDArray& r_owner = r_g.CellData("partition:owner", b);
+            ASSERT_EQ(r_owner.Dtype(), DType::Int64);
+            ASSERT_EQ(r_owner.Size(), r_depth.Size());
+            for (std::size_t i = 0; i < r_owner.Size(); ++i) {
+                const std::int64_t who = r_owner.As<std::int64_t>()[i];
+                EXPECT_GE(who, 0);
+                EXPECT_LT(who, static_cast<std::int64_t>(ghosted.mPieces.size()));
+                if (r_depth.As<std::int64_t>()[i] == 0)
+                    EXPECT_EQ(who, static_cast<std::int64_t>(p));
+                else
+                    EXPECT_NE(who, static_cast<std::int64_t>(p));
+            }
+        }
     }
     EXPECT_GT(ghost_total, 0u);
 }

@@ -197,7 +197,9 @@ def _write_topology(node, mesh, kind, blocks):
         sizes = np.concatenate(sizes)
         _set(node, f"{base}/elements/shape", "mixed")
         for name in sorted({_SHAPES[mesh.cells[k].type] for k in blocks}):
-            _set(node, f"{base}/elements/shape_map/{name}", np.int64(_SHAPE_IDS[name]))
+            # int32: Conduit's verify reads shape_map entries with as_int32
+            # (Conduit 0.9.2 aborts the process on an int64 one).
+            _set(node, f"{base}/elements/shape_map/{name}", np.int32(_SHAPE_IDS[name]))
         _set(node, f"{base}/elements/shapes", np.concatenate(shapes))
         _set(node, f"{base}/elements/sizes", sizes)
         _set(node, f"{base}/elements/offsets", _offsets(sizes))
@@ -440,15 +442,7 @@ def _unstructured(node, base):
     if shape == "polygonal":
         return [("polygon", rows)], [np.arange(len(rows))]
     if shape == "polyhedral":
-        sub = f"{base}/subelements"
-        fconn = _array(_get(node, f"{sub}/connectivity")).astype(np.int64)
-        fsizes = _array(_get(node, f"{sub}/sizes")).astype(np.int64)
-        foffsets = (
-            _array(_get(node, f"{sub}/offsets")).astype(np.int64)
-            if _has(node, f"{sub}/offsets")
-            else _offsets(fsizes)
-        )
-        faces = [fconn[o : o + s] for o, s in zip(foffsets, fsizes)]
+        faces = _subelement_faces(node, base)
         cells = [[faces[f] for f in row] for row in rows]
         return [("polyhedron", cells)], [np.arange(len(cells))]
     if shape != "mixed":
@@ -459,16 +453,45 @@ def _unstructured(node, base):
     }
     shapes = _array(_get(node, f"{base}/elements/shapes")).astype(np.int64)
     blocks, order = [], []
+    faces = None
     for sid in dict.fromkeys(shapes.tolist()):
         name = names.get(sid)
+        ids = np.flatnonzero(shapes == sid)
+        if name == "polyhedral":
+            # A polyhedron inside a mixed topology (Conduit's 3-D `braid` mixed
+            # example): its row lists face ids into `subelements`.
+            if faces is None:
+                faces = _subelement_faces(node, base)
+            blocks.append(("polyhedron", [[faces[f] for f in rows[i]] for i in ids]))
+            order.append(ids)
+            continue
         if name not in _TYPES:
             raise ValueError(
                 f"from_conduit: mixed shape id {sid} ('{name}') is not read"
             )
-        ids = np.flatnonzero(shapes == sid)
         blocks.append((_TYPES[name], np.array([rows[i] for i in ids], dtype=np.int64)))
         order.append(ids)
     return blocks, order
+
+
+def _subelement_faces(node, base):
+    """The faces of a polyhedral topology's ``subelements``, one array each,
+    whatever their shape (``polygonal``, ``mixed``, or one fixed shape)."""
+    sub = f"{base}/subelements"
+    fconn = _array(_get(node, f"{sub}/connectivity")).astype(np.int64)
+    if _has(node, f"{sub}/sizes"):
+        fsizes = _array(_get(node, f"{sub}/sizes")).astype(np.int64)
+    else:
+        width = {"tri": 3, "quad": 4}.get(_text(node, f"{sub}/shape"))
+        if width is None:
+            raise ValueError("from_conduit: polyhedral subelements have no sizes")
+        fsizes = np.full(len(fconn) // width, width, dtype=np.int64)
+    foffsets = (
+        _array(_get(node, f"{sub}/offsets")).astype(np.int64)
+        if _has(node, f"{sub}/offsets")
+        else _offsets(fsizes)
+    )
+    return [fconn[o : o + s] for o, s in zip(foffsets, fsizes)]
 
 
 def _field_values(node, base):

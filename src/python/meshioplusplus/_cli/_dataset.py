@@ -17,7 +17,7 @@ portable — see `doc/datasets.md`.
 import json
 import os
 
-from .._dataset import DatasetManifest, portable_relpath
+from .._dataset import DatasetManifest, _source_stem, portable_relpath
 from ._json import emit_json
 
 
@@ -139,6 +139,19 @@ def add_add_args(parser):
         action="store_true",
         help="skip expanding the source now (accept a not-yet-existing case)",
     )
+    parser.add_argument(
+        "--stats",
+        action="store_true",
+        help="record per-file statistics (points, cells, bounds, data names) from "
+        "each file's metadata, saving after every file",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="an entry with this id and the same source is continued, not an "
+        "error; with --stats, files already measured (same path, size and mtime, "
+        "or same SHA-256) are not read again",
+    )
 
 
 def _source_block(paths, manifest_path, *, fmt, times, time_from, sort):
@@ -185,6 +198,9 @@ def add_cmd(args):
             time_from=args.target_time_from,
             sort=args.target_sort,
         )
+    existing = _resumed_entry(manifest, args, source, target)
+    if existing is not None:
+        return _resume_add(manifest, args, existing)
     entry = manifest.add(
         source,
         target=target,
@@ -208,9 +224,49 @@ def add_cmd(args):
             return 2
         manifest.render_thumbnail(entry.id)
         manifest.save(args.manifest)
+    if args.stats:
+        entry = _measure(manifest, args, entry.id)
     steps = "not validated" if args.no_validate else f"{len(entry.entries())} step(s)"
     paired = ", paired with a target" if entry.target else ""
     print(f"added '{entry.id}' ({steps}{paired}); {len(manifest)} entr(ies) total")
+    return 0
+
+
+def _resumed_entry(manifest, args, source, target):
+    """With ``--resume``, the entry this ``add`` continues, or ``None``."""
+    if not args.resume:
+        return None
+    entry_id = args.id if args.id is not None else _source_stem(source)
+    if entry_id not in manifest:
+        return None
+    entry = manifest[entry_id]
+    if dict(entry.source) != source or (dict(entry.target or {}) != (target or {})):
+        raise ValueError(
+            f"meshio++: dataset: --resume: entry '{entry_id}' exists with a "
+            "different source; pass a distinct --id to add a new entry"
+        )
+    return entry
+
+
+def _measure(manifest, args, entry_id):
+    """``--stats``: measure the entry's files, saving after each one."""
+
+    def saved(entry, done, total):
+        manifest.save(args.manifest)
+
+    entry = manifest.compute_stats(entry_id, resume=args.resume, on_record=saved)
+    manifest.save(args.manifest)
+    return entry
+
+
+def _resume_add(manifest, args, entry):
+    """``--resume`` on an entry that exists: measure what is left, if asked."""
+    if args.stats:
+        entry = _measure(manifest, args, entry.id)
+    print(
+        f"resumed '{entry.id}' ({len(entry.entries())} step(s), "
+        f"{len(entry.stats)} measured); {len(manifest)} entr(ies) total"
+    )
     return 0
 
 

@@ -573,9 +573,13 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
     // matching ghost depth (0 = owned) for the partition:ghost tag.
     std::vector<std::vector<std::vector<std::int64_t>>> kept(nparts);
     std::vector<std::vector<std::vector<std::int64_t>>> depth(nparts);
+    // ...and the part that owns each kept cell (p itself for an owned one),
+    // for the partition:owner tag.
+    std::vector<std::vector<std::vector<std::int64_t>>> owner(nparts);
     for (std::size_t p = 0; p < nparts; ++p) {
         kept[p].assign(nblocks, {});
         depth[p].assign(nblocks, {});
+        owner[p].assign(nblocks, {});
     }
 
     const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
@@ -624,6 +628,7 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
             const auto [blk, row] = detail::global_to_block_row(bases, g);
             kept[p][blk].push_back(row);
             depth[p][blk].push_back(cell_depth[static_cast<std::size_t>(g)]);
+            owner[p][blk].push_back(static_cast<std::int64_t>(parts[static_cast<std::size_t>(g)]));
         }
     }
 
@@ -646,13 +651,19 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
             // 0 = owned by this part, L = reached at BFS layer L. Emitted for
             // every block so the array stays block-aligned (the cell_data
             // invariant), including the empty ones.
-            for (std::size_t blk = 0; blk < nblocks; ++blk) {
-                NDArray a = NDArray::Uninit(DType::Int64, {depth[p][blk].size()});
+            // partition:owner beside it: the part each cell belongs to, so a
+            // halo cell names the piece that owns it (doc/ghosts.md).
+            const auto as_array = [](const std::vector<std::int64_t>& rValues) {
+                NDArray a = NDArray::Uninit(DType::Int64, {rValues.size()});
                 std::int64_t* dst = a.As<std::int64_t>();
-                for (std::size_t i = 0; i < depth[p][blk].size(); ++i)
-                    dst[i] = depth[p][blk][i];
-                piece.mMesh.AppendCellData(detail::kPartitionGhost, std::move(a));
-            }
+                for (std::size_t i = 0; i < rValues.size(); ++i)
+                    dst[i] = rValues[i];
+                return a;
+            };
+            for (std::size_t blk = 0; blk < nblocks; ++blk)
+                piece.mMesh.AppendCellData(detail::kPartitionGhost, as_array(depth[p][blk]));
+            for (std::size_t blk = 0; blk < nblocks; ++blk)
+                piece.mMesh.AppendCellData(detail::kPartitionOwner, as_array(owner[p][blk]));
         }
         res.mPieces.push_back(std::move(piece));
     }

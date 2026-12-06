@@ -4615,3 +4615,51 @@ def test_server_lists_the_workflow_prompts():
     prompts = _run(server.list_prompts())
     names = sorted(p.name for p in prompts)
     assert names == ["measure_scan", "reverse_engineer_scan"]
+
+
+def test_dataset_stats_through_the_tools(tmp_path, monkeypatch):
+    _case_files(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    manifest = str(tmp_path / "m.json")
+    out = _dump(
+        _tools.tool_dataset_add(
+            manifest, input_pattern="cases/case_*.vtu", entry_id="sweep", stats=True
+        )
+    )
+    assert out["num_measured"] == 3
+    doc = json.loads(open(manifest, encoding="utf-8").read())
+    assert [r["Path"] for r in doc["Entries"][0]["Stats"]] == [
+        f"cases/case_{i}.vtu" for i in range(3)
+    ]
+    _dump(
+        _tools.tool_dataset_add(
+            manifest, input_paths=["cases/case_0.vtu"], entry_id="one"
+        )
+    )
+    _dump(_tools.tool_dataset_update(manifest, entry_ids=["one"], stats=True))
+    doc = json.loads(open(manifest, encoding="utf-8").read())
+    assert len(doc["Entries"][1]["Stats"]) == 1
+    with pytest.raises(ValueError, match="stats needs"):
+        _tools.tool_dataset_update(manifest, stats=True)
+
+
+def test_provenance_and_ro_crate_tools(tmp_path, monkeypatch):
+    from meshioplusplus import _provenance
+
+    monkeypatch.chdir(tmp_path)
+    meshioplusplus.write("in.vtu", _mixed_mesh())
+    with _provenance.scope(_provenance.Mode.BEST_EFFORT):
+        _provenance.set_source("in.vtu", "vtu")
+        meshioplusplus.write("out.vtu", meshioplusplus.read("in.vtu"))
+    out = _dump(_tools.tool_provenance_prov("out.vtu", output_path="out.prov.json"))
+    assert out["prov"]["entity"]["mio:input"]["mio:format"] == "vtu"
+    assert json.loads(open("out.prov.json", encoding="utf-8").read()) == out["prov"]
+
+    out = _dump(_tools.tool_ro_crate(".", ["out.vtu"], name="run"))
+    assert out["num_actions"] == 1
+    # out.vtu, its PROV file and the source it names
+    assert out["num_files"] == 3
+    _tools.set_root(str(tmp_path / "jail"))
+    (tmp_path / "jail").mkdir()
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_ro_crate(".", ["../out.vtu"])

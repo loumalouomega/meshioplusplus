@@ -5275,6 +5275,7 @@ def _register_dataset(server: FastMCP) -> None:
         render_thumbnail: bool = False,
         thumbnail_width: int = 256,
         thumbnail_height: int = 192,
+        stats: bool = False,
     ) -> dict:
         """Add a case to a dataset manifest JSON (created if absent). Give
         exactly one of input_pattern (a glob) or input_paths; the source is
@@ -5286,7 +5287,32 @@ def _register_dataset(server: FastMCP) -> None:
         sides. Optional curation: split, tags, group, notes, metadata, and a
         picture of the case: thumbnail (an existing PNG under the manifest's
         directory) or render_thumbnail=true, which draws the first step with
-        the software rasterizer to thumbnails/<id>.png beside the manifest."""
+        the software rasterizer to thumbnails/<id>.png beside the manifest.
+        stats=true records per-file statistics (points, cells, bounds, data
+        names, size and SHA-256) from each file's metadata."""
+
+    @server.tool()
+    @_forward(_tools.tool_provenance_prov)
+    def provenance_prov(input_path: str, output_path: Optional[str] = None) -> dict:
+        """The provenance block a file meshio++ wrote carries, as a W3C
+        PROV-JSON document: the input and output files as entities (with
+        SHA-256), one activity per recorded operation, the write activity and
+        meshio++ as the software agent. output_path also writes it there."""
+
+    @server.tool()
+    @_forward(_tools.tool_ro_crate)
+    def ro_crate(
+        directory: str,
+        outputs: List[str],
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        license: Optional[str] = None,
+        provenance: bool = True,
+    ) -> dict:
+        """Describe output files (paths inside directory) as an RO-Crate 1.1:
+        writes directory/ro-crate-metadata.json listing each with its format,
+        size and SHA-256. provenance=true adds a CreateAction and a
+        <output>.prov.json for each output whose block names its source."""
 
     @server.tool()
     @_forward(_tools.tool_dataset_list)
@@ -5322,6 +5348,7 @@ def _register_dataset(server: FastMCP) -> None:
         thumbnail_step: int = 0,
         thumbnail_width: int = 256,
         thumbnail_height: int = 192,
+        stats: bool = False,
     ) -> dict:
         """Curate a dataset manifest: set a split on selected entries, assign
         splits by fractions (assign_splits={"train": 0.8, ...}, deterministic
@@ -5329,7 +5356,9 @@ def _register_dataset(server: FastMCP) -> None:
         entry's group/notes/metadata. thumbnail records an existing PNG under
         the manifest's directory as one entry's picture ("none" clears it);
         render_thumbnail=true draws each selected entry's step
-        thumbnail_step to thumbnails/<id>.png beside the manifest."""
+        thumbnail_step to thumbnails/<id>.png beside the manifest.
+        stats=true measures each selected entry's files, skipping those
+        already measured (same path, size and mtime, or same SHA-256)."""
 
     @server.tool()
     @_forward(_tools.tool_dataset_find)

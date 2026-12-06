@@ -86,6 +86,25 @@ for entry in m:
 - `assign_splits` is deterministic — `random.Random(seed)` over the sorted ids — so the same manifest and seed always produce the same assignment; `by_group=True` assigns whole groups together (the leakage guard for cases that are variations of one another).
 - `entry.time_series(**read_kwargs)` maps `Source` 1:1 onto [`TimeSeries`](./sequences#timeseries); `entry.entries()` returns the resolved `{"path", "step", "time", "time_source"}` plan without reading a mesh.
 
+## Per-file statistics
+
+An entry can carry what each of its files holds, measured once, so a manager or a split script sees sizes and extents without opening the files. `compute_stats(entry_id)` reads every file of the entry's `Source` through [`read_metadata`](./selective_read.md) (no full read where the format has a metadata path; `FullRead` records when it did not) and stores one record per file under the entry's `Stats` key:
+
+```jsonc
+"Stats": [
+  { "Path": "runs/c42/out_0.vtu", "Bytes": 81234, "MTimeNs": 1767225600000000000,
+    "Sha256": "9f2c…", "Format": "vtu", "Points": 1200, "Cells": 5400, "Blocks": 1,
+    "BoundsMin": [0, 0, 0], "BoundsMax": [1, 1, 0.5],
+    "PointData": ["T"], "CellData": [], "FieldData": [], "FullRead": false }
+]
+```
+
+`Path` is stored as the source stores it (relative to the manifest). Bounds appear when the summary has them, and field value ranges are not recorded, since they need the arrays. A directory-shaped store (a Zarr or OpenFOAM case) has no single digest and records `directory:<path>` instead. With `resume=True` (the default) a file whose path, size and modification time match its record is not read again, and a file whose SHA-256 matches a record (moved or touched, same bytes) reuses it with its new path, size and time; `on_record(entry, measured, total)` is called after each measured file, which is where a caller saves. `DatasetEntry.stats` holds the records, `to_dict` and `from_dict` round-trip them, and a manifest without the key reads and writes as before.
+
+On the command line, `dataset add --stats` measures the new entry and saves the manifest after every file, and `--resume` continues an interrupted run: an entry with the same id (the given `--id`, or the one derived from the source) and the same source is picked up rather than refused, and only the files not yet measured are read. An entry with that id and a different source is still an error. `dataset_add` and `dataset_update` take `stats` in the [MCP server](./mcp.md).
+
+**Compatibility.** As with `Thumbnail`, a release before this one refuses a manifest that carries `Stats` by name, and `Version` stays 1.
+
 ## Thumbnails
 
 An entry can carry a picture of itself (v16.37.0), so a manager shows what a case looks like without opening the file. The key is `Thumbnail`, the path of a PNG, stored relative to the manifest like a source. The manifest does not read or check the file: a thumbnail is a convenience, never a requirement, and a missing one is just a missing picture.

@@ -10,7 +10,7 @@ Effort key: **S** = days, **M** = a couple of weeks, **L** = a month or more, **
 
 - **Sections are ordered, and the order is the recommendation.** Each section states what belongs in it; an item that sounds exciting does not move up for that reason. An empty section is removed, not kept as a placeholder.
 - **A closed item is removed, not struck through.** Its history is the `CHANGELOG.md` entry and the feature's own `doc/` page; a partly closed item is narrowed to what remains (the `AGENTS.md` change checklist rule).
-- **Every level of the outline is numbered**, so a gap can be cited in an issue, a commit or a release note: a group of work is `section.item` (a `###`/`####` heading, or a bold label line), the work under it `section.item.subitem`, and a bullet under that `section.item.subitem.subsub`. Lists that record a decision rather than open work — *Considered, not queued*, a section's *Landing an item* steps and the [non-goals](#non-goals-and-decisions-taken) — stay unnumbered, because a number here means work to do. **Numbers are stable** (since December 2026): a closed item or section is removed and its number is not reused, so a citation in a commit, a page or a test name never comes to mean other work; a new section takes the next free number. The numbers therefore have gaps (sections 6, 8 and 9 have closed). The renumberings before that rule are in this file's git history. A heading other pages link to carries an explicit anchor without its number (`{#awaiting-a-licensed-run}`, `{#quality-of-implementation}`): link to the anchor, and cite the number in the text.
+- **Every level of the outline is numbered**, so a gap can be cited in an issue, a commit or a release note: a group of work is `section.item` (a `###`/`####` heading, or a bold label line), the work under it `section.item.subitem`, and a bullet under that `section.item.subitem.subsub`. Lists that record a decision rather than open work — *Considered, not queued*, a section's *Landing an item* steps and the [non-goals](#non-goals-and-decisions-taken) — stay unnumbered, because a number here means work to do. **Numbers are stable** (since December 2026): a closed item or section is removed and its number is not reused, so a citation in a commit, a page or a test name never comes to mean other work; a new section takes the next free number. The numbers therefore have gaps (sections 6, 8, 9 and 11 have closed). The renumberings before that rule are in this file's git history. A heading other pages link to carries an explicit anchor without its number (`{#awaiting-a-licensed-run}`, `{#quality-of-implementation}`): link to the anchor, and cite the number in the text.
 - **Defect-shaped items go in a *Correctness debts* section at the top, regardless of size** — behaviour that loses data, mis-orients cells, does not terminate on valid input or fails silently is not a feature request, even when the fix and the feature are the same work. The section is removed when its last item closes, and the next defect found opens it again as §1, the one number kept for it.
 - **An item estimated from a doc, a `.d.ts` or a changelog alone says so** ("verify first") and names its probe; the code has repeatedly been more or less capable than its description.
 - **[Non-goals](#non-goals-and-decisions-taken) record decisions already taken**, with their reasons, so they are not re-proposed as gaps.
@@ -711,9 +711,9 @@ The [sequence driver](./sequences.md) already keeps one mesh alive at a time (tw
 
 *Admission: a data description a simulation or a coupling library hands over in memory, which meshio++ can convert to and from without reading a file. Added in November 2026 from a proposed revision of this file; every item here was checked against the tree for a prior implementation (none found) and is marked **verify first** for the library's own current API. MPI inside the library stays a [non-goal](#non-goals-and-decisions-taken): these adapters take the data a rank holds, as [`partition`](./partition.md)'s ghost layers already do.*
 
-### 10.1 A Conduit Mesh Blueprint adapter: remaining {#conduit-blueprint}
+### 10.1 A native Conduit Blueprint provider {#conduit-blueprint}
 
-`to_conduit`/`from_conduit` exist in Python ([interop](./interop.md#conduit-mesh-blueprint)), on a `conduit.Node` or a nested dict, with exact round trips for every linear shape, mixed, polygonal and polyhedral topologies and grids expanded on read. Left: the gated `conduit.blueprint.mesh.verify` test has not yet run against a real Conduit (its Python module is not on PyPI; a CI leg on conda-forge's `conduit` would run it), and 10.1.2, a native provider, only if a consumer turns out unable to use Python. **S**
+`to_conduit`/`from_conduit` exist in Python ([interop](./interop.md#conduit-mesh-blueprint)) and pass `conduit.blueprint.mesh.verify` against conda-forge's Conduit for every linear shape, mixed, polygonal and polyhedral topologies, and read Conduit's own `braid` examples (the `conduit` CI job). Left: a native provider over Conduit's C++ API, built on the C++ API's `MeshView`, only if a consumer turns out unable to use Python (10.1.2). **S**
 
 ### 10.2 Catalyst and Ascent as consumers: remaining {#catalyst-ascent}
 
@@ -728,58 +728,11 @@ Checked (November 2026): [`vtx`](./formats/vtx.md) reads DOLFINx's VTX schema (B
 
 ### 10.4 Ghost, owner and global-id conventions: remaining {#ghost-conventions}
 
-The names are fixed in [ghosts, owners and global ids](./ghosts.md) (`detail/ghost_names.hpp`, `_ghosts.py`), the formats that hold the data use them, and Exodus reads and writes its number maps as `global:node_id`/`global:cell_id`. A ghosted partition written as `.pvtu`, read with `ghosts="drop"` and ordered by `partition:original_*` gives the serial mesh back exactly. Left: `partition:owner` has no producer yet (the Nemesis reader of 2.3.8.2 and a `partition` option would be the first), and the reassembly is a test, not an operation: 2.3.8.1's `merge_by_global_id` takes these names as its inputs. **S**
-
-## 11. A modern C++ API surface {#modern-cpp-api}
-
-*Admission: the installable C++ API ([C++ API](./cpp_api.md)) as a library user meets it, as opposed to its formats or operations. Each item here changes an installed header, so each is a pure addition or an [ABI](./abi.md) bump named in its steps. Link 4.14 (the module) and 3.13 (the ABI diff) rather than repeating them.*
-
-### 11.1 Errors as values {#errors-as-values}
-
-Every reader throws `ReadError` (`exceptions.hpp`) and the C API turns it into a status; a C++ caller who wants to branch on "this file is not this format" pays for an exception per probe. **M, design pass first**
-
-- **Decisions to take first.** (1) The type: `std::expected<Mesh, Error>` where the compiler's library has it (C++23) and a small header-only twin otherwise, against a `Result<T>` of the project's own that needs no feature test. (2) `Error` carries the format name, the byte offset or line where the reader knows one (it mostly does not: say so on the page and fill it where `detail/parse_guard.hpp` and the line readers do) and the C API's status code, one to one. (3) Whether `try_read`/`try_write` are new entry points beside the throwing ones (a pure addition, recommended) or replace them (an ABI bump).
-- **Steps.** `try_read`, `try_read_as`, `try_write` and `try_sniff` as thin wrappers over the registry (`registry_read` and the `catch` converting `ReadError`, `WriteError`, `Unsupported`); a test that every registered reader's refusal of a junk file arrives as an `Error` naming its format; an ABI review row.
-- **Done when.** `try_read` on 64 random bytes returns an `Error` for each registered format with no exception escaping, under ASan and UBSan.
-
-### 11.2 Views, not copies {#mesh-views}
-
-*Verify first* how the uniform API hands back arrays today (`mesh_api.hpp`, `ndarray.hpp`): a caller who wants the points of a mesh to feed a solver copies them or reaches for a backend member. **M**
-
-- **Steps.** A non-owning `MeshView` (points as `std::span<const double>` with stride 3, one `CellBlockView` per block with its `CellType` and a two-dimensional view of the connectivity as `std::mdspan` where available and a hand-written `Strided2D` otherwise), built from any backend through `AssignPoints`' read-side twin and `CellView`; lifetime rules as the C API's borrowed getters (valid until the mesh is mutated); the single header carries it.
-- **Reuse.** The C API's getters already borrow; the WASM and Python bindings already expose the same buffers (`np_conversions.hpp`): the view is their native shape.
-- **Done when.** A solver-shaped loop (a `std::span` pass over `points` and `cells`) runs with no copy and no backend member, on MESHIO, NATIVE and KRATOS.
-
-### 11.3 Concepts for user meshes {#mesh-concepts}
-
-After 11.2. A `MeshLike` concept (what `registry_write` needs from a type) so an application's own mesh class can be written without being converted first. **M**
-
-- **Steps.** `template <MeshLike M> void write(const std::string&, const M&)` building a `MeshView`, so no format code changes; a test with a deliberately minimal user type; the page records which backends satisfy it.
+The names are fixed in [ghosts, owners and global ids](./ghosts.md) (`detail/ghost_names.hpp`, `_ghosts.py`), the formats that hold the data use them, and Exodus reads and writes its number maps as `global:node_id`/`global:cell_id`. [`partition`](./partition.md) with ghost layers writes `partition:owner` beside `partition:ghost`, and a ghosted partition written as `.pvtu`, read with `ghosts="drop"` and ordered by `partition:original_*` gives the serial mesh back exactly. Left: the reassembly is a test, not an operation: 2.3.8.1's `merge_by_global_id` takes these names as its inputs, and the Nemesis reader of 2.3.8.2 is the second producer of `partition:owner`. **S**
 
 ## 12. Provenance, remote data and dataset interop {#provenance-remote}
 
 *Admission: where a mesh and its data come from and where they are kept, beyond the formats themselves. Added in November 2026 from the same proposed revision; the parts that already exist (fsspec URLs in Python, dataset manifests, the PyG `Dataset`, ghost layers, Zarr v3 in Python) are not re-listed.*
-
-### 12.1 Provenance as W3C PROV and RO-Crate {#prov-rocrate}
-
-[Provenance](./provenance.md) records what produced a mesh in its own schema. A reviewer or a data repository wants the standard ones. **S**
-
-- **Steps.** `provenance_to_prov(mesh)` (PROV-JSON†: an entity per input file with its digest, an activity per recorded operation with its options, the software agent with the version) and `write_ro_crate(directory, mesh, outputs)` (`ro-crate-metadata.json`† listing the files with their formats); both Python-only, MCP exemptions recorded in `_NOT_TOOLS` unless they are expressible through file paths (the crate writer is: add it as a tool).
-- **Done when.** The PROV document validates against PROV-JSON's schema†, and the crate against `rocrate-validator`†.
-
-### 12.2 Remote reads beyond Python {#remote-reads}
-
-*Verify first.* [Formats](./formats.md#remote-files) reads URLs through the optional `fsspec` in Python only; the native CLI and WASM do not (the [CLI page](./cli.md) says so). **M, design pass first**
-
-- **Decisions to take first.** Whether the native CLI gains an HTTP(S) range reader with a vendored client (a dependency, and a line in the SBOM of [supply chain](#314-supply-chain)), or stays Python-only by decision and the page says why; for HDF5 formats, the ROS3 virtual file driver† where the bundled HDF5 is built with it.
-- **Done when.** The decision is a line under [non-goals](#non-goals-and-decisions-taken) or the item is split into steps.
-
-### 12.3 Statistics and resumption for `dataset add` {#dataset-build}
-
-[`meshioplusplus dataset add`](./datasets.md) registers files by glob into a manifest. *Verify first* whether an entry records per-file statistics (cells, bounds, field ranges) and whether re-running skips files already registered. **S**
-
-- **Steps.** A `--stats` option on `add` filling each entry from `read_metadata` (no full read; `_cli/_dataset.py`), and `--resume`, which skips an entry whose file digest is already in the manifest.
-- **Done when.** Interrupting and re-running a 100-file `add --resume` reads no file twice.
 
 ### 12.4 A resource-limit audit of every reader {#resource-limits}
 
@@ -1069,6 +1022,7 @@ Recorded so they are not re-proposed as gaps. A decision is reopened when what i
 - **Booleans of a scan with fitted solids** — subtracting a measured cylinder from a scan, or adding a modelled body to it (roadmap 7.8.7, closed November 2026), waited on surface booleans, which a spike measured and kept out: exact in topology, but rounding its output to doubles left most curved results self-intersecting and coplanar contact unhandled ([findings](./spikes.md#surface-booleans-formerly-roadmap-7-8)). The Manifold provider passed the spike's criteria in November 2026 ([measured](./spikes.md#surface-booleans-through-manifold)), so the boolean itself is now [`mesh_boolean`](./mesh_boolean.md): a fitted solid tessellated to a closed surface (or written as STEP for a CAD kernel, [`write_step_elements`](./formats/step.md#elements)) can be combined with a closed scan today. A dedicated scan-and-primitive operation is not queued; reopen it when a user needs one call for it.
 - **An interactive parametric CAD modeller** — a sketch constraint solver, a feature history with rebuilds and rollback, face fingerprints that survive upstream edits, thread and insert catalogues: a CAD application, not a mesh library. meshio++ fits and writes geometry ([`fit_cad`](./fit_cad.md), 7.6.5) and may build a solid from a scripted list of profile features through the CAD provider (7.7.4); editing that solid belongs to the CAD tool that opens the STEP file.
 - **Terminal rendering stays software, dependency-free and core-only** — no GPU, no windowing stack, no new dependency and no audio library; it is a *preview*, not a replacement for Polyscope or vtk.js, and does not try to match their fidelity, lighting or picking. Python calls the core or raises by name (the [`remesh_volume`](./remesh_volume.md) precedent: a NumPy edge-function rasterizer would be slow and double the surface that has to stay byte-identical). Vector output is unchanged: SVG, TikZ and glTF keep the painter's algorithm and their byte-pinned twins, and their colormap tables are only ever extended. The interactive loop is not a library feature (raw mode, signals and the event loop live in the CLI layer; the library exposes frames and encoders, never a tty, and WASM and the C API carry frames and text only). `--follow` polls modification times and does not use inotify or kqueue. The soundtrack is generated, played by an external player and silent unless asked for, in CI and over SSH. See [terminal rendering](./tui.md#design-decisions).
+- **Remote reads stay in Python** (decided December 2026, formerly roadmap 12.2). URLs are read through the optional `fsspec` in Python ([formats](./formats.md#remote-files)); the native CLI, the C API and WebAssembly take local paths (and WebAssembly its virtual file system). An HTTP(S) range reader in the core would mean a vendored client, with its TLS stack, in every binary and a new line in the SBOM ([supply chain](#314-supply-chain)), and a network surface beside readers that are fuzzed as file parsers; the bundled HDF5 is built without the ROS3 driver, so the HDF5 formats would not gain from it either. A native-CLI user fetches the file first (`curl -O`, `aws s3 cp`) or runs the Python CLI. Reopen it for a consumer that cannot do either, such as a native service reading object storage without a local disk.
 
 ---
 
@@ -1085,7 +1039,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings and front ends** — Rust (4.2) with the C-header parity guard, which Julia and R gain from too; then .NET (4.11). Zero-copy Arrow C Data Interface (4.20) serves Python, C, C++, R, Julia and Rust at once. The Jupyter widget (4.12) and the VS Code preview (4.13) share the viewer's build and the rebuild of its embedded page (7.3). Interop phases 2 and 3 (4.3, 4.10) are days each.
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), then make the gates required (7.4) and add the viewer's rebuild check (7.3) with the next WebAssembly build.
-10. **In-situ interchange, the modern C++ surface and provenance ([§10](#in-situ-interchange) to [§12](#provenance-remote))** — after everything above, in this order by dependency: the Conduit bridge verification (10.1) and the ghost conventions (10.4) with 2.3.8.1, which wants the same names; errors as values and views (11.1, 11.2) together in one ABI change, then the concepts on top (11.3); PROV and RO-Crate (12.1), the `dataset add` statistics (12.3) and the remote-read decision (12.2) are small and independent.
+10. **In-situ interchange ([§10](#in-situ-interchange))** — after everything above: the ghost conventions' reassembly (10.4) with 2.3.8.1, which wants the same names; the Catalyst and Ascent runs (10.2) and Fides (10.3) when their tools are at hand; the native Conduit provider (10.1) only on demand.
 11. **The remaining proposal-derived items** — the MSH 4.1 sections (2.3.6.3), collated OpenFOAM (2.3.5.4), VTKHDF composites (2.3.7.5) and glTF and OpenUSD completeness (2.3.9.8, 2.3.9.9) with format reach; the nanobind spike (4.17) beside 3.15.1; solver adapters (4.16) after 4.3 and 4.10; streaming writers (5.16); the resource-limit audit (12.4); required gates (7.4) after 7.1 and 7.2.
 12. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. The raster path (13.3.5) is written when the first episode that needs a mesh above `max_faces` does; smooth shading and the OpenGL or ManimGL route (13.3.4, 13.3.6) and the ManimGL leg (13.6.3) wait on 13.6.4's measurements. Independent of every other section, so it runs beside any of the above.
 13. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. A paper is better for the registrations of 4.1 being done (its availability section) and for stills from §13 (14.5.4), but waits on neither. Posting (14.7.2) is an author's act.
@@ -1096,9 +1050,6 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 
 ```
 2.3.8.1 merge by global id ──► 2.3.8.2 Nemesis      10.4 ghost/id names ──► 2.3.8.1 (takes them as input)
-11.2 mesh views ──► 11.3 concepts, 5.16 streaming writers, 10.1 Conduit (native provider only)
-11.1 errors as values ──► 4.9.2 the core MCP server (its error mapping), 4.2 Rust crate (status codes)
-10.1 Conduit bridge ──► 10.2 Catalyst and Ascent consumers
 2.3.7.1 VTKHDF ImageData ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
@@ -1118,9 +1069,9 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | --- | --- | --- |
 | Format leftovers | 1.1.2, 2.3.1 to 2.3.6, 2.3.9, 2.3.10, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; no fixture fails as a pointer |
 | Quality gate | 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A) |
-| A stable C++ surface | 11.1, 11.2 in one ABI change, then 11.3, 4.19 | `try_read` on junk bytes returns an `Error` for every registered format under ASan; pure-C99 plugin loads into static CLIs; Ctrl-C interrupts long ops |
-| In-situ and large data | 10.1, 10.2, 10.4, 2.3.7.5, 4.20, 5.16, 12.4 | Blueprint `verify` passes for every cell type; Arrow C Data zero-copy verified; a 10⁸-cell streamed write stays under its memory bound |
-| Reach | 4.1, 4.8, 4.16, 12.1 to 12.3 | a Poisson solve per landed adapter |
+| A stable C++ surface | 4.19 | pure-C99 plugin loads into static CLIs; Ctrl-C interrupts long ops |
+| In-situ and large data | 10.1, 10.2, 10.4, 2.3.7.5, 4.20, 5.16, 12.4 | Catalyst and Ascent runs recorded; Arrow C Data zero-copy verified; a 10⁸-cell streamed write stays under its memory bound |
+| Reach | 4.1, 4.8, 4.16 | a Poisson solve per landed adapter |
 | Research | 4.17, the long spikes of [spikes](./spikes.md) | a written decision per spike |
 | Outreach | 13.1 to 13.6, 14.1 to 14.7 | the pilot episode embedded on the docs site and rendered in CI; the arXiv identifier in `CITATION.cff`, its tier S numbers reproduced from the tag |
 

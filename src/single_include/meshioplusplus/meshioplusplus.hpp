@@ -26633,6 +26633,655 @@ ModelPart from_model_part(const TModelPart& rSource, std::string rName = "Main")
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/kratos_bridge.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/registry.hpp =====
+/**
+ * @file registry.hpp
+ * @brief C++-level format dispatch registry shared by the flat bindings
+ *        (WASM/JS in `bindings/wasm/`, the C API in `bindings/c/`).
+ *
+ * The pybind11 binding (`bindings/python/_core.cpp`) exposes one function per
+ * format and leaves extension dispatch entirely to Python (`_helpers.py`); the
+ * flat bindings instead need a C++-side `format name -> read/write function`
+ * table plus an `extension -> default format` map. Those tables originally
+ * lived in `bindings/wasm/js_bindings.cpp`; they are hoisted here (compiled into
+ * `meshioplusplus_core_obj` via `src/cpp/src/registry.cpp`) so the JS and C
+ * bindings share one copy that cannot drift.
+ *
+ * Parameterized writers get a fixed default here (documented per entry in
+ * registry.cpp, matching each format's own Python reference default);
+ * per-call overrides are a possible future API addition, deliberately out of
+ * scope for v1 of both flat bindings.
+ *
+ * HDF5-backed formats (cgns, h5m, hmf, med, plus XDMF's HDF data path) and
+ * netCDF-backed ones (exodus) are registered only when the corresponding
+ * `MESHIOPLUSPLUS_HAS_*` macro is defined -- never under Emscripten, so the
+ * WASM format set is unchanged by this refactor. Their extensions are mapped
+ * unconditionally so that a build without the dependency reports "format
+ * compiled out" (see registry_compiled_out()) instead of the misleading
+ * "cannot infer format".
+ */
+
+// System includes
+#include <functional>
+#include <map>
+#include <string>
+#include <unordered_map>
+
+// Project includes
+
+namespace meshioplusplus {
+
+using ReadFn = std::function<Mesh(const std::string&)>;
+using WriteFn = std::function<void(const std::string&, const Mesh&)>;
+
+/** @brief A reader that can act on `ReadOptions` (selective/partial reads). */
+using ReadExFn = std::function<Mesh(const std::string&, const ReadOptions&)>;
+
+/** @brief A reader that can summarize a file without loading its heavy arrays. */
+using MetadataFn = std::function<MeshMetadata(const std::string&, const ReadOptions&)>;
+
+/** @brief `format name -> reader` for every format readable in this build. */
+MESHIOPLUSPLUS_API const std::map<std::string, ReadFn>& registry_readers();
+
+/** @brief `format name -> writer` for every format writable in this build
+ *         (read-only formats like `openfoam` have no entry). */
+MESHIOPLUSPLUS_API const std::map<std::string, WriteFn>& registry_writers();
+
+/**
+ * @brief `extension (with leading dot) -> default format name`.
+ *
+ * Ambiguous extensions get this repo's own import-order default (`.msh` ->
+ * gmsh, `.inp` -> abaqus); pass an explicit format to select ansys/freefem
+ * (.msh) or ansysinp (.inp) instead. Extensions of optional-dependency
+ * formats are present even when the format itself is compiled out.
+ */
+MESHIOPLUSPLUS_API const std::map<std::string, std::string>& registry_extension_defaults();
+
+/**
+ * @brief Resolve the effective format: `rFormat` if non-empty, else the
+ *        extension default for `rPath`.
+ *
+ * One default looks at the content: `.mesh` is Medit's, but an existing file
+ * whose first line names an MFEM mesh (`MFEM mesh v1.x`, `MFEM NC mesh ...`)
+ * resolves to `mfem`.
+ * @throws ReadError if `rFormat` is empty and the extension is unknown.
+ */
+MESHIOPLUSPLUS_API std::string resolve_format(const std::string& rPath, const std::string& rFormat);
+
+/**
+ * @brief `resolve_format` for a file about to be written: the same rules
+ *        without the content checks, so an existing file never chooses the
+ *        format of the file that replaces it (`.dat` is Tecplot's and `.mesh`
+ *        Medit's even over a Marc deck or an MFEM mesh; write those by name).
+ *        Since v16.17.0.
+ * @throws ReadError if `rFormat` is empty and the extension is unknown.
+ */
+MESHIOPLUSPLUS_API std::string resolve_write_format(const std::string& rPath,
+                                                    const std::string& rFormat);
+
+/**
+ * @brief The optional dependency a known-but-absent format was compiled out
+ *        with, or `nullptr`.
+ * @return `"HDF5"` / `"netCDF"` when `rFormat` names a format this build
+ *         excluded for lack of that dependency; `nullptr` for formats that
+ *         are present or simply unknown. Lets bindings say "format 'med' is
+ *         not available in this build (requires HDF5)" instead of "unknown
+ *         format".
+ */
+MESHIOPLUSPLUS_API const char* registry_compiled_out(const std::string& rFormat);
+
+/**
+ * @brief The message every binding gives for a format name no reader (or, with
+ *        @p ForWrite, no writer) takes, naming the missing dependency when the
+ *        format was compiled out (`registry_compiled_out`). Roadmap 11.1.
+ */
+MESHIOPLUSPLUS_API std::string registry_unknown_format_message(const std::string& rFormat,
+                                                               bool ForWrite);
+
+/**
+ * @name Selective reads and metadata
+ *
+ * These tables are deliberately **sparse**: only formats with a native
+ * options-aware reader appear in them. `ReadFn`/`registry_readers()`/
+ * `registry_writers()` are untouched, so `mio_read`, the WASM `readMesh`, and
+ * every existing caller keep working unchanged -- a format's absence here costs
+ * a full read, never an error.
+ *
+ * Prefer the `registry_read`/`registry_read_metadata` free functions over the
+ * tables; they own the fallback so each binding surface does not reimplement it.
+ * @{
+ */
+
+/**
+ * @brief `format name -> options-aware reader`, for the formats that have one.
+ *
+ * Unordered: these are pure keyed lookups, never iterated for output, so they
+ * follow the repo default rather than the `std::map` of the older tables above
+ * (whose type is kept only because it is baked into the flat bindings).
+ */
+MESHIOPLUSPLUS_API const std::unordered_map<std::string, ReadExFn>& registry_readers_ex();
+
+/** @brief `format name -> metadata reader`, for the formats that have one. */
+MESHIOPLUSPLUS_API const std::unordered_map<std::string, MetadataFn>& registry_metadata_readers();
+
+/**
+ * @brief Whether @p rFormat can act on `ReadOptions` rather than being read
+ *        whole and filtered afterwards.
+ */
+MESHIOPLUSPLUS_API bool registry_reader_supports_options(const std::string& rFormat);
+
+/**
+ * @brief Read @p rPath honouring @p rOptions, falling back to a full read.
+ *
+ * Formats without a native options-aware reader are read whole; the result is
+ * correct either way, just not faster. Prefer this over indexing the tables.
+ * @throws ReadError if the format is unknown or compiled out.
+ */
+MESHIOPLUSPLUS_API Mesh registry_read(const std::string& rPath, const std::string& rFormat,
+                   const ReadOptions& rOptions);
+
+/**
+ * @brief Summarize @p rPath without loading its heavy arrays where possible.
+ *
+ * Formats without a native metadata path are read in full and summarized via
+ * `metadata_from_mesh`, with `MeshMetadata::mFellBackToFullRead` set so the
+ * caller can tell "fast" from merely "worked".
+ * @throws ReadError if the format is unknown or compiled out.
+ */
+MESHIOPLUSPLUS_API MeshMetadata registry_read_metadata(const std::string& rPath, const std::string& rFormat,
+                                    const ReadOptions& rOptions);
+/** @} */
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/registry.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/write_options.hpp =====
+/**
+ * @file write_options.hpp
+ * @brief `WriteOptions`, the write-side counterpart of `read_options.hpp`.
+ *
+ * The dispatch registry stores writers as `void(const std::string&, const
+ * Mesh&)` lambdas with one set of parameters baked in per format
+ * (`registry.cpp`), so nothing that goes through `registry_writers()` can pick
+ * ASCII vs binary, a compression codec, or a float format. Callers that need
+ * to were expected to call the per-format free function directly -- which the
+ * CLI did, with a private variant table, and which the flat bindings (C API,
+ * Fortran, WASM) could not do at all.
+ *
+ * `registry_write_ex()` is that table, hoisted into the core so there is one
+ * owner instead of one per consumer. `registry_write(path, mesh, format)` with
+ * default options is exactly the registry's own writer, so existing behaviour
+ * is unchanged.
+ *
+ * Not every option applies to every format. The rule is deliberate and matches
+ * the CLI's: an option a format cannot honour is an **error**, never silently
+ * ignored -- `--codec zstd` on a Gmsh file is a mistake worth reporting, not a
+ * no-op. `registry_write_supports()` answers the question up front.
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief ASCII/binary selection for formats that have both variants. */
+enum class WriteEncoding {
+    Default,  ///< the format's registry default (unchanged behaviour)
+    Ascii,
+    Binary,
+    /// `.vtu` only (since v16.21.0): binary, with every array in one raw
+    /// `<AppendedData>` section -- no base64 (`write_vtu_appended`).
+    RawAppended,
+};
+
+/**
+ * @brief Parameters for `registry_write_ex()`.
+ *
+ * Default-constructed reproduces `registry_write()` exactly, which is what lets
+ * this be added without touching a single existing caller.
+ */
+struct WriteOptions {
+    /** @brief ASCII vs binary. Errors for a format with only one variant. */
+    WriteEncoding mEncoding = WriteEncoding::Default;
+
+    /**
+     * @brief Compression codec for VTK-XML, or LZF for PCD binary_compressed.
+     *
+     * `Zlib` is the default those formats already use when binary; `None`
+     * disables compression. LZF selects PCD's compressed binary encoding and
+     * is rejected for VTK; VTK codecs are rejected for PCD.
+     */
+    detail::VtkCodec mCodec = detail::VtkCodec::Zlib;
+    bool mCodecSet = false;  ///< whether mCodec was chosen explicitly
+
+    /**
+     * @brief `printf`-style float format for ASCII writers that take one
+     * (e.g. `".16e"`, the default). Empty keeps the writer's own default.
+     */
+    std::string mFloatFormat;
+};
+
+/**
+ * @brief Whether @p rFormat can honour @p rOptions.
+ * @param rFormat a resolved format name (see `resolve_format`).
+ * @param rOptions the options to check.
+ * @param rWhy set to a human-readable reason when the answer is false.
+ */
+MESHIOPLUSPLUS_API bool registry_write_supports(const std::string& rFormat,
+                                                const WriteOptions& rOptions, std::string& rWhy);
+
+/**
+ * @brief Write @p rMesh honouring @p rOptions.
+ *
+ * Resolves the format like `registry_read` (extension default when @p rFormat
+ * is empty), then either calls the parameterized per-format writer or, when the
+ * options are all defaults, the registry's own writer.
+ *
+ * @throws WriteError if the format cannot honour an option, or on any writer
+ *         failure.
+ */
+MESHIOPLUSPLUS_API void registry_write_ex(const std::string& rPath, const Mesh& rMesh,
+                                          const std::string& rFormat, const WriteOptions& rOptions);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/write_options.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/mesh_view.hpp =====
+/**
+ * @file mesh_view.hpp
+ * @brief Views, not copies (roadmap 11.2), and concepts for user meshes
+ *        (roadmap 11.3). Header-only.
+ *
+ * `MeshView` hands a mesh's points, connectivity and data back as non-owning,
+ * typed two-dimensional views, built from any backend through the uniform mesh
+ * API (`Points()`, `Cells(i)`, `CellView::Conn()`, `PointData(name)`), so a
+ * solver-shaped loop reads the buffers the mesh already holds: no copy and no
+ * backend member.
+ *
+ *     const MeshView view(mesh);
+ *     const Strided2D<double> pts = view.Points();          // n x dim
+ *     for (const CellBlockView block : view.Blocks()) {
+ *         const Strided2D<std::int64_t> conn = block.Conn<std::int64_t>();
+ *         for (std::size_t c = 0; c < conn.Rows(); ++c)
+ *             for (const std::int64_t node : conn.Row(c)) use(pts(node, 0));
+ *     }
+ *
+ * **Lifetime.** As the C API's borrowed getters: a view is valid until the mesh
+ * it was built from is mutated or destroyed.
+ *
+ * **Element types.** A view is typed, and asking for the wrong type is an
+ * `Unsupported` naming both, never a silent conversion. NATIVE and KRATOS store
+ * points as `double` and connectivity as `std::int64_t`; MESHIO keeps what it
+ * was given (a `float` point array stays one), so check `Dtype()` first, or
+ * ask with `PointsAs<float>()`, when the mesh came from a file.
+ *
+ * `std::mdspan` (C++23) is offered where the standard library has it
+ * (`Strided2D::AsMdspan()`, under `__cpp_lib_mdspan`); `Strided2D` is the same
+ * view without it, so code written against `Strided2D` works on every
+ * toolchain this library builds with.
+ *
+ * **User meshes.** `MeshLike` names what a write needs from a type, so an
+ * application's own mesh class can be written by `write(path, mesh)` without
+ * converting it first: the points and connectivity are wrapped as `NDArray`
+ * views (`NDArray::MakeView`; NATIVE and KRATOS copy once, as for any view),
+ * and every registered writer runs on them unchanged. `MeshView` satisfies
+ * `MeshLike` itself, so a mesh of any backend whose points are `double` and
+ * whose connectivity is `std::int64_t` (always on NATIVE and KRATOS) does too.
+ */
+
+// System includes
+#include <array>  // IWYU pragma: keep (AsMdspan, under __cpp_lib_mdspan)
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <type_traits>
+#include <vector>
+#if __has_include(<version>)
+#include <version>  // IWYU pragma: keep (__cpp_lib_mdspan)
+#endif
+#if defined(__cpp_lib_mdspan)
+#include <mdspan>
+#endif
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief The `DType` of a C++ element type; `false` for any other type. */
+template <class T>
+inline constexpr bool kHasDtype =
+    std::is_same_v<T, float> || std::is_same_v<T, double> || std::is_same_v<T, std::int8_t> ||
+    std::is_same_v<T, std::int16_t> || std::is_same_v<T, std::int32_t> ||
+    std::is_same_v<T, std::int64_t> || std::is_same_v<T, std::uint8_t> ||
+    std::is_same_v<T, std::uint16_t> || std::is_same_v<T, std::uint32_t> ||
+    std::is_same_v<T, std::uint64_t>;
+
+/** @brief The `DType` that stores a `T`. */
+template <class T>
+constexpr DType dtype_of() {
+    static_assert(kHasDtype<T>, "no DType stores this element type");
+    if constexpr (std::is_same_v<T, float>)
+        return DType::Float32;
+    else if constexpr (std::is_same_v<T, double>)
+        return DType::Float64;
+    else if constexpr (std::is_same_v<T, std::int8_t>)
+        return DType::Int8;
+    else if constexpr (std::is_same_v<T, std::int16_t>)
+        return DType::Int16;
+    else if constexpr (std::is_same_v<T, std::int32_t>)
+        return DType::Int32;
+    else if constexpr (std::is_same_v<T, std::int64_t>)
+        return DType::Int64;
+    else if constexpr (std::is_same_v<T, std::uint8_t>)
+        return DType::UInt8;
+    else if constexpr (std::is_same_v<T, std::uint16_t>)
+        return DType::UInt16;
+    else if constexpr (std::is_same_v<T, std::uint32_t>)
+        return DType::UInt32;
+    else
+        return DType::UInt64;
+}
+
+/**
+ * @brief A non-owning, row-major, two-dimensional view: `Rows()` rows of
+ *        `Cols()` elements, row `i` starting `i * RowStride()` elements in.
+ */
+template <class T>
+class Strided2D {
+public:
+    Strided2D() = default;
+    Strided2D(const T* pData, std::size_t Rows, std::size_t Cols, std::size_t RowStride)
+        : mpData(pData), mRows(Rows), mCols(Cols), mRowStride(RowStride) {}
+
+    std::size_t Rows() const noexcept { return mRows; }
+    std::size_t Cols() const noexcept { return mCols; }
+    std::size_t RowStride() const noexcept { return mRowStride; }
+    bool Empty() const noexcept { return mRows == 0 || mCols == 0; }
+    const T* Data() const noexcept { return mpData; }
+
+    /** @brief Element `(Row, Col)`; unchecked. */
+    const T& operator()(std::size_t Row, std::size_t Col) const noexcept {
+        return mpData[Row * mRowStride + Col];
+    }
+
+    /** @brief Row @p Row as a span of `Cols()` elements; unchecked. */
+    std::span<const T> Row(std::size_t Row) const noexcept {
+        return std::span<const T>(mpData + Row * mRowStride, mCols);
+    }
+
+    /**
+     * @brief Every element as one span, when the rows are packed
+     *        (`RowStride() == Cols()`, always the case for a mesh's arrays).
+     */
+    std::span<const T> Flat() const noexcept {
+        return std::span<const T>(mpData, mRowStride == mCols ? mRows * mCols : 0);
+    }
+
+#if defined(__cpp_lib_mdspan)
+    /** @brief The same view as a `std::mdspan` (C++23 standard libraries only). */
+    auto AsMdspan() const {
+        using Extents = std::dextents<std::size_t, 2>;
+        const std::array<std::size_t, 2> strides{mRowStride, 1};
+        return std::mdspan<const T, Extents, std::layout_stride>(
+            mpData, std::layout_stride::mapping<Extents>(Extents(mRows, mCols), strides));
+    }
+#endif
+
+private:
+    const T* mpData = nullptr;
+    std::size_t mRows = 0;
+    std::size_t mCols = 0;
+    std::size_t mRowStride = 0;
+};
+
+/**
+ * @brief A dtype-erased view of one `NDArray`, typed on request.
+ *
+ * A rank-1 array reads as `n x 1`, a rank-0 one as `1 x 1`, and higher ranks
+ * fold their trailing dimensions into the columns (a `(n, 3, 3)` tensor field is
+ * `n x 9`).
+ */
+class ArrayView {
+public:
+    ArrayView() = default;
+    explicit ArrayView(const NDArray& rArray) : mpArray(&rArray) {}
+
+    bool Valid() const noexcept { return mpArray != nullptr; }
+    DType Dtype() const { return mpArray->Dtype(); }
+    const std::vector<std::size_t>& Shape() const { return mpArray->Shape(); }
+    std::size_t Rows() const {
+        const auto& shape = mpArray->Shape();
+        return shape.empty() ? (mpArray->Data() ? 1 : 0) : shape[0];
+    }
+    std::size_t Cols() const {
+        const auto& shape = mpArray->Shape();
+        std::size_t cols = 1;
+        for (std::size_t i = 1; i < shape.size(); ++i)
+            cols *= shape[i];
+        return shape.empty() ? (mpArray->Data() ? 1 : 0) : cols;
+    }
+
+    /** @brief Whether the elements are `T`s. */
+    template <class T>
+    bool Is() const {
+        return mpArray && mpArray->Dtype() == dtype_of<T>();
+    }
+
+    /**
+     * @brief The elements as `T`s, with no copy.
+     * @throws Unsupported naming both types when the array does not hold `T`s.
+     */
+    template <class T>
+    Strided2D<T> As() const {
+        if (!mpArray)
+            return {};
+        if (!Is<T>())
+            throw Unsupported(std::string("meshio++: MeshView: the array holds ") +
+                              dtype_numpy_str(mpArray->Dtype()) + ", not " +
+                              dtype_numpy_str(dtype_of<T>()));
+        const std::size_t cols = Cols();
+        return Strided2D<T>(mpArray->template As<T>(), Rows(), cols, cols);
+    }
+
+private:
+    const NDArray* mpArray = nullptr;
+};
+
+/**
+ * @brief One cell block of a `MeshView`: its type, its size and its
+ *        connectivity as a view (rectangular blocks) or by row (ragged ones).
+ */
+class CellBlockView {
+public:
+    explicit CellBlockView(Mesh::CellView Cells) : mCells(Cells) {}
+
+    const std::string& Type() const { return mCells.Type(); }
+    CellType TypeId() const { return cell_type_from_name(mCells.Type()); }
+    std::size_t NumCells() const { return mCells.NumCells(); }
+    /** @brief Nodes per cell; 0 for a ragged (polygon or polyhedron) block. */
+    std::size_t NodesPerCell() const { return mCells.NodesPerCell(); }
+    bool IsRagged() const { return mCells.IsRagged(); }
+    bool IsPolyhedron() const { return mCells.IsPolyhedron(); }
+
+    /** @brief The connectivity's element type (rectangular blocks). */
+    DType ConnDtype() const { return mCells.Conn().Dtype(); }
+
+    /**
+     * @brief The `NumCells() x NodesPerCell()` connectivity, with no copy.
+     * @throws Unsupported for a ragged block (read it with `Row`/`Face`), or
+     *         when the connectivity does not hold `T`s.
+     */
+    template <class T = std::int64_t>
+    Strided2D<T> Conn() const {
+        if (mCells.IsRagged())
+            throw Unsupported("meshio++: MeshView: block '" + mCells.Type() +
+                              "' is ragged; read it with Row() or Face()");
+        return ArrayView(mCells.Conn()).template As<T>();
+    }
+
+    /** @brief The node ids of polygon cell @p Cell (ragged blocks). */
+    std::span<const std::int64_t> Row(std::size_t Cell) const {
+        return {mCells.Row(Cell), mCells.RowSize(Cell)};
+    }
+    /** @brief The number of faces of polyhedron cell @p Cell. */
+    std::size_t NumFaces(std::size_t Cell) const { return mCells.NumFaces(Cell); }
+    /** @brief The node ids of face @p Face of polyhedron cell @p Cell. */
+    std::span<const std::int64_t> Face(std::size_t Cell, std::size_t Face) const {
+        const auto face = mCells.Face(Cell, Face);
+        return {face.first, face.second};
+    }
+
+private:
+    Mesh::CellView mCells;
+};
+
+/**
+ * @brief A non-owning view of a whole mesh, valid until the mesh is mutated.
+ *
+ * Cheap to build (it stores a pointer); every accessor goes through the
+ * uniform mesh API, so it reads the same on MESHIO, NATIVE and KRATOS.
+ */
+class MeshView {
+public:
+    explicit MeshView(const Mesh& rMesh) : mpMesh(&rMesh) {}
+
+    const Mesh& Source() const noexcept { return *mpMesh; }
+
+    std::size_t NumPoints() const { return mpMesh->NumPoints(); }
+    std::size_t PointDim() const { return mpMesh->PointDim(); }
+    DType PointsDtype() const { return mpMesh->Points().Dtype(); }
+
+    /** @brief The `NumPoints() x PointDim()` coordinates as `double`s.
+     *  @throws Unsupported when the points are stored as another type. */
+    Strided2D<double> Points() const { return PointsAs<double>(); }
+
+    /** @brief The coordinates as `T`s (`float` for a MESHIO mesh read as such). */
+    template <class T>
+    Strided2D<T> PointsAs() const {
+        return ArrayView(mpMesh->Points()).template As<T>();
+    }
+
+    std::size_t NumCellBlocks() const { return mpMesh->NumCellBlocks(); }
+    CellBlockView Block(std::size_t Index) const { return CellBlockView(mpMesh->Cells(Index)); }
+
+    /** @brief Every block, for a range-for. */
+    std::vector<CellBlockView> Blocks() const {
+        std::vector<CellBlockView> out;
+        out.reserve(NumCellBlocks());
+        for (std::size_t i = 0; i < NumCellBlocks(); ++i)
+            out.push_back(Block(i));
+        return out;
+    }
+
+    /** @brief Point data @p rName. @throws std::out_of_range when absent. */
+    ArrayView PointData(const std::string& rName) const {
+        return ArrayView(mpMesh->PointData(rName));
+    }
+    /** @brief Cell data @p rName of block @p Block. */
+    ArrayView CellData(const std::string& rName, std::size_t Block) const {
+        return ArrayView(mpMesh->CellData(rName, Block));
+    }
+    /** @brief Field data @p rName. */
+    ArrayView FieldData(const std::string& rName) const {
+        return ArrayView(mpMesh->FieldData(rName));
+    }
+
+    /// @name MeshLike
+    /// What `write` needs; the pointers throw `Unsupported` for a ragged block
+    /// or a point or connectivity type other than `double` / `std::int64_t`.
+    /// @{
+    const double* PointsData() const { return Points().Data(); }
+    std::string CellBlockType(std::size_t Index) const { return Block(Index).Type(); }
+    std::size_t NumCells(std::size_t Index) const { return Block(Index).NumCells(); }
+    std::size_t NodesPerCell(std::size_t Index) const { return Block(Index).NodesPerCell(); }
+    const std::int64_t* ConnectivityData(std::size_t Index) const {
+        return Block(Index).Conn<std::int64_t>().Data();
+    }
+    /// @}
+
+private:
+    const Mesh* mpMesh;
+};
+
+/**
+ * @brief What a type needs to be written by `write`: its points as packed,
+ *        row-major `double`s and each cell block's connectivity as packed,
+ *        row-major `std::int64_t`s, 0-based.
+ *
+ * Members, all `const`:
+ *  - `NumPoints()`, `PointDim()` (2 or 3), `PointsData()` -> `const double*`
+ *    (`NumPoints() * PointDim()` values);
+ *  - `NumCellBlocks()`, and per block `i`: `CellBlockType(i)` (a meshio cell
+ *    type name such as `"tetra"`), `NumCells(i)`, `NodesPerCell(i)`,
+ *    `ConnectivityData(i)` -> `const std::int64_t*`
+ *    (`NumCells(i) * NodesPerCell(i)` ids).
+ *
+ * Point, cell and field data, regions and ragged blocks are not part of it: a
+ * type that has them converts to a `Mesh` instead.
+ */
+template <class M>
+concept MeshLike = requires(const M& rMesh, std::size_t Index) {
+    { rMesh.NumPoints() } -> std::convertible_to<std::size_t>;
+    { rMesh.PointDim() } -> std::convertible_to<std::size_t>;
+    { rMesh.PointsData() } -> std::convertible_to<const double*>;
+    { rMesh.NumCellBlocks() } -> std::convertible_to<std::size_t>;
+    { rMesh.CellBlockType(Index) } -> std::convertible_to<std::string>;
+    { rMesh.NumCells(Index) } -> std::convertible_to<std::size_t>;
+    { rMesh.NodesPerCell(Index) } -> std::convertible_to<std::size_t>;
+    { rMesh.ConnectivityData(Index) } -> std::convertible_to<const std::int64_t*>;
+};
+
+/**
+ * @brief Wrap a `MeshLike` as a `Mesh` over its buffers.
+ *
+ * On MESHIO (the default backend, and the Python build's) the points and
+ * connectivity are `NDArray` views of the caller's memory: no copy. NATIVE and
+ * KRATOS store owned canonical arrays, so they copy once on the way in, as
+ * they do for every view handed to `AssignPoints`/`AddCellBlock`.
+ *
+ * The result borrows: keep @p rMesh alive and unchanged while it is used.
+ */
+template <MeshLike M>
+Mesh mesh_from_mesh_like(const M& rMesh) {
+    Mesh out;
+    const auto as_bytes = [](const auto* pData) {
+        // NDArray::MakeView takes a mutable pointer; the writers only read it.
+        return reinterpret_cast<std::byte*>(
+            const_cast<std::remove_const_t<std::remove_pointer_t<decltype(pData)>>*>(pData));
+    };
+    const std::size_t n = static_cast<std::size_t>(rMesh.NumPoints());
+    const std::size_t dim = static_cast<std::size_t>(rMesh.PointDim());
+    out.AssignPoints(NDArray::MakeView(DType::Float64, {n, dim},
+                                       as_bytes(static_cast<const double*>(rMesh.PointsData()))));
+    const std::size_t blocks = static_cast<std::size_t>(rMesh.NumCellBlocks());
+    for (std::size_t i = 0; i < blocks; ++i) {
+        const std::size_t cells = static_cast<std::size_t>(rMesh.NumCells(i));
+        const std::size_t npc = static_cast<std::size_t>(rMesh.NodesPerCell(i));
+        out.AddCellBlock(
+            std::string(rMesh.CellBlockType(i)),
+            NDArray::MakeView(
+                DType::Int64, {cells, npc},
+                as_bytes(static_cast<const std::int64_t*>(rMesh.ConnectivityData(i)))));
+    }
+    return out;
+}
+
+/**
+ * @brief Write a `MeshLike` to @p rPath without converting it first: the same
+ *        writers as `registry_write_ex`, on views of its buffers.
+ * @param rFormat empty resolves from the extension, as `registry_write_ex` does.
+ * @throws WriteError (and whatever `registry_write_ex` throws) on failure.
+ */
+template <MeshLike M>
+void write(const std::string& rPath, const M& rMesh, const std::string& rFormat = {},
+           const WriteOptions& rOptions = {}) {
+    registry_write_ex(rPath, mesh_from_mesh_like(rMesh), rFormat, rOptions);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/mesh_view.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/adapt_volume.hpp =====
 /**
  * @file operations/adapt_volume.hpp
@@ -38060,98 +38709,6 @@ MESHIOPLUSPLUS_API PeriodicPairs match_periodic_nodes(const Mesh& rMesh,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/periodic.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/write_options.hpp =====
-/**
- * @file write_options.hpp
- * @brief `WriteOptions`, the write-side counterpart of `read_options.hpp`.
- *
- * The dispatch registry stores writers as `void(const std::string&, const
- * Mesh&)` lambdas with one set of parameters baked in per format
- * (`registry.cpp`), so nothing that goes through `registry_writers()` can pick
- * ASCII vs binary, a compression codec, or a float format. Callers that need
- * to were expected to call the per-format free function directly -- which the
- * CLI did, with a private variant table, and which the flat bindings (C API,
- * Fortran, WASM) could not do at all.
- *
- * `registry_write_ex()` is that table, hoisted into the core so there is one
- * owner instead of one per consumer. `registry_write(path, mesh, format)` with
- * default options is exactly the registry's own writer, so existing behaviour
- * is unchanged.
- *
- * Not every option applies to every format. The rule is deliberate and matches
- * the CLI's: an option a format cannot honour is an **error**, never silently
- * ignored -- `--codec zstd` on a Gmsh file is a mistake worth reporting, not a
- * no-op. `registry_write_supports()` answers the question up front.
- */
-
-// System includes
-#include <string>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/** @brief ASCII/binary selection for formats that have both variants. */
-enum class WriteEncoding {
-    Default,  ///< the format's registry default (unchanged behaviour)
-    Ascii,
-    Binary,
-    /// `.vtu` only (since v16.21.0): binary, with every array in one raw
-    /// `<AppendedData>` section -- no base64 (`write_vtu_appended`).
-    RawAppended,
-};
-
-/**
- * @brief Parameters for `registry_write_ex()`.
- *
- * Default-constructed reproduces `registry_write()` exactly, which is what lets
- * this be added without touching a single existing caller.
- */
-struct WriteOptions {
-    /** @brief ASCII vs binary. Errors for a format with only one variant. */
-    WriteEncoding mEncoding = WriteEncoding::Default;
-
-    /**
-     * @brief Compression codec for VTK-XML, or LZF for PCD binary_compressed.
-     *
-     * `Zlib` is the default those formats already use when binary; `None`
-     * disables compression. LZF selects PCD's compressed binary encoding and
-     * is rejected for VTK; VTK codecs are rejected for PCD.
-     */
-    detail::VtkCodec mCodec = detail::VtkCodec::Zlib;
-    bool mCodecSet = false;  ///< whether mCodec was chosen explicitly
-
-    /**
-     * @brief `printf`-style float format for ASCII writers that take one
-     * (e.g. `".16e"`, the default). Empty keeps the writer's own default.
-     */
-    std::string mFloatFormat;
-};
-
-/**
- * @brief Whether @p rFormat can honour @p rOptions.
- * @param rFormat a resolved format name (see `resolve_format`).
- * @param rOptions the options to check.
- * @param rWhy set to a human-readable reason when the answer is false.
- */
-MESHIOPLUSPLUS_API bool registry_write_supports(const std::string& rFormat,
-                                                const WriteOptions& rOptions, std::string& rWhy);
-
-/**
- * @brief Write @p rMesh honouring @p rOptions.
- *
- * Resolves the format like `registry_read` (extension default when @p rFormat
- * is empty), then either calls the parameterized per-format writer or, when the
- * options are all defaults, the registry's own writer.
- *
- * @throws WriteError if the format cannot honour an option, or on any writer
- *         failure.
- */
-MESHIOPLUSPLUS_API void registry_write_ex(const std::string& rPath, const Mesh& rMesh,
-                                          const std::string& rFormat, const WriteOptions& rOptions);
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/write_options.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/pipeline.hpp =====
 /**
  * @file operations/pipeline.hpp
@@ -46183,159 +46740,221 @@ MESHIOPLUSPLUS_API void register_builtin_providers() noexcept;
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/providers.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/registry.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/result.hpp =====
 /**
- * @file registry.hpp
- * @brief C++-level format dispatch registry shared by the flat bindings
- *        (WASM/JS in `bindings/wasm/`, the C API in `bindings/c/`).
+ * @file result.hpp
+ * @brief Errors as values: `Result<T>`, `Error`, and the non-throwing
+ *        `try_read`, `try_read_as`, `try_write` and `try_sniff`
+ *        (roadmap 11.1).
  *
- * The pybind11 binding (`bindings/python/_core.cpp`) exposes one function per
- * format and leaves extension dispatch entirely to Python (`_helpers.py`); the
- * flat bindings instead need a C++-side `format name -> read/write function`
- * table plus an `extension -> default format` map. Those tables originally
- * lived in `bindings/wasm/js_bindings.cpp`; they are hoisted here (compiled into
- * `meshioplusplus_core_obj` via `src/cpp/src/registry.cpp`) so the JS and C
- * bindings share one copy that cannot drift.
+ * Every reader reports failure by throwing `ReadError` (`exceptions.hpp`), and
+ * the throwing entry points (`registry_read`, `registry_write_ex`, the
+ * per-format `read_*`/`write_*`) stay exactly as they are. These functions are
+ * a pure addition beside them, for a caller who branches on failure, above all
+ * on "this file is not this format", and would otherwise pay for an exception
+ * per probe in its own code: each runs the same registry call and converts the
+ * exception at the boundary, so no exception escapes them.
  *
- * Parameterized writers get a fixed default here (documented per entry in
- * registry.cpp, matching each format's own Python reference default);
- * per-call overrides are a possible future API addition, deliberately out of
- * scope for v1 of both flat bindings.
+ * `Result<T>` is the project's own type rather than `std::expected` (C++23): the
+ * library's floor is C++20, and a type of its own needs no feature test and
+ * reads the same with every standard library. Its spelling follows
+ * `std::expected` (`has_value`, `value`, `error`, `value_or`, `operator*`), so a
+ * caller can move to `std::expected` with a type alias later.
  *
- * HDF5-backed formats (cgns, h5m, hmf, med, plus XDMF's HDF data path) and
- * netCDF-backed ones (exodus) are registered only when the corresponding
- * `MESHIOPLUSPLUS_HAS_*` macro is defined -- never under Emscripten, so the
- * WASM format set is unchanged by this refactor. Their extensions are mapped
- * unconditionally so that a build without the dependency reports "format
- * compiled out" (see registry_compiled_out()) instead of the misleading
- * "cannot infer format".
+ * `Error::mCode` is the C API's `mio_status`, one to one (`ErrorCode::Read` is
+ * `MIO_ERR_READ`, and so on), and the C API's exception guard is built on
+ * `error_from_exception`, so the two cannot drift.
  */
 
 // System includes
-#include <functional>
-#include <map>
+#include <cstdint>
+#include <exception>
+#include <optional>
 #include <string>
-#include <unordered_map>
+#include <type_traits>
+#include <utility>
+#include <variant>
 
 // Project includes
 
 namespace meshioplusplus {
 
-using ReadFn = std::function<Mesh(const std::string&)>;
-using WriteFn = std::function<void(const std::string&, const Mesh&)>;
-
-/** @brief A reader that can act on `ReadOptions` (selective/partial reads). */
-using ReadExFn = std::function<Mesh(const std::string&, const ReadOptions&)>;
-
-/** @brief A reader that can summarize a file without loading its heavy arrays. */
-using MetadataFn = std::function<MeshMetadata(const std::string&, const ReadOptions&)>;
-
-/** @brief `format name -> reader` for every format readable in this build. */
-MESHIOPLUSPLUS_API const std::map<std::string, ReadFn>& registry_readers();
-
-/** @brief `format name -> writer` for every format writable in this build
- *         (read-only formats like `openfoam` have no entry). */
-MESHIOPLUSPLUS_API const std::map<std::string, WriteFn>& registry_writers();
+/**
+ * @brief What kind of failure an `Error` is; the values are the C API's
+ *        `mio_status` codes (`MIO_ERR_READ` = 1 ... `MIO_ERR_CANCELLED` = 7).
+ */
+enum class ErrorCode : std::uint8_t {
+    Read = 1,             ///< `ReadError`: the input could not be parsed, or no reader takes it
+    Write = 2,            ///< `WriteError`: the mesh could not be serialized
+    InvalidArgument = 3,  ///< a bad argument (an empty path)
+    NotFound = 4,         ///< nothing found: `try_sniff` on content no signature matches
+    Unsupported = 5,      ///< `Unsupported`: valid, but deliberately not handled
+    Internal = 6,         ///< any other exception, out-of-memory included
+    Cancelled = 7         ///< `CancelledError`: cancelled through a progress context
+};
 
 /**
- * @brief `extension (with leading dot) -> default format name`.
+ * @brief A failure as a value.
  *
- * Ambiguous extensions get this repo's own import-order default (`.msh` ->
- * gmsh, `.inp` -> abaqus); pass an explicit format to select ansys/freefem
- * (.msh) or ansysinp (.inp) instead. Extensions of optional-dependency
- * formats are present even when the format itself is compiled out.
+ * `mFormat` is the format the call resolved to (empty when it failed before
+ * one was known). `mLine` is the 1-based line the reader named, or -1: readers
+ * do not report positions structurally, so it is taken from a message that says
+ * `line <n>` (the line-oriented readers do), and most messages do not.
  */
-MESHIOPLUSPLUS_API const std::map<std::string, std::string>& registry_extension_defaults();
+struct Error {
+    ErrorCode mCode = ErrorCode::Internal;
+    std::string mFormat;
+    std::string mMessage;
+    std::int64_t mLine = -1;
+
+    /** @brief The message, as `what()` would have given it. */
+    const std::string& Message() const noexcept { return mMessage; }
+};
 
 /**
- * @brief Resolve the effective format: `rFormat` if non-empty, else the
- *        extension default for `rPath`.
+ * @brief Convert an in-flight exception into an `Error`.
  *
- * One default looks at the content: `.mesh` is Medit's, but an existing file
- * whose first line names an MFEM mesh (`MFEM mesh v1.x`, `MFEM NC mesh ...`)
- * resolves to `mfem`.
- * @throws ReadError if `rFormat` is empty and the extension is unknown.
+ * The mapping is the C API's: `ReadError`, `WriteError`, `Unsupported` and
+ * `CancelledError` to their own codes, `std::bad_alloc` and every other
+ * exception to `Internal` (out-of-memory with the message
+ * `"meshio++: out of memory"`). A null pointer gives `Internal` too.
+ * @param pException typically `std::current_exception()` inside a `catch (...)`.
+ * @param rFormat stored in `Error::mFormat`.
  */
-MESHIOPLUSPLUS_API std::string resolve_format(const std::string& rPath, const std::string& rFormat);
+MESHIOPLUSPLUS_API Error error_from_exception(const std::exception_ptr& pException,
+                                              const std::string& rFormat = {});
 
 /**
- * @brief `resolve_format` for a file about to be written: the same rules
- *        without the content checks, so an existing file never chooses the
- *        format of the file that replaces it (`.dat` is Tecplot's and `.mesh`
- *        Medit's even over a Marc deck or an MFEM mesh; write those by name).
- *        Since v16.17.0.
- * @throws ReadError if `rFormat` is empty and the extension is unknown.
+ * @brief Throw the exception an `Error` stands for (`ReadError` for `Read`,
+ *        and so on; `std::runtime_error` for `Internal` and the codes with no
+ *        exception of their own). What `Result::value()` does on an error.
  */
-MESHIOPLUSPLUS_API std::string resolve_write_format(const std::string& rPath,
-                                                    const std::string& rFormat);
+[[noreturn]] MESHIOPLUSPLUS_API void throw_error(const Error& rError);
 
 /**
- * @brief The optional dependency a known-but-absent format was compiled out
- *        with, or `nullptr`.
- * @return `"HDF5"` / `"netCDF"` when `rFormat` names a format this build
- *         excluded for lack of that dependency; `nullptr` for formats that
- *         are present or simply unknown. Lets bindings say "format 'med' is
- *         not available in this build (requires HDF5)" instead of "unknown
- *         format".
- */
-MESHIOPLUSPLUS_API const char* registry_compiled_out(const std::string& rFormat);
-
-/**
- * @name Selective reads and metadata
+ * @brief A value of type @p T, or the `Error` that prevented it.
  *
- * These tables are deliberately **sparse**: only formats with a native
- * options-aware reader appear in them. `ReadFn`/`registry_readers()`/
- * `registry_writers()` are untouched, so `mio_read`, the WASM `readMesh`, and
- * every existing caller keep working unchanged -- a format's absence here costs
- * a full read, never an error.
- *
- * Prefer the `registry_read`/`registry_read_metadata` free functions over the
- * tables; they own the fallback so each binding surface does not reimplement it.
- * @{
+ * Copyable and movable when @p T is. `value()` on an error throws the
+ * exception the error stands for (`throw_error`), so a caller who wants the
+ * throwing behaviour back gets it, with the same type and message.
  */
+template <class T>
+class Result {
+    static_assert(!std::is_reference_v<T>, "Result<T&> is not supported");
+
+public:
+    /** @brief A success. */
+    Result(T Value) : mStorage(std::in_place_index<0>, std::move(Value)) {}
+    /** @brief A failure. */
+    Result(Error Failure) : mStorage(std::in_place_index<1>, std::move(Failure)) {}
+
+    bool has_value() const noexcept { return mStorage.index() == 0; }
+    explicit operator bool() const noexcept { return has_value(); }
+
+    /** @throws the exception the error stands for, when this holds one. */
+    T& value() & {
+        if (!has_value())
+            throw_error(std::get<1>(mStorage));
+        return std::get<0>(mStorage);
+    }
+    const T& value() const& {
+        if (!has_value())
+            throw_error(std::get<1>(mStorage));
+        return std::get<0>(mStorage);
+    }
+    T&& value() && {
+        if (!has_value())
+            throw_error(std::get<1>(mStorage));
+        return std::get<0>(std::move(mStorage));
+    }
+
+    /** @brief The error. Precondition: `!has_value()`. */
+    const Error& error() const& { return std::get<1>(mStorage); }
+    Error&& error() && { return std::get<1>(std::move(mStorage)); }
+
+    /** @brief The value, or @p Fallback on an error. */
+    template <class U>
+    T value_or(U&& Fallback) const& {
+        return has_value() ? std::get<0>(mStorage) : static_cast<T>(std::forward<U>(Fallback));
+    }
+    template <class U>
+    T value_or(U&& Fallback) && {
+        return has_value() ? std::get<0>(std::move(mStorage))
+                           : static_cast<T>(std::forward<U>(Fallback));
+    }
+
+    /** @brief Unchecked access. Precondition: `has_value()`. */
+    T& operator*() & { return std::get<0>(mStorage); }
+    const T& operator*() const& { return std::get<0>(mStorage); }
+    T* operator->() { return &std::get<0>(mStorage); }
+    const T* operator->() const { return &std::get<0>(mStorage); }
+
+private:
+    std::variant<T, Error> mStorage;
+};
+
+/** @brief `Result<void>`: success carries nothing. */
+template <>
+class Result<void> {
+public:
+    /** @brief A success. */
+    Result() = default;
+    /** @brief A failure. */
+    Result(Error Failure) : mError(std::move(Failure)) {}
+
+    bool has_value() const noexcept { return !mError.has_value(); }
+    explicit operator bool() const noexcept { return has_value(); }
+
+    /** @throws the exception the error stands for, when this holds one. */
+    void value() const {
+        if (mError)
+            throw_error(*mError);
+    }
+
+    /** @brief The error. Precondition: `!has_value()`. */
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a precondition, as std::expected
+    const Error& error() const& { return *mError; }
+
+private:
+    std::optional<Error> mError;
+};
 
 /**
- * @brief `format name -> options-aware reader`, for the formats that have one.
+ * @brief Read @p rPath, resolving its format from the extension (and, when the
+ *        extension says nothing, from its content, as `mio_read` does).
  *
- * Unordered: these are pure keyed lookups, never iterated for output, so they
- * follow the repo default rather than the `std::map` of the older tables above
- * (whose type is kept only because it is baked into the flat bindings).
+ * The non-throwing twin of `registry_read(rPath, resolve_format(rPath, ""),
+ * rOptions)` with `mio_read`'s sniff fallback. Never throws: every failure,
+ * an unknown extension included, comes back as an `Error`.
  */
-MESHIOPLUSPLUS_API const std::unordered_map<std::string, ReadExFn>& registry_readers_ex();
-
-/** @brief `format name -> metadata reader`, for the formats that have one. */
-MESHIOPLUSPLUS_API const std::unordered_map<std::string, MetadataFn>& registry_metadata_readers();
+MESHIOPLUSPLUS_API Result<Mesh> try_read(const std::string& rPath,
+                                         const ReadOptions& rOptions = {}) noexcept;
 
 /**
- * @brief Whether @p rFormat can act on `ReadOptions` rather than being read
- *        whole and filtered afterwards.
+ * @brief Read @p rPath as format @p rFormat (an empty name resolves as
+ *        `try_read` does). An unknown or compiled-out format is an `Error`
+ *        with code `Read`, as `mio_read` reports it.
  */
-MESHIOPLUSPLUS_API bool registry_reader_supports_options(const std::string& rFormat);
+MESHIOPLUSPLUS_API Result<Mesh> try_read_as(const std::string& rPath, const std::string& rFormat,
+                                            const ReadOptions& rOptions = {}) noexcept;
 
 /**
- * @brief Read @p rPath honouring @p rOptions, falling back to a full read.
- *
- * Formats without a native options-aware reader are read whole; the result is
- * correct either way, just not faster. Prefer this over indexing the tables.
- * @throws ReadError if the format is unknown or compiled out.
+ * @brief Write @p rMesh to @p rPath, the non-throwing twin of
+ *        `registry_write_ex` (an empty @p rFormat resolves from the extension).
  */
-MESHIOPLUSPLUS_API Mesh registry_read(const std::string& rPath, const std::string& rFormat,
-                   const ReadOptions& rOptions);
+MESHIOPLUSPLUS_API Result<void> try_write(const std::string& rPath, const Mesh& rMesh,
+                                          const std::string& rFormat = {},
+                                          const WriteOptions& rOptions = {}) noexcept;
 
 /**
- * @brief Summarize @p rPath without loading its heavy arrays where possible.
- *
- * Formats without a native metadata path are read in full and summarized via
- * `metadata_from_mesh`, with `MeshMetadata::mFellBackToFullRead` set so the
- * caller can tell "fast" from merely "worked".
- * @throws ReadError if the format is unknown or compiled out.
+ * @brief The format `sniff_format` recognises in @p rPath's content, or an
+ *        `Error` with code `NotFound` when no signature matches (or the file
+ *        cannot be opened, which `sniff_format` does not tell apart).
  */
-MESHIOPLUSPLUS_API MeshMetadata registry_read_metadata(const std::string& rPath, const std::string& rFormat,
-                                    const ReadOptions& rOptions);
-/** @} */
+MESHIOPLUSPLUS_API Result<std::string> try_sniff(const std::string& rPath) noexcept;
 
 }  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/registry.hpp =====
+// ===== end src/cpp/include/meshioplusplus/result.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/skin.hpp =====
 /**
  * @file skin.hpp
@@ -70898,7 +71517,8 @@ inline bool all_zero(const NDArray& rArray) {
  * Drop ghost cells (any `vtkGhostType` bit set) and the points only they used,
  * then the now meaningless ghost arrays. A piece with no `vtkGhostType` array is
  * returned unchanged; one with the array but no flagged cell keeps its points
- * and loses only the array. `partition:ghost` goes too, when it is all zero.
+ * and loses only the array. `partition:ghost` and `partition:owner` go too, when
+ * the former is all zero.
  */
 inline Mesh drop_ghosts(Mesh Piece) {
     if (!Piece.HasCellData(kGhostName))
@@ -70922,7 +71542,10 @@ inline Mesh drop_ghosts(Mesh Piece) {
                 return true;
             if (rName == kGhostName)
                 return false;
-            return !(drop_layers && Where == DataLocation::Cell && rName == kPartitionGhost);
+            // With the halo gone, partition:owner says only what partition:part
+            // does, so it goes with partition:ghost.
+            return !(drop_layers && Where == DataLocation::Cell &&
+                     (rName == kPartitionGhost || rName == detail::kPartitionOwner));
         });
 }
 
@@ -154948,8 +155571,28 @@ Mesh read_dex(const std::string& rPath) {
     for (std::size_t i = body_start; i < lines.size(); ++i) {
         detail::split_blanks(lines[i], tokens);
         std::vector<double> r;
-        for (const auto token : tokens)
+        for (const auto token : tokens) {
+            // The numeric prefix is lenient (`1.5e3,` reads), but a token that
+            // does not start like a number is not a DEX row: refused, as the
+            // Python twin's float() refuses it, rather than read as 0.
+            // `nan` and `inf` (signed or not) are what the writers emit for those.
+            const std::string_view body =
+                token.front() == '-' || token.front() == '+' ? token.substr(1) : token;
+            const char lead = body.empty() ? '\0' : body.front();
+            const auto starts_with_ci = [&body](std::string_view Word) {
+                if (body.size() < Word.size())
+                    return false;
+                for (std::size_t k = 0; k < Word.size(); ++k)
+                    if ((body[k] | 0x20) != Word[k])
+                        return false;
+                return true;
+            };
+            const bool special = starts_with_ci("nan") || starts_with_ci("inf");
+            if (!((lead >= '0' && lead <= '9') || lead == '.' || special))
+                throw ReadError("DEX: line " + std::to_string(i + 1) +
+                                ": not a number: " + std::string(token.substr(0, 32)));
             r.push_back(dex_real_token(token));
+        }
         if (!r.empty())
             rows.push_back(std::move(r));
         if (npoint && rows.size() >= npoint)
@@ -304678,9 +305321,13 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
     // matching ghost depth (0 = owned) for the partition:ghost tag.
     std::vector<std::vector<std::vector<std::int64_t>>> kept(nparts);
     std::vector<std::vector<std::vector<std::int64_t>>> depth(nparts);
+    // ...and the part that owns each kept cell (p itself for an owned one),
+    // for the partition:owner tag.
+    std::vector<std::vector<std::vector<std::int64_t>>> owner(nparts);
     for (std::size_t p = 0; p < nparts; ++p) {
         kept[p].assign(nblocks, {});
         depth[p].assign(nblocks, {});
+        owner[p].assign(nblocks, {});
     }
 
     const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
@@ -304729,6 +305376,7 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
             const auto [blk, row] = detail::global_to_block_row(bases, g);
             kept[p][blk].push_back(row);
             depth[p][blk].push_back(cell_depth[static_cast<std::size_t>(g)]);
+            owner[p][blk].push_back(static_cast<std::int64_t>(parts[static_cast<std::size_t>(g)]));
         }
     }
 
@@ -304751,13 +305399,19 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
             // 0 = owned by this part, L = reached at BFS layer L. Emitted for
             // every block so the array stays block-aligned (the cell_data
             // invariant), including the empty ones.
-            for (std::size_t blk = 0; blk < nblocks; ++blk) {
-                NDArray a = NDArray::Uninit(DType::Int64, {depth[p][blk].size()});
+            // partition:owner beside it: the part each cell belongs to, so a
+            // halo cell names the piece that owns it (doc/ghosts.md).
+            const auto as_array = [](const std::vector<std::int64_t>& rValues) {
+                NDArray a = NDArray::Uninit(DType::Int64, {rValues.size()});
                 std::int64_t* dst = a.As<std::int64_t>();
-                for (std::size_t i = 0; i < depth[p][blk].size(); ++i)
-                    dst[i] = depth[p][blk][i];
-                piece.mMesh.AppendCellData(detail::kPartitionGhost, std::move(a));
-            }
+                for (std::size_t i = 0; i < rValues.size(); ++i)
+                    dst[i] = rValues[i];
+                return a;
+            };
+            for (std::size_t blk = 0; blk < nblocks; ++blk)
+                piece.mMesh.AppendCellData(detail::kPartitionGhost, as_array(depth[p][blk]));
+            for (std::size_t blk = 0; blk < nblocks; ++blk)
+                piece.mMesh.AppendCellData(detail::kPartitionOwner, as_array(owner[p][blk]));
         }
         res.mPieces.push_back(std::move(piece));
     }
@@ -346311,6 +346965,15 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
     return meta;
 }
 
+std::string registry_unknown_format_message(const std::string& rFormat, bool ForWrite) {
+    std::string msg = ForWrite
+                          ? "meshio++: unknown, read-only, or unsupported format '" + rFormat + "'"
+                          : "meshio++: unknown or unsupported format '" + rFormat + "'";
+    if (const char* dep = registry_compiled_out(rFormat))
+        msg += " (this build has no " + std::string(dep) + " support)";
+    return msg;
+}
+
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
@@ -346347,6 +347010,177 @@ const char* registry_compiled_out(const std::string& rFormat) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/registry.cpp =====
+// ===== begin src/cpp/src/result.cpp =====
+#include <cctype>
+#include <cstdint>
+#include <exception>
+#include <new>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+// Project includes
+
+
+namespace meshioplusplus {
+
+namespace {
+
+/** @brief The first `line <n>` a message names (1-based), or -1. */
+std::int64_t result_line_in_message(const std::string& rMessage) {
+    constexpr std::string_view word = "line ";
+    for (std::size_t at = rMessage.find(word); at != std::string::npos;
+         at = rMessage.find(word, at + 1)) {
+        // A whole word: "line", not the tail of "spline" or "outline".
+        if (at > 0 && std::isalpha(static_cast<unsigned char>(rMessage[at - 1])))
+            continue;
+        std::size_t pos = at + word.size();
+        std::int64_t value = 0;
+        std::size_t digits = 0;
+        while (pos < rMessage.size() && std::isdigit(static_cast<unsigned char>(rMessage[pos])) &&
+               digits < 18) {
+            value = value * 10 + (rMessage[pos] - '0');
+            ++pos;
+            ++digits;
+        }
+        if (digits > 0)
+            return value;
+    }
+    return -1;
+}
+
+Error result_make(ErrorCode Code, const std::string& rFormat, const char* pMessage) {
+    Error out;
+    out.mCode = Code;
+    out.mFormat = rFormat;
+    out.mMessage = pMessage ? pMessage : "";
+    out.mLine = result_line_in_message(out.mMessage);
+    return out;
+}
+
+/** @brief `error_from_exception` for the current exception, never throwing. */
+Error result_current(const std::string& rFormat) noexcept {
+    try {
+        return error_from_exception(std::current_exception(), rFormat);
+    } catch (...) {
+        // Building the Error itself failed (out of memory): an empty message
+        // allocates nothing.
+        Error out;
+        out.mCode = ErrorCode::Internal;
+        return out;
+    }
+}
+
+/** @brief `rFormat`, or the extension default, or a content sniff. */
+std::string result_resolve_read(const std::string& rPath, const std::string& rFormat) {
+    try {
+        return resolve_format(rPath, rFormat);
+    } catch (const ReadError&) {
+        if (!rFormat.empty())
+            throw;
+        std::string sniffed = sniff_format(rPath);
+        if (sniffed.empty())
+            throw;
+        return sniffed;
+    }
+}
+
+}  // namespace
+
+Error error_from_exception(const std::exception_ptr& pException, const std::string& rFormat) {
+    if (!pException)
+        return result_make(ErrorCode::Internal, rFormat, "meshio++: unknown error");
+    try {
+        std::rethrow_exception(pException);
+    } catch (const ReadError& e) {
+        return result_make(ErrorCode::Read, rFormat, e.what());
+    } catch (const WriteError& e) {
+        return result_make(ErrorCode::Write, rFormat, e.what());
+    } catch (const Unsupported& e) {
+        return result_make(ErrorCode::Unsupported, rFormat, e.what());
+    } catch (const CancelledError& e) {
+        return result_make(ErrorCode::Cancelled, rFormat, e.what());
+    } catch (const std::bad_alloc&) {
+        return result_make(ErrorCode::Internal, rFormat, "meshio++: out of memory");
+    } catch (const std::exception& e) {
+        return result_make(ErrorCode::Internal, rFormat, e.what());
+    } catch (...) {
+        return result_make(ErrorCode::Internal, rFormat, "meshio++: unknown error");
+    }
+}
+
+void throw_error(const Error& rError) {
+    switch (rError.mCode) {
+        case ErrorCode::Read:
+            throw ReadError(rError.mMessage);
+        case ErrorCode::Write:
+            throw WriteError(rError.mMessage);
+        case ErrorCode::Unsupported:
+            throw Unsupported(rError.mMessage);
+        case ErrorCode::Cancelled:
+            throw CancelledError(rError.mMessage);
+        case ErrorCode::InvalidArgument:
+            throw std::invalid_argument(rError.mMessage);
+        case ErrorCode::NotFound:
+        case ErrorCode::Internal:
+        default:
+            throw std::runtime_error(rError.mMessage);
+    }
+}
+
+Result<Mesh> try_read(const std::string& rPath, const ReadOptions& rOptions) noexcept {
+    return try_read_as(rPath, std::string(), rOptions);
+}
+
+Result<Mesh> try_read_as(const std::string& rPath, const std::string& rFormat,
+                         const ReadOptions& rOptions) noexcept {
+    std::string fmt;
+    try {
+        if (rPath.empty())
+            return result_make(ErrorCode::InvalidArgument, rFormat, "meshio++: path is empty");
+        fmt = result_resolve_read(rPath, rFormat);
+        if (!registry_readers().count(fmt) && !registry_reader_supports_options(fmt))
+            return result_make(ErrorCode::Read, fmt,
+                               registry_unknown_format_message(fmt, /*ForWrite=*/false).c_str());
+        return registry_read(rPath, fmt, rOptions);
+    } catch (...) {
+        return result_current(fmt.empty() ? rFormat : fmt);
+    }
+}
+
+Result<void> try_write(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat,
+                       const WriteOptions& rOptions) noexcept {
+    std::string fmt;
+    try {
+        if (rPath.empty())
+            return result_make(ErrorCode::InvalidArgument, rFormat, "meshio++: path is empty");
+        fmt = resolve_write_format(rPath, rFormat);
+        if (!registry_writers().count(fmt))
+            return result_make(ErrorCode::NotFound, fmt,
+                               registry_unknown_format_message(fmt, /*ForWrite=*/true).c_str());
+        registry_write_ex(rPath, rMesh, fmt, rOptions);
+        return {};
+    } catch (...) {
+        return result_current(fmt.empty() ? rFormat : fmt);
+    }
+}
+
+Result<std::string> try_sniff(const std::string& rPath) noexcept {
+    try {
+        if (rPath.empty())
+            return result_make(ErrorCode::InvalidArgument, {}, "meshio++: path is empty");
+        std::string fmt = sniff_format(rPath);
+        if (fmt.empty())
+            return result_make(ErrorCode::NotFound, {},
+                               ("meshio++: no format signature matches '" + rPath + "'").c_str());
+        return fmt;
+    } catch (...) {
+        return result_current({});
+    }
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/result.cpp =====
 // ===== begin src/cpp/src/write_options.cpp =====
 /**
  * @file write_options.cpp

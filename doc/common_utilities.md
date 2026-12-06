@@ -73,6 +73,8 @@ Under `src/cpp/include/meshioplusplus/detail/`. Installed, so an inline body or 
 | `nastran_model.hpp`, `ansys_model.hpp`, `abaqus_types.hpp`, `colormap.hpp`, `face_color.hpp` | The models the Nastran, Ansys and Abaqus readers share; the drawing writers' colormaps and per-face colours. |
 | `link_check.hpp`, `abi_version_check.hpp`, `mesh_backend_check.hpp` | The two link-time sentinels and the paste, stringize and `gnu::used` reference they share. |
 
+Outside `detail/`, two shared helpers for errors: `registry_unknown_format_message(format, for_write)` (`registry.hpp`) words the refusal of an unknown or compiled-out format name, naming the missing library, for both the C API and `try_read_as`; `error_from_exception(std::current_exception(), format)` (`result.hpp`) turns an in-flight exception into an `Error` with the C API's status code, and the C API's guard and the `try_*` functions both use it ([errors as values](./cpp_api.md#errors-as-values)).
+
 Beside them, `formats/time_series_common.hpp` and `formats/drawing_options.hpp` what the format headers share (`SeriesMode`, `SeriesNamedArray`, `MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS`; `DrawingView`, `DrawingColoring`).
 
 ## C++: private `src/cpp/src/detail/` headers

@@ -70,6 +70,50 @@ The two components are independent, and one `find_package` serves both:
 
 Asking for a component the install does not carry fails at `find_package` time rather than at the link, so a misconfigured prefix is caught immediately.
 
+## Errors as values
+
+`meshioplusplus/result.hpp` adds non-throwing twins of the registry's entry points, for a caller who branches on failure (above all on "this file is not this format") and would otherwise catch an exception per probe. The throwing functions are unchanged.
+
+```cpp
+#include "meshioplusplus/result.hpp"
+
+meshioplusplus::Result<meshioplusplus::Mesh> r = meshioplusplus::try_read("part.vtu");
+if (!r) {
+    const meshioplusplus::Error& e = r.error();
+    std::cerr << e.mFormat << ": " << e.Message() << "\n";  // e.mCode, e.mLine
+    return;
+}
+meshioplusplus::Mesh mesh = std::move(r).value();
+```
+
+| Function | Twin of | Failure codes |
+| --- | --- | --- |
+| `try_read(path, options = {})` | `registry_read` with the format from the extension, then from the content (as `mio_read`) | `Read` (an unknown extension included), `InvalidArgument` (an empty path), `Unsupported`, `Cancelled`, `Internal` |
+| `try_read_as(path, format, options = {})` | `registry_read(path, format, options)`; an empty format resolves as `try_read` | as above; an unknown or compiled-out format is `Read`, naming the library |
+| `try_write(path, mesh, format = "", options = {})` | `registry_write_ex` | `Write`, `NotFound` (no writer for the format), `Unsupported`, `Cancelled`, `Internal` |
+| `try_sniff(path)` | `sniff_format` | `NotFound` when no signature matches |
+
+All four are `noexcept`. `Result<T>` is the project's own type, not `std::expected` (the library's floor is C++20), with `std::expected`'s spelling: `has_value()`, `explicit operator bool`, `value()`, `error()`, `value_or()`, `operator*` and `operator->`; `Result<void>` is what `try_write` returns. `value()` on an error throws the exception the error stands for (`throw_error`: `ReadError` for `Read`, `WriteError` for `Write`, `Unsupported`, `CancelledError`, otherwise `std::runtime_error`), so the throwing behaviour is one call away. `Error` holds `mCode` (an `ErrorCode` whose values are the C API's `mio_status` codes, one to one), `mFormat` (the format the call resolved to, empty when it failed before one was known), `mMessage` and `mLine`: the 1-based line the message names (`line <n>`, as the line-oriented readers write it) or -1, since readers do not report positions structurally. `error_from_exception(std::current_exception(), format)` converts any in-flight exception the same way, and the C API's exception guard is built on it, so the codes cannot drift between the two. `tests/cpp/test_result.cpp` feeds 64 random bytes to every registered reader through `try_read_as`: no exception escapes, and no reader makes a mesh of them. Most refuse with an `Error` naming their format; the keyword-driven text formats that skip records they do not know (Abaqus, FLAC3D, LS-DYNA, MFF, OBJ, PERMAS, Radioss, SU2, UNV) return an empty mesh instead, as they do for any file with no record they recognise. The CI sanitizer job runs it under ASan and UBSan.
+
+## Views and user meshes
+
+`meshioplusplus/mesh_view.hpp` is header-only. `MeshView(mesh)` reads a mesh through the uniform API without copying: `Points()` is a `Strided2D<double>` over the mesh's own point array (`Rows()`, `Cols()`, `operator()(i, j)`, `Row(i)` as a `std::span`, `Flat()`, and `AsMdspan()` where the standard library has `std::mdspan`), `Block(i)` or `Blocks()` give one `CellBlockView` per block (`Type()`, `TypeId()`, `NumCells()`, `NodesPerCell()`, `Conn<std::int64_t>()` as a `Strided2D`, and `Row(c)`/`NumFaces(c)`/`Face(c, f)` for ragged polygons and polyhedra), and `PointData(name)`, `CellData(name, block)` and `FieldData(name)` return an `ArrayView` (`Dtype()`, `Shape()`, `Is<T>()`, `As<T>()`). Asking for another element type than the array holds (`PointsAs<float>()` on a Float64 array) throws `Unsupported` naming both. A view is valid until the mesh is mutated, the rule of the C API's borrowed getters.
+
+```cpp
+#include "meshioplusplus/mesh_view.hpp"
+
+const meshioplusplus::MeshView view(mesh);
+const auto xyz = view.Points();                  // no copy
+for (const auto block : view.Blocks()) {
+    const auto conn = block.Conn<std::int64_t>();
+    for (std::size_t c = 0; c < conn.Rows(); ++c)
+        for (std::int64_t node : conn.Row(c))
+            assemble(xyz(node, 0), xyz(node, 1), xyz(node, 2));
+}
+```
+
+`MeshLike` is the concept an application's own mesh class meets to be written without being converted to a `Mesh` first: `NumPoints()`, `PointDim()`, `PointsData()` (a row-major `const double*`), `NumCellBlocks()`, and per block `CellBlockType(i)` (a meshio cell type name), `NumCells(i)`, `NodesPerCell(i)` and `ConnectivityData(i)` (a row-major `const std::int64_t*`). `meshioplusplus::write(path, userMesh, format = "", options = {})` then writes it through `registry_write_ex`, so no format code knows about the type; `MeshView` is `MeshLike` too, and `mesh_from_mesh_like(userMesh)` gives the `Mesh` the write uses. On the MESHIO backend that mesh's arrays are views of the user's buffers, so nothing is copied; NATIVE and KRATOS canonicalize their storage and copy once. A `Mesh` itself is deliberately not `MeshLike`: it is written with `registry_write_ex`. Fixed-size cells only: ragged blocks need a `Mesh`.
+
 ## Mesh backends in one prefix
 
 `meshioplusplus::Mesh` is [selected at compile time](/cpp_backends), so a library built for one backend cannot be linked by a translation unit compiled for another — the two disagree about the layout of nearly every argument. Rather than force each consumer to build its own private install, one prefix ships **all three backends side by side**:

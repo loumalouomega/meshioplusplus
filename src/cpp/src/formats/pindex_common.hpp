@@ -207,7 +207,8 @@ inline bool all_zero(const NDArray& rArray) {
  * Drop ghost cells (any `vtkGhostType` bit set) and the points only they used,
  * then the now meaningless ghost arrays. A piece with no `vtkGhostType` array is
  * returned unchanged; one with the array but no flagged cell keeps its points
- * and loses only the array. `partition:ghost` goes too, when it is all zero.
+ * and loses only the array. `partition:ghost` and `partition:owner` go too, when
+ * the former is all zero.
  */
 inline Mesh drop_ghosts(Mesh Piece) {
     if (!Piece.HasCellData(kGhostName))
@@ -231,7 +232,10 @@ inline Mesh drop_ghosts(Mesh Piece) {
                 return true;
             if (rName == kGhostName)
                 return false;
-            return !(drop_layers && Where == DataLocation::Cell && rName == kPartitionGhost);
+            // With the halo gone, partition:owner says only what partition:part
+            // does, so it goes with partition:ghost.
+            return !(drop_layers && Where == DataLocation::Cell &&
+                     (rName == kPartitionGhost || rName == detail::kPartitionOwner));
         });
 }
 

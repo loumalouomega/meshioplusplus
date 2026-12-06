@@ -8,7 +8,7 @@ A decision record (roadmap 10.4): the names meshio++ gives to the arrays a parti
 |---|---|---|---|
 | `partition:ghost` | `cell_data` | Int64 | `0` for a cell its piece owns, `L` for a halo cell reached at layer `L`. The cross-format name: an operation that cares about ghosts looks for this one. |
 | `partition:part` | `cell_data` | Int64 | The 0-based piece a cell belongs to. Written by `partition_labels`, the `Partition` pipeline step and the partitioned readers (Elmer, MFEM, Exodus's Nemesis families); writers that split by piece (pvtu, pvtp, Elmer, OpenFOAM, Tecplot, VTX) carve by it. |
-| `partition:owner` | `cell_data`, `point_data` | Int64 | Reserved: the owning piece of a halo cell or a shared point. No reader or operation writes it yet; it is named here so the Nemesis reader (roadmap 2.3.8.2) and the merge helper (2.3.8.1) agree on it. |
+| `partition:owner` | `cell_data`, `point_data` | Int64 | The owning piece of a halo cell or a shared point. `partition` with `ghost_layers > 0` writes it on cells, beside `partition:ghost` (a piece's own index for an owned cell). The point form is reserved: no reader or operation writes it yet; it is named here so the Nemesis reader (roadmap 2.3.8.2) and the merge helper (2.3.8.1) agree on it. |
 | `partition:original_point_id`, `partition:original_cell_id` | `point_data`, `cell_data` | Int64 | 0-based indices into the mesh a piece was cut from (`partition(..., record_ids=True)`). They survive a `.pvtu` round trip, so pieces can be put back together exactly (below). |
 | `global:node_id`, `global:cell_id` | `point_data`, `cell_data` | Int64 | A file's own global numbering, 1-based or not, as the file states it. Exodus reads `node_num_map` and `elem_num_map` into them and writes them back. |
 | `vtkGhostType` | `cell_data`, `point_data` | UInt8 | VTK's bitfield (`DUPLICATECELL = 1`, `DUPLICATEPOINT = 1`), kept verbatim by the VTK readers and always written as UInt8. |
@@ -17,11 +17,13 @@ A decision record (roadmap 10.4): the names meshio++ gives to the arrays a parti
 
 A format-native array (`vtkGhostType`, a vendor's own id array such as `med:num`, `mdpa:id` or `dpf:node_id`) is never renamed: the same-format round trip stays byte-identical, and the `global:` names are used where a format's ids are global ids in this sense.
 
+![Piece 0 of a 6-part partition with one ghost layer, coloured by partition:owner: its own cells are part 0, the halo names the neighbouring parts](/images/partition_owner.png)
+
 ## Which formats carry them
 
 | Format | Reads | Writes |
 |---|---|---|
-| `pvtu`, `pvtp`, `pvd` | `vtkGhostType` of each piece; `ghosts="drop"` removes the halo (and `partition:ghost` when it is then all zero) | `vtkGhostType` derived from `partition:ghost`, with `GhostLevel`; `partition:ghost` itself too, so the layer depth survives |
+| `pvtu`, `pvtp`, `pvd` | `vtkGhostType` of each piece; `ghosts="drop"` removes the halo (and `partition:ghost` and `partition:owner` when the ghost layers are then all zero) | `vtkGhostType` derived from `partition:ghost`, with `GhostLevel`; `partition:ghost` itself too, so the layer depth survives |
 | `vtu`, `vtp` | `vtkGhostType` and every other array as stored | as stored; `vtkGhostType` forced to UInt8 |
 | `vtx` | `vtkGhostType`, `vtkOriginalPointIds`; `ghosts="drop"` welds ghost points onto their owners | both, from `partition:part` |
 | `gmsh` | `$GhostElements` → `partition:ghost` | the section, kept verbatim |

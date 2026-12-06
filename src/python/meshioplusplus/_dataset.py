@@ -48,6 +48,25 @@ _ENTRY_KEYS = (
     "Notes",
     "Thumbnail",
     "Metadata",
+    "Stats",
+)
+#: The keys of one ``Stats`` record (one per source file; see
+#: :meth:`DatasetManifest.compute_stats`).
+_STATS_KEYS = (
+    "Path",
+    "Bytes",
+    "MTimeNs",
+    "Sha256",
+    "Format",
+    "Points",
+    "Cells",
+    "Blocks",
+    "BoundsMin",
+    "BoundsMax",
+    "PointData",
+    "CellData",
+    "FieldData",
+    "FullRead",
 )
 _SOURCE_KEYS = ("Pattern", "Path", "Paths", "Format", "Times", "TimeFrom", "Sort")
 
@@ -143,6 +162,75 @@ def _validate_thumbnail(value):
     return os.fspath(value)
 
 
+def _validate_stats(value, where):
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)):
+        raise _err(f"{where} must be an array of objects")
+    out = []
+    for i, record in enumerate(value):
+        here = f"{where}[{i}]"
+        if not isinstance(record, dict):
+            raise _err(f"{here} must be an object")
+        _check_keys(record, here, _STATS_KEYS)
+        for key in ("Path", "Sha256"):
+            if not isinstance(record.get(key), str) or not record[key]:
+                raise _err(f"{here}.{key} is required and must be a non-empty string")
+        out.append(dict(record))
+    return tuple(out)
+
+
+def _file_sha256(path):
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _stats_record(path, stored_path, stat, sha256):
+    """One ``Stats`` record from :func:`~meshioplusplus.read_metadata` (no full
+    read where the format has a metadata path)."""
+    from ._helpers import read_metadata
+
+    meta = read_metadata(path)
+    record = {
+        "Path": stored_path,
+        "Bytes": int(stat.st_size),
+        "MTimeNs": int(stat.st_mtime_ns),
+        "Sha256": sha256,
+        "Format": meta.get("format", ""),
+        "Points": int(meta.get("num_points", 0)),
+        "Cells": int(meta.get("num_cells", 0)),
+        "Blocks": [
+            [b["type"], int(b["num_cells"])] for b in meta.get("cell_blocks", [])
+        ],
+        "PointData": list(meta.get("point_data_names", [])),
+        "CellData": list(meta.get("cell_data_names", [])),
+        "FieldData": list(meta.get("field_data_names", [])),
+        "FullRead": bool(meta.get("fell_back_to_full_read", False)),
+    }
+    if "bbox_min" in meta and "bbox_max" in meta:
+        record["BoundsMin"] = [float(v) for v in meta["bbox_min"]]
+        record["BoundsMax"] = [float(v) for v in meta["bbox_max"]]
+    return record
+
+
+def _source_stem(source):
+    """The id an entry with this Source gets by default: its file stem."""
+    if "Paths" in source:
+        text = source["Paths"][0]
+    else:
+        text = source.get("Pattern", source.get("Path"))
+    stem = os.path.splitext(os.path.basename(text))[0]
+    stem = stem.replace("*", "").replace("?", "").rstrip("-_.")
+    if not stem:
+        raise _err(f"cannot derive an id from {text!r}; pass one explicitly")
+    return stem
+
+
 def _validate_metadata(value, where):
     if value is None:
         return {}
@@ -208,6 +296,13 @@ class DatasetEntry:
     #: none. A key of the document since v16.37.0: an older reader refuses a
     #: manifest that carries it, by name, as it does any unknown key.
     thumbnail: str = None
+    #: Per-file statistics, one record per source file in plan order, as
+    #: :meth:`DatasetManifest.compute_stats` measured them (points, cells,
+    #: blocks, bounds, data names, the file's size, mtime and SHA-256). A record
+    #: of what was measured, keyed by digest, not a cache of the plan: a file
+    #: that changed since is measured again by the next ``compute_stats``. A
+    #: key of the document since roadmap 12.3 (after v20.2.0).
+    stats: tuple = ()
     base_dir: str = field(default=None, compare=False)
 
     @classmethod
@@ -242,6 +337,7 @@ class DatasetEntry:
         if thumbnail is not None and (not isinstance(thumbnail, str) or not thumbnail):
             raise _err(f"{where}.Thumbnail must be a non-empty string")
         metadata = _validate_metadata(obj.get("Metadata"), f"{where}.Metadata")
+        stats = _validate_stats(obj.get("Stats"), f"{where}.Stats")
         return cls(
             id=entry_id,
             source=source,
@@ -252,6 +348,7 @@ class DatasetEntry:
             notes=notes,
             metadata=metadata,
             thumbnail=thumbnail,
+            stats=stats,
             base_dir=base_dir,
         )
 
@@ -273,6 +370,8 @@ class DatasetEntry:
             out["Thumbnail"] = self.thumbnail
         if self.metadata:
             out["Metadata"] = dict(self.metadata)
+        if self.stats:
+            out["Stats"] = [dict(r) for r in self.stats]
         return out
 
     def thumbnail_path(self, *, base_dir=None):
@@ -712,6 +811,74 @@ class DatasetManifest:
         if changes:
             self._replace(entry_id, **changes)
 
+    def compute_stats(self, entry_id, *, resume=True, on_record=None):
+        """Measure each source file of an entry and record it in its ``Stats``.
+
+        Each file is summarized by :func:`~meshioplusplus.read_metadata` (no
+        full read where the format has a metadata path; ``FullRead`` says when
+        it did not): points, cells, blocks, bounds when the summary has them,
+        and the data names. Field value ranges are not recorded, since they
+        need the arrays. The file's size, mtime and SHA-256 are kept with it.
+
+        With ``resume=True`` (the default) a file already measured is not read
+        again: one whose path, size and mtime match its record is skipped
+        without being opened, and one whose SHA-256 matches a record (a copy, or
+        a file touched without being changed) reuses that record. A file that
+        changed is measured again. ``resume=False`` measures every file.
+
+        ``on_record(entry, done, total)`` is called after each file measured
+        (not after each one skipped); the CLI saves the manifest there, so an
+        interrupted run resumes where it stopped. Returns the updated entry.
+        """
+        entry = self[entry_id]
+        plan = entry.entries()
+        previous = list(entry.stats) if resume else []
+        by_path = {r["Path"]: r for r in previous}
+        by_digest = {r["Sha256"]: r for r in previous}
+        records = []
+        measured = 0
+        for step in plan:
+            path = os.fspath(step["path"])
+            stored = path
+            if self.base_dir:
+                relative = portable_relpath(os.path.abspath(path), self.base_dir)
+                if not relative.startswith(".."):
+                    stored = relative
+            stat = os.stat(path)
+            known = by_path.get(stored)
+            if (
+                known is not None
+                and known.get("Bytes") == int(stat.st_size)
+                and known.get("MTimeNs") == int(stat.st_mtime_ns)
+            ):
+                records.append(known)
+                continue
+            sha256 = _file_sha256(path) if os.path.isfile(path) else ""
+            same = by_digest.get(sha256) if sha256 else None
+            if same is not None:
+                record = dict(same)
+                record.update(
+                    Path=stored,
+                    Bytes=int(stat.st_size),
+                    MTimeNs=int(stat.st_mtime_ns),
+                )
+                records.append(record)
+                continue
+            # A directory store has no one digest: name it by its path, so two
+            # directories never share a record.
+            records.append(
+                _stats_record(path, stored, stat, sha256 or f"directory:{stored}")
+            )
+            measured += 1
+            # Keep what is not yet re-measured, so a save here loses nothing.
+            done_paths = {r["Path"] for r in records}
+            pending = [r for r in previous if r["Path"] not in done_paths]
+            self._replace(entry_id, stats=tuple(records + pending))
+            if on_record is not None:
+                on_record(self[entry_id], measured, len(plan))
+        self._replace(entry_id, stats=tuple(records))
+        return self[entry_id]
+
     def set_thumbnail(self, entry_id, path):
         """Record ``path`` (a PNG; ``None`` clears it) as the entry's
         thumbnail. A relative path is kept as given and resolves against the
@@ -806,14 +973,7 @@ class DatasetManifest:
         return ids
 
     def _derive_id(self, source):
-        if "Paths" in source:
-            text = source["Paths"][0]
-        else:
-            text = source.get("Pattern", source.get("Path"))
-        stem = os.path.splitext(os.path.basename(text))[0]
-        stem = stem.replace("*", "").replace("?", "").rstrip("-_.")
-        if not stem:
-            raise _err(f"cannot derive an id from {text!r}; pass one explicitly")
+        stem = _source_stem(source)
         if stem in self._by_id:
             raise _err(f"the derived id '{stem}' already exists; pass a distinct id")
         return stem
