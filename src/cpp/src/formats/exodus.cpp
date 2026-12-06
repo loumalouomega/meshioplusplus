@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <filesystem>
 #include <map>
@@ -54,6 +55,7 @@
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/types.hpp"
 #include "../detail/polyhedron_groups.hpp"
+#include "../detail/region_tree.hpp"
 #include "../detail/typed_view.hpp"
 #include "library_preflight.hpp"
 #include "../detail/dtype_table.hpp"
@@ -442,14 +444,17 @@ std::vector<ExodusAssembly> exo_resolve_assemblies(const std::vector<ExoRawAssem
  * with no such region gets an empty name, which is exactly what SEACAS itself
  * writes when it has none.
  */
-std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh) {
+std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh,
+                                                      const std::vector<std::string>& rSkip = {}) {
     std::vector<std::string> names(rMesh.NumCellBlocks());
     if (rMesh.NumRegions() == 0)
         return names;
     const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
-        if (r.mKind != RegionKind::Cell)
+        // An assembly's region (roadmap 8.5) does not name a block.
+        if (r.mKind != RegionKind::Cell ||
+            std::find(rSkip.begin(), rSkip.end(), r.mName) != rSkip.end())
             continue;
         for (std::size_t k = 0; k + 1 < bases.size(); ++k) {
             const std::size_t n = static_cast<std::size_t>(bases[k + 1] - bases[k]);
@@ -463,6 +468,115 @@ std::vector<std::string> exo_block_names_from_regions(const Mesh& rMesh) {
         }
     }
     return names;
+}
+
+/// Each assembly's `/` path (roadmap 8.5): its name below the first assembly listing it as
+/// a member, up to an assembly no other lists. A cycle stops at the assembly met twice.
+/// Twin of `_assembly_paths`.
+std::vector<std::string> exo_assembly_paths(const std::vector<ExodusAssembly>& rAssemblies) {
+    std::unordered_map<std::string, std::string> parent;
+    for (const ExodusAssembly& a : rAssemblies)
+        if (a.mType == 16)
+            for (const std::string& m : a.mMembers)
+                if (m != a.mName)
+                    parent.emplace(m, a.mName);
+    std::vector<std::string> out;
+    for (const ExodusAssembly& a : rAssemblies) {
+        std::vector<std::string> chain{a.mName};
+        for (auto it = parent.find(a.mName); it != parent.end(); it = parent.find(it->second)) {
+            if (std::find(chain.begin(), chain.end(), it->second) != chain.end())
+                break;
+            chain.push_back(it->second);
+        }
+        std::reverse(chain.begin(), chain.end());
+        out.push_back(detail::join_region_path(chain, chain.size()));
+    }
+    return out;
+}
+
+/// The assemblies as regions named by their path (roadmap 8.5): the union of the member
+/// blocks' cells, sets' points or sides, a nested assembly's members included. An
+/// assembly with no member, or with members of more than one kind, is an empty node of
+/// the region tree (`meshio:tree`). Twin of `_add_assembly_regions`.
+void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rAssemblies) {
+    if (rAssemblies.empty())
+        return;
+    const std::vector<std::string> paths = exo_assembly_paths(rAssemblies);
+    // The region kind of each member type: 1 element block, 2 node set, 3 side set.
+    static constexpr RegionKind kind_of_type[] = {RegionKind::Point, RegionKind::Cell,
+                                                  RegionKind::Point, RegionKind::Side};
+    // mKind: 0 none yet, else the member type, -1 mixed
+    struct Gathered {
+        int mKind = 0;
+        std::vector<std::int64_t> mEntries;
+    };
+    auto region_of = [&](const std::string& rName, RegionKind Kind) -> const Region* {
+        for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
+            if (rMesh.Region(r).mName == rName && rMesh.Region(r).mKind == Kind)
+                return &rMesh.Region(r);
+        return nullptr;
+    };
+    std::function<void(const ExodusAssembly&, Gathered&, int)> gather =
+        [&](const ExodusAssembly& rA, Gathered& rOut, int Depth) {
+            if (Depth > static_cast<int>(rAssemblies.size()))
+                return;  // a cycle
+            for (const std::string& m : rA.mMembers) {
+                if (rA.mType == 16) {
+                    for (const ExodusAssembly& child : rAssemblies)
+                        if (child.mName == m && &child != &rA)
+                            gather(child, rOut, Depth + 1);
+                    continue;
+                }
+                const int kind = rA.mType;
+                const Region* r =
+                    kind >= 1 && kind <= 3 ? region_of(m, kind_of_type[kind]) : nullptr;
+                if (!r)
+                    continue;
+                rOut.mKind = rOut.mKind == 0 || rOut.mKind == kind ? kind : -1;
+                rOut.mEntries.insert(rOut.mEntries.end(), r->Entries(),
+                                     r->Entries() + r->NumEntries() * r->Stride());
+            }
+        };
+    std::vector<std::string> empty;
+    std::vector<Region> regions;
+    for (std::size_t k = 0; k < rAssemblies.size(); ++k) {
+        Gathered g;
+        gather(rAssemblies[k], g, 0);
+        if (g.mKind <= 0 || g.mEntries.empty()) {
+            empty.push_back(paths[k]);
+            continue;
+        }
+        const RegionKind kind = kind_of_type[g.mKind];
+        if (region_of(paths[k], kind))
+            continue;  // a block or set already has the name
+        const std::vector<std::int64_t>& e = g.mEntries;
+        const std::size_t stride = kind == RegionKind::Side ? 2 : 1;
+        NDArray entries = stride == 2 ? NDArray(DType::Int64, {e.size() / 2, 2})
+                                      : NDArray(DType::Int64, {e.size()});
+        std::copy(e.begin(), e.end(), entries.As<std::int64_t>());  // AddRegion canonicalizes
+        regions.emplace_back(paths[k], kind, std::move(entries));
+    }
+    // An empty node is implied when a region or another empty node is below it.
+    auto holds = [](const std::string& rName, const std::string& rPath) {
+        return rName == rPath ||
+               (rName.size() > rPath.size() && rName.compare(0, rPath.size(), rPath) == 0 &&
+                rName[rPath.size()] == '/');
+    };
+    std::vector<std::string> tree;
+    for (const std::string& path : empty) {
+        bool implied = false;
+        for (std::size_t r = 0; r < rMesh.NumRegions() && !implied; ++r)
+            implied = holds(rMesh.Region(r).mName, path);
+        for (const Region& r : regions)
+            implied = implied || holds(r.mName, path);
+        for (const std::string& other : empty)
+            implied = implied || (other != path && holds(other, path));
+        if (!implied)
+            tree.push_back(path);
+    }
+    for (Region& r : regions)
+        rMesh.AddRegion(std::move(r));
+    detail::set_region_tree_nodes(rMesh, tree);
 }
 
 void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
@@ -1107,6 +1221,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                     ss_ids, side_elems, side_sides);
     rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
                                                ss_names, ss_ids);
+    exo_add_assembly_regions(mesh, rInfo.mAssemblies);
     exo_add_attributes(mesh, block_keys, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
@@ -1302,12 +1417,16 @@ struct ExoWriteSet {
     std::vector<long long> mSides;
 };
 
-std::vector<ExoWriteSet> exo_write_sets(const Mesh& rMesh, RegionKind Kind) {
+std::vector<ExoWriteSet> exo_write_sets(const Mesh& rMesh, RegionKind Kind,
+                                        const std::vector<std::string>& rSkip = {}) {
     std::vector<const Region*> regions;
     std::unordered_set<std::int64_t> ids;
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& region = rMesh.Region(i);
         if (region.mKind != Kind)
+            continue;
+        // An assembly's region (roadmap 8.5) goes back as the assembly, not as a set.
+        if (std::find(rSkip.begin(), rSkip.end(), region.mName) != rSkip.end())
             continue;
         if (region.mName.find('\0') != std::string::npos)
             throw WriteError("Exodus: set names cannot contain NUL characters");
@@ -1460,7 +1579,8 @@ void exo_write_number_map(int Ncid, const Mesh& rMesh, int NodeDim, int ElemDim)
 void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteSet>& rNodeSets,
                         const std::vector<ExoWriteSet>& rSideSets,
                         const std::vector<ExodusAssembly>& rAssemblies) {
-    const std::vector<std::string> blocks = exo_block_names_from_regions(rMesh);
+    const std::vector<std::string> blocks =
+        exo_block_names_from_regions(rMesh, exo_assembly_paths(rAssemblies));
     std::size_t dropped = 0;
     for (const ExodusAssembly& a : rAssemblies) {
         std::vector<long long> ids;
@@ -1553,8 +1673,10 @@ void exo_write_records(int Ncid, int LineDim, int FourDim, int StringDim, std::s
 void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, bool DoubleTime,
                     const ExodusInfo* pInfo = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
-    const auto node_sets = exo_write_sets(rMesh, RegionKind::Point);
-    const auto side_sets = exo_write_sets(rMesh, RegionKind::Side);
+    const std::vector<std::string> assembly_paths =
+        pInfo ? exo_assembly_paths(pInfo->mAssemblies) : std::vector<std::string>{};
+    const auto node_sets = exo_write_sets(rMesh, RegionKind::Point, assembly_paths);
+    const auto side_sets = exo_write_sets(rMesh, RegionKind::Side, assembly_paths);
     std::size_t string_size = 33;
     for (const auto* sets : {&node_sets, &side_sets})
         for (const auto& set : *sets)
@@ -1684,7 +1806,8 @@ void exo_write_file(const std::string& rPath, const Mesh& rMesh, bool EmitStep, 
     // what SEACAS emits when it has none, and omitting it keeps output for a
     // region-less mesh byte-identical to pre-v9.9.0.
     {
-        const std::vector<std::string> block_names = exo_block_names_from_regions(rMesh);
+        const std::vector<std::string> block_names =
+            exo_block_names_from_regions(rMesh, assembly_paths);
         const bool any = std::any_of(block_names.begin(), block_names.end(),
                                      [](const std::string& s) { return !s.empty(); });
         if (any) {

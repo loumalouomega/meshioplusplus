@@ -1,2 +1,3 @@
 * `UUea.inp`: From http://www-h.eng.cam.ac.uk/help/programs/fe/abaqus/faq68/txt/UUea.inp.txt
 * `nle1xf3c.inp`: From https://abaqus-docs.mit.edu/2017/English/SIMAINPRefResources/nle1xf3c.inp
+* `assembly_instances.inp`: written by hand for meshio++ (MIT) in the layout Abaqus/CAE exports, to test parts, an assembly and instances (roadmap 8.5): parts `Brick` (one C3D8 cube) and `Rod` (one T3D2), instances `Brick-1` (in place), `Brick-2` (translated by (2, 0, 0), then turned 90 degrees about the z axis) and `Rod-1` (translated by (0, 0, 5)), an assembly-level node, and sets and surfaces reaching instances through `INSTANCE=` and `<instance>.<id or set>`.

@@ -838,6 +838,8 @@ class _Model:
         for key, target in cells.items():
             mesh.cell_data[key] = [a.reshape(len(a), -1) for a in target]
             mesh.field_data["ansys:layout:" + key] = np.array([npc, 6], dtype=np.int64)
+            # Element-nodal data in meshio++'s node order (roadmap 8.3).
+            mesh.field_data["meshio:ip:" + key] = np.array([npc, 6, 0], dtype=np.int64)
             with np.errstate(invalid="ignore", divide="ignore"):
                 mean = sums[key] / counts[key][:, None]
             mean[counts[key] == 0] = np.nan
@@ -846,6 +848,7 @@ class _Model:
             mesh.cell_data["ENF"] = [a.reshape(len(a), -1) for a in enf_cells]
             width = enf_cells[0].shape[2]
             mesh.field_data["ansys:layout:ENF"] = np.array([npc, width], dtype=np.int64)
+            mesh.field_data["meshio:ip:ENF"] = np.array([npc, width, 0], dtype=np.int64)
         for name in sorted(raw):
             per_block = raw[name]
             width = max(len(v) for rows in per_block for _, v in rows)

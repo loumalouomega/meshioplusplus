@@ -152,4 +152,4 @@ ModelPart& r_mp = m.GetModelPart();   // entities now carry the real names
 
 **Properties.** `ModelPart` has a real Properties store (`CreateNewProperties`/`GetProperties`/`Properties()`), and `Materialize()` reads each entity's properties id from the `gmsh:physical` cell_data instead of leaving every entity on properties 0. The values are `PropertyValue` key/value pairs (`meshioplusplus/properties.hpp`), shared with MDPA so there is one representation. Turning them into typed Kratos `Variable<T>`s is the consumer's job — see the applier overload in [`doc/cpp_api.md`](cpp_api.md).
 
-**Nesting.** SubModelPart nesting now survives the staging round trip, flattened into region names with `/` — see [`doc/regions.md`](regions.md#nested-groups-the--convention).
+**Nesting.** SubModelPart nesting now survives the staging round trip, flattened into region names with `/` — see [`doc/regions.md`](regions.md#nested-groups).

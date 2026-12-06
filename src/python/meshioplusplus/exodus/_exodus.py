@@ -557,6 +557,7 @@ def _read_one(filename, time_step=0):  # noqa: C901
     mesh.exodus_assemblies = _resolve_assemblies(
         raw_assemblies, eb_names, eb_ids, ns_names, ns_ids, ss_names, ss_ids
     )
+    _add_assembly_regions(mesh, mesh.exodus_assemblies)
     return mesh
 
 
@@ -600,6 +601,90 @@ def _resolve_assemblies(raw, eb_names, eb_ids, ns_names, ns_ids, ss_names, ss_id
             "define; dropped"
         )
     return sorted(out, key=lambda a: a["id"])
+
+
+def _assembly_paths(assemblies):
+    """Each assembly's ``/`` path (roadmap 8.5): its name below the first assembly
+    listing it as a member, up to an assembly no other lists. A cycle stops at the
+    assembly met twice. Twin of ``exo_assembly_paths``."""
+    parent = {}
+    for a in assemblies:
+        if a["type"] == 16:
+            for m in a["members"]:
+                if m != a["name"]:
+                    parent.setdefault(m, a["name"])
+    out = []
+    for a in assemblies:
+        chain = [a["name"]]
+        up = parent.get(a["name"])
+        while up is not None and up not in chain:
+            chain.append(up)
+            up = parent.get(up)
+        out.append("/".join(reversed(chain)))
+    return out
+
+
+def _add_assembly_regions(mesh, assemblies):
+    """The assemblies as regions named by their path (roadmap 8.5): the union of
+    the member blocks' cells, sets' points or sides, a nested assembly's members
+    included. An assembly with no member, or with members of more than one kind,
+    is an empty node of the region tree (``meshio:tree``). Twin of
+    ``exo_add_assembly_regions``."""
+    from .._regions import Region
+
+    if not assemblies:
+        return
+    paths = _assembly_paths(assemblies)
+    kinds = {1: "cell", 2: "point", 3: "side"}
+    regions = list(mesh.regions)
+    by_key = {(r.name, r.kind): r for r in regions}
+
+    def gather(a, out, depth):
+        if depth > len(assemblies):
+            return  # a cycle
+        for m in a["members"]:
+            if a["type"] == 16:
+                for child in assemblies:
+                    if child["name"] == m and child is not a:
+                        gather(child, out, depth + 1)
+                continue
+            kind = kinds.get(a["type"])
+            region = by_key.get((m, kind)) if kind else None
+            if region is None:
+                continue
+            out["kind"] = kind if out["kind"] in (None, kind) else "mixed"
+            out["entries"].append(np.asarray(region.entries, dtype=np.int64))
+
+    empty, added = [], []
+    for a, path in zip(assemblies, paths):
+        out = {"kind": None, "entries": []}
+        gather(a, out, 0)
+        kind = out["kind"]
+        if kind in (None, "mixed") or not sum(len(e) for e in out["entries"]):
+            empty.append(path)
+            continue
+        if (path, kind) in by_key:
+            continue  # a block or set already has the name
+        entries = np.concatenate(out["entries"])
+        unique = np.unique(entries, axis=0) if kind == "side" else np.unique(entries)
+        added.append(Region(path, kind, unique))
+
+    def holds(name, path):
+        return name == path or name.startswith(path + "/")
+
+    # An empty node is implied when a region or another empty node is below it.
+    names = [r.name for r in regions + added]
+    tree = sorted(
+        {
+            p
+            for p in empty
+            if not any(holds(n, p) for n in names)
+            and not any(o != p and holds(o, p) for o in empty)
+        }
+    )
+    mesh.regions = regions + added
+    if tree:
+        mesh.field_data["meshio:tree"] = tree
 
 
 _TYPE_NAMES = {1: "element block", 2: "node set", 3: "side set", 16: "assembly"}
@@ -975,11 +1060,13 @@ def _block_names_from_regions(mesh):
     regions = getattr(mesh, "regions", None) or []
     if not regions:
         return names
+    # An assembly's region (roadmap 8.5) does not name a block.
+    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
     bases = [0]
     for cb in mesh.cells:
         bases.append(bases[-1] + len(cb.data))
     for r in regions:
-        if getattr(r, "kind", None) != "cell":
+        if getattr(r, "kind", None) != "cell" or r.name in skip:
             continue
         entries = np.asarray(r.entries).ravel()
         for k in range(len(mesh.cells)):
@@ -1100,8 +1187,10 @@ def _sets_for_write(mesh, kind):
     """Validate and encode memberships before truncating the destination."""
     from .._regions import block_bases
 
+    # An assembly's region (roadmap 8.5) goes back as the assembly, not as a set.
+    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
     regions = sorted(
-        (r for r in mesh.regions if r.kind == kind),
+        (r for r in mesh.regions if r.kind == kind and r.name not in skip),
         key=lambda r: (r.name, r.dim, r.tag),
     )
     ids = set()

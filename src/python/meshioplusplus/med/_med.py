@@ -11,6 +11,7 @@ import numpy as np
 
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
+from .._ip_rules import fit_reference_affine, reference_corners, set_ip_rule
 from .._mesh import Mesh
 from .._node_order import from_meshio, node_order, node_order_keys, to_meshio
 from .._units import (
@@ -193,7 +194,58 @@ def _write_field_step(
     profile_grp.attrs.create("NBR", len(data))
     profile_grp.attrs.create("NGA", data.shape[1] if supp == "ELNO" else 1)
     profile_grp.attrs.create("GAU", numpy_void_str)
-    profile_grp.create_dataset("CO", data=data.flatten(order="F"))
+    profile_grp.create_dataset("CO", data=_med_flatten(data))
+
+
+def _med_flatten(data):
+    """MED's ``CO`` layout of a ``(n,)``, ``(n, k)`` or ``(n, points, k)`` array:
+    component-major, the points of one entity together."""
+    data = np.asarray(data)
+    if data.ndim == 3:
+        data = data.reshape(data.shape[0] * data.shape[1], -1)
+    return data.flatten(order="F")
+
+
+def _ip_layout(mesh, name):
+    """``(points, width, rule_id)`` of ``field_data["meshio:ip:<name>"]``, or ``None``."""
+    layout = mesh.field_data.get(f"meshio:ip:{name}")
+    if layout is None:
+        return None
+    layout = np.asarray(layout).ravel()
+    if layout.size < 2 or int(layout[0]) < 1 or int(layout[1]) < 1:
+        return None
+    rule = int(layout[2]) if layout.size >= 3 else -1
+    return int(layout[0]), int(layout[1]), rule
+
+
+def _ip_block(mesh, name, cell_type, data):
+    """How a cell block of ``name`` goes to MED: ``(supp, data, rule)``, where
+    ``supp`` is ``"ELEM"`` (one value per cell), ``"ELNO"`` (element-nodal,
+    ``(n, nodes, k)`` in meshio++'s node order) or ``"ELGA"`` (Gauss points,
+    ``(n, points, k)``, ``rule`` the ``(points, weights)`` in meshio++'s frame),
+    or ``None`` to skip the block."""
+    npc = num_nodes_per_cell.get(cell_type)
+    coords = mesh.field_data.get(f"meshio:ip_coords:{name}:{cell_type}")
+    weights = mesh.field_data.get(f"meshio:ip_weights:{name}:{cell_type}")
+    if data.ndim > 2:
+        if data.shape[1] == npc:
+            return "ELNO", data, None
+        if coords is not None and len(coords) == data.shape[1]:
+            return "ELGA", data, (np.asarray(coords), np.asarray(weights))
+        return None, data, None
+    layout = _ip_layout(mesh, name)
+    if data.ndim != 2 or layout is None or layout[0] <= 1:
+        return "ELEM", data, None
+    points, width, rule_id = layout
+    if data.shape[1] != points * width:
+        return "ELEM", data, None
+    grouped = data.reshape(len(data), points, width)
+    if rule_id == 0 and npc is not None and npc <= points:
+        return "ELNO", grouped[:, :npc, :], None
+    if coords is not None and 1 <= len(coords) <= points:
+        rule = (np.asarray(coords), np.asarray(weights))
+        return "ELGA", grouped[:, : len(coords), :], rule
+    return "ELEM", data, None
 
 
 def _ensure_med_families(mesh):
@@ -546,8 +598,11 @@ def _read_mesh_group(f, mesh, mesh_name, fields=()):
 
     if fields:
         profiles = f["PROFILS"] if "PROFILS" in f else None
+        gauss = f["GAUSS"] if "GAUSS" in f else None
         for group in fields:
-            _read_data(group, profiles, cell_types, point_data, cell_data, field_data)
+            _read_data(
+                group, profiles, cell_types, point_data, cell_data, field_data, gauss
+            )
 
     # Reconstruct point_sets / cell_sets from MED families
     point_sets = _families_to_point_sets(point_tags, point_data.get("point_tags"))
@@ -638,7 +693,9 @@ def _families_to_cell_sets(cell_tags, fam_list, n_blocks):
     return cell_sets
 
 
-def _read_data(fields, profiles, cell_types, point_data, cell_data, field_data):
+def _read_data(
+    fields, profiles, cell_types, point_data, cell_data, field_data, gauss=None
+):
     if "med:field_units" not in field_data:
         field_data["med:field_units"] = {}
     if "med:step_meta" not in field_data:
@@ -700,9 +757,194 @@ def _read_data(fields, profiles, cell_types, point_data, cell_data, field_data):
                     cell_index = cell_types.index(cell_type)
                     if name_i not in cell_data:
                         cell_data[name_i] = [None] * len(cell_types)
-                    cell_data[name_i][cell_index] = _read_cell_data(
-                        med_data[supp], profiles
+                    values = _read_cell_data(med_data[supp], profiles)
+                    if supp.startswith("NOE.") and values.ndim == 3:
+                        # ELNO values are in MED's node order.
+                        values = _reorder_med_cells(cell_type, values)
+                    cell_data[name_i][cell_index] = values
+                    _read_supp_localization(
+                        med_data[supp], gauss, name_i, cell_type, field_data
                     )
+
+
+# MED's reference element of each type, node-major in MED's node order: the
+# coordinates MEDCoupling's GaussInfo recognises
+# (MEDCouplingGaussLocalization.GetDefaultReferenceCoordinatesOf, 9.15), except
+# where that default disagrees with MED's connectivity (triangle6: GaussInfo's
+# [0, 1] variant; hexahedron20/27: each mid-node at its connectivity slot's
+# mid-edge or face). Twin of med_reference_coords in med.cpp; written as a
+# localisation's COO.
+_MED_REFERENCE = {
+    "line": [-1, 1],
+    "line3": [-1, 1, 0],
+    "triangle": [-1, 1, -1, -1, 1, -1],
+    "triangle6": [0, 0, 1, 0, 0, 1, 0.5, 0, 0.5, 0.5, 0, 0.5],
+    "quad": [-1, 1, -1, -1, 1, -1, 1, 1],
+    "quad8": [-1, 1, -1, -1, 1, -1, 1, 1, -1, 0, 0, -1, 1, 0, 0, 1],
+    "quad9": [-1, -1, 1, -1, 1, 1, -1, 1, 0, -1, 1, 0, 0, 1, -1, 0, 0, 0],
+    "tetra": [0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
+    "tetra10": [0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0.5, 0.5]
+    + [0, 0, 0.5, 0, 0.5, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0.5, 0, 0],
+    "pyramid": [1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1],
+    "wedge": [-1, 1, 0, -1, 0, 1, -1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0],
+    "hexahedron": [-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1]
+    + [-1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1],
+    "hexahedron20": [
+        -1,
+        -1,
+        -1,
+        1,
+        -1,
+        -1,
+        1,
+        1,
+        -1,
+        -1,
+        1,
+        -1,
+        -1,
+        -1,
+        1,
+        1,
+        -1,
+        1,
+        1,
+        1,
+        1,
+        -1,
+        1,
+        1,
+    ]
+    + [0, -1, -1, 1, 0, -1, 0, 1, -1, -1, 0, -1, 0, -1, 1, 1, 0, 1, 0, 1, 1, -1, 0, 1]
+    + [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0],
+    "hexahedron27": [
+        -1,
+        -1,
+        -1,
+        1,
+        -1,
+        -1,
+        1,
+        1,
+        -1,
+        -1,
+        1,
+        -1,
+        -1,
+        -1,
+        1,
+        1,
+        -1,
+        1,
+        1,
+        1,
+        1,
+        -1,
+        1,
+        1,
+    ]
+    + [0, -1, -1, 1, 0, -1, 0, 1, -1, -1, 0, -1, 0, -1, 1, 1, 0, 1, 0, 1, 1, -1, 0, 1]
+    + [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, -1, 0, -1, 0, 1, 0, 0, 0, 1, 0]
+    + [-1, 0, 0, 0, 0, 1, 0, 0, 0],
+}
+
+
+def _med_corners(cell_type, ref):
+    """The MED reference nodes ``ref`` (node-major) at meshio++'s corners."""
+    corners = reference_corners(cell_type)
+    n = num_nodes_per_cell[cell_type]
+    if ("med", cell_type) in set(node_order_keys()):
+        perm = list(node_order("med", cell_type).to_meshio)
+    else:
+        perm = list(range(n))
+    return np.asarray(ref, dtype=np.float64).reshape(n, -1)[perm[: len(corners)]]
+
+
+def _read_supp_localization(supp_group, gauss, name, cell_type, field_data):
+    """Attach the Gauss localisation a cell support names, in meshio++'s frame.
+
+    Twin of med_read_localization in med.cpp: COO and GAU are stored
+    component-major; the affine map between the file's reference corners and
+    meshio++'s carries the points, its |det| the weights."""
+    loc = supp_group.attrs.get("GAU", b"")
+    loc = loc.decode("latin-1") if isinstance(loc, bytes) else str(loc)
+    loc = loc.strip(" \x00")
+    profile = supp_group[supp_group.attrs["PFL"]]
+    nga = int(profile.attrs.get("NGA", 1))
+    if not loc or nga <= 1 or not supp_group.name.split("/")[-1].startswith("MAI."):
+        return
+    corners = reference_corners(cell_type)
+    why = None
+    if gauss is None or loc not in gauss:
+        why = f"/GAUSS/{loc} is missing"
+    elif corners is None:
+        why = f"cell type '{cell_type}' has no reference element"
+    else:
+        grp = gauss[loc]
+        dim = corners.shape[1]
+        fdim = int(grp.attrs.get("DIM", dim))
+        n = num_nodes_per_cell[cell_type]
+        coo, gau, val = (grp[k][()] for k in ("COO", "GAU", "VAL"))
+        if int(grp.attrs.get("NBR", -1)) != nga or fdim < dim or fdim > 3:
+            why = f"NBR/DIM disagree with the field (NGA {nga})"
+        elif coo.size != n * fdim or gau.size != nga * fdim or val.size != nga:
+            why = "COO/GAU/VAL sizes disagree with the cell type and NBR"
+        else:
+            coo = coo.reshape(fdim, n).T
+            gau = gau.reshape(fdim, nga).T
+            if np.abs(coo[:, dim:]).max(initial=0.0) > 1e-12 or (
+                np.abs(gau[:, dim:]).max(initial=0.0) > 1e-12
+            ):
+                why = "the localisation is not flat in its extra dimensions"
+            else:
+                fit = fit_reference_affine(
+                    _med_corners(cell_type, coo[:, :dim]), corners
+                )
+                if fit is None:
+                    why = "its reference element is not an affine image of meshio++'s"
+                else:
+                    a, b, det = fit
+                    set_ip_rule(
+                        field_data, name, cell_type, gau[:, :dim] @ a.T + b, val * det
+                    )
+    if why is not None:
+        warn(f"MED: field '{name}': Gauss localisation '{loc}' not carried ({why})")
+
+
+def _write_localization(f, loc, cell_type, points, weights):
+    """Write ``/GAUSS/<loc>`` for a ``[0, 1]``-frame rule in MED's reference frame
+    (twin of med_write_localization); ``False`` when the type has none."""
+    ref = _MED_REFERENCE.get(cell_type)
+    corners = reference_corners(cell_type)
+    if ref is None or corners is None:
+        return False
+    n = num_nodes_per_cell[cell_type]
+    ref = np.asarray(ref, dtype=np.float64).reshape(n, -1)
+    fit = fit_reference_affine(corners, _med_corners(cell_type, ref))
+    if fit is None:
+        return False
+    a, b, det = fit
+    gauss = f.require_group("GAUSS")
+    if loc in gauss:
+        return True
+    pts = np.asarray(points, dtype=np.float64)[:, : corners.shape[1]] @ a.T + b
+    grp = gauss.create_group(loc)
+    grp.attrs.create("DIM", corners.shape[1])
+    grp.attrs.create("GEO", _med_geo_code(cell_type))
+    grp.attrs.create("NBR", len(pts))
+    grp.attrs.create("INM", numpy_void_str)
+    grp.create_dataset("COO", data=ref.flatten(order="F"))
+    grp.create_dataset("GAU", data=pts.flatten(order="F"))
+    grp.create_dataset("VAL", data=np.asarray(weights, dtype=np.float64) * det)
+    return True
+
+
+def _med_geo_code(cell_type):
+    """MED's geometry code (``dim * 100 + nodes``: MED_HEXA8 308, ...)."""
+    dims = {"line": 1, "triangle": 2, "quad": 2}
+    family = cell_type.rstrip("0123456789") or cell_type
+    dim = dims.get(family, 3)
+    return dim * 100 + num_nodes_per_cell[cell_type]
 
 
 def _read_nodal_data(med_data, profiles):
@@ -727,13 +969,21 @@ def _read_cell_data(med_data, profiles):
     data_profile = med_data[profile]
     n_cells = data_profile.attrs["NBR"]
     n_gauss_points = data_profile.attrs["NGA"]
+    # MED stores component-major, each component entity-major with the points
+    # of one entity together (MEDCoupling's layout; detail of `flatten_f`).
     if profile.decode() == "MED_NO_PROFILE_INTERNAL":
-        values = data_profile["CO"][()].reshape(n_cells, n_gauss_points, -1, order="F")
+        values = (
+            data_profile["CO"][()]
+            .reshape(n_cells * n_gauss_points, -1, order="F")
+            .reshape(n_cells, n_gauss_points, -1)
+        )
     else:
         n_data = profiles[profile].attrs["NBR"]
         index_profile = profiles[profile]["PFL"][()] - 1
-        values_profile = data_profile["CO"][()].reshape(
-            n_data, n_gauss_points, -1, order="F"
+        values_profile = (
+            data_profile["CO"][()]
+            .reshape(n_data * n_gauss_points, -1, order="F")
+            .reshape(n_data, n_gauss_points, -1)
         )
         values = np.full(
             (n_cells, values_profile.shape[1], values_profile.shape[2]), np.nan
@@ -1049,6 +1299,10 @@ def write(filename, mesh, med_version="4.1.0", **kwargs):
 
         first_data = entries[0][3]
         n_components = 1 if first_data.ndim == 1 else first_data.shape[-1]
+        layout = _ip_layout(mesh, base_name)
+        if first_data.ndim == 2 and layout is not None and layout[0] > 1:
+            if first_data.shape[1] == layout[0] * layout[1]:
+                n_components = layout[1]
 
         try:
             field = fields.create_group(base_name)
@@ -1076,13 +1330,14 @@ def write(filename, mesh, med_version="4.1.0", **kwargs):
                 continue
             med_type = meshio_to_med_type[cell_type]
 
-            if data.ndim > 2:
-                if data.shape[1] == num_nodes_per_cell[cell_type]:
-                    supp = "ELNO"
-                else:
+            supp, data, rule = _ip_block(mesh, base_name, cell_type, data)
+            if supp is None:
+                continue
+            loc = ""
+            if supp == "ELGA":
+                loc = f"{base_name[:56]}_{med_type}"
+                if not _write_localization(f, loc, cell_type, *rule):
                     continue
-            else:
-                supp = "ELEM"
 
             meta = meta_list[i] if i < len(meta_list) else {}
             ndt = meta.get("ndt", i + 1)
@@ -1102,19 +1357,23 @@ def write(filename, mesh, med_version="4.1.0", **kwargs):
 
             if supp == "ELNO":
                 typ = ts.create_group("NOE." + med_type)
+                data = _med_cells_for_write(cell_type, data)  # MED's node order
             else:
                 typ = ts.create_group("MAI." + med_type)
 
-            typ.attrs.create("GAU", numpy_void_str)
+            typ.attrs.create("GAU", np.bytes_(loc))
             typ.attrs.create("PFL", np.bytes_(profile))
             profile_grp = typ.create_group(profile)
             profile_grp.attrs.create("NBR", len(data))
-            profile_grp.attrs.create("NGA", data.shape[1] if supp == "ELNO" else 1)
-            profile_grp.attrs.create("GAU", numpy_void_str)
-            profile_grp.create_dataset("CO", data=data.flatten(order="F"))
+            nga = data.shape[1] if supp in ("ELNO", "ELGA") else 1
+            profile_grp.attrs.create("NGA", nga)
+            profile_grp.attrs.create("GAU", np.bytes_(loc))
+            profile_grp.create_dataset("CO", data=_med_flatten(data))
 
             tracker.notify(
-                "MED_CELL", med_to_geo_type.get(med_type, med_type), step_name
+                "MED_NODE_ELEMENT" if supp == "ELNO" else "MED_CELL",
+                med_to_geo_type.get(med_type, med_type),
+                step_name,
             )
 
         tracker.flush(field)

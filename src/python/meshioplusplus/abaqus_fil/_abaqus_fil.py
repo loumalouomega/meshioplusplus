@@ -14,6 +14,7 @@ regions and contact output (1503-15xx) point data; energies (1999), modal
 dynamics quantities (301-310) and element matrices (1001-1031) are field data.
 """
 
+import math
 import struct
 
 import numpy as np
@@ -22,6 +23,7 @@ from .._common import fortran_exponent, num_nodes_per_cell, warn
 from .._exceptions import ReadError
 from .._files import open_file
 from .._fortran_records import fortran_records, sniff_fortran_records
+from .._ip_rules import set_ip_rule
 from .._mesh import Mesh, topological_dimension
 from .._regions import Region
 from ..abaqus._abaqus import _face_index, abaqus_to_meshio_type
@@ -297,6 +299,79 @@ def abaqus_cell_type(name, count):
     if name.startswith(_LINE):
         return {2: "line", 3: "line3"}.get(count)
     return None
+
+
+_IP_FAMILIES = {"C3D": 3, "CPS": 2, "CPE": 2, "CAX": 2}
+_IP_TENSOR = {
+    "hexahedron": (2, 0),
+    "quad": (2, 0),
+    "hexahedron20": (3, 2),
+    "quad8": (3, 2),
+    "tetra": (0, 0),
+    "triangle": (0, 0),
+}
+_IP_CENTROID = {
+    "tetra": ([0.25, 0.25, 0.25], 1.0 / 6.0),
+    "triangle": ([1.0 / 3.0, 1.0 / 3.0], 0.5),
+    "hexahedron": ([0.5, 0.5, 0.5], 1.0),
+    "hexahedron20": ([0.5, 0.5, 0.5], 1.0),
+    "quad": ([0.5, 0.5], 1.0),
+    "quad8": ([0.5, 0.5], 1.0),
+}
+
+
+def abaqus_ip_rule(name, cell_type):
+    """Where Abaqus element ``name`` (read as ``cell_type``) puts its
+    integration points, as ``(points, weights)`` in meshio++'s ``[0, 1]`` frame,
+    or ``None``.
+
+    The twin of ``detail::abaqus_ip_rule``: the continuum quadrilaterals and
+    hexahedra's tensor Gauss rules (first coordinate fastest) and the one-point
+    rules at the centroid; any other element has no rule here.
+    """
+    dim = next((d for p, d in _IP_FAMILIES.items() if name.startswith(p)), None)
+    if dim is None or cell_type not in _IP_TENSOR:
+        return None
+    digits = 3
+    while digits < len(name) and name[digits].isdigit():
+        digits += 1
+    if digits == 3 or any(c not in "RHI" for c in name[digits:]):
+        return None
+    if (cell_type in ("hexahedron", "hexahedron20", "tetra")) != (dim == 3):
+        return None
+    full, reduced = _IP_TENSOR[cell_type]
+    n = reduced if "R" in name[digits:] else full
+    if n == 0:
+        point, weight = _IP_CENTROID[cell_type]
+        return np.array([point]), np.array([weight])
+    # Closed forms on [0, 1] (detail::abaqus_ip_rule's, bit for bit).
+    if n == 2:
+        g = 0.5 / math.sqrt(3.0)
+        x, w = np.array([0.5 - g, 0.5 + g]), np.array([0.5, 0.5])
+    else:
+        g = 0.5 * math.sqrt(0.6)
+        x = np.array([0.5 - g, 0.5, 0.5 + g])
+        w = np.array([5.0 / 18.0, 8.0 / 18.0, 5.0 / 18.0])
+    grids = np.meshgrid(*([x] * dim), indexing="ij")
+    weights = np.meshgrid(*([w] * dim), indexing="ij")
+    # The first coordinate varies fastest.
+    points = np.stack([g.ravel(order="F") for g in grids], axis=1)
+    return points, np.prod([g.ravel(order="F") for g in weights], axis=0)
+
+
+def _attach_ip_rules(mesh, name, pts, rows, block_start, cell_element, types):
+    """The twin of ``fil_attach_ip_rules``: a block's rule, where all its cells
+    with values are one element type with a rule whose size is the block's
+    highest point number."""
+    for b, block_rows in enumerate(rows):
+        filled = [(r, row) for r, row in enumerate(block_rows) if row]
+        names = {cell_element[block_start[b] + r] for r, _ in filled}
+        if len(names) != 1:
+            continue
+        highest = max(max(max(row), 1) for _, row in filled)
+        rule = abaqus_ip_rule(names.pop(), types[b])
+        if rule is not None and len(rule[0]) <= pts and len(rule[0]) == highest:
+            set_ip_rule(mesh.field_data, name, types[b], *rule)
 
 
 class _Word:
@@ -601,6 +676,7 @@ def read(filename, points_only=False, arrays=None, time_step=0):
     id_blocks = []
     element_index = {}
     cell_nodes = []
+    cell_element = []
     cell_dim = []
     block_start = [0]
     for t in order_of_types:
@@ -621,6 +697,7 @@ def read(filename, points_only=False, arrays=None, time_step=0):
                 raise ReadError(f"Abaqus .fil: element {label} is defined twice")
             element_index[label] = len(cell_nodes)
             cell_nodes.append(nodes)
+            cell_element.append(elements[e][1])
             cell_dim.append(topological_dimension[t])
             ids.append(label)
         cells.append((t, conn))
@@ -924,4 +1001,8 @@ def read(filename, points_only=False, arrays=None, time_step=0):
             mesh.field_data["meshio:ip:" + name] = np.array(
                 [pts, width, 0 if location == 2 else -1], dtype=np.int64
             )
+            if location == 0:
+                _attach_ip_rules(
+                    mesh, name, pts, rows, block_start, cell_element, order_of_types
+                )
     return mesh

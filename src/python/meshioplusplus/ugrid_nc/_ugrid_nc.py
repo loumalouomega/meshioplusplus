@@ -14,6 +14,7 @@ import numpy as np
 
 from .._common import warn
 from .._exceptions import ReadError, WriteError
+from .._facets import attach_side_of
 from .._mesh import CellBlock, Mesh
 from .._units import CRS_KEY, mesh_crs
 
@@ -374,6 +375,19 @@ def read(filename, time_step=0):
     mesh = Mesh(
         points, cells, point_data=point_data, cell_data=cell_data, field_data=field_data
     )
+    # Data on the facets of the topology's cells (roadmap 8.4): faces of a
+    # volume topology, edges of a face topology carry meshio:side_of.
+    facet_blocks = set()
+    if vol_blocks and face_data:
+        facet_blocks.update(range(len(vol_blocks), len(vol_blocks) + len(face_blocks)))
+    if not vol_blocks and face_blocks and edge_data and num_edges:
+        facet_blocks.add(len(face_blocks))
+    missing = attach_side_of(mesh, facet_blocks)
+    if missing:
+        warn(
+            f"ugrid_nc: {missing} face(s) or edge(s) carrying data bound no cell; "
+            "their meshio:side_of is (-1, -1)."
+        )
     if times:
         # The full series, so `read_metadata` counts steps after a full read.
         mesh.time_values = np.asarray(times, dtype=np.float64)

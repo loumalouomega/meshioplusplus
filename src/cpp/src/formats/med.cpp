@@ -19,6 +19,8 @@
 
 // System includes
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -374,6 +376,7 @@ NDArray med_field_widen(const NDArray& rArr) {
 // and written twice.
 constexpr int kMedEntityBitCell = 0;
 constexpr int kMedEntityBitNode = 3;
+constexpr int kMedEntityBitNodeElement = 4;  // element-nodal (NOE.<type>) supports
 
 // MED_CELL's geo-type bit order (index = bit position). Twin of
 // `_med41.py`'s `_GEO_ORDER["MED_CELL"]`.
@@ -428,7 +431,7 @@ void write_cha_bitmask(hid_t field, hid_t ts, int entity_bit, const std::string&
 h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const std::string& rName,
                                DType dt, std::size_t ncomponents, bool IsNodal,
                                const std::vector<std::string>& rMedCellTypes,
-                               const std::string& rUnit = "") {
+                               const std::string& rUnit = "", bool IsElno = false) {
     h5::Hid field = h5::create_group_crt(cha, rName);
     write_attr_bytes(field, "MAI", rMeshName);
     h5::write_attr_int(field, "TYP", med_field_type_code(dt));
@@ -475,23 +478,231 @@ h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const st
                 continue;
             geo_mask |= (std::int32_t{1} << static_cast<int>(oit - order.begin()));
         }
-        write_cha_bitmask(field, ts, kMedEntityBitCell, "LGC", "LCA", geo_mask);
+        // Element-nodal data lives on MED_NODE_ELEMENT, with the cells' geo order.
+        if (IsElno)
+            write_cha_bitmask(field, ts, kMedEntityBitNodeElement, "LGT", "LTA", geo_mask);
+        else
+            write_cha_bitmask(field, ts, kMedEntityBitCell, "LGC", "LCA", geo_mask);
     }
     return ts;
 }
 
+// ---- Gauss localisations (/GAUSS/<name>: COO, GAU, VAL; roadmap 8.3) ----
+
+// MED's reference element of each type, node-major in MED's node order: the
+// coordinates MEDCoupling's GaussInfo recognises
+// (MEDCouplingGaussLocalization::GetDefaultReferenceCoordinatesOf, 9.15),
+// except where that default disagrees with MED's own connectivity: triangle6
+// uses GaussInfo's [0, 1] variant (the default repeats a corner), and
+// hexahedron20/27 place each mid-node at the mid-edge (face) its connectivity
+// slot names (MEDCoupling 9.15 maps neither default nor this one correctly).
+// Written as a localisation's COO; on read the file's own COO is used (its
+// corners only, so either variant reads back the same).
+const std::vector<double>* med_reference_coords(const std::string& rType) {
+    static const std::unordered_map<std::string, std::vector<double>> table = {
+        {"line", {-1, 1}},
+        {"line3", {-1, 1, 0}},
+        {"triangle", {-1, 1, -1, -1, 1, -1}},
+        {"triangle6", {0, 0, 1, 0, 0, 1, 0.5, 0, 0.5, 0.5, 0, 0.5}},
+        {"quad", {-1, 1, -1, -1, 1, -1, 1, 1}},
+        {"quad8", {-1, 1, -1, -1, 1, -1, 1, 1, -1, 0, 0, -1, 1, 0, 0, 1}},
+        {"quad9", {-1, -1, 1, -1, 1, 1, -1, 1, 0, -1, 1, 0, 0, 1, -1, 0, 0, 0}},
+        {"tetra", {0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0}},
+        {"tetra10", {0, 1, 0,   0, 0,   1, 0,   0,   0, 1,   0, 0,   0,   0.5, 0.5,
+                     0, 0, 0.5, 0, 0.5, 0, 0.5, 0.5, 0, 0.5, 0, 0.5, 0.5, 0,   0}},
+        {"pyramid", {1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 0, 1}},
+        {"wedge", {-1, 1, 0, -1, 0, 1, -1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0}},
+        {"hexahedron",
+         {-1, -1, -1, 1, -1, -1, 1, 1, -1, -1, 1, -1, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1}},
+        {"hexahedron20",
+         {-1, -1, -1, 1, -1, -1, 1,  1, -1, -1, 1, -1, -1, -1, 1, 1,  -1, 1,  1, 1,
+          1,  -1, 1,  1, 0,  -1, -1, 1, 0,  -1, 0, 1,  -1, -1, 0, -1, 0,  -1, 1, 1,
+          0,  1,  0,  1, 1,  -1, 0,  1, -1, -1, 0, 1,  -1, 0,  1, 1,  0,  -1, 1, 0}},
+        {"hexahedron27",
+         {-1, -1, -1, 1,  -1, -1, 1,  1,  -1, -1, 1,  -1, -1, -1, 1,  1,  -1, 1, 1, 1, 1,
+          -1, 1,  1,  0,  -1, -1, 1,  0,  -1, 0,  1,  -1, -1, 0,  -1, 0,  -1, 1, 1, 0, 1,
+          0,  1,  1,  -1, 0,  1,  -1, -1, 0,  1,  -1, 0,  1,  1,  0,  -1, 1,  0, 0, 0, -1,
+          0,  -1, 0,  1,  0,  0,  0,  1,  0,  -1, 0,  0,  0,  0,  1,  0,  0,  0}},
+    };
+    auto it = table.find(rType);
+    return it == table.end() ? nullptr : &it->second;
+}
+
+// MED's geometry code of a meshio type (`dim * 100 + nodes`, the MED_*
+// constants: MED_HEXA8 308, MED_TETRA10 310, ...), or 0.
+std::int64_t med_geo_code(const std::string& rType) {
+    const CellType ct = cell_type_from_name(rType);
+    const int dim = cell_type_dimension(ct);
+    const int nodes = cell_type_num_nodes(ct);
+    return dim > 0 && nodes > 0 ? static_cast<std::int64_t>(dim) * 100 + nodes : 0;
+}
+
+// The MED corners of @p rType in meshio++'s corner order, from a node-major
+// reference table of @p Dim columns (the MED -> meshio node permutation of
+// detail/node_order.cpp, whose corner entries name corners).
+bool med_reference_corners(const std::string& rType, const double* pCoo, std::size_t NumNodes,
+                           int Dim, std::size_t NumCorners,
+                           std::vector<std::array<double, 3>>& rOut) {
+    rOut.assign(NumCorners, {0.0, 0.0, 0.0});
+    const std::vector<int>* perm = med_node_perm(rType, NumNodes, /*ToMeshio=*/true);
+    for (std::size_t j = 0; j < NumCorners; ++j) {
+        const std::size_t k = perm ? static_cast<std::size_t>((*perm)[j]) : j;
+        if (k >= NumNodes)
+            return false;
+        for (int c = 0; c < Dim; ++c)
+            rOut[j][static_cast<std::size_t>(c)] =
+                pCoo[k * static_cast<std::size_t>(Dim) + static_cast<std::size_t>(c)];
+    }
+    return true;
+}
+
+/**
+ * @brief Read `/GAUSS/<rLoc>` into meshio++'s `[0, 1]` frame.
+ *
+ * COO (the file's reference nodes) and GAU are stored component-major (MED's
+ * no-interlace); the affine map between the file's reference corners and
+ * meshio++'s carries the points, and its |det| the weights. @p rWhy names the
+ * reason on failure.
+ */
+bool med_read_localization(hid_t file, const std::string& rLoc, const std::string& rType,
+                           std::size_t Nga, detail::QuadratureRule& rRule, int& rDim,
+                           std::string& rWhy) {
+    if (!h5::exists(file, "GAUSS")) {
+        rWhy = "the file has no /GAUSS group";
+        return false;
+    }
+    h5::Hid gauss = h5::open_group(file, "GAUSS");
+    if (!h5::exists(gauss, rLoc)) {
+        rWhy = "/GAUSS/" + rLoc + " is missing";
+        return false;
+    }
+    h5::Hid loc = h5::open_group(gauss, rLoc);
+    std::vector<std::array<double, 3>> corners;
+    int dim = 0;
+    const CellType ct = cell_type_from_name(rType);
+    if (!detail::reference_corner_coords(ct, corners, dim)) {
+        rWhy = "cell type '" + rType + "' has no reference element";
+        return false;
+    }
+    const std::int64_t nbr = h5::has_attr(loc, "NBR") ? h5::read_attr_int(loc, "NBR") : -1;
+    const std::int64_t fdim =
+        h5::has_attr(loc, "DIM") ? h5::read_attr_int(loc, "DIM") : static_cast<std::int64_t>(dim);
+    if (nbr != static_cast<std::int64_t>(Nga) || fdim < dim || fdim > 3) {
+        rWhy = "NBR/DIM disagree with the field (NGA " + std::to_string(Nga) + ")";
+        return false;
+    }
+    const NDArray coo = h5::read_dataset(loc, "COO");
+    const NDArray gau = h5::read_dataset(loc, "GAU");
+    const NDArray val = h5::read_dataset(loc, "VAL");
+    const auto fd = static_cast<std::size_t>(fdim);
+    const std::size_t nnodes = static_cast<std::size_t>(cell_type_num_nodes(ct));
+    if (coo.Size() != nnodes * fd || gau.Size() != Nga * fd || val.Size() != Nga) {
+        rWhy = "COO/GAU/VAL sizes disagree with the cell type and NBR";
+        return false;
+    }
+    // Component-major -> node-major, keeping the cell's own dimensions; a
+    // localisation written in a higher space dimension must be flat in the rest.
+    auto node_major = [&](const NDArray& rA, std::size_t N, std::vector<double>& rOut) {
+        rOut.assign(N * static_cast<std::size_t>(dim), 0.0);
+        for (std::size_t c = 0; c < fd; ++c)
+            for (std::size_t i = 0; i < N; ++i) {
+                const double v = detail::read_double(rA, c * N + i);
+                if (c < static_cast<std::size_t>(dim))
+                    rOut[i * static_cast<std::size_t>(dim) + c] = v;
+                else if (std::fabs(v) > 1e-12)
+                    return false;
+            }
+        return true;
+    };
+    std::vector<double> coo_nm, gau_nm;
+    if (!node_major(coo, nnodes, coo_nm) || !node_major(gau, Nga, gau_nm)) {
+        rWhy = "the localisation is not flat in its extra dimensions";
+        return false;
+    }
+    std::vector<std::array<double, 3>> med_corners;
+    if (!med_reference_corners(rType, coo_nm.data(), nnodes, dim, corners.size(), med_corners)) {
+        rWhy = "the MED node permutation does not cover the corners";
+        return false;
+    }
+    detail::ReferenceAffine map;
+    if (!detail::fit_reference_affine(med_corners, corners, dim, map)) {
+        rWhy = "its reference element is not an affine image of meshio++'s";
+        return false;
+    }
+    rRule = detail::QuadratureRule{};
+    for (std::size_t i = 0; i < Nga; ++i) {
+        std::array<double, 3> x{0.0, 0.0, 0.0};
+        for (int c = 0; c < dim; ++c)
+            x[static_cast<std::size_t>(c)] =
+                gau_nm[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)];
+        rRule.mPoints.push_back(map.Apply(x));
+        rRule.mWeights.push_back(detail::read_double(val, i) * map.mDetAbs);
+    }
+    rDim = dim;
+    return true;
+}
+
+/// Write `/GAUSS/<rLoc>` for @p rRule (meshio++ frame) in MED's reference frame.
+bool med_write_localization(hid_t file, const std::string& rLoc, const std::string& rType,
+                            const detail::QuadratureRule& rRule) {
+    const std::vector<double>* ref = med_reference_coords(rType);
+    std::vector<std::array<double, 3>> corners;
+    int dim = 0;
+    const CellType ct = cell_type_from_name(rType);
+    if (!ref || !detail::reference_corner_coords(ct, corners, dim))
+        return false;
+    const std::size_t nnodes = static_cast<std::size_t>(cell_type_num_nodes(ct));
+    const auto d = static_cast<std::size_t>(dim);
+    if (ref->size() != nnodes * d)
+        return false;
+    std::vector<std::array<double, 3>> med_corners;
+    if (!med_reference_corners(rType, ref->data(), nnodes, dim, corners.size(), med_corners))
+        return false;
+    detail::ReferenceAffine map;
+    if (!detail::fit_reference_affine(corners, med_corners, dim, map))
+        return false;
+    const std::size_t nga = rRule.mPoints.size();
+    NDArray coo(DType::Float64, {nnodes * d});
+    NDArray gau(DType::Float64, {nga * d});
+    NDArray val(DType::Float64, {nga});
+    for (std::size_t c = 0; c < d; ++c)
+        for (std::size_t i = 0; i < nnodes; ++i)
+            coo.As<double>()[c * nnodes + i] = (*ref)[i * d + c];  // NOSONAR(cpp:S3519)
+    for (std::size_t i = 0; i < nga; ++i) {
+        const auto y = map.Apply(rRule.mPoints[i]);
+        for (std::size_t c = 0; c < d; ++c)
+            gau.As<double>()[c * nga + i] = y[c];  // NOSONAR(cpp:S3519)
+        val.As<double>()[i] =                      // NOSONAR(cpp:S3519)
+            (i < rRule.mWeights.size() ? rRule.mWeights[i] : 0.0) * map.mDetAbs;
+    }
+    h5::Hid gauss = h5::exists(file, "GAUSS") ? h5::open_group(file, "GAUSS")
+                                              : h5::create_group_crt(file, "GAUSS");
+    if (h5::exists(gauss, rLoc))
+        return true;  // a series step or a second field already wrote it
+    h5::Hid loc = h5::create_group_crt(gauss, rLoc);
+    h5::write_attr_int(loc, "DIM", dim);
+    h5::write_attr_int(loc, "GEO", med_geo_code(rType));
+    h5::write_attr_int(loc, "NBR", static_cast<std::int64_t>(nga));
+    write_attr_bytes(loc, "INM", "");
+    h5::write_dataset(loc, "COO", coo);
+    h5::write_dataset(loc, "GAU", gau);
+    h5::write_dataset(loc, "VAL", val);
+    return true;
+}
+
 // One "support" subgroup (NOE for nodal, MAI.<type> for a cell block):
-// GAU/PFL attrs, the default-profile subgroup with NBR/NGA/GAU/CO.
+// GAU/PFL attrs, the default-profile subgroup with NBR/NGA/GAU/CO. @p rLoc
+// names the support's Gauss localisation (empty: none).
 void write_cha_support(hid_t ts, const std::string& rSupportName, const NDArray& rData,
-                       std::int64_t Nga = 1) {
+                       std::int64_t Nga = 1, const std::string& rLoc = std::string()) {
     h5::Hid typ = h5::create_group_crt(ts, rSupportName);
-    write_attr_bytes(typ, "GAU", "");
+    write_attr_bytes(typ, "GAU", rLoc);
     write_attr_bytes(typ, "PFL", kProfile);
     h5::Hid profile = h5::create_group_crt(typ, kProfile);
     const std::size_t n_entities = detail::rows(rData);
     h5::write_attr_int(profile, "NBR", static_cast<std::int64_t>(n_entities));
     h5::write_attr_int(profile, "NGA", Nga);
-    write_attr_bytes(profile, "GAU", "");
+    write_attr_bytes(profile, "GAU", rLoc);
     NDArray widened = med_field_widen(rData);
     if (Nga > 1) {
         const std::size_t total_cols = detail::cols(widened);
@@ -519,6 +730,43 @@ void write_cha_nodal_field(hid_t cha, const std::string& rMeshName, const std::s
     write_cha_support(ts, "NOE", rData);
 }
 
+// The first @p Groups groups of @p Width columns of a 2-D array, group `j` of
+// the result taken from group `(*pPerm)[j]` (MED's ELNO node reorders; null
+// keeps the order), as Float64.
+NDArray med_permute_ip_groups(const NDArray& rA, std::size_t Groups, std::size_t Width,
+                              const std::vector<int>* pPerm) {
+    const std::size_t n = detail::rows(rA);
+    const std::size_t k = detail::cols(rA);
+    const std::size_t cols = Groups * Width;
+    NDArray out(DType::Float64, {n, cols});
+    double* d = out.As<double>();
+    for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t j = 0; j < Groups; ++j) {
+            const std::size_t src = pPerm ? static_cast<std::size_t>((*pPerm)[j]) : j;
+            for (std::size_t c = 0; c < Width; ++c) {
+                const std::size_t col = src * Width + c;
+                d[r * cols + j * Width + c] =  // NOSONAR(cpp:S3519)
+                    col < k ? detail::read_double(rA, r * k + col)
+                            : std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+    return out;
+}
+
+// The first @p Cols columns of a 2-D array (as Float64 when they are not all of it).
+NDArray med_leading_columns(const NDArray& rA, std::size_t Cols) {
+    const std::size_t n = detail::rows(rA);
+    const std::size_t k = detail::cols(rA);
+    if (Cols >= k)
+        return rA;
+    NDArray out(DType::Float64, {n, Cols});
+    double* d = out.As<double>();
+    for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t c = 0; c < Cols; ++c)
+            d[r * Cols + c] = detail::read_double(rA, r * k + c);  // NOSONAR(cpp:S3519)
+    return out;
+}
+
 void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::string& rName,
                           const Mesh& rMesh, const std::string& rDiskName) {
     // The type/component count come from the first block that actually has
@@ -543,6 +791,8 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
         static_cast<std::size_t>(ip.mPoints) * static_cast<std::size_t>(ip.mWidth) == ncomponents) {
         nga = ip.mPoints;
         header_components = static_cast<std::size_t>(ip.mWidth);
+        // Per-point data is regrouped (node reorder, per-type counts) as Float64.
+        dt = DType::Float64;
     }
 
     // Group blocks by MED type first: two blocks of the same type share one
@@ -571,13 +821,53 @@ void write_cha_cell_field(hid_t cha, const std::string& rMeshName, const std::st
             contributing.push_back(med_type);
     }
 
-    h5::Hid ts =
-        write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
-                               /*IsNodal=*/false, contributing, med_declared_unit(rMesh, rName));
+    // Element-nodal data (rule 0: one value per cell node, in connectivity
+    // order) is MED's ELNO: a NOE.<type> support, values in MED's node order.
+    const bool elno = nga > 1 && ip.mRuleId == 0;
+    h5::Hid ts = write_cha_field_header(cha, rMeshName, rDiskName, dt, header_components,
+                                        /*IsNodal=*/false, contributing,
+                                        med_declared_unit(rMesh, rName), elno);
 
-    for (const std::string& med_type : contributing)
-        write_cha_support(ts, "MAI." + med_type,
-                          med_concat_cell_data_rows(rMesh, rName, by_type[med_type]), nga);
+    // Gauss-point data names its localisation when the points are known (a
+    // `meshio:ip_coords:` rule or an exactness order): a reader then knows
+    // where each value sits, not only how many there are.
+    h5::Hid file;
+    if (nga > 1)
+        file = h5::Hid(H5Iget_file_id(cha), H5Fclose);
+    for (const std::string& med_type : contributing) {
+        std::string loc;
+        std::int64_t type_nga = nga;
+        NDArray rows = med_concat_cell_data_rows(rMesh, rName, by_type[med_type]);
+        if (elno) {
+            const auto cb = rMesh.Cells(by_type[med_type].front());
+            const std::size_t npc = cb.NodesPerCell();
+            if (npc > static_cast<std::size_t>(nga))
+                throw WriteError("MED: element-nodal field '" + rName + "' holds " +
+                                 std::to_string(nga) + " values per cell; a " +
+                                 std::string(cb.Type()) + " has " + std::to_string(npc) + " nodes");
+            rows = med_permute_ip_groups(rows, npc, header_components,
+                                         med_node_perm(std::string(cb.Type()), npc, false));
+            write_cha_support(ts, "NOE." + med_type, rows, static_cast<std::int64_t>(npc));
+            continue;
+        }
+        if (nga > 1) {
+            const std::string& mtype = rMesh.Cells(by_type[med_type].front()).Type();
+            detail::QuadratureRule rule;
+            if (detail::resolve_ip_quadrature(rMesh, rName, cell_type_from_name(mtype), ip, rule)) {
+                const std::string candidate = rDiskName.substr(0, 56) + "_" + med_type;
+                if (med_write_localization(file, candidate, mtype, rule)) {
+                    loc = candidate;
+                    type_nga = static_cast<std::int64_t>(rule.mPoints.size());
+                }
+            }
+            // A type with fewer points than the field's layout (a mixed-type
+            // field, NaN-padded) writes its own: MED sizes a support by its NGA.
+            if (type_nga < nga)
+                rows = med_leading_columns(rows,
+                                           static_cast<std::size_t>(type_nga) * header_components);
+        }
+        write_cha_support(ts, "MAI." + med_type, rows, type_nga, loc);
+    }
 }
 
 // ---- families (point/cell tags) ----
@@ -1189,6 +1479,12 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         bool field_is_elno = false;
         bool has_first_ct = false;
         CellType first_ct = CellType::Vertex;
+        struct LocRule {
+            std::string mType;
+            detail::QuadratureRule mRule;
+            int mDim;
+        };
+        std::vector<LocRule> loc_rules;
         for (const std::string& supp : supports) {
             const bool is_mai = (supp.rfind("MAI.", 0) == 0);
             const bool is_noe_el = (supp.rfind("NOE.", 0) == 0);
@@ -1215,8 +1511,30 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
                                                  &block_nga);
             if (block_nga > field_nga)
                 field_nga = block_nga;
-            if (is_noe_el)
+            if (is_noe_el) {
                 field_is_elno = true;
+                // ELNO values are in MED's node order: bring them to meshio++'s.
+                const auto cb = rMesh.Cells(b);
+                const std::size_t npc = cb.NodesPerCell();
+                if (static_cast<std::size_t>(block_nga) == npc)
+                    per_block[b] = med_permute_ip_groups(
+                        per_block[b], npc, static_cast<std::size_t>(ncomponents),
+                        med_node_perm(std::string(cb.Type()), npc, true));
+            }
+            // A named Gauss localisation: where the block's points sit.
+            const std::string loc_name = read_attr_bytes(grp, "GAU");
+            if (is_mai && block_nga > 1 && !loc_name.empty()) {
+                const std::string& mtype = rMesh.Cells(b).Type();
+                detail::QuadratureRule rule;
+                int rule_dim = 0;
+                std::string why;
+                if (med_read_localization(file, loc_name, mtype,
+                                          static_cast<std::size_t>(block_nga), rule, rule_dim, why))
+                    loc_rules.push_back({mtype, std::move(rule), rule_dim});
+                else
+                    log::warn("MED: field '{}': Gauss localisation '{}' not carried ({})",
+                              field_name, loc_name, why);
+            }
             if (!has_first_ct) {
                 first_ct = cell_type_from_name(rMesh.Cells(b).Type());
                 has_first_ct = true;
@@ -1241,12 +1559,38 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
                                                  : std::vector<std::size_t>{ncells};
             per_block[b] = NDArray(DType::Float64, shape);
         }
+        // A block with fewer Gauss points than the field's largest (hexahedra
+        // and tetrahedra in one field) is NaN-padded to the field's layout,
+        // as `points_to_ip` lays such a field out; its own count stays in its
+        // localisation.
+        if (field_nga > 1) {
+            const std::size_t want =
+                static_cast<std::size_t>(field_nga) * static_cast<std::size_t>(ncomponents);
+            for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                const NDArray& a = per_block[b];
+                const std::size_t have = detail::cols(a);
+                if (!filled[b] || have >= want)
+                    continue;
+                const std::size_t n = detail::rows(a);
+                NDArray padded(DType::Float64, {n, want});
+                double* d = padded.As<double>();
+                std::fill_n(d, padded.Size(), std::numeric_limits<double>::quiet_NaN());
+                for (std::size_t r = 0; r < n; ++r)
+                    for (std::size_t c = 0; c < have; ++c)
+                        d[r * want + c] =
+                            detail::read_double(a, r * have + c);  // NOSONAR(cpp:S3519)
+                per_block[b] = std::move(padded);
+            }
+        }
         rMesh.AddCellData(field_name, std::move(per_block));
         if (field_nga > 1 || field_is_elno) {
             const std::int64_t rule_id =
                 field_is_elno ? 0
                               : (has_first_ct ? detail::infer_ip_rule_id(first_ct, field_nga) : -1);
             detail::set_ip_layout(rMesh, field_name, field_nga, ncomponents, rule_id);
+            for (const LocRule& lr : loc_rules)
+                detail::set_ip_rule(rMesh, field_name, lr.mType, lr.mRule.mPoints,
+                                    lr.mRule.mWeights, lr.mDim);
         }
     }
 }

@@ -28,6 +28,8 @@
 // Project includes
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/facet_index.hpp"
+#include "../../src/cpp/src/detail/side_of_tagging.hpp"
+#include "meshioplusplus/operations/side_data.hpp"
 
 using namespace meshioplusplus;
 using namespace mt;
@@ -88,4 +90,23 @@ TEST(FacetIndex, FacetNodesIncludesMidSideNodes) {
     ASSERT_TRUE(detail::facet_nodes(quads, 0, 2, type, nodes));
     EXPECT_EQ(type, CellType::Line3);
     EXPECT_EQ(nodes.size(), 3u);
+}
+
+TEST(SideOfTagging, FacetBlocksGetTheirOwnersAndOtherBlocksMinusOne) {
+    Mesh mesh = make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}, "tetra",
+                          {{0, 1, 2, 3}, {1, 2, 3, 4}});
+    // The shared face (tetra 0's face 1, the first owner), tetra 1's face 0, and a triangle
+    // no cell owns.
+    mesh.AddCellBlock("triangle", conn_from({{3, 2, 1}, {1, 4, 2}, {0, 1, 4}}));
+    EXPECT_EQ(detail::attach_side_of(mesh, {}), 0u);
+    EXPECT_FALSE(mesh.HasCellData(kSideOfName));
+    EXPECT_EQ(detail::attach_side_of(mesh, {1}), 1u);
+    const std::int64_t expect[2][6] = {{-1, -1, -1, -1}, {0, 1, 1, 0, -1, -1}};
+    for (std::size_t b = 0; b < 2; ++b) {
+        const NDArray& so = mesh.CellData(kSideOfName, b);
+        for (std::size_t i = 0; i < (b == 0 ? 4u : 6u); ++i)
+            EXPECT_EQ(detail::read_int(so, i), expect[b][i]) << b << ":" << i;
+    }
+    // An existing array is kept.
+    EXPECT_EQ(detail::attach_side_of(mesh, {1}), 0u);
 }

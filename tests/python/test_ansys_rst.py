@@ -1291,3 +1291,17 @@ def test_a_component_run_past_the_model_is_refused(engine):
     )
     with pytest.raises(meshioplusplus.ReadError, match="more ids than the model has"):
         engine.read(path)
+
+
+@pytest.mark.parametrize("name", ["cyclic_v182.rst", "file.rst", "shell281.rst"])
+def test_element_nodal_results_follow_the_ip_convention(name):
+    """ENS stresses are element-nodal in meshio++'s node order (roadmap 8.3):
+    ip_to_points gives back the reader's own corner average."""
+    mesh = meshioplusplus.read(RST / name, file_format="ansys_rst")
+    npc, width = np.asarray(mesh.field_data["ansys:layout:S"]).ravel()
+    np.testing.assert_array_equal(mesh.field_data["meshio:ip:S"], [npc, width, 0])
+    average = mesh.point_data.pop("S")
+    rebuilt = meshioplusplus.ip_to_points(mesh, arrays=["S"]).point_data["S"]
+    corner = np.isfinite(average).all(axis=1)
+    scale = np.abs(average[corner]).max()
+    np.testing.assert_allclose(rebuilt[corner], average[corner], atol=1e-12 * scale)
