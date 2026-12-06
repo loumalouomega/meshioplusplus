@@ -362,6 +362,13 @@ function t_merge_interpolate()
     merged3 = mio.merge({a, b}, 'data_policy', 'fill');
     expect_equal(mio.num_cells(merged3), 4);
 
+    % Two copies of one piece without global ids share identity ids.
+    mp = mio.merge_partitions({a, b});
+    expect_equal(mio.num_points(mp.mesh), 5);
+    expect_equal(mp.num_pieces, 2);
+    expect_equal(mp.num_ghost_cells, 0);
+    expect_error(@() mio.merge_partitions({}), 'non-empty');
+
     % The target already carries "temperature", so the default on_conflict
     % ('error') must refuse rather than silently overwrite.
     target = fixture();

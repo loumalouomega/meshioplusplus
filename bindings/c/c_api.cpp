@@ -149,6 +149,7 @@
 #include "meshioplusplus/operations/diff.hpp"
 #include "meshioplusplus/operations/interpolate.hpp"
 #include "meshioplusplus/operations/merge.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/operations/partition.hpp"
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
@@ -2401,6 +2402,28 @@ mio_mesh* mio_merge(const mio_mesh* const* meshes, int64_t count, int weld, doub
         opts.data_policy = (data_policy == 1) ? meshioplusplus::MergeDataPolicy::Fill
                                               : meshioplusplus::MergeDataPolicy::Intersection;
         return new mio_mesh{meshioplusplus::merge(ptrs, opts).mMesh};
+    });
+}
+
+mio_mesh* mio_merge_partitions(const mio_mesh* const* pieces, int64_t count, int drop_ghosts,
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
+                               int64_t* num_ghost_cells) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        if (!pieces || count < 1)
+            throw std::invalid_argument("meshio++: need at least one piece");
+        std::vector<const meshioplusplus::Mesh*> ptrs;
+        ptrs.reserve(static_cast<std::size_t>(count));
+        for (int64_t i = 0; i < count; ++i) {
+            capi_require(pieces[i], "meshio++: piece is NULL");
+            ptrs.push_back(&pieces[i]->mMesh);
+        }
+        meshioplusplus::MergePartitionsOptions opts;
+        opts.mDropGhosts = drop_ghosts != 0;
+        meshioplusplus::MergePartitionsResult r = meshioplusplus::merge_partitions(ptrs, opts);
+        if (num_ghost_cells)
+            *num_ghost_cells = r.mNumGhostCells;
+        return new mio_mesh{std::move(r.mMesh)};
     });
 }
 

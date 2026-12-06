@@ -35924,6 +35924,63 @@ MESHIOPLUSPLUS_API MergeResult merge(const std::vector<const Mesh*>& rMeshes, co
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/merge.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/merge_partitions.hpp =====
+/**
+ * @file operations/merge_partitions.hpp
+ * @brief The pieces of a decomposition put back together: halo cells dropped,
+ *        then merged by global id (roadmap 10.4).
+ *
+ * The pieces `partition` returns (with or without ghost layers), the pieces of a
+ * `.pvtu` read with `piece=`, or the members of a Nemesis family: each piece's
+ * halo is dropped (`partition:ghost > 0`, or the `DUPLICATECELL` bit of
+ * `vtkGhostType` when there is no `partition:ghost`), and the owned cells are
+ * merged by `global:node_id`/`global:cell_id`. A piece without the `global:`
+ * ids uses `partition:original_point_id`/`partition:original_cell_id` (0-based,
+ * as `partition(..., record_ids=True)` writes them) instead, so a ghosted
+ * partition comes back as the mesh it was cut from: points in original order,
+ * each cell type's cells in original order. The per-piece arrays
+ * (`partition:ghost`, `partition:owner`, `partition:original_*`,
+ * `vtkGhostType`, an input `partition:part`) are not carried; the result's
+ * `partition:part` names the piece each cell came from. See
+ * [ghosts, owners and global ids](ghosts.md).
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/** @brief Options of `merge_partitions`. */
+struct MergePartitionsOptions {
+    /// Drop each piece's halo cells before merging (`partition:ghost > 0`, or
+    /// `vtkGhostType`'s `DUPLICATECELL` bit). Off, a cell two pieces hold is kept
+    /// once, from the first piece that has it.
+    bool mDropGhosts = true;
+};
+
+/** @brief What `merge_partitions` returns. */
+struct MergePartitionsResult {
+    Mesh mMesh;                          ///< the merged mesh
+    std::int64_t mNumPieces = 0;         ///< pieces merged
+    std::int64_t mNumGhostCells = 0;     ///< halo cells dropped over all pieces
+    std::vector<std::string> mWarnings;  ///< arrays not carried, and why
+};
+
+/**
+ * @brief Merge the pieces of a decomposition into one mesh.
+ * @param rPieces the pieces, in piece order (non-null; at least one).
+ * @param rOptions see `MergePartitionsOptions`.
+ * @throws std::invalid_argument on an empty list or a null piece.
+ */
+MESHIOPLUSPLUS_API MergePartitionsResult merge_partitions(
+    const std::vector<const Mesh*>& rPieces, const MergePartitionsOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/merge_partitions.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/mesh_boolean.hpp =====
 /**
  * @file operations/mesh_boolean.hpp
@@ -289451,6 +289508,189 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/merge.cpp =====
+// ===== begin src/cpp/src/operations/merge_partitions.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+/** @brief Whether a cell array is one block-aligned row per cell. */
+bool mpart_cell_aligned(const Mesh& rMesh, const char* pName) {
+    if (!rMesh.HasCellData(pName) || rMesh.CellDataNumBlocks(pName) != rMesh.NumCellBlocks())
+        return false;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
+        if (rMesh.CellData(pName, b).Size() != rMesh.Cells(b).NumCells())
+            return false;
+    return true;
+}
+
+/** @brief Per block, the rows a piece owns (all of them without a ghost tag). */
+std::vector<std::vector<std::int64_t>> mpart_owned_rows(const Mesh& rPiece, bool DropGhosts,
+                                                        std::int64_t& rNumGhost) {
+    const std::size_t nblocks = rPiece.NumCellBlocks();
+    std::vector<std::vector<std::int64_t>> kept(nblocks);
+    const bool by_depth = DropGhosts && mpart_cell_aligned(rPiece, detail::kPartitionGhost);
+    const bool by_vtk =
+        DropGhosts && !by_depth && mpart_cell_aligned(rPiece, detail::kVtkGhostType);
+    for (std::size_t b = 0; b < nblocks; ++b) {
+        const std::size_t n = rPiece.Cells(b).NumCells();
+        kept[b].reserve(n);
+        if (by_depth) {
+            const detail::Int64View depth(rPiece.CellData(detail::kPartitionGhost, b));
+            for (std::size_t r = 0; r < n; ++r)
+                if (depth[r] == 0)
+                    kept[b].push_back(static_cast<std::int64_t>(r));
+        } else if (by_vtk) {
+            const detail::Int64View flags(rPiece.CellData(detail::kVtkGhostType, b));
+            for (std::size_t r = 0; r < n; ++r)
+                if ((flags[r] & detail::kVtkDuplicateCell) == 0)
+                    kept[b].push_back(static_cast<std::int64_t>(r));
+        } else {
+            for (std::size_t r = 0; r < n; ++r)
+                kept[b].push_back(static_cast<std::int64_t>(r));
+        }
+        rNumGhost += static_cast<std::int64_t>(n - kept[b].size());
+    }
+    return kept;
+}
+
+/** @brief A 0-based original-id array as the 1-based global ids it stands
+ *         for, shifted by `Base` (a block's first global cell index). */
+NDArray mpart_plus_one(const NDArray& rIds, std::int64_t Base = 0) {
+    const detail::Int64View v(rIds);
+    NDArray out(DType::Int64, {rIds.Size()});
+    std::int64_t* dst = out.As<std::int64_t>();
+    for (std::size_t i = 0; i < rIds.Size(); ++i)
+        dst[i] = Base + v[i] + 1;
+    return out;
+}
+
+/** @brief Whether a piece falls back on `partition:original_cell_id`. */
+bool mpart_uses_original_cells(const Mesh& rPiece) {
+    return !rPiece.HasCellData(detail::kGlobalCellId) &&
+           mpart_cell_aligned(rPiece, detail::kPartitionOriginalCellId);
+}
+
+/**
+ * @brief The block bases that make `partition:original_cell_id` global.
+ *
+ * Those ids are local to their block (`partition` keeps the input's blocks 1:1
+ * in every piece), so block `b`'s ids are offset by the cells of the blocks
+ * before it: block `b` of the source held the largest id any piece holds in
+ * it, plus one, since every source cell lands in some piece. Empty when no
+ * piece falls back on them; the pieces that do must share one block structure.
+ */
+std::vector<std::int64_t> mpart_cell_bases(const std::vector<const Mesh*>& rPieces) {
+    const Mesh* p_first = nullptr;
+    std::vector<std::int64_t> sizes;
+    for (const Mesh* p_piece : rPieces) {
+        if (!mpart_uses_original_cells(*p_piece))
+            continue;
+        const std::size_t nblocks = p_piece->NumCellBlocks();
+        if (p_first == nullptr) {
+            p_first = p_piece;
+            sizes.assign(nblocks, 0);
+        } else {
+            bool same = nblocks == p_first->NumCellBlocks();
+            for (std::size_t b = 0; same && b < nblocks; ++b)
+                same = p_piece->Cells(b).Type() == p_first->Cells(b).Type();
+            if (!same)
+                throw std::invalid_argument(
+                    "merge_partitions: the pieces' partition:original_cell_id are local to "
+                    "their cell blocks, so the pieces need one block structure (the one "
+                    "partition gives them); give them global:cell_id instead");
+        }
+        for (std::size_t b = 0; b < nblocks; ++b) {
+            const NDArray& r_ids = p_piece->CellData(detail::kPartitionOriginalCellId, b);
+            const detail::Int64View ids(r_ids);
+            for (std::size_t r = 0; r < r_ids.Size(); ++r)
+                sizes[b] = std::max(sizes[b], ids[r] + 1);
+        }
+    }
+    std::vector<std::int64_t> bases(sizes.size(), 0);
+    for (std::size_t b = 1; b < sizes.size(); ++b)
+        bases[b] = bases[b - 1] + sizes[b - 1];
+    return bases;
+}
+
+/** @brief The arrays that describe one piece and mean nothing once merged. */
+bool mpart_is_per_piece(const std::string& rName) {
+    return rName == detail::kPartitionGhost || rName == detail::kPartitionOwner ||
+           rName == detail::kPartitionPart || rName == detail::kVtkGhostType ||
+           rName == detail::kPartitionOriginalPointId || rName == detail::kPartitionOriginalCellId;
+}
+
+/** @brief One piece ready for `merge_by_global_id`: owned cells, global ids,
+ *         no per-piece arrays. */
+Mesh mpart_prepare(const Mesh& rPiece, bool DropGhosts, const std::vector<std::int64_t>& rCellBases,
+                   std::int64_t& rNumGhost) {
+    std::int64_t ghosts = 0;
+    const auto kept = mpart_owned_rows(rPiece, DropGhosts, ghosts);
+    rNumGhost += ghosts;
+    detail::SubsetResult sub;
+    if (ghosts > 0)
+        sub = detail::build_cell_subset(rPiece, kept, "", "", false, "merge_partitions");
+    const Mesh& r_base = ghosts > 0 ? sub.mMesh : rPiece;
+
+    // partition(..., record_ids=True)'s 0-based ids stand in for the global ids
+    // a file would carry, read before the per-piece arrays are dropped.
+    const bool point_ids =
+        !r_base.HasPointData(detail::kGlobalNodeId) &&
+        r_base.HasPointData(detail::kPartitionOriginalPointId) &&
+        r_base.PointData(detail::kPartitionOriginalPointId).Size() == r_base.NumPoints();
+    const bool cell_ids = mpart_uses_original_cells(r_base);
+
+    Mesh out =
+        detail::clone_mesh(r_base, [](DataLocation Where, const std::string& rName, std::string&) {
+            return Where == DataLocation::Field || !mpart_is_per_piece(rName);
+        });
+    if (point_ids)
+        out.AddPointData(detail::kGlobalNodeId,
+                         mpart_plus_one(r_base.PointData(detail::kPartitionOriginalPointId)));
+    if (cell_ids) {
+        std::vector<NDArray> blocks;
+        blocks.reserve(r_base.NumCellBlocks());
+        for (std::size_t b = 0; b < r_base.NumCellBlocks(); ++b)
+            blocks.push_back(mpart_plus_one(r_base.CellData(detail::kPartitionOriginalCellId, b),
+                                            rCellBases[b]));
+        out.AddCellData(detail::kGlobalCellId, std::move(blocks));
+    }
+    return out;
+}
+
+}  // namespace
+
+MergePartitionsResult merge_partitions(const std::vector<const Mesh*>& rPieces,
+                                       const MergePartitionsOptions& rOptions) {
+    if (rPieces.empty())
+        throw std::invalid_argument("merge_partitions: need at least one piece");
+    for (std::size_t p = 0; p < rPieces.size(); ++p)
+        if (rPieces[p] == nullptr)
+            throw std::invalid_argument("merge_partitions: piece " + std::to_string(p) +
+                                        " is null");
+    const std::vector<std::int64_t> cell_bases = mpart_cell_bases(rPieces);
+    MergePartitionsResult result;
+    std::vector<Mesh> prepared;
+    prepared.reserve(rPieces.size());
+    for (const Mesh* p_piece : rPieces)
+        prepared.push_back(
+            mpart_prepare(*p_piece, rOptions.mDropGhosts, cell_bases, result.mNumGhostCells));
+    result.mNumPieces = static_cast<std::int64_t>(rPieces.size());
+    result.mMesh = detail::merge_by_global_id(prepared, "merge_partitions");
+    return result;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/merge_partitions.cpp =====
 // ===== begin src/cpp/src/operations/mesh_boolean.cpp =====
 #include <array>
 #include <cstddef>

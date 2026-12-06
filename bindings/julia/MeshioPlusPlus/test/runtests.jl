@@ -975,6 +975,19 @@ end
     close(m)
 end
 
+@testset "operations: merge_partitions reassembles a ghosted partition" begin
+    m = fixture()
+    parts = partition(m, 2; method="sfc", record_ids=true, ghost_layers=1)
+    r = merge_partitions([p.mesh for p in parts])
+    @test r.num_pieces == 2
+    @test num_points(r.mesh) == num_points(m)
+    @test num_cells(r.mesh) == num_cells(m)
+    close(r.mesh)
+    foreach(p -> close(p.mesh), parts)
+    @test_throws ArgumentError merge_partitions(Mesh[])
+    close(m)
+end
+
 @testset "operations: reorder" begin
     m = fixture()
     r = reorder(m, "rcm")

@@ -726,10 +726,6 @@ Checked (November 2026): [`vtx`](./formats/vtx.md) reads DOLFINx's VTX schema (B
 - **Steps.** Add Fides as a second schema of the same format (a `schema=` read and write option, the `unstructured_single`, `unstructured`, `uniform` and `rectilinear` data models) under the same `ADIOS2` build gate, in both engines; check each file both ways against ParaView's Fides reader, as `tools/gen_vtx_reference.py` drives `ADIOS2VTXReader` for the first schema, and record it beside item 2.2.18.
 - **Done when.** A Fides file ParaView wrote reads as the mesh ParaView shows, and a file meshio++ writes with `schema="fides"` opens in ParaView with the same points, cells and fields.
 
-### 10.4 Ghost, owner and global-id conventions: remaining {#ghost-conventions}
-
-The names are fixed in [ghosts, owners and global ids](./ghosts.md) (`detail/ghost_names.hpp`, `_ghosts.py`), the formats that hold the data use them, and Exodus reads and writes its number maps as `global:node_id`/`global:cell_id`. [`partition`](./partition.md) with ghost layers writes `partition:owner` beside `partition:ghost`, and a ghosted partition written as `.pvtu`, read with `ghosts="drop"` and ordered by `partition:original_*` gives the serial mesh back exactly. Left: the reassembly is a test, not an operation: 2.3.8.1's `merge_by_global_id` takes these names as its inputs, and the Nemesis reader of 2.3.8.2 is the second producer of `partition:owner`. **S**
-
 ## 12. Provenance, remote data and dataset interop {#provenance-remote}
 
 *Admission: where a mesh and its data come from and where they are kept, beyond the formats themselves. Added in November 2026 from the same proposed revision; the parts that already exist (fsspec URLs in Python, dataset manifests, the PyG `Dataset`, ghost layers, Zarr v3 in Python) are not re-listed.*
@@ -1039,7 +1035,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings and front ends** — Rust (4.2) with the C-header parity guard, which Julia and R gain from too; then .NET (4.11). Zero-copy Arrow C Data Interface (4.20) serves Python, C, C++, R, Julia and Rust at once. The Jupyter widget (4.12) and the VS Code preview (4.13) share the viewer's build and the rebuild of its embedded page (7.3). Interop phases 2 and 3 (4.3, 4.10) are days each.
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes and the coverage path on the next `master` scan (7.1, 7.2), then make the gates required (7.4) and add the viewer's rebuild check (7.3) with the next WebAssembly build.
-10. **In-situ interchange ([§10](#in-situ-interchange))** — after everything above: the ghost conventions' reassembly (10.4) with 2.3.8.1, which wants the same names; the Catalyst and Ascent runs (10.2) and Fides (10.3) when their tools are at hand; the native Conduit provider (10.1) only on demand.
+10. **In-situ interchange ([§10](#in-situ-interchange))** — after everything above: the Catalyst and Ascent runs (10.2) and Fides (10.3) when their tools are at hand; the native Conduit provider (10.1) only on demand.
 11. **The remaining proposal-derived items** — the MSH 4.1 sections (2.3.6.3), collated OpenFOAM (2.3.5.4), VTKHDF composites (2.3.7.5) and glTF and OpenUSD completeness (2.3.9.8, 2.3.9.9) with format reach; the nanobind spike (4.17) beside 3.15.1; solver adapters (4.16) after 4.3 and 4.10; streaming writers (5.16); the resource-limit audit (12.4); required gates (7.4) after 7.1 and 7.2.
 12. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. The raster path (13.3.5) is written when the first episode that needs a mesh above `max_faces` does; smooth shading and the OpenGL or ManimGL route (13.3.4, 13.3.6) and the ManimGL leg (13.6.3) wait on 13.6.4's measurements. Independent of every other section, so it runs beside any of the above.
 13. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. A paper is better for the registrations of 4.1 being done (its availability section) and for stills from §13 (14.5.4), but waits on neither. Posting (14.7.2) is an author's act.
@@ -1049,7 +1045,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 An arrow means the item on the right needs the one on the left. Numbers are this file's.
 
 ```
-2.3.8.1 merge by global id ──► 2.3.8.2 Nemesis      10.4 ghost/id names ──► 2.3.8.1 (takes them as input)
+2.3.8.1 merge by global id ──► 2.3.8.2 Nemesis
 2.3.7.1 VTKHDF ImageData ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
@@ -1070,7 +1066,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Format leftovers | 1.1.2, 2.3.1 to 2.3.6, 2.3.9, 2.3.10, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; no fixture fails as a pointer |
 | Quality gate | 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A) |
 | A stable C++ surface | 4.19 | pure-C99 plugin loads into static CLIs; Ctrl-C interrupts long ops |
-| In-situ and large data | 10.1, 10.2, 10.4, 2.3.7.5, 4.20, 5.16, 12.4 | Catalyst and Ascent runs recorded; Arrow C Data zero-copy verified; a 10⁸-cell streamed write stays under its memory bound |
+| In-situ and large data | 10.1, 10.2, 10.3, 2.3.7.5, 4.20, 5.16, 12.4 | Catalyst and Ascent runs recorded; Arrow C Data zero-copy verified; a 10⁸-cell streamed write stays under its memory bound |
 | Reach | 4.1, 4.8, 4.16 | a Poisson solve per landed adapter |
 | Research | 4.17, the long spikes of [spikes](./spikes.md) | a written decision per spike |
 | Outreach | 13.1 to 13.6, 14.1 to 14.7 | the pilot episode embedded on the docs site and rendered in CI; the arXiv identifier in `CITATION.cff`, its tier S numbers reproduced from the tag |

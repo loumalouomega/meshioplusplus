@@ -178,6 +178,7 @@ extern SEXP R_mio_surface_watertight_check(SEXP);
 extern SEXP R_mio_sample_distance(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_distance_to_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_merge(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_merge_partitions(SEXP, SEXP);
 extern SEXP R_mio_interpolate(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_conservative_interpolate(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_undo_green(SEXP, SEXP);
@@ -481,6 +482,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_sample_distance, 5),
                                               CALLDEF(R_mio_distance_to_surface, 7),
                                               CALLDEF(R_mio_merge, 6),
+                                              CALLDEF(R_mio_merge_partitions, 2),
                                               CALLDEF(R_mio_interpolate, 7),
                                               CALLDEF(R_mio_conservative_interpolate, 5),
                                               CALLDEF(R_mio_undo_green, 2),

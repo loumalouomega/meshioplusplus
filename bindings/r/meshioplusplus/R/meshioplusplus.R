@@ -3315,6 +3315,12 @@ mio_merge <- function(meshes, weld = FALSE, atol = 1e-12, source_tag = TRUE,
 
 #' @rdname mio_extract_surface
 #' @export
+mio_merge_partitions <- function(pieces, drop_ghosts = TRUE) {
+  .Call(R_mio_merge_partitions, pieces, isTRUE(drop_ghosts))
+}
+
+#' @rdname mio_extract_surface
+#' @export
 mio_interpolate <- function(source, target, method = "nearest", arrays = NULL,
                             extrapolate = FALSE, default_value = 0,
                             on_conflict = "error") {

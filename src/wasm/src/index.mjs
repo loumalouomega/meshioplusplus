@@ -273,6 +273,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   diff: (a: Mesh, b: Mesh, atol?: number, rtol?: number, unordered?: boolean) => object,
  *   meshesEqual: (a: Mesh, b: Mesh, atol?: number, rtol?: number, unordered?: boolean) => boolean,
  *   merge: (meshes: Mesh[], weld?: boolean, atol?: number, sourceTag?: boolean, dataPolicy?: string, dropDuplicateCells?: boolean, returnMaps?: boolean) => Mesh | {mesh: Mesh, pointMaps: Int32Array[], cellMaps: Int32Array[]},
+ *   mergePartitions: (pieces: Mesh[], dropGhosts?: boolean) => {mesh: Mesh, numPieces: number, numGhostCells: number},
  *   transform: (mesh: Mesh, matrix: number[], rotateVectorData?: boolean) => Mesh,
  *   clean: (mesh: Mesh, weld?: boolean, atol?: number, removeOrphans?: boolean, dropDegenerate?: boolean, dropDuplicateCells?: boolean, returnMaps?: boolean) => {mesh: Mesh, pointsWelded: number, pointsRemovedOrphan: number, cellsDroppedDegenerate: number, cellsDroppedDuplicate: number, pointMap?: Int32Array, cellMaps?: Int32Array[]},
  *   smooth: (mesh: Mesh, method?: string, iterations?: number, lambda?: number, mu?: number, fixBoundary?: boolean, preserveFeatures?: boolean, featureAngle?: number, guardInversion?: boolean, frozen?: number[]|Int32Array|null) => {mesh: Mesh, numNodesMoved: number, maxDisplacement: number, numSkippedInversion: number},
@@ -812,6 +813,9 @@ export async function loadMeshioPlusPlus(
             Module.merge(
                 meshes, weld, atol, sourceTag, dataPolicy, dropDuplicateCells, returnMaps,
             ),
+        // Reassemble a decomposition: halos dropped, owned cells merged by
+        // global ids (doc/merge_partitions.md).
+        mergePartitions: (pieces, dropGhosts = true) => Module.mergePartitions(pieces, dropGhosts),
         transform: (mesh, matrix, rotateVectorData = false) =>
             Module.transform(mesh, matrix, rotateVectorData),
         // `returnMaps` (default false): when true, the result also carries

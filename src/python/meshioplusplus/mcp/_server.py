@@ -4997,6 +4997,19 @@ def _register_operations(server: FastMCP) -> None:
         points within atol. data_policy: intersection | fill."""
 
     @server.tool()
+    @_forward(_tools.tool_merge_partitions)
+    def merge_partitions(
+        input_paths: List[str],
+        output_path: str,
+        input_format: Optional[str] = None,
+        output_format: Optional[str] = None,
+        drop_ghosts: bool = True,
+    ) -> dict:
+        """Merge the pieces of one decomposition (in piece order) back into one
+        mesh: halos dropped unless drop_ghosts=false, owned cells merged by
+        global:node_id/global:cell_id (or partition:original_* ids)."""
+
+    @server.tool()
     @_forward(_tools.tool_split)
     def split(
         input_path: str,

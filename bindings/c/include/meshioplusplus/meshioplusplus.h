@@ -1088,6 +1088,25 @@ MIO_API mio_mesh* mio_merge(const mio_mesh* const* meshes, int64_t count, int we
                             int source_tag, int data_policy, int drop_duplicate_cells);
 
 /**
+ * Merge the pieces of a decomposition back into one mesh (roadmap 10.4): each
+ * piece's halo is dropped (`partition:ghost` > 0, or vtkGhostType's
+ * DUPLICATECELL bit), and the owned cells are merged by `global:node_id` /
+ * `global:cell_id`, or by `partition:original_point_id` /
+ * `partition:original_cell_id` (0-based) on pieces without them. The result
+ * carries `partition:part`, the piece each cell came from; the per-piece
+ * arrays are not carried.
+ * @param pieces   array of `count` non-NULL piece handles, in piece order.
+ * @param count    number of pieces (>= 1).
+ * @param drop_ghosts nonzero (the usual choice) to drop each piece's halo first.
+ * @param num_ghost_cells if non-NULL, receives the halo cells dropped.
+ * @return the merged mesh (free with mio_mesh_free), or NULL on failure.
+ */
+MIO_API mio_mesh* mio_merge_partitions(const mio_mesh* const* pieces, int64_t count,
+                                       // C API parameter names are snake_case
+                                       // NOLINTNEXTLINE(readability-identifier-naming)
+                                       int drop_ghosts, int64_t* num_ghost_cells);
+
+/**
  * Apply an affine transform to a mesh's point coordinates (translate / scale /
  * rotate / general matrix). Connectivity and data are carried through; only the
  * points change (plus optional vector/tensor point_data rotation).

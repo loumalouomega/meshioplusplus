@@ -149,6 +149,7 @@ export default defineConfig({
               { text: "Flipping normals", link: "/flip_normals" },
               { text: "Clean (weld / prune)", link: "/clean" },
               { text: "Merge / combine", link: "/merge" },
+              { text: "Merge partitions", link: "/merge_partitions" },
               { text: "Split (by criterion)", link: "/split" },
               { text: "Partitioning (N parts)", link: "/partition" },
               { text: "Adjacency graphs (CSR, METIS, Scotch)", link: "/adjacency" },

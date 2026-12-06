@@ -243,6 +243,7 @@ if TYPE_CHECKING:
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
+    from ._merge_partitions import merge_partitions
     from ._mesh_boolean import has_boolean_provider, mesh_boolean
     from ._mesh_cad import mesh_cad_surface, triangulate_polygon_2d
     from ._mesh_operator import mesh_operator
@@ -617,6 +618,7 @@ _LAZY_ATTRS = {
     "interpolate": "_interpolate",
     "isosurface": "_isosurface",
     "merge": "_merge",
+    "merge_partitions": "_merge_partitions",
     "FeatureMatrix": "_ml",
     "edge_index": "_ml",
     "feature_matrix": "_ml",
@@ -893,6 +895,7 @@ __all__ = [
     "diff",
     "meshes_equal",
     "merge",
+    "merge_partitions",
     "interpolate",
     "conservative_interpolate",
     "gradient",

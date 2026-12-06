@@ -894,6 +894,14 @@ test_that("merge and interpolate work", {
   expect_equal(mio_num_points(merged2), 5) # the two copies weld together
   mio_release(merged2)
 
+  # Two copies of one piece without global ids share identity ids: the piece once.
+  mp <- mio_merge_partitions(list(a, b))
+  expect_equal(mio_num_points(mp$mesh), 5)
+  expect_equal(mp$num_pieces, 2)
+  expect_equal(mp$num_ghost_cells, 0)
+  mio_release(mp$mesh)
+  expect_error(mio_merge_partitions(list()))
+
   # The target already carries "temperature", so the default on_conflict
   # ("error") must refuse rather than silently overwrite.
   target <- fixture()

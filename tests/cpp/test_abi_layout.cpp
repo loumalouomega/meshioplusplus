@@ -189,6 +189,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/transfer_operator.hpp"
 #include "meshioplusplus/operations/spectral_descriptors.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 
 namespace {
 
@@ -974,6 +975,9 @@ MIO_ABI_LAYOUT(meshioplusplus::ChangeBasisOptions, 8, 4);
 MIO_ABI_LAYOUT(meshioplusplus::CriticalPointsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TransferOperatorOptions, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SpectralDescriptorsOptions, 88, 8);
+// merge_partitions (roadmap 10.4); the result holds a Mesh, whose size is the
+// backend's (pinned below), so only the options are pinned.
+MIO_ABI_LAYOUT(meshioplusplus::MergePartitionsOptions, 1, 1);
 
 // --- The mesh itself, which IS the backend ----------------------------------
 // Each backend gets its own line because Mesh is a different type per backend;

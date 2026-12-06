@@ -1246,6 +1246,38 @@ def test_merge(mesh_file, tmp_path):
         _tools.tool_merge([mesh_file], str(tmp_path / "m2.vtu"))
 
 
+def test_merge_partitions_reassembles_a_ghosted_partition(tmp_path):
+    import meshioplusplus as mio
+    from meshioplusplus import partition
+
+    grid = mio.Mesh(
+        np.array([[x, y, 0.0] for y in range(4) for x in range(4)], dtype=float),
+        [
+            (
+                "quad",
+                np.array(
+                    [
+                        [y * 4 + x, y * 4 + x + 1, y * 4 + x + 5, y * 4 + x + 4]
+                        for y in range(3)
+                        for x in range(3)
+                    ]
+                ),
+            )
+        ],
+    )
+    paths = []
+    for i, piece in enumerate(
+        partition(grid, 2, method="sfc", record_ids=True, ghost_layers=1)
+    ):
+        paths.append(str(tmp_path / f"p{i}.vtu"))
+        mio.write(paths[-1], piece)
+    out = _dump(_tools.tool_merge_partitions(paths, str(tmp_path / "all.vtu")))
+    assert out["num_points"] == 16 and out["num_cells"] == 9
+    assert out["num_pieces"] == 2 and out["num_ghost_cells"] > 0
+    with pytest.raises(ValueError, match="at least one"):
+        _tools.tool_merge_partitions([], str(tmp_path / "x.vtu"))
+
+
 def test_partition_writes_nparts_files(mesh_file, tmp_path):
     out_dir = str(tmp_path / "parts")
     out = _dump(_tools.tool_partition(mesh_file, 2, method="sfc", output_dir=out_dir))

@@ -154,6 +154,7 @@ from .. import match_periodic_nodes
 from .. import measure as _measure_op
 from .. import (
     merge,
+    merge_partitions,
     mesh_boolean,
     mesh_cad_surface,
     mesh_domain,
@@ -6715,6 +6716,25 @@ def tool_merge(
     return _result(_store(out, output_path, output_format), out)
 
 
+def tool_merge_partitions(
+    input_paths,
+    output_path,
+    input_format=None,
+    output_format=None,
+    drop_ghosts=True,
+):
+    """Merge the pieces of one decomposition back into one mesh: each piece's
+    halo is dropped (unless drop_ghosts is false) and the owned cells are merged
+    by global ids. Returns num_pieces/num_ghost_cells alongside the summary."""
+    if not input_paths:
+        raise ValueError(
+            "meshio++: mcp: merge_partitions needs at least one input path"
+        )
+    pieces = [_load(p, input_format) for p in input_paths]
+    out, report = merge_partitions(pieces, drop_ghosts=drop_ghosts, return_report=True)
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
 def tool_split(
     input_path,
     input_format=None,
@@ -9723,6 +9743,14 @@ TOOL_REGISTRY = OrderedDict(
         ),
         ("smooth", {"fn": tool_smooth, "wraps": ("smooth",), "gated": None}),
         ("merge", {"fn": tool_merge, "wraps": ("merge",), "gated": None}),
+        (
+            "merge_partitions",
+            {
+                "fn": tool_merge_partitions,
+                "wraps": ("merge_partitions",),
+                "gated": None,
+            },
+        ),
         ("split", {"fn": tool_split, "wraps": ("split",), "gated": None}),
         ("partition", {"fn": tool_partition, "wraps": ("partition",), "gated": None}),
         (

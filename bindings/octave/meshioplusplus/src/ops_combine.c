@@ -56,6 +56,24 @@ static mxArray *O_mio_merge(const mxArray **a) {
     return mio_o_wrap_mesh(out);
 }
 
+static mxArray *O_mio_merge_partitions(const mxArray **a) {
+    const mxArray *pieces = a[0];
+    if (!mxIsCell(pieces) || mxGetNumberOfElements(pieces) < 1) {
+        mio_o_error("merge_partitions",
+                    "`pieces` must be a non-empty cell array of mio.MeshHandle objects");
+    }
+    int64_t n = (int64_t)mxGetNumberOfElements(pieces);
+    const mio_mesh **handles = (const mio_mesh **)mxMalloc((size_t)n * sizeof(mio_mesh *));
+    for (int64_t i = 0; i < n; ++i) handles[i] = mio_o_mesh(mxGetCell(pieces, (mwIndex)i));
+    int64_t nghost = 0;
+    mio_mesh *out = mio_merge_partitions(handles, n, mio_o_bool(a[1], "drop_ghosts"), &nghost);
+    mxFree(handles);
+    if (out == NULL) mio_o_fail("merge_partitions");
+    const char *names[] = {"mesh", "num_pieces", "num_ghost_cells"};
+    mxArray *v[] = {mio_o_wrap_mesh(out), mio_o_scalar((double)n), mio_o_scalar((double)nghost)};
+    return mio_o_struct(3, names, v);
+}
+
 static mxArray *O_mio_interpolate(const mxArray **a) {
     int64_t count = 0;
     const char *const *names = mio_o_names(a[3], &count, "arrays");
@@ -1682,6 +1700,7 @@ static mxArray *O_mio_partition_labels(const mxArray **a) {
 
 static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_merge, 6),
+    MIO_O_ENTRY(mio_merge_partitions, 2),
     MIO_O_ENTRY(mio_interpolate, 7),
     MIO_O_ENTRY(mio_conservative_interpolate, 5),
     MIO_O_ENTRY(mio_error_size, 8),

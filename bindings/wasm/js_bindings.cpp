@@ -239,6 +239,7 @@
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/operations/project_to_cad.hpp"
 #include "meshioplusplus/operations/undo_green.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/operations/mmg.hpp"
 #include "meshioplusplus/operations/remesh.hpp"
@@ -3949,6 +3950,34 @@ val merge_js(const val& rMeshes, bool weld, double atol, bool sourceTag,
         out.set("mesh", mesh_to_val(r.mMesh));
         out.set("pointMaps", cell_maps_to_val(r.mPointMaps));
         out.set("cellMaps", cell_maps_to_val(r.mCellMaps));
+        return out;
+    });
+}
+
+/**
+ * @brief Merge the pieces of a decomposition back into one mesh (roadmap
+ * 10.4): each piece's halo is dropped unless `dropGhosts` is false, and the
+ * owned cells are merged by global ids. Returns `{mesh, numPieces,
+ * numGhostCells}`.
+ */
+val merge_partitions_js(const val& rPieces, bool dropGhosts) {
+    return with_js_errors([&]() -> val {
+        const unsigned n = rPieces["length"].as<unsigned>();
+        std::vector<Mesh> owned;
+        owned.reserve(n);
+        for (unsigned i = 0; i < n; ++i)
+            owned.push_back(val_to_mesh(rPieces[i]));
+        std::vector<const Mesh*> ptrs;
+        ptrs.reserve(owned.size());
+        for (const Mesh& mm : owned)
+            ptrs.push_back(&mm);
+        meshioplusplus::MergePartitionsOptions opts;
+        opts.mDropGhosts = dropGhosts;
+        meshioplusplus::MergePartitionsResult r = meshioplusplus::merge_partitions(ptrs, opts);
+        val out = val::object();
+        out.set("mesh", mesh_to_val(r.mMesh));
+        out.set("numPieces", static_cast<double>(r.mNumPieces));
+        out.set("numGhostCells", static_cast<double>(r.mNumGhostCells));
         return out;
     });
 }
@@ -12197,6 +12226,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("diff", &diff_js);
     emscripten::function("meshesEqual", &meshes_equal_js);
     emscripten::function("merge", &merge_js);
+    emscripten::function("mergePartitions", &merge_partitions_js);
     emscripten::function("transform", &transform_js);
     emscripten::function("clean", &clean_js);
     emscripten::function("smooth", &smooth_js);

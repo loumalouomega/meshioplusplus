@@ -570,6 +570,29 @@ meshioplusplus merge a.vtu b.vtu merged.vtu --data-policy fill
 
 ---
 
+## meshioplusplus merge-partitions
+
+Merge the pieces of one decomposition back into one mesh (see [merge partitions](/merge_partitions)): each piece's halo is dropped and the owned cells are merged by `global:node_id` / `global:cell_id`, or by the pieces' `partition:original_*` ids.
+
+```
+meshioplusplus merge-partitions [options] PIECE... OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--input-format FORMAT` | `-i` | Force input format (applied to every piece) |
+| `--output-format FORMAT` | `-o` | Force output format |
+| `--keep-ghosts` | | Keep each piece's halo (each shared cell still comes out once) |
+| `--quiet` | `-q` | Do not print the summary |
+
+Prints the pieces merged, the ghost cells dropped and the points and cells out unless `--quiet` is given.
+
+```sh
+meshioplusplus merge-partitions p0.vtu p1.vtu p2.vtu p3.vtu serial.vtu
+```
+
+---
+
 ## meshioplusplus transform
 
 Apply an affine transform to a mesh's point coordinates (see [transform](/transform)).
