@@ -383,6 +383,133 @@ Mesh mixed_mesh(double U0 = 0.0, double X0 = 0.0) {
 
 }  // namespace
 
+namespace {
+
+// A mesh of a tetrahedron and a triangle with a vector, a scalar and a cell array.
+Mesh fides_mesh(bool OneType) {
+    Mesh mesh;
+    meshioplusplus::NDArray pts(meshioplusplus::DType::Float64, {std::size_t{5}, std::size_t{3}});
+    const double x[5][3] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}};
+    std::memcpy(pts.As<double>(), x, sizeof(x));
+    mesh.AssignPoints(std::move(pts));
+    auto block = [&](const char* pType, std::size_t Nodes, std::initializer_list<int> Ids) {
+        meshioplusplus::NDArray conn(meshioplusplus::DType::Int64, {std::size_t{1}, Nodes});
+        std::size_t k = 0;
+        for (const int id : Ids)
+            conn.As<std::int64_t>()[k++] = id;
+        mesh.AddCellBlock(pType, std::move(conn));
+    };
+    if (OneType) {
+        block("triangle", 3, {0, 1, 2});
+        block("triangle", 3, {0, 2, 3});
+    } else {
+        block("tetra", 4, {0, 1, 2, 4});
+        block("triangle", 3, {0, 1, 2});
+    }
+    meshioplusplus::NDArray vec(meshioplusplus::DType::Float64, {std::size_t{5}, std::size_t{3}});
+    for (int k = 0; k < 15; ++k)
+        vec.As<double>()[k] = k;
+    mesh.AddPointData("vec", std::move(vec));
+    std::vector<meshioplusplus::NDArray> ci;
+    for (int b = 0; b < 2; ++b) {
+        meshioplusplus::NDArray a(meshioplusplus::DType::Int32, {std::size_t{1}});
+        a.As<std::int32_t>()[0] = 7 + b;
+        ci.push_back(std::move(a));
+    }
+    mesh.AddCellData("ci", std::move(ci));
+    return mesh;
+}
+
+}  // namespace
+
+TEST(VtxFides, MixedAndSingleCellMeshesRoundTripWithTheFidesAttributes) {
+    VtxTempDir dir;
+    for (const bool one : {false, true}) {
+        const Mesh mesh = fides_mesh(one);
+        const std::string path = dir / (one ? "single.bp" : "mixed.bp");
+        meshioplusplus::write_fides(path, mesh);
+        const Mesh back = meshioplusplus::read_vtx(path);
+        ASSERT_EQ(back.NumPoints(), 5u);
+        ASSERT_EQ(back.NumCellBlocks(), one ? 1u : 2u);
+        EXPECT_EQ(back.Cells(0).Type(), one ? "triangle" : "tetra");
+        EXPECT_EQ(back.PointData("vec").Shape(), (std::vector<std::size_t>{5, 3}));
+        EXPECT_EQ(back.PointData("vec").As<double>()[14], 14.0);
+        EXPECT_EQ(back.CellData("ci", 0).As<std::int32_t>()[0], 7);
+        EXPECT_EQ(back.CellDataNumBlocks("ci"), back.NumCellBlocks());
+
+        adios2::ADIOS adios;
+        adios2::IO io = adios.DeclareIO("fides_check");
+        adios2::Engine engine = io.Open(path, adios2::Mode::Read);
+        ASSERT_EQ(engine.BeginStep(), adios2::StepStatus::OK);
+        EXPECT_EQ(io.InquireAttribute<std::string>("Fides_Data_Model").Data().front(),
+                  one ? "unstructured_single" : "unstructured");
+        EXPECT_EQ(static_cast<bool>(io.InquireVariable<std::uint8_t>("cell_types")), !one);
+        engine.EndStep();
+        engine.Close();
+    }
+}
+
+TEST(VtxFides, SeriesKeepsTheTimesAndRefusesAChangedMesh) {
+    VtxTempDir dir;
+    const std::string path = dir / "series.bp";
+    meshioplusplus::FidesSeriesWriter writer(path);
+    writer.Write(0.5, fides_mesh(false));
+    writer.Write(1.5, fides_mesh(false));
+    EXPECT_THROW(writer.Write(2.5, fides_mesh(true)), meshioplusplus::WriteError);
+    writer.Finalize();
+    EXPECT_EQ(writer.NumSteps(), 2u);
+    EXPECT_EQ(meshioplusplus::vtx_time_values(path), (std::vector<double>{0.5, 1.5}));
+    ReadOptions opts;
+    opts.mTimeStep = 1;
+    const Mesh back = meshioplusplus::read_vtx(path, opts);
+    EXPECT_EQ(back.FieldData(meshioplusplus::kSequenceTimeKey).As<double>()[0], 1.5);
+    opts.mTimeStep = 2;
+    EXPECT_THROW(meshioplusplus::read_vtx(path, opts), ReadError);
+}
+
+TEST(VtxFides, UniformAndRectilinearGridsReadAsTheirHexahedra) {
+    VtxTempDir dir;
+    {
+        adios2::ADIOS adios;
+        adios2::IO io = adios.DeclareIO("fides_uniform");
+        io.SetEngine("BP5");
+        adios2::Engine engine = io.Open(dir / "u.bp", adios2::Mode::Write);
+        io.DefineAttribute<std::string>("Fides_Data_Model", "uniform");
+        io.DefineAttribute<std::string>("Fides_Dimensions", "dims");
+        io.DefineAttribute<std::string>("Fides_Origin", "origin");
+        io.DefineAttribute<std::string>("Fides_Spacing", "spacing");
+        const std::string names[1] = {"p"};
+        io.DefineAttribute<std::string>("Fides_Variable_List", names, 1);
+        const std::string where[1] = {"points"};
+        io.DefineAttribute<std::string>("Fides_Variable_Associations", where, 1);
+        engine.BeginStep();
+        const std::uint64_t dims[3] = {3, 2, 2};
+        const double origin[3] = {1, 2, 3}, spacing[3] = {0.5, 2, 1.5};
+        std::vector<double> p(12);
+        for (int k = 0; k < 12; ++k)
+            p[k] = k;
+        auto put = [&](const char* pName, auto* pData, std::size_t N) {
+            using T = std::remove_cv_t<std::remove_pointer_t<decltype(pData)>>;
+            auto v = io.DefineVariable<T>(pName, {N}, {0}, {N});
+            engine.Put(v, pData, adios2::Mode::Sync);
+        };
+        put("dims", dims, 3);
+        put("origin", origin, 3);
+        put("spacing", spacing, 3);
+        put("p", p.data(), 12);
+        engine.EndStep();
+        engine.Close();
+    }
+    const Mesh grid = meshioplusplus::read_vtx(dir / "u.bp");
+    ASSERT_EQ(grid.NumPoints(), 12u);
+    ASSERT_EQ(grid.NumCellBlocks(), 1u);
+    EXPECT_EQ(grid.Cells(0).Type(), "hexahedron");
+    EXPECT_EQ(grid.Cells(0).NumCells(), 2u);
+    EXPECT_EQ(grid.Points().As<double>()[3], 1.5);             // x of point 1
+    EXPECT_EQ(grid.Points().As<double>()[3 * 11 + 2], 4.5);    // z of the last point
+    EXPECT_EQ(grid.Cells(0).Conn().As<std::int64_t>()[2], 4);  // (1, 1, 0)
+}
+
 TEST(VtxWriter, SeveralCellTypesAreOneBlockEachAndReadBackWelded) {
     VtxTempDir dir;
     const Mesh mesh = mixed_mesh();

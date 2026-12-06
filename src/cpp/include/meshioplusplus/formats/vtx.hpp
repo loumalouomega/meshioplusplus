@@ -75,6 +75,8 @@ namespace meshioplusplus {
  * @brief Read one step of a DOLFINx VTX `.bp` directory.
  *
  * Honoured: `mTimeStep`, `mPointsOnly`, `mDataArrays` and `mGhosts`.
+ * A file with a `Fides_Data_Model` attribute is read as Fides (`unstructured_single`,
+ * `unstructured`, `uniform`, `rectilinear`).
  * @throws ReadError if the path is not an ADIOS2 file with a `vtk.xml` schema,
  *         the schema is not an `UnstructuredGrid`, no step up to the requested
  *         one carries a mesh, or `mTimeStep` is out of range.
@@ -125,6 +127,43 @@ public:
     explicit VtxSeriesWriter(const std::string& rPath);
     VtxSeriesWriter(const std::string& rPath, VtxMeshPolicy Policy);
     MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(VtxSeriesWriter);
+
+    /// Add one step. @throws WriteError on a mismatch with the first step or a failure.
+    void Write(double Time, const Mesh& rMesh);
+
+    /// The number of steps written so far.
+    std::size_t NumSteps() const noexcept;
+
+    /// Close the file. Idempotent.
+    void Finalize();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> mpImpl;
+};
+
+/**
+ * @brief Write a Fides `.bp` directory (BP5) holding one step: the attribute-based schema
+ *        ParaView's `FidesReader` opens (`Fides_Data_Model` `unstructured_single` for a mesh
+ *        of one VTK cell type, `unstructured` otherwise, `coordinates`, `connectivity`,
+ *        `cell_types`/`num_verts`, `time` and one variable per point or cell array). The
+ *        time is `meshio:time` (0 when absent). `read_vtx` reads this schema, and the
+ *        `uniform` and `rectilinear` data models, by the `Fides_Data_Model` attribute. The
+ *        Python twin is `meshioplusplus.vtx.write(..., schema="fides")`.
+ * @throws WriteError when the mesh has no cells or a type with no VTK id, or the file cannot
+ *         be written.
+ */
+MESHIOPLUSPLUS_API void write_fides(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief A Fides file with a step per mesh. Every step must have the first step's point and
+ *        cell counts, cell kind and array names. The Python twin is
+ *        `meshioplusplus.vtx.SeriesWriter(..., schema="fides")`.
+ */
+class MESHIOPLUSPLUS_API FidesSeriesWriter {
+public:
+    explicit FidesSeriesWriter(const std::string& rPath);
+    MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(FidesSeriesWriter);
 
     /// Add one step. @throws WriteError on a mismatch with the first step or a failure.
     void Write(double Time, const Mesh& rMesh);

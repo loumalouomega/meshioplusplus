@@ -10491,6 +10491,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         return core_nogil([&] { return meshioplusplus::vtx_time_values(path); });
     });
     core_def_write(m, "vtx_write", &meshioplusplus::write_vtx);
+    core_def_write(m, "fides_write", &meshioplusplus::write_fides);
+    core_def_step_writer(py::class_<meshioplusplus::FidesSeriesWriter>(m, "FidesSeriesWriter")
+                             .def(py::init<const std::string&>(), py::arg("path")));
     core_def_step_writer(
         py::class_<meshioplusplus::VtxSeriesWriter>(m, "VtxSeriesWriter")
             .def(py::init([](const std::string& path, const std::string& mesh_policy) {
