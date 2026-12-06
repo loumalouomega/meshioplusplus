@@ -2798,12 +2798,27 @@ jobs:
         with:
           environment-name: conduit
           create-args: >-
-            -c conda-forge python=3.12 conduit numpy rich pytest
+            -c conda-forge python=3.12 conduit numpy rich pytest cmake ninja cxx-compiler
       - name: Blueprint tests against a real Conduit
         env:
           MESHIOPLUSPLUS_REQUIRE_CONDUIT: "1"
           PYTHONPATH: src/python
         run: python -m pytest tests/python/test_conduit.py -v
+      # The header-only C++ adapter (conduit_blueprint.hpp) against the same
+      # Conduit, on the NATIVE mesh backend (the Python build covers MESHIO).
+      # The configure fails the job if CMake does not find Conduit.
+      - name: Configure the C++ adapter test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMESHIOPLUSPLUS_BUILD_TESTS=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+            -DMESHIOPLUSPLUS_MESH_BACKEND=NATIVE -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
+            -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          grep -q meshioplusplus_conduit_tests build/build.ninja
+      - name: C++ adapter tests against a real Conduit
+        run: |
+          cmake --build build --target meshioplusplus_conduit_tests
+          ./build/meshioplusplus_conduit_tests
 
   # --------------------------------------------------------------------------
   # glTF output against the Khronos glTF-Validator (the `gltf-validator` npm

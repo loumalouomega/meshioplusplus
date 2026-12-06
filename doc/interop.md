@@ -263,6 +263,24 @@ Reading also expands `uniform` and `rectilinear` coordsets and `uniform`, `recti
 
 The node order of the linear shapes is VTK's, which is meshio++'s. `tests/python/test_conduit.py` checks every written node with `conduit.blueprint.mesh.verify` (each linear shape alone, mixed, polygonal and polyhedral) and reads Conduit's own `braid` examples (uniform, rectilinear, structured, tris, quads, tets, hexs, mixed); the tests skip without Conduit, and the `conduit` CI job runs them against conda-forge's `conduit` with `MESHIOPLUSPLUS_REQUIRE_CONDUIT=1`, which turns the skip into a failure.
 
+### In C++
+
+`meshioplusplus/conduit_blueprint.hpp` is the same adapter for a C++ application that holds a `conduit::Node`, with no Python in the loop: `to_blueprint(mesh, node, &notes)` fills the node and `from_blueprint(node, topology = "", domain = 0)` reads one back. The node layout is the Python functions', so a node either writes reads in the other. The header is header-only and opt-in: nothing in the library includes it or links Conduit, and without `<conduit.hpp>` on the include path it declares nothing, so an application that wants it includes it and links `conduit::conduit` and `conduit_blueprint` itself.
+
+```cpp
+#include <conduit_blueprint.hpp>
+#include "meshioplusplus/conduit_blueprint.hpp"
+
+conduit::Node node;
+std::vector<std::string> notes;  // what had no Blueprint place, as the Python warnings say
+meshioplusplus::to_blueprint(mesh, node, &notes);
+conduit::Node info;
+conduit::blueprint::mesh::verify(node, info);           // true
+meshioplusplus::Mesh back = meshioplusplus::from_blueprint(node);
+```
+
+The writer reads the mesh through [`MeshView`](/cpp_api#views-and-user-meshes) on any backend, keeps each field's element type, and writes `float` coordinates as `float64`. The reader takes the `explicit` coordset and the `unstructured` topology of every shape the writer emits (one shape, `mixed`, `polygonal`, `polyhedral`), canonicalizing field values to Float64 or Int64 by kind; a `uniform`, `rectilinear` or `structured` coordset or topology throws `Unsupported` naming the Python reader, which expands them, and a malformed node (an out-of-range connectivity entry, a missing path) throws `ReadError`. `tests/cpp/conduit/test_conduit_blueprint.cpp` verifies every node it writes with `conduit::blueprint::mesh::verify`, round-trips each topology and reads Conduit's own `braid` examples; it is built when CMake finds Conduit (`Conduit_DIR` or `CMAKE_PREFIX_PATH`), and the `conduit` CI job builds and runs it on the NATIVE backend against conda-forge's Conduit.
+
 ## Phase 2: Open3D and DOLFINx
 
 `has_open3d()` and `has_dolfinx()` return `False`, and `to_open3d` / `to_dolfinx` raise `NotImplementedError` naming the phase. Both slot into the same pure-payload seam; the constraints are recorded here so the design does not have to be rediscovered.

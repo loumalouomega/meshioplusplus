@@ -114,6 +114,8 @@ for (const auto block : view.Blocks()) {
 
 `MeshLike` is the concept an application's own mesh class meets to be written without being converted to a `Mesh` first: `NumPoints()`, `PointDim()`, `PointsData()` (a row-major `const double*`), `NumCellBlocks()`, and per block `CellBlockType(i)` (a meshio cell type name), `NumCells(i)`, `NodesPerCell(i)` and `ConnectivityData(i)` (a row-major `const std::int64_t*`). `meshioplusplus::write(path, userMesh, format = "", options = {})` then writes it through `registry_write_ex`, so no format code knows about the type; `MeshView` is `MeshLike` too, and `mesh_from_mesh_like(userMesh)` gives the `Mesh` the write uses. On the MESHIO backend that mesh's arrays are views of the user's buffers, so nothing is copied; NATIVE and KRATOS canonicalize their storage and copy once. A `Mesh` itself is deliberately not `MeshLike`: it is written with `registry_write_ex`. Fixed-size cells only: ragged blocks need a `Mesh`.
 
+`meshioplusplus/conduit_blueprint.hpp`, also header-only, is built on these views: `to_blueprint(mesh, node)` and `from_blueprint(node)` convert to and from a Conduit Mesh Blueprint `conduit::Node` for an application that links Conduit itself (see [interop](/interop#in-c)).
+
 ## Mesh backends in one prefix
 
 `meshioplusplus::Mesh` is [selected at compile time](/cpp_backends), so a library built for one backend cannot be linked by a translation unit compiled for another — the two disagree about the layout of nearly every argument. Rather than force each consumer to build its own private install, one prefix ships **all three backends side by side**:
