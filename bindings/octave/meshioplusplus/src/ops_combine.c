@@ -56,7 +56,7 @@ static mxArray *O_mio_merge(const mxArray **a) {
     return mio_o_wrap_mesh(out);
 }
 
-// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): C file; the O_mio_* handler convention of the table
+// NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): O_mio_* table naming
 static mxArray* O_mio_merge_partitions(const mxArray** a) {
     const mxArray* pieces = a[0];
     if (!mxIsCell(pieces) || mxGetNumberOfElements(pieces) < 1) {
