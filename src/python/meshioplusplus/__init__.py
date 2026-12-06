@@ -243,6 +243,7 @@ if TYPE_CHECKING:
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
+    from ._merge_partitions import merge_partitions
     from ._mesh_boolean import has_boolean_provider, mesh_boolean
     from ._mesh_cad import mesh_cad_surface, triangulate_polygon_2d
     from ._mesh_operator import mesh_operator
@@ -312,6 +313,7 @@ if TYPE_CHECKING:
         profile_solid_providers,
     )
     from ._project_to_cad import project_to_cad
+    from ._prov_export import provenance_to_prov, write_ro_crate
     from ._proximity import (
         BistrideHierarchy,
         bistride_hierarchy,
@@ -616,6 +618,7 @@ _LAZY_ATTRS = {
     "interpolate": "_interpolate",
     "isosurface": "_isosurface",
     "merge": "_merge",
+    "merge_partitions": "_merge_partitions",
     "FeatureMatrix": "_ml",
     "edge_index": "_ml",
     "feature_matrix": "_ml",
@@ -679,6 +682,8 @@ _LAZY_ATTRS = {
     "sequence_entries": "_sequence",
     "write_sequence": "_sequence",
     "shrinkwrap": "_shrinkwrap",
+    "provenance_to_prov": "_prov_export",
+    "write_ro_crate": "_prov_export",
     "extract_skin": "_skin",
     "slice": "_slice",
     "sections": "_slice",
@@ -890,6 +895,7 @@ __all__ = [
     "diff",
     "meshes_equal",
     "merge",
+    "merge_partitions",
     "interpolate",
     "conservative_interpolate",
     "gradient",
@@ -1059,6 +1065,8 @@ __all__ = [
     "read_sequence",
     "write_sequence",
     "sequence_entries",
+    "provenance_to_prov",
+    "write_ro_crate",
     "run_sequence_pipeline",
     "resample_sequence",
     "blend_steps",

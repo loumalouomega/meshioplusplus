@@ -155,7 +155,7 @@ module meshioplusplus
     public :: mio_sniff_format
     public :: mio_detect
     public :: mio_read_metadata, mio_metadata, mio_cell_block_info
-    public :: mio_merge
+    public :: mio_merge, mio_merge_partitions
     public :: mio_provenance_begin, mio_provenance_end
     public :: mio_provenance_note, mio_provenance_source, mio_provenance_target
     public :: MIO_PROVENANCE_OFF, MIO_PROVENANCE_BEST_EFFORT, MIO_PROVENANCE_REQUIRED
@@ -3999,6 +3999,16 @@ module meshioplusplus
             integer(c_int64_t), value :: count
             integer(c_int), value :: weld, source_tag, data_policy, drop_dup
             real(c_double), value :: atol
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_merge_partitions(pieces, count, drop_ghosts, num_ghost_cells) &
+                bind(c, name="mio_merge_partitions") result(r)
+            import :: c_ptr, c_int, c_int64_t
+            type(c_ptr), intent(in) :: pieces(*)
+            integer(c_int64_t), value :: count
+            integer(c_int), value :: drop_ghosts
+            integer(c_int64_t), intent(out) :: num_ghost_cells
             type(c_ptr) :: r
         end function
 
@@ -9261,6 +9271,43 @@ contains
         out%handle = c_mio_merge(handles, int(n, c_int64_t), cweld, catol, csrc, cpolicy, cdrop)
         if (.not. c_associated(out%handle)) then
             call handle_failure('merge', mio_error_message(), stat, errmsg)
+            return
+        end if
+        call clear_status(stat, errmsg)
+    end function
+
+    !> Merge the pieces of a decomposition back into one mesh (see
+    !> doc/merge_partitions.md): each piece's halo is dropped (unless
+    !> `drop_ghosts` is .false.) and the owned cells are merged by
+    !> `global:node_id` / `global:cell_id`, or by the pieces'
+    !> `partition:original_*` ids. `num_ghost_cells` receives the halo cells
+    !> dropped.
+    function mio_merge_partitions(pieces, drop_ghosts, num_ghost_cells, stat, errmsg) &
+            result(out)
+        type(mio_mesh), intent(in) :: pieces(:)
+        logical, intent(in), optional :: drop_ghosts
+        integer(int64), intent(out), optional :: num_ghost_cells
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(mio_mesh) :: out
+        type(c_ptr), allocatable :: handles(:)
+        integer(c_int) :: cdrop
+        integer(c_int64_t) :: cghost
+        integer :: i, n
+        n = size(pieces)
+        allocate (handles(max(n, 1)))
+        do i = 1, n
+            handles(i) = pieces(i)%handle
+        end do
+        cdrop = 1
+        if (present(drop_ghosts)) then
+            if (.not. drop_ghosts) cdrop = 0
+        end if
+        cghost = 0
+        out%handle = c_mio_merge_partitions(handles, int(n, c_int64_t), cdrop, cghost)
+        if (present(num_ghost_cells)) num_ghost_cells = int(cghost, int64)
+        if (.not. c_associated(out%handle)) then
+            call handle_failure('merge_partitions', mio_error_message(), stat, errmsg)
             return
         end if
         call clear_status(stat, errmsg)

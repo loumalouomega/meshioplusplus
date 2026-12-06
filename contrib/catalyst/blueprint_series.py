@@ -28,6 +28,7 @@ writes (``run_{step}.vtu``, ``run_{step}.e``). Read the result back with
 """
 
 import os
+import sys
 
 import numpy as np
 
@@ -189,10 +190,14 @@ def _state(data, name):
     """``state/<name>`` of a Blueprint domain, or of the first domain of a multi-domain node."""
     if _has(data, "state/" + name):
         return _scalar(_get(data, "state/" + name))
-    if not _has(data, "coordsets") and _names(data):
-        first = _get(data, _names(data)[0])
-        if _has(first, "state/" + name):
-            return _scalar(_get(first, "state/" + name))
+    if _has(data, "coordsets"):
+        return None
+    if isinstance(data, dict) or _names(data):
+        kids = [_get(data, c) for c in _names(data)]
+    else:  # Ascent publishes a list of domains: unnamed children
+        kids = [data.child(i) for i in range(data.number_of_children())]
+    if kids and _has(kids[0], "state/" + name):
+        return _scalar(_get(kids[0], "state/" + name))
     return None
 
 
@@ -200,7 +205,17 @@ def ascent_extract(data=None):
     """Write the Blueprint an Ascent Python extract publishes (``ascent_data()``):
     one file per call, numbered by ``state/cycle``."""
     if data is None:
-        data = ascent_data()  # noqa: F821 -- an Ascent extract's builtin
+        # Ascent puts ``ascent_data`` in the globals of the extract script, not in
+        # the modules it imports: take it from the caller's globals
+        getter = sys._getframe(1).f_globals.get("ascent_data") or globals().get(
+            "ascent_data"
+        )
+        if getter is None:
+            raise RuntimeError(
+                "blueprint_series: not inside an Ascent extract (no ascent_data); "
+                "pass the Blueprint to ascent_extract(data)"
+            )
+        data = getter()
     path = os.environ.get(_ENV, "")
     if "{step}" not in path:
         path = "ascent_{step}.vtu"

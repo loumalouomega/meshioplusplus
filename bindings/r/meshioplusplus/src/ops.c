@@ -2801,6 +2801,32 @@ SEXP R_mio_merge(SEXP meshes, SEXP weld, SEXP atol, SEXP source_tag, SEXP data_p
     return mio_r_wrap_mesh(out);
 }
 
+// NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
+SEXP R_mio_merge_partitions(SEXP pieces, SEXP drop_ghosts) {
+    if (TYPEOF(pieces) != VECSXP || Rf_length(pieces) < 1) {
+        Rf_error("`pieces` must be a non-empty list of mio_mesh objects");
+    }
+    R_xlen_t n = Rf_length(pieces);
+    SEXP buf = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t)(n * sizeof(mio_mesh*))));
+    const mio_mesh** handles = (const mio_mesh**)RAW(buf);
+    for (R_xlen_t i = 0; i < n; ++i) {
+        handles[i] = mio_r_mesh(VECTOR_ELT(pieces, i));
+    }
+    int64_t nghost = 0;
+    mio_mesh* out =
+        mio_merge_partitions(handles, (int64_t)n, mio_r_bool(drop_ghosts, "drop_ghosts"), &nghost);
+    UNPROTECT(1);
+    if (out == NULL)
+        mio_r_fail("merge_partitions");
+    SEXP mo = PROTECT(mio_r_wrap_mesh(out));
+    const char* names[] = {"mesh", "num_pieces", "num_ghost_cells"};
+    const SEXP values[] = {mo, NULL, NULL};
+    const double numbers[] = {(double)n, (double)nghost};
+    SEXP res = mio_r_report_list(3, names, values, numbers);
+    UNPROTECT(1);
+    return res;
+}
+
 SEXP R_mio_interpolate(SEXP source, SEXP target, SEXP method, SEXP arrays, SEXP extrapolate,
                        SEXP default_value, SEXP on_conflict) {
     SEXP shelter;

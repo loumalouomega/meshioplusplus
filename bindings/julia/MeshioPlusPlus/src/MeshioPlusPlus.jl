@@ -133,7 +133,7 @@ export mesh_operator, smooth_field, streamlines, transfer_operator, spectral_des
        attach_fvm_quality, denoise_surface, extract_skeleton, shortest_path, geodesic_voronoi,
        deform_ffd, deform_rbf, change_basis, critical_points
 export interpolate, conservative_interpolate, meshes_equal, stats, compute_bandwidth
-export reorder, convert_cells, subdivide, agglomerate, tet_to_poly, poly_to_tet, refine, undo_green, decimate, decimate_volume, partition, partition_labels
+export reorder, convert_cells, subdivide, agglomerate, tet_to_poly, poly_to_tet, refine, undo_green, merge_partitions, decimate, decimate_volume, partition, partition_labels
 export boundary_layer
 export extrude, revolve, mirror
 export find_intersections, thickness

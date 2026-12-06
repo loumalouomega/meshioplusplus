@@ -562,3 +562,136 @@ def test_render_thumbnail_draws_the_first_step_beside_the_manifest(tmp_path):
         manifest.render_thumbnail("run", step=7)
     with pytest.raises(ValueError, match=".png"):
         manifest.render_thumbnail("run", tmp_path / "r.jpg")
+
+
+# --------------------------------------------------------------------------- #
+# Per-file statistics and resumption (roadmap 12.3)                           #
+# --------------------------------------------------------------------------- #
+def test_compute_stats_records_each_file_from_its_metadata(tmp_path):
+    _write_cases(tmp_path / "cases", n=3)
+    manifest = DatasetManifest()
+    manifest.save(str(tmp_path / "m.json"))
+    manifest.add("cases/case_*.vtu", id="sweep")
+    entry = manifest.compute_stats("sweep")
+    assert [r["Path"] for r in entry.stats] == [f"cases/case_{i}.vtu" for i in range(3)]
+    first = entry.stats[0]
+    assert first["Points"] == 4 and first["Cells"] == 2
+    assert first["Blocks"] == [["triangle", 2]]
+    assert first["PointData"] == ["T"]
+    assert first["Format"] == "vtu"
+    assert len(first["Sha256"]) == 64
+    # The record survives the document round trip, strictly validated.
+    manifest.save(str(tmp_path / "m.json"))
+    again = DatasetManifest.load(str(tmp_path / "m.json"))
+    assert again["sweep"].stats == entry.stats
+    doc = json.loads((tmp_path / "m.json").read_text())
+    doc["Entries"][0]["Stats"][0]["Bogus"] = 1
+    with pytest.raises(ValueError, match="Bogus"):
+        DatasetManifest.load(doc)
+
+
+def _counting_reads(monkeypatch):
+    import meshioplusplus._helpers as helpers
+
+    real = helpers.read_metadata
+    calls = []
+
+    def counted(path, *args, **kwargs):
+        calls.append(os.path.basename(str(path)))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(helpers, "read_metadata", counted)
+    return calls
+
+
+def test_an_interrupted_add_resumes_without_reading_any_file_twice(
+    tmp_path, monkeypatch
+):
+    # Roadmap 12.3's probe: 100 files, interrupted part way, then --resume.
+    from meshioplusplus._cli import _main
+
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    # Distinct files: identical bytes would be matched by digest, not read.
+    for i in range(100):
+        meshioplusplus.write(str(cases / f"step_{i:03d}.vtu"), _tiny_mesh(float(i)))
+    monkeypatch.chdir(tmp_path)
+    calls = _counting_reads(monkeypatch)
+
+    class Interrupted(Exception):
+        pass
+
+    real_record = meshioplusplus._dataset._stats_record
+
+    def interrupting(path, *args):
+        if len(calls) == 40:
+            raise Interrupted()
+        return real_record(path, *args)
+
+    monkeypatch.setattr(meshioplusplus._dataset, "_stats_record", interrupting)
+    with pytest.raises(Interrupted):
+        _main.main(["dataset", "add", "m.json", "cases/step_*.vtu", "--stats"])
+    assert len(calls) == 40
+    saved = DatasetManifest.load("m.json")
+    assert len(saved["step"].stats) == 40  # saved after every file measured
+
+    monkeypatch.setattr(meshioplusplus._dataset, "_stats_record", real_record)
+    assert (
+        _main.main(
+            ["dataset", "add", "m.json", "cases/step_*.vtu", "--stats", "--resume"]
+        )
+        == 0
+    )
+    assert len(calls) == 100
+    assert len(set(calls)) == 100  # no file read twice
+    done = DatasetManifest.load("m.json")
+    assert len(done["step"].stats) == 100
+
+    # Nothing changed: a third run reads nothing at all.
+    assert (
+        _main.main(
+            ["dataset", "add", "m.json", "cases/step_*.vtu", "--stats", "--resume"]
+        )
+        == 0
+    )
+    assert len(calls) == 100
+
+
+def test_resume_measures_a_changed_file_again_and_reuses_a_copy(tmp_path, monkeypatch):
+    paths = _write_cases(tmp_path / "cases", n=2)
+    manifest = DatasetManifest()
+    manifest.save(str(tmp_path / "m.json"))
+    manifest.add("cases/case_*.vtu", id="sweep")
+    manifest.compute_stats("sweep")
+    calls = _counting_reads(monkeypatch)
+
+    # Same bytes, new mtime: matched by digest, not read.
+    # A whole number of seconds: Windows timestamps have 100 ns resolution.
+    touched = 1_700_000_000 * 10**9
+    os.utime(paths[0], ns=(touched, touched))
+    # New content: measured again.
+    meshioplusplus.write(paths[1], _tiny_mesh(5.0))
+    entry = manifest.compute_stats("sweep")
+    assert calls == ["case_1.vtu"]
+    assert entry.stats[0]["MTimeNs"] == touched
+    bounds = entry.stats[1].get("BoundsMin")  # when the summary has bounds
+    assert bounds is None or bounds[0] == pytest.approx(5.0)
+    assert entry.stats[1]["Sha256"] != entry.stats[0]["Sha256"]
+
+    # resume=False measures everything.
+    manifest.compute_stats("sweep", resume=False)
+    assert calls == ["case_1.vtu", "case_0.vtu", "case_1.vtu"]
+
+
+def test_resume_refuses_an_entry_with_another_source(tmp_path, monkeypatch):
+    from meshioplusplus._cli import _main
+
+    _write_cases(tmp_path / "cases", n=2)
+    monkeypatch.chdir(tmp_path)
+    assert (
+        _main.main(["dataset", "add", "m.json", "cases/case_0.vtu", "--id", "c"]) == 0
+    )
+    with pytest.raises(ValueError, match="different source"):
+        _main.main(
+            ["dataset", "add", "m.json", "cases/case_1.vtu", "--id", "c", "--resume"]
+        )

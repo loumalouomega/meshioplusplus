@@ -30,6 +30,7 @@ from ._regions import Region
 
 PARTITION_PART = _ghosts.PARTITION_PART
 PARTITION_GHOST = _ghosts.PARTITION_GHOST
+PARTITION_OWNER = _ghosts.PARTITION_OWNER
 
 # VTK's ghost vocabulary (vtkDataSetAttributes). Cells: DUPLICATECELL = 1,
 # REFINEDCELL = 8, HIDDENCELL = 32. Points: DUPLICATEPOINT = 1, HIDDENPOINT = 32.
@@ -332,7 +333,7 @@ def drop_ghosts(mesh):
     ``crop`` rule the C++ core applies); empty blocks are kept, so the block
     structure is unchanged. With no flagged cell only the arrays go. The
     now-meaningless ``vtkGhostType`` arrays are removed, and ``partition:ghost``
-    with them when it is all zero.
+    and ``partition:owner`` with them when the former is all zero.
     """
     cell_gh = mesh.cell_data.get(GHOST_NAME)
     if cell_gh is None:
@@ -375,7 +376,9 @@ def drop_ghosts(mesh):
     )
     cell_data = {}
     for k, blocks in mesh.cell_data.items():
-        if k == GHOST_NAME or (k == PARTITION_GHOST and drop_layers):
+        # With the halo gone, partition:owner says only what partition:part
+        # does, so it goes with partition:ghost.
+        if k == GHOST_NAME or (k in (PARTITION_GHOST, PARTITION_OWNER) and drop_layers):
             continue
         cell_data[k] = [np.asarray(x)[keep] for x, keep in zip(blocks, keeps)]
     return Mesh(

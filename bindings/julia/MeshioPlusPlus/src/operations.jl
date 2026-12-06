@@ -1325,6 +1325,28 @@ function merge(meshes::AbstractVector{Mesh}; weld::Bool=false, atol::Real=1e-12,
 end
 
 """
+    merge_partitions(pieces; drop_ghosts=true) -> (; mesh, num_pieces, num_ghost_cells)
+
+Merge the pieces of a decomposition back into one mesh (roadmap 10.4): each
+piece's halo is dropped (`partition:ghost` > 0, or vtkGhostType's
+DUPLICATECELL bit) and the owned cells are merged by `global:node_id` /
+`global:cell_id`, or by the pieces' `partition:original_point_id` /
+`partition:original_cell_id` when they carry no global ids. The result carries
+`partition:part`, the piece each cell came from; the per-piece arrays are not
+carried. See `doc/merge_partitions.md`.
+"""
+function merge_partitions(pieces::AbstractVector{Mesh}; drop_ghosts::Bool=true)
+    isempty(pieces) && throw(ArgumentError("merge_partitions needs at least one piece"))
+    handles = Ptr{Cvoid}[_handle(x) for x in pieces]
+    nghost = Ref{Int64}(0)
+    ptr = GC.@preserve pieces handles ccall(
+        _sym(:mio_merge_partitions), Ptr{Cvoid},
+        (Ptr{Ptr{Cvoid}}, Int64, Cint, Ptr{Int64}),
+        pointer(handles), Int64(length(handles)), drop_ghosts ? Cint(1) : Cint(0), nghost)
+    (mesh=Mesh(_check_ptr(ptr)), num_pieces=length(pieces), num_ghost_cells=Int(nghost[]))
+end
+
+"""
     undo_green(coarse, fine) -> (; mesh, num_groups_undone, num_cells_removed)
 
 Green-element undo: restore `fine`'s transitional (closure-only) cells back to

@@ -52,7 +52,6 @@
 #include <array>
 #include <memory>
 #include <mutex>
-#include <new>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -150,6 +149,7 @@
 #include "meshioplusplus/operations/diff.hpp"
 #include "meshioplusplus/operations/interpolate.hpp"
 #include "meshioplusplus/operations/merge.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/operations/partition.hpp"
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
@@ -212,6 +212,7 @@
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/read_options.hpp"
 #include "meshioplusplus/registry.hpp"
+#include "meshioplusplus/result.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/version.hpp"
 #include "meshioplusplus/write_options.hpp"
@@ -467,26 +468,33 @@ mio_status fail(mio_status code, std::string msg) {
             return fail(MIO_ERR_INVALID_ARG, "meshio++: " label " is NULL"); \
     } while (0)
 
+// ErrorCode (result.hpp) is mio_status, one to one: the guard below casts.
+static_assert(static_cast<int>(meshioplusplus::ErrorCode::Read) == MIO_ERR_READ &&
+                  static_cast<int>(meshioplusplus::ErrorCode::Write) == MIO_ERR_WRITE &&
+                  static_cast<int>(meshioplusplus::ErrorCode::InvalidArgument) ==
+                      MIO_ERR_INVALID_ARG &&
+                  static_cast<int>(meshioplusplus::ErrorCode::NotFound) == MIO_ERR_NOT_FOUND &&
+                  static_cast<int>(meshioplusplus::ErrorCode::Unsupported) == MIO_ERR_UNSUPPORTED &&
+                  static_cast<int>(meshioplusplus::ErrorCode::Internal) == MIO_ERR_INTERNAL &&
+                  static_cast<int>(meshioplusplus::ErrorCode::Cancelled) == MIO_ERR_CANCELLED,
+              "meshioplusplus::ErrorCode must match mio_status");
+
 // Every fallible extern "C" body runs inside one of these two: no exception
 // crosses the ABI, and the thread-local message is always set on failure.
 template <class F>
 mio_status guarded(F&& f) {
     try {
         return f();
-    } catch (const meshioplusplus::ReadError& e) {
-        return fail(MIO_ERR_READ, e.what());
-    } catch (const meshioplusplus::WriteError& e) {
-        return fail(MIO_ERR_WRITE, e.what());
-    } catch (const meshioplusplus::Unsupported& e) {
-        return fail(MIO_ERR_UNSUPPORTED, e.what());
-    } catch (const meshioplusplus::CancelledError& e) {
-        return fail(MIO_ERR_CANCELLED, e.what());
-    } catch (const std::bad_alloc&) {
-        return fail(MIO_ERR_INTERNAL, "meshio++: out of memory");
-    } catch (const std::exception& e) {
-        return fail(MIO_ERR_INTERNAL, e.what());
     } catch (...) {
-        return fail(MIO_ERR_INTERNAL, "meshio++: unknown error");
+        // One mapping for the C API and the C++ `Result` API (result.hpp):
+        // ErrorCode's values are the mio_status codes.
+        try {
+            meshioplusplus::Error error =
+                meshioplusplus::error_from_exception(std::current_exception());
+            return fail(static_cast<mio_status>(error.mCode), std::move(error.mMessage));
+        } catch (...) {
+            return fail(MIO_ERR_INTERNAL, "meshio++: out of memory");
+        }
     }
 }
 
@@ -625,12 +633,7 @@ std::string format_or_empty(const char* pFormat) {
 }
 
 std::string unknown_format_message(const std::string& rFormat, bool for_write) {
-    std::string msg = for_write
-                          ? "meshio++: unknown, read-only, or unsupported format '" + rFormat + "'"
-                          : "meshio++: unknown or unsupported format '" + rFormat + "'";
-    if (const char* dep = meshioplusplus::registry_compiled_out(rFormat))
-        msg += " (this build has no " + std::string(dep) + " support)";
-    return msg;
+    return meshioplusplus::registry_unknown_format_message(rFormat, for_write);
 }
 
 // Fill the (data, dtype, ndim, shape) out-params from a mesh-owned NDArray;
@@ -2399,6 +2402,28 @@ mio_mesh* mio_merge(const mio_mesh* const* meshes, int64_t count, int weld, doub
         opts.data_policy = (data_policy == 1) ? meshioplusplus::MergeDataPolicy::Fill
                                               : meshioplusplus::MergeDataPolicy::Intersection;
         return new mio_mesh{meshioplusplus::merge(ptrs, opts).mMesh};
+    });
+}
+
+mio_mesh* mio_merge_partitions(const mio_mesh* const* pieces, int64_t count, int drop_ghosts,
+                               // C API parameter names mirror the header
+                               // NOLINTNEXTLINE(readability-identifier-naming)
+                               int64_t* num_ghost_cells) {
+    return capi_guarded_mesh([&]() -> mio_mesh* {
+        if (!pieces || count < 1)
+            throw std::invalid_argument("meshio++: need at least one piece");
+        std::vector<const meshioplusplus::Mesh*> ptrs;
+        ptrs.reserve(static_cast<std::size_t>(count));
+        for (int64_t i = 0; i < count; ++i) {
+            capi_require(pieces[i], "meshio++: piece is NULL");
+            ptrs.push_back(&pieces[i]->mMesh);
+        }
+        meshioplusplus::MergePartitionsOptions opts;
+        opts.mDropGhosts = drop_ghosts != 0;
+        meshioplusplus::MergePartitionsResult r = meshioplusplus::merge_partitions(ptrs, opts);
+        if (num_ghost_cells)
+            *num_ghost_cells = r.mNumGhostCells;
+        return new mio_mesh{std::move(r.mMesh)};
     });
 }
 

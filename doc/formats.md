@@ -114,7 +114,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`vtm`](./formats/vtm.md) | `.vtm` | ✓ | ✓ | — | [8/8 cells · data PC · regions C](./conformance.md#vtm) |
 | [`vtp`](./formats/vtp.md) | `.vtp` | ✓ | ✓ | — | [4/8 cells · data PCF · regions CP](./conformance.md#vtp) |
 | [`vtu`](./formats/vtu.md) | `.vtu` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtu) |
-| [`vtx`](./formats/vtx.md) | `.bp` (DOLFINx VTX: an ADIOS2 directory, also by content) | ✓ | ✓ | ADIOS2 (a core built with it, or `adios2`) | [8/8 cells · data PC](./conformance.md#vtx) |
+| [`vtx`](./formats/vtx.md) | `.bp` (DOLFINx VTX or ParaView Fides: an ADIOS2 directory, also by content) | ✓ | ✓ | ADIOS2 (a core built with it, or `adios2`) | [8/8 cells · data PC](./conformance.md#vtx) |
 | [`wkt`](./formats/wkt.md) | `.wkt` | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#wkt) |
 | [`xdmf`](./formats/xdmf.md) | `.xdmf`, `.xmf` | ✓ | ✓ | `h5py` (for HDF data) | [8/8 cells · data PC · regions CPS](./conformance.md#xdmf) |
 | [`xplt`](./formats/xplt.md) | `.xplt` | ✓ | ✓ | — (zlib for compressed files) | [7/8 cells · data PCF · regions CPS](./conformance.md#xplt) |
@@ -276,7 +276,7 @@ A mesh with texture coordinates carries them as `point_data["uv"]`: Float64 `(n,
 
 With the optional [`fsspec`](https://filesystem-spec.readthedocs.io) (the `remote` extra: `pip install meshioplusplus[remote]`), `read` and `read_metadata` take a URL: `read("https://example.org/cube.vtu")`, `read("s3://bucket/run/step_010.vtu.gz")`, `gs://`, `az://`, `memory://` and every protocol fsspec knows (an object store needs its own filesystem package: `s3fs`, `gcsfs`, `adlfs`). The file is fetched into a private temporary directory under the name its URL ends in (query and fragment dropped), read as a local path and removed, so format inference and [compressed files](#compressed-files) work unchanged; a chained URL such as `simplecache::https://...` keeps a local copy between reads. Sequences and [dataset manifests](./datasets.md) take URLs too, a `*`/`?` pattern being expanded on the remote filesystem.
 
-- **Python only.** The native CLI, the C API and the flat bindings read local paths (the Python CLI, which reads through `read`, takes URLs). The MCP server never fetches a URL: a tool's path is resolved inside its sandbox like any other.
+- **Python only, by decision.** The native CLI, the C API and the flat bindings read local paths (the Python CLI, which reads through `read`, takes URLs); the reasons are recorded in the [roadmap's non-goals](./roadmap.md#non-goals-and-decisions-taken). The MCP server never fetches a URL: a tool's path is resolved inside its sandbox like any other.
 - **Multi-file formats are refused by name**, as for buffers: a URL is fetched as one file, without the files beside it.
 - A missing URL is a `ReadError` naming it, and so is an unknown protocol or a missing filesystem package. Without `fsspec`, reading a URL is a `ReadError` naming the package.
 

@@ -449,6 +449,12 @@ _VERBS = (
         "Merge two or more meshes into one (optional welding)",
     ),
     _Verb(
+        "merge-partitions",
+        "_merge_partitions",
+        "merge_partitions_cmd",
+        "Merge the pieces of a decomposition back into one mesh",
+    ),
+    _Verb(
         "transform",
         "_transform",
         "transform_cmd",

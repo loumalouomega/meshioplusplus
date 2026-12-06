@@ -2989,6 +2989,16 @@ export interface MeshioPlusPlusModule {
     returnMaps?: true,
   ): { mesh: Mesh; pointMaps: Int32Array[]; cellMaps: Int32Array[] };
 
+  /** Merge the pieces of a decomposition back into one mesh (roadmap 10.4):
+   * each piece's halo (`partition:ghost` > 0, or vtkGhostType's DUPLICATECELL
+   * bit) is dropped unless `dropGhosts` is false, and the owned cells are merged
+   * by `global:node_id` / `global:cell_id`, or by the pieces'
+   * `partition:original_*` ids. The result carries `partition:part`. */
+  mergePartitions(
+    pieces: Mesh[],
+    dropGhosts?: boolean,
+  ): { mesh: Mesh; numPieces: number; numGhostCells: number };
+
   /** Apply a row-major 4x4 affine transform to the point coordinates. */
   transform(mesh: Mesh, matrix: number[], rotateVectorData?: boolean): Mesh;
 

@@ -199,6 +199,11 @@
         "name": "thumbnail"
        },
        {
+        "default": "()",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "stats"
+       },
+       {
         "default": "None",
         "kind": "POSITIONAL_OR_KEYWORD",
         "name": "base_dir"
@@ -377,6 +382,11 @@
       "name": "thumbnail"
      },
      {
+      "default": "()",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "stats"
+     },
+     {
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "base_dir"
@@ -539,6 +549,31 @@
         "default": "False",
         "kind": "KEYWORD_ONLY",
         "name": "by_group"
+       }
+      ]
+     }
+    },
+    "compute_stats": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "entry_id"
+       },
+       {
+        "default": "True",
+        "kind": "KEYWORD_ONLY",
+        "name": "resume"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "on_record"
        }
       ]
      }
@@ -7903,6 +7938,27 @@
     ]
    }
   },
+  "merge_partitions": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "pieces"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "drop_ghosts"
+     },
+     {
+      "default": "False",
+      "kind": "KEYWORD_ONLY",
+      "name": "return_report"
+     }
+    ]
+   }
+  },
   "mesh_boolean": {
    "kind": "function",
    "signature": {
@@ -9598,6 +9654,22 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "return_report"
+     }
+    ]
+   }
+  },
+  "provenance_to_prov": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "source"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "output"
      }
     ]
    }
@@ -13589,6 +13661,46 @@
      {
       "kind": "VAR_KEYWORD",
       "name": "kwargs"
+     }
+    ]
+   }
+  },
+  "write_ro_crate": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "directory"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "outputs"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "name"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "description"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "license"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "provenance"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "date_published"
      }
     ]
    }

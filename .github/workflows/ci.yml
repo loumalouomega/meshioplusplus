@@ -2776,6 +2776,51 @@ jobs:
         run: xvfb-run -a python -m pytest tests/python/test_paraview_plugin.py tests/python/test_pvd_paraview.py tests/python/test_paraview_payload.py tests/python/test_paraview_plugin_algorithms.py tests/python/test_lagrange_gmsh_order.py -v
 
   # --------------------------------------------------------------------------
+  # The Conduit Mesh Blueprint adapter (roadmap 10.1) against LLNL Conduit
+  # itself: Conduit's Python module is not on PyPI, so it comes from
+  # conda-forge. to_conduit/from_conduit are pure Python, so the source tree is
+  # imported as it stands (no build). MESHIOPLUSPLUS_REQUIRE_CONDUIT turns a
+  # missing module from a skip into a failure, so the job cannot pass by
+  # skipping.
+  # --------------------------------------------------------------------------
+  conduit:
+    name: Conduit Mesh Blueprint (blueprint.mesh.verify)
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: conduit
+          create-args: >-
+            -c conda-forge python=3.12 conduit numpy rich pytest cmake ninja cxx-compiler
+      - name: Blueprint tests against a real Conduit
+        env:
+          MESHIOPLUSPLUS_REQUIRE_CONDUIT: "1"
+          PYTHONPATH: src/python
+        run: python -m pytest tests/python/test_conduit.py -v
+      # The header-only C++ adapter (conduit_blueprint.hpp) against the same
+      # Conduit, on the NATIVE mesh backend (the Python build covers MESHIO).
+      # The configure fails the job if CMake does not find Conduit.
+      - name: Configure the C++ adapter test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DMESHIOPLUSPLUS_BUILD_TESTS=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+            -DMESHIOPLUSPLUS_MESH_BACKEND=NATIVE -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
+            -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
+          grep -q meshioplusplus_conduit_tests build/build.ninja
+      - name: C++ adapter tests against a real Conduit
+        run: |
+          cmake --build build --target meshioplusplus_conduit_tests
+          ./build/meshioplusplus_conduit_tests
+
+  # --------------------------------------------------------------------------
   # glTF output against the Khronos glTF-Validator (the `gltf-validator` npm
   # package, a JS build of the reference validator) and against trimesh, an
   # independent loader. The default `test` matrix runs test_gltf.py's decoding

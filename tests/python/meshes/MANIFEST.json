@@ -1316,6 +1316,141 @@
    "source": "https://github.com/FrontISTR/FrontISTR"
   },
   {
+   "path": "tests/python/meshes/fides/rectilinear.bp/data.0",
+   "bytes": 176,
+   "sha256": "27480f1f78dd26290b818150e3e7d728fcdf839ac25a95c8718edcc525d7c000",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/rectilinear.bp/md.0",
+   "bytes": 1528,
+   "sha256": "0ca6bfd706ca21df627af51e060880a6bb10ad1121e3029090eb6a7f6ecc221c",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/rectilinear.bp/md.idx",
+   "bytes": 146,
+   "sha256": "4156a4067474afa395f5fb64c8626e201a1d4838ad425aab5ed8f36f9d2cbec2",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/rectilinear.bp/mmd.0",
+   "bytes": 1376,
+   "sha256": "95c3d008ba26644cdca999e501982ee8192dae501dae99162fd9b25df5f449f0",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/rectilinear.reference.npz",
+   "bytes": 1538,
+   "sha256": "35c8753a1640aab44f73cb80ada840c6a479350e9de63511f93a496aa996da4c",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/uniform.bp/data.0",
+   "bytes": 192,
+   "sha256": "312512ddc27506d0e0d51782d2c9fc2de98517d241160f6d54e27b12697d7a59",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/uniform.bp/md.0",
+   "bytes": 2616,
+   "sha256": "2adfd9a1ee766a024350575e09e649b54507f0d303faddb2659708eff86bfbd9",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/uniform.bp/md.idx",
+   "bytes": 146,
+   "sha256": "33a0961c283b623dc9b9cba9260231ed8353cdf2eb13fcc2454e1e2d4ee3e347",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/uniform.bp/mmd.0",
+   "bytes": 1340,
+   "sha256": "ef9211b8852dcff8ec617cf83b6ce09d5647ea10d86df62b244cdaf4885cf350",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/uniform.reference.npz",
+   "bytes": 1538,
+   "sha256": "98f954ad2d5db92237a6cdd8409bf2aed7590dbe6de30c473e9e55f9dd625ce3",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/unstructured.bp/data.0",
+   "bytes": 384,
+   "sha256": "89042ce33ebdf60bf8667888bc355973ebe68fe866327a47e1bbd8bd5a45cb76",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/unstructured.bp/md.0",
+   "bytes": 3672,
+   "sha256": "4350e577372559c1e3d365b1f9ff9c42cebef25d79b5043195f0fed324a46e81",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/unstructured.bp/md.idx",
+   "bytes": 146,
+   "sha256": "e412129383cf8dee5450ab1373deec3edc4fb3c18be2f26cb923ee26d12a6d89",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/unstructured.bp/mmd.0",
+   "bytes": 2212,
+   "sha256": "21851ac5329c388e342479d7a07b91ab1b92027ff7b85ea9f608f51c239a1149",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
+   "path": "tests/python/meshes/fides/unstructured.reference.npz",
+   "bytes": 1868,
+   "sha256": "6c7bff760509d80a98d04039725328b6aab8d61378b6cbaa26cc4e52254a1e46",
+   "readme": "tests/python/meshes/fides/README.md",
+   "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+   "licence": "MIT",
+   "source": "tools/gen_fides_reference.py"
+  },
+  {
    "path": "tests/python/meshes/flac3d/flac3d_mesh_ex.f3grid",
    "bytes": 17428,
    "sha256": "5498167a42b956782c2b4c963126295fbccc69660ff07068a11ef1131c5ecf48",

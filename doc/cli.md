@@ -18,7 +18,7 @@ Convert a mesh file from one format to another.
 
 Every verb that reads a mesh reads it compressed too: `convert cube.msh.gz cube.vtu` strips `.gz`, `.bz2`, `.xz`, `.zst` or a single-member `.zip` to infer the format, in both CLIs ([compressed files](formats.md#compressed-files)).
 
-The Python CLI also reads URLs (`meshioplusplus convert https://example.org/cube.vtu cube.msh`, `s3://...`) with the optional fsspec; the native CLI reads local paths ([remote files](formats.md#remote-files)).
+The Python CLI also reads URLs (`meshioplusplus convert https://example.org/cube.vtu cube.msh`, `s3://...`) with the optional fsspec; the native CLI reads local paths, by decision ([remote files](formats.md#remote-files)).
 
 ```
 meshioplusplus convert [options] INFILE OUTFILE
@@ -566,6 +566,29 @@ Prints a summary of points/cells in and out (and points welded, with `--weld`) u
 meshioplusplus merge a.vtu b.vtu merged.vtu
 meshioplusplus merge a.vtu b.vtu c.vtu merged.vtu --weld --atol 1e-6
 meshioplusplus merge a.vtu b.vtu merged.vtu --data-policy fill
+```
+
+---
+
+## meshioplusplus merge-partitions
+
+Merge the pieces of one decomposition back into one mesh (see [merge partitions](/merge_partitions)): each piece's halo is dropped and the owned cells are merged by `global:node_id` / `global:cell_id`, or by the pieces' `partition:original_*` ids.
+
+```
+meshioplusplus merge-partitions [options] PIECE... OUTFILE
+```
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--input-format FORMAT` | `-i` | Force input format (applied to every piece) |
+| `--output-format FORMAT` | `-o` | Force output format |
+| `--keep-ghosts` | | Keep each piece's halo (each shared cell still comes out once) |
+| `--quiet` | `-q` | Do not print the summary |
+
+Prints the pieces merged, the ghost cells dropped and the points and cells out unless `--quiet` is given.
+
+```sh
+meshioplusplus merge-partitions p0.vtu p1.vtu p2.vtu p3.vtu serial.vtu
 ```
 
 ---

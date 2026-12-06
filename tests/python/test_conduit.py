@@ -2,9 +2,12 @@
 
 Every test but the last runs on a plain nested dict of the Blueprint's paths,
 which ``to_conduit``/``from_conduit`` accept as they accept a ``conduit.Node``;
-the last checks a real node with ``conduit.blueprint.mesh.verify`` when Conduit's
-Python module is installed (it is not on PyPI).
+the ``real`` ones check nodes with ``conduit.blueprint.mesh.verify`` when Conduit's
+Python module is installed (it is not on PyPI: CI's ``conduit`` job takes it from
+conda-forge).
 """
+
+import os
 
 import numpy as np
 import pytest
@@ -199,13 +202,126 @@ def test_missing_conduit_is_a_named_error(monkeypatch):
         mio.to_conduit(_mixed())
 
 
+def _real_conduit():
+    """LLNL Conduit's module, or a skip -- a failure under
+    ``MESHIOPLUSPLUS_REQUIRE_CONDUIT=1`` (CI's ``conduit`` job)."""
+    try:
+        import conduit
+        import conduit.blueprint  # noqa: F401 - the attribute path below
+
+        if not hasattr(conduit, "Node"):
+            raise ImportError("the 'conduit' module installed is not LLNL Conduit")
+    except ImportError as exc:
+        if os.environ.get("MESHIOPLUSPLUS_REQUIRE_CONDUIT") == "1":
+            pytest.fail(f"MESHIOPLUSPLUS_REQUIRE_CONDUIT=1 but {exc}")
+        pytest.skip(str(exc))
+    return conduit
+
+
+def _verify(conduit, node):
+    info = conduit.Node()
+    ok = conduit.blueprint.mesh.verify(node, info)
+    assert ok, info.to_yaml()
+
+
+_POINTS = np.array(
+    [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [1.0, 1.0, 1.0],
+        [0.0, 1.0, 1.0],
+    ]
+)
+_ONE_CELL = {
+    "vertex": [[0]],
+    "line": [[0, 1]],
+    "triangle": [[0, 1, 2]],
+    "quad": [[0, 1, 2, 3]],
+    "tetra": [[0, 1, 2, 4]],
+    "hexahedron": [list(range(8))],
+    "wedge": [[0, 1, 2, 4, 5, 6]],
+    "pyramid": [[0, 1, 2, 3, 4]],
+}
+
+
+# Roadmap 10.1: every shape the adapter writes, checked by Conduit's own verify
+# (Conduit's Python module comes from conda-forge, not PyPI: the `conduit` job of
+# ci.yml installs it).
+@pytest.mark.parametrize("cell_type", sorted(_ONE_CELL))
+def test_a_real_node_verifies_for_every_linear_shape(cell_type):
+    conduit = _real_conduit()
+    mesh = mio.Mesh(
+        _POINTS,
+        [(cell_type, np.array(_ONE_CELL[cell_type]))],
+        point_data={"T": np.arange(8.0)},
+        cell_data={"p": [np.array([1.0])]},
+    )
+    node = mio.to_conduit(mesh)
+    _verify(conduit, node)
+    _same(mesh, mio.from_conduit(node))
+
+
 def test_a_real_node_verifies():
-    conduit = pytest.importorskip("conduit")
-    blueprint = pytest.importorskip("conduit.blueprint")
-    if not hasattr(conduit, "Node"):
-        pytest.skip("the 'conduit' module installed is not LLNL Conduit")
+    conduit = _real_conduit()
     mesh = _mixed()
     node = mio.to_conduit(mesh)
-    info = conduit.Node()
-    assert blueprint.mesh.verify(node, info), info.to_yaml()
+    _verify(conduit, node)
     _same(mesh, mio.from_conduit(node))
+
+
+def test_real_polygonal_and_polyhedral_nodes_verify():
+    conduit = _real_conduit()
+    points = np.array(
+        [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0.5, 1.5, 0], [0, 0, 1]], float
+    )
+    polygons = mio.Mesh(
+        points, [("polygon", [np.array([0, 1, 2, 4, 3]), np.array([0, 2, 3])])]
+    )
+    _verify(conduit, mio.to_conduit(polygons))
+    tet_faces = [[0, 2, 1], [0, 1, 5], [1, 2, 5], [2, 0, 5]]
+    poly = mio.Mesh(points, [("polyhedron4", [[np.array(f) for f in tet_faces]])])
+    node = mio.to_conduit(poly)
+    _verify(conduit, node)
+    back = mio.from_conduit(node)
+    assert [[list(f) for f in c] for c in back.cells[0].data] == [tet_faces]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["uniform", "rectilinear", "structured", "tris", "quads", "tets", "hexs", "mixed"],
+)
+def test_conduits_own_braid_examples_read(kind):
+    """Conduit's example meshes (``blueprint.mesh.examples.braid``) read, with
+    every cell and point of the grid."""
+    conduit = _real_conduit()
+    import conduit.blueprint.mesh.examples as examples
+
+    dims = (
+        (3, 3, 3)
+        if kind in ("uniform", "rectilinear", "structured", "tets", "hexs", "mixed")
+        else (3, 3, 0)
+    )
+    node = conduit.Node()
+    examples.braid(kind, dims[0], dims[1], dims[2], node)
+    _verify(conduit, node)
+    mesh = mio.from_conduit(node)
+    assert len(mesh.points) == np.prod([d for d in dims if d])
+    assert sum(len(c.data) for c in mesh.cells) > 0
+    # And back: what was read writes a node Conduit accepts.
+    _verify(conduit, mio.to_conduit(mesh))
+
+
+def test_a_list_of_domains_reads_as_its_first_domain():
+    """Ascent's ``ascent_data()`` is a list node: unnamed children, one per domain."""
+    conduit = _real_conduit()
+    mesh = _mixed()
+    domain = mio.to_conduit(mesh)
+    listed = conduit.Node()
+    listed.append().set(domain)
+    back = mio.from_conduit(listed)
+    assert np.array_equal(back.points, mesh.points)
+    assert [c.type for c in back.cells] == [c.type for c in mesh.cells]

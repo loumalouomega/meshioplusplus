@@ -53,3 +53,21 @@ def test_generic_io(tmp_path):
     meshioplusplus.write(p, mesh)
     out = meshioplusplus.read(p)
     assert np.allclose(out.point_data["temp"], [10.0, 20.0, 30.0])
+
+
+def test_a_row_that_is_not_numbers_is_refused_by_both_engines(tmp_path):
+    path = tmp_path / "junk.dex"
+    path.write_text(
+        "# NAME = PIECE FORMULA = T\nNB_REAL = 1 NB_COMP = 1 NB_POINT = 2 #\n"
+        "0 0 0 1\nabc 1 0 2\n"
+    )
+    with pytest.raises(meshioplusplus.ReadError, match="line 4"):
+        dex_py.read(str(path))
+    with pytest.raises(meshioplusplus.ReadError, match="line 4"):
+        meshioplusplus._core.dex_read(str(path))
+    # nan and inf are numbers, as the writers emit them.
+    path.write_text(
+        "# NAME = PIECE FORMULA = T\nNB_REAL = 1 NB_COMP = 1 NB_POINT = 1 #\n"
+        "0 0 0 nan\n"
+    )
+    assert np.isnan(meshioplusplus._core.dex_read(str(path)).point_data["T"][0])

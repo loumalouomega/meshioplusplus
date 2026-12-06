@@ -194,6 +194,8 @@ tests/python/meshes/cad_json/*.json -filter -diff -merge -text
 # files, committed directly (see their READMEs).
 tests/python/meshes/vtx/*.bp/** binary
 tests/python/meshes/vtx/*.npz binary
+tests/python/meshes/fides/*.bp/** binary
+tests/python/meshes/fides/*.npz binary
 tests/python/meshes/szplt/*.szplt binary
 
 # Reference fixtures are compared byte for byte (tests/python/meshes/MANIFEST.json):

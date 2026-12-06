@@ -102,6 +102,7 @@
 #include "meshioplusplus/operations/interpolate.hpp"
 #include "meshioplusplus/operations/isosurface.hpp"
 #include "meshioplusplus/operations/merge.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/operations/mirror.hpp"
 #include "meshioplusplus/operations/feature_edges.hpp"
 #include "meshioplusplus/operations/flip_normals.hpp"
@@ -987,6 +988,25 @@ int main(int argc, char** argv) {
                     pD->Arrays(piece.mCellMaps);
                 }
         });
+        if (wanted("merge_partitions")) {
+            // merge_partitions (roadmap 10.4): a ghosted 8-way decomposition of
+            // the volume, cut once outside the timed body, put back together.
+            mio::PartitionOptions po;
+            po.mNParts = 8;
+            po.mGhostLayers = 1;
+            po.mRecordIds = true;
+            const mio::PartitionResult parts = mio::partition(volume, po);
+            row("merge_partitions", [&](MeshDigest* pD) {
+                std::vector<const Mesh*> pieces;
+                pieces.reserve(parts.mPieces.size());
+                for (const auto& piece : parts.mPieces)
+                    pieces.push_back(&piece.mMesh);
+                auto r = mio::merge_partitions(pieces);
+                of(pD, r.mMesh);
+                if (pD)
+                    pD->U64(static_cast<std::uint64_t>(r.mNumGhostCells));
+            });
+        }
         const auto reorder_row = [&](const char* pOp, mio::ReorderMethod method) {
             row(pOp, [&, method](MeshDigest* pD) {
                 auto r = mio::reorder(volume, method);

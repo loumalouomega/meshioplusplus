@@ -729,6 +729,28 @@ TEST(CApi, Merge) {
     mio_mesh_free(b);
 }
 
+TEST(CApi, MergePartitions) {
+    // Two copies of the same piece with no global ids merge by identity ids:
+    // the point and cell ids coincide, so the result is the piece once.
+    mio_mesh* a = build_tet_mesh();  // 5 points, 2 tetra
+    mio_mesh* b = build_tet_mesh();
+    const mio_mesh* pieces[2] = {a, b};
+    int64_t ghosts = -1;
+    mio_mesh* merged = mio_merge_partitions(pieces, 2, /*drop_ghosts=*/1, &ghosts);
+    ASSERT_NE(merged, nullptr) << mio_last_error();
+    EXPECT_EQ(mio_mesh_num_points(merged), 5);
+    EXPECT_EQ(ghosts, 0);
+    mio_mesh_free(merged);
+
+    EXPECT_EQ(mio_merge_partitions(nullptr, 2, 1, nullptr), nullptr);
+    EXPECT_EQ(mio_merge_partitions(pieces, 0, 1, nullptr), nullptr);
+    const mio_mesh* with_null[2] = {a, nullptr};
+    EXPECT_EQ(mio_merge_partitions(with_null, 2, 1, nullptr), nullptr);
+
+    mio_mesh_free(a);
+    mio_mesh_free(b);
+}
+
 TEST(CApi, Interpolate) {
     // Source: two points on the x-axis carrying a scalar field.
     mio_mesh* src = mio_mesh_create();

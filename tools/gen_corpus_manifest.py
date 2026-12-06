@@ -145,6 +145,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "https://github.com/FrontISTR/FrontISTR",
         "third_party": True,
     },
+    "tests/python/meshes/fides": {
+        "producer": "tools/gen_fides_reference.py (ParaView 6.0.1 FidesWriter, ADIOS2 2.10)",
+        "licence": "MIT",
+        "source": "tools/gen_fides_reference.py",
+        "third_party": False,
+    },
     "tests/python/meshes/flac3d": {
         "producer": "FLAC3D / meshio++ test fixtures",
         "licence": "MIT",

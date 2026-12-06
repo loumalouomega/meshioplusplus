@@ -15,6 +15,7 @@
 \alias{mio_estimate_error}
 \alias{mio_isosurface}
 \alias{mio_merge}
+\alias{mio_merge_partitions}
 \alias{mio_interpolate}
 \alias{mio_conservative_interpolate}
 \alias{mio_undo_green}
@@ -110,6 +111,8 @@ mio_merge(
   data_policy = "intersection",
   drop_duplicate_cells = FALSE
 )
+
+mio_merge_partitions(pieces, drop_ghosts = TRUE)
 
 mio_interpolate(
   source,
@@ -304,6 +307,10 @@ cells, or the Doerfler bulk fraction theta in \code{(0, 1]}. Ignored for
 failing.}
 
 \item{meshes}{A list of \code{mio_mesh} objects.}
+
+\item{pieces}{A list of \code{mio_mesh} pieces of one decomposition, in piece order (\code{mio_merge_partitions}).}
+
+\item{drop_ghosts}{Drop each piece's halo (\code{partition:ghost} > 0, or the vtkGhostType DUPLICATECELL bit) before merging.}
 
 \item{source_tag}{Add an integer \code{source_mesh_id} cell-data array.}
 

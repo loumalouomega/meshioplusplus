@@ -179,6 +179,20 @@ Read-back deliberately returns the block's lines as found, plus a `recognised` f
 
 Nothing carries a read block into a write: writers render from the live record only. That is what makes [round-trip safety](#round-trip-safety) structural rather than a rule each writer must remember — converting a file through N provenance-opted-in steps leaves one block, not N, and the first file's source never leaks into the second.
 
+## Exporting to W3C PROV and RO-Crate
+
+Two Python functions turn a block into the standard vocabularies a reviewer or a data repository asks for. Both read the block back from a written file (or take a live `Record`), so they work on any file meshio++ wrote with provenance on, from any surface.
+
+```python
+doc = mio.provenance_to_prov("bracket.vtu")          # a PROV-JSON dict
+mio.write_ro_crate("results/", ["bracket.vtu"],     # results/ro-crate-metadata.json
+                   name="Bracket study", license="CC-BY-4.0")
+```
+
+`provenance_to_prov(source, *, output=None)` gives a [PROV-JSON](https://www.w3.org/submissions/prov-json/) document: the input file as the entity `mio:input` (its path, format and SHA-256 when it can be read), the written file as `mio:output` (its format, encoding and codec), one activity per recorded operation (`mio:operation1`, ... with the operation string) and the write itself (`mio:write`, ending at the block's timestamp), and meshio++ as a `prov:SoftwareAgent` with its version, tied together by `used`, `wasGeneratedBy`, `wasInformedBy`, `wasAssociatedWith` and `wasDerivedFrom`. A record with no source has only the output. The document parses with the `prov` package's PROV-JSON reader.
+
+`write_ro_crate(directory, outputs, *, name=None, description=None, license=None, provenance=True, date_published=None)` writes an [RO-Crate 1.1](https://www.researchobject.org/ro-crate/1.1/) `ro-crate-metadata.json` in `directory`: each output (which must lie inside it) as a `File` with its format, size and SHA-256. With `provenance=True` each output whose block names a source also gets `<output>.prov.json` beside it and a `CreateAction` whose `object` is the source (a `File` when it is inside the crate, a contextual entity otherwise), whose `result` is the output, and whose `instrument` is meshio++ as a `SoftwareApplication`. The crate passes `rocrate-validator`'s RO-Crate 1.1 checks at the `REQUIRED` level. The MCP server exposes both (`provenance_prov`, `ro_crate`); the other surfaces read the block with the entry points below and can hand the file to the Python function.
+
 ## Language surfaces
 
 | Surface | Entry points |

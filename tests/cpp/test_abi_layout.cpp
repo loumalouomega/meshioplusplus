@@ -106,6 +106,8 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/operations/refine.hpp"
+#include "meshioplusplus/mesh_view.hpp"
+#include "meshioplusplus/result.hpp"
 #include "meshioplusplus/operations/mmg.hpp"
 #include "meshioplusplus/operations/remesh.hpp"
 #include "meshioplusplus/operations/remesh_volume.hpp"
@@ -187,6 +189,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/critical_points.hpp"
 #include "meshioplusplus/operations/transfer_operator.hpp"
 #include "meshioplusplus/operations/spectral_descriptors.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 
 namespace {
 
@@ -223,6 +226,13 @@ namespace {
 
 MIO_ABI_LAYOUT(meshioplusplus::NDArray, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::Region, 120, 8);
+// Errors as values and mesh views (roadmap 11.1-11.3): new types, pinned from
+// the start. Error: the uint8 code padded to 8, two std::strings, an int64.
+MIO_ABI_LAYOUT(meshioplusplus::Error, 80, 8);
+MIO_ABI_LAYOUT(meshioplusplus::Strided2D<double>, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::ArrayView, 8, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CellBlockView, 8, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MeshView, 8, 8);
 MIO_ABI_LAYOUT(meshioplusplus::ReadOptions, 72, 8);
 // ReadOptions::mGhosts (v15.0.0, ABI 15) was appended into the tail padding
 // after `mPieceSet`: `sizeof` did NOT move, so the pin above -- and the four
@@ -965,6 +975,9 @@ MIO_ABI_LAYOUT(meshioplusplus::ChangeBasisOptions, 8, 4);
 MIO_ABI_LAYOUT(meshioplusplus::CriticalPointsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TransferOperatorOptions, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SpectralDescriptorsOptions, 88, 8);
+// merge_partitions (roadmap 10.4); the result holds a Mesh, whose size is the
+// backend's (pinned below), so only the options are pinned.
+MIO_ABI_LAYOUT(meshioplusplus::MergePartitionsOptions, 1, 1);
 
 // --- The mesh itself, which IS the backend ----------------------------------
 // Each backend gets its own line because Mesh is a different type per backend;

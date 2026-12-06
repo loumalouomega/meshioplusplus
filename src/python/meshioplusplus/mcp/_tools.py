@@ -154,6 +154,7 @@ from .. import match_periodic_nodes
 from .. import measure as _measure_op
 from .. import (
     merge,
+    merge_partitions,
     mesh_boolean,
     mesh_cad_surface,
     mesh_domain,
@@ -6715,6 +6716,25 @@ def tool_merge(
     return _result(_store(out, output_path, output_format), out)
 
 
+def tool_merge_partitions(
+    input_paths,
+    output_path,
+    input_format=None,
+    output_format=None,
+    drop_ghosts=True,
+):
+    """Merge the pieces of one decomposition back into one mesh: each piece's
+    halo is dropped (unless drop_ghosts is false) and the owned cells are merged
+    by global ids. Returns num_pieces/num_ghost_cells alongside the summary."""
+    if not input_paths:
+        raise ValueError(
+            "meshio++: mcp: merge_partitions needs at least one input path"
+        )
+    pieces = [_load(p, input_format) for p in input_paths]
+    out, report = merge_partitions(pieces, drop_ghosts=drop_ghosts, return_report=True)
+    return _result(_store(out, output_path, output_format), out, **report)
+
+
 def tool_split(
     input_path,
     input_format=None,
@@ -7629,13 +7649,15 @@ def tool_dataset_add(
     render_thumbnail=False,
     thumbnail_width=256,
     thumbnail_height=192,
+    stats=False,
 ):
     """Add a case to a dataset manifest (created if absent).
 
     Same input shape as the `sequence` tool: exactly one of input_pattern (a
     sandboxed glob) or input_paths. The source is validated (expanded once)
     and stored relative to the manifest's directory, which is the manifest's
-    resolution anchor.
+    resolution anchor. stats=True records per-file statistics
+    (`DatasetManifest.compute_stats`).
     """
     if (input_pattern is None) == (input_paths is None):
         raise ValueError(
@@ -7684,11 +7706,16 @@ def tool_dataset_add(
             thumbnail_height,
         )
     manifest.save(resolved_manifest)
+    if stats:
+        _sandbox_entry_paths(manifest[entry.id])
+        manifest.compute_stats(entry.id)
+        manifest.save(resolved_manifest)
     return _json_safe(
         {
             "manifest_path": resolved_manifest,
             "entry_id": entry.id,
             "thumbnail": manifest[entry.id].thumbnail,
+            "num_measured": len(manifest[entry.id].stats),
             "num_steps": len(entry.entries()),
             "num_target_steps": len(entry.target_entries()) if entry.target else None,
             "num_entries": len(manifest),
@@ -7741,6 +7768,7 @@ def tool_dataset_update(
     thumbnail_step=0,
     thumbnail_width=256,
     thumbnail_height=192,
+    stats=False,
 ):
     """Curate a manifest: set splits (or assign by fractions), tag, annotate.
 
@@ -7750,7 +7778,8 @@ def tool_dataset_update(
     metadata/drop_metadata need exactly one selected entry. thumbnail (a PNG
     under the manifest's directory; "none" clears it, one entry) or
     render_thumbnail (draw each selected entry's step thumbnail_step) record
-    a picture of the case.
+    a picture of the case. stats=True measures each selected entry's files
+    (`DatasetManifest.compute_stats`), skipping those already measured.
     """
     manifest, resolved_manifest = _load_manifest(manifest_path)
     ids = "all" if all_entries else list(entry_ids or ())
@@ -7787,12 +7816,69 @@ def tool_dataset_update(
             thumbnail_width,
             thumbnail_height,
         )
+    if stats:
+        if not ids:
+            raise ValueError("meshio++: mcp: stats needs entry_ids or all_entries")
+        for entry_id in manifest.ids() if ids == "all" else ids:
+            _sandbox_entry_paths(manifest[entry_id])
+            manifest.compute_stats(entry_id)
     manifest.save(resolved_manifest)
     return _json_safe(
         {
             "manifest_path": resolved_manifest,
             "num_entries": len(manifest),
             "splits": {str(k): v for k, v in manifest.splits().items()},
+        }
+    )
+
+
+def tool_provenance_prov(input_path, output_path=None):
+    """The provenance block a file carries, as a W3C PROV-JSON document.
+
+    output_path, when given, also writes the document there (JSON).
+    """
+    from .._prov_export import provenance_to_prov
+
+    src = _resolve(input_path, must_exist=True)
+    doc = provenance_to_prov(src)
+    written = None
+    if output_path is not None:
+        written = _resolve(output_path, for_write=True)
+        with open(written, "w", encoding="utf-8") as f:
+            json.dump(doc, f, indent=2, sort_keys=True)
+            f.write("\n")
+    return _json_safe({"input_path": src, "output_path": written, "prov": doc})
+
+
+def tool_ro_crate(
+    directory, outputs, name=None, description=None, license=None, provenance=True
+):
+    """Describe output files as an RO-Crate (ro-crate-metadata.json).
+
+    Every output must lie inside directory; with provenance=True each output
+    whose block names a source also gets a CreateAction and a PROV-JSON file.
+    """
+    from .._prov_export import write_ro_crate
+
+    root = _resolve(directory, for_write=True)
+    paths = [_resolve(os.path.join(root, str(o)), must_exist=True) for o in outputs]
+    out = write_ro_crate(
+        root,
+        paths,
+        name=name,
+        description=description,
+        license=license,
+        provenance=provenance,
+    )
+    with open(out, encoding="utf-8") as f:
+        doc = json.load(f)
+    return _json_safe(
+        {
+            "metadata_path": out,
+            "num_files": sum(1 for e in doc["@graph"] if e.get("@type") == "File"),
+            "num_actions": sum(
+                1 for e in doc["@graph"] if e.get("@type") == "CreateAction"
+            ),
         }
     )
 
@@ -9657,6 +9743,14 @@ TOOL_REGISTRY = OrderedDict(
         ),
         ("smooth", {"fn": tool_smooth, "wraps": ("smooth",), "gated": None}),
         ("merge", {"fn": tool_merge, "wraps": ("merge",), "gated": None}),
+        (
+            "merge_partitions",
+            {
+                "fn": tool_merge_partitions,
+                "wraps": ("merge_partitions",),
+                "gated": None,
+            },
+        ),
         ("split", {"fn": tool_split, "wraps": ("split",), "gated": None}),
         ("partition", {"fn": tool_partition, "wraps": ("partition",), "gated": None}),
         (
@@ -9717,6 +9811,18 @@ TOOL_REGISTRY = OrderedDict(
         (
             "dataset_add",
             {"fn": tool_dataset_add, "wraps": ("DatasetManifest",), "gated": None},
+        ),
+        (
+            "provenance_prov",
+            {
+                "fn": tool_provenance_prov,
+                "wraps": ("provenance_to_prov",),
+                "gated": None,
+            },
+        ),
+        (
+            "ro_crate",
+            {"fn": tool_ro_crate, "wraps": ("write_ro_crate",), "gated": None},
         ),
         (
             "dataset_list",

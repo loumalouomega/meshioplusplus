@@ -1246,6 +1246,38 @@ def test_merge(mesh_file, tmp_path):
         _tools.tool_merge([mesh_file], str(tmp_path / "m2.vtu"))
 
 
+def test_merge_partitions_reassembles_a_ghosted_partition(tmp_path):
+    import meshioplusplus as mio
+    from meshioplusplus import partition
+
+    grid = mio.Mesh(
+        np.array([[x, y, 0.0] for y in range(4) for x in range(4)], dtype=float),
+        [
+            (
+                "quad",
+                np.array(
+                    [
+                        [y * 4 + x, y * 4 + x + 1, y * 4 + x + 5, y * 4 + x + 4]
+                        for y in range(3)
+                        for x in range(3)
+                    ]
+                ),
+            )
+        ],
+    )
+    paths = []
+    for i, piece in enumerate(
+        partition(grid, 2, method="sfc", record_ids=True, ghost_layers=1)
+    ):
+        paths.append(str(tmp_path / f"p{i}.vtu"))
+        mio.write(paths[-1], piece)
+    out = _dump(_tools.tool_merge_partitions(paths, str(tmp_path / "all.vtu")))
+    assert out["num_points"] == 16 and out["num_cells"] == 9
+    assert out["num_pieces"] == 2 and out["num_ghost_cells"] > 0
+    with pytest.raises(ValueError, match="at least one"):
+        _tools.tool_merge_partitions([], str(tmp_path / "x.vtu"))
+
+
 def test_partition_writes_nparts_files(mesh_file, tmp_path):
     out_dir = str(tmp_path / "parts")
     out = _dump(_tools.tool_partition(mesh_file, 2, method="sfc", output_dir=out_dir))
@@ -4615,3 +4647,51 @@ def test_server_lists_the_workflow_prompts():
     prompts = _run(server.list_prompts())
     names = sorted(p.name for p in prompts)
     assert names == ["measure_scan", "reverse_engineer_scan"]
+
+
+def test_dataset_stats_through_the_tools(tmp_path, monkeypatch):
+    _case_files(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    manifest = str(tmp_path / "m.json")
+    out = _dump(
+        _tools.tool_dataset_add(
+            manifest, input_pattern="cases/case_*.vtu", entry_id="sweep", stats=True
+        )
+    )
+    assert out["num_measured"] == 3
+    doc = json.loads(open(manifest, encoding="utf-8").read())
+    assert [r["Path"] for r in doc["Entries"][0]["Stats"]] == [
+        f"cases/case_{i}.vtu" for i in range(3)
+    ]
+    _dump(
+        _tools.tool_dataset_add(
+            manifest, input_paths=["cases/case_0.vtu"], entry_id="one"
+        )
+    )
+    _dump(_tools.tool_dataset_update(manifest, entry_ids=["one"], stats=True))
+    doc = json.loads(open(manifest, encoding="utf-8").read())
+    assert len(doc["Entries"][1]["Stats"]) == 1
+    with pytest.raises(ValueError, match="stats needs"):
+        _tools.tool_dataset_update(manifest, stats=True)
+
+
+def test_provenance_and_ro_crate_tools(tmp_path, monkeypatch):
+    from meshioplusplus import _provenance
+
+    monkeypatch.chdir(tmp_path)
+    meshioplusplus.write("in.vtu", _mixed_mesh())
+    with _provenance.scope(_provenance.Mode.BEST_EFFORT):
+        _provenance.set_source("in.vtu", "vtu")
+        meshioplusplus.write("out.vtu", meshioplusplus.read("in.vtu"))
+    out = _dump(_tools.tool_provenance_prov("out.vtu", output_path="out.prov.json"))
+    assert out["prov"]["entity"]["mio:input"]["mio:format"] == "vtu"
+    assert json.loads(open("out.prov.json", encoding="utf-8").read()) == out["prov"]
+
+    out = _dump(_tools.tool_ro_crate(".", ["out.vtu"], name="run"))
+    assert out["num_actions"] == 1
+    # out.vtu, its PROV file and the source it names
+    assert out["num_files"] == 3
+    _tools.set_root(str(tmp_path / "jail"))
+    (tmp_path / "jail").mkdir()
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_ro_crate(".", ["../out.vtu"])

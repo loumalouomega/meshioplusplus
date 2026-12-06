@@ -124,8 +124,28 @@ Mesh read_dex(const std::string& rPath) {
     for (std::size_t i = body_start; i < lines.size(); ++i) {
         detail::split_blanks(lines[i], tokens);
         std::vector<double> r;
-        for (const auto token : tokens)
+        for (const auto token : tokens) {
+            // The numeric prefix is lenient (`1.5e3,` reads), but a token that
+            // does not start like a number is not a DEX row: refused, as the
+            // Python twin's float() refuses it, rather than read as 0.
+            // `nan` and `inf` (signed or not) are what the writers emit for those.
+            const std::string_view body =
+                token.front() == '-' || token.front() == '+' ? token.substr(1) : token;
+            const char lead = body.empty() ? '\0' : body.front();
+            const auto starts_with_ci = [&body](std::string_view Word) {
+                if (body.size() < Word.size())
+                    return false;
+                for (std::size_t k = 0; k < Word.size(); ++k)
+                    if ((body[k] | 0x20) != Word[k])
+                        return false;
+                return true;
+            };
+            const bool special = starts_with_ci("nan") || starts_with_ci("inf");
+            if (!((lead >= '0' && lead <= '9') || lead == '.' || special))
+                throw ReadError("DEX: line " + std::to_string(i + 1) +
+                                ": not a number: " + std::string(token.substr(0, 32)));
             r.push_back(dex_real_token(token));
+        }
         if (!r.empty())
             rows.push_back(std::move(r));
         if (npoint && rows.size() >= npoint)

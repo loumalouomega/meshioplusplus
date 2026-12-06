@@ -2400,6 +2400,18 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
          ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/test_c_api.cpp
          ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/test_quick_offset_decimate.cpp)
   endif()
+  # The header-only Conduit Blueprint adapter (roadmap 10.1) is tested against
+  # LLNL Conduit when CMake finds it (Conduit_DIR or CMAKE_PREFIX_PATH); its
+  # test lives in tests/cpp/conduit/, outside the glob above.
+  find_package(Conduit CONFIG QUIET)
+  if(TARGET conduit::conduit AND TARGET conduit_blueprint)
+    add_executable(meshioplusplus_conduit_tests tests/cpp/conduit/test_conduit_blueprint.cpp)
+    target_link_libraries(meshioplusplus_conduit_tests
+                          PRIVATE meshioplusplus_core_obj GTest::gtest_main conduit::conduit
+                                  conduit_blueprint)
+    add_test(NAME meshioplusplus_conduit_tests COMMAND meshioplusplus_conduit_tests)
+    message(STATUS "meshio++: Conduit ${Conduit_VERSION} found; building the Blueprint adapter test")
+  endif()
   add_executable(meshioplusplus_tests ${MESHIOPLUSPLUS_TEST_SOURCES})
   target_include_directories(meshioplusplus_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp)
   # The Polyscope payload builder is CLI-side but deliberately Polyscope-free,

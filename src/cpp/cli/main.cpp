@@ -94,6 +94,7 @@
 #include "meshioplusplus/operations/diff.hpp"
 #include "meshioplusplus/operations/interpolate.hpp"
 #include "meshioplusplus/operations/merge.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/operations/isosurface.hpp"
 #include "meshioplusplus/operations/voxelize.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
@@ -10971,6 +10972,37 @@ int cmd_diff(const std::vector<std::string>& rArgs) {
     return equal ? 0 : 1;
 }
 
+// `merge-partitions PIECE... OUTFILE` (roadmap 10.4): the pieces of one
+// decomposition, halos dropped, merged back by global ids.
+int cmd_merge_partitions(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"keep-ghosts", {}, false}, {"quiet", {"-q"}, false}}}));
+    if (p.positionals.size() < 2)
+        throw std::runtime_error(
+            "merge-partitions: need at least one piece and an output file "
+            "(e.g. `meshioplusplus merge-partitions p0.vtu p1.vtu out.vtu`)");
+    const std::string in_fmt = opt_value(p, "input-format");
+    std::vector<Mesh> pieces;
+    pieces.reserve(p.positionals.size() - 1);
+    for (std::size_t i = 0; i + 1 < p.positionals.size(); ++i)
+        pieces.push_back(read_mesh_cli(p.positionals[i], in_fmt));
+    std::vector<const Mesh*> ptrs;
+    ptrs.reserve(pieces.size());
+    for (const Mesh& m : pieces)
+        ptrs.push_back(&m);
+    meshioplusplus::MergePartitionsOptions options;
+    options.mDropGhosts = !has_flag(p, "keep-ghosts");
+    meshioplusplus::MergePartitionsResult result = meshioplusplus::merge_partitions(ptrs, options);
+    if (!has_flag(p, "quiet")) {
+        std::cout << "merged " << result.mNumPieces << " piece(s), dropping "
+                  << result.mNumGhostCells << " ghost cell(s)\n";
+        std::cout << "  points out: " << result.mMesh.NumPoints() << "\n";
+        std::cout << "  cells out:  " << total_cells(result.mMesh) << "\n";
+    }
+    write_mesh_cli(p.positionals.back(), result.mMesh, opt_value(p, "output-format"));
+    return 0;
+}
+
 int cmd_merge(const std::vector<std::string>& rArgs) {
     auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
                                          {{"atol", {}, true},
@@ -11281,6 +11313,9 @@ const CliVerb kCliVerbs[] = {
     {"diff", nullptr, "  diff                    Compare two meshes (nonzero exit if different)\n",
      &cmd_diff},
     {"merge", nullptr, "  merge                   Merge two or more meshes into one\n", &cmd_merge},
+    {"merge-partitions", nullptr,
+     "  merge-partitions        Merge the pieces of a decomposition back into one mesh\n",
+     &cmd_merge_partitions},
     {"transform", nullptr,
      "  transform               Affine transform (translate/scale/rotate/matrix/units)\n",
      &cmd_transform},

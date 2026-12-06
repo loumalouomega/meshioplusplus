@@ -1383,6 +1383,15 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
     return meta;
 }
 
+std::string registry_unknown_format_message(const std::string& rFormat, bool ForWrite) {
+    std::string msg = ForWrite
+                          ? "meshio++: unknown, read-only, or unsupported format '" + rFormat + "'"
+                          : "meshio++: unknown or unsupported format '" + rFormat + "'";
+    if (const char* dep = registry_compiled_out(rFormat))
+        msg += " (this build has no " + std::string(dep) + " support)";
+    return msg;
+}
+
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||

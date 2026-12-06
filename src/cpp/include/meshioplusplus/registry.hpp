@@ -116,6 +116,14 @@ MESHIOPLUSPLUS_API std::string resolve_write_format(const std::string& rPath,
 MESHIOPLUSPLUS_API const char* registry_compiled_out(const std::string& rFormat);
 
 /**
+ * @brief The message every binding gives for a format name no reader (or, with
+ *        @p ForWrite, no writer) takes, naming the missing dependency when the
+ *        format was compiled out (`registry_compiled_out`). Roadmap 11.1.
+ */
+MESHIOPLUSPLUS_API std::string registry_unknown_format_message(const std::string& rFormat,
+                                                               bool ForWrite);
+
+/**
  * @name Selective reads and metadata
  *
  * These tables are deliberately **sparse**: only formats with a native

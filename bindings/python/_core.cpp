@@ -238,6 +238,7 @@
 #include "meshioplusplus/operations/diff.hpp"
 #include "meshioplusplus/operations/interpolate.hpp"
 #include "meshioplusplus/operations/merge.hpp"
+#include "meshioplusplus/operations/merge_partitions.hpp"
 #include "meshioplusplus/operations/partition.hpp"
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
@@ -2900,6 +2901,37 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("meshes"), py::arg("weld") = false, py::arg("atol") = 1e-8,
         py::arg("source_tag") = true, py::arg("data_policy") = "intersection",
         py::arg("drop_duplicate_cells") = false);
+
+    // The pieces of a decomposition merged back by global id, halo dropped
+    // (roadmap 10.4). See operations/merge_partitions.hpp.
+    m.def(
+        "merge_partitions",
+        [](py::sequence pypieces, bool drop_ghosts) {
+            std::vector<meshioplusplus_py::PyMeshRefs> refs(py::len(pypieces));
+            std::vector<meshioplusplus::Mesh> owned;
+            owned.reserve(py::len(pypieces));
+            std::size_t idx = 0;
+            for (py::handle h : pypieces) {
+                owned.push_back(meshioplusplus_py::py_to_mesh(
+                    py::reinterpret_borrow<py::object>(h), refs[idx],
+                    /*lenient_field_data=*/false, /*allow_ragged=*/true));
+                ++idx;
+            }
+            std::vector<const meshioplusplus::Mesh*> ptrs;
+            ptrs.reserve(owned.size());
+            for (const meshioplusplus::Mesh& mm : owned)
+                ptrs.push_back(&mm);
+            meshioplusplus::MergePartitionsOptions opts;
+            opts.mDropGhosts = drop_ghosts;
+            meshioplusplus::MergePartitionsResult r =
+                core_nogil([&] { return meshioplusplus::merge_partitions(ptrs, opts); });
+            py::dict out;
+            out["mesh"] = meshioplusplus_py::mesh_to_py(std::move(r.mMesh));
+            out["num_pieces"] = r.mNumPieces;
+            out["num_ghost_cells"] = r.mNumGhostCells;
+            return out;
+        },
+        py::arg("pieces"), py::arg("drop_ghosts") = true);
 
     // Affine transform of point coordinates. Takes a row-major 4x4 matrix (16
     // doubles) and returns the transformed mesh. See operations/transform.hpp.
@@ -10459,6 +10491,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         return core_nogil([&] { return meshioplusplus::vtx_time_values(path); });
     });
     core_def_write(m, "vtx_write", &meshioplusplus::write_vtx);
+    core_def_write(m, "fides_write", &meshioplusplus::write_fides);
+    core_def_step_writer(py::class_<meshioplusplus::FidesSeriesWriter>(m, "FidesSeriesWriter")
+                             .def(py::init<const std::string&>(), py::arg("path")));
     core_def_step_writer(
         py::class_<meshioplusplus::VtxSeriesWriter>(m, "VtxSeriesWriter")
             .def(py::init([](const std::string& path, const std::string& mesh_policy) {
