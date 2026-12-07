@@ -303238,9 +303238,8 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
                 // Split only when the centre and all four edge midpoints exist: beside
                 // leaves that were not kept (fill="inside") a quarter's corner can be
                 // absent, and the face stays whole rather than naming a missing node.
-                if (node_at(at(h, h)) >= 0 && node_at(at(h, 0)) >= 0 &&
-                    node_at(at(Size, h)) >= 0 && node_at(at(h, Size)) >= 0 &&
-                    node_at(at(0, h)) >= 0) {
+                if (node_at(at(h, h)) >= 0 && node_at(at(h, 0)) >= 0 && node_at(at(Size, h)) >= 0 &&
+                    node_at(at(h, Size)) >= 0 && node_at(at(0, h)) >= 0) {
                     for (std::int64_t qv = 0; qv < 2; ++qv)
                         for (std::int64_t qu = 0; qu < 2; ++qu)
                             face_squares(rLo, A, Sd, U0 + qu * h, V0 + qv * h, h, rOut);
