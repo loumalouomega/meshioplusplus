@@ -1529,7 +1529,7 @@ cmake --build build && cmake --install build --prefix /opt/meshioplusplus
 ```
 
 ```cmake
-find_package(meshioplusplus 20.2.0 EXACT CONFIG REQUIRED COMPONENTS CXX)
+find_package(meshioplusplus 21.0.0 EXACT CONFIG REQUIRED COMPONENTS CXX)
 target_link_libraries(my_solver PRIVATE meshioplusplus::core)
 ```
 
@@ -1637,6 +1637,26 @@ c = mio.connectivity(m, 1);     % num_cells x nodes_per_cell, 1-based
 ```
 
 Arrays follow the MATLAB convention of **one entity per row**, so `trisurf(c, p(:,1), p(:,2), p(:,3))` works directly. Indices are **1-based**, data arrays keep their stored class (`int32`, `single`, ...), and meshes are `handle` objects that free the native mesh when their last reference goes. Development and CI use GNU Octave. See the [Octave / MATLAB](https://loumalouomega.github.io/meshioplusplus/octave) doc page.
+
+</details>
+
+<details>
+<summary><b>Rust binding</b> (click to expand)</summary>
+
+### Rust binding
+
+[`bindings/rust/`](bindings/rust) is a two-crate MIT workspace (`meshioplusplus-sys` + `meshioplusplus`) layered on the same installed C library via `bindgen`:
+
+```rust
+use meshioplusplus::{ops, read, write};
+
+let m = read("bracket.msh", None)?;
+let surf = ops::extract_surface(&m, true)?;
+write("surface.vtu", &surf, None)?;
+let pts = m.points_f64()?;          // zero-copy &[f64] borrow tied to &m
+```
+
+Arrays are **row-major** and **0-based** (with optional `ndarray` `ArrayView2` support), `Drop` frees every native handle automatically, and Rust's borrow checker enforces the C API's borrow window (`&self` getters vs `&mut self` mutators) at compile time. See the [Rust](https://loumalouomega.github.io/meshioplusplus/rust) doc page.
 
 </details>
 
