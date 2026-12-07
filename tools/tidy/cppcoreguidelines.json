@@ -1,6 +1,4 @@
 {"schema_version":1,"family":"cppcoreguidelines","diagnostics":[
-{"file":"bindings/c/c_api.cpp","line":796,"check":"cppcoreguidelines-init-variables","message":"variable 'dt' is not initialized"},
-{"file":"bindings/c/c_api.cpp","line":5530,"check":"cppcoreguidelines-init-variables","message":"variable 'dt' is not initialized"},
 {"file":"src/cpp/cli/terminal.cpp","line":376,"check":"cppcoreguidelines-pro-type-member-init","message":"uninitialized record type: 'action'"},
 {"file":"src/cpp/cli/terminal.cpp","line":384,"check":"cppcoreguidelines-pro-type-member-init","message":"uninitialized record type: 'ignore'"},
 {"file":"src/cpp/cli/terminal.cpp","line":420,"check":"cppcoreguidelines-pro-type-member-init","message":"uninitialized record type: 'fd'"},

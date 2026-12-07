@@ -1,8 +1,4 @@
 {"schema_version":1,"family":"bugprone","diagnostics":[
-{"file":"bindings/c/c_api.cpp","line":8471,"check":"bugprone-implicit-widening-of-multiplication-result","message":"result of multiplication in type 'int' is used as a pointer offset after an implicit widening conversion to type 'ptrdiff_t'"},
-{"file":"bindings/c/c_api.cpp","line":12260,"check":"bugprone-implicit-widening-of-multiplication-result","message":"result of multiplication in type 'int' is used as a pointer offset after an implicit widening conversion to type 'ptrdiff_t'"},
-{"file":"bindings/c/c_api.cpp","line":12552,"check":"bugprone-implicit-widening-of-multiplication-result","message":"result of multiplication in type 'int' is used as a pointer offset after an implicit widening conversion to type 'ptrdiff_t'"},
-{"file":"bindings/c/c_api.cpp","line":12735,"check":"bugprone-not-null-terminated-result","message":"the result from calling 'memcpy' is not null-terminated"},
 {"file":"src/cpp/cli/render_args.cpp","line":266,"check":"bugprone-unchecked-optional-access","message":"unchecked access to optional value"},
 {"file":"src/cpp/cli/render_args.cpp","line":280,"check":"bugprone-unchecked-optional-access","message":"unchecked access to optional value"},
 {"file":"src/cpp/cli/render_args.cpp","line":281,"check":"bugprone-unchecked-optional-access","message":"unchecked access to optional value"},

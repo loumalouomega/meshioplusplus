@@ -2261,7 +2261,16 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   include(GNUInstallDirs)  # before any use of CMAKE_INSTALL_*DIR below
   include(CMakePackageConfigHelpers)
 
-  add_library(meshioplusplus_c_obj OBJECT bindings/c/c_api.cpp)
+  add_library(meshioplusplus_c_obj OBJECT
+    bindings/c/c_api_core.cpp
+    bindings/c/c_api_mesh.cpp
+    bindings/c/c_api_ops_surface.cpp
+    bindings/c/c_api_ops_cad.cpp
+    bindings/c/c_api_ops_field.cpp
+    bindings/c/c_api_io.cpp
+    bindings/c/c_api_ops_geo.cpp
+    bindings/c/c_api_ops_mesh.cpp
+    bindings/c/c_api_ops_render.cpp)
   set_target_properties(meshioplusplus_c_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(meshioplusplus_c_obj
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/include>)

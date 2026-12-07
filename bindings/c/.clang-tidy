@@ -1,0 +1,8 @@
+# C99 binding implementations match the public C header parameter names
+# (bindings/c/include/meshioplusplus/meshioplusplus.h), which use snake_case
+# rather than the C++ core's pName pointer-parameter prefix. Keep every other
+# check family (bugprone, cert, cppcoreguidelines, misc, modernize, performance)
+# inherited from the root .clang-tidy.
+---
+InheritParentConfig: true
+Checks: '-readability-identifier-naming'
