@@ -1,0 +1,20 @@
+[package]
+name = "meshioplusplus-sys"
+description = "Low-level FFI bindings to the meshio++ C99 API (libmeshioplusplus)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+links = "meshioplusplus"
+
+[features]
+default = []
+vendored = ["dep:cmake"]
+
+[build-dependencies]
+bindgen = "0.70"
+pkg-config = "0.3"
+cmake = { version = "0.1", optional = true }
