@@ -317,32 +317,32 @@ Each of these was implemented or tried, measured on the fixtures named, and left
 
 ### Further reading
 
-Collected for the roadmap's mesh-generation section in October 2026 and kept here when that section closed: the works the list above does not already name, which the measured notes, [tetrahedralize](./tetrahedralize.md), [boundary layers](./boundary_layer.md) and the roadmap's decisions cite by author and year. DOIs marked † are quoted from the literature search and were not opened; check them before relying on them.
+Collected for the roadmap's mesh-generation section in October 2026 and kept here when that section closed: the works the list above does not already name, which the measured notes, [tetrahedralize](./tetrahedralize.md), [boundary layers](./boundary_layer.md) and the roadmap's decisions cite by author and year.
 
-- P. Alliez, D. Cohen-Steiner, M. Yvinec and M. Desbrun, *Variational tetrahedral meshing*, ACM Transactions on Graphics 24(3), 617–625 (2005). doi:10.1145/1073204.1073238 †
-- M. Attene, *Indirect predicates for geometric constructions*, Computer-Aided Design 126, 102856 (2020). doi:10.1016/j.cad.2020.102856 †
+- P. Alliez, D. Cohen-Steiner, M. Yvinec and M. Desbrun, *Variational tetrahedral meshing*, ACM Transactions on Graphics 24(3), 617–625 (2005). doi:10.1145/1073204.1073238
+- M. Attene, *Indirect predicates for geometric constructions*, Computer-Aided Design 126, 102856 (2020). doi:10.1016/j.cad.2020.102856
 - R. Aubry and R. Löhner, *Generation of viscous grids at ridges and corners*, International Journal for Numerical Methods in Engineering 77(9), 1247–1289 (2009).
 - T. D. Blacker and M. B. Stephenson, *Paving: a new approach to automated quadrilateral mesh generation*, International Journal for Numerical Methods in Engineering 32(4), 811–847 (1991).
-- D. Bommes, B. Lévy, N. Pietroni, E. Puppo, C. Silva, M. Tarini and D. Zorin, *Quad-mesh generation and processing: a survey*, Computer Graphics Forum 32(6), 51–76 (2013). doi:10.1111/cgf.12014 †
+- D. Bommes, B. Lévy, N. Pietroni, E. Puppo, C. Silva, M. Tarini and D. Zorin, *Quad-mesh generation and processing: a survey*, Computer Graphics Forum 32(6), 51–76 (2013). doi:10.1111/cgf.12014
 - H. Borouchaki, P. Laug and P. L. George, *Parametric surface meshing using a combined advancing-front generalized Delaunay approach*, International Journal for Numerical Methods in Engineering 49(1–2), 233–259 (2000).
-- A. Bowyer, *Computing Dirichlet tessellations*, The Computer Journal 24(2), 162–166 (1981). doi:10.1093/comjnl/24.2.162 †
+- A. Bowyer, *Computing Dirichlet tessellations*, The Computer Journal 24(2), 162–166 (1981). doi:10.1093/comjnl/24.2.162
 - G. Butlin and C. Stops, *CAD data repair*, Proceedings of the 5th International Meshing Roundtable (1996).
-- S.-W. Cheng, T. K. Dey, H. Edelsbrunner, M. A. Facello and S.-H. Teng, *Sliver exudation*, Journal of the ACM 47(5), 883–904 (2000). doi:10.1145/355483.355487 †
+- S.-W. Cheng, T. K. Dey, H. Edelsbrunner, M. A. Facello and S.-H. Teng, *Sliver exudation*, Journal of the ACM 47(5), 883–904 (2000). doi:10.1145/355483.355487
 - C. Dapogny, C. Dobrzynski and P. Frey, *Three-dimensional adaptive domain remeshing, implicit domain meshing, and applications to free and moving boundary problems*, Journal of Computational Physics 262, 358–378 (2014). doi:10.1016/j.jcp.2014.01.005
 - L. Diazzi, D. Panozzo, A. Vaxman and M. Attene, *Constrained Delaunay tetrahedrization: a robust and practical approach*, ACM Transactions on Graphics 42(6), 181 (2023). doi:10.1145/3618352; arXiv:2309.09805
 - L. A. Freitag and C. Ollivier-Gooch, *Tetrahedral mesh improvement using swapping and smoothing*, International Journal for Numerical Methods in Engineering 40(21), 3979–4002 (1997).
-- P. J. Frey and F. Alauzet, *Anisotropic mesh adaptation for CFD computations*, Computer Methods in Applied Mechanics and Engineering 194(48–49), 5068–5082 (2005). doi:10.1016/j.cma.2004.11.025 †
+- P. J. Frey and F. Alauzet, *Anisotropic mesh adaptation for CFD computations*, Computer Methods in Applied Mechanics and Engineering 194(48–49), 5068–5082 (2005). doi:10.1016/j.cma.2004.11.025
 - P. J. Frey and P. L. George, *Mesh Generation: Application to Finite Elements*, 2nd edition, ISTE/Wiley (2008).
 - P. L. George, F. Hecht and E. Saltel, *Automatic mesh generator with specified boundary*, Computer Methods in Applied Mechanics and Engineering 92(3), 269–288 (1991).
 - C. Geuzaine and J.-F. Remacle, *Gmsh: a 3-D finite element mesh generator with built-in pre- and post-processing facilities*, International Journal for Numerical Methods in Engineering 79(11), 1309–1331 (2009). doi:10.1002/nme.2579
-- Y. Hu, Q. Zhou, X. Gao, A. Jacobson, D. Zorin and D. Panozzo, *Tetrahedral meshing in the wild*, ACM Transactions on Graphics 37(4), 60 (2018). doi:10.1145/3197517.3201353 †
+- Y. Hu, Q. Zhou, X. Gao, A. Jacobson, D. Zorin and D. Panozzo, *Tetrahedral meshing in the wild*, ACM Transactions on Graphics 37(4), 60 (2018). doi:10.1145/3197517.3201353
 - Y. Hu, T. Schneider, B. Wang, D. Zorin and D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM Transactions on Graphics 39(4), 117 (2020). doi:10.1145/3386569.3392385
 - J. Huang, Y. Zhou, M. Nießner, J. R. Shewchuk and L. J. Guibas, *QuadriFlow: a scalable and robust method for quadrangulation*, Computer Graphics Forum 37(5), 147–160 (2018).
-- W. Jakob, M. Tarini, D. Panozzo and O. Sorkine-Hornung, *Instant field-aligned meshes*, ACM Transactions on Graphics 34(6), 189 (2015). doi:10.1145/2816795.2818078 †
+- W. Jakob, M. Tarini, D. Panozzo and O. Sorkine-Hornung, *Instant field-aligned meshes*, ACM Transactions on Graphics 34(6), 189 (2015). doi:10.1145/2816795.2818078
 - B. M. Klingner and J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, Proceedings of the 16th International Meshing Roundtable, 3–23 (2007).
-- P. M. Knupp, *Algebraic mesh quality metrics*, SIAM Journal on Scientific Computing 23(1), 193–218 (2001). doi:10.1137/S1064827500371499 †
+- P. M. Knupp, *Algebraic mesh quality metrics*, SIAM Journal on Scientific Computing 23(1), 193–218 (2001). doi:10.1137/S1064827500371499
 - S. Koch, A. Matveev, Z. Jiang, F. Williams, A. Artemov, E. Burnaev, M. Alexa, D. Zorin and D. Panozzo, *ABC: a big CAD model dataset for geometric deep learning*, IEEE/CVF Conference on Computer Vision and Pattern Recognition, 9601–9611 (2019); arXiv:1812.06216
-- F. Labelle and J. R. Shewchuk, *Isosurface stuffing: fast tetrahedral meshes with good dihedral angles*, ACM Transactions on Graphics 26(3), 57 (2007). doi:10.1145/1276377.1276448 †
+- F. Labelle and J. R. Shewchuk, *Isosurface stuffing: fast tetrahedral meshes with good dihedral angles*, ACM Transactions on Graphics 26(3), 57 (2007). doi:10.1145/1276377.1276448
 - B. Lévy, *Geogram: a programming library of geometric algorithms*, github.com/BrunoLevy/geogram (BSD-3-Clause).
 - S. H. Lo, *A new mesh generation scheme for arbitrary planar domains*, International Journal for Numerical Methods in Engineering 21(8), 1403–1426 (1985).
 - R. Löhner and P. Parikh, *Generation of three-dimensional unstructured grids by the advancing-front method*, International Journal for Numerical Methods in Fluids 8(10), 1135–1149 (1988).
@@ -353,14 +353,14 @@ Collected for the roadmap's mesh-generation section in October 2026 and kept her
 - J. Peraire, M. Vahdati, K. Morgan and O. C. Zienkiewicz, *Adaptive remeshing for compressible flow computations*, Journal of Computational Physics 72(2), 449–466 (1987).
 - S. Pirzadeh, *Three-dimensional unstructured viscous grids by the advancing-layers method*, AIAA Journal 34(1), 43–49 (1996).
 - S. Rebay, *Efficient unstructured mesh generation by means of Delaunay triangulation and Bowyer–Watson algorithm*, Journal of Computational Physics 106(1), 125–138 (1993).
-- J.-F. Remacle, F. Henrotte, T. Carrier-Baudouin, E. Béchet, E. Marchandise, C. Geuzaine and T. Mouton, *A frontal Delaunay quad mesh generator using the L∞ norm*, International Journal for Numerical Methods in Engineering 94(5), 494–512 (2013). doi:10.1002/nme.4458 †
+- J.-F. Remacle, F. Henrotte, T. Carrier-Baudouin, E. Béchet, E. Marchandise, C. Geuzaine and T. Mouton, *A frontal Delaunay quad mesh generator using the L∞ norm*, International Journal for Numerical Methods in Engineering 94(5), 494–512 (2013). doi:10.1002/nme.4458
 - S. J. Sherwin and J. Peiró, *Mesh generation in curvilinear domains using high-order elements*, International Journal for Numerical Methods in Engineering 53(1), 207–223 (2002).
 - J. R. Shewchuk, *Delaunay Refinement Mesh Generation*, PhD thesis, Carnegie Mellon University, CMU-CS-97-137 (1997).
 - J. R. Shewchuk, *General-dimensional constrained Delaunay and constrained regular triangulations, I: combinatorial properties*, Discrete & Computational Geometry 39, 580–637 (2008).
 - H. Si and K. Gärtner, *Meshing piecewise linear complexes by constrained Delaunay tetrahedralizations*, Proceedings of the 14th International Meshing Roundtable, 147–163 (2005).
 - J. R. Tristano, S. J. Owen and S. A. Canann, *Advancing front surface mesh generation in parametric space using a Riemannian surface definition*, Proceedings of the 7th International Meshing Roundtable, 429–445 (1998).
 - A. Üngör, *Off-centers: a new type of Steiner points for computing size-optimal quality-guaranteed Delaunay triangulations*, Computational Geometry 42(2), 109–118 (2009).
-- D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, The Computer Journal 24(2), 167–172 (1981). doi:10.1093/comjnl/24.2.167 †
+- D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, The Computer Journal 24(2), 167–172 (1981). doi:10.1093/comjnl/24.2.167
 - K. D. D. Willis, Y. Pu, J. Luo, H. Chu, T. Du, J. G. Lambourne, A. Solar-Lezama and W. Matusik, *Fusion 360 Gallery: a dataset and environment for programmatic CAD construction from human design sequences*, ACM Transactions on Graphics 40(4), 54 (2021).
 - Q. Zhou and A. Jacobson, *Thingi10K: a dataset of 10,000 3D-printing models*, arXiv:1605.04797 (2016).
 

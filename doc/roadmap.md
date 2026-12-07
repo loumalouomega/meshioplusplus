@@ -99,8 +99,7 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 
 #### 2.1.1 Every link and call marked † or taken from a reference
 
-- **Where they are.** In this file: 2.4.1 (the Fluent CFF readers), 2.4.6 (LASzip, laz-perf, libE57Format), 2.4.7 (NanoVDB). Outside it: twelve DOIs of [mesh generation's further reading](./mesh_cad.md#further-reading) (`doc/mesh_cad.md` lines 322–363, legend at line 320) and one accessibility claim in `doc/tui.md` line 174. Not marked but of the same kind: `femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` line 32 and the `$!READDATASET` line of `contrib/tecplot/szplt_to_plt.mcr` line 8, both written from the vendor references and never run.
-- **Steps.** Open each link and remove its † or replace the link; for a licence claim, quote the licence file's SPDX identifier and the version it was read at. The two vendor calls close with 2.2.4 and 2.2.5.
+- **Where they are.** All twelve DOIs in [mesh generation's further reading](./mesh_cad.md#further-reading), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the Section 2 upstream licence claims (VTK/SEACAS/PyFR/Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB/NanoVDB `Apache-2.0` since v12.0.0) are verified. Remaining: the spec-index table at the bottom of this file, the §14 publishing notes, and the two vendor calls (`femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` line 32 and `$!READDATASET` in `contrib/tecplot/szplt_to_plt.mcr` line 8), which close with 2.2.4 and 2.2.5.
 - **Done when.** `grep -rn "†" doc` returns only the legends. **S**
 
 #### 2.1.2 MFEM NURBS meshes with non-conforming patches
@@ -191,8 +190,8 @@ Assemblies: a SEACAS-written check, the flat bindings and the hierarchy. Consume
 - **Reuse.** The file-local netCDF helpers `read_var`, `var_dims`, `read_names`, `read_att_text`, `read_ints`, `exo_time_values` (`exodus.cpp`), which 2.4.3 moves to a shared header; `ExodusTimeSeriesWriter` (`exodus.hpp`); the [polyhedron kernel](./polyhedra.md) for `NFACED`.
 - **Steps.**
   - **2.3.2.4 Assemblies: remaining.** Read and written by both engines as `mesh.exodus_assemblies` / `ExodusInfo::mAssemblies`, members by region name, in SEACAS's layout ([Exodus](./formats/exodus.md#assemblies)). Still open: a read of a file SEACAS wrote and the flat bindings (WASM's `info` included); the hierarchy landed with 8.5 ([assembly regions](./formats/exodus.md#assemblies)). **S**
-- **Tests and fixtures.** `tests/python/test_exodus.py`, `test_exodus_writer_parity.py`, `tests/cpp/test_netcdf_formats.cpp`. Fixtures: generate with `netCDF4` in `tests/python/exodus_fixture.py` for 2.3.2.1 and 2.3.2.3; a MOOSE polyhedral output or a file from SEACAS' test data (BSD†) for 2.3.2.2.
-- **Done when.** `ncdump -h` of a file written back lists the same global and set variable names as the source. `exodiff`† (SEACAS) reports no difference between a file and its round trip.
+- **Tests and fixtures.** `tests/python/test_exodus.py`, `test_exodus_writer_parity.py`, `tests/cpp/test_netcdf_formats.cpp`. Fixtures: generate with `netCDF4` in `tests/python/exodus_fixture.py` for 2.3.2.1 and 2.3.2.3; a MOOSE polyhedral output or a file from SEACAS' test data (`BSD-3-Clause`) for 2.3.2.2.
+- **Done when.** `ncdump -h` of a file written back lists the same global and set variable names as the source. `exodiff` (SEACAS) reports no difference between a file and its round trip.
 
 #### 2.3.3 EnSight Gold
 
@@ -274,7 +273,7 @@ What remains below needs something not yet at hand: a decoder library (LAZ: LASz
 - **Reuse.** `ansys.cpp`: `struct FluentReader` (line 133: bracket depth, hex header groups, binary bodies), `read_ansys` (line 347: section index split into the binary-width prefix `20`/`30` and the core id; cores 10, 12 and 13 are nodes, cells and faces; 39 and 45 zone names), `fluent_hex` (284), `fluent_face_rows` (324); the twin's `_Reader` (`ansys/_ansys.py` line 53). HDF5 through `detail/hdf5_util.hpp`.
 - **Steps.**
   - **2.4.1.2 Legacy `.dat`: verify.** Sections 300, 2300 and 3300 become cell data by cell and boundary-face id (`data=`, or the `.dat` beside a `.cas`) in both engines, from hand-built files. Still open: read VTK's `room.cas`/`room.dat` to the ranges `vtkFLUENTReader` reports, and the full sub-section name table. **S**
-  - **2.4.1.3 CFF `.cas.h5`/`.dat.h5`.** Undocumented; the open descriptions are VTK's `vtkFLUENTCFFReader` (BSD-3†) and PyFluent's file readers (MIT†): read the layout from them, not their code paths verbatim, and credit both in `THIRD_PARTY_NOTICES.md` only if code is taken. `/meshes/1/{nodes,faces,cells}` and `/results/1/phase-1/{cells,faces}/<field>/1`. A new format name (`fluent_h5`), gated on HDF5 as `cgns` is. **M**
+  - **2.4.1.3 CFF `.cas.h5`/`.dat.h5`.** Undocumented; the open descriptions are VTK's `vtkFLUENTCFFReader` (`BSD-3-Clause`) and PyFluent's file readers (`MIT`): read the layout from them, not their code paths verbatim, and credit both in `THIRD_PARTY_NOTICES.md` only if code is taken. `/meshes/1/{nodes,faces,cells}` and `/results/1/phase-1/{cells,faces}/<field>/1`. A new format name (`fluent_h5`), gated on HDF5 as `cgns` is. **M**
   - **2.4.1.4 Writing.** The parity decision asks for it: a case the reader returns is written back as legacy `.cas`/`.dat` (the `.msh` writer plus the data sections); CFF write only if Fluent is at hand to open it, otherwise a `READ_ONLY` conformance entry with that reason and an item in 2.2.
 - **Fixtures.** Fluent tutorial cases are not redistributable; VTK's `Testing/Data` has small `.cas`/`.dat` and `.cas.h5` files (BSD): take those with their README.
 - **Done when.** VTK's `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` read to the cell counts and field ranges `vtkFLUENTReader` and `vtkFLUENTCFFReader` report. **M** (legacy), **M** (CFF)
@@ -303,13 +302,11 @@ Read and written in both engines ([3MF](./formats/3mf.md)), checked against lib3
 
 #### 2.4.6 E57 and LAS/LAZ
 
-Reopened: scan registration, [surface reconstruction](./reconstruct_surface.md), deviation and the fitting operations shipped, and their input today is `pcd`, `ply` or `xyz`, while a terrestrial scanner writes E57 and an airborne one LAS. **M**
+Reopened: scan registration, [surface reconstruction](./reconstruct_surface.md), deviation and the fitting operations shipped, and their input today is `pcd`, `ply` or `xyz`, while a terrestrial scanner writes E57 and an airborne one LAS. LAZ (`lazperf`, `Apache-2.0`) and E57 (`libE57Format`, `BSL-1.0`) both have native and Python-twin readers/writers wired into CI's `optional-readers` job. **S**
 
 - **Reuse.** `pcd.cpp`'s shape for a point cloud: `pcd_build_mesh` (line 605) builds one `vertex` block (line 686), unpacks colour and keeps sensor metadata in `field_data`; conformance note "every node is kept as a vertex" (`SPEC["pcd"]`).
 - **Steps.**
   - **2.4.6.1 LAS extended VLRs.** `las` reads 1.2 to 1.4 and point formats 0 to 10 and writes 1.4 formats 6 to 8 in both engines ([LAS](./formats/las.md)), checked against laspy; extended VLRs are not kept yet. **S**
-  - **2.4.6.2 LAZ: verify.** Compressed `.laz` reading and writing wired via `MESHIOPLUSPLUS_WITH_LAZ` / `MESHIOPLUSPLUS_HAS_LAZ` (`lazperf`, Apache-2.0), `registry_compiled_out`, `__has_laz__` in `_core.cpp`, `write_laz`, and the Python twin via `laspy[lazrs]` (`[laz]` extra, verified with `laspy` + `lazrs` in `tests/python/test_las.py`). Still open: add a `lazperf`-enabled leg in CI's `optional-readers` job. **XS**
-  - **2.4.6.3 E57: verify.** ASTM E2807 `.e57` reading and writing wired via `MESHIOPLUSPLUS_WITH_E57` / `MESHIOPLUSPLUS_HAS_E57` (`libE57Format`, BSL-1.0), `registry_compiled_out`, `__has_e57__` in `_core.cpp`, and the Python twin via `pye57` (`[e57]` extra; one `vertex` block per `data3D` scan with pose applied or `scan=` selection, `intensity` and RGB point data, verified with `pye57` + `register_rigid` in `tests/python/test_e57.py`; [E57](./formats/e57.md)). Still open: add a `libE57Format`-enabled leg in CI's `optional-readers` job. **XS**
 - **Fixtures.** ASPRS sample LAS files and libE57Format's test data, each with its licence checked.
 - **Done when.** `meshioplusplus info scan.las` and `scan.e57` list the points and fields, and `register_rigid` runs on two E57 scans.
 
@@ -318,7 +315,7 @@ Reopened: scan registration, [surface reconstruction](./reconstruct_surface.md),
 Reopened: [`compute_sdf`](./sdf.md), [`voxelize`](./voxelize.md) and [`octree`](./octree.md) produce the sparse level sets and fog volumes it stores, and physics-ML pipelines and Blender consume them. **M, design pass first**
 
 - **State today.** `compute_sdf` returns a hexahedral lattice mesh with `sdf:distance` point data and the lattice in `field_data` (`sdf:origin`, `sdf:spacing`, `sdf:dims`; `operations/sdf.hpp` lines 252–256), dense or as a 1-irregular octree (`SdfStructure`); `LatticeSpec` and `lattice_from_mesh` are in `detail/grid_lattice.hpp`.
-- **Decisions to take first.** (1) Whether NanoVDB's header (verify its licence, Apache-2.0 or MPL-2.0†, and that it is self-contained) reads and writes `.nvdb` only, which is what its viewers and Blender's importer need to be checked for, or whether `.vdb` proper is required, which means the OpenVDB library and its dependencies (then a provider add-on, not the core). (2) The shape on the meshio++ side: recommended, an export of a lattice array (a narrow band of `sdf:distance`, or `voxelize`'s occupancy) and an import to a lattice mesh, registered as a format `nvdb` whose writer refuses a mesh that is not a lattice by name, as `vti` does.
+- **Decisions to take first.** (1) OpenVDB / NanoVDB re-licensed from MPL-2.0 to `Apache-2.0` starting with OpenVDB 12.0.0 (Oct 2024, `AcademySoftwareFoundation/openvdb`). Decide whether NanoVDB's self-contained header reads and writes `.nvdb` only (which viewers and Blender's importer need to be checked for) or whether `.vdb` proper is required, which means the OpenVDB library and its dependencies (then a provider add-on, not the core). (2) The shape on the meshio++ side: recommended, an export of a lattice array (a narrow band of `sdf:distance`, or `voxelize`'s occupancy) and an import to a lattice mesh, registered as a format `nvdb` whose writer refuses a mesh that is not a lattice by name, as `vti` does.
 - **Done when.** Blender or `nanovdb_viewer` opens a narrow-band level set written from `compute_sdf`'s output.
 
 #### 2.4.8 Materials and textures: remaining
@@ -327,13 +324,13 @@ A texture travels as `field_data["texture:png"]` through glTF (embedded as `base
 
 #### 2.4.9 High-order spectral-element and flux-reconstruction formats (PyFR and Nek5000/NekRS)
 
-High-order CFD communities run PyFR and Nek5000/NekRS and convert meshes and solutions to and from Gmsh, CGNS, Exodus, ParaView and physics-ML training sets; meshio++ already has arbitrary-order Lagrange cells, `detail/hdf5_util.hpp`, `detail/byteswap.hpp` and multi-step sequence readers, so both fit naturally. *Verify first* against current release files from both solvers' public examples (BSD-3†). **M each**
+High-order CFD communities run PyFR and Nek5000/NekRS and convert meshes and solutions to and from Gmsh, CGNS, Exodus, ParaView and physics-ML training sets; meshio++ already has arbitrary-order Lagrange cells, `detail/hdf5_util.hpp`, `detail/byteswap.hpp` and multi-step sequence readers, so both fit naturally. *Verify first* against current release files from both solvers' public examples (`BSD-3-Clause`). **M each**
 
 - **Reuse.** `h5::` helpers (`detail/hdf5_util.hpp`) for PyFR; `detail/byteswap.hpp`, `detail/parse_guard.hpp` and `detail/reference_element.hpp` (3.4.3 moves it to `detail/reference_element.hpp`) for high-order node ordering and Gauss–Lobatto–Legendre (GLL) to Lagrange mapping; `RegionKind::Side` for boundary patches.
 - **Steps.**
   - **2.4.9.1 PyFR `.pyfrm` and `.pyfrs`: verify.** Both engines read and write `.pyfrm` (`spt_<type>_p<n>` linear and high-order shape points, `bcon_<name>_p<n>` as `RegionKind::Side`) and read companion `.pyfrs` solutions (`soln_<type>_p<n>` and `stats` `fields`/`tcurr`), gated on `MESHIOPLUSPLUS_WITH_HDF5` / `h5py` ([PyFR](./formats/pyfr.md)). Still open: cross-check against `pyfr export` on upstream PyFR example cases. **XS**
   - **2.4.9.2 Nek5000 / NekRS `.re2` and `.fld`: verify.** Both engines read binary `.re2` (`#v002`/`#v004`, automatic endianness via `6.54321`, curved-side count, BCs as `RegionKind::Side`), read `#std` `.fld`/`.f00001` spectral-element fields (2-D/3-D GLL grids mapped to VTK Lagrange quad/hex via `detail/reference_element.hpp`, velocity/pressure/temperature/scalars, `meshio:time`), and write `#v002` `.re2` meshes with no external library ([Nek5000](./formats/nek5000.md)). Still open: cross-check against upstream Nek5000/NekRS example cases and `vtkNek5000Reader`. **XS**
-- **Fixtures.** Small generated examples from PyFR's `examples/` (BSD-3†) and Nek5000/NekRS's `examples/` (BSD-3†), checked against `pyfr export`† and VisIt/ParaView's `vtkNek5000Reader`†.
+- **Fixtures.** Small generated examples from PyFR's `examples/` (`BSD-3-Clause`) and Nek5000/NekRS's `examples/` (`BSD-3-Clause`), checked against `pyfr export` and VisIt/ParaView's `vtkNek5000Reader`.
 - **Done when.** A curved PyFR `.pyfrm`/`.pyfrs` pair and a Nek5000 `.re2`/`.f00001` pair convert to `.vtu` and back in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`) with matching cell counts, boundary regions and field ranges.
 
 

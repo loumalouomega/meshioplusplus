@@ -1901,18 +1901,22 @@ jobs:
       - name: Syntax-check the OpenCASCADE sources
         run: sh tools/occt_syntax.sh "$PWD/occt80/include/opencascade"
 
-  # The two read-only formats behind a library that is never a default
-  # (v16.13.0): DOLFINx VTX `.bp` through ADIOS2 (Ubuntu's serial package) and
-  # Tecplot SZL through TecIO (the redistributable TecIO source SU2 vendors,
-  # built here from a pinned commit into a cached prefix -- never committed).
+  # The optional-library formats that are never defaults: DOLFINx VTX `.bp`
+  # through ADIOS2 (Ubuntu's serial package), Tecplot SZL through TecIO (the
+  # redistributable TecIO source SU2 vendors, built here from a pinned commit
+  # into a cached prefix -- never committed), LAZ through lazperf (Apache-2.0)
+  # and E57 through libE57Format (BSL-1.0).
   # First the native readers (gtest + Python), then a plain wheel with the
-  # Python twins: the `adios2` package and a shared TecIO through ctypes.
+  # Python twins: the `adios2` package, a shared TecIO through ctypes, and
+  # `laspy[lazrs]`.
   optional-readers:
-    name: ADIOS2 (DOLFINx .bp) and TecIO (.szplt) readers
+    name: Optional readers (ADIOS2, TecIO, lazperf, libE57Format)
     needs: [lint]
     runs-on: ubuntu-24.04
     env:
       SU2_TECIO_COMMIT: bc15466602a687d6fb796d5df7a12ce3fde0949a
+      LAZPERF_TAG: 3.4.0
+      E57FORMAT_TAG: v3.4.1
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
@@ -1933,7 +1937,7 @@ jobs:
         run: |
           sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
-          sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config libadios2-serial-c++11-dev
+          sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config libadios2-serial-c++11-dev libxerces-c-dev
           # Debian installs the serial flavour's CMake config under a
           # subdirectory find_package does not search by itself.
           echo "ADIOS2_DIR=$(dirname "$(dpkg -L libadios2-serial-c++11-dev libadios2-serial-core-dev | grep -m1 'adios2-config.cmake$')")" >> "$GITHUB_ENV"
@@ -1965,7 +1969,43 @@ jobs:
           cp teciosrc/TECIO.h teciosrc/tecio_Exports.h teciosrc/StandardIntegralTypes.h ~/tecio/include/
           cp build-STATIC/libtecio.a ~/tecio/lib/
           cp build-SHARED/libtecio.so ~/tecio/shared/
-      - name: Configure C++ tests with ADIOS2 and TecIO
+      - name: Cache the lazperf build
+        id: lazperf-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/lazperf
+          key: lazperf-${{ env.LAZPERF_TAG }}-${{ runner.os }}
+      - name: Build lazperf (static) from pinned release
+        if: steps.lazperf-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$LAZPERF_TAG" https://github.com/hobuinc/laz-perf.git /tmp/lazperf-src
+          cmake -S /tmp/lazperf-src -B /tmp/lazperf-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/lazperf" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DWITH_TESTS=OFF
+          cmake --build /tmp/lazperf-build
+          cmake --install /tmp/lazperf-build
+      - name: Cache the libE57Format build
+        id: e57format-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/e57format
+          key: e57format-${{ env.E57FORMAT_TAG }}-${{ runner.os }}
+      - name: Build libE57Format (static) from pinned release
+        if: steps.e57format-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$E57FORMAT_TAG" https://github.com/asmaloney/libE57Format.git /tmp/e57format-src
+          cmake -S /tmp/e57format-src -B /tmp/e57format-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/e57format" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DE57_BUILD_SHARED=OFF \
+            -DE57_BUILD_TEST=OFF
+          cmake --build /tmp/e57format-build
+          cmake --install /tmp/e57format-build
+      - name: Configure C++ tests with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
           cmake -S . -B build-optional -G Ninja
           -DMESHIOPLUSPLUS_BUILD_TESTS=ON
@@ -1973,28 +2013,32 @@ jobs:
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
           -DMESHIOPLUSPLUS_WITH_ADIOS2=ON
           -DMESHIOPLUSPLUS_WITH_TECIO=ON
+          -DMESHIOPLUSPLUS_WITH_LAZ=ON
+          -DMESHIOPLUSPLUS_WITH_E57=ON
           -DTECIO_ROOT=$HOME/tecio
+          -DCMAKE_PREFIX_PATH="$HOME/lazperf;$HOME/e57format"
       - name: Build
         run: cmake --build build-optional
-      - name: Run the VTX, SZL, sequence and registry suites
-        run: ctest --test-dir build-optional -R "Vtx|Szplt|Sequence|Registry|Sniff" --output-on-failure
-      - name: Install meshioplusplus with ADIOS2 and TecIO
+      - name: Run the VTX, SZL, LAS/LAZ, E57, sequence and registry suites
+        run: ctest --test-dir build-optional -R "Vtx|Szplt|Las|E57|Sequence|Registry|Sniff" --output-on-failure
+      - name: Install meshioplusplus with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
-          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DTECIO_ROOT=$HOME/tecio"
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DMESHIOPLUSPLUS_WITH_LAZ=ON -DMESHIOPLUSPLUS_WITH_E57=ON -DTECIO_ROOT=$HOME/tecio -DCMAKE_PREFIX_PATH=$HOME/lazperf;$HOME/e57format"
           pip install . -v
       - name: Run the Python suites (native readers)
         run: |
-          python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__"
+          python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__ and _core.__has_laz__ and _core.__has_e57__"
           pip install h5py pyvista
-          python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_contrib_routes.py -v
-      # A plain wheel: the adios2 package and a shared TecIO through ctypes.
+          python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py tests/python/test_contrib_routes.py -v
+      # A plain wheel: the adios2 package, a shared TecIO through ctypes, and
+      # laspy[lazrs] for LAZ.
       - name: Run them again through the Python twins
         run: |
           pip uninstall -y meshioplusplus
-          pip install . adios2
-          python -c "from meshioplusplus import _core; assert not _core.__has_adios2__"
+          pip install . adios2 "laspy[lazrs]"
+          python -c "from meshioplusplus import _core; assert not _core.__has_adios2__ and not _core.__has_laz__ and not _core.__has_e57__"
           MESHIOPLUSPLUS_TECIO_LIBRARY=$HOME/tecio/shared/libtecio.so \
-            python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py -v
+            python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py -v
 
   # The Kokkos parallel backend (host execution space) -- bring-your-own like
   # KaHIP, never picked by AUTO. Source-built from the pinned release into a
