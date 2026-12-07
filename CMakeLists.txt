@@ -2663,7 +2663,15 @@ endif()
 # --------------------------------------------------------------------------
 option(MESHIOPLUSPLUS_BUILD_CLI "Build the native command-line binary" OFF)
 if(MESHIOPLUSPLUS_BUILD_CLI)
-  add_executable(meshioplusplus_cli src/cpp/cli/main.cpp)
+  add_executable(meshioplusplus_cli
+    src/cpp/cli/main.cpp
+    src/cpp/cli/cli_common.cpp
+    src/cpp/cli/cli_io.cpp
+    src/cpp/cli/cli_ops_cad.cpp
+    src/cpp/cli/cli_ops_geo.cpp
+    src/cpp/cli/cli_ops_mesh.cpp
+    src/cpp/cli/cli_ops_remesh.cpp
+    src/cpp/cli/cli_data.cpp)
   target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
                                            src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                                            src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp

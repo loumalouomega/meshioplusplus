@@ -147,3 +147,140 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           [ ! -s "$RUNNER_TEMP/failed.txt" ]
+
+  codeblocks:
+    # Verify Python code blocks in README.md and doc/ (roadmap 3.11.4).
+    name: Execute README.md and doc/ codeblocks
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install native libraries and meshio++
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y libhdf5-dev libnetcdf-dev zlib1g-dev libbz2-dev pkg-config ninja-build
+          pip install ".[all]" pytest pytest-codeblocks
+      - name: Run pytest --codeblocks on README.md and doc/
+        run: pytest --codeblocks README.md doc/
+
+  notebooks-julia:
+    # Execute example/julia notebooks against the installed C API (roadmap 3.11.4).
+    name: Execute example/julia notebooks
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Julia and build C API
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libbz2-dev pkg-config ninja-build
+          cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
+          cmake --build build-capi --target meshioplusplus -j 4
+          cmake --install build-capi --prefix "$PWD/inst"
+          pip install jupyter nbconvert
+          curl -fsSL https://install.julialang.org | sh -s -- -y
+          echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
+      - name: Execute Julia notebooks
+        env:
+          MESHIOPLUSPLUS_C_LIB: ${{ github.workspace }}/inst/lib/libmeshioplusplus.so
+          LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
+        run: |
+          julia -e 'using Pkg; Pkg.add("IJulia"); using IJulia; IJulia.installkernel("Julia")'
+          mkdir -p "$RUNNER_TEMP/nb-julia"
+          for nb in example/julia/*.ipynb; do
+            echo "== $nb"
+            jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=600 \
+              --output-dir "$RUNNER_TEMP/nb-julia" "$nb"
+          done
+
+  notebooks-r:
+    # Execute example/r notebooks against the installed C API (roadmap 3.11.4).
+    name: Execute example/r notebooks
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install R, IRkernel, and build C API + R package
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y r-base r-base-dev r-cran-irkernel zlib1g-dev libbz2-dev pkg-config ninja-build
+          cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
+          cmake --build build-capi --target meshioplusplus -j 4
+          cmake --install build-capi --prefix "$PWD/inst"
+          PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" R CMD INSTALL bindings/r/meshioplusplus
+          pip install jupyter nbconvert
+          Rscript -e 'IRkernel::installspec(user = TRUE)'
+      - name: Execute R notebooks
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-r"
+          for nb in example/r/*.ipynb; do
+            echo "== $nb"
+            jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=600 \
+              --output-dir "$RUNNER_TEMP/nb-r" "$nb"
+          done
+
+  notebooks-octave:
+    # Execute example/octave notebooks against the installed C API (roadmap 3.11.4).
+    name: Execute example/octave notebooks
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Octave, octave_kernel, and build C API + MEX bindings
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y octave liboctave-dev zlib1g-dev libbz2-dev pkg-config ninja-build
+          cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
+          cmake --build build-capi --target meshioplusplus -j 4
+          cmake --install build-capi --prefix "$PWD/inst"
+          pip install jupyter nbconvert octave_kernel
+          PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" octave --no-gui --eval "addpath('bindings/octave/meshioplusplus/inst'); mio_build"
+      - name: Execute Octave notebooks
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
+          OCTAVE_PATH: ${{ github.workspace }}/bindings/octave/meshioplusplus/inst
+        run: |
+          mkdir -p "$RUNNER_TEMP/nb-octave"
+          for nb in example/octave/*.ipynb; do
+            echo "== $nb"
+            jupyter nbconvert --to notebook --execute --ExecutePreprocessor.timeout=600 \
+              --output-dir "$RUNNER_TEMP/nb-octave" "$nb"
+          done

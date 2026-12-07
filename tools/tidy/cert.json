@@ -1,7 +1,4 @@
 {"schema_version":1,"family":"cert","diagnostics":[
-{"file":"src/cpp/cli/main.cpp","line":10020,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
-{"file":"src/cpp/cli/main.cpp","line":10429,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
-{"file":"src/cpp/cli/main.cpp","line":11051,"check":"cert-err58-cpp","message":"initialization of 'kCliVerbs' with static storage duration may throw an exception that cannot be caught"},
 {"file":"src/cpp/cli/terminal.cpp","line":391,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
 {"file":"src/cpp/include/meshioplusplus/detail/fast_number.hpp","line":378,"check":"cert-dcl50-cpp","message":"do not define a C-style variadic function; consider using a function parameter pack or currying instead"},
 {"file":"src/cpp/src/detail/append_series.hpp","line":69,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},

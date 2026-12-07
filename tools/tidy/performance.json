@@ -1,8 +1,5 @@
 {"schema_version":1,"family":"performance","diagnostics":[
 {"file":"bindings/c/c_api.cpp","line":6580,"check":"performance-unnecessary-value-param","message":"the parameter 'in' is copied for each invocation but only used as a const reference; consider making it a const reference"},
-{"file":"src/cpp/cli/main.cpp","line":9441,"check":"performance-inefficient-vector-operation","message":"'push_back' is called inside a loop; consider pre-allocating the container capacity before the loop"},
-{"file":"src/cpp/cli/main.cpp","line":9937,"check":"performance-unnecessary-value-param","message":"the parameter 's' is copied for each invocation but only used as a const reference; consider making it a const reference"},
-{"file":"src/cpp/cli/main.cpp","line":10723,"check":"performance-unnecessary-copy-initialization","message":"the const qualified variable 'sub' is copy-constructed from a const reference; consider making it a const reference"},
 {"file":"src/cpp/cli/render_args.cpp","line":756,"check":"performance-inefficient-vector-operation","message":"'push_back' is called inside a loop; consider pre-allocating the container capacity before the loop"},
 {"file":"src/cpp/cli/render_args.cpp","line":766,"check":"performance-inefficient-string-concatenation","message":"string concatenation results in allocation of unnecessary temporary strings; consider using 'operator+=' or 'string::append()' instead"},
 {"file":"src/cpp/cli/tui/music.cpp","line":255,"check":"performance-inefficient-vector-operation","message":"'push_back' is called inside a loop; consider pre-allocating the container capacity before the loop"},

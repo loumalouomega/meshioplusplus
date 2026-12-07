@@ -163,8 +163,7 @@ jobs:
       # suite and the fortran_api ctest run once per mesh backend.
       - name: Configure
         run: >-
-          cmake -S . -B build -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
+          cmake --preset dev -B build
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
           -DMESHIOPLUSPLUS_BUILD_FORTRAN=ON
           -DMESHIOPLUSPLUS_MESH_BACKEND=${{ matrix.mesh }}
@@ -2448,13 +2447,9 @@ jobs:
         timeout-minutes: 150
         if: steps.lfs.outputs.available != 'false'
         run: |
-          cmake -S . -B build-cpp-cov -G Ninja \
-            -DMESHIOPLUSPLUS_COVERAGE=ON \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
+          cmake --preset coverage -B build-cpp-cov \
             -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=ON \
-            -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CROSSCOMPILING_EMULATOR="$GITHUB_WORKSPACE/tools/ci/private_tmpdir.sh" \
