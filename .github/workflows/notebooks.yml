@@ -234,7 +234,7 @@ jobs:
           cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           cmake --build build-capi --target meshioplusplus -j 4
           cmake --install build-capi --prefix "$PWD/inst"
-          sudo env PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" R CMD INSTALL bindings/r/meshioplusplus
+          sudo env PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" LD_LIBRARY_PATH="$PWD/inst/lib" R CMD INSTALL bindings/r/meshioplusplus
           pip install jupyter nbconvert
           Rscript -e 'IRkernel::installspec(user = TRUE)'
       - name: Execute R notebooks
