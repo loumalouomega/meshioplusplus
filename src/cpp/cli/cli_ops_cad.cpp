@@ -896,11 +896,11 @@ int cmd_iga_evaluate(const std::vector<std::string>& rArgs) {
     NDArray params(meshioplusplus::DType::Float64, {flat.size() / d, d});
     std::copy(flat.begin(), flat.end(), params.As<double>());
     const meshioplusplus::IgaEvaluation e =
-        model.mNurbs
-            ? meshioplusplus::iga_evaluate(*model.mNurbs, patch, params, derivatives)
-            : meshioplusplus::iga_evaluate(model.mBrep.value(), patch, params, derivatives,
-                                           trim_samples);  // NOLINT(bugprone-unchecked-optional-access):
-                                                           // cli_iga_read sets mNurbs or mBrep
+        model.mNurbs ? meshioplusplus::iga_evaluate(*model.mNurbs, patch, params, derivatives)
+                     : meshioplusplus::iga_evaluate(
+                           model.mBrep.value(), patch, params, derivatives,
+                           trim_samples);  // NOLINT(bugprone-unchecked-optional-access):
+                                           // cli_iga_read sets mNurbs or mBrep
     meshioplusplus::cli::JsonOut json(std::cout);
     const auto array = [&](const char* pName, const NDArray& rA) {
         json.Key(pName);
