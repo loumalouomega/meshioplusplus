@@ -24191,6 +24191,15 @@ MESHIOPLUSPLUS_API Mesh read_pvtr(const std::string& rPath, const ReadOptions& r
 /// Read a `.pvts` index and its `.vts` pieces.
 MESHIOPLUSPLUS_API Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts = {});
 
+/// Write a `.pvti` index and its `.vti` piece(s), splitting by `partition:part` when parts are boxes.
+MESHIOPLUSPLUS_API void write_pvti(const std::string& rPath, const Mesh& rMesh, bool binary = true);
+
+/// Write a `.pvtr` index and its `.vtr` piece(s), splitting by `partition:part` when parts are boxes.
+MESHIOPLUSPLUS_API void write_pvtr(const std::string& rPath, const Mesh& rMesh, bool binary = true);
+
+/// Write a `.pvts` index and its `.vts` piece(s), splitting by `partition:part` when parts are boxes.
+MESHIOPLUSPLUS_API void write_pvts(const std::string& rPath, const Mesh& rMesh, bool binary = true);
+
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/pvtk_structured.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/pvtp.hpp =====
@@ -24619,6 +24628,8 @@ private:
  */
 
 // System includes
+#include <cstddef>
+#include <memory>
 #include <string>
 
 // Project includes
@@ -24634,6 +24645,32 @@ MESHIOPLUSPLUS_API MeshMetadata read_selafin_metadata(const std::string& rPath,
 
 /** @brief Write a 2-D triangle or quad mesh as a one-step double-precision Selafin file. */
 MESHIOPLUSPLUS_API void write_selafin(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Streaming multi-step writer for TELEMAC Selafin (`.slf`) time series.
+ *
+ * The first `Write(time, mesh)` writes the fixed 2-D mesh header and the first
+ * time step; each subsequent `Write(time, mesh)` appends one time record and
+ * one double-precision record per variable.
+ */
+class MESHIOPLUSPLUS_API SelafinSeriesWriter {
+   public:
+    explicit SelafinSeriesWriter(const std::string& rPath);
+    ~SelafinSeriesWriter();
+
+    SelafinSeriesWriter(const SelafinSeriesWriter&) = delete;
+    SelafinSeriesWriter& operator=(const SelafinSeriesWriter&) = delete;
+    SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept;
+    SelafinSeriesWriter& operator=(SelafinSeriesWriter&&) noexcept;
+
+    void Write(double Time, const Mesh& rMesh);
+    void Close();
+    std::size_t NumSteps() const;
+
+   private:
+    struct Impl;
+    std::unique_ptr<Impl> mImpl;
+};
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/selafin.hpp =====
@@ -73236,6 +73273,33 @@ std::vector<std::int64_t> read_int_list(const std::filesystem::path& rPath);
 void foam_check_polymesh(const RawPolyMesh& rRaw);
 RawPolyMesh read_raw_polymesh(const std::filesystem::path& rPoly);
 std::vector<std::size_t> foam_processor_ids(const std::filesystem::path& rCaseRoot);
+bool foam_collated_dir(const std::filesystem::path& rCaseRoot, std::filesystem::path& rOutDir,
+                       std::size_t& rNProcs);
+std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
+                                                         std::size_t ExpectedN = 0);
+
+/// RAII uncollated view of an OpenFOAM `processors<N>/` (`decomposedBlockData`) case.
+struct CollatedCase {
+    std::filesystem::path mRoot;
+    CollatedCase() = default;
+    CollatedCase(const std::filesystem::path& rCollatedDir, std::size_t NProcs);
+    ~CollatedCase();
+    CollatedCase(const CollatedCase&) = delete;
+    CollatedCase& operator=(const CollatedCase&) = delete;
+    CollatedCase(CollatedCase&& rOther) noexcept : mRoot(std::move(rOther.mRoot)) {
+        rOther.mRoot.clear();
+    }
+    CollatedCase& operator=(CollatedCase&& rOther) noexcept {
+        if (this != &rOther) {
+            Reset();
+            mRoot = std::move(rOther.mRoot);
+            rOther.mRoot.clear();
+        }
+        return *this;
+    }
+    void Reset();
+};
+
 RawPolyMesh reconstruct_decomposed(const std::filesystem::path& rCaseRoot,
                                    const std::vector<std::size_t>& rProcIds);
 std::vector<Zone> foam_read_zone_file(const std::filesystem::path& rPath, const char* pKey);
@@ -73506,7 +73570,8 @@ inline MergeResult merge_keeping_field_data(const std::vector<const Mesh*>& rPie
  * region would hide the regions it already has (a `.pvd` step that is one
  * `.pvtu`).
  */
-inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames) {
+inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
+                         bool AddPartitionPart = false) {
     if (Pieces.size() == 1)
         return std::move(Pieces.front());
 
@@ -73558,6 +73623,32 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         std::copy(flat.begin(), flat.end(), entries.As<std::int64_t>());
         result.mMesh.AddRegion(
             Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(entries)));
+    }
+
+    if (AddPartitionPart && !result.mMesh.HasCellData(detail::kPartitionPart) &&
+        result.mMesh.NumCellBlocks() > 0) {
+        const std::size_t nb = result.mMesh.NumCellBlocks();
+        std::vector<std::size_t> bases(nb + 1, 0);
+        std::vector<NDArray> parts;
+        parts.reserve(nb);
+        for (std::size_t b = 0; b < nb; ++b) {
+            const std::size_t nc = result.mMesh.Cells(b).NumCells();
+            bases[b + 1] = bases[b] + nc;
+            parts.emplace_back(DType::Int64, std::vector<std::size_t>{nc});
+        }
+        for (std::size_t i = 0; i < Pieces.size(); ++i) {
+            const NDArray& cmap = result.mCellMaps[i];
+            const std::int64_t* gids = cmap.As<std::int64_t>();
+            for (std::size_t k = 0; k < cmap.Size(); ++k) {
+                const auto g = static_cast<std::size_t>(gids[k]);
+                const auto it = std::upper_bound(bases.begin() + 1, bases.end(), g);
+                if (it != bases.end()) {
+                    const auto b = static_cast<std::size_t>(it - bases.begin() - 1);
+                    parts[b].As<std::int64_t>()[g - bases[b]] = static_cast<std::int64_t>(i);
+                }
+            }
+        }
+        result.mMesh.AddCellData(detail::kPartitionPart, std::move(parts));
     }
 
     for (std::size_t i = 0; i < Pieces.size(); ++i)
@@ -178197,9 +178288,14 @@ struct EBlock {
     std::string mType;
     std::size_t mN = 0;
     std::size_t mCount = 0;
-    std::size_t mNumTags = 0;
-    std::vector<std::int64_t> mConn;  // count*n, 0-based gmsh ids
-    std::vector<std::int64_t> mTags;  // count*num_tags
+    std::size_t mMinTags = SIZE_MAX;
+    bool mHasPart = false;
+    bool mHasGhost = false;
+    std::vector<std::int64_t> mConn;         // count*n, 0-based gmsh ids
+    std::vector<std::int32_t> mPhysical;     // count (0 when num_tags < 1)
+    std::vector<std::int32_t> mGeometrical;  // count (0 when num_tags < 2)
+    std::vector<std::int64_t> mPart;         // count (owner partition id, or 0)
+    std::vector<std::int64_t> mGhost;        // count (1 if any negative partition id, else 0)
 };
 
 // Periodic records use text in 2.2 even in binary files. 4.0 binary uses
@@ -178368,7 +178464,9 @@ bool gmsh_is_kept_section(const std::string& rName) {
 bool gmsh_is_private_field(const std::string& rName) {
     constexpr std::string_view kSecPrefix = kGmshSectionPrefix;
     constexpr std::string_view kElemNodeCompPrefix = "gmsh:element_node_components:";
-    return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix);
+    constexpr std::string_view kIpPrefix = detail::kIpLayoutPrefix;
+    return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix) ||
+           rName.starts_with(kIpPrefix);
 }
 
 /// A section's body, line by line to its `$End` line, as the bytes a writer puts back.
@@ -178743,18 +178841,46 @@ void read_nodes(GmshCursor& rCur, bool is_ascii, NDArray& rPoints,
     rCur.skip_to_end("Nodes");
 }
 
+/// Decode an MSH 2.2 element's tag list into physical, geometrical, owner partition and ghost flag.
+void gmsh22_decode_tags(std::size_t NumTags, const std::int64_t* pTags, std::int32_t& rPhys,
+                        std::int32_t& rGeom, std::int64_t& rPart, std::int64_t& rGhost,
+                        bool& rHasPart, bool& rHasGhost) {
+    rPhys = NumTags >= 1 ? static_cast<std::int32_t>(pTags[0]) : 0;
+    rGeom = NumTags >= 2 ? static_cast<std::int32_t>(pTags[1]) : 0;
+    rPart = 0;
+    rGhost = 0;
+    if (NumTags >= 3) {
+        const std::int64_t npart = pTags[2];
+        if (npart > 0 && 3 + static_cast<std::size_t>(npart) <= NumTags) {
+            rHasPart = true;
+            rPart = pTags[3];
+            for (std::int64_t k = 0; k < npart; ++k) {
+                if (pTags[3 + static_cast<std::size_t>(k)] < 0) {
+                    rGhost = 1;
+                    rHasGhost = true;
+                }
+            }
+        }
+    }
+}
+
 void append_element(std::vector<EBlock>& rBlocks, const std::string& rType, std::size_t n,
                     std::size_t num_tags, const std::int64_t* pTags, const std::int64_t* pNodes) {
-    if (rBlocks.empty() || rBlocks.back().mType != rType || rBlocks.back().mNumTags != num_tags) {
+    if (rBlocks.empty() || rBlocks.back().mType != rType) {
         EBlock b;
         b.mType = rType;
         b.mN = n;
-        b.mNumTags = num_tags;
         rBlocks.push_back(std::move(b));
     }
     EBlock& cur = rBlocks.back();
-    for (std::size_t j = 0; j < num_tags; ++j)
-        cur.mTags.push_back(pTags[j]);
+    cur.mMinTags = std::min(cur.mMinTags, num_tags);
+    std::int32_t phys = 0, geom = 0;
+    std::int64_t part = 0, ghost = 0;
+    gmsh22_decode_tags(num_tags, pTags, phys, geom, part, ghost, cur.mHasPart, cur.mHasGhost);
+    cur.mPhysical.push_back(phys);
+    cur.mGeometrical.push_back(geom);
+    cur.mPart.push_back(part);
+    cur.mGhost.push_back(ghost);
     for (std::size_t j = 0; j < n; ++j)
         cur.mConn.push_back(pNodes[j] - 1);
     ++cur.mCount;
@@ -178786,8 +178912,8 @@ bool gmsh22_int_token(std::string_view Token, std::int64_t& rOut) {
  * Gmsh 2.2's ASCII `$Elements` rows, parsed in parallel (roadmap 5.7.2): one
  * line per element, `id type ntags tags... nodes...`. The lines are indexed
  * (a serial `memchr` walk), then parsed in parallel and checked; a serial
- * pass over their (type, tag count) gives the blocks `append_element` would
- * open and each row's place in its block; a last parallel pass fills them.
+ * pass over their type gives the blocks `append_element` would open and each
+ * row's place in its block; a last parallel pass fills them.
  * False, with the cursor and the blocks untouched, when the serial loop must
  * run instead: fewer lines than elements, or any line it would read
  * otherwise or reject -- a token that is not a whole integer, an unknown
@@ -178883,28 +179009,34 @@ bool gmsh22_parallel_elements(GmshCursor& rCur, std::size_t Total, std::vector<E
     std::vector<std::size_t> row_of(Total);
     for (std::size_t e = 0; e < Total; ++e) {
         const Head& h = heads[e];
-        if (rBlocks.empty() || rBlocks.back().mType != *h.mType ||
-            rBlocks.back().mNumTags != h.mNumTags) {
+        if (rBlocks.empty() || rBlocks.back().mType != *h.mType) {
             EBlock b;
             b.mType = *h.mType;
             b.mN = h.mN;
-            b.mNumTags = h.mNumTags;
             rBlocks.push_back(std::move(b));
         }
+        rBlocks.back().mMinTags =
+            std::min(rBlocks.back().mMinTags, static_cast<std::size_t>(h.mNumTags));
         block_of[e] = static_cast<std::uint32_t>(rBlocks.size() - 1);
         row_of[e] = rBlocks.back().mCount++;
     }
     for (EBlock& b : rBlocks) {
-        b.mTags.resize(b.mCount * b.mNumTags);
+        b.mPhysical.resize(b.mCount, 0);
+        b.mGeometrical.resize(b.mCount, 0);
+        b.mPart.resize(b.mCount, 0);
+        b.mGhost.resize(b.mCount, 0);
         b.mConn.resize(b.mCount * b.mN);
     }
+    std::vector<std::uint8_t> row_has_part(Total, 0);
+    std::vector<std::uint8_t> row_has_ghost(Total, 0);
     parallel_for(
         Total,
         [&](std::size_t e) {
             EBlock& b = rBlocks[block_of[e]];
-            std::int64_t* tags = b.mTags.data() + row_of[e] * b.mNumTags;
-            std::int64_t* conn = b.mConn.data() + row_of[e] * b.mN;
-            const std::size_t nt = b.mNumTags, n = b.mN;
+            const std::size_t r = row_of[e];
+            std::int64_t* conn = b.mConn.data() + r * b.mN;
+            const std::size_t nt = heads[e].mNumTags, n = b.mN;
+            std::vector<std::int64_t> tags(nt);
             for_each_int(line(e), [&](std::size_t k, std::int64_t x) {
                 if (k < 3)
                     return true;
@@ -178916,8 +179048,19 @@ bool gmsh22_parallel_elements(GmshCursor& rCur, std::size_t Total, std::vector<E
                     return false;  // the rest is never read
                 return true;
             });
+            bool has_part = false, has_ghost = false;
+            gmsh22_decode_tags(nt, tags.data(), b.mPhysical[r], b.mGeometrical[r], b.mPart[r],
+                               b.mGhost[r], has_part, has_ghost);
+            row_has_part[e] = has_part ? 1 : 0;
+            row_has_ghost[e] = has_ghost ? 1 : 0;
         },
         1024);
+    for (std::size_t e = 0; e < Total; ++e) {
+        if (row_has_part[e])
+            rBlocks[block_of[e]].mHasPart = true;
+        if (row_has_ghost[e])
+            rBlocks[block_of[e]].mHasGhost = true;
+    }
     rCur.Seek(starts[Total]);
     return true;
 }
@@ -179178,6 +179321,7 @@ void gmsh_add_element_node_data(Mesh& rMesh,
         const std::size_t width = raw.mData.Shape().size() >= 2 ? raw.mData.Shape()[1] : 0;
         std::vector<NDArray> per_block;
         std::size_t offset = 0;
+        std::size_t max_nodes = 0;
         for (const auto& b : rBlocks) {
             std::size_t block_width = 0;
             for (std::size_t r = 0; r < b.mCount; ++r) {
@@ -179186,6 +179330,10 @@ void gmsh_add_element_node_data(Mesh& rMesh,
                     throw ReadError("Gmsh: element-node rows of one block differ in length");
                 block_width = len;
             }
+            if (raw.mComponents > 0 && block_width > 0 &&
+                block_width % static_cast<std::size_t>(raw.mComponents) == 0)
+                max_nodes = std::max(max_nodes,
+                                     block_width / static_cast<std::size_t>(raw.mComponents));
             NDArray blk(DType::Float64, {b.mCount, block_width});
             double* bp = blk.As<double>();
             // Through a plain reference: GCC 11 reads `raw.mData.As<double>()` on a
@@ -179198,10 +179346,14 @@ void gmsh_add_element_node_data(Mesh& rMesh,
             per_block.push_back(std::move(blk));
             offset += b.mCount;
         }
-        rMesh.AddCellData(std::string(kGmshElementNodePrefix) + name, std::move(per_block));
+        const std::string cd_key = std::string(kGmshElementNodePrefix) + name;
+        rMesh.AddCellData(cd_key, std::move(per_block));
         NDArray comp(DType::Int64, {1});
         *comp.As<std::int64_t>() = raw.mComponents;
         rMesh.AddFieldData(std::string(kGmshElementNodeComponents) + name, std::move(comp));
+        if (max_nodes > 0 && raw.mComponents > 0)
+            detail::set_ip_layout(rMesh, cd_key, static_cast<std::int64_t>(max_nodes),
+                                  raw.mComponents, 0);
     }
 }
 
@@ -180197,10 +180349,15 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
 
     // Determine which tag columns are present across all blocks.
     std::size_t min_tags = eblocks.empty() ? 0 : SIZE_MAX;
-    for (const auto& b : eblocks)
-        min_tags = std::min(min_tags, b.mNumTags);
+    bool any_part = false;
+    bool any_ghost = false;
+    for (const auto& b : eblocks) {
+        min_tags = std::min(min_tags, b.mMinTags);
+        any_part = any_part || b.mHasPart;
+        any_ghost = any_ghost || b.mHasGhost;
+    }
 
-    std::vector<NDArray> physical_blocks, geometrical_blocks;
+    std::vector<NDArray> physical_blocks, geometrical_blocks, part_blocks, ghost_blocks;
     for (const auto& b : eblocks)
         for (const std::int64_t gid : b.mConn)
             if (gid < 0 || static_cast<std::size_t>(gid) >= remap.size() ||
@@ -180222,19 +180379,30 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
 
         if (min_tags >= 1) {
             NDArray ph(DType::Int32, {b.mCount});
-            std::int32_t* php = ph.As<std::int32_t>();
-            parallel_for_bw(b.mCount, [&](std::size_t r) {
-                php[r] = static_cast<std::int32_t>(b.mTags[r * b.mNumTags + 0]);
-            });
+            if (b.mCount > 0)
+                std::memcpy(ph.As<std::int32_t>(), b.mPhysical.data(),
+                            b.mCount * sizeof(std::int32_t));
             physical_blocks.push_back(std::move(ph));
         }
         if (min_tags >= 2) {
             NDArray ge(DType::Int32, {b.mCount});
-            std::int32_t* gep = ge.As<std::int32_t>();
-            parallel_for_bw(b.mCount, [&](std::size_t r) {
-                gep[r] = static_cast<std::int32_t>(b.mTags[r * b.mNumTags + 1]);
-            });
+            if (b.mCount > 0)
+                std::memcpy(ge.As<std::int32_t>(), b.mGeometrical.data(),
+                            b.mCount * sizeof(std::int32_t));
             geometrical_blocks.push_back(std::move(ge));
+        }
+        if (any_part) {
+            NDArray pt(DType::Int64, {b.mCount});
+            if (b.mCount > 0)
+                std::memcpy(pt.As<std::int64_t>(), b.mPart.data(), b.mCount * sizeof(std::int64_t));
+            part_blocks.push_back(std::move(pt));
+        }
+        if (any_ghost) {
+            NDArray gh(DType::Int64, {b.mCount});
+            if (b.mCount > 0)
+                std::memcpy(gh.As<std::int64_t>(), b.mGhost.data(),
+                            b.mCount * sizeof(std::int64_t));
+            ghost_blocks.push_back(std::move(gh));
         }
     }
 
@@ -180253,6 +180421,10 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
         mesh.AddCellData("gmsh:physical", std::move(physical_blocks));
     if (!geometrical_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray("gmsh:geometrical"))
         mesh.AddCellData("gmsh:geometrical", std::move(geometrical_blocks));
+    if (!part_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray(detail::kPartitionPart))
+        mesh.AddCellData(detail::kPartitionPart, std::move(part_blocks));
+    if (!ghost_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray(detail::kPartitionGhost))
+        mesh.AddCellData(detail::kPartitionGhost, std::move(ghost_blocks));
 
     gmsh_attach_regions(mesh);
 
@@ -182634,6 +182806,24 @@ std::string las_crs_from_vlrs(std::string_view Vlrs) {
     return epsg;
 }
 
+// OGC WKT CRS from a LAS 1.4 EVLR (60-byte header: reserved[2], user[16],
+// record_id[2], len[8], description[32]) when none was in the standard VLRs.
+std::string las_crs_from_evlrs(std::string_view Evlrs) {
+    for (std::size_t at = 0; at + 60 <= Evlrs.size();) {
+        const std::uint64_t len = las_get<std::uint64_t>(Evlrs, at + 20);
+        if (len > Evlrs.size() - (at + 60))
+            break;
+        if (las_is_projection(Evlrs, at) && las_get<std::uint16_t>(Evlrs, at + 18) == 2112) {
+            const std::string_view body = Evlrs.substr(at + 60, static_cast<std::size_t>(len));
+            std::string wkt(body.substr(0, std::min(body.find('\0'), body.size())));
+            if (!wkt.empty())
+                return wkt;
+        }
+        at += 60U + static_cast<std::size_t>(len);
+    }
+    return {};
+}
+
 // The VLRs to write for a mesh whose CRS is @p rCrs: verbatim when they
 // already state it, else without their projection records and, for a WKT
 // CRS, with a 2112 record of it (an `EPSG:<code>` CRS is warned about: LAS 1.4
@@ -182901,11 +183091,33 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     mesh.AddFieldData("las:point_format", std::move(f));
     if (!vlrs.empty())
         mesh.AddFieldData("las:vlrs", las_bytes(vlrs));
-    const std::string crs = las_crs_from_vlrs(vlrs);
+    std::string_view evlrs;
+    if (minor >= 4 && header >= 375) {
+        const std::uint64_t evlr_off = las_get<std::uint64_t>(d, 235);
+        const std::uint32_t nevlr = las_get<std::uint32_t>(d, 243);
+        if (nevlr > 0) {
+            if (evlr_off > d.size())
+                throw ReadError("meshio++: las: extended VLR offset is past end of file");
+            std::size_t eat = static_cast<std::size_t>(evlr_off);
+            for (std::uint32_t k = 0; k < nevlr; ++k) {
+                if (eat + 60 > d.size())
+                    throw ReadError("meshio++: las: an extended VLR header runs past end of file");
+                const std::uint64_t elen = las_get<std::uint64_t>(d, eat + 20);
+                if (elen > d.size() - (eat + 60))
+                    throw ReadError(
+                        "meshio++: las: an extended VLR payload runs past end of file");
+                eat += 60U + static_cast<std::size_t>(elen);
+            }
+            evlrs = d.substr(static_cast<std::size_t>(evlr_off),
+                             eat - static_cast<std::size_t>(evlr_off));
+            mesh.AddFieldData("las:evlrs", las_bytes(evlrs));
+        }
+    }
+    std::string crs = las_crs_from_vlrs(vlrs);
+    if (crs.empty() && !evlrs.empty())
+        crs = las_crs_from_evlrs(evlrs);
     if (!crs.empty())
         detail::set_mesh_crs(mesh, crs);
-    if (minor >= 4 && header >= 375 && las_get<std::uint32_t>(d, 243) > 0)
-        log::warn("las: '{}' has extended VLRs, which are not kept", rPath);
     return mesh;
 }
 
@@ -183025,14 +183237,32 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         las_put(out, hi[c]);
         las_put(out, lo[c]);
     }
-    las_put<std::uint64_t>(out, 0);  // waveform data
-    las_put<std::uint64_t>(out, 0);  // first EVLR
-    las_put<std::uint32_t>(out, 0);  // EVLR count
+    std::string evlrs;
+    std::uint32_t nevlr = 0;
+    if (rMesh.HasFieldData("las:evlrs")) {
+        const NDArray& ev = rMesh.FieldData("las:evlrs");
+        evlrs.assign(reinterpret_cast<const char*>(ev.Data()), ev.Size());
+        std::size_t eat = 0;
+        while (eat + 60 <= evlrs.size()) {
+            const std::uint64_t elen = las_get<std::uint64_t>(evlrs, eat + 20);
+            if (elen > evlrs.size() - (eat + 60))
+                throw WriteError("meshio++: las: las:evlrs contains a truncated extended VLR");
+            eat += 60U + static_cast<std::size_t>(elen);
+            ++nevlr;
+        }
+        evlrs.resize(eat);
+    }
+    const std::uint64_t evlr_off =
+        nevlr > 0 ? static_cast<std::uint64_t>(375 + vlrs.size() + points.size()) : 0;
+    las_put<std::uint64_t>(out, 0);         // waveform data
+    las_put<std::uint64_t>(out, evlr_off);  // first EVLR
+    las_put<std::uint32_t>(out, nevlr);     // EVLR count
     las_put<std::uint64_t>(out, n);
     for (const std::uint64_t c : by_return)
         las_put(out, c);
     out += vlrs;
     out += points;
+    out += evlrs;
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("meshio++: las: could not open file for writing: " + rPath);
@@ -217865,7 +218095,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     // `constant/polyMesh`, but `<case>/constant/<region>/polyMesh` per
     // region. `case_root` is the case directory regardless of which of the
     // three `rPathIn` forms was given.
-    const fs::path case_root = path.extension() == ".foam" ? path.parent_path() : path;
+    fs::path case_root = path.extension() == ".foam" ? path.parent_path() : path;
     if (poly.empty() && !rInfo.mRegion.empty()) {
         const fs::path c = case_root / "constant" / rInfo.mRegion / "polyMesh";
         if (fs::exists(c))
@@ -217906,11 +218136,24 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // Decomposed case (v11.4.0, roadmap §1 tier B2): no single
     // `constant/polyMesh` and no `<region>` selected, but `processorN`
-    // directories each carrying their own `constant/polyMesh`.
+    // directories (or a collated `processors<N>/` directory, roadmap 2.3.5.4)
+    // each carrying their own `constant/polyMesh`.
     bool decomposed = false;
     std::vector<std::size_t> proc_ids;
+    CollatedCase collated;
     if (poly.empty()) {
         proc_ids = foam_processor_ids(case_root);
+        if (proc_ids.empty()) {
+            fs::path collated_dir;
+            std::size_t n_procs = 0;
+            if (foam_collated_dir(case_root, collated_dir, n_procs)) {
+                collated = CollatedCase(collated_dir, n_procs);
+                case_root = collated.mRoot;
+                proc_ids.resize(n_procs);
+                for (std::size_t i = 0; i < n_procs; ++i)
+                    proc_ids[i] = i;
+            }
+        }
         decomposed = !proc_ids.empty();
         if (decomposed)
             poly = case_root;  // for the "Reading polyMesh from" log line below only
@@ -218522,9 +218765,15 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
     std::vector<double> times;
     const std::vector<std::size_t> procs = foam_processor_ids(case_root);
     const bool decomposed_case = !fs::exists(case_root / "constant" / "polyMesh") && !procs.empty();
-    for (const FoamTimeDir& t :
-         foam_time_dirs(decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
-                                        : case_root))
+    fs::path time_root = decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
+                                         : case_root;
+    if (!decomposed_case && !fs::exists(case_root / "constant" / "polyMesh")) {
+        fs::path collated_dir;
+        std::size_t n_procs = 0;
+        if (foam_collated_dir(case_root, collated_dir, n_procs))
+            time_root = collated_dir;
+    }
+    for (const FoamTimeDir& t : foam_time_dirs(time_root))
         times.push_back(t.mValue);
 
     OpenFoamInfo info;
@@ -218988,6 +219237,7 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
 // ===== begin src/cpp/src/formats/openfoam_parse.cpp =====
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <bit>
 #include <cctype>
@@ -219789,6 +220039,189 @@ std::vector<std::size_t> foam_processor_ids(const fs::path& rCaseRoot) {
     }
     std::sort(ids.begin(), ids.end());
     return ids;
+}
+
+bool foam_collated_dir(const fs::path& rCaseRoot, fs::path& rOutDir, std::size_t& rNProcs) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(rCaseRoot, ec)) {
+        if (!entry.is_directory(ec))
+            continue;
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("processors"))
+            continue;
+        const std::string digits = name.substr(std::strlen("processors"));
+        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        const auto n = static_cast<std::size_t>(std::strtoll(digits.c_str(), nullptr, 10));
+        if (n > 0 && fs::exists(entry.path() / "constant" / "polyMesh", ec)) {
+            rOutDir = entry.path();
+            rNProcs = n;
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+void foam_skip_ws_comments(std::string_view rBuf, std::size_t& rPos) {
+    while (rPos < rBuf.size()) {
+        const char c = rBuf[rPos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++rPos;
+        } else if (c == '/' && rPos + 1 < rBuf.size() && rBuf[rPos + 1] == '/') {
+            const std::size_t nl = rBuf.find('\n', rPos + 2);
+            rPos = nl == std::string_view::npos ? rBuf.size() : nl + 1;
+        } else if (c == '/' && rPos + 1 < rBuf.size() && rBuf[rPos + 1] == '*') {
+            const std::size_t end = rBuf.find("*/", rPos + 2);
+            rPos = end == std::string_view::npos ? rBuf.size() : end + 2;
+        } else {
+            break;
+        }
+    }
+}
+
+bool foam_read_uint(std::string_view rBuf, std::size_t& rPos, std::size_t& rVal) {
+    foam_skip_ws_comments(rBuf, rPos);
+    if (rPos >= rBuf.size() || rBuf[rPos] < '0' || rBuf[rPos] > '9')
+        return false;
+    std::size_t v = 0;
+    while (rPos < rBuf.size() && rBuf[rPos] >= '0' && rBuf[rPos] <= '9') {
+        v = v * 10 + static_cast<std::size_t>(rBuf[rPos] - '0');
+        ++rPos;
+    }
+    rVal = v;
+    return true;
+}
+
+void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
+                         const fs::path& rRelPath, std::size_t NProcs) {
+    const FoamText text = read_whole(rSrc.string());
+    const std::string_view view = text.View();
+    const std::size_t ff = view.find("FoamFile");
+    if (ff == std::string_view::npos)
+        return;
+    const std::size_t rb = view.find('}', ff);
+    if (rb == std::string_view::npos ||
+        view.substr(ff, rb - ff).find("decomposedBlockData") == std::string_view::npos)
+        return;
+    const std::vector<std::string_view> blocks = foam_parse_collated_blocks(view, NProcs);
+    for (std::size_t k = 0; k < blocks.size(); ++k) {
+        const fs::path dst =
+            rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
+        std::error_code ec;
+        fs::create_directories(dst.parent_path(), ec);
+        auto os = detail::make_classic_ofstream(dst.string(), std::ios::binary);
+        if (!os)
+            throw ReadError("OpenFOAM: could not stage collated block to " + dst.string());
+        os.write(blocks[k].data(), static_cast<std::streamsize>(blocks[k].size()));
+    }
+}
+
+}  // namespace
+
+std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
+                                                         std::size_t ExpectedN) {
+    std::size_t pos = 0;
+    const std::size_t ff = rBuf.find("FoamFile");
+    if (ff != std::string_view::npos) {
+        const std::size_t lb = rBuf.find('{', ff);
+        if (lb != std::string_view::npos) {
+            int depth = 0;
+            pos = lb;
+            while (pos < rBuf.size()) {
+                if (rBuf[pos] == '{')
+                    ++depth;
+                else if (rBuf[pos] == '}' && --depth == 0) {
+                    ++pos;
+                    break;
+                }
+                ++pos;
+            }
+        }
+    }
+    std::size_t declared = 0;
+    const bool has_count = foam_read_uint(rBuf, pos, declared);
+    foam_skip_ws_comments(rBuf, pos);
+    if (pos >= rBuf.size() || rBuf[pos] != '(')
+        throw ReadError("OpenFOAM: decomposedBlockData missing opening '('");
+    ++pos;
+    std::vector<std::string_view> out;
+    if (has_count)
+        out.reserve(declared);
+    for (;;) {
+        foam_skip_ws_comments(rBuf, pos);
+        if (pos >= rBuf.size())
+            throw ReadError("OpenFOAM: decomposedBlockData ended before closing ')'");
+        if (rBuf[pos] == ')') {
+            ++pos;
+            break;
+        }
+        std::size_t len = 0;
+        if (!foam_read_uint(rBuf, pos, len))
+            throw ReadError("OpenFOAM: decomposedBlockData expected block byte length");
+        foam_skip_ws_comments(rBuf, pos);
+        if (pos >= rBuf.size() || rBuf[pos] != '(')
+            throw ReadError("OpenFOAM: decomposedBlockData block missing opening '('");
+        ++pos;
+        if (len > rBuf.size() - pos)
+            throw ReadError("OpenFOAM: decomposedBlockData block length exceeds file size");
+        out.push_back(rBuf.substr(pos, len));
+        pos += len;
+        if (pos < rBuf.size() && rBuf[pos] == ')') {
+            ++pos;
+        } else {
+            foam_skip_ws_comments(rBuf, pos);
+            if (pos >= rBuf.size() || rBuf[pos] != ')')
+                throw ReadError("OpenFOAM: decomposedBlockData block missing closing ')'");
+            ++pos;
+        }
+    }
+    if (ExpectedN > 0 && out.size() != ExpectedN)
+        throw ReadError("OpenFOAM: decomposedBlockData holds " + std::to_string(out.size()) +
+                        " block(s), expected " + std::to_string(ExpectedN));
+    return out;
+}
+
+CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
+    static std::atomic<std::uint64_t> s_seq{0};
+    const std::uint64_t id = ++s_seq;
+    mRoot = fs::temp_directory_path() /
+            ("meshioplusplus_foam_collated_" + std::to_string(id));
+    std::error_code ec;
+    fs::remove_all(mRoot, ec);
+    fs::create_directories(mRoot, ec);
+    const fs::path poly = rCollatedDir / "constant" / "polyMesh";
+    for (const auto& entry : fs::directory_iterator(poly, ec)) {
+        if (!entry.is_regular_file(ec))
+            continue;
+        const std::string name = foam_strip_gz(entry.path().filename().string());
+        foam_uncollate_file(entry.path(), mRoot, fs::path("constant") / "polyMesh" / name, NProcs);
+    }
+    for (const auto& tentry : fs::directory_iterator(rCollatedDir, ec)) {
+        if (!tentry.is_directory(ec))
+            continue;
+        const std::string tname = tentry.path().filename().string();
+        double tval = 0.0;
+        if (!foam_parse_time_dir_name(tname, tval))
+            continue;
+        for (const auto& fentry : fs::directory_iterator(tentry.path(), ec)) {
+            if (!fentry.is_regular_file(ec))
+                continue;
+            const std::string fname = foam_strip_gz(fentry.path().filename().string());
+            foam_uncollate_file(fentry.path(), mRoot, fs::path(tname) / fname, NProcs);
+        }
+    }
+}
+
+CollatedCase::~CollatedCase() { Reset(); }
+
+void CollatedCase::Reset() {
+    if (!mRoot.empty()) {
+        std::error_code ec;
+        fs::remove_all(mRoot, ec);
+        mRoot.clear();
+    }
 }
 
 /**
@@ -226315,14 +226748,19 @@ namespace {
 namespace fs = std::filesystem;
 
 struct PvsKind {
-    const char* mFormat;  ///< "pvti", "pvtr" or "pvts"
-    const char* mRoot;    ///< the index's root element and VTKFile type
+    const char* mFormat;    ///< "pvti", "pvtr" or "pvts"
+    const char* mRoot;      ///< the index's root element and VTKFile type
+    const char* mPieceTag;  ///< "ImageData", "RectilinearGrid" or "StructuredGrid"
+    const char* mPieceExt;  ///< ".vti", ".vtr" or ".vts"
     Mesh (*mRead)(const std::string&, const ReadOptions&);
+    void (*mWrite)(const std::string&, const Mesh&, bool, bool);
 };
 
-constexpr PvsKind kPvsImage{"pvti", "PImageData", &read_vti};
-constexpr PvsKind kPvsRectilinear{"pvtr", "PRectilinearGrid", &read_vtr};
-constexpr PvsKind kPvsStructured{"pvts", "PStructuredGrid", &read_vts};
+constexpr PvsKind kPvsImage{"pvti", "PImageData", "ImageData", ".vti", &read_vti, &write_vti};
+constexpr PvsKind kPvsRectilinear{"pvtr", "PRectilinearGrid", "RectilinearGrid",
+                                  ".vtr", &read_vtr,          &write_vtr};
+constexpr PvsKind kPvsStructured{"pvts", "PStructuredGrid", "StructuredGrid",
+                                 ".vts", &read_vts,         &write_vts};
 
 using PvsExtent = std::array<std::int64_t, 6>;
 
@@ -226537,6 +226975,218 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     return out;
 }
 
+NDArray pvs_gather(const NDArray& rSrc, const std::vector<std::int64_t>& rRows) {
+    const std::size_t src_rows = rSrc.Shape().empty() ? 0 : rSrc.Shape()[0];
+    const std::size_t width = src_rows ? rSrc.Nbytes() / src_rows : 0;
+    NDArray out = pvs_zeros_like(rSrc, rRows.size());
+    const std::byte* src = rSrc.Data();
+    std::byte* dst = out.Data();
+    for (std::size_t r = 0; r < rRows.size(); ++r) {
+        const auto sr = static_cast<std::size_t>(rRows[r]);
+        if (sr < src_rows && width > 0)
+            std::memcpy(dst + (r * width), src + (sr * width), width);
+    }
+    return out;
+}
+
+/// If `rMesh` carries `cell_data["partition:part"]` with >= 2 parts where every part is a
+/// complete axis-aligned cell box of `rSpec`, return each part's point extent in `WholeExtent`
+/// coordinates (sorted by part id); otherwise return empty (caller writes one piece).
+std::vector<PvsExtent> pvs_part_boxes(const Mesh& rMesh, const detail::LatticeSpec& rSpec) {
+    if (!rMesh.HasCellData(detail::kPartitionPart) || rMesh.NumCellBlocks() != 1 ||
+        rMesh.CellDataNumBlocks(detail::kPartitionPart) == 0)
+        return {};
+    const std::int64_t cx = std::max<std::int64_t>(rSpec.mDims[0], 1);
+    const std::int64_t cy = std::max<std::int64_t>(rSpec.mDims[1], 1);
+    const std::int64_t cz = std::max<std::int64_t>(rSpec.mDims[2], 1);
+    const auto n_cells = static_cast<std::size_t>(cx * cy * cz);
+    const NDArray& part_arr = rMesh.CellData(detail::kPartitionPart, 0);
+    if (rMesh.Cells(0).NumCells() != n_cells || part_arr.Size() != n_cells)
+        return {};
+
+    struct Box {
+        std::int64_t mLo[3]{INT64_MAX, INT64_MAX, INT64_MAX};
+        std::int64_t mHi[3]{INT64_MIN, INT64_MIN, INT64_MIN};
+        std::int64_t mCount = 0;
+    };
+    std::map<std::int64_t, Box> boxes;
+    const detail::Int64View parts(part_arr);
+    for (std::int64_t k = 0; k < cz; ++k) {
+        for (std::int64_t j = 0; j < cy; ++j) {
+            for (std::int64_t i = 0; i < cx; ++i) {
+                const auto idx = static_cast<std::size_t>(i + (cx * (j + (cy * k))));
+                Box& b = boxes[parts[idx]];
+                b.mLo[0] = std::min(b.mLo[0], i);
+                b.mHi[0] = std::max(b.mHi[0], i);
+                b.mLo[1] = std::min(b.mLo[1], j);
+                b.mHi[1] = std::max(b.mHi[1], j);
+                b.mLo[2] = std::min(b.mLo[2], k);
+                b.mHi[2] = std::max(b.mHi[2], k);
+                ++b.mCount;
+            }
+        }
+    }
+    if (boxes.size() < 2)
+        return {};
+    std::vector<PvsExtent> out;
+    out.reserve(boxes.size());
+    for (const auto& [pid, b] : boxes) {
+        (void)pid;
+        const std::int64_t vol =
+            (b.mHi[0] - b.mLo[0] + 1) * (b.mHi[1] - b.mLo[1] + 1) * (b.mHi[2] - b.mLo[2] + 1);
+        if (vol != b.mCount)
+            return {};
+        out.push_back(PvsExtent{b.mLo[0], rSpec.mDims[0] > 0 ? b.mHi[0] + 1 : 0, b.mLo[1],
+                                rSpec.mDims[1] > 0 ? b.mHi[1] + 1 : 0, b.mLo[2],
+                                rSpec.mDims[2] > 0 ? b.mHi[2] + 1 : 0});
+    }
+    return out;
+}
+
+Mesh pvs_extract_box(const Mesh& rMesh, const PvsExtent& rExt, const PvsExtent& rWhole) {
+    const std::vector<std::int64_t> gp = pvs_local_to_global(rExt, rWhole, false);
+    const std::vector<std::int64_t> gc = pvs_local_to_global(rExt, rWhole, true);
+    std::array<std::int64_t, 3> n{};
+    int axes = 0;
+    for (std::size_t a = 0; a < 3; ++a) {
+        n[a] = rExt[(2 * a) + 1] - rExt[2 * a] + 1;
+        axes += n[a] > 1 ? 1 : 0;
+    }
+    static constexpr const char* cell_type_names[] = {"vertex", "line", "quad", "hexahedron"};
+    const std::size_t width = std::size_t{1} << axes;
+
+    Mesh sub;
+    sub.AssignPoints(pvs_gather(rMesh.Points(), gp));
+    for (const std::string& name : rMesh.PointDataNames())
+        sub.AddPointData(name, pvs_gather(rMesh.PointData(name), gp));
+
+    std::vector<std::int64_t> conn, offsets, types;
+    detail::vtk_structured_cells(n, conn, offsets, types, /*VolumeOnly=*/false);
+    if (!types.empty()) {
+        NDArray cells(DType::Int64, {types.size(), width});
+        std::memcpy(cells.Data(), conn.data(), conn.size() * sizeof(std::int64_t));
+        sub.AddCellBlock(cell_type_names[axes], std::move(cells));
+        for (const std::string& name : rMesh.CellDataNames()) {
+            if (rMesh.CellDataNumBlocks(name) == 0)
+                continue;
+            std::vector<NDArray> blocks;
+            blocks.push_back(pvs_gather(rMesh.CellData(name, 0), gc));
+            sub.AddCellData(name, std::move(blocks));
+        }
+    }
+    return sub;
+}
+
+std::string pvs_extent_str(const PvsExtent& rExt) {
+    return std::to_string(rExt[0]) + " " + std::to_string(rExt[1]) + " " + std::to_string(rExt[2]) +
+           " " + std::to_string(rExt[3]) + " " + std::to_string(rExt[4]) + " " +
+           std::to_string(rExt[5]);
+}
+
+void pvs_write(const PvsKind& rKind, const std::string& rPath, const Mesh& rMesh, bool Binary) {
+    const fs::path index_path(rPath);
+    const std::string stem = index_path.stem().string();
+    const fs::path parent = index_path.parent_path();
+    const fs::path piece_dir = parent.empty() ? fs::path(stem) : parent / stem;
+    std::error_code ec;
+    fs::create_directories(piece_dir, ec);
+
+    detail::LatticeSpec spec;
+    const bool is_lattice = detail::lattice_from_mesh(rMesh, spec);
+    const std::vector<PvsExtent> boxes =
+        is_lattice ? pvs_part_boxes(rMesh, spec) : std::vector<PvsExtent>{};
+
+    std::vector<std::pair<std::string, std::string>> written;  // (extent_str, relative_source)
+    fs::path first_piece;
+
+    if (boxes.size() >= 2) {
+        const PvsExtent whole{0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]};
+        const std::vector<std::string> names = pidx::piece_names(stem, boxes.size(), rKind.mPieceExt);
+        for (std::size_t i = 0; i < boxes.size(); ++i) {
+            const fs::path p = piece_dir / names[i];
+            const Mesh sub = pvs_extract_box(rMesh, boxes[i], whole);
+            rKind.mWrite(p.string(), sub, Binary, /*zlib=*/true);
+            if (i == 0)
+                first_piece = p;
+            written.emplace_back(pvs_extent_str(boxes[i]), stem + "/" + names[i]);
+        }
+    } else {
+        const std::vector<std::string> names = pidx::piece_names(stem, 1, rKind.mPieceExt);
+        first_piece = piece_dir / names[0];
+        rKind.mWrite(first_piece.string(), rMesh, Binary, /*zlib=*/true);
+        written.emplace_back("", stem + "/" + names[0]);
+    }
+
+    pugi::xml_document pdoc;
+    if (!pdoc.load_file(first_piece.c_str()))
+        throw WriteError(std::string("meshio++: ") + rKind.mFormat +
+                         ": failed to inspect written piece " + first_piece.string());
+    const pugi::xml_node grid = pdoc.child("VTKFile").child(rKind.mPieceTag);
+    const pugi::xml_node first = grid.child("Piece");
+    const std::string whole_str =
+        boxes.size() >= 2
+            ? pvs_extent_str(PvsExtent{0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]})
+            : std::string(grid.attribute("WholeExtent").as_string(""));
+    if (boxes.size() < 2)
+        written[0].first = whole_str;
+
+    pugi::xml_document out_doc;
+    pugi::xml_node decl = out_doc.prepend_child(pugi::node_declaration);
+    decl.append_attribute("version") = "1.0";
+    decl.append_attribute("encoding") = "utf-8";
+    pugi::xml_node root = out_doc.append_child("VTKFile");
+    root.append_attribute("type") = rKind.mRoot;
+    root.append_attribute("version") = "1.0";
+    root.append_attribute("byte_order") = "LittleEndian";
+    pugi::xml_node body = root.append_child(rKind.mRoot);
+    body.append_attribute("WholeExtent") = whole_str.c_str();
+    if (boxes.size() >= 2 && std::string_view(rKind.mFormat) == "pvti") {
+        char origin_buf[128];
+        char spacing_buf[128];
+        detail::snprintf_c(origin_buf, sizeof(origin_buf), "%.17g %.17g %.17g", spec.mOrigin[0],
+                           spec.mOrigin[1], spec.mOrigin[2]);
+        detail::snprintf_c(spacing_buf, sizeof(spacing_buf), "%.17g %.17g %.17g", spec.mSpacing[0],
+                           spec.mSpacing[1], spec.mSpacing[2]);
+        body.append_attribute("Origin") = origin_buf;
+        body.append_attribute("Spacing") = spacing_buf;
+    } else {
+        for (const pugi::xml_attribute attr : grid.attributes()) {
+            if (std::string_view(attr.name()) != "WholeExtent")
+                body.append_attribute(attr.name()) = attr.value();
+        }
+    }
+
+    auto copy_parrays = [&](const char* pPtag, const char* pSrcTag, bool WithName) {
+        const pugi::xml_node src = first.child(pSrcTag);
+        if (!src)
+            return;
+        pugi::xml_node dst = body.append_child(pPtag);
+        for (const pugi::xml_node da : src.children("DataArray")) {
+            pugi::xml_node pda = dst.append_child("PDataArray");
+            if (const pugi::xml_attribute a = da.attribute("type"))
+                pda.append_attribute("type") = a.value();
+            if (WithName) {
+                if (const pugi::xml_attribute a = da.attribute("Name"))
+                    pda.append_attribute("Name") = a.value();
+            }
+            if (const pugi::xml_attribute a = da.attribute("NumberOfComponents"))
+                pda.append_attribute("NumberOfComponents") = a.value();
+        }
+    };
+    copy_parrays("PPointData", "PointData", true);
+    copy_parrays("PCellData", "CellData", true);
+    copy_parrays("PPoints", "Points", false);
+    copy_parrays("PCoordinates", "Coordinates", false);
+
+    for (const auto& [ext_s, src_s] : written) {
+        pugi::xml_node piece = body.append_child("Piece");
+        piece.append_attribute("Extent") = ext_s.c_str();
+        piece.append_attribute("Source") = src_s.c_str();
+    }
+    if (!out_doc.save_file(rPath.c_str()))
+        throw WriteError(std::string("meshio++: ") + rKind.mFormat + ": could not write " + rPath);
+}
+
 }  // namespace
 
 Mesh read_pvti(const std::string& rPath, const ReadOptions& rOpts) {
@@ -226549,6 +227199,18 @@ Mesh read_pvtr(const std::string& rPath, const ReadOptions& rOpts) {
 
 Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts) {
     return pvs_read(kPvsStructured, rPath, rOpts);
+}
+
+void write_pvti(const std::string& rPath, const Mesh& rMesh, bool binary) {
+    pvs_write(kPvsImage, rPath, rMesh, binary);
+}
+
+void write_pvtr(const std::string& rPath, const Mesh& rMesh, bool binary) {
+    pvs_write(kPvsRectilinear, rPath, rMesh, binary);
+}
+
+void write_pvts(const std::string& rPath, const Mesh& rMesh, bool binary) {
+    pvs_write(kPvsStructured, rPath, rMesh, binary);
 }
 
 }  // namespace meshioplusplus
@@ -227041,7 +227703,8 @@ Mesh pvtu_read(pvtu_kind Kind, const std::string& rPath, const ReadOptions& rOpt
         pieces.push_back(pvtu_read_one(sources[i], rOpts));
         names.push_back("piece_" + std::to_string(i));
     }
-    return pidx::merge_pieces(std::move(pieces), names);
+    return pidx::merge_pieces(std::move(pieces), names,
+                              /*AddPartitionPart=*/Kind == pvtu_kind::Pvtu);
 }
 
 MeshMetadata pvtu_read_metadata(pvtu_kind Kind, const std::string& rPath,
@@ -232565,28 +233228,28 @@ std::string slf_padded(const std::string& rText, std::size_t Width) {
     return out;
 }
 
-}  // namespace
-
-void write_selafin(const std::string& rPath, const Mesh& rMesh) {
+void slf_encode_header(std::string& rOut, const Mesh& rMesh, std::vector<std::string>& rNames,
+                       std::size_t& rNpoin) {
     if (rMesh.NumCellBlocks() != 1 || (std::string(rMesh.Cells(0).Type()) != "triangle" &&
                                        std::string(rMesh.Cells(0).Type()) != "quad"))
         throw WriteError(
             "meshio++: selafin: the writer takes one triangle or quad block (a 2-D "
             "TELEMAC mesh)");
     const auto cb = rMesh.Cells(0);
-    const std::size_t npoin = rMesh.NumPoints(), nelem = cb.NumCells(), ndp = cb.NodesPerCell();
-    std::vector<std::string> names;
+    rNpoin = rMesh.NumPoints();
+    const std::size_t nelem = cb.NumCells(), ndp = cb.NodesPerCell();
+    rNames.clear();
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
-        if (name == "selafin:ipobo" || a.Size() != npoin ||
+        if (name == "selafin:ipobo" || a.Size() != rNpoin ||
             !(a.Dtype() == DType::Float64 || a.Dtype() == DType::Float32))
             continue;
-        names.push_back(name);
+        rNames.push_back(name);
     }
     const detail::FortranRecordLayout layout{4, true};
-    std::string out, rec;
+    std::string rec;
     const auto flush = [&] {
-        detail::fortran_append_record(out, rec.data(), rec.size(), layout);
+        detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
         rec.clear();
     };
     std::string title = "meshio++";
@@ -232596,10 +233259,10 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     }
     rec = slf_padded(title, 72) + "SERAFIND";
     flush();
-    detail::fortran_put_int32(rec, static_cast<std::int32_t>(names.size()), true);
+    detail::fortran_put_int32(rec, static_cast<std::int32_t>(rNames.size()), true);
     detail::fortran_put_int32(rec, 0, true);
     flush();
-    for (const std::string& name : names) {
+    for (const std::string& name : rNames) {
         std::string unit;
         const std::string key = kSlfUnitPrefix + name;
         FieldUnit declared;
@@ -232616,7 +233279,7 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     for (int k = 0; k < 10; ++k)
         detail::fortran_put_int32(rec, k == 0 ? 1 : 0, true);
     flush();
-    for (const std::size_t v : {nelem, npoin, ndp, std::size_t{1}})
+    for (const std::size_t v : {nelem, rNpoin, ndp, std::size_t{1}})
         detail::fortran_put_int32(rec, static_cast<std::int32_t>(v), true);
     flush();
     const detail::Int64View conn(cb.Conn());
@@ -232625,37 +233288,104 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     flush();
     const NDArray* ipobo =
         rMesh.HasPointData("selafin:ipobo") ? &rMesh.PointData("selafin:ipobo") : nullptr;
-    for (std::size_t k = 0; k < npoin; ++k)
+    for (std::size_t k = 0; k < rNpoin; ++k)
         detail::fortran_put_int32(rec,
-                                  ipobo && ipobo->Size() == npoin
+                                  ipobo && ipobo->Size() == rNpoin
                                       ? static_cast<std::int32_t>(detail::read_int(*ipobo, k))
                                       : 0,
                                   true);
     flush();
     const std::size_t pd = rMesh.PointDim();
     for (std::size_t c = 0; c < 2; ++c) {
-        for (std::size_t k = 0; k < npoin; ++k)
+        for (std::size_t k = 0; k < rNpoin; ++k)
             detail::fortran_put_float64(
                 rec, c < pd ? detail::read_double(rMesh.Points(), k * pd + c) : 0.0, true);
         flush();
     }
+}
+
+void slf_encode_step(std::string& rOut, double Time, const Mesh& rMesh,
+                     const std::vector<std::string>& rNames, std::size_t Npoin) {
+    if (rMesh.NumPoints() != Npoin)
+        throw WriteError("meshio++: selafin: every step of a series must share the first step's "
+                         "point count");
+    const detail::FortranRecordLayout layout{4, true};
+    std::string rec;
+    detail::fortran_put_float64(rec, Time, true);
+    detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
+    rec.clear();
+    for (const std::string& name : rNames) {
+        const bool has = rMesh.HasPointData(name) && rMesh.PointData(name).Size() == Npoin;
+        const NDArray* p_arr = has ? &rMesh.PointData(name) : nullptr;
+        for (std::size_t k = 0; k < Npoin; ++k)
+            detail::fortran_put_float64(rec, p_arr ? detail::read_double(*p_arr, k) : 0.0, true);
+        detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
+        rec.clear();
+    }
+}
+
+}  // namespace
+
+void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     const double time = rMesh.HasFieldData("meshio:time") && rMesh.FieldData("meshio:time").Size()
                             ? detail::read_double(rMesh.FieldData("meshio:time"), 0)
                             : 0.0;
-    detail::fortran_put_float64(rec, time, true);
-    flush();
-    for (const std::string& name : names) {
-        const NDArray& a = rMesh.PointData(name);
-        for (std::size_t k = 0; k < npoin; ++k)
-            detail::fortran_put_float64(rec, detail::read_double(a, k), true);
-        flush();
+    SelafinSeriesWriter writer(rPath);
+    writer.Write(time, rMesh);
+    writer.Close();
+}
+
+struct SelafinSeriesWriter::Impl {
+    std::string mPath;
+    std::ofstream mStream;
+    std::vector<std::string> mNames;
+    std::size_t mNpoin = 0;
+    std::size_t mSteps = 0;
+    bool mClosed = false;
+};
+
+SelafinSeriesWriter::SelafinSeriesWriter(const std::string& rPath)
+    : mImpl(std::make_unique<Impl>()) {
+    mImpl->mPath = rPath;
+}
+
+SelafinSeriesWriter::~SelafinSeriesWriter() {
+    if (mImpl && !mImpl->mClosed)
+        Close();
+}
+
+SelafinSeriesWriter::SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept = default;
+SelafinSeriesWriter& SelafinSeriesWriter::operator=(SelafinSeriesWriter&&) noexcept = default;
+
+void SelafinSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (mImpl->mClosed)
+        throw WriteError("meshio++: selafin: cannot write to a closed SelafinSeriesWriter");
+    std::string buf;
+    if (mImpl->mSteps == 0) {
+        slf_encode_header(buf, rMesh, mImpl->mNames, mImpl->mNpoin);
+        mImpl->mStream = detail::make_classic_ofstream(mImpl->mPath, std::ios::binary);
+        if (!mImpl->mStream)
+            throw WriteError("meshio++: selafin: could not open file for writing: " + mImpl->mPath);
     }
-    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
-    if (!os)
-        throw WriteError("meshio++: selafin: could not open file for writing: " + rPath);
-    os.write(out.data(), static_cast<std::streamsize>(out.size()));
-    if (!os)
-        throw WriteError("meshio++: selafin: failed writing " + rPath);
+    slf_encode_step(buf, Time, rMesh, mImpl->mNames, mImpl->mNpoin);
+    mImpl->mStream.write(buf.data(), static_cast<std::streamsize>(buf.size()));
+    if (!mImpl->mStream)
+        throw WriteError("meshio++: selafin: failed writing " + mImpl->mPath);
+    ++mImpl->mSteps;
+}
+
+void SelafinSeriesWriter::Close() {
+    if (!mImpl || mImpl->mClosed)
+        return;
+    if (mImpl->mStream.is_open()) {
+        mImpl->mStream.flush();
+        mImpl->mStream.close();
+    }
+    mImpl->mClosed = true;
+}
+
+std::size_t SelafinSeriesWriter::NumSteps() const {
+    return mImpl ? mImpl->mSteps : 0;
 }
 
 }  // namespace meshioplusplus
@@ -288844,17 +289574,18 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
             const NDArray& arr = rMesh.CellData(name, b);
             const std::size_t n_cells = cb.NumCells();
             const std::size_t total_cols = detail::cols(arr);
-            if (detail::rows(arr) != n_cells || total_cols < n_ip * width)
-                continue;
-
             const std::size_t npc = cb.NodesPerCell();
             const CellType ct = cell_type_from_name(cb.Type());
 
             // Determine extrapolation strategy for this block. A block of a
             // mixed-type field holds its own count of points, NaN-padded to the
-            // field's largest: its node count for element-nodal data, its rule's
-            // for Gauss points.
+            // field's largest (or trimmed to its own node count, as Gmsh's
+            // $ElementNodeData does): its node count for element-nodal data,
+            // its rule's for Gauss points.
             const bool is_elno = (layout.mRuleId == 0 && npc <= n_ip);
+            const std::size_t required_cols = is_elno ? (npc * width) : (n_ip * width);
+            if (detail::rows(arr) != n_cells || total_cols < required_cols)
+                continue;
             std::size_t n_ip_b = is_elno ? npc : n_ip;
             bool has_extrap = false;
             std::vector<double> extrap;
@@ -348952,16 +349683,28 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_pvtu,
          .mMetadata = meshioplusplus::read_pvtu_metadata},
-        // Parallel indexes of structured data: read only (a general mesh is not
-        // a lattice; write the whole lattice as a .vti/.vtr/.vts).
+        // Parallel indexes of structured data: read places pieces by Extent;
+        // write splits by partition:part when parts are boxes, else one piece.
         {.mName = "pvti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_pvti(p, mm, /*binary=*/true);
+             },
          .mReadEx = meshioplusplus::read_pvti},
         {.mName = "pvtr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_pvtr(p, mm, /*binary=*/true);
+             },
          .mReadEx = meshioplusplus::read_pvtr},
         {.mName = "pvts",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_pvts(p, mm, /*binary=*/true);
+             },
          .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },

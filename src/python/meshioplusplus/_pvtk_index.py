@@ -596,7 +596,9 @@ def read_index(filename, kind, piece=None, ghosts="keep"):
     if piece is not None:
         return one(sources[resolve_piece(piece, len(sources))])
     return merge_pieces(
-        [one(s) for s in sources], [f"piece_{i}" for i in range(len(sources))]
+        [one(s) for s in sources],
+        [f"piece_{i}" for i in range(len(sources))],
+        add_partition_part=(kind == "pvtu"),
     )
 
 
@@ -616,7 +618,7 @@ def share_field_data(out, meshes):
             out.field_data.setdefault(key, value)
 
 
-def merge_pieces(meshes, names):
+def merge_pieces(meshes, names, add_partition_part=False):
     """Merge without welding and add one ``cell`` region per input, named ``names[i]``.
 
     A single input is returned as read: wrapping it in one all-cells region would
@@ -634,6 +636,21 @@ def merge_pieces(meshes, names):
     )
     _merge_sets(meshes, out, point_maps, cell_maps)
     share_field_data(out, meshes)
+    if add_partition_part and "partition:part" not in out.cell_data and out.cells:
+        bases = [0]
+        parts = []
+        for cb in out.cells:
+            nc = len(cb.data)
+            bases.append(bases[-1] + nc)
+            parts.append(np.zeros(nc, dtype=np.int64))
+        for i, cmap in enumerate(cell_maps):
+            for g in np.asarray(cmap, dtype=np.int64).ravel():
+                gi = int(g)
+                for b in range(len(parts)):
+                    if bases[b] <= gi < bases[b + 1]:
+                        parts[b][gi - bases[b]] = i
+                        break
+        out.cell_data["partition:part"] = parts
     for name, cmap in zip(names, cell_maps):
         out.regions.append(Region(name, "cell", np.asarray(cmap, dtype=np.int64)))
     return out

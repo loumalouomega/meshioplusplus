@@ -913,3 +913,22 @@ TEST(Pvtp, SharesTheDeclarationCheck) {
             << e.what();
     }
 }
+
+TEST(Pvtu, PartitionPartMatchesPieceRegions) {
+    const Mesh p0 = pvtu_grid(2);
+    const Mesh p1 = pvtu_grid(2);
+    const std::string path = mt::temp_path(".pvtu");
+    write_pvtu_pieces_codec(path, {&p0, &p1}, false, kNone);
+    const Mesh back = read_pvtu(path);
+    ASSERT_TRUE(back.HasCellData("partition:part"));
+    ASSERT_EQ(back.CellDataNumBlocks("partition:part"), 1U);
+    const std::int64_t* parts = back.CellData("partition:part", 0).As<std::int64_t>();
+    const std::size_t n0 = p0.Cells(0).NumCells();
+    const std::size_t n1 = p1.Cells(0).NumCells();
+    ASSERT_EQ(back.Cells(0).NumCells(), n0 + n1);
+    for (std::size_t i = 0; i < n0; ++i)
+        EXPECT_EQ(parts[i], 0);
+    for (std::size_t i = 0; i < n1; ++i)
+        EXPECT_EQ(parts[n0 + i], 1);
+    pvtu_cleanup(path);
+}

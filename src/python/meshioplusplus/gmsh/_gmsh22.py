@@ -99,12 +99,13 @@ def read_buffer(f, is_ascii, data_size):
         if tag_name not in cell_data:
             cell_data[tag_name] = []
         offset = {}
+        dtype = np.int64 if tag_name in ("partition:part", "partition:ghost") else c_int
         for cell_type, cell_array in cells:
             start = offset.setdefault(cell_type, 0)
             end = start + len(cell_array)
             offset[cell_type] = end
             tags = tag_dict.get(cell_type, [])
-            tags = np.array(tags[start:end], dtype=c_int)
+            tags = np.array(tags[start:end], dtype=dtype)
             cell_data[tag_name].append(tags)
 
     periodic = _remap_periodic(periodic, point_tags)
@@ -161,18 +162,38 @@ def _read_cells(f, cells, point_tags, is_ascii):
 
     _fast_forward_to_end_block(f, "Elements")
 
-    # restrict to the standard two data items (physical, geometrical)
+    # Decode physical, geometrical, and MSH 2.2 partition/ghost tags.
     output_cell_tags = {}
+    parts_by_type = {}
+    ghosts_by_type = {}
+    any_part = False
+    any_ghost = False
     for cell_type in cell_tags:
         physical = []
         geometrical = []
+        parts = []
+        ghosts = []
         for item in cell_tags[cell_type]:
             if len(item) > 0:
                 physical.append(item[0])
             if len(item) > 1:
                 geometrical.append(item[1])
-            if len(item) > 2:
-                has_additional_tag_data = True
+            part = 0
+            ghost = 0
+            if len(item) >= 3:
+                n_part = int(item[2])
+                if n_part > 0 and 3 + n_part <= len(item):
+                    any_part = True
+                    part = int(item[3])
+                    if any(int(item[3 + k]) < 0 for k in range(n_part)):
+                        ghost = 1
+                        any_ghost = True
+                    if len(item) > 3 + n_part:
+                        has_additional_tag_data = True
+                else:
+                    has_additional_tag_data = True
+            parts.append(part)
+            ghosts.append(ghost)
         physical = np.array(physical, dtype=c_int)
         geometrical = np.array(geometrical, dtype=c_int)
         if len(physical) > 0:
@@ -183,6 +204,13 @@ def _read_cells(f, cells, point_tags, is_ascii):
             if "gmsh:geometrical" not in output_cell_tags:
                 output_cell_tags["gmsh:geometrical"] = {}
             output_cell_tags["gmsh:geometrical"][cell_type] = geometrical
+        parts_by_type[cell_type] = np.array(parts, dtype=np.int64)
+        ghosts_by_type[cell_type] = np.array(ghosts, dtype=np.int64)
+
+    if any_part:
+        output_cell_tags["partition:part"] = parts_by_type
+    if any_ghost:
+        output_cell_tags["partition:ghost"] = ghosts_by_type
 
     return has_additional_tag_data, output_cell_tags
 
@@ -250,9 +278,13 @@ def _read_cells_binary(f, cells, cell_tags, total_num_cells):
     for k, c in enumerate(cells):
         cells[k] = (c[0], np.vstack(c[1]) - 1)
 
-    # collect cell tags
-    for key in cell_tags:
-        cell_tags[key] = np.vstack(cell_tags[key])
+    # collect cell tags (groups of the same cell type may differ in tag count)
+    for key, chunks in cell_tags.items():
+        widths = {c.shape[1] for c in chunks}
+        if len(widths) == 1:
+            cell_tags[key] = np.vstack(chunks)
+        else:
+            cell_tags[key] = [row for chunk in chunks for row in chunk]
 
 
 def _read_periodic(f):

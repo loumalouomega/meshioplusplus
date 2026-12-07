@@ -103,7 +103,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     // `constant/polyMesh`, but `<case>/constant/<region>/polyMesh` per
     // region. `case_root` is the case directory regardless of which of the
     // three `rPathIn` forms was given.
-    const fs::path case_root = path.extension() == ".foam" ? path.parent_path() : path;
+    fs::path case_root = path.extension() == ".foam" ? path.parent_path() : path;
     if (poly.empty() && !rInfo.mRegion.empty()) {
         const fs::path c = case_root / "constant" / rInfo.mRegion / "polyMesh";
         if (fs::exists(c))
@@ -144,11 +144,24 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // Decomposed case (v11.4.0, roadmap §1 tier B2): no single
     // `constant/polyMesh` and no `<region>` selected, but `processorN`
-    // directories each carrying their own `constant/polyMesh`.
+    // directories (or a collated `processors<N>/` directory, roadmap 2.3.5.4)
+    // each carrying their own `constant/polyMesh`.
     bool decomposed = false;
     std::vector<std::size_t> proc_ids;
+    CollatedCase collated;
     if (poly.empty()) {
         proc_ids = foam_processor_ids(case_root);
+        if (proc_ids.empty()) {
+            fs::path collated_dir;
+            std::size_t n_procs = 0;
+            if (foam_collated_dir(case_root, collated_dir, n_procs)) {
+                collated = CollatedCase(collated_dir, n_procs);
+                case_root = collated.mRoot;
+                proc_ids.resize(n_procs);
+                for (std::size_t i = 0; i < n_procs; ++i)
+                    proc_ids[i] = i;
+            }
+        }
         decomposed = !proc_ids.empty();
         if (decomposed)
             poly = case_root;  // for the "Reading polyMesh from" log line below only
@@ -760,9 +773,15 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
     std::vector<double> times;
     const std::vector<std::size_t> procs = foam_processor_ids(case_root);
     const bool decomposed_case = !fs::exists(case_root / "constant" / "polyMesh") && !procs.empty();
-    for (const FoamTimeDir& t :
-         foam_time_dirs(decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
-                                        : case_root))
+    fs::path time_root = decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
+                                         : case_root;
+    if (!decomposed_case && !fs::exists(case_root / "constant" / "polyMesh")) {
+        fs::path collated_dir;
+        std::size_t n_procs = 0;
+        if (foam_collated_dir(case_root, collated_dir, n_procs))
+            time_root = collated_dir;
+    }
+    for (const FoamTimeDir& t : foam_time_dirs(time_root))
         times.push_back(t.mValue);
 
     OpenFoamInfo info;

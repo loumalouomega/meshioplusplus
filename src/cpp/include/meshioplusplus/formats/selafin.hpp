@@ -44,6 +44,8 @@
  */
 
 // System includes
+#include <cstddef>
+#include <memory>
 #include <string>
 
 // Project includes
@@ -62,5 +64,31 @@ MESHIOPLUSPLUS_API MeshMetadata read_selafin_metadata(const std::string& rPath,
 
 /** @brief Write a 2-D triangle or quad mesh as a one-step double-precision Selafin file. */
 MESHIOPLUSPLUS_API void write_selafin(const std::string& rPath, const Mesh& rMesh);
+
+/**
+ * @brief Streaming multi-step writer for TELEMAC Selafin (`.slf`) time series.
+ *
+ * The first `Write(time, mesh)` writes the fixed 2-D mesh header and the first
+ * time step; each subsequent `Write(time, mesh)` appends one time record and
+ * one double-precision record per variable.
+ */
+class MESHIOPLUSPLUS_API SelafinSeriesWriter {
+   public:
+    explicit SelafinSeriesWriter(const std::string& rPath);
+    ~SelafinSeriesWriter();
+
+    SelafinSeriesWriter(const SelafinSeriesWriter&) = delete;
+    SelafinSeriesWriter& operator=(const SelafinSeriesWriter&) = delete;
+    SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept;
+    SelafinSeriesWriter& operator=(SelafinSeriesWriter&&) noexcept;
+
+    void Write(double Time, const Mesh& rMesh);
+    void Close();
+    std::size_t NumSteps() const;
+
+   private:
+    struct Impl;
+    std::unique_ptr<Impl> mImpl;
+};
 
 }  // namespace meshioplusplus

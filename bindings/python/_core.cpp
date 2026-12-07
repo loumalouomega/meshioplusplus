@@ -2596,8 +2596,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // plus one .vtu/.vtp piece per part. allow_ragged=true like vtm -- a piece is a
     // standalone file that may hold jagged blocks. `write_pieces_codec` takes the
     // list `partition` returns; `ghosts` is "keep" or "drop".
-    // Parallel indexes of structured data (.pvti / .pvtr / .pvts), read only:
-    // every piece placed by its Extent in the WholeExtent lattice.
+    // Parallel indexes of structured data (.pvti / .pvtr / .pvts): every piece
+    // placed by its Extent on read; split by partition:part box on write.
     for (const auto& [name, format, fn] :
          {std::tuple{"pvti_read", "pvti", &meshioplusplus::read_pvti},
           std::tuple{"pvtr_read", "pvtr", &meshioplusplus::read_pvtr},
@@ -2612,6 +2612,18 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                          }),
               py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
               py::arg("piece") = py::none());
+    }
+    for (const auto& [name, fn] :
+         {std::pair{"pvti_write", &meshioplusplus::write_pvti},
+          std::pair{"pvtr_write", &meshioplusplus::write_pvtr},
+          std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {
+        m.def(
+            name,
+            [fn](const std::string& path, py::object py_mesh, bool binary) {
+                const auto mesh = meshioplusplus_py::mesh_from_py(py_mesh, /*allow_ragged=*/false);
+                core_nogil([&] { fn(path, mesh, binary); });
+            },
+            py::arg("path"), py::arg("mesh"), py::arg("binary") = true);
     }
     core_def_parallel_xml(m, "pvtu", &meshioplusplus::write_pvtu_codec,
                           &meshioplusplus::write_pvtu_pieces_codec, &meshioplusplus::read_pvtu);
@@ -9457,6 +9469,20 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 [&] { return meshioplusplus::read_selafin_metadata(path, {}).mTimeValues; });
         },
         py::arg("path"));
+    py::class_<meshioplusplus::SelafinSeriesWriter>(m, "SelafinSeriesWriter")
+        .def(py::init<const std::string&>(), py::arg("path"))
+        .def(
+            "write",
+            [](meshioplusplus::SelafinSeriesWriter& self, double time, py::object pymesh) {
+                const auto mesh =
+                    meshioplusplus_py::mesh_from_py(pymesh, /*allow_ragged=*/false);
+                core_nogil([&] { self.Write(time, mesh); });
+            },
+            py::arg("time"), py::arg("mesh"))
+        .def("close", [](meshioplusplus::SelafinSeriesWriter& self) {
+            core_nogil([&] { self.Close(); });
+        })
+        .def_property_readonly("num_steps", &meshioplusplus::SelafinSeriesWriter::NumSteps);
     core_def_write(m, "plot3d_write", &meshioplusplus::write_plot3d);
     m.def("plot3d_read",
           guard_read(

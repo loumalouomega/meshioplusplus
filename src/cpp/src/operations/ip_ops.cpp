@@ -228,17 +228,18 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
             const NDArray& arr = rMesh.CellData(name, b);
             const std::size_t n_cells = cb.NumCells();
             const std::size_t total_cols = detail::cols(arr);
-            if (detail::rows(arr) != n_cells || total_cols < n_ip * width)
-                continue;
-
             const std::size_t npc = cb.NodesPerCell();
             const CellType ct = cell_type_from_name(cb.Type());
 
             // Determine extrapolation strategy for this block. A block of a
             // mixed-type field holds its own count of points, NaN-padded to the
-            // field's largest: its node count for element-nodal data, its rule's
-            // for Gauss points.
+            // field's largest (or trimmed to its own node count, as Gmsh's
+            // $ElementNodeData does): its node count for element-nodal data,
+            // its rule's for Gauss points.
             const bool is_elno = (layout.mRuleId == 0 && npc <= n_ip);
+            const std::size_t required_cols = is_elno ? (npc * width) : (n_ip * width);
+            if (detail::rows(arr) != n_cells || total_cols < required_cols)
+                continue;
             std::size_t n_ip_b = is_elno ? npc : n_ip;
             bool has_extrap = false;
             std::vector<double> extrap;

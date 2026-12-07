@@ -19,6 +19,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <bit>
 #include <cctype>
@@ -843,6 +844,189 @@ std::vector<std::size_t> foam_processor_ids(const fs::path& rCaseRoot) {
     }
     std::sort(ids.begin(), ids.end());
     return ids;
+}
+
+bool foam_collated_dir(const fs::path& rCaseRoot, fs::path& rOutDir, std::size_t& rNProcs) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(rCaseRoot, ec)) {
+        if (!entry.is_directory(ec))
+            continue;
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("processors"))
+            continue;
+        const std::string digits = name.substr(std::strlen("processors"));
+        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        const auto n = static_cast<std::size_t>(std::strtoll(digits.c_str(), nullptr, 10));
+        if (n > 0 && fs::exists(entry.path() / "constant" / "polyMesh", ec)) {
+            rOutDir = entry.path();
+            rNProcs = n;
+            return true;
+        }
+    }
+    return false;
+}
+
+namespace {
+
+void foam_skip_ws_comments(std::string_view rBuf, std::size_t& rPos) {
+    while (rPos < rBuf.size()) {
+        const char c = rBuf[rPos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++rPos;
+        } else if (c == '/' && rPos + 1 < rBuf.size() && rBuf[rPos + 1] == '/') {
+            const std::size_t nl = rBuf.find('\n', rPos + 2);
+            rPos = nl == std::string_view::npos ? rBuf.size() : nl + 1;
+        } else if (c == '/' && rPos + 1 < rBuf.size() && rBuf[rPos + 1] == '*') {
+            const std::size_t end = rBuf.find("*/", rPos + 2);
+            rPos = end == std::string_view::npos ? rBuf.size() : end + 2;
+        } else {
+            break;
+        }
+    }
+}
+
+bool foam_read_uint(std::string_view rBuf, std::size_t& rPos, std::size_t& rVal) {
+    foam_skip_ws_comments(rBuf, rPos);
+    if (rPos >= rBuf.size() || rBuf[rPos] < '0' || rBuf[rPos] > '9')
+        return false;
+    std::size_t v = 0;
+    while (rPos < rBuf.size() && rBuf[rPos] >= '0' && rBuf[rPos] <= '9') {
+        v = v * 10 + static_cast<std::size_t>(rBuf[rPos] - '0');
+        ++rPos;
+    }
+    rVal = v;
+    return true;
+}
+
+void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
+                         const fs::path& rRelPath, std::size_t NProcs) {
+    const FoamText text = read_whole(rSrc.string());
+    const std::string_view view = text.View();
+    const std::size_t ff = view.find("FoamFile");
+    if (ff == std::string_view::npos)
+        return;
+    const std::size_t rb = view.find('}', ff);
+    if (rb == std::string_view::npos ||
+        view.substr(ff, rb - ff).find("decomposedBlockData") == std::string_view::npos)
+        return;
+    const std::vector<std::string_view> blocks = foam_parse_collated_blocks(view, NProcs);
+    for (std::size_t k = 0; k < blocks.size(); ++k) {
+        const fs::path dst =
+            rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
+        std::error_code ec;
+        fs::create_directories(dst.parent_path(), ec);
+        auto os = detail::make_classic_ofstream(dst.string(), std::ios::binary);
+        if (!os)
+            throw ReadError("OpenFOAM: could not stage collated block to " + dst.string());
+        os.write(blocks[k].data(), static_cast<std::streamsize>(blocks[k].size()));
+    }
+}
+
+}  // namespace
+
+std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
+                                                         std::size_t ExpectedN) {
+    std::size_t pos = 0;
+    const std::size_t ff = rBuf.find("FoamFile");
+    if (ff != std::string_view::npos) {
+        const std::size_t lb = rBuf.find('{', ff);
+        if (lb != std::string_view::npos) {
+            int depth = 0;
+            pos = lb;
+            while (pos < rBuf.size()) {
+                if (rBuf[pos] == '{')
+                    ++depth;
+                else if (rBuf[pos] == '}' && --depth == 0) {
+                    ++pos;
+                    break;
+                }
+                ++pos;
+            }
+        }
+    }
+    std::size_t declared = 0;
+    const bool has_count = foam_read_uint(rBuf, pos, declared);
+    foam_skip_ws_comments(rBuf, pos);
+    if (pos >= rBuf.size() || rBuf[pos] != '(')
+        throw ReadError("OpenFOAM: decomposedBlockData missing opening '('");
+    ++pos;
+    std::vector<std::string_view> out;
+    if (has_count)
+        out.reserve(declared);
+    for (;;) {
+        foam_skip_ws_comments(rBuf, pos);
+        if (pos >= rBuf.size())
+            throw ReadError("OpenFOAM: decomposedBlockData ended before closing ')'");
+        if (rBuf[pos] == ')') {
+            ++pos;
+            break;
+        }
+        std::size_t len = 0;
+        if (!foam_read_uint(rBuf, pos, len))
+            throw ReadError("OpenFOAM: decomposedBlockData expected block byte length");
+        foam_skip_ws_comments(rBuf, pos);
+        if (pos >= rBuf.size() || rBuf[pos] != '(')
+            throw ReadError("OpenFOAM: decomposedBlockData block missing opening '('");
+        ++pos;
+        if (len > rBuf.size() - pos)
+            throw ReadError("OpenFOAM: decomposedBlockData block length exceeds file size");
+        out.push_back(rBuf.substr(pos, len));
+        pos += len;
+        if (pos < rBuf.size() && rBuf[pos] == ')') {
+            ++pos;
+        } else {
+            foam_skip_ws_comments(rBuf, pos);
+            if (pos >= rBuf.size() || rBuf[pos] != ')')
+                throw ReadError("OpenFOAM: decomposedBlockData block missing closing ')'");
+            ++pos;
+        }
+    }
+    if (ExpectedN > 0 && out.size() != ExpectedN)
+        throw ReadError("OpenFOAM: decomposedBlockData holds " + std::to_string(out.size()) +
+                        " block(s), expected " + std::to_string(ExpectedN));
+    return out;
+}
+
+CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
+    static std::atomic<std::uint64_t> s_seq{0};
+    const std::uint64_t id = ++s_seq;
+    mRoot = fs::temp_directory_path() /
+            ("meshioplusplus_foam_collated_" + std::to_string(id));
+    std::error_code ec;
+    fs::remove_all(mRoot, ec);
+    fs::create_directories(mRoot, ec);
+    const fs::path poly = rCollatedDir / "constant" / "polyMesh";
+    for (const auto& entry : fs::directory_iterator(poly, ec)) {
+        if (!entry.is_regular_file(ec))
+            continue;
+        const std::string name = foam_strip_gz(entry.path().filename().string());
+        foam_uncollate_file(entry.path(), mRoot, fs::path("constant") / "polyMesh" / name, NProcs);
+    }
+    for (const auto& tentry : fs::directory_iterator(rCollatedDir, ec)) {
+        if (!tentry.is_directory(ec))
+            continue;
+        const std::string tname = tentry.path().filename().string();
+        double tval = 0.0;
+        if (!foam_parse_time_dir_name(tname, tval))
+            continue;
+        for (const auto& fentry : fs::directory_iterator(tentry.path(), ec)) {
+            if (!fentry.is_regular_file(ec))
+                continue;
+            const std::string fname = foam_strip_gz(fentry.path().filename().string());
+            foam_uncollate_file(fentry.path(), mRoot, fs::path(tname) / fname, NProcs);
+        }
+    }
+}
+
+CollatedCase::~CollatedCase() { Reset(); }
+
+void CollatedCase::Reset() {
+    if (!mRoot.empty()) {
+        std::error_code ec;
+        fs::remove_all(mRoot, ec);
+        mRoot.clear();
+    }
 }
 
 /**

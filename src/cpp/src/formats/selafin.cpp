@@ -293,28 +293,28 @@ std::string slf_padded(const std::string& rText, std::size_t Width) {
     return out;
 }
 
-}  // namespace
-
-void write_selafin(const std::string& rPath, const Mesh& rMesh) {
+void slf_encode_header(std::string& rOut, const Mesh& rMesh, std::vector<std::string>& rNames,
+                       std::size_t& rNpoin) {
     if (rMesh.NumCellBlocks() != 1 || (std::string(rMesh.Cells(0).Type()) != "triangle" &&
                                        std::string(rMesh.Cells(0).Type()) != "quad"))
         throw WriteError(
             "meshio++: selafin: the writer takes one triangle or quad block (a 2-D "
             "TELEMAC mesh)");
     const auto cb = rMesh.Cells(0);
-    const std::size_t npoin = rMesh.NumPoints(), nelem = cb.NumCells(), ndp = cb.NodesPerCell();
-    std::vector<std::string> names;
+    rNpoin = rMesh.NumPoints();
+    const std::size_t nelem = cb.NumCells(), ndp = cb.NodesPerCell();
+    rNames.clear();
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
-        if (name == "selafin:ipobo" || a.Size() != npoin ||
+        if (name == "selafin:ipobo" || a.Size() != rNpoin ||
             !(a.Dtype() == DType::Float64 || a.Dtype() == DType::Float32))
             continue;
-        names.push_back(name);
+        rNames.push_back(name);
     }
     const detail::FortranRecordLayout layout{4, true};
-    std::string out, rec;
+    std::string rec;
     const auto flush = [&] {
-        detail::fortran_append_record(out, rec.data(), rec.size(), layout);
+        detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
         rec.clear();
     };
     std::string title = "meshio++";
@@ -324,10 +324,10 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     }
     rec = slf_padded(title, 72) + "SERAFIND";
     flush();
-    detail::fortran_put_int32(rec, static_cast<std::int32_t>(names.size()), true);
+    detail::fortran_put_int32(rec, static_cast<std::int32_t>(rNames.size()), true);
     detail::fortran_put_int32(rec, 0, true);
     flush();
-    for (const std::string& name : names) {
+    for (const std::string& name : rNames) {
         std::string unit;
         const std::string key = kSlfUnitPrefix + name;
         FieldUnit declared;
@@ -344,7 +344,7 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     for (int k = 0; k < 10; ++k)
         detail::fortran_put_int32(rec, k == 0 ? 1 : 0, true);
     flush();
-    for (const std::size_t v : {nelem, npoin, ndp, std::size_t{1}})
+    for (const std::size_t v : {nelem, rNpoin, ndp, std::size_t{1}})
         detail::fortran_put_int32(rec, static_cast<std::int32_t>(v), true);
     flush();
     const detail::Int64View conn(cb.Conn());
@@ -353,37 +353,104 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     flush();
     const NDArray* ipobo =
         rMesh.HasPointData("selafin:ipobo") ? &rMesh.PointData("selafin:ipobo") : nullptr;
-    for (std::size_t k = 0; k < npoin; ++k)
+    for (std::size_t k = 0; k < rNpoin; ++k)
         detail::fortran_put_int32(rec,
-                                  ipobo && ipobo->Size() == npoin
+                                  ipobo && ipobo->Size() == rNpoin
                                       ? static_cast<std::int32_t>(detail::read_int(*ipobo, k))
                                       : 0,
                                   true);
     flush();
     const std::size_t pd = rMesh.PointDim();
     for (std::size_t c = 0; c < 2; ++c) {
-        for (std::size_t k = 0; k < npoin; ++k)
+        for (std::size_t k = 0; k < rNpoin; ++k)
             detail::fortran_put_float64(
                 rec, c < pd ? detail::read_double(rMesh.Points(), k * pd + c) : 0.0, true);
         flush();
     }
+}
+
+void slf_encode_step(std::string& rOut, double Time, const Mesh& rMesh,
+                     const std::vector<std::string>& rNames, std::size_t Npoin) {
+    if (rMesh.NumPoints() != Npoin)
+        throw WriteError("meshio++: selafin: every step of a series must share the first step's "
+                         "point count");
+    const detail::FortranRecordLayout layout{4, true};
+    std::string rec;
+    detail::fortran_put_float64(rec, Time, true);
+    detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
+    rec.clear();
+    for (const std::string& name : rNames) {
+        const bool has = rMesh.HasPointData(name) && rMesh.PointData(name).Size() == Npoin;
+        const NDArray* p_arr = has ? &rMesh.PointData(name) : nullptr;
+        for (std::size_t k = 0; k < Npoin; ++k)
+            detail::fortran_put_float64(rec, p_arr ? detail::read_double(*p_arr, k) : 0.0, true);
+        detail::fortran_append_record(rOut, rec.data(), rec.size(), layout);
+        rec.clear();
+    }
+}
+
+}  // namespace
+
+void write_selafin(const std::string& rPath, const Mesh& rMesh) {
     const double time = rMesh.HasFieldData("meshio:time") && rMesh.FieldData("meshio:time").Size()
                             ? detail::read_double(rMesh.FieldData("meshio:time"), 0)
                             : 0.0;
-    detail::fortran_put_float64(rec, time, true);
-    flush();
-    for (const std::string& name : names) {
-        const NDArray& a = rMesh.PointData(name);
-        for (std::size_t k = 0; k < npoin; ++k)
-            detail::fortran_put_float64(rec, detail::read_double(a, k), true);
-        flush();
+    SelafinSeriesWriter writer(rPath);
+    writer.Write(time, rMesh);
+    writer.Close();
+}
+
+struct SelafinSeriesWriter::Impl {
+    std::string mPath;
+    std::ofstream mStream;
+    std::vector<std::string> mNames;
+    std::size_t mNpoin = 0;
+    std::size_t mSteps = 0;
+    bool mClosed = false;
+};
+
+SelafinSeriesWriter::SelafinSeriesWriter(const std::string& rPath)
+    : mImpl(std::make_unique<Impl>()) {
+    mImpl->mPath = rPath;
+}
+
+SelafinSeriesWriter::~SelafinSeriesWriter() {
+    if (mImpl && !mImpl->mClosed)
+        Close();
+}
+
+SelafinSeriesWriter::SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept = default;
+SelafinSeriesWriter& SelafinSeriesWriter::operator=(SelafinSeriesWriter&&) noexcept = default;
+
+void SelafinSeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (mImpl->mClosed)
+        throw WriteError("meshio++: selafin: cannot write to a closed SelafinSeriesWriter");
+    std::string buf;
+    if (mImpl->mSteps == 0) {
+        slf_encode_header(buf, rMesh, mImpl->mNames, mImpl->mNpoin);
+        mImpl->mStream = detail::make_classic_ofstream(mImpl->mPath, std::ios::binary);
+        if (!mImpl->mStream)
+            throw WriteError("meshio++: selafin: could not open file for writing: " + mImpl->mPath);
     }
-    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
-    if (!os)
-        throw WriteError("meshio++: selafin: could not open file for writing: " + rPath);
-    os.write(out.data(), static_cast<std::streamsize>(out.size()));
-    if (!os)
-        throw WriteError("meshio++: selafin: failed writing " + rPath);
+    slf_encode_step(buf, Time, rMesh, mImpl->mNames, mImpl->mNpoin);
+    mImpl->mStream.write(buf.data(), static_cast<std::streamsize>(buf.size()));
+    if (!mImpl->mStream)
+        throw WriteError("meshio++: selafin: failed writing " + mImpl->mPath);
+    ++mImpl->mSteps;
+}
+
+void SelafinSeriesWriter::Close() {
+    if (!mImpl || mImpl->mClosed)
+        return;
+    if (mImpl->mStream.is_open()) {
+        mImpl->mStream.flush();
+        mImpl->mStream.close();
+    }
+    mImpl->mClosed = true;
+}
+
+std::size_t SelafinSeriesWriter::NumSteps() const {
+    return mImpl ? mImpl->mSteps : 0;
 }
 
 }  // namespace meshioplusplus

@@ -134,6 +134,33 @@ std::vector<std::int64_t> read_int_list(const std::filesystem::path& rPath);
 void foam_check_polymesh(const RawPolyMesh& rRaw);
 RawPolyMesh read_raw_polymesh(const std::filesystem::path& rPoly);
 std::vector<std::size_t> foam_processor_ids(const std::filesystem::path& rCaseRoot);
+bool foam_collated_dir(const std::filesystem::path& rCaseRoot, std::filesystem::path& rOutDir,
+                       std::size_t& rNProcs);
+std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
+                                                         std::size_t ExpectedN = 0);
+
+/// RAII uncollated view of an OpenFOAM `processors<N>/` (`decomposedBlockData`) case.
+struct CollatedCase {
+    std::filesystem::path mRoot;
+    CollatedCase() = default;
+    CollatedCase(const std::filesystem::path& rCollatedDir, std::size_t NProcs);
+    ~CollatedCase();
+    CollatedCase(const CollatedCase&) = delete;
+    CollatedCase& operator=(const CollatedCase&) = delete;
+    CollatedCase(CollatedCase&& rOther) noexcept : mRoot(std::move(rOther.mRoot)) {
+        rOther.mRoot.clear();
+    }
+    CollatedCase& operator=(CollatedCase&& rOther) noexcept {
+        if (this != &rOther) {
+            Reset();
+            mRoot = std::move(rOther.mRoot);
+            rOther.mRoot.clear();
+        }
+        return *this;
+    }
+    void Reset();
+};
+
 RawPolyMesh reconstruct_decomposed(const std::filesystem::path& rCaseRoot,
                                    const std::vector<std::size_t>& rProcIds);
 std::vector<Zone> foam_read_zone_file(const std::filesystem::path& rPath, const char* pKey);
