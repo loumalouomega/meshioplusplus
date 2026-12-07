@@ -973,8 +973,9 @@ namespace {
 // Decompresses one block into `pDst` (capacity `Expected`, the size the VTU
 // block header gives), with the same checks and messages as
 // vtk_codec_decompress_block; returns the bytes written.
-std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc, std::size_t n,
-                                 unsigned char* pDst, std::size_t Expected) {
+[[maybe_unused]] std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc,
+                                                  std::size_t n, unsigned char* pDst,
+                                                  std::size_t Expected) {
     if (Expected > (std::size_t{1} << 16) * (n + 1) + (std::size_t{1} << 20))
         throw ReadError("VTK compressed block declares an implausible decompressed size");
     switch (codec) {
