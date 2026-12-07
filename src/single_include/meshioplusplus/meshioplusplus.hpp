@@ -73046,6 +73046,73 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOp
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/octree_mesh_internal.hpp =====
+// ===== begin src/cpp/src/operations/pipeline_internal.hpp =====
+/**
+ * @file operations/pipeline_internal.hpp
+ * @brief Internal helpers shared across the pipeline implementation units.
+ *
+ * Operation-private (not installed).
+ */
+
+// System includes
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+struct PipeModel {
+    std::optional<NurbsInfo> mNurbs;
+    std::optional<BrepInfo> mBrep;
+    /// Why there is no model, for the error a model step raises without one.
+    std::string mWhy;
+
+    bool Has() const { return mNurbs.has_value() || mBrep.has_value(); }
+    void Drop(std::string Why) {
+        mNurbs.reset();
+        mBrep.reset();
+        mWhy = std::move(Why);
+    }
+};
+
+std::string pipe_err(const PipelineStep& rStep, const std::string& rWhat);
+const PipelineValue* pipe_find(const PipelineStep& rStep, const char* pKey);
+bool pipe_is_empty_array(const PipelineValue& rValue);
+double pipe_number(const PipelineStep& rStep, const char* pKey, double fallback);
+bool pipe_flag(const PipelineStep& rStep, const char* pKey, bool fallback);
+std::string pipe_text(const PipelineStep& rStep, const char* pKey, const char* pFallback);
+std::vector<double> pipe_dvec(const PipelineStep& rStep, const char* pKey);
+std::vector<std::int64_t> pipe_ivec(const PipelineStep& rStep, const char* pKey);
+std::vector<std::string> pipe_svec(const PipelineStep& rStep, const char* pKey);
+std::uint32_t pipe_fit_types(const PipelineStep& rStep);
+std::uint64_t pipe_seed(const PipelineStep& rStep, const char* pKey, std::uint64_t fallback);
+double pipe_refine_stop(RefineStop stop);
+void pipe_vec3(const PipelineStep& rStep, const char* pKey, double* pOut);
+std::string pipe_trim(const std::string& rText);
+std::size_t pipe_total_cells(const Mesh& rMesh);
+void pipe_push_step(PipelineReport& rReport, const PipelineStep& rStep,
+                    std::vector<std::pair<std::string, double>> counters = {});
+MmgParameters pipe_mmg_parameters(const PipelineStep& rStep, const Mesh& rMesh);
+void pipe_mmg_report(PipelineReport& rReport, const PipelineStep& rStep, const MmgReport& rR,
+                     std::vector<std::pair<std::string, double>> extra = {});
+Mesh pipe_apply_transform(const Mesh& rMesh, const PipelineStep& rStep, PipelineReport& rReport);
+Mesh pipe_apply_data_manage(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport);
+RenderOptions pipe_snap_render_options(const PipelineStep& rStep);
+TextOptions pipe_snap_text_options(const PipelineStep& rStep);
+Mesh pipe_read_extra(const std::string& rPath);
+void pipe_validate_v2(const PipelineStep& rStep);
+
+std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
+                                        PipelineReport& rReport, PipeModel* pModel);
+std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
+                                        PipelineReport& rReport);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/pipeline_internal.hpp =====
 // ===== begin src/cpp/src/operations/pipeline_table.hpp =====
 /**
  * @file operations/pipeline_table.hpp
@@ -307248,6 +307315,7 @@ PeriodicPairs match_periodic_nodes(const Mesh& rMesh, const RegionSelector& rSla
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -307262,17 +307330,14 @@ PeriodicPairs match_periodic_nodes(const Mesh& rMesh, const RegionSelector& rSla
 #include <vector>
 #include <unordered_set>
 
-// External includes
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-#include <nlohmann/json.hpp>  // IWYU pragma: keep
-#endif
 
 // Project includes
 
 
+
 namespace meshioplusplus {
 
-namespace {
+namespace detail {
 
 // --------------------------------------------------------------------------
 // Typed parameter access. Every getter throws std::invalid_argument naming the
@@ -307394,12 +307459,12 @@ std::vector<std::string> pipe_svec(const PipelineStep& rStep, const char* pKey) 
 
 /// The `1 << FitPrimitiveType` mask of a `Types` list of primitive names.
 std::uint32_t pipe_fit_types(const PipelineStep& rStep) {
-    static const char* const kNames[] = {"plane", "sphere", "cylinder", "cone", "torus"};
+    static const char* const names[] = {"plane", "sphere", "cylinder", "cone", "torus"};
     std::uint32_t mask = 0;
     for (const std::string& t : pipe_svec(rStep, "Types")) {
         bool found = false;
         for (int k = 0; k < 5; ++k)
-            if (t == kNames[k]) {
+            if (t == names[k]) {
                 mask |= 1u << (k + 1);
                 found = true;
             }
@@ -307416,7 +307481,7 @@ std::uint64_t pipe_seed(const PipelineStep& rStep, const char* pKey, std::uint64
     const PipelineValue* v = pipe_find(rStep, pKey);
     if (!v)
         return fallback;
-    constexpr double kMaxSeed = 9007199254740992.0;  // 2^53
+    constexpr double max_seed = 9007199254740992.0;  // 2^53
     const std::string what =
         std::string("parameter '") + pKey + "' must be an integer in [0, 2^53] (9007199254740992)";
     if (const auto* i = std::get_if<std::int64_t>(v)) {
@@ -307425,7 +307490,7 @@ std::uint64_t pipe_seed(const PipelineStep& rStep, const char* pKey, std::uint64
         return static_cast<std::uint64_t>(*i);
     }
     if (const auto* d = std::get_if<double>(v)) {
-        if (!(*d >= 0.0 && *d <= kMaxSeed) || *d != std::floor(*d))
+        if (!(*d >= 0.0 && *d <= max_seed) || *d != std::floor(*d))
             throw std::invalid_argument(pipe_err(rStep, what));
         return static_cast<std::uint64_t>(*d);
     }
@@ -307525,8 +307590,6 @@ std::string pipe_render_op(const PipelineStep& rStep) {
                 using T = std::decay_t<decltype(v)>;
                 if constexpr (std::is_same_v<T, bool>) {
                     out << (v ? "true" : "false");
-                } else if constexpr (std::is_same_v<T, std::string>) {
-                    out << v;
                 } else if constexpr (std::is_same_v<T, std::vector<double>> ||
                                      std::is_same_v<T, std::vector<std::int64_t>> ||
                                      std::is_same_v<T, std::vector<std::string>>) {
@@ -307548,7 +307611,7 @@ std::string pipe_render_op(const PipelineStep& rStep) {
 }
 
 void pipe_push_step(PipelineReport& rReport, const PipelineStep& rStep,
-                    std::vector<std::pair<std::string, double>> counters = {}) {
+                    std::vector<std::pair<std::string, double>> counters) {
     rReport.mSteps.push_back(PipelineStepReport{rStep.mOp, std::move(counters)});
     // A no-op when no provenance scope is open (the common case); when one
     // is, this is what lets a written file's "Operation:" lines match the
@@ -307589,7 +307652,7 @@ MmgParameters pipe_mmg_parameters(const PipelineStep& rStep, const Mesh& rMesh) 
 
 /// An MMG step's counters, and its warnings into the run's.
 void pipe_mmg_report(PipelineReport& rReport, const PipelineStep& rStep, const MmgReport& rR,
-                     std::vector<std::pair<std::string, double>> extra = {}) {
+                     std::vector<std::pair<std::string, double>> extra) {
     std::vector<std::pair<std::string, double>> counters{
         {"NumPointsIn", static_cast<double>(rR.mNumPointsIn)},
         {"NumPointsOut", static_cast<double>(rR.mNumPointsOut)},
@@ -307598,8 +307661,8 @@ void pipe_mmg_report(PipelineReport& rReport, const PipelineStep& rStep, const M
         {"LowFailure", rR.mStatus == MmgStatus::LowFailure ? 1.0 : 0.0},
         {"QualityMin", rR.mQuality.mMin},
         {"QualityMean", rR.mQuality.mMean}};
-    for (auto& rCounter : extra)
-        counters.push_back(std::move(rCounter));
+    for (auto& counter : extra)
+        counters.push_back(std::move(counter));
     pipe_push_step(rReport, rStep, std::move(counters));
     for (const std::string& w : rR.mWarnings)
         rReport.mWarnings.push_back(w);
@@ -307612,7 +307675,7 @@ void pipe_mmg_report(PipelineReport& rReport, const PipelineStep& rStep, const M
 // through here, so drift is structurally impossible).
 // --------------------------------------------------------------------------
 
-Mesh pipe_apply_transform(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport) {
+Mesh pipe_apply_transform(const Mesh& rMesh, const PipelineStep& rStep, PipelineReport& rReport) {
     AffineTransform xf;
     int given = 0;
     if (pipe_find(rStep, "Translate")) {
@@ -307646,7 +307709,7 @@ Mesh pipe_apply_transform(Mesh mesh, const PipelineStep& rStep, PipelineReport& 
         if (!pipe_find(rStep, "RotateDegrees"))
             throw std::invalid_argument(pipe_err(rStep, "'RotateAxis' requires 'RotateDegrees'"));
         const double deg = pipe_number(rStep, "RotateDegrees", 0.0);
-        xf = transform_rotation(axis[0], axis[1], axis[2], deg * 3.14159265358979323846 / 180.0);
+        xf = transform_rotation(axis[0], axis[1], axis[2], deg * std::numbers::pi / 180.0);
         ++given;
     }
     if (pipe_find(rStep, "Matrix")) {
@@ -307667,7 +307730,7 @@ Mesh pipe_apply_transform(Mesh mesh, const PipelineStep& rStep, PipelineReport& 
             pipe_err(rStep,
                      "give exactly one of 'Translate'/'Scale'/'RotateAxis'+'RotateDegrees'/"
                      "'Matrix'/'ScaleUnits'"));
-    Mesh out = transform(mesh, xf, pipe_flag(rStep, "RotateData", false));
+    Mesh out = transform(rMesh, xf, pipe_flag(rStep, "RotateData", false));
     // A unit conversion changes the unit a mesh states it is in (roadmap 7.1.4).
     if (units)
         detail::rescale_mesh_length_unit(out, pipe_number(rStep, "ScaleUnits", 1.0));
@@ -307695,7 +307758,7 @@ Mesh pipe_apply_data_manage(Mesh mesh, const PipelineStep& rStep, PipelineReport
         for (const Loc& loc : locations)
             if (pipe_find(rStep, loc.mKey))
                 mesh = data_keep(mesh, loc.mLocation, pipe_svec(rStep, loc.mKey),
-                                 /*ignore_missing=*/false);
+                                 /*IgnoreMissing=*/false);
     } else {  // DataRename
         for (const Loc& loc : locations) {
             for (const std::string& entry : pipe_svec(rStep, loc.mKey)) {
@@ -307859,6 +307922,12 @@ TextOptions pipe_snap_text_options(const PipelineStep& rStep) {
 }
 
 // --------------------------------------------------------------------------
+}  // namespace detail
+
+namespace {
+
+using namespace detail;
+
 // The CAD model a run carries (roadmap 6.1.1). A CAD read returns a B-rep
 // (CAD JSON, STEP, IGES) or a NURBS model (MFEM) beside the mesh it samples;
 // `run_pipeline` keeps it from Input to the model steps that use it
@@ -307868,20 +307937,6 @@ TextOptions pipe_snap_text_options(const PipelineStep& rStep) {
 // meshing a model the mesh no longer matches.
 // --------------------------------------------------------------------------
 
-struct PipeModel {
-    std::optional<NurbsInfo> mNurbs;
-    std::optional<BrepInfo> mBrep;
-    /// Why there is no model, for the error a model step raises without one.
-    std::string mWhy;
-
-    bool Has() const { return mNurbs.has_value() || mBrep.has_value(); }
-    void Drop(std::string Why) {
-        mNurbs.reset();
-        mBrep.reset();
-        mWhy = std::move(Why);
-    }
-};
-
 bool pipe_is_model_step(const std::string& rOp) {
     return rOp == "MeshCadSurface" || rOp == "IgaSample" || rOp == "IgaRefine";
 }
@@ -307889,7 +307944,6 @@ bool pipe_is_model_step(const std::string& rOp) {
 /// Read the Input as `registry_read` would, keeping the model a CAD read
 /// returns beside the mesh (the same readers the CLI's iga and mesh-cad verbs
 /// and `mio_read_with_info` use).
-Mesh pipe_read_extra(const std::string& rPath);
 
 Mesh pipe_read_with_model(const std::string& rPath, const std::string& rFormat,
                           const ReadOptions& rOptions, PipeModel& rModel) {
@@ -308095,7 +308149,7 @@ Mesh pipe_apply_model_step(const PipelineStep& rStep, PipelineReport& rReport, P
             NurbsInfo mapped;
             out = iga_sample(refined, so, &mapped);
             rModel.mNurbs = std::move(mapped);
-        } else {
+        } else if (rModel.mBrep) {
             rModel.mBrep = iga_refine(*rModel.mBrep, ro);
             out = iga_sample(*rModel.mBrep, so);
         }
@@ -308103,13 +308157,15 @@ Mesh pipe_apply_model_step(const PipelineStep& rStep, PipelineReport& rReport, P
         NurbsInfo mapped;
         out = iga_sample(*rModel.mNurbs, so, &mapped);
         rModel.mNurbs = std::move(mapped);
-    } else {
+    } else if (rModel.mBrep) {
         out = iga_sample(*rModel.mBrep, so);
     }
+    const std::size_t num_patches = rModel.mNurbs   ? rModel.mNurbs->mPatches.size()
+                                    : rModel.mBrep ? rModel.mBrep->mPatches.size()
+                                                   : 0;
     pipe_push_step(
         rReport, rStep,
-        {{"NumPatches", static_cast<double>(rModel.mNurbs ? rModel.mNurbs->mPatches.size()
-                                                          : rModel.mBrep->mPatches.size())},
+        {{"NumPatches", static_cast<double>(num_patches)},
          {"NumPoints", static_cast<double>(out.NumPoints())},
          {"NumCells", static_cast<double>(pipe_total_cells(out))}});
     return out;
@@ -308127,9 +308183,9 @@ std::vector<std::pair<std::string, std::vector<std::string>>> pipeline_op_table(
 }
 
 void validate_pipeline_step(const PipelineStep& rStep) {
-    const PipeOpSpec* spec = pipe_find_op(rStep.mOp);
+    const PipeOpSpec* spec = detail::pipe_find_op(rStep.mOp);
     if (!spec) {
-        if (const char* hint = pipe_excluded_hint(rStep.mOp))
+        if (const char* hint = detail::pipe_excluded_hint(rStep.mOp))
             throw std::invalid_argument("meshio++: pipeline: " + std::string(hint));
         std::string known;
         for (const auto& s : pipe_op_table()) {
@@ -308142,7 +308198,7 @@ void validate_pipeline_step(const PipelineStep& rStep) {
     }
     for (const auto& kv : rStep.mParams) {
         const bool known = std::any_of(spec->mKeys.begin(), spec->mKeys.end(),
-                                       [&](const char* k) { return kv.first == k; });
+                                       [&](const char* pKey) { return kv.first == pKey; });
         if (!known) {
             std::string keys;
             for (const char* k : spec->mKeys) {
@@ -308158,6 +308214,7 @@ void validate_pipeline_step(const PipelineStep& rStep) {
     }
 }
 
+
 namespace {
 
 /// The body of `apply_pipeline_step`; @p pModel is the run's model when the
@@ -308169,12 +308226,457 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
     if (pipe_is_model_step(op)) {
         if (!pModel)
             throw std::invalid_argument(
-                pipe_err(rStep,
-                         "needs the CAD model a pipeline's Input reads, which only a whole run "
-                         "carries (run_pipeline), not a step applied on its own"));
+                detail::pipe_err(
+                    rStep,
+                    "needs the CAD model a pipeline's Input reads, which only a whole run "
+                    "carries (run_pipeline), not a step applied on its own"));
         return pipe_apply_model_step(rStep, rReport, *pModel);
     }
 
+    if (auto out = detail::pipe_try_dispatch_a(mesh, rStep, rReport, pModel))
+        return std::move(*out);
+    if (auto out = detail::pipe_try_dispatch_b(mesh, rStep, rReport))
+        return std::move(*out);
+
+    // validate_pipeline_step() rejects unknown ops with a better message; this
+    // is the backstop for a caller that skipped validation.
+    if (const char* hint = detail::pipe_excluded_hint(op))
+        throw std::invalid_argument("meshio++: pipeline: " + std::string(hint));
+    throw std::invalid_argument("meshio++: pipeline: unknown operation '" + op + "'");
+}
+
+}  // namespace
+
+Mesh apply_pipeline_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport) {
+    return pipe_apply_step(std::move(mesh), rStep, rReport, nullptr);
+}
+
+Mesh run_pipeline_steps(Mesh mesh, const std::vector<PipelineStep>& rSteps,
+                        PipelineReport& rReport) {
+    for (const PipelineStep& step : rSteps) {
+        validate_pipeline_step(step);
+        mesh = apply_pipeline_step(std::move(mesh), step, rReport);
+    }
+    return mesh;
+}
+
+std::vector<std::pair<std::string, std::vector<std::string>>> pipeline_v2_op_table() {
+    auto table = pipeline_op_table();
+    for (const PipeOpSpec& r_spec : detail::pipe_v2_steps())
+        table.emplace_back(r_spec.mName,
+                           std::vector<std::string>(r_spec.mKeys.begin(), r_spec.mKeys.end()));
+    for (const auto& [extra_op, extra_keys] : detail::pipe_v2_extra_keys())
+        for (auto& [op, keys] : table)
+            if (op == extra_op)
+                keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
+    return table;
+}
+
+
+namespace detail {
+
+void pipe_validate_v2(const PipelineStep& rStep) {
+    const auto table = pipeline_v2_op_table();
+    const auto found = std::find_if(table.begin(), table.end(),
+                                    [&](const auto& entry) { return entry.first == rStep.mOp; });
+    if (found == table.end()) {
+        validate_pipeline_step(rStep);
+        return;
+    }
+    for (const auto& [key, value] : rStep.mParams) {
+        (void)value;
+        if (std::find(found->second.begin(), found->second.end(), key) == found->second.end())
+            throw std::invalid_argument(pipe_err(rStep, "unknown key '" + key + "'"));
+    }
+    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen" ||
+        rStep.mOp == "MeshBoolean") {
+        const auto inputs = pipe_svec(rStep, "Inputs");
+        if (inputs.empty() || (rStep.mOp != "Merge" && inputs.size() != 1))
+            throw std::invalid_argument(pipe_err(
+                rStep,
+                "Inputs requires " +
+                    std::string(rStep.mOp == "Merge" ? "at least one path" : "exactly one path")));
+        for (const auto& path : inputs)
+            if (path.empty())
+                throw std::invalid_argument(pipe_err(rStep, "Inputs paths must not be empty"));
+    }
+}
+
+Mesh pipe_read_extra(const std::string& rPath) {
+    std::string fmt;
+    try {
+        fmt = resolve_format(rPath, "");
+    } catch (const ReadError&) {
+        fmt = sniff_format(rPath);
+        if (fmt.empty())
+            throw;
+    }
+    return registry_read(rPath, fmt, ReadOptions{});
+}
+
+Mesh pipe_apply_v2(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport,
+                   PipeModel* pModel) {
+    const auto& op = rStep.mOp;
+    if (op == "Merge") {
+        std::vector<Mesh> owned;
+        for (const auto& path : pipe_svec(rStep, "Inputs"))
+            owned.push_back(pipe_read_extra(path));
+        std::vector<const Mesh*> inputs{&mesh};
+        for (const auto& extra : owned)
+            inputs.push_back(&extra);
+        MergeOptions options;
+        options.weld = pipe_flag(rStep, "Weld", false);
+        options.atol = pipe_number(rStep, "Atol", 1e-8);
+        options.source_tag = pipe_flag(rStep, "SourceTag", true);
+        options.drop_duplicate_cells = pipe_flag(rStep, "DropDuplicateCells", false);
+        const auto policy = pipe_text(rStep, "DataPolicy", "intersection");
+        if (policy != "intersection" && policy != "fill")
+            throw std::invalid_argument(
+                pipe_err(rStep, "DataPolicy must be 'intersection' or 'fill'"));
+        options.data_policy =
+            policy == "fill" ? MergeDataPolicy::Fill : MergeDataPolicy::Intersection;
+        auto result = merge(inputs, options);
+        pipe_push_step(rReport, rStep, {{"NumInputs", static_cast<double>(inputs.size())}});
+        return std::move(result.mMesh);
+    }
+    if (op == "MeshBoolean") {
+        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
+        // `Operation`, not `Op`: `Op` is the step's own discriminant.
+        MeshBooleanOptions options;
+        options.mOp = boolean_op_from_name(pipe_text(rStep, "Operation", "union"));
+        options.mBackend = pipe_text(rStep, "Backend", "");
+        auto result = mesh_boolean(mesh, extra, options);
+        pipe_push_step(rReport, rStep,
+                       {{"NumTriangles", static_cast<double>(result.mNumTriangles)}});
+        return std::move(result.mMesh);
+    }
+    if (op == "Interpolate" || op == "UndoGreen") {
+        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
+        if (op == "UndoGreen") {
+            auto result = undo_green(extra, mesh);
+            pipe_push_step(rReport, rStep,
+                           {{"NumGroupsUndone", static_cast<double>(result.mNumGroupsUndone)},
+                            {"NumCellsRemoved", static_cast<double>(result.mNumCellsRemoved)}});
+            return std::move(result.mMesh);
+        }
+        InterpolateOptions options;
+        options.mMethod = interpolate_method_from_name(pipe_text(rStep, "Method", "nearest"));
+        options.mArrays = pipe_svec(rStep, "Arrays");
+        options.mExtrapolate = pipe_flag(rStep, "Extrapolate", false);
+        options.mDefaultValue = pipe_number(rStep, "DefaultValue", 0.0);
+        options.mOnConflict =
+            interpolate_conflict_from_name(pipe_text(rStep, "OnConflict", "error"));
+        auto result = interpolate(extra, mesh, options);
+        pipe_push_step(rReport, rStep);
+        return result;
+    }
+    return pipe_apply_step(std::move(mesh), rStep, rReport, pModel);
+}
+
+}  // namespace detail
+
+namespace {
+
+std::string pipe_piece_path(const std::string& rPattern, const std::string& rKey, bool Part) {
+    std::string key;
+    for (const char raw_char : rKey) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
+        key += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                c == '-' || c == '_' || c == '.')
+                   ? static_cast<char>(c)
+                   : '_';
+    }
+    if (key.empty() || key == "." || key == "..")
+        key = "_";
+    const std::string token = Part ? "{part}" : "{key}";
+    std::string path = rPattern;
+    std::size_t pos = 0;
+    while ((pos = path.find(token, pos)) != std::string::npos) {
+        path.replace(pos, token.size(), key);
+        pos += key.size();
+    }
+    if (path.find('{') != std::string::npos || path.find('}') != std::string::npos)
+        throw std::invalid_argument("meshio++: pipeline: unsupported Output.Pattern token");
+    return path;
+}
+
+std::string pipe_normal_path(const std::string& rPath) {
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(rPath)).string();
+}
+
+void pipe_write_pieces(const Pipeline& rPipeline,
+                       std::vector<std::pair<std::string, Mesh>>& rPieces, bool Part) {
+    std::vector<std::string> paths;
+    std::unordered_set<std::string> unique, inputs{pipe_normal_path(rPipeline.mInput.mPath)};
+    for (const auto& step : rPipeline.mSteps)
+        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen" ||
+            step.mOp == "MeshBoolean")
+            for (const auto& path : pipe_svec(step, "Inputs"))
+                inputs.insert(pipe_normal_path(path));
+    for (const auto& [key, mesh] : rPieces) {
+        (void)mesh;
+        const auto path = pipe_piece_path(rPipeline.mOutput.mPath, key, Part);
+        const auto canonical = pipe_normal_path(path);
+        if (!unique.insert(canonical).second || inputs.count(canonical))
+            throw std::invalid_argument(
+                "meshio++: pipeline: Output.Pattern collides with another output or an input: " +
+                path);
+        std::string why;
+        const auto fmt = resolve_write_format(path, rPipeline.mOutput.mFormat);
+        if (!registry_write_supports(fmt, rPipeline.mOutput.mOptions, why))
+            throw WriteError(why);
+        paths.push_back(path);
+    }
+    for (std::size_t i = 0; i < paths.size(); ++i)
+        registry_write_ex(paths[i], rPieces[i].second, rPipeline.mOutput.mFormat,
+                          rPipeline.mOutput.mOptions);
+}
+
+}  // namespace
+
+PipelineReport run_pipeline(const Pipeline& rPipeline) {
+    if (rPipeline.mVersion != 1 && rPipeline.mVersion != 2)
+        throw std::invalid_argument("meshio++: pipeline: unsupported Version " +
+                                    std::to_string(rPipeline.mVersion) +
+                                    " (this build knows 1 and 2)");
+    const bool generated = !rPipeline.mSteps.empty() && rPipeline.mSteps[0].mOp == "Generate" &&
+                           rPipeline.mInput.mPath.empty();
+    if (rPipeline.mInput.mPath.empty() && !generated)
+        throw std::invalid_argument("meshio++: pipeline: Input.Path is required");
+    if (rPipeline.mOutput.mPath.empty())
+        throw std::invalid_argument("meshio++: pipeline: Output.Path is required");
+
+    // Validate the whole chain before the (possibly expensive) read: a typo in
+    // step 7 must not cost reading a 10 GB mesh first.
+    const bool fanout = rPipeline.mOutput.mPath.find("{key}") != std::string::npos ||
+                        rPipeline.mOutput.mPath.find("{part}") != std::string::npos;
+    if (rPipeline.mVersion == 2 && !fanout &&
+        (rPipeline.mOutput.mPath.find('{') != std::string::npos ||
+         rPipeline.mOutput.mPath.find('}') != std::string::npos))
+        throw std::invalid_argument(
+            "meshio++: pipeline: unsupported Version 2 output token; transient sequence schemas "
+            "remain Version 1");
+    bool wants_model = false;
+    for (std::size_t i = 0; i < rPipeline.mSteps.size(); ++i) {
+        const auto& step = rPipeline.mSteps[i];
+        if (rPipeline.mVersion == 1)
+            validate_pipeline_step(step);
+        else
+            detail::pipe_validate_v2(step);
+        wants_model = wants_model || pipe_is_model_step(step.mOp) ||
+                      (step.mOp == "ProjectToCad" && !detail::pipe_find(step, "Model"));
+        if (step.mOp == "Split" && (!fanout || i + 1 != rPipeline.mSteps.size()))
+            throw std::invalid_argument(
+                "meshio++: pipeline: Split must be terminal and requires Output.Pattern with "
+                "{key}");
+        if (step.mOp == "Partition" && !fanout &&
+            (detail::pipe_find(step, "RecordIds") || detail::pipe_find(step, "GhostLayers")))
+            throw std::invalid_argument(
+                "meshio++: pipeline: RecordIds/GhostLayers require partition fan-out");
+    }
+    if (fanout) {
+        if (rPipeline.mVersion != 2 || rPipeline.mSteps.empty())
+            throw std::invalid_argument(
+                "meshio++: pipeline: Output.Pattern requires Version 2 and a terminal "
+                "Split/Partition");
+        const auto& last = rPipeline.mSteps.back();
+        const auto token = last.mOp == "Split" ? "{key}" : "{part}";
+        if ((last.mOp != "Split" && last.mOp != "Partition") ||
+            rPipeline.mOutput.mPath.find(token) == std::string::npos)
+            throw std::invalid_argument(
+                "meshio++: pipeline: Output.Pattern needs {key} for Split or {part} for Partition");
+        pipe_piece_path(rPipeline.mOutput.mPath, "probe", last.mOp == "Partition");
+    }
+
+    // Read: resolve_format with the sniff_format fallback, the read-path rule
+    // everywhere (the CLI, mio_read, the wasm read_mesh). A generated document
+    // has nothing to read.
+    std::string rfmt;
+    if (!generated) {
+        try {
+            rfmt = resolve_format(rPipeline.mInput.mPath, rPipeline.mInput.mFormat);
+        } catch (const ReadError&) {
+            rfmt = sniff_format(rPipeline.mInput.mPath);
+            if (rfmt.empty())
+                throw;
+        }
+    }
+    if (!generated && !registry_readers().count(rfmt) && !registry_reader_supports_options(rfmt)) {
+        std::string hint;
+        if (const char* dep = registry_compiled_out(rfmt))
+            hint = " (format '" + rfmt + "' is not available in this build; requires " +
+                   std::string(dep) + ")";
+        throw ReadError("meshio++: pipeline: no reader for format '" + rfmt + "'" + hint);
+    }
+
+    // A no-op unless the caller opened a provenance scope around this call
+    // (see detail/provenance.hpp) -- the pipeline never opens one itself,
+    // consistent with the record being opt-in everywhere.
+    if (!generated)
+        detail::provenance_set_source(rPipeline.mInput.mPath, rfmt);
+
+    PipelineReport report;
+    // The model is read only for a chain that uses it, so every other run
+    // reads exactly as before.
+    PipeModel model;
+    model.mWhy = "the pipeline starts from Generate, not a CAD read";
+    Mesh mesh;
+    if (!generated)
+        mesh = wants_model ? pipe_read_with_model(rPipeline.mInput.mPath, rfmt,
+                                                  rPipeline.mInput.mOptions, model)
+                           : registry_read(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions);
+    for (std::size_t i = 0; i < rPipeline.mSteps.size(); ++i) {
+        const auto& step = rPipeline.mSteps[i];
+        if (fanout && i + 1 == rPipeline.mSteps.size()) {
+            std::vector<std::pair<std::string, Mesh>> pieces;
+            if (step.mOp == "Split") {
+                auto result = split(mesh, split_by_from_name(detail::pipe_text(step, "By", "type")),
+                                    detail::pipe_text(step, "Tag", ""));
+                for (auto& piece : result.mPieces)
+                    pieces.emplace_back(piece.mKey, std::move(piece.mMesh));
+            } else {
+                PartitionOptions options;
+                options.mNParts = static_cast<int>(detail::pipe_number(step, "Nparts", 2));
+                options.mMethod = partition_method_from_name(detail::pipe_text(step, "Method", "auto"));
+                options.mMode = partition_mode_from_name(detail::pipe_text(step, "Mode", "eco"));
+                options.mImbalance = detail::pipe_number(step, "Imbalance", 0.03);
+                options.mSeed = static_cast<int>(detail::pipe_number(step, "Seed", 0));
+                options.mWeightsKey = detail::pipe_text(step, "WeightsKey", "");
+                options.mRecordIds = detail::pipe_flag(step, "RecordIds", false);
+                options.mGhostLayers = static_cast<int>(detail::pipe_number(step, "GhostLayers", 0));
+                auto result = partition(mesh, options);
+                for (auto& piece : result.mPieces)
+                    pieces.emplace_back(std::to_string(piece.mPartId), std::move(piece.mMesh));
+            }
+            detail::pipe_push_step(report, step, {{"NumPieces", static_cast<double>(pieces.size())}});
+            pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition");
+            return report;
+        }
+        mesh = rPipeline.mVersion == 2 ? pipe_apply_v2(std::move(mesh), step, report, &model)
+                                       : pipe_apply_step(std::move(mesh), step, report, &model);
+        // Strip structured-grid annotations after any step that modifies
+        // geometry or topology (keep for data-only steps and rigid Transform).
+        auto pipe_preserves_structured = [](const std::string& rOp) {
+            return rOp == "DataCalc" || rOp == "DataCondition" || rOp == "DataDrop" ||
+                   rOp == "DataKeep" || rOp == "DataRename" || rOp == "DataAverage" ||
+                   rOp == "PointDataToCellData" || rOp == "CellDataToPointData" ||
+                   rOp == "Gradient" || rOp == "Hessian" || rOp == "TensorInvariants" ||
+                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
+                   rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
+                   rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
+                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
+                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
+                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
+                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
+        };
+        if (!pipe_preserves_structured(step.mOp)) {
+            std::vector<std::string> drop_keys;
+            for (const std::string& fn : mesh.FieldDataNames())
+                if (fn.starts_with("meshio:structured:") || fn == "plot3d:dims")
+                    drop_keys.push_back(fn);
+            if (!drop_keys.empty())
+                mesh = data_drop(mesh, DataLocation::Field, drop_keys);
+        }
+        // Projected onto it, the mesh matches the model again.
+        if (model.Has() && !pipe_is_model_step(step.mOp) && step.mOp != "FitCad" &&
+            step.mOp != "ProjectToCad")
+            model.Drop("step " + std::to_string(i + 1) + " '" + step.mOp +
+                       "' changed the mesh, which drops the model");
+    }
+
+    const std::string out_fmt =
+        resolve_write_format(rPipeline.mOutput.mPath, rPipeline.mOutput.mFormat);
+    const WriteOptions& wopts = rPipeline.mOutput.mOptions;
+    const char* encoding_name = wopts.mEncoding == WriteEncoding::Ascii         ? "ascii"
+                                : wopts.mEncoding == WriteEncoding::Binary      ? "binary"
+                                : wopts.mEncoding == WriteEncoding::RawAppended ? "raw_appended"
+                                                                                : "";
+    const char* codec_name = wopts.mCodecSet ? vtk_codec_name(wopts.mCodec) : "";
+    detail::provenance_set_target(out_fmt, encoding_name, codec_name, wopts.mFloatFormat);
+
+    // Write through the parameterized single owner: an Output option the
+    // format cannot honour is an error, never silently ignored.
+    registry_write_ex(rPipeline.mOutput.mPath, mesh, rPipeline.mOutput.mFormat,
+                      rPipeline.mOutput.mOptions);
+    return report;
+}
+
+WriteEncoding pipeline_encoding_from_name(const std::string& rName) {
+    if (rName.empty() || rName == "default")
+        return WriteEncoding::Default;
+    if (rName == "ascii")
+        return WriteEncoding::Ascii;
+    if (rName == "binary")
+        return WriteEncoding::Binary;
+    if (rName == "raw_appended")
+        return WriteEncoding::RawAppended;
+    throw std::invalid_argument(
+        "meshio++: pipeline: Output.Encoding must be 'ascii', 'binary' or "
+        "'raw_appended', not '" +
+        rName + "'");
+}
+
+detail::VtkCodec pipeline_codec_from_name(const std::string& rName) {
+    if (rName == "none")
+        return detail::VtkCodec::None;
+    if (rName == "zlib")
+        return detail::VtkCodec::Zlib;
+    if (rName == "lz4")
+        return detail::VtkCodec::LZ4;
+    if (rName == "zstd")
+        return detail::VtkCodec::ZSTD;
+    if (rName == "lzf")
+        return detail::VtkCodec::LZF;
+    throw std::invalid_argument(
+        "meshio++: pipeline: Output.Codec must be 'none', 'zlib', "
+        "'lz4', 'zstd' or 'lzf', not '" +
+        rName + "'");
+}
+
+MmapMode pipeline_mmap_from_name(const std::string& rName) {
+    if (rName.empty() || rName == "auto")
+        return MmapMode::Auto;
+    if (rName == "on")
+        return MmapMode::On;
+    if (rName == "off")
+        return MmapMode::Off;
+    throw std::invalid_argument(
+        "meshio++: pipeline: Input.Options.Mmap must be 'auto', "
+        "'on' or 'off', not '" +
+        rName + "'");
+}
+
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/pipeline.cpp =====
+// ===== begin src/cpp/src/operations/pipeline_dispatch_a.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+#include <unordered_set>
+
+
+// Project includes
+
+
+
+namespace meshioplusplus::detail {
+
+std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
+                                        PipelineReport& rReport, PipeModel* pModel) {
+    const std::string& op = rStep.mOp;
     if (op == "BoundaryLayer") {
         if (!pipe_find(rStep, "FirstHeight"))
             throw std::invalid_argument(pipe_err(rStep, "'FirstHeight' is required"));
@@ -308551,7 +309053,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                             {"DeviationMet", result.mDeviationMet ? 1.0 : 0.0},
                             {"Rounds", static_cast<double>(result.mRounds)}});
             if (!result.mDeviationMet)
-                rReport.mWarnings.push_back(
+                rReport.mWarnings.emplace_back(
                     "decimate: max_faces forbids max_deviation; the step's Deviation is what "
                     "the result keeps");
         }
@@ -308592,7 +309094,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         auto labels = partition_labels(mesh, opts);
         mesh.AddCellData(detail::kPartitionPart, std::move(labels));
         pipe_push_step(rReport, rStep, {{"Nparts", pipe_number(rStep, "Nparts", 2)}});
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "Slice" || op == "Section") {
         // The planar cross-section: slice() intersects the mesh with the plane
@@ -308607,7 +309109,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep,
                        {{"SectionFaces", static_cast<double>(pipe_total_cells(section))}});
         if (pipe_total_cells(section) == 0)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "the section is empty; the plane misses the mesh -- move or flip it");
         return section;
     }
@@ -308870,7 +309372,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep,
                        {{"SectionCells", static_cast<double>(pipe_total_cells(out))}});
         if (pipe_total_cells(out) == 0)
-            rReport.mWarnings.push_back("the sections are empty; no plane meets the surface");
+            rReport.mWarnings.emplace_back("the sections are empty; no plane meets the surface");
         return out;
     }
     if (op == "Gradient") {
@@ -309308,7 +309810,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep,
                        {{"Width", static_cast<double>(render_options.mWidth)},
                         {"Height", static_cast<double>(render_options.mHeight)}});
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "QualityGate") {
         // A gate, not a transform: the mesh passes through untouched, and a
@@ -309330,7 +309832,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep,
                        {{"NumChecks", static_cast<double>(qr.mChecks.size())},
                         {"NumFailed", static_cast<double>(failed)}});
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "CheckConformity") {
         // A gate by default: a mesh that is not conforming stops the pipeline;
@@ -309354,7 +309856,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"NumUnweldedFacets", static_cast<double>(cr.mNumUnweldedFacets)}});
         if (opts.mAttachFlags)
             return std::move(cr.mMesh);
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "CheckTetrahedra") {
         // A gate by default: a mesh with an inverted or degenerate tetrahedron or an overlap
@@ -309372,7 +309874,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"NumInverted", static_cast<double>(tr.mNumInverted)},
                         {"NumDegenerate", static_cast<double>(tr.mNumDegenerate)},
                         {"NumOverlaps", static_cast<double>(tr.mNumOverlaps)}});
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "FindIntersections") {
         // A gate by default, like CheckConformity: a surface that intersects
@@ -309396,7 +309898,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"NumCoplanar", static_cast<double>(fr.mNumCoplanar)}});
         if (opts.mAttachFlags)
             return std::move(fr.mMesh);
-        return mesh;
+        return std::move(mesh);
     }
     if (op == "Thickness") {
         // thickness:distance and thickness:hit_cell flow on; with Min, a cell
@@ -309559,6 +310061,40 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"CoveredPixels", static_cast<double>(br.mCoveredPixels)}});
         return std::move(br.mMesh);
     }
+
+    return std::nullopt;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/pipeline_dispatch_a.cpp =====
+// ===== begin src/cpp/src/operations/pipeline_dispatch_b.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+#include <unordered_set>
+
+
+// Project includes
+
+
+
+namespace meshioplusplus::detail {
+
+std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
+                                        PipelineReport& rReport) {
+    const std::string& op = rStep.mOp;
     if (op == "EditRegions") {
         // One edit per step: a pipeline value is flat, and a list of edits is
         // just a list of steps.
@@ -309786,7 +310322,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"MinQualityAfter", ur.mMinQualityAfter},
                         {"Sweeps", static_cast<double>(ur.mSweeps)}});
         if (ur.mNumInvertedAfter > 0)
-            rReport.mWarnings.push_back("untangle: cells are still inverted after MaxSweeps");
+            rReport.mWarnings.emplace_back("untangle: cells are still inverted after MaxSweeps");
         return std::move(ur.mMesh);
     }
     if (op == "Morph") {
@@ -309812,7 +310348,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"MaxDisplacement", mr.mMaxDisplacement},
                         {"Converged", mr.mConverged ? 1.0 : 0.0}});
         if (!mr.mConverged)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "morph: a solve hit its iteration cap; the motion is "
                 "approximate");
         return std::move(mr.mMesh);
@@ -309834,7 +310370,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"MaxResidual", er.mMaxResidual},
                         {"Converged", er.mConverged ? 1.0 : 0.0}});
         if (!er.mConverged)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "laplacian_eigenmodes: no convergence within MaxIterations; the modes are the "
                 "last iterate");
         return std::move(er.mMesh);
@@ -309865,7 +310401,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         for (const std::string& w : rr.mWarnings)
             rReport.mWarnings.push_back("register_rigid: " + w);
         if (!rr.mConverged)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "register_rigid: no convergence within MaxIterations; the transform is the last "
                 "iterate");
         Mesh moved = transform(mesh, transform_from_matrix(rr.mMatrix.data()),
@@ -310033,7 +310569,7 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
                         {"MaxDistance", gr.mMaxDistance},
                         {"Converged", gr.mConverged ? 1.0 : 0.0}});
         if (!gr.mConverged)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "geodesic_distance: a solve hit its iteration cap; the distance is approximate");
         return std::move(gr.mMesh);
     }
@@ -310691,12 +311227,12 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         pipe_push_step(rReport, rStep,
                        {{"ContourCells", static_cast<double>(pipe_total_cells(contour))}});
         if (pipe_total_cells(contour) == 0)
-            rReport.mWarnings.push_back(
+            rReport.mWarnings.emplace_back(
                 "the contour is empty; the isovalue lies outside the field's range");
         return contour;
     }
     if (op == "Transform")
-        return pipe_apply_transform(std::move(mesh), rStep, rReport);
+        return pipe_apply_transform(mesh, rStep, rReport);
     if (op == "ConvertCells") {
         ConvertCellsOptions opts;
         opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", ""));
@@ -310929,408 +311465,29 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
         return out;
     }
 
-    // validate_pipeline_step() rejects unknown ops with a better message; this
-    // is the backstop for a caller that skipped validation.
-    if (const char* hint = pipe_excluded_hint(op))
-        throw std::invalid_argument("meshio++: pipeline: " + std::string(hint));
-    throw std::invalid_argument("meshio++: pipeline: unknown operation '" + op + "'");
+    return std::nullopt;
 }
 
-}  // namespace
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/pipeline_dispatch_b.cpp =====
+// ===== begin src/cpp/src/operations/pipeline_json.cpp =====
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
-Mesh apply_pipeline_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport) {
-    return pipe_apply_step(std::move(mesh), rStep, rReport, nullptr);
-}
+// External includes
+#ifdef MESHIOPLUSPLUS_HAS_JSON
+#include <nlohmann/json.hpp>  // IWYU pragma: keep
+#endif
 
-Mesh run_pipeline_steps(Mesh mesh, const std::vector<PipelineStep>& rSteps,
-                        PipelineReport& rReport) {
-    for (const PipelineStep& step : rSteps) {
-        validate_pipeline_step(step);
-        mesh = apply_pipeline_step(std::move(mesh), step, rReport);
-    }
-    return mesh;
-}
+// Project includes
 
-std::vector<std::pair<std::string, std::vector<std::string>>> pipeline_v2_op_table() {
-    auto table = pipeline_op_table();
-    for (const PipeOpSpec& r_spec : detail::pipe_v2_steps())
-        table.push_back(
-            {r_spec.mName, std::vector<std::string>(r_spec.mKeys.begin(), r_spec.mKeys.end())});
-    for (const auto& [extra_op, extra_keys] : detail::pipe_v2_extra_keys())
-        for (auto& [op, keys] : table)
-            if (op == extra_op)
-                keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
-    return table;
-}
-
-namespace {
-
-void pipe_validate_v2(const PipelineStep& rStep) {
-    const auto table = pipeline_v2_op_table();
-    const auto found = std::find_if(table.begin(), table.end(),
-                                    [&](const auto& entry) { return entry.first == rStep.mOp; });
-    if (found == table.end()) {
-        validate_pipeline_step(rStep);
-        return;
-    }
-    for (const auto& [key, value] : rStep.mParams) {
-        (void)value;
-        if (std::find(found->second.begin(), found->second.end(), key) == found->second.end())
-            throw std::invalid_argument(pipe_err(rStep, "unknown key '" + key + "'"));
-    }
-    if (rStep.mOp == "Merge" || rStep.mOp == "Interpolate" || rStep.mOp == "UndoGreen" ||
-        rStep.mOp == "MeshBoolean") {
-        const auto inputs = pipe_svec(rStep, "Inputs");
-        if (inputs.empty() || (rStep.mOp != "Merge" && inputs.size() != 1))
-            throw std::invalid_argument(pipe_err(
-                rStep,
-                "Inputs requires " +
-                    std::string(rStep.mOp == "Merge" ? "at least one path" : "exactly one path")));
-        for (const auto& path : inputs)
-            if (path.empty())
-                throw std::invalid_argument(pipe_err(rStep, "Inputs paths must not be empty"));
-    }
-}
-
-Mesh pipe_read_extra(const std::string& rPath) {
-    std::string fmt;
-    try {
-        fmt = resolve_format(rPath, "");
-    } catch (const ReadError&) {
-        fmt = sniff_format(rPath);
-        if (fmt.empty())
-            throw;
-    }
-    return registry_read(rPath, fmt, ReadOptions{});
-}
-
-Mesh pipe_apply_v2(Mesh mesh, const PipelineStep& rStep, PipelineReport& rReport,
-                   PipeModel* pModel) {
-    const auto& op = rStep.mOp;
-    if (op == "Merge") {
-        std::vector<Mesh> owned;
-        for (const auto& path : pipe_svec(rStep, "Inputs"))
-            owned.push_back(pipe_read_extra(path));
-        std::vector<const Mesh*> inputs{&mesh};
-        for (const auto& extra : owned)
-            inputs.push_back(&extra);
-        MergeOptions options;
-        options.weld = pipe_flag(rStep, "Weld", false);
-        options.atol = pipe_number(rStep, "Atol", 1e-8);
-        options.source_tag = pipe_flag(rStep, "SourceTag", true);
-        options.drop_duplicate_cells = pipe_flag(rStep, "DropDuplicateCells", false);
-        const auto policy = pipe_text(rStep, "DataPolicy", "intersection");
-        if (policy != "intersection" && policy != "fill")
-            throw std::invalid_argument(
-                pipe_err(rStep, "DataPolicy must be 'intersection' or 'fill'"));
-        options.data_policy =
-            policy == "fill" ? MergeDataPolicy::Fill : MergeDataPolicy::Intersection;
-        auto result = merge(inputs, options);
-        pipe_push_step(rReport, rStep, {{"NumInputs", static_cast<double>(inputs.size())}});
-        return std::move(result.mMesh);
-    }
-    if (op == "MeshBoolean") {
-        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
-        // `Operation`, not `Op`: `Op` is the step's own discriminant.
-        MeshBooleanOptions options;
-        options.mOp = boolean_op_from_name(pipe_text(rStep, "Operation", "union"));
-        options.mBackend = pipe_text(rStep, "Backend", "");
-        auto result = mesh_boolean(mesh, extra, options);
-        pipe_push_step(rReport, rStep,
-                       {{"NumTriangles", static_cast<double>(result.mNumTriangles)}});
-        return std::move(result.mMesh);
-    }
-    if (op == "Interpolate" || op == "UndoGreen") {
-        Mesh extra = pipe_read_extra(pipe_svec(rStep, "Inputs")[0]);
-        if (op == "UndoGreen") {
-            auto result = undo_green(extra, mesh);
-            pipe_push_step(rReport, rStep,
-                           {{"NumGroupsUndone", static_cast<double>(result.mNumGroupsUndone)},
-                            {"NumCellsRemoved", static_cast<double>(result.mNumCellsRemoved)}});
-            return std::move(result.mMesh);
-        }
-        InterpolateOptions options;
-        options.mMethod = interpolate_method_from_name(pipe_text(rStep, "Method", "nearest"));
-        options.mArrays = pipe_svec(rStep, "Arrays");
-        options.mExtrapolate = pipe_flag(rStep, "Extrapolate", false);
-        options.mDefaultValue = pipe_number(rStep, "DefaultValue", 0.0);
-        options.mOnConflict =
-            interpolate_conflict_from_name(pipe_text(rStep, "OnConflict", "error"));
-        auto result = interpolate(extra, mesh, options);
-        pipe_push_step(rReport, rStep);
-        return result;
-    }
-    return pipe_apply_step(std::move(mesh), rStep, rReport, pModel);
-}
-
-std::string pipe_piece_path(const std::string& rPattern, const std::string& rKey, bool Part) {
-    std::string key;
-    for (const char raw_char : rKey) {
-        unsigned char c = static_cast<unsigned char>(raw_char);
-        key += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                c == '-' || c == '_' || c == '.')
-                   ? static_cast<char>(c)
-                   : '_';
-    }
-    if (key.empty() || key == "." || key == "..")
-        key = "_";
-    const std::string token = Part ? "{part}" : "{key}";
-    std::string path = rPattern;
-    std::size_t pos = 0;
-    while ((pos = path.find(token, pos)) != std::string::npos) {
-        path.replace(pos, token.size(), key);
-        pos += key.size();
-    }
-    if (path.find('{') != std::string::npos || path.find('}') != std::string::npos)
-        throw std::invalid_argument("meshio++: pipeline: unsupported Output.Pattern token");
-    return path;
-}
-
-std::string pipe_normal_path(const std::string& rPath) {
-    return std::filesystem::weakly_canonical(std::filesystem::absolute(rPath)).string();
-}
-
-void pipe_write_pieces(const Pipeline& rPipeline,
-                       std::vector<std::pair<std::string, Mesh>>& rPieces, bool Part) {
-    std::vector<std::string> paths;
-    std::unordered_set<std::string> unique, inputs{pipe_normal_path(rPipeline.mInput.mPath)};
-    for (const auto& step : rPipeline.mSteps)
-        if (step.mOp == "Merge" || step.mOp == "Interpolate" || step.mOp == "UndoGreen" ||
-            step.mOp == "MeshBoolean")
-            for (const auto& path : pipe_svec(step, "Inputs"))
-                inputs.insert(pipe_normal_path(path));
-    for (const auto& [key, mesh] : rPieces) {
-        (void)mesh;
-        const auto path = pipe_piece_path(rPipeline.mOutput.mPath, key, Part);
-        const auto canonical = pipe_normal_path(path);
-        if (!unique.insert(canonical).second || inputs.count(canonical))
-            throw std::invalid_argument(
-                "meshio++: pipeline: Output.Pattern collides with another output or an input: " +
-                path);
-        std::string why;
-        const auto fmt = resolve_write_format(path, rPipeline.mOutput.mFormat);
-        if (!registry_write_supports(fmt, rPipeline.mOutput.mOptions, why))
-            throw WriteError(why);
-        paths.push_back(path);
-    }
-    for (std::size_t i = 0; i < paths.size(); ++i)
-        registry_write_ex(paths[i], rPieces[i].second, rPipeline.mOutput.mFormat,
-                          rPipeline.mOutput.mOptions);
-}
-
-}  // namespace
-
-PipelineReport run_pipeline(const Pipeline& rPipeline) {
-    if (rPipeline.mVersion != 1 && rPipeline.mVersion != 2)
-        throw std::invalid_argument("meshio++: pipeline: unsupported Version " +
-                                    std::to_string(rPipeline.mVersion) +
-                                    " (this build knows 1 and 2)");
-    const bool generated = !rPipeline.mSteps.empty() && rPipeline.mSteps[0].mOp == "Generate" &&
-                           rPipeline.mInput.mPath.empty();
-    if (rPipeline.mInput.mPath.empty() && !generated)
-        throw std::invalid_argument("meshio++: pipeline: Input.Path is required");
-    if (rPipeline.mOutput.mPath.empty())
-        throw std::invalid_argument("meshio++: pipeline: Output.Path is required");
-
-    // Validate the whole chain before the (possibly expensive) read: a typo in
-    // step 7 must not cost reading a 10 GB mesh first.
-    const bool fanout = rPipeline.mOutput.mPath.find("{key}") != std::string::npos ||
-                        rPipeline.mOutput.mPath.find("{part}") != std::string::npos;
-    if (rPipeline.mVersion == 2 && !fanout &&
-        (rPipeline.mOutput.mPath.find('{') != std::string::npos ||
-         rPipeline.mOutput.mPath.find('}') != std::string::npos))
-        throw std::invalid_argument(
-            "meshio++: pipeline: unsupported Version 2 output token; transient sequence schemas "
-            "remain Version 1");
-    bool wants_model = false;
-    for (std::size_t i = 0; i < rPipeline.mSteps.size(); ++i) {
-        const auto& step = rPipeline.mSteps[i];
-        if (rPipeline.mVersion == 1)
-            validate_pipeline_step(step);
-        else
-            pipe_validate_v2(step);
-        wants_model = wants_model || pipe_is_model_step(step.mOp) ||
-                      (step.mOp == "ProjectToCad" && !pipe_find(step, "Model"));
-        if (step.mOp == "Split" && (!fanout || i + 1 != rPipeline.mSteps.size()))
-            throw std::invalid_argument(
-                "meshio++: pipeline: Split must be terminal and requires Output.Pattern with "
-                "{key}");
-        if (step.mOp == "Partition" && !fanout &&
-            (pipe_find(step, "RecordIds") || pipe_find(step, "GhostLayers")))
-            throw std::invalid_argument(
-                "meshio++: pipeline: RecordIds/GhostLayers require partition fan-out");
-    }
-    if (fanout) {
-        if (rPipeline.mVersion != 2 || rPipeline.mSteps.empty())
-            throw std::invalid_argument(
-                "meshio++: pipeline: Output.Pattern requires Version 2 and a terminal "
-                "Split/Partition");
-        const auto& last = rPipeline.mSteps.back();
-        const auto token = last.mOp == "Split" ? "{key}" : "{part}";
-        if ((last.mOp != "Split" && last.mOp != "Partition") ||
-            rPipeline.mOutput.mPath.find(token) == std::string::npos)
-            throw std::invalid_argument(
-                "meshio++: pipeline: Output.Pattern needs {key} for Split or {part} for Partition");
-        pipe_piece_path(rPipeline.mOutput.mPath, "probe", last.mOp == "Partition");
-    }
-
-    // Read: resolve_format with the sniff_format fallback, the read-path rule
-    // everywhere (the CLI, mio_read, the wasm read_mesh). A generated document
-    // has nothing to read.
-    std::string rfmt;
-    if (!generated) {
-        try {
-            rfmt = resolve_format(rPipeline.mInput.mPath, rPipeline.mInput.mFormat);
-        } catch (const ReadError&) {
-            rfmt = sniff_format(rPipeline.mInput.mPath);
-            if (rfmt.empty())
-                throw;
-        }
-    }
-    if (!generated && !registry_readers().count(rfmt) && !registry_reader_supports_options(rfmt)) {
-        std::string hint;
-        if (const char* dep = registry_compiled_out(rfmt))
-            hint = " (format '" + rfmt + "' is not available in this build; requires " +
-                   std::string(dep) + ")";
-        throw ReadError("meshio++: pipeline: no reader for format '" + rfmt + "'" + hint);
-    }
-
-    // A no-op unless the caller opened a provenance scope around this call
-    // (see detail/provenance.hpp) -- the pipeline never opens one itself,
-    // consistent with the record being opt-in everywhere.
-    if (!generated)
-        detail::provenance_set_source(rPipeline.mInput.mPath, rfmt);
-
-    PipelineReport report;
-    // The model is read only for a chain that uses it, so every other run
-    // reads exactly as before.
-    PipeModel model;
-    model.mWhy = "the pipeline starts from Generate, not a CAD read";
-    Mesh mesh;
-    if (!generated)
-        mesh = wants_model ? pipe_read_with_model(rPipeline.mInput.mPath, rfmt,
-                                                  rPipeline.mInput.mOptions, model)
-                           : registry_read(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions);
-    for (std::size_t i = 0; i < rPipeline.mSteps.size(); ++i) {
-        const auto& step = rPipeline.mSteps[i];
-        if (fanout && i + 1 == rPipeline.mSteps.size()) {
-            std::vector<std::pair<std::string, Mesh>> pieces;
-            if (step.mOp == "Split") {
-                auto result = split(mesh, split_by_from_name(pipe_text(step, "By", "type")),
-                                    pipe_text(step, "Tag", ""));
-                for (auto& piece : result.mPieces)
-                    pieces.emplace_back(piece.mKey, std::move(piece.mMesh));
-            } else {
-                PartitionOptions options;
-                options.mNParts = static_cast<int>(pipe_number(step, "Nparts", 2));
-                options.mMethod = partition_method_from_name(pipe_text(step, "Method", "auto"));
-                options.mMode = partition_mode_from_name(pipe_text(step, "Mode", "eco"));
-                options.mImbalance = pipe_number(step, "Imbalance", 0.03);
-                options.mSeed = static_cast<int>(pipe_number(step, "Seed", 0));
-                options.mWeightsKey = pipe_text(step, "WeightsKey", "");
-                options.mRecordIds = pipe_flag(step, "RecordIds", false);
-                options.mGhostLayers = static_cast<int>(pipe_number(step, "GhostLayers", 0));
-                auto result = partition(mesh, options);
-                for (auto& piece : result.mPieces)
-                    pieces.emplace_back(std::to_string(piece.mPartId), std::move(piece.mMesh));
-            }
-            pipe_push_step(report, step, {{"NumPieces", static_cast<double>(pieces.size())}});
-            pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition");
-            return report;
-        }
-        mesh = rPipeline.mVersion == 2 ? pipe_apply_v2(std::move(mesh), step, report, &model)
-                                       : pipe_apply_step(std::move(mesh), step, report, &model);
-        // Strip structured-grid annotations after any step that modifies
-        // geometry or topology (keep for data-only steps and rigid Transform).
-        auto pipe_preserves_structured = [](const std::string& rOp) {
-            return rOp == "DataCalc" || rOp == "DataCondition" || rOp == "DataDrop" ||
-                   rOp == "DataKeep" || rOp == "DataRename" || rOp == "DataAverage" ||
-                   rOp == "PointDataToCellData" || rOp == "CellDataToPointData" ||
-                   rOp == "Gradient" || rOp == "Hessian" || rOp == "TensorInvariants" ||
-                   rOp == "SmoothField" || rOp == "Colorize" || rOp == "BakeTexture" ||
-                   rOp == "Transform" || rOp == "Regions" || rOp == "Quality" ||
-                   rOp == "FvmQuality" || rOp == "CheckConformity" || rOp == "CheckTetrahedra" ||
-                   rOp == "EstimateError" || rOp == "ErrorSize" || rOp == "SurfaceDistance" ||
-                   rOp == "Deviation" || rOp == "Thickness" || rOp == "ComputeCurvature" ||
-                   rOp == "ComputeNormals" || rOp == "ComputePointNormals" ||
-                   rOp == "CriticalPoints" || rOp == "Eigenmodes" || rOp == "SpectralDescriptors";
-        };
-        if (!pipe_preserves_structured(step.mOp)) {
-            std::vector<std::string> drop_keys;
-            for (const std::string& fn : mesh.FieldDataNames())
-                if (fn.rfind("meshio:structured:", 0) == 0 || fn == "plot3d:dims")
-                    drop_keys.push_back(fn);
-            if (!drop_keys.empty())
-                mesh = data_drop(mesh, DataLocation::Field, drop_keys);
-        }
-        // Projected onto it, the mesh matches the model again.
-        if (model.Has() && !pipe_is_model_step(step.mOp) && step.mOp != "FitCad" &&
-            step.mOp != "ProjectToCad")
-            model.Drop("step " + std::to_string(i + 1) + " '" + step.mOp +
-                       "' changed the mesh, which drops the model");
-    }
-
-    const std::string out_fmt =
-        resolve_write_format(rPipeline.mOutput.mPath, rPipeline.mOutput.mFormat);
-    const WriteOptions& wopts = rPipeline.mOutput.mOptions;
-    const char* encoding_name = wopts.mEncoding == WriteEncoding::Ascii         ? "ascii"
-                                : wopts.mEncoding == WriteEncoding::Binary      ? "binary"
-                                : wopts.mEncoding == WriteEncoding::RawAppended ? "raw_appended"
-                                                                                : "";
-    const char* codec_name = wopts.mCodecSet ? vtk_codec_name(wopts.mCodec) : "";
-    detail::provenance_set_target(out_fmt, encoding_name, codec_name, wopts.mFloatFormat);
-
-    // Write through the parameterized single owner: an Output option the
-    // format cannot honour is an error, never silently ignored.
-    registry_write_ex(rPipeline.mOutput.mPath, mesh, rPipeline.mOutput.mFormat,
-                      rPipeline.mOutput.mOptions);
-    return report;
-}
-
-WriteEncoding pipeline_encoding_from_name(const std::string& rName) {
-    if (rName.empty() || rName == "default")
-        return WriteEncoding::Default;
-    if (rName == "ascii")
-        return WriteEncoding::Ascii;
-    if (rName == "binary")
-        return WriteEncoding::Binary;
-    if (rName == "raw_appended")
-        return WriteEncoding::RawAppended;
-    throw std::invalid_argument(
-        "meshio++: pipeline: Output.Encoding must be 'ascii', 'binary' or "
-        "'raw_appended', not '" +
-        rName + "'");
-}
-
-detail::VtkCodec pipeline_codec_from_name(const std::string& rName) {
-    if (rName == "none")
-        return detail::VtkCodec::None;
-    if (rName == "zlib")
-        return detail::VtkCodec::Zlib;
-    if (rName == "lz4")
-        return detail::VtkCodec::LZ4;
-    if (rName == "zstd")
-        return detail::VtkCodec::ZSTD;
-    if (rName == "lzf")
-        return detail::VtkCodec::LZF;
-    throw std::invalid_argument(
-        "meshio++: pipeline: Output.Codec must be 'none', 'zlib', "
-        "'lz4', 'zstd' or 'lzf', not '" +
-        rName + "'");
-}
-
-MmapMode pipeline_mmap_from_name(const std::string& rName) {
-    if (rName.empty() || rName == "auto")
-        return MmapMode::Auto;
-    if (rName == "on")
-        return MmapMode::On;
-    if (rName == "off")
-        return MmapMode::Off;
-    throw std::invalid_argument(
-        "meshio++: pipeline: Input.Options.Mmap must be 'auto', "
-        "'on' or 'off', not '" +
-        rName + "'");
-}
+namespace meshioplusplus {
 
 // --------------------------------------------------------------------------
 // JSON front-end. Everything below is a thin, strict mapping from a
@@ -311416,7 +311573,7 @@ void pipe_check_keys(const pipe_json& rObject, const char* pWhere,
                      std::initializer_list<const char*> rAllowed) {
     for (const auto& item : rObject.items()) {
         const bool known = std::any_of(rAllowed.begin(), rAllowed.end(),
-                                       [&](const char* k) { return item.key() == k; });
+                                       [&](const char* pKey) { return item.key() == pKey; });
         if (!known) {
             std::string keys;
             for (const char* k : rAllowed) {
@@ -311708,7 +311865,7 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
         if (extrap == "clamp")
             rs.mExtrapolate = ResampleExtrapolate::Clamp;
         else if (!extrap.empty() && extrap != "error")
-            pipe_schema_error("Resample.Extrapolate must be \"error\" or \"clamp\"");
+            pipe_schema_error(R"(Resample.Extrapolate must be "error" or "clamp")");
         rs.mBlendPoints = pipe_get_bool(*r, "BlendPoints", "Resample", false);
         pipeline.mResample = rs;
     }
@@ -311750,7 +311907,7 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
                                      pipe_value_from_json(item.value(), where + "." + item.key()));
             }
             if (pipeline.mVersion == 2)
-                pipe_validate_v2(step);
+                detail::pipe_validate_v2(step);
             else
                 validate_pipeline_step(step);
             pipeline.mSteps.push_back(std::move(step));
@@ -311841,7 +311998,7 @@ PipelineReport run_sequence_file(const std::string& rPath) {
 #endif  // MESHIOPLUSPLUS_HAS_JSON
 
 }  // namespace meshioplusplus
-// ===== end src/cpp/src/operations/pipeline.cpp =====
+// ===== end src/cpp/src/operations/pipeline_json.cpp =====
 // ===== begin src/cpp/src/operations/point_normals.cpp =====
 #include <algorithm>
 #include <array>
