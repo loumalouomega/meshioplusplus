@@ -71,6 +71,10 @@ GraphPartitionerProvider make_scotch_provider();
 /// The Manifold surface boolean provider this build compiled in (providers/manifold/).
 BooleanProvider make_manifold_provider();
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_OPENVDB
+/// The OpenVDB (.vdb) sparse-volume provider this build compiled in (providers/openvdb/).
+OpenVdbProvider make_openvdb_provider();
+#endif
 #ifdef MESHIOPLUSPLUS_HAS_PROJ
 /// The PROJ coordinate reference system provider this build compiled in (providers/proj/).
 CrsProvider make_proj_provider();
@@ -126,6 +130,7 @@ struct ProvidersState {
         MIO_GUARDED_BY(mMutex);
     ProviderSlot<BooleanProvider> mBoolean MIO_GUARDED_BY(mMutex);
     ProviderSlot<CrsProvider> mCrs MIO_GUARDED_BY(mMutex);
+    ProviderSlot<OpenVdbProvider> mOpenVdb MIO_GUARDED_BY(mMutex);
     bool mPartitionersBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mProfileBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mExternalDone MIO_GUARDED_BY(mMutex) = false;
@@ -344,6 +349,16 @@ std::shared_ptr<const CrsProvider> crs_provider() noexcept {
     return slot_get(&ProvidersState::mCrs);
 }
 
+void register_openvdb_provider(OpenVdbProvider Provider) {
+    slot_register(&ProvidersState::mOpenVdb, std::move(Provider));
+}
+void unregister_openvdb_provider() noexcept {
+    slot_unregister(&ProvidersState::mOpenVdb);
+}
+std::shared_ptr<const OpenVdbProvider> openvdb_provider() noexcept {
+    return slot_get(&ProvidersState::mOpenVdb);
+}
+
 std::vector<std::string> tet_mesher_names() {
     register_builtin_providers();
     ProvidersState& r_state = providers_state();
@@ -531,6 +546,11 @@ void register_compiled_in_providers() noexcept {
     install(r_state.mCrs, [] { return providers::make_proj_provider(); });
 #else
     r_state.mCrs.mBuiltinDone = true;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_OPENVDB
+    install(r_state.mOpenVdb, [] { return providers::make_openvdb_provider(); });
+#else
+    r_state.mOpenVdb.mBuiltinDone = true;
 #endif
     // The compiled-in graph partitioners, by name; never over one of that name.
     if (!r_state.mPartitionersBuiltinDone) {

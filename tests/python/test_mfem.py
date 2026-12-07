@@ -529,7 +529,7 @@ def test_mesh_extension_is_shared_with_medit(tmp_path):
             "curved non-conforming",
         ),
         ("MFEM NC mesh v2.0\n", "not supported"),
-        ("MFEM NURBS NC-patch mesh v1.0\n", "not supported"),
+        ("MFEM NURBS NC-patch mesh v2.0\n", "not supported"),
         (
             "MFEM NURBS mesh v1.0\ndimension\n2\nelements\n0\nbogus\n",
             "expected 'boundary'",
@@ -964,3 +964,114 @@ def test_an_element_vertex_outside_its_part_is_a_read_error(read):
     # engines refuse it as ReadError.
     with pytest.raises(meshioplusplus.ReadError):
         read(_FUZZ_MFEM / "element-vertex-outside-part")
+
+
+_NC_NURBS_2D = """\
+MFEM NURBS NC-patch mesh v1.0
+dimension
+2
+elements
+3
+0 1 3 0 0 4 5 1
+0 1 3 0 6 7 4 2
+0 1 3 0 6 3 5 7
+boundary
+7
+1 1 0 4
+1 1 5 1
+1 1 1 0
+1 1 2 6
+1 1 6 3
+1 1 4 2
+1 1 5 3
+vertex_to_knotspan
+1
+7 1 4 5
+coordinates
+8
+2
+0 0
+0 1
+2 0
+2 1
+1 0
+1 1
+2 0.5
+1 0.5
+edges
+11
+0 0 4
+1 4 5
+0 1 5
+1 0 1
+2 6 7
+4 7 4
+2 2 4
+4 6 2
+3 6 3
+2 3 5
+3 7 5
+knotvectors
+5
+1 3 0 0 0.5 1 1
+1 3 0 0 0.5 1 1
+1 2 0 0 1 1
+1 2 0 0 1 1
+1 2 0 0 1 1
+spacing
+0
+weights
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+FiniteElementSpace
+FiniteElementCollection: NURBS1
+VDim: 2
+Ordering: 1
+0 0
+0 1
+2 0
+2 1
+1 0
+1 1
+2 0.5
+1 0.5
+0.5 0
+0.5 1
+0 0.5
+0.5 0.5
+mfem_mesh_end
+"""
+
+
+def test_nurbs_nc_patch(engine, tmp_path):
+    src = tmp_path / "nc3.mesh"
+    src.write_text(_NC_NURBS_2D)
+    mesh = engine.read(src)
+    assert mesh.points.shape == (12, 2)
+    assert [(t, len(d)) for t, d in _blocks(mesh)] == [("quad", 6), ("line", 10)]
+    assert "refine:hanging" in mesh.point_data
+    hanging = mesh.point_data["refine:hanging"]
+    assert hanging.shape == (12, 1)
+    assert int(np.sum(hanging)) == 1
+    assert int(hanging[7, 0]) == 1
+    pt = mesh.info["nurbs"]["patch_topology"]
+    assert pt is not None
+    assert pt["vertex_to_knotspan"].tolist() == [[7, 1, 4, 5]]
+    assert pt["coordinates"].shape == (8, 2)
+    dst = tmp_path / "nc3_rt.mesh"
+    engine.write(dst, mesh)
+    mesh2 = engine.read(dst)
+    np.testing.assert_allclose(mesh2.points, mesh.points)
+    np.testing.assert_array_equal(mesh2.point_data["refine:hanging"], hanging)
+    with pytest.raises(ValueError, match="non-conforming patch topology"):
+        meshioplusplus.iga_refine(mesh, subdivisions=2)

@@ -1801,6 +1801,12 @@ SPEC: dict[str, dict] = {
         "regions": [],
         "note": "A UsdGeom mesh stores faces: volume cells are written as their skin.",
     },
+    "openvdb": {
+        "error": "no cell type round-trips",
+        "note": "OpenVDB holds sparse 3D uniform lattices (and requires the optional "
+        "`meshioplusplus-openvdb` provider); the canonical mesh is not a lattice "
+        "([OpenVDB](./formats/openvdb.md)).",
+    },
     "vti": {
         "error": "no cell type round-trips",
         "note": "ImageData holds one regular hexahedral lattice; the canonical mesh is not "

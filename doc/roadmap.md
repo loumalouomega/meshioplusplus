@@ -104,13 +104,6 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 - **Blocker.** The two vendor calls require licensed Femap 2301+ on Windows (2.2.4) and Tecplot 360 2023+ (2.2.5); the §14 arXiv/JOSS items are submission-time checks.
 - **Done when.** `grep -rn "†" doc` returns only the legends. **S**
 
-#### 2.1.2 MFEM NURBS meshes with non-conforming patches
-
-- **State today.** `MFEM NURBS NC-patch mesh` headers are refused: `src/cpp/src/formats/mfem.cpp` (`lex.Fail("'…' meshes are not supported")`, after the accepted `MFEM NURBS mesh v1.0/v1.1` branch) and `src/python/meshioplusplus/mfem/_mfem.py` lines 831–832; tested at `tests/python/test_mfem.py` line 532 and `tests/cpp/test_mfem.cpp` line 396; stated in [MFEM](./formats/mfem.md). The NURBS parser is `mf_parse_nurbs`/`MfNurbs` (split into `src/cpp/src/formats/mfem_nurbs.cpp`), its twin `mfem/_nurbs.py`.
-- **Blocker / gate.** Explicitly gated on user demand ("do not start without one") and requires an ABI Tier A decision if `NurbsInfo` gains a new optional member (`patch_topology` with hanging knots), plus a choice on whether `iga_refine` refuses NC-patch models or stays out of scope.
-- **Scope if a user asks.** Read the `patch_topology` section with hanging knots, carry it in `NurbsInfo` (a new optional member: an [ABI](./abi.md) Tier A change), sample each patch as today (the non-conformity is between patches, so the sampled cells get hanging nodes: mark them as [`refine`](./refine.md) does, `refine:hanging`), and refuse `iga_refine` on such a model as it already refuses per-direction refinement of a conforming one.
-- **Done when.** MFEM's `data/*-nc*.mesh` NURBS samples read in both engines (`pytest tests/python/test_mfem.py -k nurbs` with `MESHIOPLUSPLUS_STRICT_CORE=1` and `ctest -R Mfem`). **M**
-
 ### 2.2 Awaiting a licensed run {#awaiting-a-licensed-run}
 
 Checks that need the vendor tool itself, or a file it wrote that no public source has. Each reader works from the vendor's documentation and every public file found (September 2026); what remains is one probe per line. The procedure is the same for all of them, so it is stated once.
@@ -308,13 +301,9 @@ Read and written in both engines ([PLOT3D](./formats/plot3d.md)): the variant in
 
 Read and written in both engines ([3MF](./formats/3mf.md)), checked against lib3mf both ways. **Blocker:** requires GUI/CLI check in PrusaSlicer and the 3MF Consortium's core sample suite. **XS**
 
-#### 2.4.7 OpenVDB, through NanoVDB
+#### 2.4.7 OpenVDB (`.vdb`): remaining
 
-Reopened: [`compute_sdf`](./sdf.md), [`voxelize`](./voxelize.md) and [`octree`](./octree.md) produce the sparse level sets and fog volumes it stores, and physics-ML pipelines and Blender consume them. **M, design pass first**
-
-- **State today.** `compute_sdf` returns a hexahedral lattice mesh with `sdf:distance` point data and the lattice in `field_data` (`sdf:origin`, `sdf:spacing`, `sdf:dims`; `operations/sdf.hpp` lines 252–256), dense or as a 1-irregular octree (`SdfStructure`); `LatticeSpec` and `lattice_from_mesh` are in `detail/grid_lattice.hpp`.
-- **Blocker / decisions to take first.** (1) OpenVDB / NanoVDB re-licensed from MPL-2.0 to `Apache-2.0` starting with OpenVDB 12.0.0 (Oct 2024, `AcademySoftwareFoundation/openvdb`), so licensing is clear. Decide whether to ship a core header-only NanoVDB `.nvdb` format (self-contained, zero extra shared-library dependencies, works in WASM and wheels, reads/writes `.nvdb` only) OR a full OpenVDB `.vdb` provider add-on (`meshioplusplus-openvdb`, needed if Blender's native `.vdb` importer must open it directly without `nanovdb_convert`). (2) The shape on the meshio++ side: recommended, an export of a lattice array (a narrow band of `sdf:distance`, or `voxelize`'s occupancy) and an import to a lattice mesh, registered as a format `nvdb` whose writer refuses a mesh that is not a lattice by name, as `vti` does.
-- **Done when.** Blender or `nanovdb_viewer` opens a narrow-band level set written from `compute_sdf`'s output.
+The full OpenVDB (`.vdb`) sparse-volume provider add-on (`meshioplusplus-openvdb`, `OpenVdbProvider`, `formats/openvdb.{hpp,cpp}`, `src/cpp/providers/openvdb/`, `packages/python/meshioplusplus-openvdb/`, `build/build-openvdb.sh`, [OpenVDB](./formats/openvdb.md)) reads and writes `.vdb` files on uniform 3D lattices (`sdf:distance` as `GRID_LEVEL_SET`, scalar/vector grids, `openvdb:active`), checked in C++ against `libopenvdb`. **Blocker:** requires external Blender GUI verification of a written `.vdb` and wiring `meshioplusplus-openvdb` into `.github/workflows/wheels.yml` for release wheel builds. **XS**
 
 #### 2.4.8 Materials and textures: remaining
 

@@ -118,6 +118,7 @@
 #include "meshioplusplus/formats/ugrid.hpp"
 #include "meshioplusplus/formats/unv.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
+#include "meshioplusplus/formats/openvdb.hpp"
 #include "meshioplusplus/formats/vti.hpp"
 #include "meshioplusplus/formats/vts.hpp"
 #include "meshioplusplus/formats/vtr.hpp"
@@ -664,6 +665,9 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx = [](const std::string& path,
                        const ReadOptions& opts) { return meshioplusplus::read_unv(path, opts); },
          .mMetadata = meshioplusplus::read_unv_metadata},
+        {.mName = "openvdb",
+         .mRead = meshioplusplus::read_openvdb,
+         .mWrite = meshioplusplus::write_openvdb},
         {.mName = "vti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vti(path); },
          .mWrite =
@@ -1133,6 +1137,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".ugrid", "ugrid"},
         {".unv", "unv"},
         {".uff", "unv"},
+        {".vdb", "openvdb"},
         {".vti", "vti"},
         {".vtk", "vtk"},
         {".vts", "vts"},

@@ -432,6 +432,7 @@ export default defineConfig({
           { text: "e57", link: "/formats/e57" },
           { text: "unv", link: "/formats/unv" },
           { text: "usd", link: "/formats/usd" },
+          { text: "openvdb", link: "/formats/openvdb" },
           { text: "vti", link: "/formats/vti" },
           { text: "vtk", link: "/formats/vtk" },
           { text: "vtkhdf", link: "/formats/vtkhdf" },

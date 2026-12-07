@@ -106,6 +106,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`e57`](./formats/e57.md) | `.e57` | ✓ (multi-scan `data3D` with pose, intensity & RGB) | ✓ | `libE57Format` (core), `pye57` (Python) | [1/8 cells · no data](./conformance.md#e57) |
 | [`unv`](./formats/unv.md) | `.unv`, `.uff` | ✓ | ✓ | — | [7/8 cells · data PC · regions CP](./conformance.md#unv) |
 | [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data](./conformance.md#usd) |
+| [`openvdb`](./formats/openvdb.md) | `.vdb` | ✓ (provider) | ✓ (provider) | — | [fails](./conformance.md#openvdb) |
 | [`vti`](./formats/vti.md) | `.vti` | ✓ | ✓ | — | [fails](./conformance.md#vti) |
 | [`vtk` / `vtk42` / `vtk51`](./formats/vtk.md) | `.vtk` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#vtk) |
 | [`vtkhdf`](./formats/vtkhdf.md) | `.vtkhdf`, `.hdf` | ✓ | ✓ | `h5py` | [8/8 cells · data PCF](./conformance.md#vtkhdf) |

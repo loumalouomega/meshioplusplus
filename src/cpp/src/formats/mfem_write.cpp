@@ -306,6 +306,20 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
     for (std::size_t i = 0; i + 2 < t.mEdges.Size(); i += 3)
         n.mEdgeRows.push_back({edges[i], edges[i + 1], edges[i + 2]});
     n.mNumTopoVertices = static_cast<std::size_t>(t.mNumVertices);
+    if (rInfo.mPatchTopology.has_value()) {
+        n.mNcPatch = true;
+        const NurbsPatchTopology& pt = *rInfo.mPatchTopology;
+        const std::size_t cols = n.mDim == 3 ? 7 : 4;
+        const detail::Int64View vk(pt.mVertexToKnotSpan);
+        const std::size_t nvk = cols ? pt.mVertexToKnotSpan.Size() / cols : 0;
+        for (std::size_t i = 0; i < nvk; ++i)
+            n.mVertexToKnotSpan.emplace_back(vk.Data() + i * cols, vk.Data() + (i + 1) * cols);
+        if (pt.mCoordinates.Size() > 0 && pt.mCoordinates.Shape().size() == 2) {
+            n.mNcSpaceDim = static_cast<int>(pt.mCoordinates.Shape()[1]);
+            const detail::DoubleView coords(pt.mCoordinates);
+            n.mNcCoords.assign(coords.Data(), coords.Data() + pt.mCoordinates.Size());
+        }
+    }
     n.mPatchForm = true;
     std::vector<std::vector<MfKnotVector>> kvs;
     for (const NurbsPatch& patch : rInfo.mPatches) {
@@ -343,7 +357,9 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
         n.mPatchForm = false;
         n.mPatchData.clear();
         n.KnotVectors();
+        n.BuildNcMasters();
         n.Offsets();
+        n.BuildNcSlots();
     } catch (const ReadError& err) {
         throw as_write_error(err);
     }
@@ -438,27 +454,64 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
 // The global form of `rN` as MFEM writes it (`NURBSExtension::Print` and the
 // NURBS nodes), the twin of `_nurbs_text`.
 std::string mf_nurbs_text(const MfNurbs& rN) {
-    std::string out = "MFEM NURBS mesh v1.0\n";
+    std::string out = rN.mNcPatch ? "MFEM NURBS NC-patch mesh v1.0\n" : "MFEM NURBS mesh v1.0\n";
     out += detail::provenance_render_lines(detail::SlotTier::Block, "# ");
     out += "\ndimension\n" + std::to_string(rN.mDim) + "\n\nelements\n" +
            std::to_string(rN.mPatches.size()) + "\n";
-    const auto append_rows = [&](const std::vector<MfElement>& rRows) {
+    const auto append_rows = [&](const std::vector<MfElement>& rRows, bool NcElems) {
         for (const MfElement& el : rRows) {
-            out += std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom);
+            if (NcElems)
+                out += "0 " + std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom) + " 0";
+            else
+                out += std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom);
             for (std::int64_t v : el.mVertices)
                 out += " " + std::to_string(v);
             out += '\n';
         }
     };
-    append_rows(rN.mPatches);
+    append_rows(rN.mPatches, rN.mNcPatch);
     out += "\nboundary\n" + std::to_string(rN.mBPatches.size()) + "\n";
-    append_rows(rN.mBPatches);
-    out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
-    for (const auto& e : rN.mEdgeRows)
-        out +=
-            std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) + "\n";
-    out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n\nknotvectors\n" +
-           std::to_string(rN.mKvs.size()) + "\n";
+    append_rows(rN.mBPatches, false);
+    if (rN.mNcPatch) {
+        if (!rN.mVertexToKnotSpan.empty()) {
+            out += "\nvertex_to_knotspan\n" + std::to_string(rN.mVertexToKnotSpan.size()) + "\n";
+            for (const auto& row : rN.mVertexToKnotSpan) {
+                for (std::size_t c = 0; c < row.size(); ++c) {
+                    if (c)
+                        out += ' ';
+                    out += std::to_string(row[c]);
+                }
+                out += '\n';
+            }
+        }
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            out += "\ncoordinates\n" + std::to_string(rN.mNumTopoVertices) + "\n" +
+                   std::to_string(rN.mNcSpaceDim) + "\n";
+            for (std::size_t v = 0; v < rN.mNumTopoVertices; ++v) {
+                for (std::size_t c = 0; c < sd; ++c) {
+                    if (c)
+                        out += ' ';
+                    mf_append_real(out, rN.mNcCoords[v * sd + c]);
+                }
+                out += '\n';
+            }
+        } else {
+            out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n";
+        }
+        out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
+        for (const auto& e : rN.mEdgeRows)
+            out += std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) +
+                   "\n";
+        out += "\nknotvectors\n" + std::to_string(rN.mKvs.size()) + "\n";
+    } else {
+        out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
+        for (const auto& e : rN.mEdgeRows)
+            out += std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) +
+                   "\n";
+        out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n\nknotvectors\n" +
+               std::to_string(rN.mKvs.size()) + "\n";
+    }
     for (const MfKnotVector& kv : rN.mKvs) {
         out += std::to_string(kv.mOrder) + " " + std::to_string(kv.mNumCp);
         for (double k : kv.mKnots) {
@@ -467,6 +520,8 @@ std::string mf_nurbs_text(const MfNurbs& rN) {
         }
         out += '\n';
     }
+    if (rN.mNcPatch)
+        out += "\nspacing\n0\n";
     out += "\nweights\n";
     for (double w : rN.mWeights) {
         mf_append_real(out, w);
@@ -483,6 +538,8 @@ std::string mf_nurbs_text(const MfNurbs& rN) {
         }
         out += '\n';
     }
+    if (rN.mNcPatch)
+        out += "mfem_mesh_end\n";
     return out;
 }
 

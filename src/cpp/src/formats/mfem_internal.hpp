@@ -338,15 +338,26 @@ struct MfPatchMap {
     std::int64_t mPOffset = 0;
     std::int64_t mN[3] = {0, 0, 0};  // interior counts per direction
     int mOPatch = 0;
+    std::vector<const std::vector<std::int64_t>*> mEdgeMaps;
+    std::vector<const std::vector<std::int64_t>*> mFaceMaps;
+    const std::vector<std::int64_t>* mpPatchMap = nullptr;
 
     std::int64_t Ec(int E, std::int64_t N, std::int64_t BigN, int S = 1) const {
-        return mEdges[static_cast<std::size_t>(E)] +
-               mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]);
+        const auto pos =
+            static_cast<std::size_t>(mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]));
+        const auto eu = static_cast<std::size_t>(E);
+        if (eu < mEdgeMaps.size() && mEdgeMaps[eu] != nullptr)
+            return (*mEdgeMaps[eu])[pos];
+        return mEdges[eu] + static_cast<std::int64_t>(pos);
     }
     std::int64_t Fc(int F, std::int64_t M, std::int64_t N, std::int64_t BigM,
                     std::int64_t BigN) const {
-        return mFaces[static_cast<std::size_t>(F)] +
-               mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]);
+        const auto pos = static_cast<std::size_t>(
+            mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]));
+        const auto fu = static_cast<std::size_t>(F);
+        if (fu < mFaceMaps.size() && mFaceMaps[fu] != nullptr)
+            return (*mFaceMaps[fu])[pos];
+        return mFaces[fu] + static_cast<std::int64_t>(pos);
     }
     std::int64_t operator()(std::int64_t I) const {
         const std::int64_t i1 = I - 1;
@@ -355,8 +366,12 @@ struct MfPatchMap {
                 return mVerts[0];
             case 2:
                 return mVerts[1];
-            default:
-                return mPOffset + mf_or1d(i1, mN[0], mOPatch);
+            default: {
+                const auto pos = static_cast<std::size_t>(mf_or1d(i1, mN[0], mOPatch));
+                if (mpPatchMap != nullptr)
+                    return (*mpPatchMap)[pos];
+                return mPOffset + static_cast<std::int64_t>(pos);
+            }
         }
     }
     std::int64_t operator()(std::int64_t I, std::int64_t J) const {
@@ -370,8 +385,12 @@ struct MfPatchMap {
                 return mVerts[1];
             case 3:
                 return Ec(3, j1, bj, -1);
-            case 4:
-                return mPOffset + mf_or2d(i1, j1, bi, bj, mOPatch);
+            case 4: {
+                const auto pos = static_cast<std::size_t>(mf_or2d(i1, j1, bi, bj, mOPatch));
+                if (mpPatchMap != nullptr)
+                    return (*mpPatchMap)[pos];
+                return mPOffset + static_cast<std::int64_t>(pos);
+            }
             case 5:
                 return Ec(1, j1, bj);
             case 6:
@@ -475,6 +494,23 @@ struct MfNurbs {
     MfSpace mSpace;
     std::vector<double> mNodes;
 
+    // Non-conforming patch topology (`MFEM NURBS NC-patch mesh v1.0`).
+    bool mNcPatch = false;
+    std::vector<std::vector<std::int64_t>> mVertexToKnotSpan;
+    std::vector<double> mNcCoords;
+    int mNcSpaceDim = 0;
+    std::set<std::size_t> mMasterEdges;
+    std::set<std::size_t> mMasterFaces;
+    // Per master edge: sorted (ks_canon, vertex) along canonical edge (min_v -> max_v).
+    std::map<std::size_t, std::vector<std::pair<std::int64_t, std::int64_t>>> mMasterEdgeVerts;
+    // Per master face: (u, w) -> vertex in canonical face coordinates.
+    std::map<std::size_t, std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t>>
+        mMasterFaceVerts;
+    // Resolved interior slots for master edges and faces ([0] mesh, [1] space).
+    std::map<std::size_t, std::vector<std::int64_t>> mMasterEdgeSlots[2];
+    std::map<std::size_t, std::vector<std::int64_t>> mMasterFaceSlots[2];
+    std::set<std::int64_t> mHangingVertices;
+
     // topology
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> mEdgeOf;
     std::vector<std::int64_t> mEdgeToUkv;
@@ -540,7 +576,9 @@ struct MfNurbs {
     void Topology();
     void BoundaryPatches();
     void KnotVectors();
+    void BuildNcMasters();
     void Offsets();
+    void BuildNcSlots();
     MfPatchMap PatchMap(std::size_t P, bool Space) const;
     MfPatchMap BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
                            std::vector<const MfKnotVector*>& rKvs) const;

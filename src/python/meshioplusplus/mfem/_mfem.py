@@ -826,7 +826,11 @@ def _parse(filename):
         lex.fail(
             f"non-conforming mesh version '{header}' is not supported", lex.header_line
         )
-    if header in ("MFEM NURBS mesh v1.0", "MFEM NURBS mesh v1.1"):
+    if header in (
+        "MFEM NURBS mesh v1.0",
+        "MFEM NURBS mesh v1.1",
+        "MFEM NURBS NC-patch mesh v1.0",
+    ):
         return {"nurbs": _nurbs.Nurbs(lex, filename, header), "parallel": False}
     if header.startswith(("MFEM NURBS", "MFEM INLINE")):
         lex.fail(f"'{header}' meshes are not supported", lex.header_line)
@@ -2071,6 +2075,13 @@ def _sample_nurbs(n, gfs, filename, with_info):
         "ncomp": [xyz.shape[1]] + [t.shape[1] for t in tables],
     }
     mesh = _read_parts([part], n.num_vertices, order, False, filename)
+    if n.hanging_vertices:
+        npts = len(mesh.points)
+        flags = np.zeros((npts, 1), dtype=np.int64)
+        for v in n.hanging_vertices:
+            if 0 <= v < npts:
+                flags[v, 0] = 1
+        mesh.point_data["refine:hanging"] = flags
     if with_info:
         names = [name for name, sp, _ in gfs if sp.kind == "nurbs"]
         info = _nurbs_info(n, weights, xyz, names, tables, elements, bpatch)
@@ -2115,6 +2126,19 @@ def _nurbs_info(n, weights, xyz, names, tables, elements, bpatch):
     spans = np.zeros((len(elements), 3), dtype=np.int64)
     for e, el in enumerate(elements):
         spans[e, : len(el[5])] = el[5]
+    patch_topo = None
+    if n.nc_patch:
+        cols = 7 if d == 3 else 4
+        patch_topo = {
+            "vertex_to_knotspan": np.array(
+                n.vertex_to_knotspan, dtype=np.int64
+            ).reshape(-1, cols),
+            "coordinates": (
+                np.ascontiguousarray(n.nc_coords, dtype=np.float64)
+                if n.nc_coords is not None
+                else None
+            ),
+        }
     return {
         "patches": patches,
         "field_names": list(names),
@@ -2134,6 +2158,7 @@ def _nurbs_info(n, weights, xyz, names, tables, elements, bpatch):
         "cell_patch": np.array([el[4] for el in elements], dtype=np.int64),
         "cell_span": spans,
         "boundary_cell_patch": np.array(bpatch, dtype=np.int64),
+        "patch_topology": patch_topo,
     }
 
 
@@ -2500,22 +2525,44 @@ def _nurbs_text(n):
     """The global form of ``n`` as MFEM writes it (``NURBSExtension::Print``
     and the NURBS nodes), the twin of ``mf_nurbs_text``."""
     d = n.dim
-    out = ["MFEM NURBS mesh v1.0\n"]
+    nc = getattr(n, "nc_patch", False)
+    out = ["MFEM NURBS NC-patch mesh v1.0\n" if nc else "MFEM NURBS mesh v1.0\n"]
     out.append(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
     out.append(f"\ndimension\n{d}\n\nelements\n{len(n.patches)}\n")
     for attr, geom, verts, _ in n.patches:
-        out.append(f"{attr} {geom}" + "".join(f" {v}" for v in verts) + "\n")
+        if nc:
+            out.append(f"0 {attr} {geom} 0" + "".join(f" {v}" for v in verts) + "\n")
+        else:
+            out.append(f"{attr} {geom}" + "".join(f" {v}" for v in verts) + "\n")
     out.append(f"\nboundary\n{len(n.bpatches)}\n")
     for attr, geom, verts, _ in n.bpatches:
         out.append(f"{attr} {geom}" + "".join(f" {v}" for v in verts) + "\n")
-    out.append(f"\nedges\n{len(n.edge_rows)}\n")
-    for kv, a, b in n.edge_rows:
-        out.append(f"{kv} {a} {b}\n")
-    out.append(f"\nvertices\n{n.nv}\n\nknotvectors\n{len(n.kvs)}\n")
+    if nc:
+        if n.vertex_to_knotspan:
+            out.append(f"\nvertex_to_knotspan\n{len(n.vertex_to_knotspan)}\n")
+            for row in n.vertex_to_knotspan:
+                out.append(" ".join(str(v) for v in row) + "\n")
+        if n.nc_coords is not None and n.nc_coords.size:
+            out.append(f"\ncoordinates\n{n.nv}\n{n.nc_coords.shape[1]}\n")
+            for row in n.nc_coords:
+                out.append(" ".join(_fmt(v) for v in row) + "\n")
+        else:
+            out.append(f"\nvertices\n{n.nv}\n")
+        out.append(f"\nedges\n{len(n.edge_rows)}\n")
+        for kv, a, b in n.edge_rows:
+            out.append(f"{kv} {a} {b}\n")
+        out.append(f"\nknotvectors\n{len(n.kvs)}\n")
+    else:
+        out.append(f"\nedges\n{len(n.edge_rows)}\n")
+        for kv, a, b in n.edge_rows:
+            out.append(f"{kv} {a} {b}\n")
+        out.append(f"\nvertices\n{n.nv}\n\nknotvectors\n{len(n.kvs)}\n")
     for kv in n.kvs:
         out.append(
             f"{kv.order} {kv.ncp}" + "".join(" " + _fmt(k) for k in kv.knots) + "\n"
         )
+    if nc:
+        out.append("\nspacing\n0\n")
     out.append("\nweights\n")
     for w in n.weights:
         out.append(_fmt(w) + "\n")
@@ -2527,6 +2574,8 @@ def _nurbs_text(n):
     xyz = np.asarray(n.nodes).reshape(-1, sdim)
     for row in xyz:
         out.append(" ".join(_fmt(v) for v in row) + "\n")
+    if nc:
+        out.append("mfem_mesh_end\n")
     return "".join(out)
 
 

@@ -296,9 +296,11 @@ MIO_ABI_LAYOUT(meshioplusplus::OpenFoamInfo, 128, 8);
 MIO_ABI_LAYOUT(meshioplusplus::GmshInfo, 48, 8);
 MIO_ABI_LAYOUT(meshioplusplus::GmshPeriodicLink, 112, 8);
 // ABI 26: the NURBS side channel (`nurbs.hpp`), new structs pinned from the start.
+// ABI 48: `NurbsInfo` gained optional `mPatchTopology` (`NurbsPatchTopology`).
 MIO_ABI_LAYOUT(meshioplusplus::NurbsPatch, 216, 8);
 MIO_ABI_LAYOUT(meshioplusplus::NurbsTopology, 376, 8);
-MIO_ABI_LAYOUT(meshioplusplus::NurbsInfo, 640, 8);
+MIO_ABI_LAYOUT(meshioplusplus::NurbsPatchTopology, 144, 8);
+MIO_ABI_LAYOUT(meshioplusplus::NurbsInfo, 792, 8);
 // The B-rep side channel (Kratos CAD JSON, STEP/IGES through OpenCASCADE),
 // pinned from the release that introduces it, with the read options passed by
 // const-ref through `read_cad_json()`, `read_step()` and `read_iges()`.
@@ -1024,6 +1026,7 @@ TEST(AbiLayout, SnapshotIsPinnedOnTheReferenceConfiguration) {
     report<meshioplusplus::GmshInfo>("GmshInfo");
     report<meshioplusplus::NurbsPatch>("NurbsPatch");
     report<meshioplusplus::NurbsTopology>("NurbsTopology");
+    report<meshioplusplus::NurbsPatchTopology>("NurbsPatchTopology");
     report<meshioplusplus::NurbsInfo>("NurbsInfo");
     report<meshioplusplus::BrepCurve>("BrepCurve");
     report<meshioplusplus::BrepTrim>("BrepTrim");

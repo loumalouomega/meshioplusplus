@@ -16,10 +16,10 @@ project(
 # A split-build add-on (packages/python/meshioplusplus-<name>) builds only its
 # provider against the installed base wheel's shared core: see
 # cmake/addon_occt.cmake and doc/python_packages_plan.md.
-set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg, manifold)")
+set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg, manifold, openvdb)")
 if(MESHIOPLUSPLUS_ADDON)
-  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg|manifold)$")
-    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg, manifold)")
+  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg|manifold|openvdb)$")
+    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg, manifold, openvdb)")
   endif()
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/addon_${MESHIOPLUSPLUS_ADDON}.cmake)
   return()
@@ -379,6 +379,20 @@ endif()
 option(MESHIOPLUSPLUS_WITH_MANIFOLD "Build the Manifold surface boolean provider (Apache-2.0)" OFF)
 if(MESHIOPLUSPLUS_WITH_MANIFOLD AND NOT EMSCRIPTEN)
   find_package(manifold CONFIG QUIET HINTS ${MANIFOLD_ROOT} $ENV{MANIFOLD_ROOT})
+endif()
+
+option(MESHIOPLUSPLUS_WITH_OPENVDB "Build the OpenVDB (.vdb) sparse-volume provider (Apache-2.0 >= 12.0)" OFF)
+if(MESHIOPLUSPLUS_WITH_OPENVDB AND NOT EMSCRIPTEN)
+  if(DEFINED OPENVDB_ROOT)
+    list(APPEND CMAKE_MODULE_PATH "${OPENVDB_ROOT}/lib/cmake/OpenVDB"
+                                  "${OPENVDB_ROOT}/lib64/cmake/OpenVDB")
+  elseif(DEFINED ENV{OPENVDB_ROOT})
+    list(APPEND CMAKE_MODULE_PATH "$ENV{OPENVDB_ROOT}/lib/cmake/OpenVDB"
+                                  "$ENV{OPENVDB_ROOT}/lib64/cmake/OpenVDB")
+  endif()
+  list(APPEND CMAKE_MODULE_PATH "/usr/lib/x86_64-linux-gnu/cmake/OpenVDB"
+                                "/usr/local/lib/cmake/OpenVDB")
+  find_package(OpenVDB QUIET)
 endif()
 
 # CutCells (MIT), the backend of the level-set cutting operations cut_level_set
@@ -1341,6 +1355,16 @@ if(MESHIOPLUSPLUS_WITH_MANIFOLD AND TARGET manifold::manifold)
 elseif(MESHIOPLUSPLUS_WITH_MANIFOLD)
   message(STATUS "meshio++: Manifold requested but not found (set MANIFOLD_ROOT) - "
                  "mesh_boolean will raise unless a provider is registered")
+endif()
+
+if(MESHIOPLUSPLUS_WITH_OPENVDB AND TARGET OpenVDB::openvdb)
+  message(STATUS "meshio++: OpenVDB (.vdb) sparse-volume provider enabled (${OpenVDB_VERSION})")
+  list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_OPENVDB)
+  list(APPEND _mio_core_libs OpenVDB::openvdb)
+  meshioplusplus_add_provider_sources(openvdb)
+elseif(MESHIOPLUSPLUS_WITH_OPENVDB)
+  message(STATUS "meshio++: OpenVDB requested but not found (set OPENVDB_ROOT) - "
+                 "read_openvdb/write_openvdb will raise unless a provider is registered")
 endif()
 
 if(MESHIOPLUSPLUS_WITH_NETGEN AND NETGEN_FOUND)

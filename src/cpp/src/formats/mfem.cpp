@@ -1093,6 +1093,20 @@ NurbsInfo mf_nurbs_info(const MfNurbs& rN, const std::vector<double>& rWeights,
     }
     info.mBoundaryCellPatch = NDArray(DType::Int64, {rBdrPatch.size()});
     std::copy(rBdrPatch.begin(), rBdrPatch.end(), info.mBoundaryCellPatch.As<std::int64_t>());
+    if (rN.mNcPatch) {
+        NurbsPatchTopology pt;
+        const std::size_t cols = rN.mDim == 3 ? 7 : 4;
+        pt.mVertexToKnotSpan = NDArray(DType::Int64, {rN.mVertexToKnotSpan.size(), cols});
+        for (std::size_t i = 0; i < rN.mVertexToKnotSpan.size(); ++i)
+            for (std::size_t c = 0; c < cols; ++c)
+                pt.mVertexToKnotSpan.As<std::int64_t>()[i * cols + c] = rN.mVertexToKnotSpan[i][c];
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            pt.mCoordinates = NDArray(DType::Float64, {rN.mNcCoords.size() / sd, sd});
+            std::copy(rN.mNcCoords.begin(), rN.mNcCoords.end(), pt.mCoordinates.As<double>());
+        }
+        info.mPatchTopology = std::move(pt);
+    }
     return info;
 }
 
@@ -1160,6 +1174,16 @@ Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
             rN.Evaluate(weights, *nurbs_tables[k], components[k], elements[E], refs, rOut[k]);
     };
     Mesh mesh = mf_read_parts({part}, f.mNumVertices, order, false, rPath);
+    if (!rN.mHangingVertices.empty()) {
+        const std::size_t npts = mesh.NumPoints();
+        NDArray flags = NDArray::Uninit(DType::Int64, {npts, std::size_t{1}});
+        auto* dst = flags.As<std::int64_t>();
+        std::fill(dst, dst + npts, std::int64_t{0});
+        for (std::int64_t v : rN.mHangingVertices)
+            if (v >= 0 && static_cast<std::size_t>(v) < npts)
+                dst[static_cast<std::size_t>(v)] = 1;
+        mesh.AddPointData("refine:hanging", std::move(flags));
+    }
     if (pInfo)
         *pInfo = mf_nurbs_info(rN, weights, xyz, static_cast<std::size_t>(sdim), names, tables,
                                std::vector<std::size_t>(components.begin() + 1, components.end()),

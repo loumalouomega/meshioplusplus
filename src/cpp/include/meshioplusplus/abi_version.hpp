@@ -100,4 +100,4 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 47
+#define MESHIOPLUSPLUS_ABI_VERSION 48

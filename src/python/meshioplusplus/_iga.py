@@ -940,6 +940,10 @@ def _refine_brep(model, subdivisions, elevate):
 def _refine_nurbs(model, subdivisions, elevate):
     if not model["patches"]:
         _fail("the model has no patches")
+    if model.get("patch_topology") is not None:
+        _fail(
+            "a model with a non-conforming patch topology cannot be refined with iga_refine"
+        )
     topo = model.get("topology")
     if topo is not None and int(topo["dimension"]) != 0:
         # The patches' directions follow their own edges, so a per-direction

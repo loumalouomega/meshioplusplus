@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 47
+#define MESHIOPLUSPLUS_ABI_VERSION 48
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -5385,6 +5385,7 @@ struct Mesh {
 
 // System includes
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -5442,6 +5443,20 @@ struct MESHIOPLUSPLUS_API NurbsTopology {
 };
 
 /**
+ * @brief Non-conforming patch topology of an `MFEM NURBS NC-patch mesh`
+ * (`vertex_to_knotspan` hanging-knot constraints and optional topological
+ * corner coordinates).
+ */
+struct MESHIOPLUSPLUS_API NurbsPatchTopology {
+    /// Int64 `(N, 4)` in 2D: `(vertex, ks, parent_v0, parent_v1)`.
+    /// Int64 `(N, 7)` in 3D: `(vertex, ks0, ks1, parent_v0, parent_v1, parent_v2, parent_v3)`.
+    NDArray mVertexToKnotSpan{DType::Int64, {0, 0}};
+    /// Float64 `(num_vertices, space_dim)`: top-level corner coordinates from `coordinates`,
+    /// empty when absent.
+    NDArray mCoordinates{DType::Float64, {0, 0}};
+};
+
+/**
  * @brief The NURBS description of a sampled mesh: patches, fields, topology
  * and the cell-to-patch map. Empty (`mPatches` empty) for a mesh that is not
  * NURBS.
@@ -5461,6 +5476,8 @@ struct MESHIOPLUSPLUS_API NurbsInfo {
     /// Int64 `(boundary cells)`: the boundary patch of each cell after the
     /// first block, in block order.
     NDArray mBoundaryCellPatch{DType::Int64, {0}};
+    /// Non-conforming patch topology (`MFEM NURBS NC-patch mesh`), when present.
+    std::optional<NurbsPatchTopology> mPatchTopology;
 };
 
 }  // namespace meshioplusplus
@@ -23536,6 +23553,34 @@ private:
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/openfoam.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/openvdb.hpp =====
+/**
+ * @file formats/openvdb.hpp
+ * @brief OpenVDB (`.vdb`) sparse-volume reader and writer, dispatched through
+ * the runtime `openvdb_provider()` (`meshioplusplus-openvdb` add-on or
+ * `-DMESHIOPLUSPLUS_WITH_OPENVDB=ON`).
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Read an OpenVDB `.vdb` file into a uniform 3D hexahedral lattice `Mesh`.
+/// Throws `Unsupported` when no OpenVDB provider is registered, or `ReadError`
+/// on a malformed or unreadable file.
+MESHIOPLUSPLUS_API Mesh read_openvdb(const std::string& rFilename);
+
+/// Write a uniform 3D hexahedral lattice `Mesh` (such as `voxelize` or `sdf`
+/// output) to an OpenVDB `.vdb` file. Throws `Unsupported` when no OpenVDB
+/// provider is registered, or `WriteError` if the mesh is not a uniform 3D
+/// lattice.
+MESHIOPLUSPLUS_API void write_openvdb(const std::string& rFilename, const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/openvdb.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/patran.hpp =====
 /**
  * @file patran.hpp
@@ -47491,6 +47536,25 @@ MESHIOPLUSPLUS_API void register_crs_provider(CrsProvider Provider);
 MESHIOPLUSPLUS_API void unregister_crs_provider() noexcept;
 /// The registered CRS backend, or null.
 MESHIOPLUSPLUS_API std::shared_ptr<const CrsProvider> crs_provider() noexcept;
+
+/// An OpenVDB (.vdb) sparse-volume I/O provider (Apache-2.0 since OpenVDB 12.0.0;
+/// roadmap 2.4.7). Registered by `meshioplusplus-openvdb` or compiled in when
+/// `MESHIOPLUSPLUS_WITH_OPENVDB=ON`.
+struct OpenVdbProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Reads a `.vdb` file into a uniform 3D hexahedral lattice `Mesh`.
+    std::function<Mesh(const std::string&)> mRead;
+    /// Writes a uniform 3D hexahedral lattice `Mesh` to a `.vdb` file.
+    std::function<void(const std::string&, const Mesh&)> mWrite;
+};
+
+/// Registers `Provider` as the OpenVDB backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_openvdb_provider(OpenVdbProvider Provider);
+/// Removes the registered OpenVDB backend (the builtin is not re-registered).
+MESHIOPLUSPLUS_API void unregister_openvdb_provider() noexcept;
+/// The registered OpenVDB backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const OpenVdbProvider> openvdb_provider() noexcept;
 
 /// Registers `Provider` as the remesher, replacing any earlier one.
 MESHIOPLUSPLUS_API void register_remesher(RemesherProvider Provider);
@@ -72448,15 +72512,26 @@ struct MfPatchMap {
     std::int64_t mPOffset = 0;
     std::int64_t mN[3] = {0, 0, 0};  // interior counts per direction
     int mOPatch = 0;
+    std::vector<const std::vector<std::int64_t>*> mEdgeMaps;
+    std::vector<const std::vector<std::int64_t>*> mFaceMaps;
+    const std::vector<std::int64_t>* mpPatchMap = nullptr;
 
     std::int64_t Ec(int E, std::int64_t N, std::int64_t BigN, int S = 1) const {
-        return mEdges[static_cast<std::size_t>(E)] +
-               mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]);
+        const auto pos =
+            static_cast<std::size_t>(mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]));
+        const auto eu = static_cast<std::size_t>(E);
+        if (eu < mEdgeMaps.size() && mEdgeMaps[eu] != nullptr)
+            return (*mEdgeMaps[eu])[pos];
+        return mEdges[eu] + static_cast<std::int64_t>(pos);
     }
     std::int64_t Fc(int F, std::int64_t M, std::int64_t N, std::int64_t BigM,
                     std::int64_t BigN) const {
-        return mFaces[static_cast<std::size_t>(F)] +
-               mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]);
+        const auto pos = static_cast<std::size_t>(
+            mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]));
+        const auto fu = static_cast<std::size_t>(F);
+        if (fu < mFaceMaps.size() && mFaceMaps[fu] != nullptr)
+            return (*mFaceMaps[fu])[pos];
+        return mFaces[fu] + static_cast<std::int64_t>(pos);
     }
     std::int64_t operator()(std::int64_t I) const {
         const std::int64_t i1 = I - 1;
@@ -72465,8 +72540,12 @@ struct MfPatchMap {
                 return mVerts[0];
             case 2:
                 return mVerts[1];
-            default:
-                return mPOffset + mf_or1d(i1, mN[0], mOPatch);
+            default: {
+                const auto pos = static_cast<std::size_t>(mf_or1d(i1, mN[0], mOPatch));
+                if (mpPatchMap != nullptr)
+                    return (*mpPatchMap)[pos];
+                return mPOffset + static_cast<std::int64_t>(pos);
+            }
         }
     }
     std::int64_t operator()(std::int64_t I, std::int64_t J) const {
@@ -72480,8 +72559,12 @@ struct MfPatchMap {
                 return mVerts[1];
             case 3:
                 return Ec(3, j1, bj, -1);
-            case 4:
-                return mPOffset + mf_or2d(i1, j1, bi, bj, mOPatch);
+            case 4: {
+                const auto pos = static_cast<std::size_t>(mf_or2d(i1, j1, bi, bj, mOPatch));
+                if (mpPatchMap != nullptr)
+                    return (*mpPatchMap)[pos];
+                return mPOffset + static_cast<std::int64_t>(pos);
+            }
             case 5:
                 return Ec(1, j1, bj);
             case 6:
@@ -72585,6 +72668,23 @@ struct MfNurbs {
     MfSpace mSpace;
     std::vector<double> mNodes;
 
+    // Non-conforming patch topology (`MFEM NURBS NC-patch mesh v1.0`).
+    bool mNcPatch = false;
+    std::vector<std::vector<std::int64_t>> mVertexToKnotSpan;
+    std::vector<double> mNcCoords;
+    int mNcSpaceDim = 0;
+    std::set<std::size_t> mMasterEdges;
+    std::set<std::size_t> mMasterFaces;
+    // Per master edge: sorted (ks_canon, vertex) along canonical edge (min_v -> max_v).
+    std::map<std::size_t, std::vector<std::pair<std::int64_t, std::int64_t>>> mMasterEdgeVerts;
+    // Per master face: (u, w) -> vertex in canonical face coordinates.
+    std::map<std::size_t, std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t>>
+        mMasterFaceVerts;
+    // Resolved interior slots for master edges and faces ([0] mesh, [1] space).
+    std::map<std::size_t, std::vector<std::int64_t>> mMasterEdgeSlots[2];
+    std::map<std::size_t, std::vector<std::int64_t>> mMasterFaceSlots[2];
+    std::set<std::int64_t> mHangingVertices;
+
     // topology
     std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> mEdgeOf;
     std::vector<std::int64_t> mEdgeToUkv;
@@ -72650,7 +72750,9 @@ struct MfNurbs {
     void Topology();
     void BoundaryPatches();
     void KnotVectors();
+    void BuildNcMasters();
     void Offsets();
+    void BuildNcSlots();
     MfPatchMap PatchMap(std::size_t P, bool Space) const;
     MfPatchMap BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
                            std::vector<const MfKnotVector*>& rKvs) const;
@@ -201482,6 +201584,20 @@ NurbsInfo mf_nurbs_info(const MfNurbs& rN, const std::vector<double>& rWeights,
     }
     info.mBoundaryCellPatch = NDArray(DType::Int64, {rBdrPatch.size()});
     std::copy(rBdrPatch.begin(), rBdrPatch.end(), info.mBoundaryCellPatch.As<std::int64_t>());
+    if (rN.mNcPatch) {
+        NurbsPatchTopology pt;
+        const std::size_t cols = rN.mDim == 3 ? 7 : 4;
+        pt.mVertexToKnotSpan = NDArray(DType::Int64, {rN.mVertexToKnotSpan.size(), cols});
+        for (std::size_t i = 0; i < rN.mVertexToKnotSpan.size(); ++i)
+            for (std::size_t c = 0; c < cols; ++c)
+                pt.mVertexToKnotSpan.As<std::int64_t>()[i * cols + c] = rN.mVertexToKnotSpan[i][c];
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            pt.mCoordinates = NDArray(DType::Float64, {rN.mNcCoords.size() / sd, sd});
+            std::copy(rN.mNcCoords.begin(), rN.mNcCoords.end(), pt.mCoordinates.As<double>());
+        }
+        info.mPatchTopology = std::move(pt);
+    }
     return info;
 }
 
@@ -201549,6 +201665,16 @@ Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
             rN.Evaluate(weights, *nurbs_tables[k], components[k], elements[E], refs, rOut[k]);
     };
     Mesh mesh = mf_read_parts({part}, f.mNumVertices, order, false, rPath);
+    if (!rN.mHangingVertices.empty()) {
+        const std::size_t npts = mesh.NumPoints();
+        NDArray flags = NDArray::Uninit(DType::Int64, {npts, std::size_t{1}});
+        auto* dst = flags.As<std::int64_t>();
+        std::fill(dst, dst + npts, std::int64_t{0});
+        for (std::int64_t v : rN.mHangingVertices)
+            if (v >= 0 && static_cast<std::size_t>(v) < npts)
+                dst[static_cast<std::size_t>(v)] = 1;
+        mesh.AddPointData("refine:hanging", std::move(flags));
+    }
     if (pInfo)
         *pInfo = mf_nurbs_info(rN, weights, xyz, static_cast<std::size_t>(sdim), names, tables,
                                std::vector<std::size_t>(components.begin() + 1, components.end()),
@@ -202585,7 +202711,85 @@ void MfNurbs::KnotVectors() {
     }
 }
 
-// NURBSExtension::GenerateOffsets
+// Identify master edges and master faces from `vertex_to_knotspan`.
+void MfNurbs::BuildNcMasters() {
+    if (!mNcPatch || mVertexToKnotSpan.empty())
+        return;
+    const auto add_edge_vert = [&](std::int64_t A, std::int64_t B, std::int64_t Ks,
+                                   std::int64_t Vert) {
+        const std::size_t e = EdgeOf(A, B);
+        const auto ne = static_cast<std::int64_t>(KvOfEdge(e).NumElements());
+        const std::int64_t ks_canon = A < B ? Ks : ne - Ks;
+        if (ks_canon <= 0 || ks_canon >= ne)
+            Fail("vertex_to_knotspan knot span " + std::to_string(Ks) + " out of range for edge " +
+                 std::to_string(A) + "-" + std::to_string(B));
+        mMasterEdges.insert(e);
+        mMasterEdgeVerts[e].emplace_back(ks_canon, Vert);
+        mHangingVertices.insert(Vert);
+    };
+    if (mDim == 2) {
+        for (const auto& row : mVertexToKnotSpan)
+            add_edge_vert(row[2], row[3], row[1], row[0]);
+    } else if (mDim == 3) {
+        for (const auto& row : mVertexToKnotSpan) {
+            const std::int64_t vert = row[0];
+            const std::int64_t ks0 = row[1];
+            const std::int64_t ks1 = row[2];
+            std::array<std::int64_t, 4> pv = {row[3], row[4], row[5], row[6]};
+            std::array<std::int64_t, 4> key = pv;
+            std::sort(key.begin(), key.end());
+            const auto it = mFaceIndex.find(key);
+            if (it == mFaceIndex.end())
+                Fail("vertex_to_knotspan parent face is not a face of the mesh");
+            const std::size_t f = it->second;
+            const auto& fv = mFaceVerts[f];
+            const auto ne0 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(fv[0], fv[1])).NumElements());
+            const auto ne1 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(fv[1], fv[2])).NumElements());
+            const std::array<std::pair<std::int64_t, std::int64_t>, 4> corner_uv = {
+                {{0, 0}, {ne0, 0}, {ne0, ne1}, {0, ne1}}};
+            auto find_c = [&](std::int64_t V) -> std::size_t {
+                for (std::size_t c = 0; c < 4; ++c)
+                    if (fv[c] == V)
+                        return c;
+                Fail("vertex_to_knotspan parent face vertex mismatch");
+            };
+            const std::size_t c0 = find_c(pv[0]);
+            const std::size_t c1 = find_c(pv[1]);
+            const std::size_t c3 = find_c(pv[3]);
+            const auto ne_pv0 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(pv[0], pv[1])).NumElements());
+            const auto ne_pv1 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(pv[0], pv[3])).NumElements());
+            const std::int64_t du0 = (corner_uv[c1].first - corner_uv[c0].first) / ne_pv0;
+            const std::int64_t dw0 = (corner_uv[c1].second - corner_uv[c0].second) / ne_pv0;
+            const std::int64_t du1 = (corner_uv[c3].first - corner_uv[c0].first) / ne_pv1;
+            const std::int64_t dw1 = (corner_uv[c3].second - corner_uv[c0].second) / ne_pv1;
+            const std::int64_t u = corner_uv[c0].first + ks0 * du0 + ks1 * du1;
+            const std::int64_t w = corner_uv[c0].second + ks0 * dw0 + ks1 * dw1;
+            if (u < 0 || u > ne0 || w < 0 || w > ne1)
+                Fail("vertex_to_knotspan 3D knot span out of range");
+            mMasterFaces.insert(f);
+            mMasterFaceVerts[f][{u, w}] = vert;
+            mHangingVertices.insert(vert);
+            if (w == 0 && u > 0 && u < ne0)
+                add_edge_vert(fv[0], fv[1], u, vert);
+            else if (w == ne1 && u > 0 && u < ne0)
+                add_edge_vert(fv[3], fv[2], u, vert);
+            else if (u == 0 && w > 0 && w < ne1)
+                add_edge_vert(fv[0], fv[3], w, vert);
+            else if (u == ne0 && w > 0 && w < ne1)
+                add_edge_vert(fv[1], fv[2], w, vert);
+        }
+    }
+    for (auto& [e, vec] : mMasterEdgeVerts) {
+        std::sort(vec.begin(), vec.end());
+        vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+    }
+}
+
+// NURBSExtension::GenerateOffsets (skipping master edges and master faces on NC-patch meshes).
 void MfNurbs::Offsets() {
     for (int kind = 0; kind < 2; ++kind) {
         const auto count = [kind](const MfKnotVector& rKv) {
@@ -202599,11 +202803,15 @@ void MfNurbs::Offsets() {
         if (mDim > 1)
             for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
                 mEOff[kind].push_back(n);
-                n += count(KvOfEdge(e));
+                if (mMasterEdges.count(e) == 0)
+                    n += count(KvOfEdge(e));
             }
-        for (const auto& fv : mFaceVerts) {
+        for (std::size_t f = 0; f < mFaceVerts.size(); ++f) {
             mFOff[kind].push_back(n);
-            n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
+            if (mMasterFaces.count(f) == 0) {
+                const auto& fv = mFaceVerts[f];
+                n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
+            }
         }
         for (std::size_t p = 0; p < mPatches.size(); ++p) {
             mPOff[kind].push_back(n);
@@ -202613,6 +202821,201 @@ void MfNurbs::Offsets() {
             n += size;
         }
         mTotal[kind] = n;
+    }
+}
+
+// Resolve every interior mesh/space slot on master edges and master faces onto
+// the hanging vertices, slave edges and slave faces that own them.
+void MfNurbs::BuildNcSlots() {
+    if (!mNcPatch || (mMasterEdges.empty() && mMasterFaces.empty()))
+        return;
+    const auto slot_count = [](const MfKnotVector& rKv, int Kind) {
+        return Kind == 0 ? static_cast<std::int64_t>(rKv.NumElements()) - 1
+                         : static_cast<std::int64_t>(rKv.mNumCp) - 2;
+    };
+    for (int kind = 0; kind < 2; ++kind) {
+        mMasterEdgeSlots[kind].clear();
+        mMasterFaceSlots[kind].clear();
+        // 1. Master edges: concatenate [slave_0 interior, v_1, slave_1 interior, ...].
+        for (std::size_t e : mMasterEdges) {
+            const std::int64_t ev0 = std::min(mEdgeRows[e][1], mEdgeRows[e][2]);
+            const std::int64_t ev1 = std::max(mEdgeRows[e][1], mEdgeRows[e][2]);
+            const std::int64_t ne = static_cast<std::int64_t>(KvOfEdge(e).NumElements());
+            const auto expected = static_cast<std::size_t>(slot_count(KvOfEdge(e), kind));
+            std::vector<std::pair<std::int64_t, std::int64_t>> chain;
+            chain.emplace_back(0, ev0);
+            for (const auto& kv : mMasterEdgeVerts.at(e))
+                chain.push_back(kv);
+            chain.emplace_back(ne, ev1);
+            std::vector<std::int64_t> slots;
+            slots.reserve(expected);
+            for (std::size_t s = 0; s + 1 < chain.size(); ++s) {
+                const std::int64_t u = chain[s].second;
+                const std::int64_t w = chain[s + 1].second;
+                const auto it = mEdgeOf.find({std::min(u, w), std::max(u, w)});
+                if (it == mEdgeOf.end())
+                    Fail("missing slave edge " + std::to_string(u) + "-" + std::to_string(w) +
+                         " on master edge " + std::to_string(ev0) + "-" + std::to_string(ev1));
+                const std::size_t se = it->second;
+                const int orient = u < w ? 1 : -1;
+                const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                for (std::int64_t i = 0; i < sc; ++i) {
+                    const std::int64_t id = mEOff[kind][se] + mf_or1d(i, sc, orient);
+                    slots.push_back(id);
+                    if (kind == 0)
+                        mHangingVertices.insert(id);
+                }
+                if (s + 2 < chain.size())
+                    slots.push_back(w);
+            }
+            if (slots.size() != expected)
+                Fail("master edge " + std::to_string(ev0) + "-" + std::to_string(ev1) +
+                     " slot count mismatch (" + std::to_string(slots.size()) + " vs " +
+                     std::to_string(expected) + ")");
+            mMasterEdgeSlots[kind][e] = std::move(slots);
+        }
+        // 2. Master faces (3D): map (i, j) onto interior hanging vertices, interior
+        //    slave edges and slave faces.
+        for (std::size_t f : mMasterFaces) {
+            const auto& fv = mFaceVerts[f];
+            const std::size_t e0 = EdgeOf(fv[0], fv[1]);
+            const std::size_t e1 = EdgeOf(fv[1], fv[2]);
+            const auto ne0 = static_cast<std::int64_t>(KvOfEdge(e0).NumElements());
+            const auto ne1 = static_cast<std::int64_t>(KvOfEdge(e1).NumElements());
+            const std::int64_t b1 = slot_count(KvOfEdge(e0), kind);
+            const std::int64_t b2 = slot_count(KvOfEdge(e1), kind);
+            std::vector<std::int64_t> slots(static_cast<std::size_t>(b1 * b2), -1);
+
+            // Grid of known topological vertices on face f, including its 4 corners.
+            std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> grid =
+                mMasterFaceVerts.at(f);
+            grid[{0, 0}] = fv[0];
+            grid[{ne0, 0}] = fv[1];
+            grid[{ne0, ne1}] = fv[2];
+            grid[{0, ne1}] = fv[3];
+
+            // Compute cumulative slot coordinate for each knot-span index along u and w
+            // (for mesh vertices, coord == ks; for higher-order space DOFs, use uniform
+            // per-span CP spacing when order > 1).
+            const std::int64_t step0 = (b1 + 1) / ne0;
+            const std::int64_t step1 = (b2 + 1) / ne1;
+            const auto to_slot0 = [step0](std::int64_t U) { return U * step0 - 1; };
+            const auto to_slot1 = [step1](std::int64_t W) { return W * step1 - 1; };
+
+            // Collect sorted unique u and w coordinates present on the face.
+            std::vector<std::int64_t> us, ws;
+            for (const auto& [uw, v] : grid) {
+                us.push_back(uw.first);
+                ws.push_back(uw.second);
+            }
+            std::sort(us.begin(), us.end());
+            us.erase(std::unique(us.begin(), us.end()), us.end());
+            std::sort(ws.begin(), ws.end());
+            ws.erase(std::unique(ws.begin(), ws.end()), ws.end());
+
+            // Place interior hanging vertices.
+            for (const auto& [uw, v] : grid) {
+                if (uw.first > 0 && uw.first < ne0 && uw.second > 0 && uw.second < ne1) {
+                    const std::int64_t si = to_slot0(uw.first);
+                    const std::int64_t sj = to_slot1(uw.second);
+                    slots[static_cast<std::size_t>(si + sj * b1)] = v;
+                }
+            }
+            // Place interior horizontal slave edges.
+            for (std::int64_t w : ws) {
+                if (w <= 0 || w >= ne1)
+                    continue;
+                const std::int64_t sj = to_slot1(w);
+                std::vector<std::pair<std::int64_t, std::int64_t>> row;
+                for (std::int64_t u : us) {
+                    const auto it = grid.find({u, w});
+                    if (it != grid.end())
+                        row.emplace_back(u, it->second);
+                }
+                for (std::size_t s = 0; s + 1 < row.size(); ++s) {
+                    const std::int64_t va = row[s].second, vb = row[s + 1].second;
+                    const auto eit = mEdgeOf.find({std::min(va, vb), std::max(va, vb)});
+                    if (eit == mEdgeOf.end() || mMasterEdges.count(eit->second) != 0)
+                        continue;
+                    const std::size_t se = eit->second;
+                    const int orient = va < vb ? 1 : -1;
+                    const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                    const std::int64_t s0 = to_slot0(row[s].first) + 1;
+                    for (std::int64_t i = 0; i < sc; ++i) {
+                        const std::int64_t id = mEOff[kind][se] + mf_or1d(i, sc, orient);
+                        slots[static_cast<std::size_t>((s0 + i) + sj * b1)] = id;
+                        if (kind == 0)
+                            mHangingVertices.insert(id);
+                    }
+                }
+            }
+            // Place interior vertical slave edges.
+            for (std::int64_t u : us) {
+                if (u <= 0 || u >= ne0)
+                    continue;
+                const std::int64_t si = to_slot0(u);
+                std::vector<std::pair<std::int64_t, std::int64_t>> col;
+                for (std::int64_t w : ws) {
+                    const auto it = grid.find({u, w});
+                    if (it != grid.end())
+                        col.emplace_back(w, it->second);
+                }
+                for (std::size_t s = 0; s + 1 < col.size(); ++s) {
+                    const std::int64_t va = col[s].second, vb = col[s + 1].second;
+                    const auto eit = mEdgeOf.find({std::min(va, vb), std::max(va, vb)});
+                    if (eit == mEdgeOf.end() || mMasterEdges.count(eit->second) != 0)
+                        continue;
+                    const std::size_t se = eit->second;
+                    const int orient = va < vb ? 1 : -1;
+                    const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                    const std::int64_t s0 = to_slot1(col[s].first) + 1;
+                    for (std::int64_t j = 0; j < sc; ++j) {
+                        const std::int64_t id = mEOff[kind][se] + mf_or1d(j, sc, orient);
+                        slots[static_cast<std::size_t>(si + (s0 + j) * b1)] = id;
+                        if (kind == 0)
+                            mHangingVertices.insert(id);
+                    }
+                }
+            }
+            // Place slave faces whose 4 corners lie on the grid.
+            for (std::size_t i0 = 0; i0 + 1 < us.size(); ++i0)
+                for (std::size_t j0 = 0; j0 + 1 < ws.size(); ++j0) {
+                    const std::int64_t u0 = us[i0], u1 = us[i0 + 1];
+                    const std::int64_t w0 = ws[j0], w1 = ws[j0 + 1];
+                    const auto i00 = grid.find({u0, w0});
+                    const auto i10 = grid.find({u1, w0});
+                    const auto i11 = grid.find({u1, w1});
+                    const auto i01 = grid.find({u0, w1});
+                    if (i00 == grid.end() || i10 == grid.end() || i11 == grid.end() ||
+                        i01 == grid.end())
+                        continue;
+                    std::array<std::int64_t, 4> sv = {i00->second, i10->second, i11->second,
+                                                      i01->second};
+                    std::array<std::int64_t, 4> skey = sv;
+                    std::sort(skey.begin(), skey.end());
+                    const auto fit = mFaceIndex.find(skey);
+                    if (fit == mFaceIndex.end() || mMasterFaces.count(fit->second) != 0)
+                        continue;
+                    const std::size_t sf = fit->second;
+                    const int ori = mf_quad_orientation(mFaceVerts[sf].data(), sv.data());
+                    const std::int64_t sb1 = slot_count(KvOfEdge(EdgeOf(sv[0], sv[1])), kind);
+                    const std::int64_t sb2 = slot_count(KvOfEdge(EdgeOf(sv[1], sv[2])), kind);
+                    const std::int64_t s0 = to_slot0(u0) + 1;
+                    const std::int64_t t0 = to_slot1(w0) + 1;
+                    for (std::int64_t jj = 0; jj < sb2; ++jj)
+                        for (std::int64_t ii = 0; ii < sb1; ++ii) {
+                            const std::int64_t id =
+                                mFOff[kind][sf] + mf_or2d(ii, jj, sb1, sb2, ori);
+                            slots[static_cast<std::size_t>((s0 + ii) + (t0 + jj) * b1)] = id;
+                            if (kind == 0)
+                                mHangingVertices.insert(id);
+                        }
+                }
+            for (std::int64_t id : slots)
+                if (id < 0)
+                    Fail("unresolved slot on 3D master face " + std::to_string(f));
+            mMasterFaceSlots[kind][f] = std::move(slots);
+        }
     }
 }
 
@@ -202626,13 +203029,19 @@ MfPatchMap MfNurbs::PatchMap(std::size_t P, bool Space) const {
                         : static_cast<std::int64_t>(kv.NumElements()) - 1;
     }
     if (mDim > 1) {
-        for (std::size_t e : mPEdges[P])
+        for (std::size_t e : mPEdges[P]) {
             m.mEdges.push_back(mEOff[kind][e]);
+            const auto it = mMasterEdgeSlots[kind].find(e);
+            m.mEdgeMaps.push_back(it != mMasterEdgeSlots[kind].end() ? &it->second : nullptr);
+        }
         m.mOEdge = mPEdgeOr[P];
     }
     if (mDim == 3) {
-        for (std::size_t f : mPFaces[P])
+        for (std::size_t f : mPFaces[P]) {
             m.mFaces.push_back(mFOff[kind][f]);
+            const auto it = mMasterFaceSlots[kind].find(f);
+            m.mFaceMaps.push_back(it != mMasterFaceSlots[kind].end() ? &it->second : nullptr);
+        }
         m.mOFace = mPFaceOr[P];
     }
     m.mPOffset = mPOff[kind][P];
@@ -202659,6 +203068,9 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
         rKvs.push_back(&KvOfEdge(e));
         rOkv.push_back(mEdgeToUkv[e] >= 0 ? o : -o);
         m.mPOffset = mEOff[0][e];
+        const auto it = mMasterEdgeSlots[0].find(e);
+        if (it != mMasterEdgeSlots[0].end())
+            m.mpPatchMap = &it->second;
         m.mN[0] = static_cast<std::int64_t>(KvOfEdge(e).NumElements()) - 1;
         m.mOPatch = o;
         return m;
@@ -202667,9 +203079,12 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
     for (const auto& ed : kMfQuadEdges) {
         const std::int64_t a = v[static_cast<std::size_t>(ed[0])];
         const std::int64_t c = v[static_cast<std::size_t>(ed[1])];
-        es.push_back(EdgeOf(a, c));
+        const std::size_t e = EdgeOf(a, c);
+        es.push_back(e);
         m.mOEdge.push_back(a < c ? 1 : -1);
-        m.mEdges.push_back(mEOff[0][es.back()]);
+        m.mEdges.push_back(mEOff[0][e]);
+        const auto eit = mMasterEdgeSlots[0].find(e);
+        m.mEdgeMaps.push_back(eit != mMasterEdgeSlots[0].end() ? &eit->second : nullptr);
     }
     for (std::size_t d = 0; d < 2; ++d) {
         rKvs.push_back(&KvOfEdge(es[d]));
@@ -202683,6 +203098,9 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
         Fail("a boundary patch is not a face of the mesh");
     m.mOPatch = mf_quad_orientation(mFaceVerts[it->second].data(), v.data());
     m.mPOffset = mFOff[0][it->second];
+    const auto fit = mMasterFaceSlots[0].find(it->second);
+    if (fit != mMasterFaceSlots[0].end())
+        m.mpPatchMap = &fit->second;
     return m;
 }
 
@@ -202888,9 +203306,10 @@ void mf_nurbs_skip_spacing(MfLexer& rLex) {
     }
 }
 
-MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
+MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool NcPatch = false) {
     MfNurbs n;
     n.mPath = rPath;
+    n.mNcPatch = NcPatch;
     const auto section = [&](const char* pName) {
         const MfToken& t = rLex.Next(pName);
         if (t.mText != pName)
@@ -202902,7 +203321,31 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", rLex.Line());
     n.mDim = static_cast<int>(d);
     section("elements");
-    n.mPatches = mf_read_elements(rLex, "patch");
+    if (NcPatch) {
+        const std::int64_t nel = rLex.Int("a patch count");
+        if (nel < 0)
+            rLex.Fail("negative patch count", rLex.Line());
+        const auto nvert = std::size_t{1} << static_cast<std::size_t>(n.mDim);
+        for (std::int64_t e = 0; e < nel; ++e) {
+            const std::size_t line = rLex.Line();
+            (void)rLex.Int("a patch rank");
+            MfElement el;
+            el.mLine = line;
+            el.mAttribute = rLex.Int("a patch attribute");
+            el.mGeom = static_cast<int>(rLex.Int("a patch geometry"));
+            const std::int64_t ref_type = rLex.Int("a refinement type");
+            if (ref_type != 0)
+                rLex.Fail("refined NC-patch element trees (ref_type=" + std::to_string(ref_type) +
+                              ") are not supported",
+                          line);
+            el.mVertices.reserve(nvert);
+            for (std::size_t v = 0; v < nvert; ++v)
+                el.mVertices.push_back(rLex.Int("a vertex"));
+            n.mPatches.push_back(std::move(el));
+        }
+    } else {
+        n.mPatches = mf_read_elements(rLex, "patch");
+    }
     section("boundary");
     n.mBPatches = mf_read_elements(rLex, "boundary patch");
     for (const MfElement& el : n.mPatches)
@@ -202913,24 +203356,70 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
     for (const MfElement& el : n.mBPatches)
         if (el.mGeom != mf_nurbs_bdr_geom(n.mDim))
             rLex.Fail("a boundary patch of geometry " + std::to_string(el.mGeom), el.mLine);
-    section("edges");
-    const std::int64_t ne = rLex.Int("an edge count");
-    for (std::int64_t e = 0; e < ne; ++e) {
-        std::array<std::int64_t, 3> row{};
-        row[0] = rLex.Int("a knot vector");
-        row[1] = rLex.Int("a vertex");
-        row[2] = rLex.Int("a vertex");
-        n.mEdgeRows.push_back(row);
+    if (NcPatch) {
+        if (!rLex.AtEnd() && rLex.Peek().mText == "vertex_to_knotspan") {
+            rLex.Next("vertex_to_knotspan");
+            const std::int64_t nvk = rLex.Int("a vertex_to_knotspan count");
+            if (nvk < 0)
+                rLex.Fail("negative vertex_to_knotspan count", rLex.Line());
+            const std::size_t cols = n.mDim == 3 ? 7 : 4;
+            n.mVertexToKnotSpan.reserve(static_cast<std::size_t>(nvk));
+            for (std::int64_t i = 0; i < nvk; ++i) {
+                std::vector<std::int64_t> row(cols);
+                for (std::size_t c = 0; c < cols; ++c)
+                    row[c] = rLex.Int("a vertex_to_knotspan entry");
+                n.mVertexToKnotSpan.push_back(std::move(row));
+            }
+        }
+        const MfToken& vt = rLex.Next("'coordinates' or 'vertices'");
+        if (vt.mText == "coordinates") {
+            const std::int64_t nv = rLex.Int("a vertex count");
+            const std::int64_t sd = rLex.Int("a space dimension");
+            if (nv < 0 || sd < 1 || sd > 3)
+                rLex.Fail("bad coordinates header", vt.mLine);
+            n.mNumTopoVertices = static_cast<std::size_t>(nv);
+            n.mNcSpaceDim = static_cast<int>(sd);
+            n.mNcCoords.reserve(static_cast<std::size_t>(nv * sd));
+            for (std::int64_t k = 0; k < nv * sd; ++k)
+                n.mNcCoords.push_back(rLex.Real("a coordinate"));
+        } else if (vt.mText == "vertices") {
+            const std::int64_t nv = rLex.Int("a vertex count");
+            if (nv < 0)
+                rLex.Fail("negative vertex count", vt.mLine);
+            n.mNumTopoVertices = static_cast<std::size_t>(nv);
+        } else {
+            rLex.Fail("expected 'coordinates' or 'vertices', found '" + vt.mText + "'", vt.mLine);
+        }
+        section("edges");
+        const std::int64_t ne = rLex.Int("an edge count");
+        for (std::int64_t e = 0; e < ne; ++e) {
+            std::array<std::int64_t, 3> row{};
+            row[0] = rLex.Int("a knot vector");
+            row[1] = rLex.Int("a vertex");
+            row[2] = rLex.Int("a vertex");
+            n.mEdgeRows.push_back(row);
+        }
+    } else {
+        section("edges");
+        const std::int64_t ne = rLex.Int("an edge count");
+        for (std::int64_t e = 0; e < ne; ++e) {
+            std::array<std::int64_t, 3> row{};
+            row[0] = rLex.Int("a knot vector");
+            row[1] = rLex.Int("a vertex");
+            row[2] = rLex.Int("a vertex");
+            n.mEdgeRows.push_back(row);
+        }
+        section("vertices");
+        const std::int64_t nv = rLex.Int("a vertex count");
+        if (nv < 0)
+            rLex.Fail("negative vertex count", rLex.Line());
+        n.mNumTopoVertices = static_cast<std::size_t>(nv);
     }
-    section("vertices");
-    const std::int64_t nv = rLex.Int("a vertex count");
-    if (nv < 0)
-        rLex.Fail("negative vertex count", rLex.Line());
-    n.mNumTopoVertices = static_cast<std::size_t>(nv);
+    const auto nv = static_cast<std::int64_t>(n.mNumTopoVertices);
     for (const auto* list : {&n.mPatches, &n.mBPatches})
         for (const MfElement& el : *list)
             for (std::int64_t v : el.mVertices)
-                if (v >= nv)
+                if (v < 0 || v >= nv)
                     rLex.Fail("vertex out of range (" + std::to_string(nv) + " vertices)",
                               el.mLine);
     for (const auto& r : n.mEdgeRows)
@@ -202944,7 +203433,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         const std::int64_t nk = rLex.Int("a count");
         for (std::int64_t k = 0; k < nk; ++k)
             n.mKvs.push_back(mf_read_knot(rLex));
-        if (V11)
+        if (V11 || NcPatch)
             mf_nurbs_skip_spacing(rLex);
     } else if (t.mText == "patches") {
         n.mPatchForm = true;
@@ -202984,7 +203473,9 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         rLex.Fail("expected 'knotvectors' or 'patches', found '" + t.mText + "'", t.mLine);
     }
     n.Topology();
+    n.BuildNcMasters();
     n.Offsets();
+    n.BuildNcSlots();
     while (!rLex.AtEnd()) {
         const MfToken& s = rLex.Next("a section");
         if (s.mText == "mesh_elements" || s.mText == "periodic") {
@@ -203030,10 +203521,12 @@ MfFile mf_parse(const std::string& rPath) {
         return mf_parse_nc(lex, rPath, header == "MFEM NC mesh v1.1");
     if (header.starts_with("MFEM NC mesh"))
         lex.Fail("non-conforming mesh version '" + header + "' is not supported", lex.HeaderLine());
-    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1") {
+    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1" ||
+        header == "MFEM NURBS NC-patch mesh v1.0") {
         MfFile f;
-        auto nurbs =
-            std::make_shared<MfNurbs>(mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1"));
+        const bool nc = header == "MFEM NURBS NC-patch mesh v1.0";
+        auto nurbs = std::make_shared<MfNurbs>(
+            mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1", nc));
         f.mDim = nurbs->mDim;
         f.mpNurbs = std::move(nurbs);
         return f;
@@ -204266,6 +204759,20 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
     for (std::size_t i = 0; i + 2 < t.mEdges.Size(); i += 3)
         n.mEdgeRows.push_back({edges[i], edges[i + 1], edges[i + 2]});
     n.mNumTopoVertices = static_cast<std::size_t>(t.mNumVertices);
+    if (rInfo.mPatchTopology.has_value()) {
+        n.mNcPatch = true;
+        const NurbsPatchTopology& pt = *rInfo.mPatchTopology;
+        const std::size_t cols = n.mDim == 3 ? 7 : 4;
+        const detail::Int64View vk(pt.mVertexToKnotSpan);
+        const std::size_t nvk = cols ? pt.mVertexToKnotSpan.Size() / cols : 0;
+        for (std::size_t i = 0; i < nvk; ++i)
+            n.mVertexToKnotSpan.emplace_back(vk.Data() + i * cols, vk.Data() + (i + 1) * cols);
+        if (pt.mCoordinates.Size() > 0 && pt.mCoordinates.Shape().size() == 2) {
+            n.mNcSpaceDim = static_cast<int>(pt.mCoordinates.Shape()[1]);
+            const detail::DoubleView coords(pt.mCoordinates);
+            n.mNcCoords.assign(coords.Data(), coords.Data() + pt.mCoordinates.Size());
+        }
+    }
     n.mPatchForm = true;
     std::vector<std::vector<MfKnotVector>> kvs;
     for (const NurbsPatch& patch : rInfo.mPatches) {
@@ -204303,7 +204810,9 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
         n.mPatchForm = false;
         n.mPatchData.clear();
         n.KnotVectors();
+        n.BuildNcMasters();
         n.Offsets();
+        n.BuildNcSlots();
     } catch (const ReadError& err) {
         throw as_write_error(err);
     }
@@ -204398,27 +204907,64 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
 // The global form of `rN` as MFEM writes it (`NURBSExtension::Print` and the
 // NURBS nodes), the twin of `_nurbs_text`.
 std::string mf_nurbs_text(const MfNurbs& rN) {
-    std::string out = "MFEM NURBS mesh v1.0\n";
+    std::string out = rN.mNcPatch ? "MFEM NURBS NC-patch mesh v1.0\n" : "MFEM NURBS mesh v1.0\n";
     out += detail::provenance_render_lines(detail::SlotTier::Block, "# ");
     out += "\ndimension\n" + std::to_string(rN.mDim) + "\n\nelements\n" +
            std::to_string(rN.mPatches.size()) + "\n";
-    const auto append_rows = [&](const std::vector<MfElement>& rRows) {
+    const auto append_rows = [&](const std::vector<MfElement>& rRows, bool NcElems) {
         for (const MfElement& el : rRows) {
-            out += std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom);
+            if (NcElems)
+                out += "0 " + std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom) + " 0";
+            else
+                out += std::to_string(el.mAttribute) + " " + std::to_string(el.mGeom);
             for (std::int64_t v : el.mVertices)
                 out += " " + std::to_string(v);
             out += '\n';
         }
     };
-    append_rows(rN.mPatches);
+    append_rows(rN.mPatches, rN.mNcPatch);
     out += "\nboundary\n" + std::to_string(rN.mBPatches.size()) + "\n";
-    append_rows(rN.mBPatches);
-    out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
-    for (const auto& e : rN.mEdgeRows)
-        out +=
-            std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) + "\n";
-    out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n\nknotvectors\n" +
-           std::to_string(rN.mKvs.size()) + "\n";
+    append_rows(rN.mBPatches, false);
+    if (rN.mNcPatch) {
+        if (!rN.mVertexToKnotSpan.empty()) {
+            out += "\nvertex_to_knotspan\n" + std::to_string(rN.mVertexToKnotSpan.size()) + "\n";
+            for (const auto& row : rN.mVertexToKnotSpan) {
+                for (std::size_t c = 0; c < row.size(); ++c) {
+                    if (c)
+                        out += ' ';
+                    out += std::to_string(row[c]);
+                }
+                out += '\n';
+            }
+        }
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            out += "\ncoordinates\n" + std::to_string(rN.mNumTopoVertices) + "\n" +
+                   std::to_string(rN.mNcSpaceDim) + "\n";
+            for (std::size_t v = 0; v < rN.mNumTopoVertices; ++v) {
+                for (std::size_t c = 0; c < sd; ++c) {
+                    if (c)
+                        out += ' ';
+                    mf_append_real(out, rN.mNcCoords[v * sd + c]);
+                }
+                out += '\n';
+            }
+        } else {
+            out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n";
+        }
+        out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
+        for (const auto& e : rN.mEdgeRows)
+            out += std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) +
+                   "\n";
+        out += "\nknotvectors\n" + std::to_string(rN.mKvs.size()) + "\n";
+    } else {
+        out += "\nedges\n" + std::to_string(rN.mEdgeRows.size()) + "\n";
+        for (const auto& e : rN.mEdgeRows)
+            out += std::to_string(e[0]) + " " + std::to_string(e[1]) + " " + std::to_string(e[2]) +
+                   "\n";
+        out += "\nvertices\n" + std::to_string(rN.mNumTopoVertices) + "\n\nknotvectors\n" +
+               std::to_string(rN.mKvs.size()) + "\n";
+    }
     for (const MfKnotVector& kv : rN.mKvs) {
         out += std::to_string(kv.mOrder) + " " + std::to_string(kv.mNumCp);
         for (double k : kv.mKnots) {
@@ -204427,6 +204973,8 @@ std::string mf_nurbs_text(const MfNurbs& rN) {
         }
         out += '\n';
     }
+    if (rN.mNcPatch)
+        out += "\nspacing\n0\n";
     out += "\nweights\n";
     for (double w : rN.mWeights) {
         mf_append_real(out, w);
@@ -204443,6 +204991,8 @@ std::string mf_nurbs_text(const MfNurbs& rN) {
         }
         out += '\n';
     }
+    if (rN.mNcPatch)
+        out += "mfem_mesh_end\n";
     return out;
 }
 
@@ -222896,6 +223446,43 @@ void OpenFoamSeriesWriter::Finalize() {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/openfoam_write.cpp =====
+// ===== begin src/cpp/src/formats/openvdb.cpp =====
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+std::shared_ptr<const OpenVdbProvider> openvdb_require_provider() {
+    auto p = openvdb_provider();
+    if (!p)
+        throw Unsupported(
+            "OpenVDB (.vdb) format requires the OpenVDB provider: install "
+            "'meshioplusplus-openvdb' (pip install meshioplusplus[openvdb]) or build "
+            "with -DMESHIOPLUSPLUS_WITH_OPENVDB=ON");
+    return p;
+}
+
+}  // namespace
+
+Mesh read_openvdb(const std::string& rFilename) {
+    auto p = openvdb_require_provider();
+    if (!p->mRead)
+        throw Unsupported("OpenVDB provider '" + p->mName + "' does not support reading");
+    return p->mRead(rFilename);
+}
+
+void write_openvdb(const std::string& rFilename, const Mesh& rMesh) {
+    auto p = openvdb_require_provider();
+    if (!p->mWrite)
+        throw Unsupported("OpenVDB provider '" + p->mName + "' does not support writing");
+    p->mWrite(rFilename, rMesh);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/openvdb.cpp =====
 // ===== begin src/cpp/src/formats/patran.cpp =====
 #include <algorithm>
 #include <bit>
@@ -285959,6 +286546,8 @@ NurbsPatch iga_elevate_degree(const NurbsPatch& rPatch, std::int32_t Direction, 
 NurbsInfo iga_refine(const NurbsInfo& rInfo, const IgaRefineOptions& rOptions) {
     if (rInfo.mPatches.empty())
         iga_fail("the model has no patches");
+    if (rInfo.mPatchTopology.has_value())
+        iga_fail("a model with a non-conforming patch topology cannot be refined with iga_refine");
     if (rInfo.mTopology.mDimension != 0) {
         // The patches' directions follow their own edges, so a per-direction
         // refinement would not agree on the knot vector two patches share.
@@ -348348,6 +348937,10 @@ GraphPartitionerProvider make_scotch_provider();
 /// The Manifold surface boolean provider this build compiled in (providers/manifold/).
 BooleanProvider make_manifold_provider();
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_OPENVDB
+/// The OpenVDB (.vdb) sparse-volume provider this build compiled in (providers/openvdb/).
+OpenVdbProvider make_openvdb_provider();
+#endif
 #ifdef MESHIOPLUSPLUS_HAS_PROJ
 /// The PROJ coordinate reference system provider this build compiled in (providers/proj/).
 CrsProvider make_proj_provider();
@@ -348403,6 +348996,7 @@ struct ProvidersState {
         MIO_GUARDED_BY(mMutex);
     ProviderSlot<BooleanProvider> mBoolean MIO_GUARDED_BY(mMutex);
     ProviderSlot<CrsProvider> mCrs MIO_GUARDED_BY(mMutex);
+    ProviderSlot<OpenVdbProvider> mOpenVdb MIO_GUARDED_BY(mMutex);
     bool mPartitionersBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mProfileBuiltinDone MIO_GUARDED_BY(mMutex) = false;
     bool mExternalDone MIO_GUARDED_BY(mMutex) = false;
@@ -348621,6 +349215,16 @@ std::shared_ptr<const CrsProvider> crs_provider() noexcept {
     return slot_get(&ProvidersState::mCrs);
 }
 
+void register_openvdb_provider(OpenVdbProvider Provider) {
+    slot_register(&ProvidersState::mOpenVdb, std::move(Provider));
+}
+void unregister_openvdb_provider() noexcept {
+    slot_unregister(&ProvidersState::mOpenVdb);
+}
+std::shared_ptr<const OpenVdbProvider> openvdb_provider() noexcept {
+    return slot_get(&ProvidersState::mOpenVdb);
+}
+
 std::vector<std::string> tet_mesher_names() {
     register_builtin_providers();
     ProvidersState& r_state = providers_state();
@@ -348808,6 +349412,11 @@ void register_compiled_in_providers() noexcept {
     install(r_state.mCrs, [] { return providers::make_proj_provider(); });
 #else
     r_state.mCrs.mBuiltinDone = true;
+#endif
+#ifdef MESHIOPLUSPLUS_HAS_OPENVDB
+    install(r_state.mOpenVdb, [] { return providers::make_openvdb_provider(); });
+#else
+    r_state.mOpenVdb.mBuiltinDone = true;
 #endif
     // The compiled-in graph partitioners, by name; never over one of that name.
     if (!r_state.mPartitionersBuiltinDone) {
@@ -349627,6 +350236,9 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx = [](const std::string& path,
                        const ReadOptions& opts) { return meshioplusplus::read_unv(path, opts); },
          .mMetadata = meshioplusplus::read_unv_metadata},
+        {.mName = "openvdb",
+         .mRead = meshioplusplus::read_openvdb,
+         .mWrite = meshioplusplus::write_openvdb},
         {.mName = "vti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vti(path); },
          .mWrite =
@@ -350096,6 +350708,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".ugrid", "ugrid"},
         {".unv", "unv"},
         {".uff", "unv"},
+        {".vdb", "openvdb"},
         {".vti", "vti"},
         {".vtk", "vtk"},
         {".vts", "vts"},
@@ -358651,6 +359264,459 @@ ProfileSolidProvider make_occt_profile_provider() {
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
 // ===== end src/cpp/providers/occt/profile_solid_occt.cpp =====
+// ===== begin src/cpp/providers/openvdb/openvdb_provider.cpp =====
+/**
+ * @file providers/openvdb/openvdb_provider.cpp
+ * @brief Optional OpenVDB (.vdb) sparse-volume I/O provider (Apache-2.0 since
+ * OpenVDB 12.0.0; roadmap 2.4.7). Built only when MESHIOPLUSPLUS_WITH_OPENVDB=ON
+ * or as the `meshioplusplus-openvdb` add-on / plugin.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_OPENVDB
+
+#include <openvdb/openvdb.h>
+#include <openvdb/io/File.h>
+#include <openvdb/math/Transform.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+
+namespace meshioplusplus {
+namespace providers {
+
+namespace {
+
+void openvdb_ensure_init() {
+    static std::once_flag s_init;
+    std::call_once(s_init, [] { openvdb::initialize(); });
+}
+
+template <typename GridT>
+void openvdb_sample_scalar_grid(const typename GridT::ConstPtr& rGrid,
+                                const openvdb::CoordBBox& rBBox, Mesh& rMesh,
+                                const std::string& rName, DType OutType,
+                                std::vector<std::int8_t>& rActiveMask) {
+    const auto dims = rBBox.dim();
+    const auto nx = static_cast<std::size_t>(dims.x());
+    const auto ny = static_cast<std::size_t>(dims.y());
+    const auto nz = static_cast<std::size_t>(dims.z());
+    const std::size_t ncells = nx * ny * nz;
+    NDArray arr(OutType, {ncells});
+    auto acc = rGrid->getConstAccessor();
+    const openvdb::Coord lo = rBBox.min();
+    for (std::size_t k = 0; k < nz; ++k)
+        for (std::size_t j = 0; j < ny; ++j)
+            for (std::size_t i = 0; i < nx; ++i) {
+                const openvdb::Coord c(lo.x() + static_cast<int>(i),
+                                       lo.y() + static_cast<int>(j),
+                                       lo.z() + static_cast<int>(k));
+                const std::size_t idx = i + nx * (j + ny * k);
+                typename GridT::ValueType val{};
+                if (acc.probeValue(c, val))
+                    rActiveMask[idx] = 1;
+                switch (OutType) {
+                    case DType::Float32:
+                        arr.As<float>()[idx] = static_cast<float>(val);
+                        break;
+                    case DType::Float64:
+                        arr.As<double>()[idx] = static_cast<double>(val);
+                        break;
+                    case DType::Int32:
+                        arr.As<std::int32_t>()[idx] = static_cast<std::int32_t>(val);
+                        break;
+                    case DType::Int64:
+                        arr.As<std::int64_t>()[idx] = static_cast<std::int64_t>(val);
+                        break;
+                    case DType::UInt8:
+                        arr.As<std::uint8_t>()[idx] = static_cast<std::uint8_t>(val ? 1 : 0);
+                        break;
+                    default:
+                        break;
+                }
+            }
+    rMesh.AddCellData(rName, std::vector<NDArray>{std::move(arr)});
+}
+
+template <typename GridT>
+void openvdb_sample_vec3_grid(const typename GridT::ConstPtr& rGrid,
+                              const openvdb::CoordBBox& rBBox, Mesh& rMesh,
+                              const std::string& rName, DType OutType,
+                              std::vector<std::int8_t>& rActiveMask) {
+    const auto dims = rBBox.dim();
+    const auto nx = static_cast<std::size_t>(dims.x());
+    const auto ny = static_cast<std::size_t>(dims.y());
+    const auto nz = static_cast<std::size_t>(dims.z());
+    const std::size_t ncells = nx * ny * nz;
+    NDArray arr(OutType, {ncells, std::size_t{3}});
+    auto acc = rGrid->getConstAccessor();
+    const openvdb::Coord lo = rBBox.min();
+    for (std::size_t k = 0; k < nz; ++k)
+        for (std::size_t j = 0; j < ny; ++j)
+            for (std::size_t i = 0; i < nx; ++i) {
+                const openvdb::Coord c(lo.x() + static_cast<int>(i),
+                                       lo.y() + static_cast<int>(j),
+                                       lo.z() + static_cast<int>(k));
+                const std::size_t idx = i + nx * (j + ny * k);
+                typename GridT::ValueType val{};
+                if (acc.probeValue(c, val))
+                    rActiveMask[idx] = 1;
+                if (OutType == DType::Float32) {
+                    arr.As<float>()[3 * idx + 0] = static_cast<float>(val[0]);
+                    arr.As<float>()[3 * idx + 1] = static_cast<float>(val[1]);
+                    arr.As<float>()[3 * idx + 2] = static_cast<float>(val[2]);
+                } else {
+                    arr.As<double>()[3 * idx + 0] = static_cast<double>(val[0]);
+                    arr.As<double>()[3 * idx + 1] = static_cast<double>(val[1]);
+                    arr.As<double>()[3 * idx + 2] = static_cast<double>(val[2]);
+                }
+            }
+    rMesh.AddCellData(rName, std::vector<NDArray>{std::move(arr)});
+}
+
+Mesh openvdb_read_impl(const std::string& rPath) {
+    openvdb_ensure_init();
+    openvdb::GridPtrVecPtr grids;
+    try {
+        openvdb::io::File file(rPath);
+        file.open();
+        grids = file.getGrids();
+        file.close();
+    } catch (const openvdb::Exception& rE) {
+        throw ReadError("OpenVDB: failed to read '" + rPath + "': " + rE.what());
+    }
+    if (!grids || grids->empty())
+        throw ReadError("OpenVDB: '" + rPath + "' contains no grids");
+
+    openvdb::CoordBBox bbox;
+    bool have_bbox = false;
+    openvdb::GridBase::ConstPtr primary;
+    for (const auto& g : *grids) {
+        if (!g)
+            continue;
+        if (!primary)
+            primary = g;
+        const openvdb::CoordBBox gb = g->evalActiveVoxelBoundingBox();
+        if (!gb.empty()) {
+            if (!have_bbox) {
+                bbox = gb;
+                have_bbox = true;
+            } else {
+                bbox.expand(gb);
+            }
+        }
+    }
+    if (!primary)
+        throw ReadError("OpenVDB: '" + rPath + "' contains no valid grids");
+    if (!have_bbox) {
+        Mesh empty;
+        empty.AssignPoints(NDArray(DType::Float64, {std::size_t{0}, std::size_t{3}}));
+        return empty;
+    }
+
+    const openvdb::Vec3d vs = primary->voxelSize();
+    const openvdb::Coord lo = bbox.min();
+    const openvdb::Vec3d lo_center = primary->indexToWorld(lo);
+    const openvdb::Coord dims = bbox.dim();
+
+    detail::LatticeSpec spec;
+    spec.mSpacing = {vs.x(), vs.y(), vs.z()};
+    spec.mOrigin = {lo_center.x() - 0.5 * vs.x(), lo_center.y() - 0.5 * vs.y(),
+                    lo_center.z() - 0.5 * vs.z()};
+    spec.mDims = {static_cast<std::int64_t>(dims.x()), static_cast<std::int64_t>(dims.y()),
+                  static_cast<std::int64_t>(dims.z())};
+
+    Mesh mesh = detail::lattice_build_mesh(spec);
+    const auto ncells = static_cast<std::size_t>(detail::lattice_num_cells(spec));
+    std::vector<std::int8_t> active_mask(ncells, 0);
+
+    std::size_t anon_idx = 0;
+    for (const auto& g : *grids) {
+        if (!g)
+            continue;
+        std::string name = g->getName();
+        if (name.empty())
+            name = anon_idx == 0 ? "value" : ("value_" + std::to_string(anon_idx));
+        ++anon_idx;
+
+        if (auto fg = openvdb::gridConstPtrCast<openvdb::FloatGrid>(g)) {
+            openvdb_sample_scalar_grid<openvdb::FloatGrid>(fg, bbox, mesh, name, DType::Float32,
+                                                           active_mask);
+        } else if (auto dg = openvdb::gridConstPtrCast<openvdb::DoubleGrid>(g)) {
+            openvdb_sample_scalar_grid<openvdb::DoubleGrid>(dg, bbox, mesh, name, DType::Float64,
+                                                            active_mask);
+        } else if (auto ig = openvdb::gridConstPtrCast<openvdb::Int32Grid>(g)) {
+            openvdb_sample_scalar_grid<openvdb::Int32Grid>(ig, bbox, mesh, name, DType::Int32,
+                                                           active_mask);
+        } else if (auto lg = openvdb::gridConstPtrCast<openvdb::Int64Grid>(g)) {
+            openvdb_sample_scalar_grid<openvdb::Int64Grid>(lg, bbox, mesh, name, DType::Int64,
+                                                           active_mask);
+        } else if (auto bg = openvdb::gridConstPtrCast<openvdb::BoolGrid>(g)) {
+            openvdb_sample_scalar_grid<openvdb::BoolGrid>(bg, bbox, mesh, name, DType::UInt8,
+                                                          active_mask);
+        } else if (auto v3f = openvdb::gridConstPtrCast<openvdb::Vec3SGrid>(g)) {
+            openvdb_sample_vec3_grid<openvdb::Vec3SGrid>(v3f, bbox, mesh, name, DType::Float32,
+                                                         active_mask);
+        } else if (auto v3d = openvdb::gridConstPtrCast<openvdb::Vec3DGrid>(g)) {
+            openvdb_sample_vec3_grid<openvdb::Vec3DGrid>(v3d, bbox, mesh, name, DType::Float64,
+                                                         active_mask);
+        } else {
+            log::warn("OpenVDB: skipping unsupported grid '{}' of type '{}'", name, g->type());
+            continue;
+        }
+    }
+
+    NDArray active(DType::UInt8, {ncells});
+    for (std::size_t i = 0; i < ncells; ++i)
+        active.As<std::uint8_t>()[i] = static_cast<std::uint8_t>(active_mask[i]);
+    mesh.AddCellData("openvdb:active", std::vector<NDArray>{std::move(active)});
+
+    NDArray vs_arr(DType::Float64, {std::size_t{3}});
+    vs_arr.As<double>()[0] = vs.x();
+    vs_arr.As<double>()[1] = vs.y();
+    vs_arr.As<double>()[2] = vs.z();
+    mesh.AddFieldData("openvdb:voxel_size", std::move(vs_arr));
+    return mesh;
+}
+
+double openvdb_read_elem(const NDArray& rArr, std::size_t Idx) {
+    switch (rArr.Dtype()) {
+        case DType::Float32:
+            return static_cast<double>(rArr.As<float>()[Idx]);
+        case DType::Float64:
+            return rArr.As<double>()[Idx];
+        case DType::Int32:
+            return static_cast<double>(rArr.As<std::int32_t>()[Idx]);
+        case DType::Int64:
+            return static_cast<double>(rArr.As<std::int64_t>()[Idx]);
+        case DType::UInt8:
+            return static_cast<double>(rArr.As<std::uint8_t>()[Idx]);
+        case DType::Int8:
+            return static_cast<double>(rArr.As<std::int8_t>()[Idx]);
+        case DType::UInt16:
+            return static_cast<double>(rArr.As<std::uint16_t>()[Idx]);
+        case DType::Int16:
+            return static_cast<double>(rArr.As<std::int16_t>()[Idx]);
+        case DType::UInt32:
+            return static_cast<double>(rArr.As<std::uint32_t>()[Idx]);
+        case DType::UInt64:
+            return static_cast<double>(rArr.As<std::uint64_t>()[Idx]);
+        default:
+            return 0.0;
+    }
+}
+
+void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
+    openvdb_ensure_init();
+    detail::LatticeSpec spec;
+    if (!detail::lattice_from_mesh(rMesh, spec) || spec.mDims[0] <= 0 || spec.mDims[1] <= 0 ||
+        spec.mDims[2] <= 0) {
+        throw WriteError(
+            "OpenVDB (.vdb) writer requires a non-empty uniform 3D hexahedral lattice "
+            "(such as voxelize or sdf output)");
+    }
+
+    const auto nx = static_cast<std::size_t>(spec.mDims[0]);
+    const auto ny = static_cast<std::size_t>(spec.mDims[1]);
+    const auto nz = static_cast<std::size_t>(spec.mDims[2]);
+
+    const openvdb::Vec3d spacing(spec.mSpacing[0], spec.mSpacing[1], spec.mSpacing[2]);
+    const openvdb::Vec3d origin_center(spec.mOrigin[0] + 0.5 * spec.mSpacing[0],
+                                       spec.mOrigin[1] + 0.5 * spec.mSpacing[1],
+                                       spec.mOrigin[2] + 0.5 * spec.mSpacing[2]);
+    auto xform = openvdb::math::Transform::createLinearTransform();
+    xform->preScale(spacing);
+    xform->postTranslate(origin_center);
+
+    const NDArray* p_active = nullptr;
+    if (rMesh.HasCellData("openvdb:active"))
+        p_active = &rMesh.CellData("openvdb:active", 0);
+
+    openvdb::GridPtrVec grids;
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (name == "openvdb:active" || !rMesh.HasCellData(name))
+            continue;
+        const NDArray& arr = rMesh.CellData(name, 0);
+        const std::size_t ncomp = arr.Shape().size() == 2 ? arr.Shape()[1] : 1;
+        if (ncomp != 1 && ncomp != 3) {
+            log::warn("OpenVDB: skipping cell_data '{}' with {} components", name, ncomp);
+            continue;
+        }
+        const bool is_sdf = name == "sdf:distance";
+        if (ncomp == 1) {
+            if (arr.Dtype() == DType::Float64 && !is_sdf) {
+                auto grid = openvdb::DoubleGrid::create(0.0);
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                        static_cast<int>(k)),
+                                         openvdb_read_elem(arr, idx));
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            } else if (arr.Dtype() == DType::Int32) {
+                auto grid = openvdb::Int32Grid::create(0);
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                        static_cast<int>(k)),
+                                         arr.As<std::int32_t>()[idx]);
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            } else if (arr.Dtype() == DType::Int64) {
+                auto grid = openvdb::Int64Grid::create(0);
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                        static_cast<int>(k)),
+                                         arr.As<std::int64_t>()[idx]);
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            } else {
+                auto grid = openvdb::FloatGrid::create(0.0f);
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                if (is_sdf)
+                    grid->setGridClass(openvdb::GRID_LEVEL_SET);
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                        static_cast<int>(k)),
+                                         static_cast<float>(openvdb_read_elem(arr, idx)));
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            }
+        } else {
+            if (arr.Dtype() == DType::Float64) {
+                auto grid = openvdb::Vec3DGrid::create(openvdb::Vec3d(0.0));
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                        static_cast<int>(k)),
+                                         openvdb::Vec3d(openvdb_read_elem(arr, 3 * idx + 0),
+                                                        openvdb_read_elem(arr, 3 * idx + 1),
+                                                        openvdb_read_elem(arr, 3 * idx + 2)));
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            } else {
+                auto grid = openvdb::Vec3SGrid::create(openvdb::Vec3s(0.0f));
+                grid->setName(name);
+                grid->setTransform(xform->copy());
+                auto acc = grid->getAccessor();
+                for (std::size_t k = 0; k < nz; ++k)
+                    for (std::size_t j = 0; j < ny; ++j)
+                        for (std::size_t i = 0; i < nx; ++i) {
+                            const std::size_t idx = i + nx * (j + ny * k);
+                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
+                                continue;
+                            acc.setValue(
+                                openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                               static_cast<int>(k)),
+                                openvdb::Vec3s(
+                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 0)),
+                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 1)),
+                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 2))));
+                        }
+                grid->pruneGrid();
+                grids.push_back(grid);
+            }
+        }
+    }
+
+    if (grids.empty()) {
+        // Geometry-only lattice: emit a constant occupancy FloatGrid ("density").
+        auto grid = openvdb::FloatGrid::create(0.0f);
+        grid->setName("density");
+        grid->setTransform(xform->copy());
+        auto acc = grid->getAccessor();
+        for (std::size_t k = 0; k < nz; ++k)
+            for (std::size_t j = 0; j < ny; ++j)
+                for (std::size_t i = 0; i < nx; ++i)
+                    acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                static_cast<int>(k)),
+                                 1.0f);
+        grid->pruneGrid();
+        grids.push_back(grid);
+    }
+
+    try {
+        openvdb::io::File file(rPath);
+        file.write(grids);
+        file.close();
+    } catch (const openvdb::Exception& rE) {
+        throw WriteError("OpenVDB: failed to write '" + rPath + "': " + rE.what());
+    }
+}
+
+}  // namespace
+
+OpenVdbProvider make_openvdb_provider() {
+    OpenVdbProvider p;
+    p.mName = "openvdb";
+    p.mVersion = std::to_string(OPENVDB_LIBRARY_MAJOR_VERSION_NUMBER) + "." +
+                 std::to_string(OPENVDB_LIBRARY_MINOR_VERSION_NUMBER) + "." +
+                 std::to_string(OPENVDB_LIBRARY_PATCH_VERSION_NUMBER);
+    p.mRead = &openvdb_read_impl;
+    p.mWrite = &openvdb_write_impl;
+    return p;
+}
+
+}  // namespace providers
+}  // namespace meshioplusplus
+
+#ifdef MESHIOPLUSPLUS_OPENVDB_PLUGIN
+extern "C" int meshioplusplus_plugin_abi_version(void) {
+    return MESHIOPLUSPLUS_ABI_VERSION;
+}
+extern "C" void meshioplusplus_register_plugin(void) {
+    meshioplusplus::register_openvdb_provider(meshioplusplus::providers::make_openvdb_provider());
+}
+#endif
+
+#endif  // MESHIOPLUSPLUS_HAS_OPENVDB
+// ===== end src/cpp/providers/openvdb/openvdb_provider.cpp =====
 // ===== begin src/cpp/providers/proj/proj_provider.cpp =====
 /**
  * @file providers/proj/proj_provider.cpp

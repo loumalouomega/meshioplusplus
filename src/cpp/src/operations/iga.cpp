@@ -395,6 +395,8 @@ NurbsPatch iga_elevate_degree(const NurbsPatch& rPatch, std::int32_t Direction, 
 NurbsInfo iga_refine(const NurbsInfo& rInfo, const IgaRefineOptions& rOptions) {
     if (rInfo.mPatches.empty())
         iga_fail("the model has no patches");
+    if (rInfo.mPatchTopology.has_value())
+        iga_fail("a model with a non-conforming patch topology cannot be refined with iga_refine");
     if (rInfo.mTopology.mDimension != 0) {
         // The patches' directions follow their own edges, so a per-direction
         // refinement would not agree on the knot vector two patches share.

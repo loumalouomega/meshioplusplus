@@ -320,7 +320,85 @@ void MfNurbs::KnotVectors() {
     }
 }
 
-// NURBSExtension::GenerateOffsets
+// Identify master edges and master faces from `vertex_to_knotspan`.
+void MfNurbs::BuildNcMasters() {
+    if (!mNcPatch || mVertexToKnotSpan.empty())
+        return;
+    const auto add_edge_vert = [&](std::int64_t A, std::int64_t B, std::int64_t Ks,
+                                   std::int64_t Vert) {
+        const std::size_t e = EdgeOf(A, B);
+        const auto ne = static_cast<std::int64_t>(KvOfEdge(e).NumElements());
+        const std::int64_t ks_canon = A < B ? Ks : ne - Ks;
+        if (ks_canon <= 0 || ks_canon >= ne)
+            Fail("vertex_to_knotspan knot span " + std::to_string(Ks) + " out of range for edge " +
+                 std::to_string(A) + "-" + std::to_string(B));
+        mMasterEdges.insert(e);
+        mMasterEdgeVerts[e].emplace_back(ks_canon, Vert);
+        mHangingVertices.insert(Vert);
+    };
+    if (mDim == 2) {
+        for (const auto& row : mVertexToKnotSpan)
+            add_edge_vert(row[2], row[3], row[1], row[0]);
+    } else if (mDim == 3) {
+        for (const auto& row : mVertexToKnotSpan) {
+            const std::int64_t vert = row[0];
+            const std::int64_t ks0 = row[1];
+            const std::int64_t ks1 = row[2];
+            std::array<std::int64_t, 4> pv = {row[3], row[4], row[5], row[6]};
+            std::array<std::int64_t, 4> key = pv;
+            std::sort(key.begin(), key.end());
+            const auto it = mFaceIndex.find(key);
+            if (it == mFaceIndex.end())
+                Fail("vertex_to_knotspan parent face is not a face of the mesh");
+            const std::size_t f = it->second;
+            const auto& fv = mFaceVerts[f];
+            const auto ne0 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(fv[0], fv[1])).NumElements());
+            const auto ne1 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(fv[1], fv[2])).NumElements());
+            const std::array<std::pair<std::int64_t, std::int64_t>, 4> corner_uv = {
+                {{0, 0}, {ne0, 0}, {ne0, ne1}, {0, ne1}}};
+            auto find_c = [&](std::int64_t V) -> std::size_t {
+                for (std::size_t c = 0; c < 4; ++c)
+                    if (fv[c] == V)
+                        return c;
+                Fail("vertex_to_knotspan parent face vertex mismatch");
+            };
+            const std::size_t c0 = find_c(pv[0]);
+            const std::size_t c1 = find_c(pv[1]);
+            const std::size_t c3 = find_c(pv[3]);
+            const auto ne_pv0 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(pv[0], pv[1])).NumElements());
+            const auto ne_pv1 =
+                static_cast<std::int64_t>(KvOfEdge(EdgeOf(pv[0], pv[3])).NumElements());
+            const std::int64_t du0 = (corner_uv[c1].first - corner_uv[c0].first) / ne_pv0;
+            const std::int64_t dw0 = (corner_uv[c1].second - corner_uv[c0].second) / ne_pv0;
+            const std::int64_t du1 = (corner_uv[c3].first - corner_uv[c0].first) / ne_pv1;
+            const std::int64_t dw1 = (corner_uv[c3].second - corner_uv[c0].second) / ne_pv1;
+            const std::int64_t u = corner_uv[c0].first + ks0 * du0 + ks1 * du1;
+            const std::int64_t w = corner_uv[c0].second + ks0 * dw0 + ks1 * dw1;
+            if (u < 0 || u > ne0 || w < 0 || w > ne1)
+                Fail("vertex_to_knotspan 3D knot span out of range");
+            mMasterFaces.insert(f);
+            mMasterFaceVerts[f][{u, w}] = vert;
+            mHangingVertices.insert(vert);
+            if (w == 0 && u > 0 && u < ne0)
+                add_edge_vert(fv[0], fv[1], u, vert);
+            else if (w == ne1 && u > 0 && u < ne0)
+                add_edge_vert(fv[3], fv[2], u, vert);
+            else if (u == 0 && w > 0 && w < ne1)
+                add_edge_vert(fv[0], fv[3], w, vert);
+            else if (u == ne0 && w > 0 && w < ne1)
+                add_edge_vert(fv[1], fv[2], w, vert);
+        }
+    }
+    for (auto& [e, vec] : mMasterEdgeVerts) {
+        std::sort(vec.begin(), vec.end());
+        vec.erase(std::unique(vec.begin(), vec.end()), vec.end());
+    }
+}
+
+// NURBSExtension::GenerateOffsets (skipping master edges and master faces on NC-patch meshes).
 void MfNurbs::Offsets() {
     for (int kind = 0; kind < 2; ++kind) {
         const auto count = [kind](const MfKnotVector& rKv) {
@@ -334,11 +412,15 @@ void MfNurbs::Offsets() {
         if (mDim > 1)
             for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
                 mEOff[kind].push_back(n);
-                n += count(KvOfEdge(e));
+                if (mMasterEdges.count(e) == 0)
+                    n += count(KvOfEdge(e));
             }
-        for (const auto& fv : mFaceVerts) {
+        for (std::size_t f = 0; f < mFaceVerts.size(); ++f) {
             mFOff[kind].push_back(n);
-            n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
+            if (mMasterFaces.count(f) == 0) {
+                const auto& fv = mFaceVerts[f];
+                n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
+            }
         }
         for (std::size_t p = 0; p < mPatches.size(); ++p) {
             mPOff[kind].push_back(n);
@@ -348,6 +430,201 @@ void MfNurbs::Offsets() {
             n += size;
         }
         mTotal[kind] = n;
+    }
+}
+
+// Resolve every interior mesh/space slot on master edges and master faces onto
+// the hanging vertices, slave edges and slave faces that own them.
+void MfNurbs::BuildNcSlots() {
+    if (!mNcPatch || (mMasterEdges.empty() && mMasterFaces.empty()))
+        return;
+    const auto slot_count = [](const MfKnotVector& rKv, int Kind) {
+        return Kind == 0 ? static_cast<std::int64_t>(rKv.NumElements()) - 1
+                         : static_cast<std::int64_t>(rKv.mNumCp) - 2;
+    };
+    for (int kind = 0; kind < 2; ++kind) {
+        mMasterEdgeSlots[kind].clear();
+        mMasterFaceSlots[kind].clear();
+        // 1. Master edges: concatenate [slave_0 interior, v_1, slave_1 interior, ...].
+        for (std::size_t e : mMasterEdges) {
+            const std::int64_t ev0 = std::min(mEdgeRows[e][1], mEdgeRows[e][2]);
+            const std::int64_t ev1 = std::max(mEdgeRows[e][1], mEdgeRows[e][2]);
+            const std::int64_t ne = static_cast<std::int64_t>(KvOfEdge(e).NumElements());
+            const auto expected = static_cast<std::size_t>(slot_count(KvOfEdge(e), kind));
+            std::vector<std::pair<std::int64_t, std::int64_t>> chain;
+            chain.emplace_back(0, ev0);
+            for (const auto& kv : mMasterEdgeVerts.at(e))
+                chain.push_back(kv);
+            chain.emplace_back(ne, ev1);
+            std::vector<std::int64_t> slots;
+            slots.reserve(expected);
+            for (std::size_t s = 0; s + 1 < chain.size(); ++s) {
+                const std::int64_t u = chain[s].second;
+                const std::int64_t w = chain[s + 1].second;
+                const auto it = mEdgeOf.find({std::min(u, w), std::max(u, w)});
+                if (it == mEdgeOf.end())
+                    Fail("missing slave edge " + std::to_string(u) + "-" + std::to_string(w) +
+                         " on master edge " + std::to_string(ev0) + "-" + std::to_string(ev1));
+                const std::size_t se = it->second;
+                const int orient = u < w ? 1 : -1;
+                const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                for (std::int64_t i = 0; i < sc; ++i) {
+                    const std::int64_t id = mEOff[kind][se] + mf_or1d(i, sc, orient);
+                    slots.push_back(id);
+                    if (kind == 0)
+                        mHangingVertices.insert(id);
+                }
+                if (s + 2 < chain.size())
+                    slots.push_back(w);
+            }
+            if (slots.size() != expected)
+                Fail("master edge " + std::to_string(ev0) + "-" + std::to_string(ev1) +
+                     " slot count mismatch (" + std::to_string(slots.size()) + " vs " +
+                     std::to_string(expected) + ")");
+            mMasterEdgeSlots[kind][e] = std::move(slots);
+        }
+        // 2. Master faces (3D): map (i, j) onto interior hanging vertices, interior
+        //    slave edges and slave faces.
+        for (std::size_t f : mMasterFaces) {
+            const auto& fv = mFaceVerts[f];
+            const std::size_t e0 = EdgeOf(fv[0], fv[1]);
+            const std::size_t e1 = EdgeOf(fv[1], fv[2]);
+            const auto ne0 = static_cast<std::int64_t>(KvOfEdge(e0).NumElements());
+            const auto ne1 = static_cast<std::int64_t>(KvOfEdge(e1).NumElements());
+            const std::int64_t b1 = slot_count(KvOfEdge(e0), kind);
+            const std::int64_t b2 = slot_count(KvOfEdge(e1), kind);
+            std::vector<std::int64_t> slots(static_cast<std::size_t>(b1 * b2), -1);
+
+            // Grid of known topological vertices on face f, including its 4 corners.
+            std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> grid =
+                mMasterFaceVerts.at(f);
+            grid[{0, 0}] = fv[0];
+            grid[{ne0, 0}] = fv[1];
+            grid[{ne0, ne1}] = fv[2];
+            grid[{0, ne1}] = fv[3];
+
+            // Compute cumulative slot coordinate for each knot-span index along u and w
+            // (for mesh vertices, coord == ks; for higher-order space DOFs, use uniform
+            // per-span CP spacing when order > 1).
+            const std::int64_t step0 = (b1 + 1) / ne0;
+            const std::int64_t step1 = (b2 + 1) / ne1;
+            const auto to_slot0 = [step0](std::int64_t U) { return U * step0 - 1; };
+            const auto to_slot1 = [step1](std::int64_t W) { return W * step1 - 1; };
+
+            // Collect sorted unique u and w coordinates present on the face.
+            std::vector<std::int64_t> us, ws;
+            for (const auto& [uw, v] : grid) {
+                us.push_back(uw.first);
+                ws.push_back(uw.second);
+            }
+            std::sort(us.begin(), us.end());
+            us.erase(std::unique(us.begin(), us.end()), us.end());
+            std::sort(ws.begin(), ws.end());
+            ws.erase(std::unique(ws.begin(), ws.end()), ws.end());
+
+            // Place interior hanging vertices.
+            for (const auto& [uw, v] : grid) {
+                if (uw.first > 0 && uw.first < ne0 && uw.second > 0 && uw.second < ne1) {
+                    const std::int64_t si = to_slot0(uw.first);
+                    const std::int64_t sj = to_slot1(uw.second);
+                    slots[static_cast<std::size_t>(si + sj * b1)] = v;
+                }
+            }
+            // Place interior horizontal slave edges.
+            for (std::int64_t w : ws) {
+                if (w <= 0 || w >= ne1)
+                    continue;
+                const std::int64_t sj = to_slot1(w);
+                std::vector<std::pair<std::int64_t, std::int64_t>> row;
+                for (std::int64_t u : us) {
+                    const auto it = grid.find({u, w});
+                    if (it != grid.end())
+                        row.emplace_back(u, it->second);
+                }
+                for (std::size_t s = 0; s + 1 < row.size(); ++s) {
+                    const std::int64_t va = row[s].second, vb = row[s + 1].second;
+                    const auto eit = mEdgeOf.find({std::min(va, vb), std::max(va, vb)});
+                    if (eit == mEdgeOf.end() || mMasterEdges.count(eit->second) != 0)
+                        continue;
+                    const std::size_t se = eit->second;
+                    const int orient = va < vb ? 1 : -1;
+                    const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                    const std::int64_t s0 = to_slot0(row[s].first) + 1;
+                    for (std::int64_t i = 0; i < sc; ++i) {
+                        const std::int64_t id = mEOff[kind][se] + mf_or1d(i, sc, orient);
+                        slots[static_cast<std::size_t>((s0 + i) + sj * b1)] = id;
+                        if (kind == 0)
+                            mHangingVertices.insert(id);
+                    }
+                }
+            }
+            // Place interior vertical slave edges.
+            for (std::int64_t u : us) {
+                if (u <= 0 || u >= ne0)
+                    continue;
+                const std::int64_t si = to_slot0(u);
+                std::vector<std::pair<std::int64_t, std::int64_t>> col;
+                for (std::int64_t w : ws) {
+                    const auto it = grid.find({u, w});
+                    if (it != grid.end())
+                        col.emplace_back(w, it->second);
+                }
+                for (std::size_t s = 0; s + 1 < col.size(); ++s) {
+                    const std::int64_t va = col[s].second, vb = col[s + 1].second;
+                    const auto eit = mEdgeOf.find({std::min(va, vb), std::max(va, vb)});
+                    if (eit == mEdgeOf.end() || mMasterEdges.count(eit->second) != 0)
+                        continue;
+                    const std::size_t se = eit->second;
+                    const int orient = va < vb ? 1 : -1;
+                    const std::int64_t sc = slot_count(KvOfEdge(se), kind);
+                    const std::int64_t s0 = to_slot1(col[s].first) + 1;
+                    for (std::int64_t j = 0; j < sc; ++j) {
+                        const std::int64_t id = mEOff[kind][se] + mf_or1d(j, sc, orient);
+                        slots[static_cast<std::size_t>(si + (s0 + j) * b1)] = id;
+                        if (kind == 0)
+                            mHangingVertices.insert(id);
+                    }
+                }
+            }
+            // Place slave faces whose 4 corners lie on the grid.
+            for (std::size_t i0 = 0; i0 + 1 < us.size(); ++i0)
+                for (std::size_t j0 = 0; j0 + 1 < ws.size(); ++j0) {
+                    const std::int64_t u0 = us[i0], u1 = us[i0 + 1];
+                    const std::int64_t w0 = ws[j0], w1 = ws[j0 + 1];
+                    const auto i00 = grid.find({u0, w0});
+                    const auto i10 = grid.find({u1, w0});
+                    const auto i11 = grid.find({u1, w1});
+                    const auto i01 = grid.find({u0, w1});
+                    if (i00 == grid.end() || i10 == grid.end() || i11 == grid.end() ||
+                        i01 == grid.end())
+                        continue;
+                    std::array<std::int64_t, 4> sv = {i00->second, i10->second, i11->second,
+                                                      i01->second};
+                    std::array<std::int64_t, 4> skey = sv;
+                    std::sort(skey.begin(), skey.end());
+                    const auto fit = mFaceIndex.find(skey);
+                    if (fit == mFaceIndex.end() || mMasterFaces.count(fit->second) != 0)
+                        continue;
+                    const std::size_t sf = fit->second;
+                    const int ori = mf_quad_orientation(mFaceVerts[sf].data(), sv.data());
+                    const std::int64_t sb1 = slot_count(KvOfEdge(EdgeOf(sv[0], sv[1])), kind);
+                    const std::int64_t sb2 = slot_count(KvOfEdge(EdgeOf(sv[1], sv[2])), kind);
+                    const std::int64_t s0 = to_slot0(u0) + 1;
+                    const std::int64_t t0 = to_slot1(w0) + 1;
+                    for (std::int64_t jj = 0; jj < sb2; ++jj)
+                        for (std::int64_t ii = 0; ii < sb1; ++ii) {
+                            const std::int64_t id =
+                                mFOff[kind][sf] + mf_or2d(ii, jj, sb1, sb2, ori);
+                            slots[static_cast<std::size_t>((s0 + ii) + (t0 + jj) * b1)] = id;
+                            if (kind == 0)
+                                mHangingVertices.insert(id);
+                        }
+                }
+            for (std::int64_t id : slots)
+                if (id < 0)
+                    Fail("unresolved slot on 3D master face " + std::to_string(f));
+            mMasterFaceSlots[kind][f] = std::move(slots);
+        }
     }
 }
 
@@ -361,13 +638,19 @@ MfPatchMap MfNurbs::PatchMap(std::size_t P, bool Space) const {
                         : static_cast<std::int64_t>(kv.NumElements()) - 1;
     }
     if (mDim > 1) {
-        for (std::size_t e : mPEdges[P])
+        for (std::size_t e : mPEdges[P]) {
             m.mEdges.push_back(mEOff[kind][e]);
+            const auto it = mMasterEdgeSlots[kind].find(e);
+            m.mEdgeMaps.push_back(it != mMasterEdgeSlots[kind].end() ? &it->second : nullptr);
+        }
         m.mOEdge = mPEdgeOr[P];
     }
     if (mDim == 3) {
-        for (std::size_t f : mPFaces[P])
+        for (std::size_t f : mPFaces[P]) {
             m.mFaces.push_back(mFOff[kind][f]);
+            const auto it = mMasterFaceSlots[kind].find(f);
+            m.mFaceMaps.push_back(it != mMasterFaceSlots[kind].end() ? &it->second : nullptr);
+        }
         m.mOFace = mPFaceOr[P];
     }
     m.mPOffset = mPOff[kind][P];
@@ -394,6 +677,9 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
         rKvs.push_back(&KvOfEdge(e));
         rOkv.push_back(mEdgeToUkv[e] >= 0 ? o : -o);
         m.mPOffset = mEOff[0][e];
+        const auto it = mMasterEdgeSlots[0].find(e);
+        if (it != mMasterEdgeSlots[0].end())
+            m.mpPatchMap = &it->second;
         m.mN[0] = static_cast<std::int64_t>(KvOfEdge(e).NumElements()) - 1;
         m.mOPatch = o;
         return m;
@@ -402,9 +688,12 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
     for (const auto& ed : kMfQuadEdges) {
         const std::int64_t a = v[static_cast<std::size_t>(ed[0])];
         const std::int64_t c = v[static_cast<std::size_t>(ed[1])];
-        es.push_back(EdgeOf(a, c));
+        const std::size_t e = EdgeOf(a, c);
+        es.push_back(e);
         m.mOEdge.push_back(a < c ? 1 : -1);
-        m.mEdges.push_back(mEOff[0][es.back()]);
+        m.mEdges.push_back(mEOff[0][e]);
+        const auto eit = mMasterEdgeSlots[0].find(e);
+        m.mEdgeMaps.push_back(eit != mMasterEdgeSlots[0].end() ? &eit->second : nullptr);
     }
     for (std::size_t d = 0; d < 2; ++d) {
         rKvs.push_back(&KvOfEdge(es[d]));
@@ -418,6 +707,9 @@ MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
         Fail("a boundary patch is not a face of the mesh");
     m.mOPatch = mf_quad_orientation(mFaceVerts[it->second].data(), v.data());
     m.mPOffset = mFOff[0][it->second];
+    const auto fit = mMasterFaceSlots[0].find(it->second);
+    if (fit != mMasterFaceSlots[0].end())
+        m.mpPatchMap = &fit->second;
     return m;
 }
 
@@ -623,9 +915,10 @@ void mf_nurbs_skip_spacing(MfLexer& rLex) {
     }
 }
 
-MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
+MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool NcPatch = false) {
     MfNurbs n;
     n.mPath = rPath;
+    n.mNcPatch = NcPatch;
     const auto section = [&](const char* pName) {
         const MfToken& t = rLex.Next(pName);
         if (t.mText != pName)
@@ -637,7 +930,31 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", rLex.Line());
     n.mDim = static_cast<int>(d);
     section("elements");
-    n.mPatches = mf_read_elements(rLex, "patch");
+    if (NcPatch) {
+        const std::int64_t nel = rLex.Int("a patch count");
+        if (nel < 0)
+            rLex.Fail("negative patch count", rLex.Line());
+        const auto nvert = std::size_t{1} << static_cast<std::size_t>(n.mDim);
+        for (std::int64_t e = 0; e < nel; ++e) {
+            const std::size_t line = rLex.Line();
+            (void)rLex.Int("a patch rank");
+            MfElement el;
+            el.mLine = line;
+            el.mAttribute = rLex.Int("a patch attribute");
+            el.mGeom = static_cast<int>(rLex.Int("a patch geometry"));
+            const std::int64_t ref_type = rLex.Int("a refinement type");
+            if (ref_type != 0)
+                rLex.Fail("refined NC-patch element trees (ref_type=" + std::to_string(ref_type) +
+                              ") are not supported",
+                          line);
+            el.mVertices.reserve(nvert);
+            for (std::size_t v = 0; v < nvert; ++v)
+                el.mVertices.push_back(rLex.Int("a vertex"));
+            n.mPatches.push_back(std::move(el));
+        }
+    } else {
+        n.mPatches = mf_read_elements(rLex, "patch");
+    }
     section("boundary");
     n.mBPatches = mf_read_elements(rLex, "boundary patch");
     for (const MfElement& el : n.mPatches)
@@ -648,24 +965,70 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
     for (const MfElement& el : n.mBPatches)
         if (el.mGeom != mf_nurbs_bdr_geom(n.mDim))
             rLex.Fail("a boundary patch of geometry " + std::to_string(el.mGeom), el.mLine);
-    section("edges");
-    const std::int64_t ne = rLex.Int("an edge count");
-    for (std::int64_t e = 0; e < ne; ++e) {
-        std::array<std::int64_t, 3> row{};
-        row[0] = rLex.Int("a knot vector");
-        row[1] = rLex.Int("a vertex");
-        row[2] = rLex.Int("a vertex");
-        n.mEdgeRows.push_back(row);
+    if (NcPatch) {
+        if (!rLex.AtEnd() && rLex.Peek().mText == "vertex_to_knotspan") {
+            rLex.Next("vertex_to_knotspan");
+            const std::int64_t nvk = rLex.Int("a vertex_to_knotspan count");
+            if (nvk < 0)
+                rLex.Fail("negative vertex_to_knotspan count", rLex.Line());
+            const std::size_t cols = n.mDim == 3 ? 7 : 4;
+            n.mVertexToKnotSpan.reserve(static_cast<std::size_t>(nvk));
+            for (std::int64_t i = 0; i < nvk; ++i) {
+                std::vector<std::int64_t> row(cols);
+                for (std::size_t c = 0; c < cols; ++c)
+                    row[c] = rLex.Int("a vertex_to_knotspan entry");
+                n.mVertexToKnotSpan.push_back(std::move(row));
+            }
+        }
+        const MfToken& vt = rLex.Next("'coordinates' or 'vertices'");
+        if (vt.mText == "coordinates") {
+            const std::int64_t nv = rLex.Int("a vertex count");
+            const std::int64_t sd = rLex.Int("a space dimension");
+            if (nv < 0 || sd < 1 || sd > 3)
+                rLex.Fail("bad coordinates header", vt.mLine);
+            n.mNumTopoVertices = static_cast<std::size_t>(nv);
+            n.mNcSpaceDim = static_cast<int>(sd);
+            n.mNcCoords.reserve(static_cast<std::size_t>(nv * sd));
+            for (std::int64_t k = 0; k < nv * sd; ++k)
+                n.mNcCoords.push_back(rLex.Real("a coordinate"));
+        } else if (vt.mText == "vertices") {
+            const std::int64_t nv = rLex.Int("a vertex count");
+            if (nv < 0)
+                rLex.Fail("negative vertex count", vt.mLine);
+            n.mNumTopoVertices = static_cast<std::size_t>(nv);
+        } else {
+            rLex.Fail("expected 'coordinates' or 'vertices', found '" + vt.mText + "'", vt.mLine);
+        }
+        section("edges");
+        const std::int64_t ne = rLex.Int("an edge count");
+        for (std::int64_t e = 0; e < ne; ++e) {
+            std::array<std::int64_t, 3> row{};
+            row[0] = rLex.Int("a knot vector");
+            row[1] = rLex.Int("a vertex");
+            row[2] = rLex.Int("a vertex");
+            n.mEdgeRows.push_back(row);
+        }
+    } else {
+        section("edges");
+        const std::int64_t ne = rLex.Int("an edge count");
+        for (std::int64_t e = 0; e < ne; ++e) {
+            std::array<std::int64_t, 3> row{};
+            row[0] = rLex.Int("a knot vector");
+            row[1] = rLex.Int("a vertex");
+            row[2] = rLex.Int("a vertex");
+            n.mEdgeRows.push_back(row);
+        }
+        section("vertices");
+        const std::int64_t nv = rLex.Int("a vertex count");
+        if (nv < 0)
+            rLex.Fail("negative vertex count", rLex.Line());
+        n.mNumTopoVertices = static_cast<std::size_t>(nv);
     }
-    section("vertices");
-    const std::int64_t nv = rLex.Int("a vertex count");
-    if (nv < 0)
-        rLex.Fail("negative vertex count", rLex.Line());
-    n.mNumTopoVertices = static_cast<std::size_t>(nv);
+    const auto nv = static_cast<std::int64_t>(n.mNumTopoVertices);
     for (const auto* list : {&n.mPatches, &n.mBPatches})
         for (const MfElement& el : *list)
             for (std::int64_t v : el.mVertices)
-                if (v >= nv)
+                if (v < 0 || v >= nv)
                     rLex.Fail("vertex out of range (" + std::to_string(nv) + " vertices)",
                               el.mLine);
     for (const auto& r : n.mEdgeRows)
@@ -679,7 +1042,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         const std::int64_t nk = rLex.Int("a count");
         for (std::int64_t k = 0; k < nk; ++k)
             n.mKvs.push_back(mf_read_knot(rLex));
-        if (V11)
+        if (V11 || NcPatch)
             mf_nurbs_skip_spacing(rLex);
     } else if (t.mText == "patches") {
         n.mPatchForm = true;
@@ -719,7 +1082,9 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
         rLex.Fail("expected 'knotvectors' or 'patches', found '" + t.mText + "'", t.mLine);
     }
     n.Topology();
+    n.BuildNcMasters();
     n.Offsets();
+    n.BuildNcSlots();
     while (!rLex.AtEnd()) {
         const MfToken& s = rLex.Next("a section");
         if (s.mText == "mesh_elements" || s.mText == "periodic") {
@@ -765,10 +1130,12 @@ MfFile mf_parse(const std::string& rPath) {
         return mf_parse_nc(lex, rPath, header == "MFEM NC mesh v1.1");
     if (header.starts_with("MFEM NC mesh"))
         lex.Fail("non-conforming mesh version '" + header + "' is not supported", lex.HeaderLine());
-    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1") {
+    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1" ||
+        header == "MFEM NURBS NC-patch mesh v1.0") {
         MfFile f;
-        auto nurbs =
-            std::make_shared<MfNurbs>(mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1"));
+        const bool nc = header == "MFEM NURBS NC-patch mesh v1.0";
+        auto nurbs = std::make_shared<MfNurbs>(
+            mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1", nc));
         f.mDim = nurbs->mDim;
         f.mpNurbs = std::move(nurbs);
         return f;
