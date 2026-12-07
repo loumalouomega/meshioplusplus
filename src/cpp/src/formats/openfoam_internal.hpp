@@ -1,0 +1,159 @@
+//  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
+// ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
+//  ░███░█████░███  ░███  █ ░ ░███    ░░░  ░███    ░███  ░███  ███     ░░███    ░███        ░███
+//  ░███░░███ ░███  ░██████   ░░█████████  ░███████████  ░███ ░███      ░███ ███████████ ███████████
+//  ░███ ░░░  ░███  ░███░░█    ░░░░░░░░███ ░███░░░░░███  ░███ ░███      ░███░░░░░███░░░ ░░░░░███░░░
+//  ░███      ░███  ░███ ░   █ ███    ░███ ░███    ░███  ░███ ░░███     ███     ░███        ░███
+//  █████     █████ ██████████░░█████████  █████   █████ █████ ░░░███████░      ░░░         ░░░
+// ░░░░░     ░░░░░ ░░░░░░░░░░  ░░░░░░░░░  ░░░░░   ░░░░░ ░░░░░    ░░░░░░░
+//
+//
+//  License:         MIT License
+//                   SPDX-License-Identifier: MIT
+//                   meshio++ default license: LICENSE
+//
+//  Main authors:    Vicente Mataix Ferrandiz
+//
+//
+
+
+#pragma once
+
+/**
+ * @file formats/openfoam_internal.hpp
+ * @brief Internal types and helpers shared across the OpenFOAM format units.
+ *
+ * Format-private (not installed).
+ */
+
+// System includes
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+#include "meshioplusplus/detail/file_source.hpp"
+#include "face_cells_common.hpp"
+
+namespace meshioplusplus::detail::openfoam_detail {
+
+using Face = std::vector<std::int64_t>;
+using face_cells::P3;
+
+struct FoamFormat {
+    bool mBinary = false;
+    int mLabelBytes = 8;
+    int mScalarBytes = 8;
+};
+
+class FoamText {
+public:
+    explicit FoamText(detail::FileSource Source) : mSource(std::move(Source)) {}
+    explicit FoamText(std::string Inflated) : mInflated(std::move(Inflated)) {}
+    std::string_view View() const {
+        return mSource ? mSource->View() : std::string_view(mInflated);
+    }
+
+private:
+    std::optional<detail::FileSource> mSource;
+    std::string mInflated;
+};
+
+struct Patch {
+    std::string mName;
+    std::string mType;
+    std::int64_t mNFaces = 0;
+    std::int64_t mStartFace = 0;
+};
+
+struct Zone {
+    std::string mName;
+    std::vector<std::int64_t> mIds;
+};
+
+struct RawPolyMesh {
+    P3 mPoints;
+    std::vector<Face> mFaces;
+    std::vector<std::int64_t> mOwner;
+    std::vector<std::int64_t> mNeighbour;
+    std::vector<Patch> mBoundary;
+    std::vector<std::vector<std::pair<std::size_t, std::int64_t>>> mBoundarySource;
+    std::vector<std::int64_t> mFaceOfGlobal;
+};
+
+struct FoamFieldClass {
+    int mComponents = 0;
+    bool mIsPoint = false;
+    bool mSupported = true;
+};
+
+struct FoamField {
+    bool mUniform = false;
+    std::int64_t mCount = 0;
+    std::vector<double> mFlat;
+};
+
+struct FoamPatchField {
+    std::string mName;
+    FoamField mValue;
+};
+
+struct FoamTimeDir {
+    double mValue = 0.0;
+    std::string mName;
+};
+
+template <typename T>
+T read_le(const char* pP) {
+    T v;
+    std::memcpy(&v, pP, sizeof(T));
+    if constexpr (std::endian::native == std::endian::big) {
+        auto* b = reinterpret_cast<std::uint8_t*>(&v);
+        for (std::size_t i = 0; i < sizeof(T) / 2; ++i)
+            std::swap(b[i], b[sizeof(T) - 1 - i]);
+    }
+    return v;
+}
+
+bool foam_file_exists(const std::filesystem::path& rPath);
+FoamText read_whole(const std::string& rPath);
+FoamFormat detect_format(std::string_view rRaw);
+std::string strip_comments_and_header(std::string_view rText);
+std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw);
+void foam_check_binary_extent(std::string_view rRaw, std::size_t Start, std::int64_t Count,
+                              std::size_t EntryBytes, const char* pWhat);
+std::vector<std::array<double, 3>> read_points(const std::filesystem::path& rPath);
+std::vector<std::int64_t> read_int_list(const std::filesystem::path& rPath);
+void foam_check_polymesh(const RawPolyMesh& rRaw);
+RawPolyMesh read_raw_polymesh(const std::filesystem::path& rPoly);
+std::vector<std::size_t> foam_processor_ids(const std::filesystem::path& rCaseRoot);
+RawPolyMesh reconstruct_decomposed(const std::filesystem::path& rCaseRoot,
+                                   const std::vector<std::size_t>& rProcIds);
+std::vector<Zone> foam_read_zone_file(const std::filesystem::path& rPath, const char* pKey);
+std::vector<Zone> foam_read_decomposed_zones(const std::filesystem::path& rCaseRoot,
+                                             const std::vector<std::size_t>& rProcIds,
+                                             const char* pFile, const char* pKey,
+                                             const char* pAddressing,
+                                             const std::vector<std::int64_t>* pFaceOfGlobal);
+FoamFieldClass foam_field_class(const std::string& rClass);
+FoamField foam_read_internal_field(const std::filesystem::path& rPath, int components);
+std::vector<FoamPatchField> foam_read_boundary_field(const std::filesystem::path& rPath,
+                                                     int Components);
+bool foam_parse_time_dir_name(const std::string& rName, double& rValue);
+std::vector<FoamTimeDir> foam_time_dirs(const std::filesystem::path& rCaseRoot,
+                                        const std::string& rRegion = {});
+std::vector<std::string> foam_field_files(const std::filesystem::path& rTimeDir);
+FoamField foam_read_decomposed_field(const std::filesystem::path& rCaseRoot,
+                                     const std::vector<std::size_t>& rProcs,
+                                     const std::string& rTime, const std::string& rName,
+                                     int Components, bool IsPoint, std::int64_t NumGlobal);
+std::string foam_field_file_class(const std::filesystem::path& rPath);
+
+}  // namespace meshioplusplus::detail::openfoam_detail
