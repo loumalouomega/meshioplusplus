@@ -237,7 +237,15 @@ jobs:
           cmake --install build-capi --prefix "$PWD/inst"
           sudo env PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" LD_LIBRARY_PATH="$PWD/inst/lib" R CMD INSTALL bindings/r/meshioplusplus
           pip install jupyter nbconvert
-          Rscript -e 'IRkernel::installspec(user = TRUE)'
+          # IRkernel::installspec shells out to `jupyter kernelspec --version`, which newer
+          # jupyter-client no longer answers; write the spec the notebooks name instead.
+          kdir="$HOME/.local/share/jupyter/kernels/ir-meshioplusplus"
+          mkdir -p "$kdir"
+          cat > "$kdir/kernel.json" <<JSON
+          {"argv": ["R", "--slave", "-e", "IRkernel::main()", "--args", "{connection_file}"],
+           "display_name": "R (meshioplusplus)", "language": "R",
+           "env": {"LD_LIBRARY_PATH": "$PWD/inst/lib"}}
+          JSON
       - name: Execute R notebooks
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
