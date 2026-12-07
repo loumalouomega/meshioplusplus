@@ -203,7 +203,7 @@ jobs:
           MESHIOPLUSPLUS_C_LIB: ${{ github.workspace }}/inst/lib/libmeshioplusplus.so
           LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
         run: |
-          julia -e 'using Pkg; Pkg.add("IJulia"); using IJulia; IJulia.installkernel("Julia")'
+          julia -e 'using Pkg; Pkg.add("IJulia"); using IJulia; IJulia.installkernel("Julia", specname="julia-1.11")'
           mkdir -p "$RUNNER_TEMP/nb-julia"
           for nb in example/julia/*.ipynb; do
             echo "== $nb"
@@ -234,7 +234,7 @@ jobs:
           cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           cmake --build build-capi --target meshioplusplus -j 4
           cmake --install build-capi --prefix "$PWD/inst"
-          PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" R CMD INSTALL bindings/r/meshioplusplus
+          sudo env PKG_CONFIG_PATH="$PWD/inst/lib/pkgconfig" R CMD INSTALL bindings/r/meshioplusplus
           pip install jupyter nbconvert
           Rscript -e 'IRkernel::installspec(user = TRUE)'
       - name: Execute R notebooks
@@ -267,7 +267,7 @@ jobs:
         run: |
           sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
-          sudo apt-get install -y octave liboctave-dev zlib1g-dev libbz2-dev pkg-config ninja-build
+          sudo apt-get install -y octave octave-dev zlib1g-dev libbz2-dev pkg-config ninja-build
           cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           cmake --build build-capi --target meshioplusplus -j 4
           cmake --install build-capi --prefix "$PWD/inst"
