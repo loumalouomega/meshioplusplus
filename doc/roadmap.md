@@ -61,9 +61,10 @@ Two lists the items cite instead of repeating. They are what the most recent for
 Three files of Ansys' DPF example data hold records with both flags set; their layout is neither form's. Both engines refuse such a record by name (`ReadError` naming the record pointer and the flags; [Ansys `.rst`](./formats/ansys_rst.md#not-read)); decoding it is what remains. **M**
 
 - **State today.** `src/cpp/src/formats/ansys_rst.cpp`: `RstFile::Record` refuses the both-flags case right after the zlib check, and `src/python/meshioplusplus/ansys_rst/_ansys_rst.py` (`_Reader.record`) does the same; `test_both_sparse_flags_refused` and `TEST(AnsysRst, RefusesBothSparseFlags)` pin it, with a fuzz seed in `tests/fuzz/regressions/ansys_rst/both-sparse-flags`. pymapdl-reader misreads these records too.
+- **Blocker.** Decoding requires a licensed Ansys DPF Server (2021 R1+ or standalone DPF Server 2024 R2+, matching 2.2.3) to download the three `ansys-dpf-core` example `.rst` files and dump ground-truth dense values beside the raw compressed record bytes; without DPF ground truth, choosing between the two candidate layouts (windowed run inside each set bit vs. bit mask over windows) would be guesswork and could silently corrupt values.
 - **Steps.**
-  - **1.1.2 Decode it.** Find the layout: locate the three DPF example files (`ansys-dpf-core`'s `examples` module downloads them; record their names and hashes), dump each both-flag record's header and length beside the dense values DPF returns for the same result set, and test the two candidate layouts (a windowed run inside each set bit, or a bit mask over windows). Needs a DPF Server (2.2.3's installation). When one layout reproduces DPF's values on all three, implement it in both engines .
-- **Done when.** A file with such a record reads to DPF's values in both engines; `pytest tests/python/test_ansys_rst.py -k both_sparse` then asserts values rather than the refusal (`MESHIOPLUSPLUS_STRICT_CORE=1` for the core).
+  - **1.1.2 Decode it.** Find the layout: locate the three DPF example files (`ansys-dpf-core`'s `examples` module downloads them; record their names and hashes), dump each both-flag record's header and length beside the dense values DPF returns for the same result set, and test the two candidate layouts (a windowed run inside each set bit, or a bit mask over windows). Needs a DPF Server (2.2.3's installation). When one layout reproduces DPF's values on all three, implement it in both engines.
+- **Done when.** A file with such a record reads to DPF's values in both engines; `MESHIOPLUSPLUS_STRICT_CORE=1 pytest tests/python/test_ansys_rst.py -k both_sparse` and `ctest -R AnsysRst` then assert values rather than the refusal.
 
 ---
 
@@ -99,14 +100,16 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 
 #### 2.1.1 Every link and call marked † or taken from a reference
 
-- **Where they are.** All twelve DOIs in [mesh generation's further reading](./mesh_cad.md#further-reading), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the Section 2 upstream licence claims (VTK/SEACAS/PyFR/Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB/NanoVDB `Apache-2.0` since v12.0.0) are verified. Remaining: the spec-index table at the bottom of this file, the §14 publishing notes, and the two vendor calls (`femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` line 32 and `$!READDATASET` in `contrib/tecplot/szplt_to_plt.mcr` line 8), which close with 2.2.4 and 2.2.5.
+- **Where they are.** All twelve DOIs in [mesh generation's further reading](./mesh_cad.md#further-reading), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the Section 2 upstream licence claims (VTK/SEACAS/PyFR/Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB/NanoVDB `Apache-2.0` since v12.0.0) are verified. Remaining: the spec-index table at the bottom of `doc/roadmap.md`, the §14 publishing notes (arXiv/JOSS submission rules, which must be checked at submission time), `doc/roadmap.md` line 215 (Gmsh 5.0 draft sections), line 226 (`pvpython` CI job), line 244 (Khronos glTF registry), line 254 (`mbsize`), and the two vendor calls (`femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` line 32 and `$!READDATASET` in `contrib/tecplot/szplt_to_plt.mcr` line 8), which close with 2.2.4 and 2.2.5.
+- **Blocker.** The two vendor calls require licensed Femap 2301+ on Windows (2.2.4) and Tecplot 360 2023+ (2.2.5); the §14 arXiv/JOSS items are submission-time checks.
 - **Done when.** `grep -rn "†" doc` returns only the legends. **S**
 
 #### 2.1.2 MFEM NURBS meshes with non-conforming patches
 
-- **State today.** `MFEM NURBS NC-patch mesh` headers are refused: `src/cpp/src/formats/mfem.cpp` lines 2030–2031 (`lex.Fail("'…' meshes are not supported")`, after the accepted `MFEM NURBS mesh v1.0/v1.1` branch at line 2022) and `src/python/meshioplusplus/mfem/_mfem.py` lines 831–832; tested at `tests/python/test_mfem.py` line 532 and `tests/cpp/test_mfem.cpp` line 396; stated in [MFEM](./formats/mfem.md). The NURBS parser is `mf_parse_nurbs`/`MfNurbs` (`mfem.cpp` lines 1057–1403), its twin `mfem/_nurbs.py`.
+- **State today.** `MFEM NURBS NC-patch mesh` headers are refused: `src/cpp/src/formats/mfem.cpp` (`lex.Fail("'…' meshes are not supported")`, after the accepted `MFEM NURBS mesh v1.0/v1.1` branch) and `src/python/meshioplusplus/mfem/_mfem.py` lines 831–832; tested at `tests/python/test_mfem.py` line 532 and `tests/cpp/test_mfem.cpp` line 396; stated in [MFEM](./formats/mfem.md). The NURBS parser is `mf_parse_nurbs`/`MfNurbs` (split into `src/cpp/src/formats/mfem_nurbs.cpp`), its twin `mfem/_nurbs.py`.
+- **Blocker / gate.** Explicitly gated on user demand ("do not start without one") and requires an ABI Tier A decision if `NurbsInfo` gains a new optional member (`patch_topology` with hanging knots), plus a choice on whether `iga_refine` refuses NC-patch models or stays out of scope.
 - **Scope if a user asks.** Read the `patch_topology` section with hanging knots, carry it in `NurbsInfo` (a new optional member: an [ABI](./abi.md) Tier A change), sample each patch as today (the non-conformity is between patches, so the sampled cells get hanging nodes: mark them as [`refine`](./refine.md) does, `refine:hanging`), and refuse `iga_refine` on such a model as it already refuses per-direction refinement of a conforming one.
-- **Done when.** MFEM's `data/*-nc*.mesh` NURBS samples read in both engines. No user has asked: do not start without one. **M**
+- **Done when.** MFEM's `data/*-nc*.mesh` NURBS samples read in both engines (`pytest tests/python/test_mfem.py -k nurbs` with `MESHIOPLUSPLUS_STRICT_CORE=1` and `ctest -R Mfem`). **M**
 
 ### 2.2 Awaiting a licensed run {#awaiting-a-licensed-run}
 
@@ -121,6 +124,8 @@ Checks that need the vendor tool itself, or a file it wrote that no public sourc
 5. Fix what the run finds in both engines, with the minimized input as a fuzz regression if it was a crash, then remove the item here and its clause in the [non-goals](#non-goals-and-decisions-taken)' *facts of the format* if the run turned a fact into a feature.
 
 The [vendor-runtime routes](./vendor_routes.md) of v16.13.0 are tested against stand-ins of the vendor APIs only (`tests/python/test_contrib_routes.py`, run by the `optional-readers` job of `ci.yml`). Each needs one recorded run; what to install for it:
+
+- **Blocker.** All 18 probes (2.2.1–2.2.18) require commercial vendor licences, vendor-only binary files not publicly redistributable, or external post-processor binaries (`abaqus python`, Marc/Mentat PyPost, Ansys DPF Server, Windows Femap, Tecplot 360/`preplot`, ANSA/HyperMesh, OpenRadioss `anim_to_vtk`, LS-PrePost, Patran/Simcenter, `cgx -b`, `febio4`, or ParaView's `ADIOS2VTXReader` / DOLFINx). Locally, all route wrappers are verified with stand-ins (`pytest tests/python/test_contrib_routes.py -v`).
 
 - **2.2.1 Abaqus `.odb`.** Abaqus 2020 or later (its `abaqus python`, whose bundled numpy the script needs; 2023 and before run Python 2.7, 2024 and later Python 3). Run `contrib/abaqus_odb/odb_to_vtu.py` on a job with shells, C3D20R and an assembly-level set, and compare its nodal `U` and centroidal `S` against the same job's `.fil` read natively ([route](./routes/abaqus_odb.md)).
 - **2.2.2 Marc `.t16`.** Marc/Mentat 2020 or later with PyPost (`py_post`, run with Mentat's Python). Run `contrib/marc_t16/t16_to_vtu.py` on a job that writes both `.t16` and `.t19`, and compare against the `.t19` read natively; confirm that post file position 0 holds the model ([route](./routes/marc_t16.md)).
@@ -179,6 +184,7 @@ A CFD mesh arrives without its boundary conditions, its zone interfaces or its s
 - **Reuse.** `h5::` helpers of `src/cpp/include/meshioplusplus/detail/hdf5_util.hpp` (`open_group`, `group_links`, `read_dataset`, `read_attr_string`); the file-local `cgns_find_child_by_label`, `cgns_read_c1`, `cgns_write_node_attrs`, `cgns_write_c1_node`, `cgns_read_iterative_data` (line 1424) and `cgns_read_regions` (line 885); `detail::vtk_structured_cells` (`src/cpp/src/detail/vtk_xml_pieces.hpp` line 20) for the lattice expansion; `Region(name, RegionKind::Side, dim, tag, entries(n,2))`.
 - **Steps.**
   - **2.3.1.2 What the structured read left open.** `BC_t` nodes are written back (a region with a `cgns:bc_type:` entry, both engines, `cgnscheck`-clean). Families are read and written as `/` region paths (8.5, [CGNS](./formats/cgns.md)). Still open: the interfaces on write, writing `FaceCenter`/`EdgeCenter` solutions and `BCDataSet_t` (read since 8.4 closed, [facet data](./formats/cgns.md#data-on-faces-and-edges)), the face BCs of a structured zone (lattice facets), `weld` over a 1-to-1 interface, a `base` argument in the flat bindings, and side regions (the warning at `cgns.cpp` and `_cgns.py`). **M**
+- **Blocker.** Writing `GridConnectivity_t` interfaces, `FaceCenter`/`EdgeCenter` solutions, `BCDataSet_t`, and structured face BCs needs `cgnscheck` (from a built `cgnslib`) and upstream multi-zone structured fixtures (`yf17.cgns`, `bump.cgns` from `cgns.github.io`) to validate SIDS node types/labels and index-range conventions; structured face BCs also couple to structured-lattice preservation (8.6), and adding a `base` parameter to the flat bindings requires coordinated C/Fortran/Julia/R/Octave/WASM API additions.
 - **Tests and fixtures.** `tests/python/test_cgns.py`, `tests/cpp/test_cgns.cpp`, `tests/cpp/test_hdf5_formats.cpp`; fixtures in `tests/python/meshes/cgns/`. The CGNS example set (`cgns.github.io` "Example files", public domain†) has multi-zone structured files with BCs: take two, with the README of step 2 of [recording a run](#awaiting-a-licensed-run).
 - **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. `cgnscheck` (CGNS's own checker†) reports no error on a file meshio++ wrote. The layout written for polyhedra is CGNS 4.x's `ElementStartOffset` form; the 3.x inline-length layout stays refused by name, as today.
 
@@ -186,10 +192,11 @@ A CFD mesh arrives without its boundary conditions, its zone interfaces or its s
 
 Assemblies: a SEACAS-written check, the flat bindings and the hierarchy. Consumers: Cubit and Sierra, whose assemblies group blocks and sets, and ParaView's IOSS reader. **S**
 
-- **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, and the info and QA records (`mesh.info`, `mesh.qa_records`) are read and written by both engines. Assemblies are not read.
+- **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, and the info and QA records (`mesh.info`, `mesh.qa_records`) are read and written by both engines. Assemblies are read and written in both engines as `mesh.exodus_assemblies` / `ExodusInfo::mAssemblies`.
 - **Reuse.** The file-local netCDF helpers `read_var`, `var_dims`, `read_names`, `read_att_text`, `read_ints`, `exo_time_values` (`exodus.cpp`), which 2.4.3 moves to a shared header; `ExodusTimeSeriesWriter` (`exodus.hpp`); the [polyhedron kernel](./polyhedra.md) for `NFACED`.
 - **Steps.**
   - **2.3.2.4 Assemblies: remaining.** Read and written by both engines as `mesh.exodus_assemblies` / `ExodusInfo::mAssemblies`, members by region name, in SEACAS's layout ([Exodus](./formats/exodus.md#assemblies)). Still open: a read of a file SEACAS wrote and the flat bindings (WASM's `info` included); the hierarchy landed with 8.5 ([assembly regions](./formats/exodus.md#assemblies)). **S**
+- **Blocker.** Verification requires an upstream SEACAS-written Exodus II assembly fixture and SEACAS `exodiff` (not installed in the standard CI/dev environment); exposing `ExodusInfo::mAssemblies` through C/Fortran/Julia/R/Octave/WASM is an additive flat-binding ABI surface.
 - **Tests and fixtures.** `tests/python/test_exodus.py`, `test_exodus_writer_parity.py`, `tests/cpp/test_netcdf_formats.cpp`. Fixtures: generate with `netCDF4` in `tests/python/exodus_fixture.py` for 2.3.2.1 and 2.3.2.3; a MOOSE polyhedral output or a file from SEACAS' test data (`BSD-3-Clause`) for 2.3.2.2.
 - **Done when.** `ncdump -h` of a file written back lists the same global and set variable names as the source. `exodiff` (SEACAS) reports no difference between a file and its round trip.
 
@@ -200,12 +207,14 @@ Transient geometry, structured parts, several parts on write. Consumers: EnSight
 - **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, and structured `block` parts (expanded; the writer writes them unstructured until 8.6); complex variables and `measured:` / `per measured node` are read in both engines. Still open: only the first time set is honoured (lines 516–528). (The `TIME` section is the [series writer](./sequences.md)'s.)
 - **Steps.**
   - **2.3.3.5 Measured binary verification.** `measured:` (`particle coordinates`) and `per measured node` variables are read in both engines (ASCII, C binary and Fortran binary, with NaN padding across model/measured points and cells). Still open: verify the binary particle file layout against a file EnSight itself wrote. **XS**
-- **Tests and fixtures.** `tests/python/test_ensight.py`, `tests/cpp/test_ensight.cpp`; fixtures in `tests/python/meshes/ensight/`. Generate transient and `block` cases from ParaView's `EnSightWriter` or VTK's test data (BSD) to check against a real writer's files.
+- **Blocker.** 2.3.3.5 requires a binary particle file written by Ansys EnSight (no public sample exists) to confirm record framing and endianness; structured `block` writing depends on 8.6's lattice annotation, and multi-time-set cases need a ParaView/EnSight multi-time-set fixture so variable-to-time-set pairing is verified against a real writer.
+- **Tests and fixtures.** `tests/python/test_ensight.py`, `test_ensight.cpp`; fixtures in `tests/python/meshes/ensight/`. Generate transient and `block` cases from ParaView's `EnSightWriter` or VTK's test data (BSD) to check against a real writer's files.
 - **Done when.** A two-part transient case from ParaView reads at every step and writes back with both parts (checked here on hand-built cases only).
 
 #### 2.3.5 OpenFOAM
 
 - **State today.** `openfoam.cpp` + `openfoam_parse.cpp` + `openfoam_write.cpp` / `openfoam/_openfoam.py` (single-region `polyMesh` only, `PARTIAL_ENGINE_EXEMPT["openfoam"]`). Both readers take `writeCompression on` cases (`points.gz`, …) and `write_openfoam` writes them through `OpenFoamWriteOptions::mCompress` and Python's `compression="gzip"` ([compressed cases](./formats/openfoam.md#compressed-cases)); `polyMesh/sets` is read and written (`set:<name>` regions); decomposed `processorN/` and collated `processors<N>/` (`decomposedBlockData`) cases reconstruct through `reconstruct_decomposed` in the core. Tests build cases inline (`tests/python/test_openfoam.py`, `tests/cpp/test_openfoam.cpp`); there is no fixture directory.
+- **Blocker.** Upstream OpenFOAM tutorial fixtures (`blockMesh` + `simpleFoam` with `writeCompression on`, `sets`, `lagrangian`, and collated `processors<N>/`) and an optional `checkMesh` CI job (ESI OpenFOAM and OpenFOAM Foundation containers) require OpenFOAM binaries/containers not present locally.
 - **Done when.** A tutorial case's `sets`, a `lagrangian` cloud, a collated `processors<N>/` case, and a `blockMesh` + `simpleFoam` case written by OpenFOAM with `writeCompression on` read equal to their uncompressed twins (synthetic cases stand in until upstream OpenFOAM fixtures are committed). An optional `checkMesh` job (ESI and Foundation containers) is clean on a case meshio++ wrote.
 
 #### 2.3.6 Gmsh
@@ -213,6 +222,7 @@ Transient geometry, structured parts, several parts on write. Consumers: EnSight
 - **State today.** `$ElementNodeData` is read and written in both engines (`gmsh:element_node:<name>` with `meshio:ip:gmsh:element_node:<name> = [nodes, width, 0]` so `ip_to_points` averages it directly). `$GhostElements` (MSH 4.x ASCII) and MSH 2.2 partition/ghost tags (ASCII and binary, without tag-count block splits) are decoded into `partition:part` / `partition:ghost` in both engines.
 - **Steps.**
   - **2.3.6.3 The rest of MSH 4.1.** `$PartitionedEntities`, `$Parametrizations` and `$InterpolationScheme` are kept verbatim in ASCII files only; keep them in binary files, whose bodies are binary records to be sized before they can be carried. Parametric nodes are read (`gmsh:parametric`, both engines, 4.1 ASCII and binary, checked against Gmsh 4.15). The Gmsh 5.0 development manual's `$Polytopes`, `$Edges` and `$Faces` are a watch item until a release defines them†. **S**
+- **Blocker.** Binary verbatim preservation of `$PartitionedEntities`, `$Parametrizations`, and `$InterpolationScheme` needs exact binary record sizing verified against Gmsh-generated binary MSH 4.1 fixtures containing those sections (cannot be scanned by text newline delimiters); `$Polytopes`/`$Edges`/`$Faces` are blocked upstream until Gmsh 5.0 releases and freezes their grammar.
 - **Done when.** Gmsh's `tutorials/view*.msh`-class file with element-node data round-trips in both engines.
 
 #### 2.3.7 The structured VTK family
@@ -224,6 +234,7 @@ Transient geometry, structured parts, several parts on write. Consumers: EnSight
   - **2.3.7.2 `OverlappingAMR`: remaining.** Read (static, both engines) as one block per level with `vtkhdf:amr:level` and the `vtkhdf:amr:blanked` mask, equal to `vtkHDFReader`'s points and blanking. Still open: the transient form (`Steps/Level<k>` offsets) and a writer, once a VTK writes one to check against. `HyperTreeGrid` stays refused: it is a tree encoding with no cell list. **S**
   - **2.3.7.4 The round trip** is 8.6's: with its annotation, a mesh read from `vts` writes back as `vts`, and the three conformance declarations change from `error` to a note.
   - **2.3.7.5 Composites with time, and a gate: remaining.** A temporal composite is read (a `Steps` group per block, both engines, checked against a VTK 9.7-written file). Still open: writing one, which VTK's own writer crashes on for changing data (wait for a VTK that writes one to check against), `Table` and `HyperTreeGrid`, and a `pvpython` CI job† that opens every written variant in a VTK of the pinned version. **M**
+- **Blocker.** Writing `StructuredGrid`/`RectilinearGrid` and round-tripping `vts` (2.3.7.1, 2.3.7.4) depend on 8.6's curvilinear lattice annotation; transient `StructuredGrid`/`RectilinearGrid`, transient/written `OverlappingAMR` (2.3.7.2), and written temporal composites (2.3.7.5) are blocked upstream on VTK 9.7+ `vtkHDFWriter` support (VTK's own writer crashes on changing temporal composite data) and on adding a pinned `pvpython`/VTK CI job.
 - **Done when.** VTK's `Testing/Data` structured `.vtkhdf` and `.pvti` samples read to the same point and cell counts as `vtkXMLReader` reports.
 
 #### 2.3.8 Decomposed files, read whole without MPI
@@ -235,6 +246,7 @@ Reopened from the MPI [non-goal](#non-goals-and-decisions-taken), which stays as
   - **2.3.8.1 One helper: remaining.** `detail/merge_by_global_id.{hpp,cpp}` (twin `_merge_by_global_id.py`) merges pieces by `global:node_id`/`global:cell_id` and the Nemesis read uses it; `pvtu` emits `partition:part` beside its `piece_i` regions in both engines. Still open: move Elmer's and MFEM's loops onto `merge_by_global_id` with digests unchanged (`tools/bench_ops.sh --hash`; Elmer dedups inside its parser, so this is a reader restructure). **S–M**
   - **2.3.8.2 Nemesis: remaining.** A family (`<base>.<N>.<p>`) reads whole in both engines, merged by its number maps, or one member with `piece=` ([Exodus](./formats/exodus.md#nemesis-families)). Still open: writing a family from `partition:part`, and a read of a SEACAS `decomp` family against its serial file. **S**
   - **2.3.8.3 CGNS and MED one file per rank.** Only with a file in hand: neither has one convention for it.
+- **Blocker.** Refactoring Elmer (`elm_read_parts`) and MFEM (`mf_read_parallel`) onto `merge_by_global_id` (2.3.8.1) is a larger parser restructure that must preserve exact output hashes (`tools/bench_ops.sh --hash`); 2.3.8.2 needs a SEACAS `decomp` 4-rank fixture + `exodiff` to validate written Nemesis communication maps (`node_cmap_*`, `elem_cmap_*`) and global maps; 2.3.8.3 is gated on a real multi-rank CGNS or MED file in hand because neither format standardises one-file-per-rank naming.
 - **Done when.** A four-rank set from SEACAS `decomp` reads equal, after sorting by global id, to the serial file it was cut from.
 
 #### 2.3.9 Smaller losses, one fix each
@@ -242,6 +254,7 @@ Reopened from the MPI [non-goal](#non-goals-and-decisions-taken), which stays as
 Each is the parity decision's "unwritten feature" if the format can hold it; where it cannot, the page says so and the item closes. **S each**
 
 - **2.3.9.8 glTF extensions and compression.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features` and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; see [glTF](./formats/gltf.md#reading)); writing them waits for a consumer. Left: linking Draco/meshopt in the wheels. Specifications†: the Khronos glTF registry. **S**
+  - **Blocker.** Linking static `libdraco` and `libmeshoptimizer` into the published manylinux/macOS/Windows wheels requires wheel-workflow build-matrix updates in `.github/workflows/wheels.yml` (cross-platform static builds + `THIRD_PARTY_NOTICES.md` licence entries) and wheel-size verification; writing Draco/meshopt buffers is gated on user demand.
 
 #### 2.3.10 MOAB H5M sets, element tags and DAGMC conventions
 
@@ -251,32 +264,35 @@ Neutronics, fusion and multiphysics workflows (OpenMC / DAGMC, MCNP, Shift, MOAB
 - **Reuse.** `h5::` helpers (`detail/hdf5_util.hpp`), `write_tag_dataset` (`h5m.cpp` line 97), and the [node-ordering registry](./node_ordering.md) for quadratic MOAB types (`Tri6`, `Quad8`/`9`, `Tet10`, `Hex20`/`27`, `Prism15`, `Pyramid13`).
 - **Steps.**
   - **2.3.10.2 Entity sets and DAGMC metadata: remaining.** Sets are read as regions in both engines (DAGMC geometry sets by `CATEGORY`, groups by `NAME`, Cubit-style material, Neumann and Dirichlet sets; checked against OpenMC's DAGMC regression models). Still open: writing the regions back as sets with their tags (`tstt/sets/{list,contents,children,parents}`, sparse `CATEGORY`/`NAME`, the parent and child links of a volume), the volume senses (`GEOM_SENSE_2`), and the hierarchy, as `/` [region paths](./regions.md#nested-groups). **M**
+- **Blocker.** Writing `tstt/sets/{list,contents,children,parents}`, sparse `CATEGORY`/`NAME` tags, and `GEOM_SENSE_2` requires MOAB's `mbsize` (or OpenMC/DAGMC) to validate the generated HDF5 handle table and parent/child set links against MOAB's own reader.
 - **Done when.** A DAGMC `.h5m` volume/surface model round-trips its material/boundary sets in both engines, and MOAB's `mbsize`† reports the same entity, tag and set counts on the written file.
 
 ### 2.4 New formats {#new-formats}
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-What remains below needs something not yet at hand: a decoder library (LAZ: LASzip or laz-perf; E57: libE57Format; NanoVDB: its header and a licence check), a vendor-written file (Fluent CFF, ADCIRC, TELEMAC, Delft3D-FM, NASA TMR), or a viewer to open the result (PrusaSlicer, Blender).
+What remains below needs either a design decision (2.4.7 NanoVDB `.nvdb` vs. full OpenVDB `.vdb` provider add-on), an upstream vendor/solver file not yet committed (Fluent CFF `room.cas`/`.dat`/`.cas.h5`, NASA TMR `.p3dfmt`, Delft3D-FM `_map.nc`, ADCIRC quarter-annular case, TELEMAC `r2d_*.slf`, PyFR/Nek5000 upstream examples), or an external viewer/validator (PrusaSlicer, Blender, `gltf-validator`, `pyfr export`, `vtkNek5000Reader`).
 
 #### 2.4.1 Fluent case and data
 
 - **Why.** The `.msh` mesh is read ([`ansys`](./formats/ansys.md)), but not a `.cas`/`.dat` pair nor the HDF5 `.cas.h5`/`.dat.h5` (CFF) Fluent 2020 and later write by default: a Fluent user cannot bring a solution to meshio++ without exporting it first. Consumer: Fluent → ParaView, OpenFOAM or a training set.
 - **Reuse.** `ansys.cpp`: `struct FluentReader` (line 133: bracket depth, hex header groups, binary bodies), `read_ansys` (line 347: section index split into the binary-width prefix `20`/`30` and the core id; cores 10, 12 and 13 are nodes, cells and faces; 39 and 45 zone names), `fluent_hex` (284), `fluent_face_rows` (324); the twin's `_Reader` (`ansys/_ansys.py` line 53). HDF5 through `detail/hdf5_util.hpp`.
+- **Blocker.** Both 2.4.1.2 (legacy `.dat` verification against `vtkFLUENTReader`) and 2.4.1.3 (CFF `.cas.h5`/`.dat.h5` reader against `vtkFLUENTCFFReader`) require VTK's `Testing/Data` `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` fixtures and a VTK build to cross-check field ranges; 2.4.1.4 CFF writing additionally requires licensed Ansys Fluent to validate written `.cas.h5` files.
 - **Steps.**
   - **2.4.1.2 Legacy `.dat`: verify.** Sections 300, 2300 and 3300 become cell data by cell and boundary-face id (`data=`, or the `.dat` beside a `.cas`) in both engines, from hand-built files. Still open: read VTK's `room.cas`/`room.dat` to the ranges `vtkFLUENTReader` reports, and the full sub-section name table. **S**
   - **2.4.1.3 CFF `.cas.h5`/`.dat.h5`.** Undocumented; the open descriptions are VTK's `vtkFLUENTCFFReader` (`BSD-3-Clause`) and PyFluent's file readers (`MIT`): read the layout from them, not their code paths verbatim, and credit both in `THIRD_PARTY_NOTICES.md` only if code is taken. `/meshes/1/{nodes,faces,cells}` and `/results/1/phase-1/{cells,faces}/<field>/1`. A new format name (`fluent_h5`), gated on HDF5 as `cgns` is. **M**
   - **2.4.1.4 Writing.** The parity decision asks for it: a case the reader returns is written back as legacy `.cas`/`.dat` (the `.msh` writer plus the data sections); CFF write only if Fluent is at hand to open it, otherwise a `READ_ONLY` conformance entry with that reason and an item in 2.2.
-- **Fixtures.** Fluent tutorial cases are not redistributable; VTK's `Testing/Data` has small `.cas`/`.dat` and `.cas.h5` files (BSD): take those with their README.
+- **Fixtures.** Fluent tutorial cases are not redistributable; VTK's `Testing/Data` has small `.cas`/`.dat` and `.cas.h5` files (`BSD-3-Clause`): take those with their README.
 - **Done when.** VTK's `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` read to the cell counts and field ranges `vtkFLUENTReader` and `vtkFLUENTCFFReader` report. **M** (legacy), **M** (CFF)
 
 #### 2.4.2 PLOT3D: verify
 
-Read and written in both engines ([PLOT3D](./formats/plot3d.md)): the variant inferred from the size, `.q` and `.f` files, unformatted double-precision writing. Still open: read a NASA TMR multi-block `.p3dfmt` grid to its documented block dimensions and write it back byte-equal. **XS**
+Read and written in both engines ([PLOT3D](./formats/plot3d.md)): the variant inferred from the size, `.q` and `.f` files, unformatted double-precision writing. **Blocker:** requires fetching a NASA Turbulence Modeling Resource (TMR) multi-block `.p3dfmt` grid fixture to verify block dimensions and byte-equal round-trip. **XS**
 
 #### 2.4.3 Coastal and ocean meshes
 
 - **Why.** Triangles and mixed polygons with nodal fields and a timeline, all of which the model holds. Consumer: a hydrodynamic run → ParaView, QGIS's mesh layer or a surrogate's training set.
+- **Blocker.** All three formats read and write in both engines (including multi-step `SeriesWriter` / `write_sequence` for `ugrid_nc` and `selafin`, and shared `meshio:unit:*` for `selafin`); what remains is external-fixture verification against upstream solver outputs (Delft3D-FM `_map.nc`, ADCIRC quarter-annular case, TELEMAC `r2d_*.slf` — note TELEMAC's examples are GPL and must not be committed).
 - **Steps.**
   - **2.4.3.2 UGRID-conventions NetCDF: verify.** `ugrid_nc` reads and writes 1-D, 2-D, and 3-D volume topologies, preserves CRS (`field_data["meshio:crs"]` ↔ CF `grid_mapping`), and supports multi-step time-series writing (`SeriesWriter` / `UgridNcSeriesWriter` / `write_sequence`) in both engines ([UGRID NetCDF](./formats/ugrid_nc.md), checked against xugrid). Still open: a Delft3D-FM `_map.nc` read. **XS**
   - **2.4.3.3 ADCIRC: verify.** `adcirc` reads `fort.14` (boundaries as tagged point regions with their order kept) and `fort.63`/`fort.64` results as steps, and writes the grid, in both engines ([ADCIRC](./formats/adcirc.md)). Still open: read an ADCIRC example case, the NetCDF output forms (through 2.4.3.2 where they follow CF), and the barrier columns. **XS**
@@ -286,29 +302,30 @@ Read and written in both engines ([PLOT3D](./formats/plot3d.md)): the variant in
 
 #### 2.4.4 Neuroimaging surfaces: remaining
 
-[GIFTI](./formats/gifti.md) and [FreeSurfer](./formats/freesurfer.md) surfaces are read and written in both engines, with curv and annot overlays read; nibabel reads what meshio++ writes and the reverse. Writing curv and annot files is the one piece left, for when a user asks.
+[GIFTI](./formats/gifti.md) and [FreeSurfer](./formats/freesurfer.md) surfaces are read and written in both engines, with curv and annot overlays read; nibabel reads what meshio++ writes and the reverse. Writing curv and annot files is the one piece left, gated on user demand.
 
 #### 2.4.5 3MF: verify
 
-Read and written in both engines ([3MF](./formats/3mf.md)), checked against lib3mf both ways. Still open: open a written file in PrusaSlicer, and read the consortium's core sample files. **XS**
+Read and written in both engines ([3MF](./formats/3mf.md)), checked against lib3mf both ways. **Blocker:** requires GUI/CLI check in PrusaSlicer and the 3MF Consortium's core sample suite. **XS**
 
 #### 2.4.7 OpenVDB, through NanoVDB
 
 Reopened: [`compute_sdf`](./sdf.md), [`voxelize`](./voxelize.md) and [`octree`](./octree.md) produce the sparse level sets and fog volumes it stores, and physics-ML pipelines and Blender consume them. **M, design pass first**
 
 - **State today.** `compute_sdf` returns a hexahedral lattice mesh with `sdf:distance` point data and the lattice in `field_data` (`sdf:origin`, `sdf:spacing`, `sdf:dims`; `operations/sdf.hpp` lines 252–256), dense or as a 1-irregular octree (`SdfStructure`); `LatticeSpec` and `lattice_from_mesh` are in `detail/grid_lattice.hpp`.
-- **Decisions to take first.** (1) OpenVDB / NanoVDB re-licensed from MPL-2.0 to `Apache-2.0` starting with OpenVDB 12.0.0 (Oct 2024, `AcademySoftwareFoundation/openvdb`). Decide whether NanoVDB's self-contained header reads and writes `.nvdb` only (which viewers and Blender's importer need to be checked for) or whether `.vdb` proper is required, which means the OpenVDB library and its dependencies (then a provider add-on, not the core). (2) The shape on the meshio++ side: recommended, an export of a lattice array (a narrow band of `sdf:distance`, or `voxelize`'s occupancy) and an import to a lattice mesh, registered as a format `nvdb` whose writer refuses a mesh that is not a lattice by name, as `vti` does.
+- **Blocker / decisions to take first.** (1) OpenVDB / NanoVDB re-licensed from MPL-2.0 to `Apache-2.0` starting with OpenVDB 12.0.0 (Oct 2024, `AcademySoftwareFoundation/openvdb`), so licensing is clear. Decide whether to ship a core header-only NanoVDB `.nvdb` format (self-contained, zero extra shared-library dependencies, works in WASM and wheels, reads/writes `.nvdb` only) OR a full OpenVDB `.vdb` provider add-on (`meshioplusplus-openvdb`, needed if Blender's native `.vdb` importer must open it directly without `nanovdb_convert`). (2) The shape on the meshio++ side: recommended, an export of a lattice array (a narrow band of `sdf:distance`, or `voxelize`'s occupancy) and an import to a lattice mesh, registered as a format `nvdb` whose writer refuses a mesh that is not a lattice by name, as `vti` does.
 - **Done when.** Blender or `nanovdb_viewer` opens a narrow-band level set written from `compute_sdf`'s output.
 
 #### 2.4.8 Materials and textures: remaining
 
-A texture travels as `field_data["texture:png"]` through glTF (embedded as `baseColorTexture`, read back from the first image) and OBJ (`usemtl` groups as regions, `.mtl` `Kd` and `map_Kd`), and [`bake_texture`](./bake_texture.md) makes one from a field (core, Python, C API, Fortran, Julia, R, Octave/MATLAB, WASM, pipeline, both CLIs, MCP), all in both engines. Still open: a `gltf-validator` and Blender check of a baked `.glb`. **XS**
+A texture travels as `field_data["texture:png"]` through glTF (embedded as `baseColorTexture`, read back from the first image) and OBJ (`usemtl` groups as regions, `.mtl` `Kd` and `map_Kd`), and [`bake_texture`](./bake_texture.md) makes one from a field (core, Python, C API, Fortran, Julia, R, Octave/MATLAB, WASM, pipeline, both CLIs, MCP), all in both engines. **Blocker:** requires external `gltf-validator` and Blender check of a baked `.glb`. **XS**
 
 #### 2.4.9 High-order spectral-element and flux-reconstruction formats (PyFR and Nek5000/NekRS)
 
 High-order CFD communities run PyFR and Nek5000/NekRS and convert meshes and solutions to and from Gmsh, CGNS, Exodus, ParaView and physics-ML training sets; meshio++ already has arbitrary-order Lagrange cells, `detail/hdf5_util.hpp`, `detail/byteswap.hpp` and multi-step sequence readers, so both fit naturally. *Verify first* against current release files from both solvers' public examples (`BSD-3-Clause`). **M each**
 
 - **Reuse.** `h5::` helpers (`detail/hdf5_util.hpp`) for PyFR; `detail/byteswap.hpp`, `detail/parse_guard.hpp` and `detail/reference_element.hpp` (3.4.3 moves it to `detail/reference_element.hpp`) for high-order node ordering and Gauss–Lobatto–Legendre (GLL) to Lagrange mapping; `RegionKind::Side` for boundary patches.
+- **Blocker.** Both readers and writers are implemented in both engines (`pyfr.cpp` / `pyfr/_pyfr.py` and `nek5000.cpp` / `nek5000/_nek5000.py`); what remains is cross-checking against upstream `pyfr export` (requires PyFR installed) and `vtkNek5000Reader` (requires VTK/ParaView) on upstream solver example cases.
 - **Steps.**
   - **2.4.9.1 PyFR `.pyfrm` and `.pyfrs`: verify.** Both engines read and write `.pyfrm` (`spt_<type>_p<n>` linear and high-order shape points, `bcon_<name>_p<n>` as `RegionKind::Side`) and read companion `.pyfrs` solutions (`soln_<type>_p<n>` and `stats` `fields`/`tcurr`), gated on `MESHIOPLUSPLUS_WITH_HDF5` / `h5py` ([PyFR](./formats/pyfr.md)). Still open: cross-check against `pyfr export` on upstream PyFR example cases. **XS**
   - **2.4.9.2 Nek5000 / NekRS `.re2` and `.fld`: verify.** Both engines read binary `.re2` (`#v002`/`#v004`, automatic endianness via `6.54321`, curved-side count, BCs as `RegionKind::Side`), read `#std` `.fld`/`.f00001` spectral-element fields (2-D/3-D GLL grids mapped to VTK Lagrange quad/hex via `detail/reference_element.hpp`, velocity/pressure/temperature/scalars, `meshio:time`), and write `#v002` `.re2` meshes with no external library ([Nek5000](./formats/nek5000.md)). Still open: cross-check against upstream Nek5000/NekRS example cases and `vtkNek5000Reader`. **XS**
