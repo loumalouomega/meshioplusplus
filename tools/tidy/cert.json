@@ -76,7 +76,6 @@
 {"file":"src/cpp/src/formats/nastran.cpp","line":688,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
 {"file":"src/cpp/src/formats/nastran.cpp","line":690,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
 {"file":"src/cpp/src/formats/nastran.cpp","line":693,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
-{"file":"src/cpp/src/formats/nastran_op2.cpp","line":70,"check":"cert-err58-cpp","message":"initialization of 'kOp2Who' with static storage duration may throw an exception that cannot be caught"},
 {"file":"src/cpp/src/formats/svg.cpp","line":51,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
 {"file":"src/cpp/src/formats/tecplot.cpp","line":3441,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
 {"file":"src/cpp/src/formats/unv.cpp","line":1794,"check":"cert-err33-c","message":"the value returned by this function should not be disregarded; neglecting it may lead to errors"},
