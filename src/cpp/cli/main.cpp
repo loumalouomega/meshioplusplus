@@ -19,7 +19,6 @@
 
 using namespace meshioplusplus::cli_verbs;
 
-
 // The verb dispatch: `kUnknownVerb` when @p rCmd names no verb.
 constexpr int kUnknownVerb = -0x7fff;
 int cmd_completion(const std::vector<std::string>& rArgs);
@@ -34,7 +33,8 @@ struct CliVerb {
     int (*mRun)(const std::vector<std::string>&);
 };
 
-const CliVerb kCliVerbs[] = {  // NOLINT(cert-err58-cpp): static CLI verb table
+const CliVerb kCliVerbs[] = {
+    // NOLINT(cert-err58-cpp): static CLI verb table
     {"convert", "c",
      "  convert (c)             Convert between mesh formats\n"
      "                            --points-only / --arrays a,b narrow what is read\n"

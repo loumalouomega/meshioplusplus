@@ -66,7 +66,6 @@
 #include "../detail/hash_utils.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-
 namespace meshioplusplus::detail::mfem_detail {
 
 struct MfGeom {

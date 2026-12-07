@@ -299,9 +299,9 @@ enum Op2wProp {
     kOp2wPcompg
 };
 
-constexpr const char* kOp2wPropNames[] = {"PROD", "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
-                                          "PVISC", "PMASS",  "PBAR",   "PBEAM",  "PBUSH", "PGAP",
-                                          "PSHEAR", "PCOMP", "PBARL",  "PBEAML", "PCOMPG"};
+constexpr const char* kOp2wPropNames[] = {"PROD",   "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
+                                          "PVISC",  "PMASS",  "PBAR",   "PBEAM",  "PBUSH", "PGAP",
+                                          "PSHEAR", "PCOMP",  "PBARL",  "PBEAML", "PCOMPG"};
 constexpr int kOp2wHexa20[20] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
                                  10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
 constexpr int kOp2wPenta15[15] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11};
@@ -440,7 +440,6 @@ std::optional<Op2ElementLayout> op2_element_layout(Op2Family Family, std::int64_
 void op2w_marker(std::string& rOut, std::int32_t V);
 std::string op2w_table(const std::string& rName, const std::vector<std::string>& rRecords);
 std::string op2w_file_header();
-void op2w_vector_to_local(const Op2wCord& rC, const double* pPoint, const double* pV,
-                          double* pOut);
+void op2w_vector_to_local(const Op2wCord& rC, const double* pPoint, const double* pV, double* pOut);
 
 }  // namespace meshioplusplus::detail::op2_detail

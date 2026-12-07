@@ -406,7 +406,8 @@ void pvs_write(const PvsKind& rKind, const std::string& rPath, const Mesh& rMesh
 
     if (boxes.size() >= 2) {
         const PvsExtent whole{0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]};
-        const std::vector<std::string> names = pidx::piece_names(stem, boxes.size(), rKind.mPieceExt);
+        const std::vector<std::string> names =
+            pidx::piece_names(stem, boxes.size(), rKind.mPieceExt);
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const fs::path p = piece_dir / names[i];
             const Mesh sub = pvs_extract_box(rMesh, boxes[i], whole);

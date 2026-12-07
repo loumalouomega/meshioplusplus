@@ -1629,5 +1629,4 @@ int cmd_tui(const std::vector<std::string>& rArgs) {
     return report.mExit;
 }
 
-
 }  // namespace meshioplusplus::cli_verbs

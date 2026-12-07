@@ -410,8 +410,7 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
                     throw ReadError("meshio++: las: an extended VLR header runs past end of file");
                 const std::uint64_t elen = las_get<std::uint64_t>(d, eat + 20);
                 if (elen > d.size() - (eat + 60))
-                    throw ReadError(
-                        "meshio++: las: an extended VLR payload runs past end of file");
+                    throw ReadError("meshio++: las: an extended VLR payload runs past end of file");
                 eat += 60U + static_cast<std::size_t>(elen);
             }
             evlrs = d.substr(static_cast<std::size_t>(evlr_off),

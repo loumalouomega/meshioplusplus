@@ -34,7 +34,6 @@
 #include <vector>
 #include <unordered_set>
 
-
 // Project includes
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/detail/length_unit.hpp"

@@ -470,5 +470,4 @@ meshioplusplus::CadReadOptions cli_cad_read_options(const cli_parsed& rP) {
     return cad;
 }
 
-
 }  // namespace meshioplusplus::cli_verbs

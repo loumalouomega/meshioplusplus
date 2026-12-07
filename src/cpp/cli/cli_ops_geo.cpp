@@ -140,8 +140,10 @@ int cmd_register(const std::vector<std::string>& rArgs) {
     char line[160];
     for (int row = 0; row < 4; ++row) {
         meshioplusplus::detail::snprintf_c(line, sizeof(line), "%14.9g %14.9g %14.9g %14.9g\n",
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4], r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2], r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
         std::cout << line;
     }
     meshioplusplus::detail::snprintf_c(line, sizeof(line),
@@ -223,8 +225,10 @@ int cmd_register_landmarks(const std::vector<std::string>& rArgs) {
     char line[160];
     for (int row = 0; row < 4; ++row) {
         meshioplusplus::detail::snprintf_c(line, sizeof(line), "%14.9g %14.9g %14.9g %14.9g\n",
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4], r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2], r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
         std::cout << line;
     }
     meshioplusplus::detail::snprintf_c(line, sizeof(line), "rms %.9g over %zu pair(s)\n", r.mRms,
@@ -483,8 +487,10 @@ int cmd_cast_rays(const std::vector<std::string>& rArgs) {
         for (std::size_t i = 0; i < r.mHit.size(); ++i) {
             if (!r.mHit[i])
                 continue;
-            xyz.insert(xyz.end(), r.mPoint.begin() + static_cast<std::ptrdiff_t>(3 * i), r.mPoint.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
-            normal.insert(normal.end(), r.mNormal.begin() + static_cast<std::ptrdiff_t>(3 * i), r.mNormal.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
+            xyz.insert(xyz.end(), r.mPoint.begin() + static_cast<std::ptrdiff_t>(3 * i),
+                       r.mPoint.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
+            normal.insert(normal.end(), r.mNormal.begin() + static_cast<std::ptrdiff_t>(3 * i),
+                          r.mNormal.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
             distance.push_back(r.mDistance[i]);
             index.push_back(static_cast<std::int64_t>(i));
             cell.push_back(r.mCell[i]);
@@ -526,9 +532,12 @@ int cmd_locate(const std::vector<std::string>& rArgs) {
     for (std::size_t i = 0; i < r.mCell.size(); ++i) {
         if (r.mCell[i] < 0)
             continue;
-        xyz.insert(xyz.end(), xyz_in.begin() + static_cast<std::ptrdiff_t>(3 * i), xyz_in.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
-        bary.insert(bary.end(), r.mBarycentric.begin() + static_cast<std::ptrdiff_t>(4 * i), r.mBarycentric.begin() + static_cast<std::ptrdiff_t>(4 * i + 4));
-        nodes.insert(nodes.end(), r.mNodes.begin() + static_cast<std::ptrdiff_t>(4 * i), r.mNodes.begin() + static_cast<std::ptrdiff_t>(4 * i + 4));
+        xyz.insert(xyz.end(), xyz_in.begin() + static_cast<std::ptrdiff_t>(3 * i),
+                   xyz_in.begin() + static_cast<std::ptrdiff_t>(3 * i + 3));
+        bary.insert(bary.end(), r.mBarycentric.begin() + static_cast<std::ptrdiff_t>(4 * i),
+                    r.mBarycentric.begin() + static_cast<std::ptrdiff_t>(4 * i + 4));
+        nodes.insert(nodes.end(), r.mNodes.begin() + static_cast<std::ptrdiff_t>(4 * i),
+                     r.mNodes.begin() + static_cast<std::ptrdiff_t>(4 * i + 4));
         cell.push_back(r.mCell[i]);
         index.push_back(static_cast<std::int64_t>(i));
     }

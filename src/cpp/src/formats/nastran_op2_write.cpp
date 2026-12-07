@@ -170,14 +170,10 @@ std::string op2w_file_header() {
 
 // The property cards' names, in the order of `Op2wProp`.
 
-
-
 // In card-name order: the order of the GEOM2 records.
 
 /// The columns of a row's card fields: a CONM1's 21 mass terms are the widest.
 constexpr std::size_t kOp2wBarWidth = 21;
-
-
 
 Op2wValues op2w_property_values(const Mesh& rMesh) {
     return detail::nastran_property_values(rMesh, op2w_value_cards(), kOp2Who);
@@ -591,7 +587,6 @@ std::string op2w_pcompg_row(std::int64_t Pid,
     return out;
 }
 
-
 Op2wModel::Op2wModel(const Mesh& rMesh) {
     mSignature = detail::nastran_signature(rMesh);
     mValues = op2w_property_values(rMesh);
@@ -717,8 +712,8 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
         blk.mBar.assign(blk.mCount * kOp2wBarWidth, 0.0);
         const auto read_field = [&](const char* pName, std::initializer_list<std::size_t> Cards,
                                     std::size_t Lo, std::size_t Width) {
-            detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kOp2wBarWidth,
-                                       kOp2Who, blk);
+            detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kOp2wBarWidth, kOp2Who,
+                                       blk);
         };
         // A CBAR and a CBEAM share the orientation, G0, pin and offset fields.
         read_field("nastran:x", {cbar, cbeam, cbush, cgap}, 0, 3);
@@ -785,15 +780,14 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
     replace(mPbeaml, "TYPE", kOp2wPbeaml, {kOp2wPbeam});
     replace(mPcompg, "PLY", kOp2wPcompg, {kOp2wPshell, kOp2wPcomp});
     std::map<std::int64_t, int> used;
-    for (const int prop :
-         {kOp2wPshell, kOp2wPsolid, kOp2wProd, kOp2wPtube, kOp2wPbar, kOp2wPelas, kOp2wPdamp,
-          kOp2wPcomp, kOp2wPbeam, kOp2wPbush, kOp2wPvisc, kOp2wPshear, kOp2wPgap, kOp2wPmass,
-          kOp2wPbarl, kOp2wPbeaml, kOp2wPcompg})
+    for (const int prop : {kOp2wPshell, kOp2wPsolid, kOp2wProd, kOp2wPtube, kOp2wPbar, kOp2wPelas,
+                           kOp2wPdamp, kOp2wPcomp, kOp2wPbeam, kOp2wPbush, kOp2wPvisc, kOp2wPshear,
+                           kOp2wPgap, kOp2wPmass, kOp2wPbarl, kOp2wPbeaml, kOp2wPcompg})
         for (const std::int64_t p : mProps[prop]) {
             const auto it = used.find(p);
             if (it != used.end())
-                op2w_fail("property id " + std::to_string(p) + " is used by " +
-                          names[it->second] + " and " + names[prop] +
+                op2w_fail("property id " + std::to_string(p) + " is used by " + names[it->second] +
+                          " and " + names[prop] +
                           " elements: shells, solids and rods need ids of their own");
             used[p] = prop;
         }
@@ -802,7 +796,6 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
             op2w_fail("property ids must be positive");
     MaterialCards();  // refuses a material id given as two cards
 }
-
 
 /// The `(points, 3)` basic vectors in @p rValues, rotated in place into each point's
 /// output system CD.
@@ -852,9 +845,8 @@ std::string Op2wModel::Geom1() const {
     std::string rows;
     std::vector<std::size_t> order(mNpoints);  // GEOM1 holds the GRIDs by id
     std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(), [this](std::size_t A, std::size_t B) {
-        return mNodeIds[A] < mNodeIds[B];
-    });
+    std::stable_sort(order.begin(), order.end(),
+                     [this](std::size_t A, std::size_t B) { return mNodeIds[A] < mNodeIds[B]; });
     for (const std::size_t i : order) {
         Op2wRowBuf w(8);
         w.I(0, mNodeIds[i]);
@@ -1171,8 +1163,8 @@ std::string Op2wModel::Mpt() const {
         std::int32_t mK1, mK2, mK3;
         std::size_t mSize;
     } materials[] = {{"MAT1", 103, 1, 77, 12},    {"MAT2", 203, 2, 78, 17},
-                      {"MAT4", 2103, 21, 234, 11}, {"MAT5", 2203, 22, 235, 10},
-                      {"MAT8", 2503, 25, 288, 19}, {"MAT9", 2603, 26, 300, 35}};
+                     {"MAT4", 2103, 21, 234, 11}, {"MAT5", 2203, 22, 235, 10},
+                     {"MAT8", 2503, 25, 288, 19}, {"MAT9", 2603, 26, 300, 35}};
     std::vector<std::string> records;
     for (const auto& k : materials) {
         std::string rows;
@@ -1203,6 +1195,5 @@ std::string Op2wModel::Mpt() const {
     records.push_back(op2w_key(65535, 65535, 65535));
     return op2w_table("MPT", records);
 }
-
 
 }  // namespace meshioplusplus::detail::op2_detail

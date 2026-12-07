@@ -1830,5 +1830,4 @@ void OpenFoamSeriesWriter::Finalize() {
         throw WriteError("OpenFOAM: series: no step was written");
 }
 
-
 }  // namespace meshioplusplus

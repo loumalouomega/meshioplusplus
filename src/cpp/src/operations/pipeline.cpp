@@ -35,7 +35,6 @@
 #include <vector>
 #include <unordered_set>
 
-
 // Project includes
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/detail/length_unit.hpp"
@@ -982,14 +981,13 @@ Mesh pipe_apply_model_step(const PipelineStep& rStep, PipelineReport& rReport, P
     } else if (rModel.mBrep) {
         out = iga_sample(*rModel.mBrep, so);
     }
-    const std::size_t num_patches = rModel.mNurbs   ? rModel.mNurbs->mPatches.size()
+    const std::size_t num_patches = rModel.mNurbs  ? rModel.mNurbs->mPatches.size()
                                     : rModel.mBrep ? rModel.mBrep->mPatches.size()
                                                    : 0;
-    pipe_push_step(
-        rReport, rStep,
-        {{"NumPatches", static_cast<double>(num_patches)},
-         {"NumPoints", static_cast<double>(out.NumPoints())},
-         {"NumCells", static_cast<double>(pipe_total_cells(out))}});
+    pipe_push_step(rReport, rStep,
+                   {{"NumPatches", static_cast<double>(num_patches)},
+                    {"NumPoints", static_cast<double>(out.NumPoints())},
+                    {"NumCells", static_cast<double>(pipe_total_cells(out))}});
     return out;
 }
 
@@ -1036,7 +1034,6 @@ void validate_pipeline_step(const PipelineStep& rStep) {
     }
 }
 
-
 namespace {
 
 /// The body of `apply_pipeline_step`; @p pModel is the run's model when the
@@ -1047,11 +1044,10 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
 
     if (pipe_is_model_step(op)) {
         if (!pModel)
-            throw std::invalid_argument(
-                detail::pipe_err(
-                    rStep,
-                    "needs the CAD model a pipeline's Input reads, which only a whole run "
-                    "carries (run_pipeline), not a step applied on its own"));
+            throw std::invalid_argument(detail::pipe_err(
+                rStep,
+                "needs the CAD model a pipeline's Input reads, which only a whole run "
+                "carries (run_pipeline), not a step applied on its own"));
         return pipe_apply_model_step(rStep, rReport, *pModel);
     }
 
@@ -1093,7 +1089,6 @@ std::vector<std::pair<std::string, std::vector<std::string>>> pipeline_v2_op_tab
                 keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
     return table;
 }
-
 
 namespace detail {
 
@@ -1359,18 +1354,21 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
             } else {
                 PartitionOptions options;
                 options.mNParts = static_cast<int>(detail::pipe_number(step, "Nparts", 2));
-                options.mMethod = partition_method_from_name(detail::pipe_text(step, "Method", "auto"));
+                options.mMethod =
+                    partition_method_from_name(detail::pipe_text(step, "Method", "auto"));
                 options.mMode = partition_mode_from_name(detail::pipe_text(step, "Mode", "eco"));
                 options.mImbalance = detail::pipe_number(step, "Imbalance", 0.03);
                 options.mSeed = static_cast<int>(detail::pipe_number(step, "Seed", 0));
                 options.mWeightsKey = detail::pipe_text(step, "WeightsKey", "");
                 options.mRecordIds = detail::pipe_flag(step, "RecordIds", false);
-                options.mGhostLayers = static_cast<int>(detail::pipe_number(step, "GhostLayers", 0));
+                options.mGhostLayers =
+                    static_cast<int>(detail::pipe_number(step, "GhostLayers", 0));
                 auto result = partition(mesh, options);
                 for (auto& piece : result.mPieces)
                     pieces.emplace_back(std::to_string(piece.mPartId), std::move(piece.mMesh));
             }
-            detail::pipe_push_step(report, step, {{"NumPieces", static_cast<double>(pieces.size())}});
+            detail::pipe_push_step(report, step,
+                                   {{"NumPieces", static_cast<double>(pieces.size())}});
             pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition");
             return report;
         }
@@ -1467,6 +1465,5 @@ MmapMode pipeline_mmap_from_name(const std::string& rName) {
         "'on' or 'off', not '" +
         rName + "'");
 }
-
 
 }  // namespace meshioplusplus

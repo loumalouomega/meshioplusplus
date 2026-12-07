@@ -77,7 +77,6 @@ namespace detail::mfem_detail {
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {
         case 1:
@@ -100,12 +99,12 @@ lagrange::Shape mf_shape(int Geom) {
 
 const char* mf_lagrange_type(int Geom) {
     static const char* const types[] = {"vertex",
-                                         "VTK_LAGRANGE_CURVE",
-                                         "VTK_LAGRANGE_TRIANGLE",
-                                         "VTK_LAGRANGE_QUADRILATERAL",
-                                         "VTK_LAGRANGE_TETRAHEDRON",
-                                         "VTK_LAGRANGE_HEXAHEDRON",
-                                         "VTK_LAGRANGE_WEDGE"};
+                                        "VTK_LAGRANGE_CURVE",
+                                        "VTK_LAGRANGE_TRIANGLE",
+                                        "VTK_LAGRANGE_QUADRILATERAL",
+                                        "VTK_LAGRANGE_TETRAHEDRON",
+                                        "VTK_LAGRANGE_HEXAHEDRON",
+                                        "VTK_LAGRANGE_WEDGE"};
     return types[Geom];
 }
 
@@ -115,9 +114,9 @@ MfPos mf_ref_vertex(int Geom, std::size_t K) {
     static const MfPos quad_types[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
     static const MfPos tet_types[4] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     static const MfPos hex_types[8] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
-                                  {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+                                       {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
     static const MfPos wedge_types[6] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
-                                    {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
+                                         {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
     switch (Geom) {
         case 1:
             return line_types[K];
@@ -349,7 +348,7 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
                 // LagrangeHexFiniteElement(3): the eight interior nodes go
                 // round each layer like the corners do.
                 static const int cubic_types[8][3] = {{1, 1, 1}, {2, 1, 1}, {2, 2, 1}, {1, 2, 1},
-                                                 {1, 1, 2}, {2, 1, 2}, {2, 2, 2}, {1, 2, 2}};
+                                                      {1, 1, 2}, {2, 1, 2}, {2, 2, 2}, {1, 2, 2}};
                 for (const auto& c : cubic_types)
                     add({cpq(c[0]), cpq(c[1]), cpq(c[2])});
             } else {
@@ -1900,7 +1899,6 @@ Mesh mf_read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>&
     return mesh;
 }
 
-
 }  // namespace detail::mfem_detail
 
 using namespace detail::mfem_detail;
@@ -1929,6 +1927,5 @@ Mesh read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>& rG
 // ===========================================================================
 // Writer
 // ===========================================================================
-
 
 }  // namespace meshioplusplus

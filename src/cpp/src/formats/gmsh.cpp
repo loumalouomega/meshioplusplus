@@ -1274,8 +1274,8 @@ void gmsh_add_element_node_data(Mesh& rMesh,
             }
             if (raw.mComponents > 0 && block_width > 0 &&
                 block_width % static_cast<std::size_t>(raw.mComponents) == 0)
-                max_nodes = std::max(max_nodes,
-                                     block_width / static_cast<std::size_t>(raw.mComponents));
+                max_nodes =
+                    std::max(max_nodes, block_width / static_cast<std::size_t>(raw.mComponents));
             NDArray blk(DType::Float64, {b.mCount, block_width});
             double* bp = blk.As<double>();
             // Through a plain reference: GCC 11 reads `raw.mData.As<double>()` on a

@@ -315,8 +315,10 @@ int cmd_align_datums(const std::vector<std::string>& rArgs) {
     char line[256];
     for (int row = 0; row < 4; ++row) {
         meshioplusplus::detail::snprintf_c(line, sizeof(line), "%.17g %.17g %.17g %.17g\n",
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4], r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
-                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2], r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 1],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 2],
+                                           r.mMatrix[static_cast<std::size_t>(row) * 4 + 3]);
         std::cout << line;
     }
     return 0;
@@ -1729,6 +1731,5 @@ int cmd_refine(const std::vector<std::string>& rArgs) {
     write_mesh_cli(p.positionals[1], result.mMesh, opt_value(p, "output-format"));
     return 0;
 }
-
 
 }  // namespace meshioplusplus::cli_verbs

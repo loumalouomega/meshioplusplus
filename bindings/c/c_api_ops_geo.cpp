@@ -2255,5 +2255,4 @@ static_assert(offsetof(mio_project_to_cad_report, max_move) == 56,
 static_assert(offsetof(mio_project_to_cad_report, num_on_curves) == 64,
               "mio_project_to_cad_report layout");
 
-
 }  // extern "C"

@@ -411,7 +411,6 @@ struct mio_iga_evaluation {
     bool mFace = false;
 };
 
-
 namespace meshioplusplus::capi {
 
 using meshioplusplus::DType;
@@ -432,8 +431,6 @@ static_assert(static_cast<int>(meshioplusplus::CellType::Custom) ==
 #ifndef MIO_VERSION_STRING
 #define MIO_VERSION_STRING "unknown"
 #endif
-
-
 
 std::string& capi_last_error();
 mio_status fail(mio_status code, std::string msg);
@@ -673,8 +670,6 @@ mio_status add_named_array(mio_mesh* pMesh, const char* pName, mio_dtype dtype, 
     add(std::move(arr));
     return MIO_OK;
 }
-
-
 
 // Cross-unit helpers (promoted from anonymous namespaces during 3.24.1 split)
 struct CapiLoopLast {

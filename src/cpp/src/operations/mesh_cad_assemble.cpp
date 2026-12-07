@@ -1374,7 +1374,8 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     for (McadFace& r_f : faces) {
         result.mFaces.push_back(std::move(r_f.mRecord));
         if (size_samples)
-            size_samples->insert(size_samples->end(), r_f.mSizeSamples.begin(), r_f.mSizeSamples.end());
+            size_samples->insert(size_samples->end(), r_f.mSizeSamples.begin(),
+                                 r_f.mSizeSamples.end());
     }
     if (extras_report) {
         extras_report->mNumUntangled = untangled;
@@ -1483,6 +1484,5 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                                          "): " + r_r.mReason);
     return result;
 }
-
 
 }  // namespace meshioplusplus::detail::mcad_detail

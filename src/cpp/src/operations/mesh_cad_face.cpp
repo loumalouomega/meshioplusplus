@@ -527,7 +527,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                             ++i;
                         const double span = cum[i + 1] - cum[i];
                         const double sv =
-                            (double(i) + (span > 0.0 ? (target - cum[i]) / span : 0.0)) / trace_count;
+                            (double(i) + (span > 0.0 ? (target - cum[i]) / span : 0.0)) /
+                            trace_count;
                         const double t = offset(sv, r);
                         if (!std::isfinite(t))
                             continue;
@@ -744,7 +745,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         // A pole corner whose segment is a point needs no collapsed
         // coordinates.
         for (std::size_t t = 0; t < r_c.mTris.size(); ++t) {
-            const int c = r_c.mPoleCorner[t];  // NOLINT(bugprone-signed-char-misuse,cert-str34-c): signed -1..2 corner sentinel
+            const int c = r_c.mPoleCorner[t];  // NOLINT(bugprone-signed-char-misuse,cert-str34-c):
+                                               // signed -1..2 corner sentinel
             if (c >= 0 && !r_c.mPoleSegment.count({0, r_c.mTris[t][static_cast<std::size_t>(c)]}))
                 r_c.mPoleCorner[t] = -1;
         }
@@ -1133,12 +1135,12 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                      {0.101286507323456339, 0.797426985353087322, 0.101286507323456339},
                      {0.101286507323456339, 0.101286507323456339, 0.797426985353087322}}};
                 static constexpr std::array<double, 7> quad_weight = {0.225,
-                                                                  0.132394152788506181,
-                                                                  0.132394152788506181,
-                                                                  0.132394152788506181,
-                                                                  0.125939180544827153,
-                                                                  0.125939180544827153,
-                                                                  0.125939180544827153};
+                                                                      0.132394152788506181,
+                                                                      0.132394152788506181,
+                                                                      0.132394152788506181,
+                                                                      0.125939180544827153,
+                                                                      0.125939180544827153,
+                                                                      0.125939180544827153};
                 // In a metric, its density in the triangle's plane,
                 // sqrt(det) of the metric there, in place of 1 / h^2.
                 Vec3 t1{}, t2{};
@@ -1155,7 +1157,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 for (std::size_t q = 0; q < 7; ++q) {
                     Vec3 xq{};
                     for (std::size_t k = 0; k < 3; ++k)
-                        xq[k] = quad_rule[q][0] * pa[k] + quad_rule[q][1] * pb[k] + quad_rule[q][2] * pc[k];
+                        xq[k] = quad_rule[q][0] * pa[k] + quad_rule[q][1] * pb[k] +
+                                quad_rule[q][2] * pc[k];
                     if (by_metric) {
                         const std::array<double, 9> m = metric_at(xq, nullptr);
                         const auto form = [&](const Vec3& rU, const Vec3& rV) {
@@ -1435,7 +1438,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             const detail::Cdt2d::Vec2 mid{0.5 * (xa[0] + xb[0]), 0.5 * (xa[1] + xb[1])};
             return 0.5 * detail::vec3_norm(
                              detail::vec3_sub(pos(mesh_of.at(A)), pos(mesh_of.at(B)))) >=
-                   std::max(slack * ratio_bound * shortest / std::numbers::sqrt2, stretched_floor(mid));
+                   std::max(slack * ratio_bound * shortest / std::numbers::sqrt2,
+                            stretched_floor(mid));
         };
         ro.mMinAngle = [&](const detail::Cdt2d::Tri& rT) {
             std::array<std::int64_t, 3> ids{};
@@ -2091,6 +2095,5 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             [](const MeshCadCorner& rA, const MeshCadCorner& rB) { return rA.mPoint < rB.mPoint; });
     }
 }
-
 
 }  // namespace meshioplusplus::detail::mcad_detail

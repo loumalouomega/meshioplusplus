@@ -1060,7 +1060,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 
     // vtu_decode_blocks, decompressing each block straight into the array.
     vtk_codec_require_read(codec);
-#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) ||                        \
+#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) || \
     defined(MESHIOPLUSPLUS_HAS_LZ4) || defined(MESHIOPLUSPLUS_HAS_LZMA)
     const std::size_t first_chars = ((hsz + 2) / 3) * 4;
     if (len < first_chars)

@@ -728,24 +728,18 @@ const std::vector<RegistryRow>& registry_rows() {
         // write splits by partition:part when parts are boxes, else one piece.
         {.mName = "pvti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvti(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvti(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvti},
         {.mName = "pvtr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvtr(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvtr(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvtr},
         {.mName = "pvts",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvts(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvts(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },

@@ -167,7 +167,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
             try {
                 from = meshioplusplus::resolve_format(infile, in_fmt);
                 to = meshioplusplus::resolve_write_format(outfile, out_fmt);
-            } catch (const std::exception&) {  // NOLINT(bugprone-empty-catch): format resolved below
+            } catch (
+                const std::exception&) {  // NOLINT(bugprone-empty-catch): format resolved below
             }
             const meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
             const bool healing = cad.mHeal || cad.mSewTolerance > 0.0;
@@ -265,7 +266,9 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
             std::cerr << "note: --float-format only affects ASCII output (--ascii)\n";
         meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
     } else if (brep.has_value()) {
-        meshioplusplus::write_cad_json(outfile, mesh, brep.value());  // NOLINT(bugprone-unchecked-optional-access): checked above
+        meshioplusplus::write_cad_json(
+            outfile, mesh,
+            brep.value());  // NOLINT(bugprone-unchecked-optional-access): checked above
     } else {
         if (!float_fmt.empty())
             std::cerr << "note: --float-format only affects ASCII output (--ascii)\n";
@@ -592,7 +595,7 @@ void cli_print_regions_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMe
 
 int cmd_regions(const std::vector<std::string>& rArgs) {
     static const char* const edits[] = {"union",  "intersection", "difference",
-                                         "rename", "retag",        "delete"};
+                                        "rename", "retag",        "delete"};
     std::vector<cli_opt_spec> specs =
         cli_specs({io_flag_specs(), {{"json", {}, false}, {"drop-inputs", {}, false}}});
     for (const char* e : edits)
@@ -1675,6 +1678,5 @@ meshioplusplus::SegmentMethod cli_segment_method(const std::string& rName, const
         return meshioplusplus::SegmentMethod::Primitive;
     throw std::runtime_error(std::string(pCommand) + ": the method must be 'angle' or 'primitive'");
 }
-
 
 }  // namespace meshioplusplus::cli_verbs

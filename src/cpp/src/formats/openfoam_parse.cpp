@@ -73,8 +73,6 @@ namespace fs = std::filesystem;
 
 namespace meshioplusplus::detail::openfoam_detail {
 
-
-
 /**
  * @brief Whole-file access, mapped where that pays (detail/file_source.hpp).
  *
@@ -139,7 +137,8 @@ std::string openfoam_strip(const std::string& rS) {
 
 // `openfoam_strip` over a view: the same " \t\r\n" set, no copy.
 std::string_view foam_trim(std::string_view S) {
-    return meshioplusplus::detail::TextUtils::TrimView(S, meshioplusplus::detail::TextUtils::kBlanks);
+    return meshioplusplus::detail::TextUtils::TrimView(S,
+                                                       meshioplusplus::detail::TextUtils::kBlanks);
 }
 
 // Parse the FoamFile header for format/arch (label/scalar byte widths) from the
@@ -553,7 +552,6 @@ std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw) {
     return {n, lp + 1};
 }
 
-
 /// A binary list of @p Count entries of @p EntryBytes each, starting at
 /// @p Start, must lie inside the file: the count comes from the file's own
 /// text, so a truncated or edited file would otherwise be read past its end.
@@ -899,8 +897,8 @@ bool foam_read_uint(std::string_view rBuf, std::size_t& rPos, std::size_t& rVal)
     return true;
 }
 
-void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
-                         const fs::path& rRelPath, std::size_t NProcs) {
+void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot, const fs::path& rRelPath,
+                         std::size_t NProcs) {
     const FoamText text = read_whole(rSrc.string());
     const std::string_view view = text.View();
     const std::size_t ff = view.find("FoamFile");
@@ -912,8 +910,7 @@ void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
         return;
     const std::vector<std::string_view> blocks = foam_parse_collated_blocks(view, NProcs);
     for (std::size_t k = 0; k < blocks.size(); ++k) {
-        const fs::path dst =
-            rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
+        const fs::path dst = rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
         std::error_code ec;
         fs::create_directories(dst.parent_path(), ec);
         auto os = detail::make_classic_ofstream(dst.string(), std::ios::binary);
@@ -991,8 +988,7 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
 CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     static std::atomic<std::uint64_t> s_seq{0};
     const std::uint64_t id = ++s_seq;
-    mRoot = fs::temp_directory_path() /
-            ("meshioplusplus_foam_collated_" + std::to_string(id));
+    mRoot = fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id));
     std::error_code ec;
     fs::remove_all(mRoot, ec);
     fs::create_directories(mRoot, ec);
@@ -1019,7 +1015,9 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     }
 }
 
-CollatedCase::~CollatedCase() { Reset(); }
+CollatedCase::~CollatedCase() {
+    Reset();
+}
 
 void CollatedCase::Reset() {
     if (!mRoot.empty()) {
@@ -1791,8 +1789,7 @@ bool foam_parse_time_dir_name(const std::string& rName, double& rValue) {
 /// ascending by value. `0` is included only when it holds fields -- the
 /// historical (field-free) `read_openfoam` never depended on a `0/`
 /// directory existing at all.
-std::vector<FoamTimeDir> foam_time_dirs(const fs::path& rCaseRoot,
-                                        const std::string& rRegion) {
+std::vector<FoamTimeDir> foam_time_dirs(const fs::path& rCaseRoot, const std::string& rRegion) {
     std::vector<FoamTimeDir> dirs;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(rCaseRoot, ec)) {
@@ -1903,6 +1900,5 @@ std::string foam_field_class_from(std::istream& rIn) {
     }
     return {};
 }
-
 
 }  // namespace meshioplusplus::detail::openfoam_detail

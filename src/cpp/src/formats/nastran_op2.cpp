@@ -159,7 +159,6 @@ std::string op2_element_type_name(std::int64_t Type) {
 
 // How an element table's entries hold their values.
 
-
 // What an element table holds: stresses or strains (OES, OSTR), forces (OEF),
 // heat fluxes (a heat-transfer OEF) or energies (ONRGY, OEKE).
 
@@ -543,7 +542,6 @@ struct Op2Block {
     std::string mEntity;
 };
 
-
 }  // namespace detail::op2_detail
 
 using namespace detail::op2_detail;
@@ -649,7 +647,8 @@ private:
                 std::int64_t what = table_code;
                 std::string suffix;
                 if (random) {
-                    static const char* const random_names[] = {"_CRM", "_PSD", "_ATO", "_RMS", "_NO"};
+                    static const char* const random_names[] = {"_CRM", "_PSD", "_ATO", "_RMS",
+                                                               "_NO"};
                     const std::int64_t kind = table_code / 100;
                     if (kind < 5 || kind > 9 || complex || grid_force) {
                         Skip(t.mName + " (random)");
@@ -1398,6 +1397,5 @@ MeshMetadata read_nastran_op2_metadata(const std::string& rPath, const ReadOptio
     meta.mTimeValues = nastran_op2_time_values(rPath);
     return meta;
 }
-
 
 }  // namespace meshioplusplus

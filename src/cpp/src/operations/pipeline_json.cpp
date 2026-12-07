@@ -188,11 +188,11 @@ PipelineValue pipe_value_from_json(const pipe_json& rValue, const std::string& r
         if (rValue.empty())
             return std::vector<std::string>{};
         if (all_int)
-            return rValue.get<std::vector<std::int64_t>>();
+            return rValue.get<std::vector<std::int64_t> >();
         if (all_num)
-            return rValue.get<std::vector<double>>();
+            return rValue.get<std::vector<double> >();
         if (all_str)
-            return rValue.get<std::vector<std::string>>();
+            return rValue.get<std::vector<std::string> >();
         pipe_schema_error(rContext + " must be a homogeneous array of numbers or strings");
     }
     pipe_schema_error(rContext +

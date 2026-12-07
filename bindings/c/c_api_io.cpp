@@ -276,9 +276,9 @@ static std::string& capi_octree_mesh_warnings() {
 
 /// The variable-length parts of the report of this thread's last mio_octree_mesh call.
 struct CapiOctreeMeshExtras {
-    bool mAdapted = false;  ///< post_adapt ran
+    bool mAdapted = false;                     ///< post_adapt ran
     meshioplusplus::AdaptVolumeResult mAdapt;  ///< its report (no mesh)
-    std::string mStageNames;  ///< The stage names, one per line.
+    std::string mStageNames;                   ///< The stage names, one per line.
     std::vector<double> mStageSeconds;
     std::vector<std::int64_t> mLeavesPerLevel;
 };
@@ -1440,6 +1440,5 @@ mio_mesh* mio_sobolev_deform(const mio_mesh* mesh, const mio_sobolev_opts* opts,
         return new mio_mesh{std::move(r.mMesh)};
     });
 }
-
 
 }  // extern "C"

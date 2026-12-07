@@ -91,7 +91,6 @@ std::int64_t mf_unsign(std::int64_t K) {
     return K >= 0 ? K : -1 - K;
 }
 
-
 MfKnotVector mf_read_knot(MfLexer& rLex) {
     const std::size_t line = rLex.Line();
     MfKnotVector k;
@@ -152,8 +151,6 @@ int mf_f(std::int64_t N, std::int64_t BigN) {
 // of the control points.
 
 // A knot-span element: its patch and span indices.
-
-
 
 void MfNurbs::Topology() {
     const std::size_t np = mPatches.size();
@@ -1216,7 +1213,6 @@ MfFile mf_parse(const std::string& rPath) {
     return f;
 }
 
-
 MfGridData mf_parse_gf(const MfemGridFunction& rGf) {
     MfLexer lex("MFEM grid function", "\n" + mf_read_text(rGf.mPath, "MFEM grid function"));
     // The lexer took the first line as a header; a grid function has none, so
@@ -1272,6 +1268,5 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
     add_sets(rF.mSets, false);
     add_sets(rF.mBdrSets, true);
 }
-
 
 }  // namespace meshioplusplus::detail::mfem_detail

@@ -433,7 +433,8 @@ int cmd_data_condition_impl(const std::vector<std::string>& rArgs, bool clamp) {
                 std::cout << (k ? ", " : "") << opts.names[k];
         }
         if (clamp)
-            std::cout << " to [" << data_g6(lo) << ", " << data_g6(hi) << "]\n";  // NOLINT(bugprone-branch-clone): clamp vs range branch
+            std::cout << " to [" << data_g6(lo) << ", " << data_g6(hi)
+                      << "]\n";  // NOLINT(bugprone-branch-clone): clamp vs range branch
         else if (zero_mean)
             std::cout << " to zero mean / unit std\n";
         else
@@ -604,9 +605,9 @@ int cmd_data_integrate(const std::vector<std::string>& rArgs) {
     auto print_region = [](const meshioplusplus::FieldIntegralRegion& reg) {
         const std::string label = reg.mName.empty() ? "(whole mesh)" : reg.mName;
         char line[128];
-        (void)std::snprintf(line, sizeof(line), "    %-20s cells=%-6lld skipped=%-4lld", label.c_str(),
-                      static_cast<long long>(reg.mNumCells),
-                      static_cast<long long>(reg.mNumSkipped));
+        (void)std::snprintf(line, sizeof(line), "    %-20s cells=%-6lld skipped=%-4lld",
+                            label.c_str(), static_cast<long long>(reg.mNumCells),
+                            static_cast<long long>(reg.mNumSkipped));
         std::cout << line << " total=[";
         for (std::size_t k = 0; k < reg.mTotalPerComponent.size(); ++k)
             std::cout << (k ? ", " : "") << data_g6(reg.mTotalPerComponent[k]);
@@ -1240,6 +1241,5 @@ int cmd_merge(const std::vector<std::string>& rArgs) {
     write_mesh_cli(out_path, result.mMesh, out_fmt);
     return 0;
 }
-
 
 }  // namespace meshioplusplus::cli_verbs

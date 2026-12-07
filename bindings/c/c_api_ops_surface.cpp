@@ -134,7 +134,7 @@ namespace meshioplusplus::capi {
 /// treats as unset. Mirrors bindings/python/_core.cpp's identical id-list ->
 /// mask conversion.
 std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t* pFrozen,
-                                                  int64_t numFrozen, const char* pOp) {
+                                           int64_t numFrozen, const char* pOp) {
     std::vector<std::uint8_t> mask;
     if (pFrozen == nullptr || numFrozen <= 0)
         return mask;
@@ -151,8 +151,8 @@ std::vector<std::uint8_t> capi_frozen_mask(const mio_mesh* pMesh, const int64_t*
 }
 
 /// The shared MMG parameters of the C API (roadmap 3.2).
-meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh,
-                                                     const mio_mmg_params& rIn, const char* pOp) {
+meshioplusplus::MmgParameters capi_mmg_params(const mio_mesh* pMesh, const mio_mmg_params& rIn,
+                                              const char* pOp) {
     meshioplusplus::MmgParameters p;
     p.mHmin = rIn.hmin;
     p.mHmax = rIn.hmax;
@@ -390,7 +390,8 @@ static_assert(offsetof(mio_adapt_volume_opts, size_array) == 72 &&
               "mio_adapt_volume_opts layout changed");
 static_assert(sizeof(mio_adapt_volume_report) == 320,
               "mio_adapt_volume_report grew outside its reserved tail");
-static_assert(static_cast<int>(meshioplusplus::AdaptVolumeQuality::Amips) == MIO_ADAPT_VOLUME_AMIPS &&
+static_assert(static_cast<int>(meshioplusplus::AdaptVolumeQuality::Amips) ==
+                      MIO_ADAPT_VOLUME_AMIPS &&
                   static_cast<int>(meshioplusplus::AdaptVolumeQuality::MeanRatio) ==
                       MIO_ADAPT_VOLUME_MEAN_RATIO,
               "mio_adapt_volume_quality must match AdaptVolumeQuality");
@@ -423,12 +424,13 @@ void mio_adapt_volume_opts_init(mio_adapt_volume_opts* opts) {
 namespace meshioplusplus::capi {
 
 /// The core options of a flat mio_adapt_volume_opts (NULL: the defaults).
-meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(
-    const mio_mesh* pMesh, const mio_adapt_volume_opts* pOpts) {
+meshioplusplus::AdaptVolumeOptions capi_adapt_volume_options(const mio_mesh* pMesh,
+                                                             const mio_adapt_volume_opts* pOpts) {
     mio_adapt_volume_opts defaults;
     mio_adapt_volume_opts_init(&defaults);
     const mio_adapt_volume_opts& o = pOpts ? *pOpts : defaults;
-    if (o.quality_metric < MIO_ADAPT_VOLUME_MIN_DIHEDRAL || o.quality_metric > MIO_ADAPT_VOLUME_AMIPS)
+    if (o.quality_metric < MIO_ADAPT_VOLUME_MIN_DIHEDRAL ||
+        o.quality_metric > MIO_ADAPT_VOLUME_AMIPS)
         throw std::invalid_argument("meshio++: adapt_volume: unknown quality_metric");
     meshioplusplus::AdaptVolumeOptions options;
     options.mHmin = o.hmin;
@@ -1028,6 +1030,5 @@ int64_t mio_measure_warnings(char* buf, int64_t buflen) {
         return copy_string(capi_measure_last().mWarnings, buf, buflen);
     });
 }
-
 
 }  // extern "C"

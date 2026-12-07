@@ -325,7 +325,9 @@ int cmd_iga_refine(const std::vector<std::string>& rArgs) {
         mesh = meshioplusplus::iga_sample(r, so, &*mapped);
         patches = r.mPatches.size();
     } else {
-        refined = meshioplusplus::iga_refine(model.mBrep.value(), ro);  // NOLINT(bugprone-unchecked-optional-access): cli_iga_read sets mNurbs or mBrep
+        refined = meshioplusplus::iga_refine(
+            model.mBrep.value(),
+            ro);  // NOLINT(bugprone-unchecked-optional-access): cli_iga_read sets mNurbs or mBrep
         mesh = meshioplusplus::iga_sample(*refined, so);
         patches = refined->mPatches.size();
     }
@@ -353,7 +355,8 @@ int cmd_iga_sample(const std::vector<std::string>& rArgs) {
         mesh = meshioplusplus::iga_sample(*model.mNurbs, so, &*mapped);
         patches = model.mNurbs->mPatches.size();
     } else {
-        const auto& r_brep = model.mBrep.value();  // NOLINT(bugprone-unchecked-optional-access): cli_iga_read sets mNurbs or mBrep
+        const auto& r_brep = model.mBrep.value();  // NOLINT(bugprone-unchecked-optional-access):
+                                                   // cli_iga_read sets mNurbs or mBrep
         mesh = meshioplusplus::iga_sample(r_brep, so);
         patches = r_brep.mPatches.size();
     }
@@ -895,7 +898,9 @@ int cmd_iga_evaluate(const std::vector<std::string>& rArgs) {
     const meshioplusplus::IgaEvaluation e =
         model.mNurbs
             ? meshioplusplus::iga_evaluate(*model.mNurbs, patch, params, derivatives)
-            : meshioplusplus::iga_evaluate(model.mBrep.value(), patch, params, derivatives, trim_samples);  // NOLINT(bugprone-unchecked-optional-access): cli_iga_read sets mNurbs or mBrep
+            : meshioplusplus::iga_evaluate(model.mBrep.value(), patch, params, derivatives,
+                                           trim_samples);  // NOLINT(bugprone-unchecked-optional-access):
+                                                           // cli_iga_read sets mNurbs or mBrep
     meshioplusplus::cli::JsonOut json(std::cout);
     const auto array = [&](const char* pName, const NDArray& rA) {
         json.Key(pName);
@@ -1326,19 +1331,20 @@ int cmd_to_cad(const std::vector<std::string>& rArgs) {
         // The freeform modes report only outside the legacy mode.
         if (modes) {
             static const char* const param_names[] = {"none", "plane",      "cylinder",
-                                                  "lscm", "mean_value", "square"};
+                                                      "lscm", "mean_value", "square"};
             static const char* const reason_names[] = {"none",
-                                                   "param_not_injective",
-                                                   "hausdorff_exceeded",
-                                                   "trim_failed",
-                                                   "sew_failed",
-                                                   "brep_check_failed",
-                                                   "too_small",
-                                                   "non_disc",
-                                                   "kernel_mesh_coarse",
-                                                   "budget_exceeded",
-                                                   "other"};
-            json.Field("freeform_mode", std::string(mode_names[static_cast<int>(r.mFreeformMode) & 3]));
+                                                       "param_not_injective",
+                                                       "hausdorff_exceeded",
+                                                       "trim_failed",
+                                                       "sew_failed",
+                                                       "brep_check_failed",
+                                                       "too_small",
+                                                       "non_disc",
+                                                       "kernel_mesh_coarse",
+                                                       "budget_exceeded",
+                                                       "other"};
+            json.Field("freeform_mode",
+                       std::string(mode_names[static_cast<int>(r.mFreeformMode) & 3]));
             json.Field("brep_checked", r.mBrepChecked);
             json.Field("num_freeform_adaptive", r.mNumFreeformAdaptive);
             json.Field("num_network_patches", r.mNumNetworkPatches);

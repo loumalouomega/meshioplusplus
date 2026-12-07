@@ -1894,5 +1894,4 @@ mio_status mio_sequence_pipeline_run_json(const char* json_text) {
     });
 }
 
-
 }  // extern "C"

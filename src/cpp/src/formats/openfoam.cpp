@@ -583,8 +583,9 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     for (std::size_t b = vol_order.size() + poly_order.size(); b < mesh.NumCellBlocks(); ++b) {
         const std::string type(mesh.Cells(b).Type());
         size_block[type == "triangle" ? 3
-                   : type == "quad"   ? 4
-                                      : static_cast<std::size_t>(std::strtoll(type.c_str() + 7, nullptr, 10))] = b;
+                   : type == "quad"
+                       ? 4
+                       : static_cast<std::size_t>(std::strtoll(type.c_str() + 7, nullptr, 10))] = b;
     }
     std::unordered_map<std::string, std::size_t> patch_by_name;
     for (std::size_t pidx = 0; pidx < boundary.size(); ++pidx)
@@ -773,8 +774,8 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
     std::vector<double> times;
     const std::vector<std::size_t> procs = foam_processor_ids(case_root);
     const bool decomposed_case = !fs::exists(case_root / "constant" / "polyMesh") && !procs.empty();
-    fs::path time_root = decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
-                                         : case_root;
+    fs::path time_root =
+        decomposed_case ? case_root / ("processor" + std::to_string(procs.front())) : case_root;
     if (!decomposed_case && !fs::exists(case_root / "constant" / "polyMesh")) {
         fs::path collated_dir;
         std::size_t n_procs = 0;
@@ -794,7 +795,6 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
 // ==========================================================================
 //                                  WRITER
 // ==========================================================================
-
 
 namespace {
 

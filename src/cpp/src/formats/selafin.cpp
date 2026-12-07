@@ -372,8 +372,9 @@ void slf_encode_header(std::string& rOut, const Mesh& rMesh, std::vector<std::st
 void slf_encode_step(std::string& rOut, double Time, const Mesh& rMesh,
                      const std::vector<std::string>& rNames, std::size_t Npoin) {
     if (rMesh.NumPoints() != Npoin)
-        throw WriteError("meshio++: selafin: every step of a series must share the first step's "
-                         "point count");
+        throw WriteError(
+            "meshio++: selafin: every step of a series must share the first step's "
+            "point count");
     const detail::FortranRecordLayout layout{4, true};
     std::string rec;
     detail::fortran_put_float64(rec, Time, true);

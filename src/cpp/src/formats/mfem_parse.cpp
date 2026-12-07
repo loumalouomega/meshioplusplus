@@ -60,13 +60,11 @@
 
 namespace meshioplusplus::detail::mfem_detail {
 
-
 // ---------------------------------------------------------------------------
 // Geometry tables. MFEM's local edge and face lists (fem/geom.cpp and
 // Mesh::GetElementToFaceTable) in MFEM's vertex order; they decide the order
 // in which edges and faces are first met, hence the degree-of-freedom numbering.
 // ---------------------------------------------------------------------------
-
 
 const std::vector<MfGeom>& mf_geoms() {
     static const std::vector<MfGeom> g = {
@@ -201,13 +199,10 @@ int mf_geom_of_type(std::string_view Type) {
     return -1;
 }
 
-
-
 MfKey mf_key(std::vector<std::int64_t> v) {
     std::sort(v.begin(), v.end());
     return v;
 }
-
 
 // MFEM's order-2 H1 numbering for a set of elements: vertices, edges and (3-D)
 // faces in order of first appearance, then element interiors.
@@ -285,8 +280,6 @@ std::int64_t mf_slot_dof(const MfNumbering& rN, int Dim, const std::vector<std::
 // Tokenizer: whitespace-separated tokens; a line whose first non-blank
 // character is `#` is a comment; `"..."` (with backslash escapes) is one token.
 // ---------------------------------------------------------------------------
-
-
 
 std::string mf_read_text(const std::string& rPath, const char* pWhat) {
     return std::string(
@@ -418,9 +411,6 @@ double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::
                ? rValues[Component * NumDofs + Dof]
                : rValues[Dof * static_cast<std::size_t>(rSpace.mVDim) + Component];
 }
-
-
-
 
 std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat) {
     const std::int64_t n = rLex.Int("an element count");
@@ -848,6 +838,5 @@ void mf_read_groups(MfLexer& rLex, MfFile& rF) {
         }
     }
 }
-
 
 }  // namespace meshioplusplus::detail::mfem_detail

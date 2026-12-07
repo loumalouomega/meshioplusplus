@@ -71,8 +71,7 @@ void openvdb_sample_scalar_grid(const typename GridT::ConstPtr& rGrid,
     for (std::size_t k = 0; k < nz; ++k)
         for (std::size_t j = 0; j < ny; ++j)
             for (std::size_t i = 0; i < nx; ++i) {
-                const openvdb::Coord c(lo.x() + static_cast<int>(i),
-                                       lo.y() + static_cast<int>(j),
+                const openvdb::Coord c(lo.x() + static_cast<int>(i), lo.y() + static_cast<int>(j),
                                        lo.z() + static_cast<int>(k));
                 const std::size_t idx = i + nx * (j + ny * k);
                 typename GridT::ValueType val{};
@@ -117,8 +116,7 @@ void openvdb_sample_vec3_grid(const typename GridT::ConstPtr& rGrid,
     for (std::size_t k = 0; k < nz; ++k)
         for (std::size_t j = 0; j < ny; ++j)
             for (std::size_t i = 0; i < nx; ++i) {
-                const openvdb::Coord c(lo.x() + static_cast<int>(i),
-                                       lo.y() + static_cast<int>(j),
+                const openvdb::Coord c(lo.x() + static_cast<int>(i), lo.y() + static_cast<int>(j),
                                        lo.z() + static_cast<int>(k));
                 const std::size_t idx = i + nx * (j + ny * k);
                 typename GridT::ValueType val{};

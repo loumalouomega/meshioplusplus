@@ -73,7 +73,7 @@ MESHIOPLUSPLUS_API void write_selafin(const std::string& rPath, const Mesh& rMes
  * one double-precision record per variable.
  */
 class MESHIOPLUSPLUS_API SelafinSeriesWriter {
-   public:
+public:
     explicit SelafinSeriesWriter(const std::string& rPath);
     ~SelafinSeriesWriter();
 
@@ -86,7 +86,7 @@ class MESHIOPLUSPLUS_API SelafinSeriesWriter {
     void Close();
     std::size_t NumSteps() const;
 
-   private:
+private:
     struct Impl;
     std::unique_ptr<Impl> mImpl;
 };

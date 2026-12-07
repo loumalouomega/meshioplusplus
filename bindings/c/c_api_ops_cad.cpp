@@ -1659,5 +1659,4 @@ mio_status mio_stats(const mio_mesh* mesh, mio_stats_report* out) {
     });
 }
 
-
 }  // extern "C"

@@ -55,13 +55,16 @@ MESHIOPLUSPLUS_API Mesh read_pvtr(const std::string& rPath, const ReadOptions& r
 /// Read a `.pvts` index and its `.vts` pieces.
 MESHIOPLUSPLUS_API Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts = {});
 
-/// Write a `.pvti` index and its `.vti` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvti` index and its `.vti` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvti(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
-/// Write a `.pvtr` index and its `.vtr` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvtr` index and its `.vtr` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvtr(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
-/// Write a `.pvts` index and its `.vts` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvts` index and its `.vts` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvts(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
 }  // namespace meshioplusplus

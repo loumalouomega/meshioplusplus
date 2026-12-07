@@ -24236,13 +24236,16 @@ MESHIOPLUSPLUS_API Mesh read_pvtr(const std::string& rPath, const ReadOptions& r
 /// Read a `.pvts` index and its `.vts` pieces.
 MESHIOPLUSPLUS_API Mesh read_pvts(const std::string& rPath, const ReadOptions& rOpts = {});
 
-/// Write a `.pvti` index and its `.vti` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvti` index and its `.vti` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvti(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
-/// Write a `.pvtr` index and its `.vtr` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvtr` index and its `.vtr` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvtr(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
-/// Write a `.pvts` index and its `.vts` piece(s), splitting by `partition:part` when parts are boxes.
+/// Write a `.pvts` index and its `.vts` piece(s), splitting by `partition:part` when parts are
+/// boxes.
 MESHIOPLUSPLUS_API void write_pvts(const std::string& rPath, const Mesh& rMesh, bool binary = true);
 
 }  // namespace meshioplusplus
@@ -24699,7 +24702,7 @@ MESHIOPLUSPLUS_API void write_selafin(const std::string& rPath, const Mesh& rMes
  * one double-precision record per variable.
  */
 class MESHIOPLUSPLUS_API SelafinSeriesWriter {
-   public:
+public:
     explicit SelafinSeriesWriter(const std::string& rPath);
     ~SelafinSeriesWriter();
 
@@ -24712,7 +24715,7 @@ class MESHIOPLUSPLUS_API SelafinSeriesWriter {
     void Close();
     std::size_t NumSteps() const;
 
-   private:
+private:
     struct Impl;
     std::unique_ptr<Impl> mImpl;
 };
@@ -72240,7 +72243,6 @@ inline void library_preflight_netcdf(const std::string& rPath) {
 
 // Project includes
 
-
 namespace meshioplusplus::detail::mfem_detail {
 
 struct MfGeom {
@@ -73115,9 +73117,9 @@ enum Op2wProp {
     kOp2wPcompg
 };
 
-constexpr const char* kOp2wPropNames[] = {"PROD", "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
-                                          "PVISC", "PMASS",  "PBAR",   "PBEAM",  "PBUSH", "PGAP",
-                                          "PSHEAR", "PCOMP", "PBARL",  "PBEAML", "PCOMPG"};
+constexpr const char* kOp2wPropNames[] = {"PROD",   "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
+                                          "PVISC",  "PMASS",  "PBAR",   "PBEAM",  "PBUSH", "PGAP",
+                                          "PSHEAR", "PCOMP",  "PBARL",  "PBEAML", "PCOMPG"};
 constexpr int kOp2wHexa20[20] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
                                  10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
 constexpr int kOp2wPenta15[15] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11};
@@ -73256,8 +73258,7 @@ std::optional<Op2ElementLayout> op2_element_layout(Op2Family Family, std::int64_
 void op2w_marker(std::string& rOut, std::int32_t V);
 std::string op2w_table(const std::string& rName, const std::vector<std::string>& rRecords);
 std::string op2w_file_header();
-void op2w_vector_to_local(const Op2wCord& rC, const double* pPoint, const double* pV,
-                          double* pOut);
+void op2w_vector_to_local(const Op2wCord& rC, const double* pPoint, const double* pV, double* pOut);
 
 }  // namespace meshioplusplus::detail::op2_detail
 // ===== end src/cpp/src/formats/nastran_op2_internal.hpp =====
@@ -74212,7 +74213,6 @@ void mesh_cad_set_face_order_seed(std::uint64_t Seed);
 #include <vector>
 
 // Project includes
-
 
 namespace meshioplusplus::detail::mcad_detail {
 
@@ -141115,7 +141115,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 
     // vtu_decode_blocks, decompressing each block straight into the array.
     vtk_codec_require_read(codec);
-#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) ||                        \
+#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) || \
     defined(MESHIOPLUSPLUS_HAS_LZ4) || defined(MESHIOPLUSPLUS_HAS_LZMA)
     const std::size_t first_chars = ((hsz + 2) / 3) * 4;
     if (len < first_chars)
@@ -179434,8 +179434,8 @@ void gmsh_add_element_node_data(Mesh& rMesh,
             }
             if (raw.mComponents > 0 && block_width > 0 &&
                 block_width % static_cast<std::size_t>(raw.mComponents) == 0)
-                max_nodes = std::max(max_nodes,
-                                     block_width / static_cast<std::size_t>(raw.mComponents));
+                max_nodes =
+                    std::max(max_nodes, block_width / static_cast<std::size_t>(raw.mComponents));
             NDArray blk(DType::Float64, {b.mCount, block_width});
             double* bp = blk.As<double>();
             // Through a plain reference: GCC 11 reads `raw.mData.As<double>()` on a
@@ -183206,8 +183206,7 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
                     throw ReadError("meshio++: las: an extended VLR header runs past end of file");
                 const std::uint64_t elen = las_get<std::uint64_t>(d, eat + 20);
                 if (elen > d.size() - (eat + 60))
-                    throw ReadError(
-                        "meshio++: las: an extended VLR payload runs past end of file");
+                    throw ReadError("meshio++: las: an extended VLR payload runs past end of file");
                 eat += 60U + static_cast<std::size_t>(elen);
             }
             evlrs = d.substr(static_cast<std::size_t>(evlr_off),
@@ -200568,7 +200567,6 @@ namespace detail::mfem_detail {
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {
         case 1:
@@ -200591,12 +200589,12 @@ lagrange::Shape mf_shape(int Geom) {
 
 const char* mf_lagrange_type(int Geom) {
     static const char* const types[] = {"vertex",
-                                         "VTK_LAGRANGE_CURVE",
-                                         "VTK_LAGRANGE_TRIANGLE",
-                                         "VTK_LAGRANGE_QUADRILATERAL",
-                                         "VTK_LAGRANGE_TETRAHEDRON",
-                                         "VTK_LAGRANGE_HEXAHEDRON",
-                                         "VTK_LAGRANGE_WEDGE"};
+                                        "VTK_LAGRANGE_CURVE",
+                                        "VTK_LAGRANGE_TRIANGLE",
+                                        "VTK_LAGRANGE_QUADRILATERAL",
+                                        "VTK_LAGRANGE_TETRAHEDRON",
+                                        "VTK_LAGRANGE_HEXAHEDRON",
+                                        "VTK_LAGRANGE_WEDGE"};
     return types[Geom];
 }
 
@@ -200606,9 +200604,9 @@ MfPos mf_ref_vertex(int Geom, std::size_t K) {
     static const MfPos quad_types[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
     static const MfPos tet_types[4] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
     static const MfPos hex_types[8] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
-                                  {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+                                       {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
     static const MfPos wedge_types[6] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
-                                    {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
+                                         {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
     switch (Geom) {
         case 1:
             return line_types[K];
@@ -200840,7 +200838,7 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
                 // LagrangeHexFiniteElement(3): the eight interior nodes go
                 // round each layer like the corners do.
                 static const int cubic_types[8][3] = {{1, 1, 1}, {2, 1, 1}, {2, 2, 1}, {1, 2, 1},
-                                                 {1, 1, 2}, {2, 1, 2}, {2, 2, 2}, {1, 2, 2}};
+                                                      {1, 1, 2}, {2, 1, 2}, {2, 2, 2}, {1, 2, 2}};
                 for (const auto& c : cubic_types)
                     add({cpq(c[0]), cpq(c[1]), cpq(c[2])});
             } else {
@@ -202391,7 +202389,6 @@ Mesh mf_read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>&
     return mesh;
 }
 
-
 }  // namespace detail::mfem_detail
 
 using namespace detail::mfem_detail;
@@ -202420,7 +202417,6 @@ Mesh read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>& rG
 // ===========================================================================
 // Writer
 // ===========================================================================
-
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/mfem.cpp =====
@@ -202482,7 +202478,6 @@ std::int64_t mf_unsign(std::int64_t K) {
     return K >= 0 ? K : -1 - K;
 }
 
-
 MfKnotVector mf_read_knot(MfLexer& rLex) {
     const std::size_t line = rLex.Line();
     MfKnotVector k;
@@ -202543,8 +202538,6 @@ int mf_f(std::int64_t N, std::int64_t BigN) {
 // of the control points.
 
 // A knot-span element: its patch and span indices.
-
-
 
 void MfNurbs::Topology() {
     const std::size_t np = mPatches.size();
@@ -203607,7 +203600,6 @@ MfFile mf_parse(const std::string& rPath) {
     return f;
 }
 
-
 MfGridData mf_parse_gf(const MfemGridFunction& rGf) {
     MfLexer lex("MFEM grid function", "\n" + mf_read_text(rGf.mPath, "MFEM grid function"));
     // The lexer took the first line as a header; a grid function has none, so
@@ -203664,7 +203656,6 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
     add_sets(rF.mBdrSets, true);
 }
 
-
 }  // namespace meshioplusplus::detail::mfem_detail
 // ===== end src/cpp/src/formats/mfem_nurbs.cpp =====
 // ===== begin src/cpp/src/formats/mfem_parse.cpp =====
@@ -203694,13 +203685,11 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
 
 namespace meshioplusplus::detail::mfem_detail {
 
-
 // ---------------------------------------------------------------------------
 // Geometry tables. MFEM's local edge and face lists (fem/geom.cpp and
 // Mesh::GetElementToFaceTable) in MFEM's vertex order; they decide the order
 // in which edges and faces are first met, hence the degree-of-freedom numbering.
 // ---------------------------------------------------------------------------
-
 
 const std::vector<MfGeom>& mf_geoms() {
     static const std::vector<MfGeom> g = {
@@ -203835,13 +203824,10 @@ int mf_geom_of_type(std::string_view Type) {
     return -1;
 }
 
-
-
 MfKey mf_key(std::vector<std::int64_t> v) {
     std::sort(v.begin(), v.end());
     return v;
 }
-
 
 // MFEM's order-2 H1 numbering for a set of elements: vertices, edges and (3-D)
 // faces in order of first appearance, then element interiors.
@@ -203919,8 +203905,6 @@ std::int64_t mf_slot_dof(const MfNumbering& rN, int Dim, const std::vector<std::
 // Tokenizer: whitespace-separated tokens; a line whose first non-blank
 // character is `#` is a comment; `"..."` (with backslash escapes) is one token.
 // ---------------------------------------------------------------------------
-
-
 
 std::string mf_read_text(const std::string& rPath, const char* pWhat) {
     return std::string(
@@ -204052,9 +204036,6 @@ double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::
                ? rValues[Component * NumDofs + Dof]
                : rValues[Dof * static_cast<std::size_t>(rSpace.mVDim) + Component];
 }
-
-
-
 
 std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat) {
     const std::int64_t n = rLex.Int("an element count");
@@ -204482,7 +204463,6 @@ void mf_read_groups(MfLexer& rLex, MfFile& rF) {
         }
     }
 }
-
 
 }  // namespace meshioplusplus::detail::mfem_detail
 // ===== end src/cpp/src/formats/mfem_parse.cpp =====
@@ -211842,7 +211822,6 @@ std::string op2_element_type_name(std::int64_t Type) {
 
 // How an element table's entries hold their values.
 
-
 // What an element table holds: stresses or strains (OES, OSTR), forces (OEF),
 // heat fluxes (a heat-transfer OEF) or energies (ONRGY, OEKE).
 
@@ -212226,7 +212205,6 @@ struct Op2Block {
     std::string mEntity;
 };
 
-
 }  // namespace detail::op2_detail
 
 using namespace detail::op2_detail;
@@ -212332,7 +212310,8 @@ private:
                 std::int64_t what = table_code;
                 std::string suffix;
                 if (random) {
-                    static const char* const random_names[] = {"_CRM", "_PSD", "_ATO", "_RMS", "_NO"};
+                    static const char* const random_names[] = {"_CRM", "_PSD", "_ATO", "_RMS",
+                                                               "_NO"};
                     const std::int64_t kind = table_code / 100;
                     if (kind < 5 || kind > 9 || complex || grid_force) {
                         Skip(t.mName + " (random)");
@@ -213081,7 +213060,6 @@ MeshMetadata read_nastran_op2_metadata(const std::string& rPath, const ReadOptio
     meta.mTimeValues = nastran_op2_time_values(rPath);
     return meta;
 }
-
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/nastran_op2.cpp =====
@@ -214511,14 +214489,10 @@ std::string op2w_file_header() {
 
 // The property cards' names, in the order of `Op2wProp`.
 
-
-
 // In card-name order: the order of the GEOM2 records.
 
 /// The columns of a row's card fields: a CONM1's 21 mass terms are the widest.
 constexpr std::size_t kOp2wBarWidth = 21;
-
-
 
 Op2wValues op2w_property_values(const Mesh& rMesh) {
     return detail::nastran_property_values(rMesh, op2w_value_cards(), kOp2Who);
@@ -214932,7 +214906,6 @@ std::string op2w_pcompg_row(std::int64_t Pid,
     return out;
 }
 
-
 Op2wModel::Op2wModel(const Mesh& rMesh) {
     mSignature = detail::nastran_signature(rMesh);
     mValues = op2w_property_values(rMesh);
@@ -215058,8 +215031,8 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
         blk.mBar.assign(blk.mCount * kOp2wBarWidth, 0.0);
         const auto read_field = [&](const char* pName, std::initializer_list<std::size_t> Cards,
                                     std::size_t Lo, std::size_t Width) {
-            detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kOp2wBarWidth,
-                                       kOp2Who, blk);
+            detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kOp2wBarWidth, kOp2Who,
+                                       blk);
         };
         // A CBAR and a CBEAM share the orientation, G0, pin and offset fields.
         read_field("nastran:x", {cbar, cbeam, cbush, cgap}, 0, 3);
@@ -215126,15 +215099,14 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
     replace(mPbeaml, "TYPE", kOp2wPbeaml, {kOp2wPbeam});
     replace(mPcompg, "PLY", kOp2wPcompg, {kOp2wPshell, kOp2wPcomp});
     std::map<std::int64_t, int> used;
-    for (const int prop :
-         {kOp2wPshell, kOp2wPsolid, kOp2wProd, kOp2wPtube, kOp2wPbar, kOp2wPelas, kOp2wPdamp,
-          kOp2wPcomp, kOp2wPbeam, kOp2wPbush, kOp2wPvisc, kOp2wPshear, kOp2wPgap, kOp2wPmass,
-          kOp2wPbarl, kOp2wPbeaml, kOp2wPcompg})
+    for (const int prop : {kOp2wPshell, kOp2wPsolid, kOp2wProd, kOp2wPtube, kOp2wPbar, kOp2wPelas,
+                           kOp2wPdamp, kOp2wPcomp, kOp2wPbeam, kOp2wPbush, kOp2wPvisc, kOp2wPshear,
+                           kOp2wPgap, kOp2wPmass, kOp2wPbarl, kOp2wPbeaml, kOp2wPcompg})
         for (const std::int64_t p : mProps[prop]) {
             const auto it = used.find(p);
             if (it != used.end())
-                op2w_fail("property id " + std::to_string(p) + " is used by " +
-                          names[it->second] + " and " + names[prop] +
+                op2w_fail("property id " + std::to_string(p) + " is used by " + names[it->second] +
+                          " and " + names[prop] +
                           " elements: shells, solids and rods need ids of their own");
             used[p] = prop;
         }
@@ -215143,7 +215115,6 @@ Op2wModel::Op2wModel(const Mesh& rMesh) {
             op2w_fail("property ids must be positive");
     MaterialCards();  // refuses a material id given as two cards
 }
-
 
 /// The `(points, 3)` basic vectors in @p rValues, rotated in place into each point's
 /// output system CD.
@@ -215193,9 +215164,8 @@ std::string Op2wModel::Geom1() const {
     std::string rows;
     std::vector<std::size_t> order(mNpoints);  // GEOM1 holds the GRIDs by id
     std::iota(order.begin(), order.end(), std::size_t{0});
-    std::stable_sort(order.begin(), order.end(), [this](std::size_t A, std::size_t B) {
-        return mNodeIds[A] < mNodeIds[B];
-    });
+    std::stable_sort(order.begin(), order.end(),
+                     [this](std::size_t A, std::size_t B) { return mNodeIds[A] < mNodeIds[B]; });
     for (const std::size_t i : order) {
         Op2wRowBuf w(8);
         w.I(0, mNodeIds[i]);
@@ -215512,8 +215482,8 @@ std::string Op2wModel::Mpt() const {
         std::int32_t mK1, mK2, mK3;
         std::size_t mSize;
     } materials[] = {{"MAT1", 103, 1, 77, 12},    {"MAT2", 203, 2, 78, 17},
-                      {"MAT4", 2103, 21, 234, 11}, {"MAT5", 2203, 22, 235, 10},
-                      {"MAT8", 2503, 25, 288, 19}, {"MAT9", 2603, 26, 300, 35}};
+                     {"MAT4", 2103, 21, 234, 11}, {"MAT5", 2203, 22, 235, 10},
+                     {"MAT8", 2503, 25, 288, 19}, {"MAT9", 2603, 26, 300, 35}};
     std::vector<std::string> records;
     for (const auto& k : materials) {
         std::string rows;
@@ -215544,7 +215514,6 @@ std::string Op2wModel::Mpt() const {
     records.push_back(op2w_key(65535, 65535, 65535));
     return op2w_table("MPT", records);
 }
-
 
 }  // namespace meshioplusplus::detail::op2_detail
 // ===== end src/cpp/src/formats/nastran_op2_write.cpp =====
@@ -219125,8 +219094,9 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     for (std::size_t b = vol_order.size() + poly_order.size(); b < mesh.NumCellBlocks(); ++b) {
         const std::string type(mesh.Cells(b).Type());
         size_block[type == "triangle" ? 3
-                   : type == "quad"   ? 4
-                                      : static_cast<std::size_t>(std::strtoll(type.c_str() + 7, nullptr, 10))] = b;
+                   : type == "quad"
+                       ? 4
+                       : static_cast<std::size_t>(std::strtoll(type.c_str() + 7, nullptr, 10))] = b;
     }
     std::unordered_map<std::string, std::size_t> patch_by_name;
     for (std::size_t pidx = 0; pidx < boundary.size(); ++pidx)
@@ -219315,8 +219285,8 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
     std::vector<double> times;
     const std::vector<std::size_t> procs = foam_processor_ids(case_root);
     const bool decomposed_case = !fs::exists(case_root / "constant" / "polyMesh") && !procs.empty();
-    fs::path time_root = decomposed_case ? case_root / ("processor" + std::to_string(procs.front()))
-                                         : case_root;
+    fs::path time_root =
+        decomposed_case ? case_root / ("processor" + std::to_string(procs.front())) : case_root;
     if (!decomposed_case && !fs::exists(case_root / "constant" / "polyMesh")) {
         fs::path collated_dir;
         std::size_t n_procs = 0;
@@ -219336,7 +219306,6 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
 // ==========================================================================
 //                                  WRITER
 // ==========================================================================
-
 
 namespace {
 
@@ -219818,8 +219787,6 @@ namespace fs = std::filesystem;
 
 namespace meshioplusplus::detail::openfoam_detail {
 
-
-
 /**
  * @brief Whole-file access, mapped where that pays (detail/file_source.hpp).
  *
@@ -219884,7 +219851,8 @@ std::string openfoam_strip(const std::string& rS) {
 
 // `openfoam_strip` over a view: the same " \t\r\n" set, no copy.
 std::string_view foam_trim(std::string_view S) {
-    return meshioplusplus::detail::TextUtils::TrimView(S, meshioplusplus::detail::TextUtils::kBlanks);
+    return meshioplusplus::detail::TextUtils::TrimView(S,
+                                                       meshioplusplus::detail::TextUtils::kBlanks);
 }
 
 // Parse the FoamFile header for format/arch (label/scalar byte widths) from the
@@ -220298,7 +220266,6 @@ std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw) {
     return {n, lp + 1};
 }
 
-
 /// A binary list of @p Count entries of @p EntryBytes each, starting at
 /// @p Start, must lie inside the file: the count comes from the file's own
 /// text, so a truncated or edited file would otherwise be read past its end.
@@ -220644,8 +220611,8 @@ bool foam_read_uint(std::string_view rBuf, std::size_t& rPos, std::size_t& rVal)
     return true;
 }
 
-void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
-                         const fs::path& rRelPath, std::size_t NProcs) {
+void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot, const fs::path& rRelPath,
+                         std::size_t NProcs) {
     const FoamText text = read_whole(rSrc.string());
     const std::string_view view = text.View();
     const std::size_t ff = view.find("FoamFile");
@@ -220657,8 +220624,7 @@ void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot,
         return;
     const std::vector<std::string_view> blocks = foam_parse_collated_blocks(view, NProcs);
     for (std::size_t k = 0; k < blocks.size(); ++k) {
-        const fs::path dst =
-            rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
+        const fs::path dst = rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
         std::error_code ec;
         fs::create_directories(dst.parent_path(), ec);
         auto os = detail::make_classic_ofstream(dst.string(), std::ios::binary);
@@ -220736,8 +220702,7 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
 CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     static std::atomic<std::uint64_t> s_seq{0};
     const std::uint64_t id = ++s_seq;
-    mRoot = fs::temp_directory_path() /
-            ("meshioplusplus_foam_collated_" + std::to_string(id));
+    mRoot = fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id));
     std::error_code ec;
     fs::remove_all(mRoot, ec);
     fs::create_directories(mRoot, ec);
@@ -220764,7 +220729,9 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     }
 }
 
-CollatedCase::~CollatedCase() { Reset(); }
+CollatedCase::~CollatedCase() {
+    Reset();
+}
 
 void CollatedCase::Reset() {
     if (!mRoot.empty()) {
@@ -221536,8 +221503,7 @@ bool foam_parse_time_dir_name(const std::string& rName, double& rValue) {
 /// ascending by value. `0` is included only when it holds fields -- the
 /// historical (field-free) `read_openfoam` never depended on a `0/`
 /// directory existing at all.
-std::vector<FoamTimeDir> foam_time_dirs(const fs::path& rCaseRoot,
-                                        const std::string& rRegion) {
+std::vector<FoamTimeDir> foam_time_dirs(const fs::path& rCaseRoot, const std::string& rRegion) {
     std::vector<FoamTimeDir> dirs;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(rCaseRoot, ec)) {
@@ -221648,7 +221614,6 @@ std::string foam_field_class_from(std::istream& rIn) {
     }
     return {};
 }
-
 
 }  // namespace meshioplusplus::detail::openfoam_detail
 // ===== end src/cpp/src/formats/openfoam_parse.cpp =====
@@ -223442,7 +223407,6 @@ void OpenFoamSeriesWriter::Finalize() {
     if (mpImpl && mpImpl->mSteps == 0)
         throw WriteError("OpenFOAM: series: no step was written");
 }
-
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/openfoam_write.cpp =====
@@ -227688,7 +227652,8 @@ void pvs_write(const PvsKind& rKind, const std::string& rPath, const Mesh& rMesh
 
     if (boxes.size() >= 2) {
         const PvsExtent whole{0, spec.mDims[0], 0, spec.mDims[1], 0, spec.mDims[2]};
-        const std::vector<std::string> names = pidx::piece_names(stem, boxes.size(), rKind.mPieceExt);
+        const std::vector<std::string> names =
+            pidx::piece_names(stem, boxes.size(), rKind.mPieceExt);
         for (std::size_t i = 0; i < boxes.size(); ++i) {
             const fs::path p = piece_dir / names[i];
             const Mesh sub = pvs_extract_box(rMesh, boxes[i], whole);
@@ -233894,8 +233859,9 @@ void slf_encode_header(std::string& rOut, const Mesh& rMesh, std::vector<std::st
 void slf_encode_step(std::string& rOut, double Time, const Mesh& rMesh,
                      const std::vector<std::string>& rNames, std::size_t Npoin) {
     if (rMesh.NumPoints() != Npoin)
-        throw WriteError("meshio++: selafin: every step of a series must share the first step's "
-                         "point count");
+        throw WriteError(
+            "meshio++: selafin: every step of a series must share the first step's "
+            "point count");
     const detail::FortranRecordLayout layout{4, true};
     std::string rec;
     detail::fortran_put_float64(rec, Time, true);
@@ -297165,7 +297131,8 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     for (McadFace& r_f : faces) {
         result.mFaces.push_back(std::move(r_f.mRecord));
         if (size_samples)
-            size_samples->insert(size_samples->end(), r_f.mSizeSamples.begin(), r_f.mSizeSamples.end());
+            size_samples->insert(size_samples->end(), r_f.mSizeSamples.begin(),
+                                 r_f.mSizeSamples.end());
     }
     if (extras_report) {
         extras_report->mNumUntangled = untangled;
@@ -297275,7 +297242,6 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     return result;
 }
 
-
 }  // namespace meshioplusplus::detail::mcad_detail
 // ===== end src/cpp/src/operations/mesh_cad_assemble.cpp =====
 // ===== begin src/cpp/src/operations/mesh_cad_curve.cpp =====
@@ -297305,7 +297271,6 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
 
 namespace meshioplusplus::detail::mcad_detail {
 
-
 /// The least quality a recombined quad may have (6.8): corners within 63
 /// degrees of a right angle (27 to 153 degrees) on a flat pair.
 
@@ -297327,7 +297292,6 @@ std::vector<std::size_t> mcad_face_order(std::size_t N) {
     }
     return order;
 }
-
 
 [[noreturn]] void mcad_fail(const std::string& rWhat) {
     throw std::invalid_argument(std::string(kMcadPrefix) + rWhat);
@@ -297435,16 +297399,13 @@ std::vector<std::size_t> mcad_chain(const BrepLoop& rLoop) {
     return order;
 }
 
-
 /// A uniform hash grid of 3-D points and segments, for the spacing test.
 
 /// One trim of a face's loop: a use of an edge.
 
-
 /// A boundary piece corner lopping asks to split (6.2.3) where its distance
 /// from the lopped corner at one end (1 the piece's start, 2 its end) is the
 /// corner's ball radius.
-
 
 /// What refinement and smoothing ask of every face.
 
@@ -298651,7 +298612,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                             ++i;
                         const double span = cum[i + 1] - cum[i];
                         const double sv =
-                            (double(i) + (span > 0.0 ? (target - cum[i]) / span : 0.0)) / trace_count;
+                            (double(i) + (span > 0.0 ? (target - cum[i]) / span : 0.0)) /
+                            trace_count;
                         const double t = offset(sv, r);
                         if (!std::isfinite(t))
                             continue;
@@ -298868,7 +298830,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         // A pole corner whose segment is a point needs no collapsed
         // coordinates.
         for (std::size_t t = 0; t < r_c.mTris.size(); ++t) {
-            const int c = r_c.mPoleCorner[t];  // NOLINT(bugprone-signed-char-misuse,cert-str34-c): signed -1..2 corner sentinel
+            const int c = r_c.mPoleCorner[t];  // NOLINT(bugprone-signed-char-misuse,cert-str34-c):
+                                               // signed -1..2 corner sentinel
             if (c >= 0 && !r_c.mPoleSegment.count({0, r_c.mTris[t][static_cast<std::size_t>(c)]}))
                 r_c.mPoleCorner[t] = -1;
         }
@@ -299257,12 +299220,12 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                      {0.101286507323456339, 0.797426985353087322, 0.101286507323456339},
                      {0.101286507323456339, 0.101286507323456339, 0.797426985353087322}}};
                 static constexpr std::array<double, 7> quad_weight = {0.225,
-                                                                  0.132394152788506181,
-                                                                  0.132394152788506181,
-                                                                  0.132394152788506181,
-                                                                  0.125939180544827153,
-                                                                  0.125939180544827153,
-                                                                  0.125939180544827153};
+                                                                      0.132394152788506181,
+                                                                      0.132394152788506181,
+                                                                      0.132394152788506181,
+                                                                      0.125939180544827153,
+                                                                      0.125939180544827153,
+                                                                      0.125939180544827153};
                 // In a metric, its density in the triangle's plane,
                 // sqrt(det) of the metric there, in place of 1 / h^2.
                 Vec3 t1{}, t2{};
@@ -299279,7 +299242,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 for (std::size_t q = 0; q < 7; ++q) {
                     Vec3 xq{};
                     for (std::size_t k = 0; k < 3; ++k)
-                        xq[k] = quad_rule[q][0] * pa[k] + quad_rule[q][1] * pb[k] + quad_rule[q][2] * pc[k];
+                        xq[k] = quad_rule[q][0] * pa[k] + quad_rule[q][1] * pb[k] +
+                                quad_rule[q][2] * pc[k];
                     if (by_metric) {
                         const std::array<double, 9> m = metric_at(xq, nullptr);
                         const auto form = [&](const Vec3& rU, const Vec3& rV) {
@@ -299559,7 +299523,8 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             const detail::Cdt2d::Vec2 mid{0.5 * (xa[0] + xb[0]), 0.5 * (xa[1] + xb[1])};
             return 0.5 * detail::vec3_norm(
                              detail::vec3_sub(pos(mesh_of.at(A)), pos(mesh_of.at(B)))) >=
-                   std::max(slack * ratio_bound * shortest / std::numbers::sqrt2, stretched_floor(mid));
+                   std::max(slack * ratio_bound * shortest / std::numbers::sqrt2,
+                            stretched_floor(mid));
         };
         ro.mMinAngle = [&](const detail::Cdt2d::Tri& rT) {
             std::array<std::int64_t, 3> ids{};
@@ -300215,7 +300180,6 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             [](const MeshCadCorner& rA, const MeshCadCorner& rB) { return rA.mPoint < rB.mPoint; });
     }
 }
-
 
 }  // namespace meshioplusplus::detail::mcad_detail
 // ===== end src/cpp/src/operations/mesh_cad_face.cpp =====
@@ -309499,7 +309463,6 @@ PeriodicPairs match_periodic_nodes(const Mesh& rMesh, const RegionSelector& rSla
 #include <vector>
 #include <unordered_set>
 
-
 // Project includes
 
 
@@ -310329,14 +310292,13 @@ Mesh pipe_apply_model_step(const PipelineStep& rStep, PipelineReport& rReport, P
     } else if (rModel.mBrep) {
         out = iga_sample(*rModel.mBrep, so);
     }
-    const std::size_t num_patches = rModel.mNurbs   ? rModel.mNurbs->mPatches.size()
+    const std::size_t num_patches = rModel.mNurbs  ? rModel.mNurbs->mPatches.size()
                                     : rModel.mBrep ? rModel.mBrep->mPatches.size()
                                                    : 0;
-    pipe_push_step(
-        rReport, rStep,
-        {{"NumPatches", static_cast<double>(num_patches)},
-         {"NumPoints", static_cast<double>(out.NumPoints())},
-         {"NumCells", static_cast<double>(pipe_total_cells(out))}});
+    pipe_push_step(rReport, rStep,
+                   {{"NumPatches", static_cast<double>(num_patches)},
+                    {"NumPoints", static_cast<double>(out.NumPoints())},
+                    {"NumCells", static_cast<double>(pipe_total_cells(out))}});
     return out;
 }
 
@@ -310383,7 +310345,6 @@ void validate_pipeline_step(const PipelineStep& rStep) {
     }
 }
 
-
 namespace {
 
 /// The body of `apply_pipeline_step`; @p pModel is the run's model when the
@@ -310394,11 +310355,10 @@ Mesh pipe_apply_step(Mesh mesh, const PipelineStep& rStep, PipelineReport& rRepo
 
     if (pipe_is_model_step(op)) {
         if (!pModel)
-            throw std::invalid_argument(
-                detail::pipe_err(
-                    rStep,
-                    "needs the CAD model a pipeline's Input reads, which only a whole run "
-                    "carries (run_pipeline), not a step applied on its own"));
+            throw std::invalid_argument(detail::pipe_err(
+                rStep,
+                "needs the CAD model a pipeline's Input reads, which only a whole run "
+                "carries (run_pipeline), not a step applied on its own"));
         return pipe_apply_model_step(rStep, rReport, *pModel);
     }
 
@@ -310440,7 +310400,6 @@ std::vector<std::pair<std::string, std::vector<std::string>>> pipeline_v2_op_tab
                 keys.insert(keys.end(), extra_keys.begin(), extra_keys.end());
     return table;
 }
-
 
 namespace detail {
 
@@ -310706,18 +310665,21 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
             } else {
                 PartitionOptions options;
                 options.mNParts = static_cast<int>(detail::pipe_number(step, "Nparts", 2));
-                options.mMethod = partition_method_from_name(detail::pipe_text(step, "Method", "auto"));
+                options.mMethod =
+                    partition_method_from_name(detail::pipe_text(step, "Method", "auto"));
                 options.mMode = partition_mode_from_name(detail::pipe_text(step, "Mode", "eco"));
                 options.mImbalance = detail::pipe_number(step, "Imbalance", 0.03);
                 options.mSeed = static_cast<int>(detail::pipe_number(step, "Seed", 0));
                 options.mWeightsKey = detail::pipe_text(step, "WeightsKey", "");
                 options.mRecordIds = detail::pipe_flag(step, "RecordIds", false);
-                options.mGhostLayers = static_cast<int>(detail::pipe_number(step, "GhostLayers", 0));
+                options.mGhostLayers =
+                    static_cast<int>(detail::pipe_number(step, "GhostLayers", 0));
                 auto result = partition(mesh, options);
                 for (auto& piece : result.mPieces)
                     pieces.emplace_back(std::to_string(piece.mPartId), std::move(piece.mMesh));
             }
-            detail::pipe_push_step(report, step, {{"NumPieces", static_cast<double>(pieces.size())}});
+            detail::pipe_push_step(report, step,
+                                   {{"NumPieces", static_cast<double>(pieces.size())}});
             pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition");
             return report;
         }
@@ -310815,7 +310777,6 @@ MmapMode pipeline_mmap_from_name(const std::string& rName) {
         rName + "'");
 }
 
-
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/pipeline.cpp =====
 // ===== begin src/cpp/src/operations/pipeline_dispatch_a.cpp =====
@@ -310835,7 +310796,6 @@ MmapMode pipeline_mmap_from_name(const std::string& rName) {
 #include <variant>
 #include <vector>
 #include <unordered_set>
-
 
 // Project includes
 
@@ -312253,7 +312213,6 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
 #include <variant>
 #include <vector>
 #include <unordered_set>
-
 
 // Project includes
 
@@ -313806,11 +313765,11 @@ PipelineValue pipe_value_from_json(const pipe_json& rValue, const std::string& r
         if (rValue.empty())
             return std::vector<std::string>{};
         if (all_int)
-            return rValue.get<std::vector<std::int64_t>>();
+            return rValue.get<std::vector<std::int64_t> >();
         if (all_num)
-            return rValue.get<std::vector<double>>();
+            return rValue.get<std::vector<double> >();
         if (all_str)
-            return rValue.get<std::vector<std::string>>();
+            return rValue.get<std::vector<std::string> >();
         pipe_schema_error(rContext + " must be a homogeneous array of numbers or strings");
     }
     pipe_schema_error(rContext +
@@ -350299,24 +350258,18 @@ const std::vector<RegistryRow>& registry_rows() {
         // write splits by partition:part when parts are boxes, else one piece.
         {.mName = "pvti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvti(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvti(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvti},
         {.mName = "pvtr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvtr(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvtr(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvtr},
         {.mName = "pvts",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
-         .mWrite =
-             [](const std::string& p, const Mesh& mm) {
-                 meshioplusplus::write_pvts(p, mm, /*binary=*/true);
-             },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvts(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },
@@ -359313,8 +359266,7 @@ void openvdb_sample_scalar_grid(const typename GridT::ConstPtr& rGrid,
     for (std::size_t k = 0; k < nz; ++k)
         for (std::size_t j = 0; j < ny; ++j)
             for (std::size_t i = 0; i < nx; ++i) {
-                const openvdb::Coord c(lo.x() + static_cast<int>(i),
-                                       lo.y() + static_cast<int>(j),
+                const openvdb::Coord c(lo.x() + static_cast<int>(i), lo.y() + static_cast<int>(j),
                                        lo.z() + static_cast<int>(k));
                 const std::size_t idx = i + nx * (j + ny * k);
                 typename GridT::ValueType val{};
@@ -359359,8 +359311,7 @@ void openvdb_sample_vec3_grid(const typename GridT::ConstPtr& rGrid,
     for (std::size_t k = 0; k < nz; ++k)
         for (std::size_t j = 0; j < ny; ++j)
             for (std::size_t i = 0; i < nx; ++i) {
-                const openvdb::Coord c(lo.x() + static_cast<int>(i),
-                                       lo.y() + static_cast<int>(j),
+                const openvdb::Coord c(lo.x() + static_cast<int>(i), lo.y() + static_cast<int>(j),
                                        lo.z() + static_cast<int>(k));
                 const std::size_t idx = i + nx * (j + ny * k);
                 typename GridT::ValueType val{};

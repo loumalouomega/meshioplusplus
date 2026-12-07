@@ -1557,5 +1557,4 @@ mio_status mio_convert(const char* in_path, const char* in_format, const char* o
     });
 }
 
-
 }  // extern "C"

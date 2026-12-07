@@ -240,10 +240,10 @@ using meshioplusplus::cli::render_flag_specs;
 using meshioplusplus::cli::report_flag_specs;
 
 inline const char* kVersionText = "meshio++ " MESHIOPLUSPLUS_CLI_VERSION
-                           " [C++ native]\n"
-                           "Copyright (c) 2015-2021 Nico Schlomer et al. (as meshio)\n"
-                           "Copyright (c) 2025 Vicente Mataix Ferrandiz\n"
-                           "Copyright (c) 2026 the meshio++ contributors";
+                                  " [C++ native]\n"
+                                  "Copyright (c) 2015-2021 Nico Schlomer et al. (as meshio)\n"
+                                  "Copyright (c) 2025 Vicente Mataix Ferrandiz\n"
+                                  "Copyright (c) 2026 the meshio++ contributors";
 
 template <class F>
 void each_conn_value(const NDArray& rArr, F&& f) {
@@ -330,41 +330,64 @@ void cli_grid_bounds(const cli_parsed& rP, const char* pVerb, TOptions& rOptions
 }
 
 std::string compiled_out_hint(const std::string& rFormat);
-Mesh read_mesh_cli(const std::string& rPath, const std::string& rFormat, const meshioplusplus::ReadOptions& rOpts = {});
+Mesh read_mesh_cli(const std::string& rPath, const std::string& rFormat,
+                   const meshioplusplus::ReadOptions& rOpts = {});
 void write_mesh_cli(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat);
-bool write_binary_variant(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat, bool binary, const std::string& rFloatFmt);
+bool write_binary_variant(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat,
+                          bool binary, const std::string& rFloatFmt);
 void write_pcd_in_place(const std::string& rPath, const Mesh& rMesh, meshioplusplus::PcdData data);
 bool cli_is_colorable_format(const std::string& rFormat);
-bool write_colored_variant(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat, const std::string& rColorBy, const std::optional<int>& rComponent, const std::string& rCmap, const std::optional<double>& rVMin, const std::optional<double>& rVMax, const std::string& rNanColor, bool colorbar);
+bool write_colored_variant(const std::string& rPath, const Mesh& rMesh, const std::string& rFormat,
+                           const std::string& rColorBy, const std::optional<int>& rComponent,
+                           const std::string& rCmap, const std::optional<double>& rVMin,
+                           const std::optional<double>& rVMax, const std::string& rNanColor,
+                           bool colorbar);
 std::string file_size_mb(const std::string& rPath);
 std::string join(const std::vector<std::string>& rNames);
 std::vector<std::string> data_split_names(const std::string& rValue);
-void cli_regions_json(meshioplusplus::cli::JsonOut& rJson, const std::string& rName, meshioplusplus::RegionKind Kind, int Dim, std::int64_t Tag, std::size_t NumEntries);
-void cli_print_warnings(std::ostream& rOs, const char* pPrefix, const std::vector<std::string>& rWarnings);
-void cli_names_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey, const std::vector<std::string>& rNames);
-void cli_adapt_volume_json(meshioplusplus::cli::JsonOut& rJson, const meshioplusplus::AdaptVolumeResult& rR);
-void cli_matrix_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey, const std::array<double, 16>& rM);
-void cli_numbers_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey, const std::vector<double>& rV);
-void cli_symmetry_json(meshioplusplus::cli::JsonOut& rJson, const meshioplusplus::SymmetryPlaneResult& rR);
-void cli_metadata_json(meshioplusplus::cli::JsonOut& rJson, const meshioplusplus::MeshMetadata& rMeta);
+void cli_regions_json(meshioplusplus::cli::JsonOut& rJson, const std::string& rName,
+                      meshioplusplus::RegionKind Kind, int Dim, std::int64_t Tag,
+                      std::size_t NumEntries);
+void cli_print_warnings(std::ostream& rOs, const char* pPrefix,
+                        const std::vector<std::string>& rWarnings);
+void cli_names_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey,
+                    const std::vector<std::string>& rNames);
+void cli_adapt_volume_json(meshioplusplus::cli::JsonOut& rJson,
+                           const meshioplusplus::AdaptVolumeResult& rR);
+void cli_matrix_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey,
+                     const std::array<double, 16>& rM);
+void cli_numbers_json(meshioplusplus::cli::JsonOut& rJson, const char* pKey,
+                      const std::vector<double>& rV);
+void cli_symmetry_json(meshioplusplus::cli::JsonOut& rJson,
+                       const meshioplusplus::SymmetryPlaneResult& rR);
+void cli_metadata_json(meshioplusplus::cli::JsonOut& rJson,
+                       const meshioplusplus::MeshMetadata& rMeta);
 void cli_mesh_summary_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMesh);
-int convert_sequence(const cli_parsed& rParsed, const std::string& rInfile, const std::string& rOutfile, const std::string& rInFmt, const std::string& rOutFmt, const meshioplusplus::ReadOptions& rOpts, bool Ascii, bool Appended, const std::string& rFloatFmt, const std::vector<std::string>& rExtraInputs);
+int convert_sequence(const cli_parsed& rParsed, const std::string& rInfile,
+                     const std::string& rOutfile, const std::string& rInFmt,
+                     const std::string& rOutFmt, const meshioplusplus::ReadOptions& rOpts,
+                     bool Ascii, bool Appended, const std::string& rFloatFmt,
+                     const std::vector<std::string>& rExtraInputs);
 meshioplusplus::CadReadOptions cli_cad_read_options(const cli_parsed& rP);
 // Cross-unit verb helpers
 std::string stats_g6(double v);
 std::vector<double> cli_numbers(const std::string& rText, std::size_t Count, const char* pFlag);
 std::vector<std::array<double, 3>> cli_triples(const std::string& rText, const char* pWhat);
-std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb, const std::array<double, 3>& rDefault);
+std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb,
+                               const std::array<double, 3>& rDefault);
 std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb);
 meshioplusplus::SegmentMethod cli_segment_method(const std::string& rName, const char* pCommand);
 std::uint32_t cli_fit_types(const std::string& rList, const char* pCommand);
 std::uint64_t cli_ransac_seed(const std::string& rText, const char* pCommand);
-void cli_fitted_primitive(const Mesh& rMesh, std::int64_t Patch, std::int64_t& rType, std::array<double, 3>& rAxis, std::array<double, 3>& rOrigin, double& rParam);
+void cli_fitted_primitive(const Mesh& rMesh, std::int64_t Patch, std::int64_t& rType,
+                          std::array<double, 3>& rAxis, std::array<double, 3>& rOrigin,
+                          double& rParam);
 std::int64_t total_cells(const Mesh& rMesh);
 std::string refine_trim(const std::string& rText);
 std::vector<std::int64_t> refine_parse_int64s(const std::string& rText);
 void cli_print_regions_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMesh);
-void cli_quality_gate_json(meshioplusplus::cli::JsonOut& rJson, const meshioplusplus::QualityGateResult& rRep);
+void cli_quality_gate_json(meshioplusplus::cli::JsonOut& rJson,
+                           const meshioplusplus::QualityGateResult& rRep);
 void print_data_usage(std::ostream& rOut);
 meshioplusplus::PrimitiveRelation cli_relation(const std::string& rText);
 

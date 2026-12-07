@@ -75,7 +75,6 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-
 namespace meshioplusplus::detail::mcad_detail {
 
 constexpr const char* kMcadPrefix = "meshio++: mesh_cad_surface: ";

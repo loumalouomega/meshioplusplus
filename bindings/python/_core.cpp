@@ -2633,10 +2633,9 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
               py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
               py::arg("piece") = py::none());
     }
-    for (const auto& [name, fn] :
-         {std::pair{"pvti_write", &meshioplusplus::write_pvti},
-          std::pair{"pvtr_write", &meshioplusplus::write_pvtr},
-          std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {
+    for (const auto& [name, fn] : {std::pair{"pvti_write", &meshioplusplus::write_pvti},
+                                   std::pair{"pvtr_write", &meshioplusplus::write_pvtr},
+                                   std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {
         m.def(
             name,
             [fn](const std::string& path, py::object py_mesh, bool binary) {
@@ -9500,9 +9499,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 core_nogil([&] { self.Write(time, mesh); });
             },
             py::arg("time"), py::arg("mesh"))
-        .def("close", [](meshioplusplus::SelafinSeriesWriter& self) {
-            core_nogil([&] { self.Close(); });
-        })
+        .def("close",
+             [](meshioplusplus::SelafinSeriesWriter& self) { core_nogil([&] { self.Close(); }); })
         .def_property_readonly("num_steps", &meshioplusplus::SelafinSeriesWriter::NumSteps);
     core_def_write(m, "plot3d_write", &meshioplusplus::write_plot3d);
     m.def("plot3d_read",
@@ -9929,7 +9927,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 if (py::isinstance<py::dict>(pt_obj) &&
                     pt_obj.cast<py::dict>().contains("coordinates") &&
                     !pt_obj.cast<py::dict>()["coordinates"].is_none()) {
-                    pt.mCoordinates = doubles(pt_obj.cast<py::dict>()["coordinates"], "coordinates");
+                    pt.mCoordinates =
+                        doubles(pt_obj.cast<py::dict>()["coordinates"], "coordinates");
                 }
                 info.mPatchTopology = std::move(pt);
             }

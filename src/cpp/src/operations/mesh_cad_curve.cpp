@@ -68,7 +68,6 @@
 
 namespace meshioplusplus::detail::mcad_detail {
 
-
 /// The least quality a recombined quad may have (6.8): corners within 63
 /// degrees of a right angle (27 to 153 degrees) on a flat pair.
 
@@ -90,7 +89,6 @@ std::vector<std::size_t> mcad_face_order(std::size_t N) {
     }
     return order;
 }
-
 
 [[noreturn]] void mcad_fail(const std::string& rWhat) {
     throw std::invalid_argument(std::string(kMcadPrefix) + rWhat);
@@ -198,16 +196,13 @@ std::vector<std::size_t> mcad_chain(const BrepLoop& rLoop) {
     return order;
 }
 
-
 /// A uniform hash grid of 3-D points and segments, for the spacing test.
 
 /// One trim of a face's loop: a use of an edge.
 
-
 /// A boundary piece corner lopping asks to split (6.2.3) where its distance
 /// from the lopped corner at one end (1 the piece's start, 2 its end) is the
 /// corner's ball radius.
-
 
 /// What refinement and smoothing ask of every face.
 

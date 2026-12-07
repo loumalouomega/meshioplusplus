@@ -19,7 +19,6 @@
 
 using namespace meshioplusplus::capi;
 
-
 namespace {
 
 static std::vector<std::int64_t>& capi_project_to_cad_outside() {
@@ -1916,6 +1915,5 @@ const int64_t* mio_periodic_pairs_unmatched(const mio_periodic_pairs* pairs, int
 void mio_periodic_pairs_free(mio_periodic_pairs* pairs) {
     delete pairs;
 }
-
 
 }  // extern "C"
