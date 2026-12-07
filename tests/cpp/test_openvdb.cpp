@@ -23,13 +23,13 @@
 #include <filesystem>
 #include <string>
 
+#include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/grid_lattice.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/openvdb.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/registry.hpp"
-#include "test_helpers.hpp"
 
 using meshioplusplus::CellType;
 using meshioplusplus::DType;
@@ -89,8 +89,8 @@ TEST(OpenVdb, LatticeRoundTripAndNonLatticeRefusal) {
     ASSERT_TRUE(back.HasFieldData("openvdb:voxel_size"));
 
     for (std::size_t i = 0; i < ncells; ++i) {
-        EXPECT_NEAR(back.CellData("sdf:distance", 0).As<float>()[i],
-                    static_cast<float>(i) - 10.0f, 1e-5f);
+        EXPECT_NEAR(back.CellData("sdf:distance", 0).As<float>()[i], static_cast<float>(i) - 10.0f,
+                    1e-5f);
         EXPECT_NEAR(back.CellData("temperature", 0).As<double>()[i],
                     300.0 + 0.5 * static_cast<double>(i), 1e-12);
         EXPECT_NEAR(back.CellData("velocity", 0).As<float>()[3 * i + 2], 1.5f, 1e-5f);
