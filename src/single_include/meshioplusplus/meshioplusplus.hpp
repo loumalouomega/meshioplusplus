@@ -72108,6 +72108,608 @@ inline void library_preflight_netcdf(const std::string& rPath) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/library_preflight.hpp =====
+// ===== begin src/cpp/src/formats/mfem_internal.hpp =====
+/**
+ * @file formats/mfem_internal.hpp
+ * @brief Internal types and helpers shared across the MFEM format units.
+ *
+ * Format-private (not installed).
+ */
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus::detail::mfem_detail {
+
+struct MfGeom {
+    const char* mLinear;
+    const char* mQuadratic;  // nullptr: no order-2 support
+    int mDim;
+    std::size_t mNumVertices;
+    std::vector<std::array<int, 2>> mEdges;
+    std::vector<std::vector<int>> mFaces;
+    bool mInterior;  // one order-2 interior dof when this is an element
+};
+
+using MfKey = std::vector<std::int64_t>;
+using MfKeyHash = detail::SizedVectorHash;
+using MfPos = detail::Vec3;
+
+struct MfElement {
+    std::int64_t mAttribute = 0;
+    int mGeom = 0;
+    std::vector<std::int64_t> mVertices;  // MFEM order
+    std::size_t mLine = 0;
+};
+
+struct MfNumbering {
+    std::size_t mNumVertices = 0;
+    std::unordered_map<MfKey, std::size_t, MfKeyHash> mEdges;  // key -> dof
+    std::unordered_map<MfKey, std::size_t, MfKeyHash> mFaces;  // quad faces only
+    std::vector<std::int64_t> mInterior;                       // element -> dof, or -1
+    std::vector<MfKey> mNodeKeys;                              // dof -> vertices it averages
+    std::size_t Size() const { return mNodeKeys.size(); }
+};
+
+struct MfToken {
+    std::string mText;
+    std::size_t mLine;
+    bool mQuoted;
+};
+
+class MfLexer {
+public:
+    MfLexer(std::string What, const std::string& rText) : mWhat(std::move(What)) {
+        detail::TextCursor lines(rText);
+        std::size_t line_no = 0;
+        bool header_seen = false;
+        while (!lines.AtEnd()) {
+            std::string_view line = lines.Line(true);
+            ++line_no;
+            const std::size_t first = line.find_first_not_of(" \t");
+            if (first == std::string_view::npos || line[first] == '#')
+                continue;
+            if (!header_seen) {
+                const std::size_t last = line.find_last_not_of(" \t");
+                mHeader = std::string(line.substr(first, last - first + 1));
+                mHeaderLine = line_no;
+                header_seen = true;
+                continue;
+            }
+            // A few header-like lines are kept whole.
+            std::string_view rest = line.substr(first);
+            if (rest.starts_with("FiniteElementCollection:") || rest.starts_with("VDim:") ||
+                rest.starts_with("Ordering:")) {
+                const std::size_t colon = rest.find(':');
+                mTokens.push_back({std::string(rest.substr(0, colon + 1)), line_no, false});
+                std::string_view value = rest.substr(colon + 1);
+                const std::size_t b = value.find_first_not_of(" \t");
+                const std::size_t e = value.find_last_not_of(" \t");
+                mTokens.push_back({b == std::string_view::npos
+                                       ? std::string()
+                                       : std::string(value.substr(b, e - b + 1)),
+                                   line_no, true});
+                continue;
+            }
+            std::size_t i = first;
+            while (i < line.size()) {
+                while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
+                    ++i;
+                if (i >= line.size())
+                    break;
+                if (line[i] == '"') {
+                    std::string text;
+                    ++i;
+                    while (i < line.size() && line[i] != '"') {
+                        if (line[i] == '\\' && i + 1 < line.size())
+                            ++i;
+                        text.push_back(line[i++]);
+                    }
+                    if (i >= line.size())
+                        Fail("unterminated quoted name", line_no);
+                    ++i;
+                    mTokens.push_back({std::move(text), line_no, true});
+                    continue;
+                }
+                const std::size_t start = i;
+                while (i < line.size() && line[i] != ' ' && line[i] != '\t')
+                    ++i;
+                mTokens.push_back({std::string(line.substr(start, i - start)), line_no, false});
+            }
+        }
+        mEndLine = line_no;
+        mCursor = detail::RecordCursor<MfToken>(mTokens);
+    }
+
+    MfLexer(const MfLexer&) = delete;
+    MfLexer& operator=(const MfLexer&) = delete;
+
+    [[noreturn]] void Fail(const std::string& rWhy, std::size_t Line) const {
+        throw ReadError(mWhat + ": " + rWhy + " (line " + std::to_string(Line) + ")");
+    }
+
+    bool AtEnd() const { return mCursor.Done(); }
+    std::size_t Remaining() const { return mCursor.Remaining(); }
+    const MfToken& Peek() const { return mCursor.Peek(); }
+    std::size_t Line() const { return AtEnd() ? mEndLine : Peek().mLine; }
+
+    const MfToken& Next(const char* pExpected) {
+        if (AtEnd())
+            Fail(std::string("the file ends where ") + pExpected + " was expected", mEndLine);
+        return mCursor.Next();
+    }
+
+    std::int64_t Int(const char* pExpected) {
+        const MfToken& t = Next(pExpected);
+        std::int64_t value = 0;
+        if (!detail::parse_int64_strict(t.mText, value))
+            Fail(std::string("expected ") + pExpected + ", found '" + t.mText + "'", t.mLine);
+        return value;
+    }
+
+    double Real(const char* pExpected) {
+        const MfToken& t = Next(pExpected);
+        double value = 0;
+        if (!ParseReal(t.mText, value))
+            Fail(std::string("expected ") + pExpected + ", found '" + t.mText + "'", t.mLine);
+        return value;
+    }
+
+    // Every number up to the next word (or the end); for a grid function's values.
+    std::vector<double> Reals() {
+        std::vector<double> out;
+        double value = 0;
+        while (!AtEnd() && ParseReal(Peek().mText, value)) {
+            out.push_back(value);
+            mCursor.Next();
+        }
+        return out;
+    }
+
+    static bool ParseReal(const std::string& rText, double& rValue) {
+        if (rText.empty())
+            return false;
+        const char c = rText[0];
+        if (!((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.'))
+            return false;
+        const char* end = nullptr;
+        rValue = detail::parse_double(rText.c_str(), end);
+        return end == rText.c_str() + rText.size();
+    }
+
+    const std::string& Header() const { return mHeader; }
+    std::size_t HeaderLine() const { return mHeaderLine; }
+
+private:
+    std::string mWhat;
+    std::vector<MfToken> mTokens;
+    detail::RecordCursor<MfToken> mCursor;
+    std::string mHeader;
+    std::size_t mHeaderLine = 0;
+    std::size_t mEndLine = 0;
+};
+
+struct MfSpace {
+    enum Kind { H1, H1Other, L2T1, L2, Nurbs, Other } mKind = Other;
+    // An H1 space's nodes: Gauss-Lobatto (the default), equispaced (`H1@U`), or
+    // the legacy `Cubic` collection (equispaced, its own hexahedron interior);
+    // Bernstein (`H1Pos`: coefficients on the uniform lattice) and serendipity
+    // (`H1Ser`: MFEM's serendipity quadrilaterals) are modal, evaluated
+    // through their own basis.
+    enum Points { Gll, Uniform, Cubic, Bernstein, Serendipity } mPoints = Gll;
+    int mOrder = -1;
+    std::string mCollection;
+    int mVDim = 1;
+    int mOrdering = 0;  // 0 byNODES, 1 byVDIM
+};
+
+struct MfAttributeSet {
+    std::string mName;
+    std::vector<std::int64_t> mAttributes;
+};
+
+struct MfNurbs;
+
+struct MfFile {
+    std::shared_ptr<const MfNurbs> mpNurbs;  // a NURBS mesh: everything is there
+    bool mNonConforming = false;
+    // A rank of a parallel non-conforming mesh (ParPrint): the vertices its
+    // ghost elements share with it, where it meets the other ranks.
+    std::vector<std::int64_t> mInterface;  // read from an `MFEM NC mesh`: its leaves
+    // One rank of a parallel mesh (ParMesh::Print): its rank (group 0's only
+    // member), and per communication group its ranks and shared vertices
+    // (local ids, in the order every rank of the group lists them).
+    bool mParallel = false;
+    std::int64_t mRank = 0;
+    std::vector<std::vector<std::int64_t>> mGroups;
+    std::vector<std::vector<std::int64_t>> mGroupVertices;
+    int mDim = -1;
+    std::vector<MfElement> mElements;
+    std::vector<MfElement> mBoundary;
+    std::vector<MfAttributeSet> mSets, mBdrSets;
+    std::size_t mNumVertices = 0;
+    int mSpaceDim = 0;
+    std::vector<double> mCoords;  // from `vertices`
+    bool mHasNodes = false;
+    MfSpace mNodesSpace;
+    std::vector<double> mNodes;
+};
+
+struct MfKnotVector {
+    int mOrder = 0;
+    std::size_t mNumCp = 0;
+    std::vector<double> mKnots;
+    std::vector<std::size_t> mSpans;  // the knot spans of nonzero length: the elements
+
+    void Finish() {
+        mNumCp = mKnots.size() - static_cast<std::size_t>(mOrder) - 1;
+        mSpans.clear();
+        for (std::size_t s = static_cast<std::size_t>(mOrder); s < mNumCp; ++s)
+            if (mKnots[s + 1] > mKnots[s])
+                mSpans.push_back(s);
+    }
+    std::size_t NumElements() const { return mSpans.size(); }
+    MfKnotVector Flipped() const {
+        MfKnotVector k = *this;
+        const double apb = mKnots.front() + mKnots.back();
+        for (std::size_t i = 0; i < mKnots.size(); ++i)
+            k.mKnots[i] = apb - mKnots[mKnots.size() - 1 - i];
+        k.Finish();
+        return k;
+    }
+    // The order+1 B-spline values at reference R in [0, 1] of knot span Span
+    // (Cox-de Boor), for control points Span-order..Span.
+    void Basis(std::size_t Span, double R, std::vector<double>& rN) const {
+        const std::size_t p = static_cast<std::size_t>(mOrder);
+        const double u = mKnots[Span] + R * (mKnots[Span + 1] - mKnots[Span]);
+        rN.assign(p + 1, 0.0);
+        rN[0] = 1.0;
+        std::vector<double> left(p + 1, 0.0), right(p + 1, 0.0);
+        for (std::size_t j = 1; j <= p; ++j) {
+            left[j] = u - mKnots[Span + 1 - j];
+            right[j] = mKnots[Span + j] - u;
+            double saved = 0.0;
+            for (std::size_t q = 0; q < j; ++q) {
+                const double t = rN[q] / (right[q + 1] + left[j - q]);
+                rN[q] = saved + right[q + 1] * t;
+                saved = left[j - q] * t;
+            }
+            rN[j] = saved;
+        }
+    }
+};
+
+std::int64_t mf_unsign(std::int64_t K);
+std::int64_t mf_or1d(std::int64_t N, std::int64_t BigN, int Or);
+std::int64_t mf_or2d(std::int64_t N1, std::int64_t N2, std::int64_t B1, std::int64_t B2, int Or);
+int mf_f(std::int64_t N, std::int64_t BigN);
+
+struct MfPatchMap {
+    std::vector<std::int64_t> mVerts, mEdges, mFaces;
+    std::vector<int> mOEdge, mOFace;
+    std::int64_t mPOffset = 0;
+    std::int64_t mN[3] = {0, 0, 0};  // interior counts per direction
+    int mOPatch = 0;
+
+    std::int64_t Ec(int E, std::int64_t N, std::int64_t BigN, int S = 1) const {
+        return mEdges[static_cast<std::size_t>(E)] +
+               mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]);
+    }
+    std::int64_t Fc(int F, std::int64_t M, std::int64_t N, std::int64_t BigM,
+                    std::int64_t BigN) const {
+        return mFaces[static_cast<std::size_t>(F)] +
+               mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]);
+    }
+    std::int64_t operator()(std::int64_t I) const {
+        const std::int64_t i1 = I - 1;
+        switch (mf_f(i1, mN[0])) {
+            case 0:
+                return mVerts[0];
+            case 2:
+                return mVerts[1];
+            default:
+                return mPOffset + mf_or1d(i1, mN[0], mOPatch);
+        }
+    }
+    std::int64_t operator()(std::int64_t I, std::int64_t J) const {
+        const std::int64_t i1 = I - 1, j1 = J - 1, bi = mN[0], bj = mN[1];
+        switch (3 * mf_f(j1, bj) + mf_f(i1, bi)) {
+            case 0:
+                return mVerts[0];
+            case 1:
+                return Ec(0, i1, bi);
+            case 2:
+                return mVerts[1];
+            case 3:
+                return Ec(3, j1, bj, -1);
+            case 4:
+                return mPOffset + mf_or2d(i1, j1, bi, bj, mOPatch);
+            case 5:
+                return Ec(1, j1, bj);
+            case 6:
+                return mVerts[3];
+            case 7:
+                return Ec(2, i1, bi, -1);
+            default:
+                return mVerts[2];
+        }
+    }
+    std::int64_t operator()(std::int64_t I, std::int64_t J, std::int64_t K) const {
+        const std::int64_t i1 = I - 1, j1 = J - 1, k1 = K - 1;
+        const std::int64_t bi = mN[0], bj = mN[1], bk = mN[2];
+        switch (3 * (3 * mf_f(k1, bk) + mf_f(j1, bj)) + mf_f(i1, bi)) {
+            case 0:
+                return mVerts[0];
+            case 1:
+                return Ec(0, i1, bi);
+            case 2:
+                return mVerts[1];
+            case 3:
+                return Ec(3, j1, bj);
+            case 4:
+                return Fc(0, i1, bj - 1 - j1, bi, bj);
+            case 5:
+                return Ec(1, j1, bj);
+            case 6:
+                return mVerts[3];
+            case 7:
+                return Ec(2, i1, bi);
+            case 8:
+                return mVerts[2];
+            case 9:
+                return Ec(8, k1, bk);
+            case 10:
+                return Fc(1, i1, k1, bi, bk);
+            case 11:
+                return Ec(9, k1, bk);
+            case 12:
+                return Fc(4, bj - 1 - j1, k1, bj, bk);
+            case 13:
+                return mPOffset + bi * (bj * k1 + j1) + i1;
+            case 14:
+                return Fc(2, j1, k1, bj, bk);
+            case 15:
+                return Ec(11, k1, bk);
+            case 16:
+                return Fc(3, bi - 1 - i1, k1, bi, bk);
+            case 17:
+                return Ec(10, k1, bk);
+            case 18:
+                return mVerts[4];
+            case 19:
+                return Ec(4, i1, bi);
+            case 20:
+                return mVerts[5];
+            case 21:
+                return Ec(7, j1, bj);
+            case 22:
+                return Fc(5, i1, j1, bi, bj);
+            case 23:
+                return Ec(5, j1, bj);
+            case 24:
+                return mVerts[7];
+            case 25:
+                return Ec(6, i1, bi);
+            default:
+                return mVerts[6];
+        }
+    }
+    std::int64_t At(const std::int64_t* pIdx, int Dim) const {
+        return Dim == 1
+                   ? (*this)(pIdx[0])
+                   : (Dim == 2 ? (*this)(pIdx[0], pIdx[1]) : (*this)(pIdx[0], pIdx[1], pIdx[2]));
+    }
+};
+
+struct MfNurbsElement {
+    MfElement mElement;
+    std::size_t mPatch = 0;
+    std::int64_t mSpan[3] = {0, 0, 0};
+};
+
+struct MfNurbsPatchData {
+    std::vector<MfKnotVector> mKvs;
+    int mSpaceDim = 0;
+    std::vector<double> mCps;  // homogeneous, (SpaceDim + 1) per point
+};
+
+struct MfNurbs {
+    std::string mPath;
+    int mDim = -1;
+    std::vector<MfElement> mPatches, mBPatches;
+    std::vector<std::array<std::int64_t, 3>> mEdgeRows;  // (kv, v0, v1) as in the file
+    std::size_t mNumTopoVertices = 0;
+    std::vector<MfKnotVector> mKvs;
+    bool mPatchForm = false;
+    std::vector<MfNurbsPatchData> mPatchData;
+    std::vector<double> mWeights;
+    bool mHasNodes = false;
+    MfSpace mSpace;
+    std::vector<double> mNodes;
+
+    // topology
+    std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> mEdgeOf;
+    std::vector<std::int64_t> mEdgeToUkv;
+    std::vector<std::vector<std::size_t>> mPEdges;
+    std::vector<std::vector<int>> mPEdgeOr;
+    std::vector<std::vector<std::size_t>> mPFaces;
+    std::vector<std::vector<int>> mPFaceOr;
+    std::vector<std::array<std::int64_t, 4>> mFaceVerts;
+    std::map<std::array<std::int64_t, 4>, std::size_t> mFaceIndex;
+    std::vector<std::vector<MfKnotVector>> mCompr;
+    // numbering: edge, face and patch offsets and the total, of the mesh
+    // vertices [0] and of the control points [1]
+    std::vector<std::int64_t> mEOff[2], mFOff[2], mPOff[2];
+    std::int64_t mTotal[2] = {0, 0};
+
+    std::int64_t NumVertices() const { return mTotal[0]; }
+    std::int64_t NumDofs() const { return mTotal[1]; }
+    [[noreturn]] void Fail(const std::string& rWhy) const {
+        throw ReadError("MFEM NURBS mesh: " + rWhy + " (" + mPath + ")");
+    }
+
+    const MfKnotVector& KvOfEdge(std::size_t E) const {
+        return mKvs[static_cast<std::size_t>(mf_unsign(mEdgeToUkv[E]))];
+    }
+    int KvSign(std::size_t E) const { return mEdgeToUkv[E] >= 0 ? 1 : -1; }
+    std::size_t EdgeOf(std::int64_t A, std::int64_t B) const {
+        const auto it = mEdgeOf.find({std::min(A, B), std::max(A, B)});
+        if (it == mEdgeOf.end())
+            Fail("the edge " + std::to_string(A) + "-" + std::to_string(B) +
+                 " is not in the edges section");
+        return it->second;
+    }
+    std::vector<std::size_t> DirEdges(std::size_t P) const {
+        if (mDim == 1)
+            return {P};
+        const auto& es = mPEdges[P];
+        if (mDim == 2)
+            return {es[0], es[1]};
+        return {es[0], es[3], es[8]};
+    }
+    // NURBSExtension::CheckKVDirection
+    std::vector<int> KvDir(std::size_t P) const {
+        if (mDim == 1)
+            return {KvSign(P)};
+        const auto& pv = mPatches[P].mVertices;
+        std::vector<std::pair<std::int64_t, std::int64_t>> pairs = {{pv[0], pv[1]}, {pv[0], pv[3]}};
+        if (mDim == 3)
+            pairs.emplace_back(pv[0], pv[4]);
+        std::vector<int> kvdir(static_cast<std::size_t>(mDim), 0);
+        for (std::size_t e : mPEdges[P]) {
+            const std::int64_t a = mEdgeRows[e][1], b = mEdgeRows[e][2];
+            const int ks = KvSign(e);
+            for (std::size_t d = 0; d < pairs.size(); ++d) {
+                if (a == pairs[d].first && b == pairs[d].second)
+                    kvdir[d] = ks;
+                else if (a == pairs[d].second && b == pairs[d].first)
+                    kvdir[d] = -ks;
+            }
+        }
+        return kvdir;
+    }
+
+    void Topology();
+    void BoundaryPatches();
+    void KnotVectors();
+    void Offsets();
+    MfPatchMap PatchMap(std::size_t P, bool Space) const;
+    MfPatchMap BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
+                           std::vector<const MfKnotVector*>& rKvs) const;
+    std::vector<MfNurbsElement> Elements() const;
+    std::vector<MfElement> Boundary(std::vector<std::int64_t>* pPatchOf = nullptr) const;
+    void ControlPoints(std::vector<double>& rWeights, std::vector<double>& rXyz,
+                       int& rSpaceDim) const;
+    void Evaluate(const std::vector<double>& rWeights, const std::vector<double>& rTable,
+                  std::size_t NumComp, const MfNurbsElement& rEl,
+                  const std::vector<std::array<double, 3>>& rRefs, std::vector<double>& rOut) const;
+};
+
+struct MfGridData {
+    std::string mName;
+    MfSpace mSpace;
+    std::vector<double> mValues;
+};
+
+struct MfEntities {
+    std::unordered_map<MfKey, std::size_t, MfKeyHash> mEdges;
+    std::unordered_map<MfKey, std::size_t, MfKeyHash> mFaces;
+    std::vector<std::vector<std::int64_t>> mFaceVertices;
+};
+
+struct MfDofs {
+    int mOrder = 1;
+    MfSpace::Points mPoints = MfSpace::Gll;
+    std::vector<double> mCp;  // the 1-D points
+    std::size_t mEdgeBase = 0;
+    std::vector<std::size_t> mFaceOffset;      // per face
+    std::vector<std::size_t> mInteriorOffset;  // per element
+    std::size_t mSize = 0;
+};
+
+struct MfPosIndex {
+    std::map<std::array<std::int64_t, 3>, std::size_t> mMap;
+    static std::array<std::int64_t, 3> Key(const MfPos& rP) {
+        return {std::llround(rP[0] * 1e7), std::llround(rP[1] * 1e7), std::llround(rP[2] * 1e7)};
+    }
+    void Add(const MfPos& rP, std::size_t Index) { mMap.emplace(Key(rP), Index); }
+    std::size_t Find(const MfPos& rP) const {
+        const auto key = Key(rP);
+        for (std::int64_t dx = -1; dx <= 1; ++dx)
+            for (std::int64_t dy = -1; dy <= 1; ++dy)
+                for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                    const auto it = mMap.find({key[0] + dx, key[1] + dy, key[2] + dz});
+                    if (it != mMap.end())
+                        return it->second;
+                }
+        return static_cast<std::size_t>(-1);
+    }
+};
+
+// mfem_parse.cpp
+const std::vector<MfGeom>& mf_geoms();
+std::size_t mf_vtk_corner(int Geom, std::size_t K);
+const std::vector<std::vector<int>>& mf_slots(std::string_view Type);
+int mf_geom_of_type(std::string_view Type);
+MfKey mf_key(std::vector<std::int64_t> v);
+MfNumbering mf_number(const std::vector<MfElement>& rElements, int Dim, std::size_t NumVertices);
+std::int64_t mf_slot_dof(const MfNumbering& rN, int Dim, const std::vector<std::int64_t>& rSlot,
+                         std::size_t NumCorners, std::int64_t Element);
+std::string mf_read_text(const std::string& rPath, const char* pWhat);
+MfSpace mf_read_space(MfLexer& rLex);
+void mf_read_space_end(MfLexer& rLex);
+MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line);
+double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::size_t NumDofs,
+                std::size_t Dof, std::size_t Component);
+std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat);
+std::vector<MfAttributeSet> mf_read_sets(MfLexer& rLex);
+MfFile mf_parse_nc(MfLexer& rLex, const std::string& rPath, bool Scaled);
+void mf_read_groups(MfLexer& rLex, MfFile& rF);
+
+// mfem_nurbs.cpp
+int mf_nurbs_geom(int Dim);
+int mf_nurbs_bdr_geom(int Dim);
+std::int64_t mf_unsign(std::int64_t K);
+MfFile mf_parse(const std::string& rPath);
+MfGridData mf_parse_gf(const MfemGridFunction& rGf);
+void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_t>& rCellAttr,
+                    const std::vector<bool>& rCellIsBoundary);
+
+// mfem.cpp
+lagrange::Shape mf_shape(int Geom);
+MfEntities mf_entities(const std::vector<MfElement>& rElements, int Dim);
+MfDofs mf_dofs(const MfFile& rF, const MfEntities& rEnt, int Q, MfSpace::Points Points);
+void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, const MfDofs& rD,
+                     std::size_t Element, std::vector<std::pair<std::size_t, MfPos>>& rOut);
+std::vector<MfPos> mf_canonical(int Geom, int Dim, const MfDofs& rD, MfPosIndex& rIndex);
+std::vector<MfPos> mf_vtk_positions(int Geom, int Order);
+int mf_cell_order(int Geom, std::size_t NumNodes);
+Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
+                     const std::string& rPath, NurbsInfo* pInfo);
+
+}  // namespace meshioplusplus::detail::mfem_detail
+// ===== end src/cpp/src/formats/mfem_internal.hpp =====
 // ===== begin src/cpp/src/formats/nastran_op2_internal.hpp =====
 /**
  * @file formats/nastran_op2_internal.hpp
@@ -199206,2111 +199808,10 @@ void write_medit(const std::string& rPath, const Mesh& rMesh) {
 
 // Project includes
 
+
 namespace meshioplusplus {
 
-namespace {
-
-// ---------------------------------------------------------------------------
-// Geometry tables. MFEM's local edge and face lists (fem/geom.cpp and
-// Mesh::GetElementToFaceTable) in MFEM's vertex order; they decide the order
-// in which edges and faces are first met, hence the degree-of-freedom numbering.
-// ---------------------------------------------------------------------------
-
-struct MfGeom {
-    const char* mLinear;
-    const char* mQuadratic;  // nullptr: no order-2 support
-    int mDim;
-    std::size_t mNumVertices;
-    std::vector<std::array<int, 2>> mEdges;
-    std::vector<std::vector<int>> mFaces;
-    bool mInterior;  // one order-2 interior dof when this is an element
-};
-
-const std::vector<MfGeom>& mf_geoms() {
-    static const std::vector<MfGeom> g = {
-        {"vertex", "vertex", 0, 1, {}, {}, false},
-        {"line", "line3", 1, 2, {}, {}, true},
-        {"triangle", "triangle6", 2, 3, {{0, 1}, {1, 2}, {2, 0}}, {}, false},
-        {"quad", "quad9", 2, 4, {{0, 1}, {1, 2}, {2, 3}, {3, 0}}, {}, true},
-        {"tetra",
-         "tetra10",
-         3,
-         4,
-         {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}},
-         {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}},
-         false},
-        {"hexahedron",
-         "hexahedron27",
-         3,
-         8,
-         {{0, 1},
-          {1, 2},
-          {3, 2},
-          {0, 3},
-          {4, 5},
-          {5, 6},
-          {7, 6},
-          {4, 7},
-          {0, 4},
-          {1, 5},
-          {2, 6},
-          {3, 7}},
-         {{3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}},
-         true},
-        {"wedge",
-         "wedge18",
-         3,
-         6,
-         {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}},
-         {{0, 2, 1}, {3, 4, 5}, {0, 1, 4, 3}, {1, 2, 5, 4}, {2, 0, 3, 5}},
-         false},
-        {"pyramid",
-         nullptr,
-         3,
-         5,
-         {{0, 1}, {1, 2}, {3, 2}, {0, 3}, {0, 4}, {1, 4}, {2, 4}, {3, 4}},
-         {{3, 2, 1, 0}, {0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}},
-         false},
-    };
-    return g;
-}
-
-// The MFEM vertex that meshio++ corner `K` of a `Geom` cell comes from: always
-// `K`. MFEM's reference cells are meshio++'s, the prism included (its base
-// triangle turns towards the top face, as gmsh's does); MFEM's own VTK export
-// reverses its prisms (mesh/vtk.cpp's PrismMap) only because classic VTK winds
-// the wedge the other way round.
-std::size_t mf_vtk_corner(int /*Geom*/, std::size_t K) {
-    return K;
-}
-
-// The non-corner nodes of each order-2 meshio++ type, by the corners (meshio++
-// local indices) they sit between: 2 = an edge, 4 = a quad face, all corners =
-// the cell centre.
-const std::vector<std::vector<int>>& mf_slots(std::string_view Type) {
-    static const std::map<std::string_view, std::vector<std::vector<int>>> slots = {
-        {"vertex", {}},
-        {"line3", {{0, 1}}},
-        {"triangle6", {{0, 1}, {1, 2}, {2, 0}}},
-        {"quad9", {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 1, 2, 3}}},
-        {"tetra10", {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}},
-        {"wedge18",
-         {{0, 1},
-          {1, 2},
-          {2, 0},
-          {3, 4},
-          {4, 5},
-          {5, 3},
-          {0, 3},
-          {1, 4},
-          {2, 5},
-          {0, 1, 4, 3},
-          {1, 2, 5, 4},
-          {2, 0, 3, 5}}},
-        {"hexahedron27",
-         {{0, 1},
-          {1, 2},
-          {2, 3},
-          {3, 0},
-          {4, 5},
-          {5, 6},
-          {6, 7},
-          {7, 4},
-          {0, 4},
-          {1, 5},
-          {2, 6},
-          {3, 7},
-          {0, 4, 7, 3},
-          {1, 2, 6, 5},
-          {0, 1, 5, 4},
-          {3, 2, 6, 7},
-          {0, 1, 2, 3},
-          {4, 5, 6, 7},
-          {0, 1, 2, 3, 4, 5, 6, 7}}},
-    };
-    static const std::vector<std::vector<int>> none;
-    const auto it = slots.find(Type);
-    return it == slots.end() ? none : it->second;
-}
-
-int mf_geom_of_type(std::string_view Type) {
-    // VTK Lagrange cells of any order: written as order-p H1 nodes.
-    static const std::pair<std::string_view, int> kLagrange[] = {
-        {"VTK_LAGRANGE_CURVE", 1},         {"VTK_LAGRANGE_TRIANGLE", 2},
-        {"VTK_LAGRANGE_QUADRILATERAL", 3}, {"VTK_LAGRANGE_TETRAHEDRON", 4},
-        {"VTK_LAGRANGE_HEXAHEDRON", 5},    {"VTK_LAGRANGE_WEDGE", 6}};
-    for (const auto& [name, geom] : kLagrange)
-        if (Type == name)
-            return geom;
-    // Serendipity and quadratic pyramids: written by completing them (or as
-    // their corners); never read.
-    if (Type == "quad8")
-        return 3;
-    if (Type == "hexahedron20")
-        return 5;
-    if (Type == "wedge15")
-        return 6;
-    if (Type == "pyramid13" || Type == "pyramid14")
-        return 7;
-    const auto& g = mf_geoms();
-    for (std::size_t k = 0; k < g.size(); ++k)
-        if (Type == g[k].mLinear || (g[k].mQuadratic && Type == g[k].mQuadratic))
-            return static_cast<int>(k);
-    return -1;
-}
-
-using MfKey = std::vector<std::int64_t>;  // sorted vertex ids
-
-using MfKeyHash = detail::SizedVectorHash;
-
-MfKey mf_key(std::vector<std::int64_t> v) {
-    std::sort(v.begin(), v.end());
-    return v;
-}
-
-struct MfElement {
-    std::int64_t mAttribute;
-    int mGeom;
-    std::vector<std::int64_t> mVertices;  // MFEM order
-    std::size_t mLine;
-};
-
-// MFEM's order-2 H1 numbering for a set of elements: vertices, edges and (3-D)
-// faces in order of first appearance, then element interiors.
-struct MfNumbering {
-    std::size_t mNumVertices = 0;
-    std::unordered_map<MfKey, std::size_t, MfKeyHash> mEdges;  // key -> dof
-    std::unordered_map<MfKey, std::size_t, MfKeyHash> mFaces;  // quad faces only
-    std::vector<std::int64_t> mInterior;                       // element -> dof, or -1
-    std::vector<MfKey> mNodeKeys;                              // dof -> vertices it averages
-    std::size_t Size() const { return mNodeKeys.size(); }
-};
-
-MfNumbering mf_number(const std::vector<MfElement>& rElements, int Dim, std::size_t NumVertices) {
-    const auto& geoms = mf_geoms();
-    MfNumbering n;
-    n.mNumVertices = NumVertices;
-    for (std::size_t v = 0; v < NumVertices; ++v)
-        n.mNodeKeys.push_back({static_cast<std::int64_t>(v)});
-    if (Dim >= 2) {
-        for (const MfElement& el : rElements)
-            for (const auto& e : geoms[static_cast<std::size_t>(el.mGeom)].mEdges) {
-                MfKey key = mf_key({el.mVertices[static_cast<std::size_t>(e[0])],
-                                    el.mVertices[static_cast<std::size_t>(e[1])]});
-                if (n.mEdges.emplace(key, n.mNodeKeys.size()).second)
-                    n.mNodeKeys.push_back(std::move(key));
-            }
-    }
-    if (Dim == 3) {
-        // Faces are numbered over every face; only the quad ones carry a dof.
-        std::unordered_map<MfKey, bool, MfKeyHash> seen;
-        std::vector<MfKey> quads;
-        for (const MfElement& el : rElements)
-            for (const auto& f : geoms[static_cast<std::size_t>(el.mGeom)].mFaces) {
-                std::vector<std::int64_t> v;
-                v.reserve(f.size());
-                for (int k : f)
-                    v.push_back(el.mVertices[static_cast<std::size_t>(k)]);
-                MfKey key = mf_key(std::move(v));
-                if (seen.emplace(key, true).second && key.size() == 4)
-                    quads.push_back(std::move(key));
-            }
-        for (MfKey& key : quads) {
-            n.mFaces.emplace(key, n.mNodeKeys.size());
-            n.mNodeKeys.push_back(std::move(key));
-        }
-    }
-    for (const MfElement& el : rElements) {
-        const MfGeom& g = geoms[static_cast<std::size_t>(el.mGeom)];
-        if (g.mInterior && g.mDim == Dim) {
-            n.mInterior.push_back(static_cast<std::int64_t>(n.mNodeKeys.size()));
-            n.mNodeKeys.push_back(mf_key(el.mVertices));
-        } else {
-            n.mInterior.push_back(-1);
-        }
-    }
-    return n;
-}
-
-// The dof of one non-corner node of a cell: `rSlotVertices` are the global
-// vertices it sits between; `Element` is the element index when the cell is an
-// element (for its interior), else -1. Returns -1 when the entity is unknown.
-std::int64_t mf_slot_dof(const MfNumbering& rN, int Dim, const std::vector<std::int64_t>& rSlot,
-                         std::size_t NumCorners, std::int64_t Element) {
-    if (rSlot.size() == NumCorners && Element >= 0 && (Dim != 3 || rSlot.size() != 4) &&
-        (Dim != 2 || rSlot.size() != 2)) {
-        return rN.mInterior[static_cast<std::size_t>(Element)];
-    }
-    const MfKey key = mf_key(rSlot);
-    if (key.size() == 2 && Dim >= 2) {
-        const auto it = rN.mEdges.find(key);
-        return it == rN.mEdges.end() ? -1 : static_cast<std::int64_t>(it->second);
-    }
-    if (key.size() == 4 && Dim == 3) {
-        const auto it = rN.mFaces.find(key);
-        return it == rN.mFaces.end() ? -1 : static_cast<std::int64_t>(it->second);
-    }
-    if (Element >= 0)
-        return rN.mInterior[static_cast<std::size_t>(Element)];
-    return -1;
-}
-
-// ---------------------------------------------------------------------------
-// Tokenizer: whitespace-separated tokens; a line whose first non-blank
-// character is `#` is a comment; `"..."` (with backslash escapes) is one token.
-// ---------------------------------------------------------------------------
-
-struct MfToken {
-    std::string mText;
-    std::size_t mLine;
-    bool mQuoted;
-};
-
-class MfLexer {
-public:
-    MfLexer(const std::string& rWhat, const std::string& rText) : mWhat(rWhat) {
-        detail::TextCursor lines(rText);
-        std::size_t line_no = 0;
-        bool header_seen = false;
-        while (!lines.AtEnd()) {
-            std::string_view line = lines.Line(true);
-            ++line_no;
-            const std::size_t first = line.find_first_not_of(" \t");
-            if (first == std::string_view::npos || line[first] == '#')
-                continue;
-            if (!header_seen) {
-                const std::size_t last = line.find_last_not_of(" \t");
-                mHeader = std::string(line.substr(first, last - first + 1));
-                mHeaderLine = line_no;
-                header_seen = true;
-                continue;
-            }
-            // A few header-like lines are kept whole.
-            std::string_view rest = line.substr(first);
-            if (rest.rfind("FiniteElementCollection:", 0) == 0 || rest.rfind("VDim:", 0) == 0 ||
-                rest.rfind("Ordering:", 0) == 0) {
-                const std::size_t colon = rest.find(':');
-                mTokens.push_back({std::string(rest.substr(0, colon + 1)), line_no, false});
-                std::string_view value = rest.substr(colon + 1);
-                const std::size_t b = value.find_first_not_of(" \t");
-                const std::size_t e = value.find_last_not_of(" \t");
-                mTokens.push_back({b == std::string_view::npos
-                                       ? std::string()
-                                       : std::string(value.substr(b, e - b + 1)),
-                                   line_no, true});
-                continue;
-            }
-            std::size_t i = first;
-            while (i < line.size()) {
-                while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
-                    ++i;
-                if (i >= line.size())
-                    break;
-                if (line[i] == '"') {
-                    std::string text;
-                    ++i;
-                    while (i < line.size() && line[i] != '"') {
-                        if (line[i] == '\\' && i + 1 < line.size())
-                            ++i;
-                        text.push_back(line[i++]);
-                    }
-                    if (i >= line.size())
-                        Fail("unterminated quoted name", line_no);
-                    ++i;
-                    mTokens.push_back({std::move(text), line_no, true});
-                    continue;
-                }
-                const std::size_t start = i;
-                while (i < line.size() && line[i] != ' ' && line[i] != '\t')
-                    ++i;
-                mTokens.push_back({std::string(line.substr(start, i - start)), line_no, false});
-            }
-        }
-        mEndLine = line_no;
-        mCursor = detail::RecordCursor<MfToken>(mTokens);
-    }
-
-    MfLexer(const MfLexer&) = delete;
-    MfLexer& operator=(const MfLexer&) = delete;
-
-    [[noreturn]] void Fail(const std::string& rWhy, std::size_t Line) const {
-        throw ReadError(mWhat + ": " + rWhy + " (line " + std::to_string(Line) + ")");
-    }
-
-    bool AtEnd() const { return mCursor.Done(); }
-    std::size_t Remaining() const { return mCursor.Remaining(); }
-    const MfToken& Peek() const { return mCursor.Peek(); }
-    std::size_t Line() const { return AtEnd() ? mEndLine : Peek().mLine; }
-
-    const MfToken& Next(const char* pExpected) {
-        if (AtEnd())
-            Fail(std::string("the file ends where ") + pExpected + " was expected", mEndLine);
-        return mCursor.Next();
-    }
-
-    std::int64_t Int(const char* pExpected) {
-        const MfToken& t = Next(pExpected);
-        std::int64_t value = 0;
-        if (!detail::parse_int64_strict(t.mText, value))
-            Fail(std::string("expected ") + pExpected + ", found '" + t.mText + "'", t.mLine);
-        return value;
-    }
-
-    double Real(const char* pExpected) {
-        const MfToken& t = Next(pExpected);
-        double value = 0;
-        if (!ParseReal(t.mText, value))
-            Fail(std::string("expected ") + pExpected + ", found '" + t.mText + "'", t.mLine);
-        return value;
-    }
-
-    // Every number up to the next word (or the end); for a grid function's values.
-    std::vector<double> Reals() {
-        std::vector<double> out;
-        double value = 0;
-        while (!AtEnd() && ParseReal(Peek().mText, value)) {
-            out.push_back(value);
-            mCursor.Next();
-        }
-        return out;
-    }
-
-    static bool ParseReal(const std::string& rText, double& rValue) {
-        if (rText.empty())
-            return false;
-        const char c = rText[0];
-        if (!((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.'))
-            return false;
-        const char* end = nullptr;
-        rValue = detail::parse_double(rText.c_str(), end);
-        return end == rText.c_str() + rText.size();
-    }
-
-    const std::string& Header() const { return mHeader; }
-    std::size_t HeaderLine() const { return mHeaderLine; }
-
-private:
-    std::string mWhat;
-    std::vector<MfToken> mTokens;
-    detail::RecordCursor<MfToken> mCursor;
-    std::string mHeader;
-    std::size_t mHeaderLine = 0;
-    std::size_t mEndLine = 0;
-};
-
-std::string mf_read_text(const std::string& rPath, const char* pWhat) {
-    return std::string(
-        detail::open_source(rPath, std::string(pWhat) + ": cannot open " + rPath).View());
-}
-
-// A finite element space, as a `FiniteElementSpace` header names it.
-struct MfSpace {
-    enum Kind { H1, H1Other, L2T1, L2, Nurbs, Other } mKind = Other;
-    // An H1 space's nodes: Gauss-Lobatto (the default), equispaced (`H1@U`), or
-    // the legacy `Cubic` collection (equispaced, its own hexahedron interior);
-    // Bernstein (`H1Pos`: coefficients on the uniform lattice) and serendipity
-    // (`H1Ser`: MFEM's serendipity quadrilaterals) are modal, evaluated
-    // through their own basis.
-    enum Points { Gll, Uniform, Cubic, Bernstein, Serendipity } mPoints = Gll;
-    int mOrder = -1;
-    std::string mCollection;
-    int mVDim = 1;
-    int mOrdering = 0;  // 0 byNODES, 1 byVDIM
-};
-
-// `H1_2D_P2`, `H1@GL_3D_P1`, `Linear`, `Quadratic`, `L2_T1_2D_P1`, `L2_3D_P0`...
-MfSpace mf_classify(const std::string& rName) {
-    MfSpace s;
-    s.mCollection = rName;
-    auto order_after_P = [&]() {
-        const std::size_t p = rName.rfind("_P");
-        std::int64_t v = -1;
-        if (p != std::string::npos && detail::parse_int64_strict(rName.substr(p + 2), v))
-            return static_cast<int>(v);
-        return -1;
-    };
-    if (rName == "Linear") {
-        s.mKind = MfSpace::H1;
-        s.mOrder = 1;
-    } else if (rName == "Quadratic") {
-        s.mKind = MfSpace::H1;
-        s.mOrder = 2;
-    } else if (rName == "Cubic") {
-        s.mKind = MfSpace::H1;
-        s.mOrder = 3;
-        s.mPoints = MfSpace::Cubic;
-    } else if (rName == "QuadraticPos") {
-        s.mKind = MfSpace::H1Other;
-        s.mOrder = 2;
-    } else if (rName.rfind("H1_", 0) == 0 || rName.rfind("H1@", 0) == 0) {
-        s.mOrder = order_after_P();
-        // Gauss-Lobatto (the default) and equispaced (`H1@U`) points are read at
-        // any order; they coincide up to order 2, where any closed basis is.
-        const char basis = rName[2] == '@' && rName.size() > 3 ? rName[3] : 'G';
-        s.mPoints = basis == 'U' ? MfSpace::Uniform : MfSpace::Gll;
-        const bool nodal = basis == 'G' || basis == 'U' || s.mOrder <= 2;
-        s.mKind = s.mOrder >= 1 && nodal ? MfSpace::H1 : MfSpace::H1Other;
-    } else if (rName.rfind("H1Pos_", 0) == 0 || rName.rfind("H1Ser_", 0) == 0) {
-        s.mOrder = order_after_P();
-        s.mKind = s.mOrder >= 1 ? MfSpace::H1 : MfSpace::H1Other;
-        if (s.mOrder >= 2)
-            s.mPoints = rName[2] == 'P' ? MfSpace::Bernstein : MfSpace::Serendipity;
-    } else if (rName.rfind("NURBS", 0) == 0) {
-        // NURBS<p>, or NURBS alone for the orders of the mesh's knot vectors
-        std::int64_t v = -1;
-        if (rName.size() == 5 || detail::parse_int64_strict(rName.substr(5), v)) {
-            s.mKind = MfSpace::Nurbs;
-            s.mOrder = static_cast<int>(v);
-        }
-    } else if (rName.rfind("L2_T1_", 0) == 0) {
-        s.mOrder = order_after_P();
-        s.mKind = MfSpace::L2T1;
-    } else if (rName.rfind("L2_", 0) == 0) {
-        s.mOrder = order_after_P();
-        s.mKind = MfSpace::L2;
-    }
-    return s;
-}
-
-// The collection, VDim and Ordering lines of a FiniteElementSpace header.
-MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line);
-
-MfSpace mf_read_space(MfLexer& rLex) {
-    const MfToken& fes = rLex.Next("FiniteElementSpace");
-    if (fes.mText != "FiniteElementSpace")
-        rLex.Fail("expected FiniteElementSpace, found '" + fes.mText +
-                      "' (NURBS and variable-order spaces are not supported)",
-                  fes.mLine);
-    return mf_read_space_body(rLex, fes.mLine);
-}
-
-// The `End: MFEM FiniteElementSpace v1.0` closing the versioned header MFEM
-// writes for NURBS spaces (its variable-order element lists are not read).
-void mf_read_space_end(MfLexer& rLex) {
-    const MfToken& end = rLex.Next("'End:'");
-    if (end.mText != "End:")
-        rLex.Fail("'" + end.mText + "' in a versioned FiniteElementSpace (not supported)",
-                  end.mLine);
-    for (const char* word : {"MFEM", "FiniteElementSpace", "v1.0"}) {
-        const MfToken& t = rLex.Next(word);
-        if (t.mText != word)
-            rLex.Fail(std::string("expected '") + word + "', found '" + t.mText + "'", t.mLine);
-    }
-}
-
-MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line) {
-    MfSpace s;
-    bool have_fec = false;
-    while (!rLex.AtEnd()) {
-        const std::string& key = rLex.Peek().mText;
-        if (key == "FiniteElementCollection:") {
-            rLex.Next("a collection");
-            const std::string name = rLex.Next("a collection name").mText;
-            const int vdim = s.mVDim, ordering = s.mOrdering;
-            s = mf_classify(name);
-            s.mVDim = vdim;
-            s.mOrdering = ordering;
-            have_fec = true;
-        } else if (key == "VDim:") {
-            rLex.Next("VDim");
-            std::int64_t v = 0;
-            const MfToken& t = rLex.Next("a VDim");
-            if (!detail::parse_int64_strict(t.mText, v) || v < 1)
-                rLex.Fail("bad VDim '" + t.mText + "'", t.mLine);
-            s.mVDim = static_cast<int>(v);
-        } else if (key == "Ordering:") {
-            rLex.Next("Ordering");
-            std::int64_t v = 0;
-            const MfToken& t = rLex.Next("an Ordering");
-            if (!detail::parse_int64_strict(t.mText, v) || (v != 0 && v != 1))
-                rLex.Fail("bad Ordering '" + t.mText + "'", t.mLine);
-            s.mOrdering = static_cast<int>(v);
-        } else {
-            break;
-        }
-    }
-    if (!have_fec)
-        rLex.Fail("a FiniteElementSpace without a FiniteElementCollection", Line);
-    return s;
-}
-
-// Value `Component` of dof `Dof` in a grid function vector.
-double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::size_t NumDofs,
-                std::size_t Dof, std::size_t Component) {
-    return rSpace.mOrdering == 0
-               ? rValues[Component * NumDofs + Dof]
-               : rValues[Dof * static_cast<std::size_t>(rSpace.mVDim) + Component];
-}
-
-struct MfAttributeSet {
-    std::string mName;
-    std::vector<std::int64_t> mAttributes;
-};
-
-struct MfNurbs;
-
-struct MfFile {
-    std::shared_ptr<const MfNurbs> mpNurbs;  // a NURBS mesh: everything is there
-    bool mNonConforming = false;
-    // A rank of a parallel non-conforming mesh (ParPrint): the vertices its
-    // ghost elements share with it, where it meets the other ranks.
-    std::vector<std::int64_t> mInterface;  // read from an `MFEM NC mesh`: its leaves
-    // One rank of a parallel mesh (ParMesh::Print): its rank (group 0's only
-    // member), and per communication group its ranks and shared vertices
-    // (local ids, in the order every rank of the group lists them).
-    bool mParallel = false;
-    std::int64_t mRank = 0;
-    std::vector<std::vector<std::int64_t>> mGroups;
-    std::vector<std::vector<std::int64_t>> mGroupVertices;
-    int mDim = -1;
-    std::vector<MfElement> mElements;
-    std::vector<MfElement> mBoundary;
-    std::vector<MfAttributeSet> mSets, mBdrSets;
-    std::size_t mNumVertices = 0;
-    int mSpaceDim = 0;
-    std::vector<double> mCoords;  // from `vertices`
-    bool mHasNodes = false;
-    MfSpace mNodesSpace;
-    std::vector<double> mNodes;
-};
-
-std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat) {
-    const std::int64_t n = rLex.Int("an element count");
-    if (n < 0)
-        rLex.Fail(std::string("negative ") + pWhat + " count", rLex.Line());
-    // No reserve: n comes from the file, and the lexer fails at its end long
-    // before a corrupt count is reached.
-    std::vector<MfElement> out;
-    for (std::int64_t k = 0; k < n; ++k) {
-        const std::size_t line = rLex.Line();
-        MfElement el;
-        el.mAttribute = rLex.Int("an attribute");
-        const std::int64_t geom = rLex.Int("a geometry type");
-        if (geom < 0 || geom > 7)
-            rLex.Fail("unknown geometry type " + std::to_string(geom), line);
-        el.mGeom = static_cast<int>(geom);
-        el.mLine = line;
-        const std::size_t nv = mf_geoms()[static_cast<std::size_t>(geom)].mNumVertices;
-        for (std::size_t j = 0; j < nv; ++j) {
-            const std::int64_t v = rLex.Int("a vertex index");
-            if (v < 0)
-                rLex.Fail("negative vertex index", line);
-            el.mVertices.push_back(v);
-        }
-        out.push_back(std::move(el));
-    }
-    return out;
-}
-
-std::vector<MfAttributeSet> mf_read_sets(MfLexer& rLex) {
-    const std::int64_t n = rLex.Int("an attribute set count");
-    std::vector<MfAttributeSet> out;
-    for (std::int64_t k = 0; k < n; ++k) {
-        MfAttributeSet s;
-        s.mName = rLex.Next("an attribute set name").mText;
-        const std::int64_t size = rLex.Int("an attribute set size");
-        for (std::int64_t j = 0; j < size; ++j)
-            s.mAttributes.push_back(rLex.Int("an attribute"));
-        std::sort(s.mAttributes.begin(), s.mAttributes.end());
-        s.mAttributes.erase(std::unique(s.mAttributes.begin(), s.mAttributes.end()),
-                            s.mAttributes.end());
-        out.push_back(std::move(s));
-    }
-    return out;
-}
-
-// An `MFEM NC mesh` (ncmesh.cpp's NCMesh::Print): the refinement tree, read as
-// its leaf elements. Rows are `rank attribute geometry ref_type` then the
-// vertices (a leaf) or the children (refined); `-1` after the attribute marks an
-// unused slot. Top-level vertices are the `coordinates`; every other vertex is
-// placed between its two `vertex_parents` (at the v1.1 scale, else halfway).
-// Only the leaves of the file's own rank are kept.
-// MFEM's Hilbert-curve child orders and states (mesh/ncmesh_tables.hpp).
-constexpr int kMfQuadHilbertOrder[8][4] = {{0, 1, 2, 3}, {0, 3, 2, 1}, {1, 2, 3, 0}, {1, 0, 3, 2},
-                                           {2, 3, 0, 1}, {2, 1, 0, 3}, {3, 0, 1, 2}, {3, 2, 1, 0}};
-constexpr int kMfQuadHilbertState[8][4] = {{1, 0, 0, 5}, {0, 1, 1, 4}, {3, 2, 2, 7}, {2, 3, 3, 6},
-                                           {5, 4, 4, 1}, {4, 5, 5, 0}, {7, 6, 6, 3}, {6, 7, 7, 2}};
-constexpr int kMfHexHilbertOrder[24][8] = {
-    {0, 1, 2, 3, 7, 6, 5, 4}, {0, 3, 7, 4, 5, 6, 2, 1}, {0, 4, 5, 1, 2, 6, 7, 3},
-    {1, 0, 3, 2, 6, 7, 4, 5}, {1, 2, 6, 5, 4, 7, 3, 0}, {1, 5, 4, 0, 3, 7, 6, 2},
-    {2, 1, 5, 6, 7, 4, 0, 3}, {2, 3, 0, 1, 5, 4, 7, 6}, {2, 6, 7, 3, 0, 4, 5, 1},
-    {3, 0, 4, 7, 6, 5, 1, 2}, {3, 2, 1, 0, 4, 5, 6, 7}, {3, 7, 6, 2, 1, 5, 4, 0},
-    {4, 0, 1, 5, 6, 2, 3, 7}, {4, 5, 6, 7, 3, 2, 1, 0}, {4, 7, 3, 0, 1, 2, 6, 5},
-    {5, 1, 0, 4, 7, 3, 2, 6}, {5, 4, 7, 6, 2, 3, 0, 1}, {5, 6, 2, 1, 0, 3, 7, 4},
-    {6, 2, 3, 7, 4, 0, 1, 5}, {6, 5, 1, 2, 3, 0, 4, 7}, {6, 7, 4, 5, 1, 0, 3, 2},
-    {7, 3, 2, 6, 5, 1, 0, 4}, {7, 4, 0, 3, 2, 1, 5, 6}, {7, 6, 5, 4, 0, 1, 2, 3}};
-constexpr int kMfHexHilbertState[24][8] = {
-    {1, 2, 2, 7, 7, 21, 21, 17},     {2, 0, 0, 22, 22, 16, 16, 8},
-    {0, 1, 1, 15, 15, 6, 6, 23},     {4, 5, 5, 10, 10, 18, 18, 14},
-    {5, 3, 3, 19, 19, 13, 13, 11},   {3, 4, 4, 12, 12, 9, 9, 20},
-    {8, 7, 7, 17, 17, 23, 23, 2},    {6, 8, 8, 0, 0, 15, 15, 22},
-    {7, 6, 6, 21, 21, 1, 1, 16},     {11, 10, 10, 14, 14, 20, 20, 5},
-    {9, 11, 11, 3, 3, 12, 12, 19},   {10, 9, 9, 18, 18, 4, 4, 13},
-    {13, 14, 14, 5, 5, 19, 19, 10},  {14, 12, 12, 20, 20, 11, 11, 4},
-    {12, 13, 13, 9, 9, 3, 3, 18},    {16, 17, 17, 2, 2, 22, 22, 7},
-    {17, 15, 15, 23, 23, 8, 8, 1},   {15, 16, 16, 6, 6, 0, 0, 21},
-    {20, 19, 19, 11, 11, 14, 14, 3}, {18, 20, 20, 4, 4, 10, 10, 12},
-    {19, 18, 18, 13, 13, 5, 5, 9},   {23, 22, 22, 8, 8, 17, 17, 0},
-    {21, 23, 23, 1, 1, 7, 7, 15},    {22, 21, 21, 16, 16, 2, 2, 6}};
-
-MfFile mf_parse_nc(MfLexer& rLex, const std::string& rPath, bool Scaled) {
-    const auto& geoms = mf_geoms();
-    MfFile f;
-    f.mNonConforming = true;
-    struct NcElement {
-        std::int64_t mRank = 0, mAttribute = 0;
-        int mGeom = -1, mRefType = 0;
-        std::vector<std::int64_t> mIds;
-        std::size_t mLine = 0;
-    };
-    std::vector<NcElement> elements;
-    std::vector<int> root_states;
-    std::map<std::int64_t, std::pair<std::pair<std::int64_t, std::int64_t>, double>> parents;
-    std::vector<double> top;  // top-level coordinates, 3 per node
-    std::size_t top_count = 0;
-    std::int64_t my_rank = 0;
-    int sdim = 0;
-    bool have_coordinates = false;
-    while (!rLex.AtEnd()) {
-        const MfToken& t = rLex.Next("a section");
-        if (t.mText == "dimension") {
-            const std::int64_t d = rLex.Int("a dimension");
-            if (d < 1 || d > 3)
-                rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", t.mLine);
-            f.mDim = static_cast<int>(d);
-        } else if (t.mText == "rank") {
-            my_rank = rLex.Int("a rank");
-        } else if (t.mText == "sfc_version") {
-            rLex.Int("an SFC version");
-        } else if (t.mText == "elements") {
-            const std::int64_t n = rLex.Int("an element count");
-            if (n < 0)
-                rLex.Fail("negative element count", t.mLine);
-            if (static_cast<std::uint64_t>(n) > rLex.Remaining() / 3)
-                rLex.Fail("element count " + std::to_string(n) + " exceeds the file", t.mLine);
-            elements.resize(static_cast<std::size_t>(n));
-            for (NcElement& el : elements) {
-                el.mLine = rLex.Line();
-                el.mRank = rLex.Int("a rank");
-                el.mAttribute = rLex.Int("an attribute");
-                const std::int64_t geom = rLex.Int("a geometry type");
-                if (geom == -1)
-                    continue;  // an unused slot
-                if (geom < 1 || geom > 7)
-                    rLex.Fail("unknown geometry type " + std::to_string(geom), el.mLine);
-                el.mGeom = static_cast<int>(geom);
-                el.mRefType = static_cast<int>(rLex.Int("a refinement type"));
-                // The rest of the row: the vertices, or as many children as it lists.
-                while (!rLex.AtEnd() && rLex.Peek().mLine == el.mLine)
-                    el.mIds.push_back(rLex.Int("a node or child"));
-                if (el.mRefType == 0 &&
-                    el.mIds.size() != geoms[static_cast<std::size_t>(geom)].mNumVertices)
-                    rLex.Fail(
-                        "a leaf element lists " + std::to_string(el.mIds.size()) + " vertices",
-                        el.mLine);
-            }
-        } else if (t.mText == "boundary") {
-            f.mBoundary = mf_read_elements(rLex, "boundary element");
-        } else if (t.mText == "vertex_parents") {
-            const std::int64_t n = rLex.Int("a vertex count");
-            for (std::int64_t k = 0; k < n; ++k) {
-                const std::int64_t id = rLex.Int("a vertex");
-                const std::int64_t p1 = rLex.Int("a parent");
-                const std::int64_t p2 = rLex.Int("a parent");
-                const double scale = Scaled ? rLex.Real("a scale") : 0.5;
-                parents[id] = {{p1, p2}, scale};
-            }
-        } else if (t.mText == "root_state") {
-            const std::int64_t n = rLex.Int("a root count");
-            for (std::int64_t k = 0; k < n; ++k)
-                root_states.push_back(static_cast<int>(rLex.Int("a root state")));
-        } else if (t.mText == "coordinates") {
-            const std::int64_t n = rLex.Int("a vertex count");
-            if (n < 0)
-                rLex.Fail("negative vertex count", t.mLine);
-            top_count = static_cast<std::size_t>(n);
-            if (n > 0) {
-                const std::int64_t sd = rLex.Int("a space dimension");
-                if (sd < 1 || sd > 3)
-                    rLex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
-                sdim = static_cast<int>(sd);
-                if (top_count > rLex.Remaining() / static_cast<std::size_t>(sdim))
-                    rLex.Fail("vertex count " + std::to_string(n) + " exceeds the file", t.mLine);
-                top.assign(top_count * 3, 0.0);
-                for (std::size_t k = 0; k < top_count; ++k)
-                    for (int c = 0; c < sdim; ++c)
-                        top[3 * k + static_cast<std::size_t>(c)] = rLex.Real("a coordinate");
-            }
-            have_coordinates = true;
-        } else if (t.mText == "nodes") {
-            rLex.Fail("curved non-conforming meshes (a 'nodes' section) are not supported",
-                      t.mLine);
-        } else if (t.mText == "mfem_mesh_end" || t.mText == "mfem_serial_mesh_end") {
-            break;
-        } else {
-            rLex.Fail("unexpected '" + t.mText + "'", t.mLine);
-        }
-    }
-    if (f.mDim < 0)
-        throw ReadError("MFEM mesh: no dimension section in " + rPath);
-    if (!have_coordinates)
-        throw ReadError("MFEM mesh: the non-conforming mesh " + rPath +
-                        " has no top-level coordinates");
-
-    // Leaves, depth first from the roots (elements no other one lists as a child).
-    std::vector<bool> is_child(elements.size(), false);
-    for (const NcElement& el : elements)
-        if (el.mGeom > 0 && el.mRefType != 0)
-            for (std::int64_t c : el.mIds) {
-                if (c < 0 || static_cast<std::size_t>(c) >= elements.size())
-                    throw ReadError("MFEM mesh: child element " + std::to_string(c) +
-                                    " out of range (line " + std::to_string(el.mLine) + ")");
-                is_child[static_cast<std::size_t>(c)] = true;
-            }
-    // MFEM's leaf order (NCMesh::CollectLeafElements): the roots in order,
-    // children along its Hilbert curve for quadrilaterals refined in both
-    // directions and hexahedra in all three, else in child order; a file's
-    // roots start in their root_state (0 by default).
-    std::vector<std::size_t> ordered;
-    std::vector<std::pair<std::size_t, int>> stack;
-    {
-        std::vector<std::size_t> roots;
-        for (std::size_t r = 0; r < elements.size(); ++r)
-            if (elements[r].mGeom > 0 && !is_child[r])
-                roots.push_back(r);
-        for (std::size_t k = roots.size(); k-- > 0;)
-            stack.push_back({roots[k], k < root_states.size() ? root_states[k] : 0});
-    }
-    std::vector<bool> seen(elements.size(), false);
-    while (!stack.empty()) {
-        const auto [e, state] = stack.back();
-        stack.pop_back();
-        if (seen[e])
-            throw ReadError("MFEM mesh: element " + std::to_string(e) +
-                            " is reached twice in the refinement tree");
-        seen[e] = true;
-        const NcElement& el = elements[e];
-        if (el.mRefType == 0) {
-            if (el.mRank >= 0)
-                ordered.push_back(e);
-            continue;
-        }
-        std::vector<std::pair<std::size_t, int>> kids;
-        const auto child = [&](std::size_t I) {
-            if (I >= el.mIds.size())
-                throw ReadError("MFEM mesh: element " + std::to_string(e) +
-                                " lacks a child (line " + std::to_string(el.mLine) + ")");
-            return static_cast<std::size_t>(el.mIds[I]);
-        };
-        if (el.mGeom == 3 && el.mRefType == 3 && state >= 0 && state < 8) {
-            for (std::size_t i = 0; i < 4; ++i)
-                kids.push_back({child(static_cast<std::size_t>(kMfQuadHilbertOrder[state][i])),
-                                kMfQuadHilbertState[state][i]});
-        } else if (el.mGeom == 5 && el.mRefType == 7 && state >= 0 && state < 24) {
-            for (std::size_t i = 0; i < 8; ++i)
-                kids.push_back({child(static_cast<std::size_t>(kMfHexHilbertOrder[state][i])),
-                                kMfHexHilbertState[state][i]});
-        } else {
-            for (std::int64_t c : el.mIds)
-                kids.push_back({static_cast<std::size_t>(c), state});
-        }
-        for (std::size_t k = kids.size(); k-- > 0;)
-            stack.push_back(kids[k]);
-    }
-    std::vector<std::size_t> leaves;
-    for (std::size_t e : ordered)
-        if (elements[e].mRank == my_rank)
-            leaves.push_back(e);
-    const std::size_t ghosts = ordered.size() - leaves.size();
-    if (ghosts) {
-        log::warn("MFEM mesh: {} ghost element(s) of other ranks in {} dropped", ghosts, rPath);
-        // a rank of a parallel mesh: only the boundary of its own leaves
-        std::set<std::vector<std::int64_t>> faces;
-        for (std::size_t e : leaves) {
-            const NcElement& el = elements[e];
-            const MfGeom& g = geoms[static_cast<std::size_t>(el.mGeom)];
-            std::vector<std::vector<int>> facets;
-            if (el.mGeom == 1)
-                facets = {{0}, {1}};
-            else if (g.mDim == 2)
-                for (const auto& ed : g.mEdges)
-                    facets.push_back({ed[0], ed[1]});
-            else
-                facets = g.mFaces;
-            for (const auto& fv : facets) {
-                std::vector<std::int64_t> key;
-                key.reserve(fv.size());
-                for (int k : fv)
-                    key.push_back(el.mIds[static_cast<std::size_t>(k)]);
-                std::sort(key.begin(), key.end());
-                faces.insert(std::move(key));
-            }
-        }
-        std::vector<MfElement> kept;
-        for (MfElement& b : f.mBoundary) {
-            std::vector<std::int64_t> key = b.mVertices;
-            std::sort(key.begin(), key.end());
-            if (faces.count(key))
-                kept.push_back(std::move(b));
-        }
-        f.mBoundary = std::move(kept);
-    }
-
-    // MFEM's vertex numbers (NCMesh::UpdateVertices): the top-level vertices of
-    // the rank's leaves by node id, then the others as the leaves (ghosts
-    // included) meet them.
-    std::map<std::int64_t, bool> local;  // node -> top-level
-    for (std::size_t e : leaves)
-        for (std::int64_t id : elements[e].mIds) {
-            const bool top_level = parents.find(id) == parents.end();
-            local[id] = local[id] || top_level;
-        }
-    std::vector<std::int64_t> order;
-    for (const auto& [id, top_level] : local)
-        if (top_level)
-            order.push_back(id);
-    std::map<std::int64_t, std::int64_t> index;
-    for (std::int64_t id : order)
-        index.emplace(id, static_cast<std::int64_t>(index.size()));
-    const auto number = [&](std::int64_t Id) {
-        if (index.emplace(Id, static_cast<std::int64_t>(index.size())).second)
-            order.push_back(Id);
-    };
-    for (std::size_t e : ordered)
-        for (std::int64_t id : elements[e].mIds)
-            if (local.count(id))
-                number(id);
-    for (const MfElement& b : f.mBoundary)
-        for (std::int64_t id : b.mVertices)
-            number(id);
-    f.mRank = my_rank;
-    for (std::size_t e : ordered)
-        if (elements[e].mRank != my_rank)
-            for (std::int64_t id : elements[e].mIds)
-                if (local.count(id))
-                    f.mInterface.push_back(index.at(id));
-    std::sort(f.mInterface.begin(), f.mInterface.end());
-    f.mInterface.erase(std::unique(f.mInterface.begin(), f.mInterface.end()), f.mInterface.end());
-    std::map<std::int64_t, std::array<double, 3>> pos;
-    std::set<std::int64_t> visiting;
-    std::function<std::array<double, 3>(std::int64_t)> position = [&](std::int64_t Id) {
-        const auto found = pos.find(Id);
-        if (found != pos.end())
-            return found->second;
-        std::array<double, 3> x = {0, 0, 0};
-        const auto par = parents.find(Id);
-        if (par == parents.end()) {
-            if (Id < 0 || static_cast<std::size_t>(Id) >= top_count)
-                throw ReadError("MFEM mesh: vertex " + std::to_string(Id) +
-                                " has neither coordinates nor parents");
-            for (std::size_t c = 0; c < 3; ++c)
-                x[c] = top[3 * static_cast<std::size_t>(Id) + c];
-        } else {
-            if (!visiting.insert(Id).second)
-                throw ReadError("MFEM mesh: cyclic vertex parents at vertex " + std::to_string(Id));
-            const auto a = position(par->second.first.first);
-            const auto b = position(par->second.first.second);
-            const double s = par->second.second;
-            for (std::size_t c = 0; c < 3; ++c)
-                x[c] = (1.0 - s) * a[c] + s * b[c];
-        }
-        pos.emplace(Id, x);
-        return x;
-    };
-    f.mSpaceDim = sdim > 0 ? sdim : f.mDim;
-    f.mNumVertices = index.size();
-    for (std::int64_t id : order) {
-        const auto x = position(id);
-        for (int c = 0; c < f.mSpaceDim; ++c)
-            f.mCoords.push_back(x[static_cast<std::size_t>(c)]);
-    }
-    for (std::size_t e : leaves) {
-        const NcElement& el = elements[e];
-        MfElement out{el.mAttribute, el.mGeom, {}, el.mLine};
-        for (std::int64_t id : el.mIds)
-            out.mVertices.push_back(index.at(id));
-        f.mElements.push_back(std::move(out));
-    }
-    for (MfElement& b : f.mBoundary)
-        for (std::int64_t& v : b.mVertices)
-            v = index.at(v);
-    log::warn(
-        "MFEM mesh: the non-conforming mesh {} is read as its {} leaf element(s); hanging "
-        "nodes are left unconstrained",
-        rPath, leaves.size());
-    return f;
-}
-
-// A parallel mesh's `communication_groups` (GroupTopology::Save) and shared
-// entities (ParMesh::ParPrint), after `mfem_serial_mesh_end`. Only the shared
-// vertices matter: shared edges and faces follow from them.
-void mf_read_groups(MfLexer& rLex, MfFile& rF) {
-    rF.mParallel = true;
-    const MfToken& head = rLex.Next("communication_groups");
-    if (head.mText != "communication_groups")
-        rLex.Fail("expected communication_groups, found '" + head.mText + "'", head.mLine);
-    if (rLex.Next("number_of_groups").mText != "number_of_groups")
-        rLex.Fail("expected number_of_groups", head.mLine);
-    const std::int64_t ngroups = rLex.Int("a group count");
-    if (ngroups < 1)
-        rLex.Fail("a parallel mesh needs at least one communication group", head.mLine);
-    for (std::int64_t g = 0; g < ngroups; ++g) {
-        const std::int64_t size = rLex.Int("a group size");
-        if (size < 1)
-            rLex.Fail("an empty communication group", rLex.Line());
-        std::vector<std::int64_t> ranks;
-        ranks.reserve(std::min<std::size_t>(static_cast<std::size_t>(size), rLex.Remaining()));
-        for (std::int64_t k = 0; k < size; ++k)
-            ranks.push_back(rLex.Int("a rank"));
-        std::sort(ranks.begin(), ranks.end());
-        rF.mGroups.push_back(std::move(ranks));
-    }
-    if (rF.mGroups[0].size() != 1)
-        rLex.Fail("communication group 0 must hold this rank alone", head.mLine);
-    rF.mRank = rF.mGroups[0][0];
-    rF.mGroupVertices.assign(static_cast<std::size_t>(ngroups), {});
-    std::int64_t group = 0;
-    while (!rLex.AtEnd()) {
-        const MfToken& t = rLex.Next("a shared-entity section");
-        if (t.mText == "mfem_mesh_end")
-            break;
-        if (t.mText == "total_shared_vertices" || t.mText == "total_shared_edges" ||
-            t.mText == "total_shared_faces") {
-            rLex.Int("a count");
-        } else if (t.mText == "shared_vertices") {
-            if (++group >= ngroups)
-                rLex.Fail("more shared-vertex groups than communication groups", t.mLine);
-            const std::int64_t n = rLex.Int("a vertex count");
-            for (std::int64_t k = 0; k < n; ++k)
-                rF.mGroupVertices[static_cast<std::size_t>(group)].push_back(
-                    rLex.Int("a shared vertex"));
-        } else if (t.mText == "shared_edges") {
-            const std::int64_t n = rLex.Int("an edge count");
-            for (std::int64_t k = 0; k < 2 * n; ++k)
-                rLex.Int("an edge vertex");
-        } else if (t.mText == "shared_faces") {
-            const std::int64_t n = rLex.Int("a face count");
-            for (std::int64_t k = 0; k < n; ++k) {
-                const std::int64_t geom = rLex.Int("a face geometry");
-                for (int v = 0; v < (geom == 3 ? 4 : 3); ++v)
-                    rLex.Int("a face vertex");
-            }
-        } else {
-            rLex.Fail("unexpected '" + t.mText + "' in the communication groups", t.mLine);
-        }
-    }
-}
-
-// --- NURBS meshes ----------------------------------------------------------------
-//
-// `MFEM NURBS mesh v1.0`/`v1.1`: the patch topology, its knot vectors and
-// control points, numbered the way MFEM's NURBSExtension numbers them
-// (mesh/nurbs.cpp, BSD-3-Clause), so the knot-span elements, their vertices
-// and every patch's control points are MFEM's. The global form keeps every
-// control point once: the topological vertices, then the interior points of
-// every edge, face and patch; each patch reaches its own through
-// NURBSPatchMap (the patch's vertices, its edges and faces with their
-// orientations, its interior block). The `patches` form lists each patch's
-// control points itself, merged into the same numbering. Twin of _nurbs.py.
-
-constexpr int kMfQuadEdges[4][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
-constexpr int kMfHexEdges[12][2] = {{0, 1}, {1, 2}, {3, 2}, {0, 3}, {4, 5}, {5, 6},
-                                    {7, 6}, {4, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
-constexpr int kMfHexFaces[6][4] = {{3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5},
-                                   {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}};
-
-int mf_nurbs_geom(int Dim) {
-    return Dim == 1 ? 1 : (Dim == 2 ? 3 : 5);
-}
-int mf_nurbs_bdr_geom(int Dim) {
-    return Dim == 1 ? 0 : (Dim == 2 ? 1 : 3);
-}
-std::int64_t mf_flip_sign(std::int64_t K) {
-    return -1 - K;
-}
-std::int64_t mf_unsign(std::int64_t K) {
-    return K >= 0 ? K : -1 - K;
-}
-
-struct MfKnotVector {
-    int mOrder = 0;
-    std::size_t mNumCp = 0;
-    std::vector<double> mKnots;
-    std::vector<std::size_t> mSpans;  // the knot spans of nonzero length: the elements
-
-    void Finish() {
-        mNumCp = mKnots.size() - static_cast<std::size_t>(mOrder) - 1;
-        mSpans.clear();
-        for (std::size_t s = static_cast<std::size_t>(mOrder); s < mNumCp; ++s)
-            if (mKnots[s + 1] > mKnots[s])
-                mSpans.push_back(s);
-    }
-    std::size_t NumElements() const { return mSpans.size(); }
-    MfKnotVector Flipped() const {
-        MfKnotVector k = *this;
-        const double apb = mKnots.front() + mKnots.back();
-        for (std::size_t i = 0; i < mKnots.size(); ++i)
-            k.mKnots[i] = apb - mKnots[mKnots.size() - 1 - i];
-        k.Finish();
-        return k;
-    }
-    // The order+1 B-spline values at reference R in [0, 1] of knot span Span
-    // (Cox-de Boor), for control points Span-order..Span.
-    void Basis(std::size_t Span, double R, std::vector<double>& rN) const {
-        const std::size_t p = static_cast<std::size_t>(mOrder);
-        const double u = mKnots[Span] + R * (mKnots[Span + 1] - mKnots[Span]);
-        rN.assign(p + 1, 0.0);
-        rN[0] = 1.0;
-        std::vector<double> left(p + 1, 0.0), right(p + 1, 0.0);
-        for (std::size_t j = 1; j <= p; ++j) {
-            left[j] = u - mKnots[Span + 1 - j];
-            right[j] = mKnots[Span + j] - u;
-            double saved = 0.0;
-            for (std::size_t q = 0; q < j; ++q) {
-                const double t = rN[q] / (right[q + 1] + left[j - q]);
-                rN[q] = saved + right[q + 1] * t;
-                saved = left[j - q] * t;
-            }
-            rN[j] = saved;
-        }
-    }
-};
-
-MfKnotVector mf_read_knot(MfLexer& rLex) {
-    const std::size_t line = rLex.Line();
-    MfKnotVector k;
-    const std::int64_t order = rLex.Int("a knot vector order");
-    const std::int64_t ncp = rLex.Int("a control point count");
-    if (order < 0 || ncp < order + 1)
-        rLex.Fail("knot vector of order " + std::to_string(order) + " with " + std::to_string(ncp) +
-                      " control points",
-                  line);
-    k.mOrder = static_cast<int>(order);
-    for (std::int64_t i = 0; i < ncp + order + 1; ++i)
-        k.mKnots.push_back(rLex.Real("a knot"));
-    for (std::size_t i = 1; i < k.mKnots.size(); ++i)
-        if (k.mKnots[i] < k.mKnots[i - 1])
-            rLex.Fail("knots out of order", line);
-    k.Finish();
-    return k;
-}
-
-// Mesh::GetQuadOrientation.
-int mf_quad_orientation(const std::int64_t* pBase, const std::int64_t* pTest) {
-    int i = 0;
-    while (i < 3 && pTest[i] != pBase[0])
-        ++i;
-    return pTest[(i + 1) % 4] == pBase[1] ? 2 * i : 2 * i + 1;
-}
-
-std::int64_t mf_or1d(std::int64_t N, std::int64_t BigN, int Or) {
-    return Or > 0 ? N : BigN - 1 - N;
-}
-
-std::int64_t mf_or2d(std::int64_t N1, std::int64_t N2, std::int64_t B1, std::int64_t B2, int Or) {
-    switch (Or) {
-        case 0:
-            return N1 + N2 * B1;
-        case 1:
-            return N2 + N1 * B2;
-        case 2:
-            return N2 + (B1 - 1 - N1) * B2;
-        case 3:
-            return (B1 - 1 - N1) + N2 * B1;
-        case 4:
-            return (B1 - 1 - N1) + (B2 - 1 - N2) * B1;
-        case 5:
-            return (B2 - 1 - N2) + (B1 - 1 - N1) * B2;
-        case 6:
-            return (B2 - 1 - N2) + N1 * B2;
-        default:
-            return N1 + (B2 - 1 - N2) * B1;
-    }
-}
-
-int mf_f(std::int64_t N, std::int64_t BigN) {
-    return N < 0 ? 0 : (N >= BigN ? 2 : 1);
-}
-
-// NURBSPatchMap: patch lattice index -> global number, of the mesh vertices or
-// of the control points.
-struct MfPatchMap {
-    std::vector<std::int64_t> mVerts, mEdges, mFaces;
-    std::vector<int> mOEdge, mOFace;
-    std::int64_t mPOffset = 0;
-    std::int64_t mN[3] = {0, 0, 0};  // interior counts per direction
-    int mOPatch = 0;
-
-    std::int64_t Ec(int E, std::int64_t N, std::int64_t BigN, int S = 1) const {
-        return mEdges[static_cast<std::size_t>(E)] +
-               mf_or1d(N, BigN, S * mOEdge[static_cast<std::size_t>(E)]);
-    }
-    std::int64_t Fc(int F, std::int64_t M, std::int64_t N, std::int64_t BigM,
-                    std::int64_t BigN) const {
-        return mFaces[static_cast<std::size_t>(F)] +
-               mf_or2d(M, N, BigM, BigN, mOFace[static_cast<std::size_t>(F)]);
-    }
-    std::int64_t operator()(std::int64_t I) const {
-        const std::int64_t i1 = I - 1;
-        switch (mf_f(i1, mN[0])) {
-            case 0:
-                return mVerts[0];
-            case 2:
-                return mVerts[1];
-            default:
-                return mPOffset + mf_or1d(i1, mN[0], mOPatch);
-        }
-    }
-    std::int64_t operator()(std::int64_t I, std::int64_t J) const {
-        const std::int64_t i1 = I - 1, j1 = J - 1, bi = mN[0], bj = mN[1];
-        switch (3 * mf_f(j1, bj) + mf_f(i1, bi)) {
-            case 0:
-                return mVerts[0];
-            case 1:
-                return Ec(0, i1, bi);
-            case 2:
-                return mVerts[1];
-            case 3:
-                return Ec(3, j1, bj, -1);
-            case 4:
-                return mPOffset + mf_or2d(i1, j1, bi, bj, mOPatch);
-            case 5:
-                return Ec(1, j1, bj);
-            case 6:
-                return mVerts[3];
-            case 7:
-                return Ec(2, i1, bi, -1);
-            default:
-                return mVerts[2];
-        }
-    }
-    std::int64_t operator()(std::int64_t I, std::int64_t J, std::int64_t K) const {
-        const std::int64_t i1 = I - 1, j1 = J - 1, k1 = K - 1;
-        const std::int64_t bi = mN[0], bj = mN[1], bk = mN[2];
-        switch (3 * (3 * mf_f(k1, bk) + mf_f(j1, bj)) + mf_f(i1, bi)) {
-            case 0:
-                return mVerts[0];
-            case 1:
-                return Ec(0, i1, bi);
-            case 2:
-                return mVerts[1];
-            case 3:
-                return Ec(3, j1, bj);
-            case 4:
-                return Fc(0, i1, bj - 1 - j1, bi, bj);
-            case 5:
-                return Ec(1, j1, bj);
-            case 6:
-                return mVerts[3];
-            case 7:
-                return Ec(2, i1, bi);
-            case 8:
-                return mVerts[2];
-            case 9:
-                return Ec(8, k1, bk);
-            case 10:
-                return Fc(1, i1, k1, bi, bk);
-            case 11:
-                return Ec(9, k1, bk);
-            case 12:
-                return Fc(4, bj - 1 - j1, k1, bj, bk);
-            case 13:
-                return mPOffset + bi * (bj * k1 + j1) + i1;
-            case 14:
-                return Fc(2, j1, k1, bj, bk);
-            case 15:
-                return Ec(11, k1, bk);
-            case 16:
-                return Fc(3, bi - 1 - i1, k1, bi, bk);
-            case 17:
-                return Ec(10, k1, bk);
-            case 18:
-                return mVerts[4];
-            case 19:
-                return Ec(4, i1, bi);
-            case 20:
-                return mVerts[5];
-            case 21:
-                return Ec(7, j1, bj);
-            case 22:
-                return Fc(5, i1, j1, bi, bj);
-            case 23:
-                return Ec(5, j1, bj);
-            case 24:
-                return mVerts[7];
-            case 25:
-                return Ec(6, i1, bi);
-            default:
-                return mVerts[6];
-        }
-    }
-    std::int64_t At(const std::int64_t* pIdx, int Dim) const {
-        return Dim == 1
-                   ? (*this)(pIdx[0])
-                   : (Dim == 2 ? (*this)(pIdx[0], pIdx[1]) : (*this)(pIdx[0], pIdx[1], pIdx[2]));
-    }
-};
-
-// A knot-span element: its patch and span indices.
-struct MfNurbsElement {
-    MfElement mElement;
-    std::size_t mPatch = 0;
-    std::int64_t mSpan[3] = {0, 0, 0};
-};
-
-struct MfNurbsPatchData {
-    std::vector<MfKnotVector> mKvs;
-    int mSpaceDim = 0;
-    std::vector<double> mCps;  // homogeneous, (SpaceDim + 1) per point
-};
-
-struct MfNurbs {
-    std::string mPath;
-    int mDim = -1;
-    std::vector<MfElement> mPatches, mBPatches;
-    std::vector<std::array<std::int64_t, 3>> mEdgeRows;  // (kv, v0, v1) as in the file
-    std::size_t mNumTopoVertices = 0;
-    std::vector<MfKnotVector> mKvs;
-    bool mPatchForm = false;
-    std::vector<MfNurbsPatchData> mPatchData;
-    std::vector<double> mWeights;
-    bool mHasNodes = false;
-    MfSpace mSpace;
-    std::vector<double> mNodes;
-
-    // topology
-    std::map<std::pair<std::int64_t, std::int64_t>, std::size_t> mEdgeOf;
-    std::vector<std::int64_t> mEdgeToUkv;
-    std::vector<std::vector<std::size_t>> mPEdges;
-    std::vector<std::vector<int>> mPEdgeOr;
-    std::vector<std::vector<std::size_t>> mPFaces;
-    std::vector<std::vector<int>> mPFaceOr;
-    std::vector<std::array<std::int64_t, 4>> mFaceVerts;
-    std::map<std::array<std::int64_t, 4>, std::size_t> mFaceIndex;
-    std::vector<std::vector<MfKnotVector>> mCompr;
-    // numbering: edge, face and patch offsets and the total, of the mesh
-    // vertices [0] and of the control points [1]
-    std::vector<std::int64_t> mEOff[2], mFOff[2], mPOff[2];
-    std::int64_t mTotal[2] = {0, 0};
-
-    std::int64_t NumVertices() const { return mTotal[0]; }
-    std::int64_t NumDofs() const { return mTotal[1]; }
-    [[noreturn]] void Fail(const std::string& rWhy) const {
-        throw ReadError("MFEM NURBS mesh: " + rWhy + " (" + mPath + ")");
-    }
-
-    const MfKnotVector& KvOfEdge(std::size_t E) const {
-        return mKvs[static_cast<std::size_t>(mf_unsign(mEdgeToUkv[E]))];
-    }
-    int KvSign(std::size_t E) const { return mEdgeToUkv[E] >= 0 ? 1 : -1; }
-    std::size_t EdgeOf(std::int64_t A, std::int64_t B) const {
-        const auto it = mEdgeOf.find({std::min(A, B), std::max(A, B)});
-        if (it == mEdgeOf.end())
-            Fail("the edge " + std::to_string(A) + "-" + std::to_string(B) +
-                 " is not in the edges section");
-        return it->second;
-    }
-    std::vector<std::size_t> DirEdges(std::size_t P) const {
-        if (mDim == 1)
-            return {P};
-        const auto& es = mPEdges[P];
-        if (mDim == 2)
-            return {es[0], es[1]};
-        return {es[0], es[3], es[8]};
-    }
-    // NURBSExtension::CheckKVDirection
-    std::vector<int> KvDir(std::size_t P) const {
-        if (mDim == 1)
-            return {KvSign(P)};
-        const auto& pv = mPatches[P].mVertices;
-        std::vector<std::pair<std::int64_t, std::int64_t>> pairs = {{pv[0], pv[1]}, {pv[0], pv[3]}};
-        if (mDim == 3)
-            pairs.push_back({pv[0], pv[4]});
-        std::vector<int> kvdir(static_cast<std::size_t>(mDim), 0);
-        for (std::size_t e : mPEdges[P]) {
-            const std::int64_t a = mEdgeRows[e][1], b = mEdgeRows[e][2];
-            const int ks = KvSign(e);
-            for (std::size_t d = 0; d < pairs.size(); ++d) {
-                if (a == pairs[d].first && b == pairs[d].second)
-                    kvdir[d] = ks;
-                else if (a == pairs[d].second && b == pairs[d].first)
-                    kvdir[d] = -ks;
-            }
-        }
-        return kvdir;
-    }
-
-    void Topology();
-    void BoundaryPatches();
-    void KnotVectors();
-    void Offsets();
-    MfPatchMap PatchMap(std::size_t P, bool Space) const;
-    MfPatchMap BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
-                           std::vector<const MfKnotVector*>& rKvs) const;
-    std::vector<MfNurbsElement> Elements() const;
-    std::vector<MfElement> Boundary(std::vector<std::int64_t>* pPatchOf = nullptr) const;
-    void ControlPoints(std::vector<double>& rWeights, std::vector<double>& rXyz,
-                       int& rSpaceDim) const;
-    void Evaluate(const std::vector<double>& rWeights, const std::vector<double>& rTable,
-                  std::size_t NumComp, const MfNurbsElement& rEl,
-                  const std::vector<std::array<double, 3>>& rRefs, std::vector<double>& rOut) const;
-};
-
-void MfNurbs::Topology() {
-    const std::size_t np = mPatches.size();
-    if (mDim == 1) {
-        if (mEdgeRows.size() != np)
-            Fail(std::to_string(mEdgeRows.size()) + " edges for " + std::to_string(np) +
-                 " patches");
-        for (const auto& r : mEdgeRows)
-            mEdgeToUkv.push_back(r[1] <= r[2] ? r[0] : mf_flip_sign(r[0]));
-    } else {
-        for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
-            const auto& r = mEdgeRows[e];
-            mEdgeOf[{std::min(r[1], r[2]), std::max(r[1], r[2])}] = e;
-            mEdgeToUkv.push_back(r[1] <= r[2] ? r[0] : mf_flip_sign(r[0]));
-        }
-    }
-    mPEdges.assign(np, {});
-    mPEdgeOr.assign(np, {});
-    if (mDim > 1) {
-        for (std::size_t p = 0; p < np; ++p) {
-            const auto& v = mPatches[p].mVertices;
-            const std::size_t ne = mDim == 2 ? 4 : 12;
-            for (std::size_t j = 0; j < ne; ++j) {
-                const int a = mDim == 2 ? kMfQuadEdges[j][0] : kMfHexEdges[j][0];
-                const int b = mDim == 2 ? kMfQuadEdges[j][1] : kMfHexEdges[j][1];
-                const std::int64_t va = v[static_cast<std::size_t>(a)];
-                const std::int64_t vb = v[static_cast<std::size_t>(b)];
-                mPEdges[p].push_back(EdgeOf(va, vb));
-                mPEdgeOr[p].push_back(va < vb ? 1 : -1);
-            }
-        }
-    }
-    mPFaces.assign(np, {});
-    mPFaceOr.assign(np, {});
-    if (mDim == 3) {
-        for (std::size_t p = 0; p < np; ++p) {
-            const auto& v = mPatches[p].mVertices;
-            for (const auto& fv : kMfHexFaces) {
-                std::array<std::int64_t, 4> verts;
-                for (std::size_t c = 0; c < 4; ++c)
-                    verts[c] = v[static_cast<std::size_t>(fv[c])];
-                std::array<std::int64_t, 4> key = verts;
-                std::sort(key.begin(), key.end());
-                const auto [it, fresh] = mFaceIndex.emplace(key, mFaceVerts.size());
-                if (fresh) {
-                    mFaceVerts.push_back(verts);
-                    mPFaceOr[p].push_back(0);
-                } else {
-                    mPFaceOr[p].push_back(
-                        mf_quad_orientation(mFaceVerts[it->second].data(), verts.data()));
-                }
-                mPFaces[p].push_back(it->second);
-            }
-        }
-    }
-    BoundaryPatches();
-    KnotVectors();
-}
-
-// FinalizeTopology and CheckBdrElementOrientation: without a boundary
-// section, the faces of one patch become the boundary (attribute 1); a
-// boundary patch is turned to run as the face does in the first patch holding
-// it.
-void MfNurbs::BoundaryPatches() {
-    using Face = std::vector<std::int64_t>;
-    std::map<Face, std::pair<Face, int>> stored;  // sorted -> (first patch's order, count)
-    std::vector<Face> order;
-    for (const MfElement& el : mPatches) {
-        const auto& v = el.mVertices;
-        std::vector<Face> faces;
-        if (mDim == 1) {
-            faces = {{v[0]}, {v[1]}};
-        } else if (mDim == 2) {
-            for (const auto& e : kMfQuadEdges)
-                faces.push_back(
-                    {v[static_cast<std::size_t>(e[0])], v[static_cast<std::size_t>(e[1])]});
-        } else {
-            for (const auto& fv : kMfHexFaces) {
-                Face f;
-                for (int c : fv)
-                    f.push_back(v[static_cast<std::size_t>(c)]);
-                faces.push_back(f);
-            }
-        }
-        for (const Face& f : faces) {
-            Face key = f;
-            std::sort(key.begin(), key.end());
-            const auto [it, fresh] = stored.emplace(key, std::make_pair(f, 0));
-            if (fresh)
-                order.push_back(key);
-            ++it->second.second;
-        }
-    }
-    if (mBPatches.empty()) {
-        if (mDim == 1)
-            std::sort(order.begin(), order.end());  // 1-D faces are the vertices
-        else if (mDim == 2)
-            std::sort(order.begin(), order.end(), [&](const Face& rA, const Face& rB) {
-                return EdgeOf(rA[0], rA[1]) < EdgeOf(rB[0], rB[1]);
-            });
-        for (const Face& k : order) {
-            const auto& [verts, count] = stored.at(k);
-            if (count != 1)
-                continue;
-            MfElement b;
-            b.mAttribute = 1;
-            b.mGeom = mf_nurbs_bdr_geom(mDim);
-            b.mVertices = verts;
-            b.mLine = 0;
-            mBPatches.push_back(std::move(b));
-        }
-        return;
-    }
-    for (MfElement& b : mBPatches) {
-        Face key = b.mVertices;
-        std::sort(key.begin(), key.end());
-        const auto it = stored.find(key);
-        if (it == stored.end() || it->second.second != 1)
-            continue;
-        const Face& fv = it->second.first;
-        auto& bv = b.mVertices;
-        if (mDim == 2 && bv[0] != fv[0])
-            std::swap(bv[0], bv[1]);
-        else if (mDim == 3 && mf_quad_orientation(fv.data(), bv.data()) % 2)
-            std::swap(bv[0], bv[2]);
-    }
-}
-
-void MfNurbs::KnotVectors() {
-    const std::size_t np = mPatches.size();
-    if (mPatchForm) {
-        std::int64_t nkv = 0;
-        for (std::int64_t k : mEdgeToUkv)
-            nkv = std::max(nkv, mf_unsign(k) + 1);
-        std::vector<bool> have(static_cast<std::size_t>(nkv), false);
-        mKvs.assign(static_cast<std::size_t>(nkv), MfKnotVector{});
-        for (std::size_t p = 0; p < np; ++p) {
-            const std::vector<int> kvdir = KvDir(p);
-            const std::vector<std::size_t> dirs = DirEdges(p);
-            for (std::size_t d = 0; d < dirs.size(); ++d) {
-                const auto k = static_cast<std::size_t>(mf_unsign(mEdgeToUkv[dirs[d]]));
-                if (have[k])
-                    continue;
-                const MfKnotVector& kv = mPatchData[p].mKvs[d];
-                mKvs[k] = kvdir[d] == -1 ? kv.Flipped() : kv;
-                have[k] = true;
-            }
-        }
-        for (bool h : have)
-            if (!h)
-                Fail("a knot vector no patch defines");
-    }
-    for (std::int64_t k : mEdgeToUkv)
-        if (static_cast<std::size_t>(mf_unsign(k)) >= mKvs.size())
-            Fail("knot vector " + std::to_string(mf_unsign(k)) + " is not defined");
-    mCompr.assign(np, {});
-    for (std::size_t p = 0; p < np; ++p) {
-        const std::vector<int> kvdir = KvDir(p);
-        const std::vector<std::size_t> dirs = DirEdges(p);
-        for (std::size_t d = 0; d < dirs.size(); ++d) {
-            const MfKnotVector& kv = KvOfEdge(dirs[d]);
-            mCompr[p].push_back(kvdir[d] == -1 ? kv.Flipped() : kv);
-        }
-    }
-}
-
-// NURBSExtension::GenerateOffsets
-void MfNurbs::Offsets() {
-    for (int kind = 0; kind < 2; ++kind) {
-        const auto count = [kind](const MfKnotVector& rKv) {
-            return kind == 0 ? static_cast<std::int64_t>(rKv.NumElements()) - 1
-                             : static_cast<std::int64_t>(rKv.mNumCp) - 2;
-        };
-        std::int64_t n = static_cast<std::int64_t>(mNumTopoVertices);
-        mEOff[kind].clear();
-        mFOff[kind].clear();
-        mPOff[kind].clear();
-        if (mDim > 1)
-            for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
-                mEOff[kind].push_back(n);
-                n += count(KvOfEdge(e));
-            }
-        for (const auto& fv : mFaceVerts) {
-            mFOff[kind].push_back(n);
-            n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
-        }
-        for (std::size_t p = 0; p < mPatches.size(); ++p) {
-            mPOff[kind].push_back(n);
-            std::int64_t size = 1;
-            for (std::size_t e : DirEdges(p))
-                size *= count(KvOfEdge(e));
-            n += size;
-        }
-        mTotal[kind] = n;
-    }
-}
-
-MfPatchMap MfNurbs::PatchMap(std::size_t P, bool Space) const {
-    const int kind = Space ? 1 : 0;
-    MfPatchMap m;
-    m.mVerts = mPatches[P].mVertices;
-    for (std::size_t d = 0; d < mCompr[P].size(); ++d) {
-        const MfKnotVector& kv = mCompr[P][d];
-        m.mN[d] = Space ? static_cast<std::int64_t>(kv.mNumCp) - 2
-                        : static_cast<std::int64_t>(kv.NumElements()) - 1;
-    }
-    if (mDim > 1) {
-        for (std::size_t e : mPEdges[P])
-            m.mEdges.push_back(mEOff[kind][e]);
-        m.mOEdge = mPEdgeOr[P];
-    }
-    if (mDim == 3) {
-        for (std::size_t f : mPFaces[P])
-            m.mFaces.push_back(mFOff[kind][f]);
-        m.mOFace = mPFaceOr[P];
-    }
-    m.mPOffset = mPOff[kind][P];
-    m.mOPatch = 0;
-    return m;
-}
-
-// SetBdrPatchVertexMap: the map, the knot-vector orientations and the knot
-// vectors of boundary patch B.
-MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
-                                std::vector<const MfKnotVector*>& rKvs) const {
-    MfPatchMap m;
-    m.mVerts = mBPatches[B].mVertices;
-    rOkv.clear();
-    rKvs.clear();
-    if (mDim == 1) {
-        rOkv.push_back(1);
-        return m;
-    }
-    const auto& v = m.mVerts;
-    if (mDim == 2) {
-        const std::size_t e = EdgeOf(v[0], v[1]);
-        const int o = v[0] < v[1] ? 1 : -1;
-        rKvs.push_back(&KvOfEdge(e));
-        rOkv.push_back(mEdgeToUkv[e] >= 0 ? o : -o);
-        m.mPOffset = mEOff[0][e];
-        m.mN[0] = static_cast<std::int64_t>(KvOfEdge(e).NumElements()) - 1;
-        m.mOPatch = o;
-        return m;
-    }
-    std::vector<std::size_t> es;
-    for (const auto& ed : kMfQuadEdges) {
-        const std::int64_t a = v[static_cast<std::size_t>(ed[0])];
-        const std::int64_t c = v[static_cast<std::size_t>(ed[1])];
-        es.push_back(EdgeOf(a, c));
-        m.mOEdge.push_back(a < c ? 1 : -1);
-        m.mEdges.push_back(mEOff[0][es.back()]);
-    }
-    for (std::size_t d = 0; d < 2; ++d) {
-        rKvs.push_back(&KvOfEdge(es[d]));
-        rOkv.push_back(mEdgeToUkv[es[d]] >= 0 ? m.mOEdge[d] : -m.mOEdge[d]);
-        m.mN[d] = static_cast<std::int64_t>(rKvs.back()->NumElements()) - 1;
-    }
-    std::array<std::int64_t, 4> key = {v[0], v[1], v[2], v[3]};
-    std::sort(key.begin(), key.end());
-    const auto it = mFaceIndex.find(key);
-    if (it == mFaceIndex.end())
-        Fail("a boundary patch is not a face of the mesh");
-    m.mOPatch = mf_quad_orientation(mFaceVerts[it->second].data(), v.data());
-    m.mPOffset = mFOff[0][it->second];
-    return m;
-}
-
-std::vector<MfNurbsElement> MfNurbs::Elements() const {
-    std::vector<MfNurbsElement> out;
-    const int geom = mf_nurbs_geom(mDim);
-    for (std::size_t p = 0; p < mPatches.size(); ++p) {
-        const MfPatchMap m = PatchMap(p, false);
-        const auto& kvs = mCompr[p];
-        const std::int64_t nx = static_cast<std::int64_t>(kvs[0].NumElements());
-        const std::int64_t ny = mDim > 1 ? static_cast<std::int64_t>(kvs[1].NumElements()) : 1;
-        const std::int64_t nz = mDim > 2 ? static_cast<std::int64_t>(kvs[2].NumElements()) : 1;
-        for (std::int64_t k = 0; k < nz; ++k)
-            for (std::int64_t j = 0; j < ny; ++j)
-                for (std::int64_t i = 0; i < nx; ++i) {
-                    MfNurbsElement el;
-                    el.mPatch = p;
-                    el.mSpan[0] = i;
-                    el.mSpan[1] = j;
-                    el.mSpan[2] = k;
-                    el.mElement.mAttribute = mPatches[p].mAttribute;
-                    el.mElement.mGeom = geom;
-                    el.mElement.mLine = mPatches[p].mLine;
-                    auto& v = el.mElement.mVertices;
-                    if (mDim == 1) {
-                        v = {m(i), m(i + 1)};
-                    } else if (mDim == 2) {
-                        v = {m(i, j), m(i + 1, j), m(i + 1, j + 1), m(i, j + 1)};
-                    } else {
-                        v = {m(i, j, k),
-                             m(i + 1, j, k),
-                             m(i + 1, j + 1, k),
-                             m(i, j + 1, k),
-                             m(i, j, k + 1),
-                             m(i + 1, j, k + 1),
-                             m(i + 1, j + 1, k + 1),
-                             m(i, j + 1, k + 1)};
-                    }
-                    out.push_back(std::move(el));
-                }
-    }
-    return out;
-}
-
-// The boundary elements; `pPatchOf` gets each one's boundary patch.
-std::vector<MfElement> MfNurbs::Boundary(std::vector<std::int64_t>* pPatchOf) const {
-    std::vector<MfElement> out;
-    const int geom = mf_nurbs_bdr_geom(mDim);
-    std::vector<int> okv;
-    std::vector<const MfKnotVector*> kvs;
-    for (std::size_t b = 0; b < mBPatches.size(); ++b) {
-        if (pPatchOf)
-            pPatchOf->resize(out.size(), static_cast<std::int64_t>(b) - 1);
-        const MfPatchMap m = BdrPatchMap(b, okv, kvs);
-        MfElement el;
-        el.mAttribute = mBPatches[b].mAttribute;
-        el.mGeom = geom;
-        el.mLine = mBPatches[b].mLine;
-        if (mDim == 1) {
-            el.mVertices = {m(0)};
-            out.push_back(el);
-        } else if (mDim == 2) {
-            const std::int64_t nx = static_cast<std::int64_t>(kvs[0]->NumElements());
-            for (std::int64_t i = 0; i < nx; ++i) {
-                const std::int64_t i_ = okv[0] >= 0 ? i : nx - 1 - i;
-                el.mVertices = {m(i_), m(i_ + 1)};
-                out.push_back(el);
-            }
-        } else {
-            const std::int64_t nx = static_cast<std::int64_t>(kvs[0]->NumElements());
-            const std::int64_t ny = static_cast<std::int64_t>(kvs[1]->NumElements());
-            for (std::int64_t j = 0; j < ny; ++j) {
-                const std::int64_t j_ = okv[1] >= 0 ? j : ny - 1 - j;
-                for (std::int64_t i = 0; i < nx; ++i) {
-                    const std::int64_t i_ = okv[0] >= 0 ? i : nx - 1 - i;
-                    el.mVertices = {m(i_, j_), m(i_ + 1, j_), m(i_ + 1, j_ + 1), m(i_, j_ + 1)};
-                    out.push_back(el);
-                }
-            }
-        }
-    }
-    if (pPatchOf)
-        pPatchOf->resize(out.size(), static_cast<std::int64_t>(mBPatches.size()) - 1);
-    return out;
-}
-
-// The weights and Cartesian control points (NumDofs x SpaceDim) in MFEM's
-// global numbering.
-void MfNurbs::ControlPoints(std::vector<double>& rWeights, std::vector<double>& rXyz,
-                            int& rSpaceDim) const {
-    const auto ndofs = static_cast<std::size_t>(NumDofs());
-    if (mPatchForm) {
-        rSpaceDim = mPatchData[0].mSpaceDim;
-        const auto sd = static_cast<std::size_t>(rSpaceDim);
-        rWeights.assign(ndofs, std::numeric_limits<double>::quiet_NaN());
-        rXyz.assign(ndofs * sd, std::numeric_limits<double>::quiet_NaN());
-        for (std::size_t p = 0; p < mPatchData.size(); ++p) {
-            const MfNurbsPatchData& pd = mPatchData[p];
-            if (pd.mSpaceDim != rSpaceDim)
-                Fail("patches of different dimensions");
-            std::int64_t n[3] = {1, 1, 1};
-            for (std::size_t d = 0; d < pd.mKvs.size(); ++d) {
-                if (pd.mKvs[d].mNumCp != mCompr[p][d].mNumCp)
-                    Fail("a patch disagrees with its knot vectors");
-                n[d] = static_cast<std::int64_t>(pd.mKvs[d].mNumCp);
-            }
-            const MfPatchMap m = PatchMap(p, true);
-            std::size_t t = 0;
-            for (std::int64_t k = 0; k < n[2]; ++k)
-                for (std::int64_t j = 0; j < n[1]; ++j)
-                    for (std::int64_t i = 0; i < n[0]; ++i, ++t) {
-                        const std::int64_t idx[3] = {i, j, k};
-                        const auto g = static_cast<std::size_t>(m.At(idx, mDim));
-                        const double* cp = pd.mCps.data() + t * (sd + 1);
-                        rWeights[g] = cp[sd];
-                        for (std::size_t c = 0; c < sd; ++c)
-                            rXyz[g * sd + c] = cp[c] / cp[sd];
-                    }
-        }
-        return;
-    }
-    if (!mHasNodes)
-        Fail("no control points");
-    const auto vdim = static_cast<std::size_t>(mSpace.mVDim);
-    if (mNodes.size() != ndofs * vdim)
-        Fail(std::to_string(mNodes.size()) + " node values for " + std::to_string(ndofs) +
-             " control points of dimension " + std::to_string(vdim));
-    rSpaceDim = mSpace.mVDim;
-    rXyz.resize(ndofs * vdim);
-    for (std::size_t g = 0; g < ndofs; ++g)
-        for (std::size_t c = 0; c < vdim; ++c)
-            rXyz[g * vdim + c] = mf_value(mNodes, mSpace, ndofs, g, c);
-    rWeights = mWeights.empty() ? std::vector<double>(ndofs, 1.0) : mWeights;
-}
-
-// rTable (NumDofs x NumComp) at the reference points of a knot-span element:
-// the rational (NURBS) interpolant, NumComp values per point into rOut.
-void MfNurbs::Evaluate(const std::vector<double>& rWeights, const std::vector<double>& rTable,
-                       std::size_t NumComp, const MfNurbsElement& rEl,
-                       const std::vector<std::array<double, 3>>& rRefs,
-                       std::vector<double>& rOut) const {
-    const auto& kvs = mCompr[rEl.mPatch];
-    const MfPatchMap m = PatchMap(rEl.mPatch, true);
-    const std::size_t dim = kvs.size();
-    rOut.assign(rRefs.size() * NumComp, 0.0);
-    std::vector<double> basis[3];
-    std::int64_t first[3] = {0, 0, 0};
-    std::int64_t n[3] = {1, 1, 1};
-    std::vector<double> num(NumComp);
-    for (std::size_t t = 0; t < rRefs.size(); ++t) {
-        for (std::size_t d = 0; d < dim; ++d) {
-            const std::size_t s = kvs[d].mSpans[static_cast<std::size_t>(rEl.mSpan[d])];
-            first[d] = static_cast<std::int64_t>(s) - kvs[d].mOrder;
-            n[d] = kvs[d].mOrder + 1;
-            kvs[d].Basis(s, rRefs[t][d], basis[d]);
-        }
-        std::fill(num.begin(), num.end(), 0.0);
-        double den = 0.0;
-        for (std::int64_t c = 0; c < n[2]; ++c)
-            for (std::int64_t b = 0; b < n[1]; ++b)
-                for (std::int64_t a = 0; a < n[0]; ++a) {
-                    const std::int64_t ab[3] = {a, b, c};
-                    double w = 1.0;
-                    std::int64_t cp[3] = {0, 0, 0};
-                    for (std::size_t d = 0; d < dim; ++d) {
-                        w *= basis[d][static_cast<std::size_t>(ab[d])];
-                        cp[d] = first[d] + ab[d];
-                    }
-                    const auto g = static_cast<std::size_t>(m.At(cp, static_cast<int>(dim)));
-                    const double nw = w * rWeights[g];
-                    for (std::size_t k = 0; k < NumComp; ++k)
-                        num[k] += nw * rTable[g * NumComp + k];
-                    den += nw;
-                }
-        for (std::size_t k = 0; k < NumComp; ++k)
-            rOut[t * NumComp + k] = num[k] / den;
-    }
-}
-
-// Skips v1.1's refinement and spacing sections after the knot vectors.
-void mf_nurbs_skip_spacing(MfLexer& rLex) {
-    if (!rLex.AtEnd() && rLex.Peek().mText == "refinements") {
-        rLex.Next("refinements");
-        rLex.Reals();
-    }
-    if (!rLex.AtEnd() && rLex.Peek().mText == "knotvector_refinements") {
-        rLex.Next("knotvector_refinements");
-        rLex.Reals();
-    }
-    if (rLex.AtEnd() || rLex.Peek().mText != "spacing")
-        return;
-    rLex.Next("spacing");
-    const std::int64_t n = rLex.Int("a spacing count");
-    for (std::int64_t k = 0; k < n; ++k) {
-        rLex.Int("a knot vector");
-        rLex.Int("a spacing type");
-        const std::int64_t ni = rLex.Int("a parameter count");
-        const std::int64_t nr = rLex.Int("a parameter count");
-        for (std::int64_t i = 0; i < ni; ++i)
-            rLex.Int("a parameter");
-        for (std::int64_t i = 0; i < nr; ++i)
-            rLex.Real("a parameter");
-    }
-}
-
-MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
-    MfNurbs n;
-    n.mPath = rPath;
-    const auto section = [&](const char* pName) {
-        const MfToken& t = rLex.Next(pName);
-        if (t.mText != pName)
-            rLex.Fail(std::string("expected '") + pName + "', found '" + t.mText + "'", t.mLine);
-    };
-    section("dimension");
-    const std::int64_t d = rLex.Int("a dimension");
-    if (d < 1 || d > 3)
-        rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", rLex.Line());
-    n.mDim = static_cast<int>(d);
-    section("elements");
-    n.mPatches = mf_read_elements(rLex, "patch");
-    section("boundary");
-    n.mBPatches = mf_read_elements(rLex, "boundary patch");
-    for (const MfElement& el : n.mPatches)
-        if (el.mGeom != mf_nurbs_geom(n.mDim))
-            rLex.Fail("a patch of geometry " + std::to_string(el.mGeom) + " in a " +
-                          std::to_string(n.mDim) + "-D mesh",
-                      el.mLine);
-    for (const MfElement& el : n.mBPatches)
-        if (el.mGeom != mf_nurbs_bdr_geom(n.mDim))
-            rLex.Fail("a boundary patch of geometry " + std::to_string(el.mGeom), el.mLine);
-    section("edges");
-    const std::int64_t ne = rLex.Int("an edge count");
-    for (std::int64_t e = 0; e < ne; ++e) {
-        std::array<std::int64_t, 3> row;
-        row[0] = rLex.Int("a knot vector");
-        row[1] = rLex.Int("a vertex");
-        row[2] = rLex.Int("a vertex");
-        n.mEdgeRows.push_back(row);
-    }
-    section("vertices");
-    const std::int64_t nv = rLex.Int("a vertex count");
-    if (nv < 0)
-        rLex.Fail("negative vertex count", rLex.Line());
-    n.mNumTopoVertices = static_cast<std::size_t>(nv);
-    for (const auto* list : {&n.mPatches, &n.mBPatches})
-        for (const MfElement& el : *list)
-            for (std::int64_t v : el.mVertices)
-                if (v >= nv)
-                    rLex.Fail("vertex out of range (" + std::to_string(nv) + " vertices)",
-                              el.mLine);
-    for (const auto& r : n.mEdgeRows)
-        if (r[0] < 0 || r[1] < 0 || r[2] < 0 || r[1] >= nv || r[2] >= nv)
-            rLex.Fail("bad edge row", rLex.Line());
-    if (n.mEdgeRows.empty() && n.mDim > 1)
-        throw ReadError("MFEM NURBS mesh: " + rPath +
-                        " has no edges section (edges MFEM derives itself are not supported)");
-    const MfToken& t = rLex.Next("'knotvectors' or 'patches'");
-    if (t.mText == "knotvectors") {
-        const std::int64_t nk = rLex.Int("a count");
-        for (std::int64_t k = 0; k < nk; ++k)
-            n.mKvs.push_back(mf_read_knot(rLex));
-        if (V11)
-            mf_nurbs_skip_spacing(rLex);
-    } else if (t.mText == "patches") {
-        n.mPatchForm = true;
-        for (std::size_t p = 0; p < n.mPatches.size(); ++p) {
-            MfNurbsPatchData pd;
-            section("knotvectors");
-            const std::int64_t nk = rLex.Int("a count");
-            for (std::int64_t k = 0; k < nk; ++k)
-                pd.mKvs.push_back(mf_read_knot(rLex));
-            if (static_cast<int>(pd.mKvs.size()) != n.mDim)
-                rLex.Fail("a patch with " + std::to_string(pd.mKvs.size()) + " knot vectors",
-                          t.mLine);
-            section("dimension");
-            const std::int64_t sd = rLex.Int("a space dimension");
-            if (sd < 1 || sd > 3)
-                rLex.Fail("space dimension " + std::to_string(sd), rLex.Line());
-            pd.mSpaceDim = static_cast<int>(sd);
-            const MfToken& cpt = rLex.Next("control points");
-            if (cpt.mText != "controlpoints" && cpt.mText != "controlpoints_homogeneous" &&
-                cpt.mText != "controlpoints_cartesian")
-                rLex.Fail("expected control points, found '" + cpt.mText + "'", cpt.mLine);
-            const bool cartesian = cpt.mText == "controlpoints_cartesian";
-            std::size_t count = 1;
-            for (const MfKnotVector& kv : pd.mKvs)
-                count *= kv.mNumCp;
-            const auto w = static_cast<std::size_t>(sd) + 1;
-            pd.mCps.reserve(count * w);
-            for (std::size_t k = 0; k < count * w; ++k)
-                pd.mCps.push_back(rLex.Real("a coordinate"));
-            if (cartesian)
-                for (std::size_t k = 0; k < count; ++k)
-                    for (std::size_t c = 0; c + 1 < w; ++c)
-                        pd.mCps[k * w + c] *= pd.mCps[k * w + w - 1];
-            n.mPatchData.push_back(std::move(pd));
-        }
-    } else {
-        rLex.Fail("expected 'knotvectors' or 'patches', found '" + t.mText + "'", t.mLine);
-    }
-    n.Topology();
-    n.Offsets();
-    while (!rLex.AtEnd()) {
-        const MfToken& s = rLex.Next("a section");
-        if (s.mText == "mesh_elements" || s.mText == "periodic") {
-            throw ReadError("MFEM NURBS mesh: the '" + s.mText + "' section of " + rPath +
-                            " is not supported");
-        } else if (s.mText == "weights") {
-            if (n.mPatchForm)
-                rLex.Fail("weights in a mesh whose patches carry their own", s.mLine);
-            for (std::int64_t k = 0; k < n.NumDofs(); ++k)
-                n.mWeights.push_back(rLex.Real("a weight"));
-        } else if (s.mText == "unitweights" || s.mText == "autoweights") {
-            n.mWeights.assign(static_cast<std::size_t>(n.NumDofs()), 1.0);
-        } else if (s.mText == "FiniteElementSpace" || (s.mText == "MFEM" && !rLex.AtEnd() &&
-                                                       rLex.Peek().mText == "FiniteElementSpace")) {
-            const bool versioned = s.mText == "MFEM";
-            if (versioned) {
-                rLex.Next("FiniteElementSpace");
-                const MfToken& v = rLex.Next("a version");
-                if (v.mText != "v1.0")
-                    rLex.Fail("FiniteElementSpace version '" + v.mText + "'", v.mLine);
-            }
-            n.mSpace = mf_read_space_body(rLex, s.mLine);
-            if (n.mSpace.mKind != MfSpace::Nurbs)
-                rLex.Fail("NURBS mesh nodes outside a NURBS space", s.mLine);
-            if (versioned)
-                mf_read_space_end(rLex);
-            n.mNodes = rLex.Reals();
-            n.mHasNodes = true;
-        } else if (s.mText == "mfem_mesh_end") {
-            break;
-        } else {
-            rLex.Fail("unexpected '" + s.mText + "'", s.mLine);
-        }
-    }
-    return n;
-}
-
-MfFile mf_parse(const std::string& rPath) {
-    const std::string what = "MFEM mesh";
-    MfLexer lex(what, mf_read_text(rPath, "MFEM mesh"));
-    const std::string& header = lex.Header();
-    if (header == "MFEM NC mesh v1.0" || header == "MFEM NC mesh v1.1")
-        return mf_parse_nc(lex, rPath, header == "MFEM NC mesh v1.1");
-    if (header.rfind("MFEM NC mesh", 0) == 0)
-        lex.Fail("non-conforming mesh version '" + header + "' is not supported", lex.HeaderLine());
-    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1") {
-        MfFile f;
-        auto nurbs =
-            std::make_shared<MfNurbs>(mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1"));
-        f.mDim = nurbs->mDim;
-        f.mpNurbs = std::move(nurbs);
-        return f;
-    }
-    if (header.rfind("MFEM NURBS", 0) == 0 || header.rfind("MFEM INLINE", 0) == 0)
-        lex.Fail("'" + header + "' meshes are not supported", lex.HeaderLine());
-    if (header != "MFEM mesh v1.0" && header != "MFEM mesh v1.1" && header != "MFEM mesh v1.2" &&
-        header != "MFEM mesh v1.3")
-        lex.Fail("not an MFEM mesh (the first line is '" + header + "')", lex.HeaderLine());
-    MfFile f;
-    bool saw_vertices = false;
-    while (!lex.AtEnd()) {
-        const MfToken& t = lex.Next("a section");
-        if (t.mText == "dimension") {
-            const std::int64_t d = lex.Int("a dimension");
-            if (d < 1 || d > 3)
-                lex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", t.mLine);
-            f.mDim = static_cast<int>(d);
-        } else if (t.mText == "elements") {
-            f.mElements = mf_read_elements(lex, "element");
-        } else if (t.mText == "boundary") {
-            f.mBoundary = mf_read_elements(lex, "boundary element");
-        } else if (t.mText == "attribute_sets") {
-            f.mSets = mf_read_sets(lex);
-        } else if (t.mText == "bdr_attribute_sets") {
-            f.mBdrSets = mf_read_sets(lex);
-        } else if (t.mText == "vertices") {
-            saw_vertices = true;
-            const std::int64_t nv = lex.Int("a vertex count");
-            if (nv < 0)
-                lex.Fail("negative vertex count", t.mLine);
-            f.mNumVertices = static_cast<std::size_t>(nv);
-            if (!lex.AtEnd() && lex.Peek().mText == "nodes") {
-                lex.Next("nodes");
-                f.mHasNodes = true;
-                f.mNodesSpace = mf_read_space(lex);
-                f.mNodes = lex.Reals();
-                f.mSpaceDim = f.mNodesSpace.mVDim;
-            } else {
-                const std::int64_t sd = lex.Int("a space dimension");
-                if (sd < 1 || sd > 3)
-                    lex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
-                f.mSpaceDim = static_cast<int>(sd);
-                f.mCoords.reserve(f.mNumVertices * static_cast<std::size_t>(sd));
-                for (std::size_t k = 0; k < f.mNumVertices * static_cast<std::size_t>(sd); ++k)
-                    f.mCoords.push_back(lex.Real("a coordinate"));
-            }
-        } else if (t.mText == "vertex_parents" || t.mText == "coarse_elements") {
-            // The legacy non-conforming layout: the leaf mesh, then how it
-            // refines; read as its leaves.
-            f.mNonConforming = true;
-            const std::int64_t n = lex.Int("a count");
-            for (std::int64_t k = 0; k < n; ++k) {
-                const std::size_t line = lex.Line();
-                while (!lex.AtEnd() && lex.Line() == line)
-                    lex.Next("a value");
-            }
-        } else if (t.mText == "mfem_serial_mesh_end") {
-            mf_read_groups(lex, f);
-            break;
-        } else if (t.mText == "mfem_mesh_end") {
-            break;
-        } else {
-            lex.Fail("unexpected '" + t.mText + "'", t.mLine);
-        }
-    }
-    if (f.mDim < 0)
-        throw ReadError("MFEM mesh: no dimension section in " + rPath);
-    if (!saw_vertices)
-        throw ReadError("MFEM mesh: no vertices section in " + rPath);
-    for (const auto* list : {&f.mElements, &f.mBoundary})
-        for (const MfElement& el : *list)
-            for (std::int64_t v : el.mVertices)
-                if (static_cast<std::size_t>(v) >= f.mNumVertices)
-                    lex.Fail("vertex " + std::to_string(v) + " out of range (" +
-                                 std::to_string(f.mNumVertices) + " vertices)",
-                             el.mLine);
-    return f;
-}
-
-struct MfGridData {
-    std::string mName;
-    MfSpace mSpace;
-    std::vector<double> mValues;
-};
-
-MfGridData mf_parse_gf(const MfemGridFunction& rGf) {
-    MfLexer lex("MFEM grid function", "\n" + mf_read_text(rGf.mPath, "MFEM grid function"));
-    // The lexer took the first line as a header; a grid function has none, so
-    // it was prefixed with an empty line and the header is "FiniteElementSpace"
-    // (or the versioned form MFEM writes for NURBS spaces).
-    MfGridData g;
-    g.mName = rGf.mName;
-    const bool versioned = lex.Header() == "MFEM FiniteElementSpace v1.0";
-    if (lex.Header() != "FiniteElementSpace" && !versioned)
-        throw ReadError("MFEM grid function: '" + rGf.mPath +
-                        "' does not start with FiniteElementSpace (variable-order spaces are "
-                        "not supported)");
-    g.mSpace = mf_read_space_body(lex, 1);
-    if (versioned)
-        mf_read_space_end(lex);
-    g.mValues = lex.Reals();
-    if (!lex.AtEnd())
-        lex.Fail("unexpected '" + lex.Peek().mText + "'", lex.Line());
-    return g;
-}
-
-NDArray mf_entries(const std::vector<std::int64_t>& rIds) {
-    NDArray a(DType::Int64, {rIds.size()});
-    std::copy(rIds.begin(), rIds.end(), a.As<std::int64_t>());
-    return a;
-}
-
-// Cell regions from the element and boundary attributes and the attribute
-// sets: `rCellAttr`/`rCellIsBoundary` per global cell.
-void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_t>& rCellAttr,
-                    const std::vector<bool>& rCellIsBoundary) {
-    const int dim = rF.mDim;
-    std::map<std::pair<bool, std::int64_t>, std::vector<std::int64_t>> by_attr;
-    for (std::size_t g = 0; g < rCellAttr.size(); ++g)
-        by_attr[{rCellIsBoundary[g], rCellAttr[g]}].push_back(static_cast<std::int64_t>(g));
-    for (const auto& [key, ids] : by_attr) {
-        const bool bdr = key.first;
-        rMesh.AddRegion(Region((bdr ? "boundary_" : "attribute_") + std::to_string(key.second),
-                               RegionKind::Cell, bdr ? dim - 1 : dim, key.second, mf_entries(ids)));
-    }
-    auto add_sets = [&](const std::vector<MfAttributeSet>& rSets, bool Bdr) {
-        for (const MfAttributeSet& s : rSets) {
-            std::vector<std::int64_t> ids;
-            for (std::int64_t a : s.mAttributes) {
-                const auto it = by_attr.find({Bdr, a});
-                if (it != by_attr.end())
-                    ids.insert(ids.end(), it->second.begin(), it->second.end());
-            }
-            rMesh.AddRegion(
-                Region(s.mName, RegionKind::Cell, Bdr ? dim - 1 : dim, -1, mf_entries(ids)));
-        }
-    };
-    add_sets(rF.mSets, false);
-    add_sets(rF.mBdrSets, true);
-}
+namespace detail::mfem_detail {
 
 // ---------------------------------------------------------------------------
 // Order 3 and up: VTK Lagrange cells.
@@ -201327,7 +199828,6 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
 // of the VTK Lagrange cell, which share their edge and face nodes.
 // ---------------------------------------------------------------------------
 
-using MfPos = detail::Vec3;
 
 lagrange::Shape mf_shape(int Geom) {
     switch (Geom) {
@@ -201350,38 +199850,38 @@ lagrange::Shape mf_shape(int Geom) {
 }
 
 const char* mf_lagrange_type(int Geom) {
-    static const char* const kTypes[] = {"vertex",
+    static const char* const types[] = {"vertex",
                                          "VTK_LAGRANGE_CURVE",
                                          "VTK_LAGRANGE_TRIANGLE",
                                          "VTK_LAGRANGE_QUADRILATERAL",
                                          "VTK_LAGRANGE_TETRAHEDRON",
                                          "VTK_LAGRANGE_HEXAHEDRON",
                                          "VTK_LAGRANGE_WEDGE"};
-    return kTypes[Geom];
+    return types[Geom];
 }
 
 MfPos mf_ref_vertex(int Geom, std::size_t K) {
-    static const MfPos kLine[2] = {{0, 0, 0}, {1, 0, 0}};
-    static const MfPos kTri[3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
-    static const MfPos kQuad[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
-    static const MfPos kTet[4] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-    static const MfPos kHex[8] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
+    static const MfPos line_types[2] = {{0, 0, 0}, {1, 0, 0}};
+    static const MfPos tri_types[3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    static const MfPos quad_types[4] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+    static const MfPos tet_types[4] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    static const MfPos hex_types[8] = {{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0},
                                   {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
-    static const MfPos kWedge[6] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
+    static const MfPos wedge_types[6] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0},
                                     {0, 0, 1}, {1, 0, 1}, {0, 1, 1}};
     switch (Geom) {
         case 1:
-            return kLine[K];
+            return line_types[K];
         case 2:
-            return kTri[K];
+            return tri_types[K];
         case 3:
-            return kQuad[K];
+            return quad_types[K];
         case 4:
-            return kTet[K];
+            return tet_types[K];
         case 5:
-            return kHex[K];
+            return hex_types[K];
         default:
-            return kWedge[K];
+            return wedge_types[K];
     }
 }
 
@@ -201395,11 +199895,6 @@ MfPos mf_mix(const std::vector<std::pair<double, MfPos>>& rTerms) {
 
 // The mesh's edges and (3-D) faces, numbered by first appearance, and each
 // face's vertices in the order its first element lists them.
-struct MfEntities {
-    std::unordered_map<MfKey, std::size_t, MfKeyHash> mEdges;
-    std::unordered_map<MfKey, std::size_t, MfKeyHash> mFaces;
-    std::vector<std::vector<std::int64_t>> mFaceVertices;
-};
 
 MfEntities mf_entities(const std::vector<MfElement>& rElements, int Dim) {
     const auto& geoms = mf_geoms();
@@ -201425,15 +199920,6 @@ MfEntities mf_entities(const std::vector<MfElement>& rElements, int Dim) {
 }
 
 // The dof layout of one nodal space over a mesh.
-struct MfDofs {
-    int mOrder = 1;
-    MfSpace::Points mPoints = MfSpace::Gll;
-    std::vector<double> mCp;  // the 1-D points
-    std::size_t mEdgeBase = 0;
-    std::vector<std::size_t> mFaceOffset;      // per face
-    std::vector<std::size_t> mInteriorOffset;  // per element
-    std::size_t mSize = 0;
-};
 
 std::size_t mf_interior_count(int Geom, int Q, MfSpace::Points Points = MfSpace::Gll) {
     const std::size_t q = static_cast<std::size_t>(Q);
@@ -201613,9 +200099,9 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
             if (rD.mPoints == MfSpace::Cubic) {
                 // LagrangeHexFiniteElement(3): the eight interior nodes go
                 // round each layer like the corners do.
-                static const int kCubic[8][3] = {{1, 1, 1}, {2, 1, 1}, {2, 2, 1}, {1, 2, 1},
+                static const int cubic_types[8][3] = {{1, 1, 1}, {2, 1, 1}, {2, 2, 1}, {1, 2, 1},
                                                  {1, 1, 2}, {2, 1, 2}, {2, 2, 2}, {1, 2, 2}};
-                for (const auto& c : kCubic)
+                for (const auto& c : cubic_types)
                     add({cpq(c[0]), cpq(c[1]), cpq(c[2])});
             } else {
                 for (int k = 1; k < q; ++k)
@@ -201630,24 +200116,6 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
 }
 
 // Quantised reference positions -> canonical node, for the matching.
-struct MfPosIndex {
-    std::map<std::array<std::int64_t, 3>, std::size_t> mMap;
-    static std::array<std::int64_t, 3> Key(const MfPos& rP) {
-        return {std::llround(rP[0] * 1e7), std::llround(rP[1] * 1e7), std::llround(rP[2] * 1e7)};
-    }
-    void Add(const MfPos& rP, std::size_t Index) { mMap.emplace(Key(rP), Index); }
-    std::size_t Find(const MfPos& rP) const {
-        const auto key = Key(rP);
-        for (std::int64_t dx = -1; dx <= 1; ++dx)
-            for (std::int64_t dy = -1; dy <= 1; ++dy)
-                for (std::int64_t dz = -1; dz <= 1; ++dz) {
-                    const auto it = mMap.find({key[0] + dx, key[1] + dy, key[2] + dz});
-                    if (it != mMap.end())
-                        return it->second;
-                }
-        return static_cast<std::size_t>(-1);
-    }
-};
 
 // One (geometry, space) pair's canonical nodes and its matrix to the VTK
 // Lagrange nodes of the output order.
@@ -202459,10 +200927,9 @@ Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGrid
     for (const MfemGridFunction& gf : rGridFunctions) {
         MfGridData g = mf_parse_gf(gf);
         const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
-        if (g.mSpace.mKind == MfSpace::Nurbs && g.mValues.size() == ndofs * vdim) {
-            gfs.push_back(std::move(g));
-        } else if ((g.mSpace.mKind == MfSpace::L2 || g.mSpace.mKind == MfSpace::L2T1) &&
-                   g.mSpace.mOrder == 0) {
+        if ((g.mSpace.mKind == MfSpace::Nurbs && g.mValues.size() == ndofs * vdim) ||
+            ((g.mSpace.mKind == MfSpace::L2 || g.mSpace.mKind == MfSpace::L2T1) &&
+             g.mSpace.mOrder == 0)) {
             gfs.push_back(std::move(g));
         } else {
             log::warn(
@@ -202513,7 +200980,7 @@ bool mf_rank_siblings(const std::string& rPath) {
 // rank is a serial mesh whose boundary also lists its faces on other ranks:
 // boundary vertices at identical coordinates are merged, and a boundary face
 // two ranks list is dropped.
-Mesh mf_read_parallel(const std::string& rPath, MfFile First,
+Mesh mf_read_parallel(const std::string& rPath, const MfFile& rFirst,
                       const std::vector<MfemGridFunction>& rGridFunctions,
                       const ReadOptions& rOptions) {
     namespace fs = std::filesystem;
@@ -202531,7 +200998,7 @@ Mesh mf_read_parallel(const std::string& rPath, MfFile First,
             rPath);
         paths = {rPath};
     }
-    if (paths.size() == 1 && !First.mParallel)
+    if (paths.size() == 1 && !rFirst.mParallel)
         paths = {rPath};
     std::vector<std::size_t> selected;
     if (rOptions.mPieceSet) {
@@ -202546,7 +201013,7 @@ Mesh mf_read_parallel(const std::string& rPath, MfFile First,
     }
     std::vector<MfFile> files;
     for (std::size_t r : selected) {
-        files.push_back(paths[r] == rPath ? First : mf_parse(paths[r]));
+        files.push_back(paths[r] == rPath ? rFirst : mf_parse(paths[r]));
         MfFile& f = files.back();
         if (f.mParallel && paths.size() > 1 && f.mRank != static_cast<std::int64_t>(r))
             throw ReadError("MFEM mesh: " + paths[r] + " holds rank " + std::to_string(f.mRank));
@@ -202733,8 +201200,8 @@ Mesh mf_read_parallel(const std::string& rPath, MfFile First,
                             "files, <name>.NNNNNN");
         std::vector<MfGridData> per_rank;
         per_rank.reserve(files.size());
-        for (std::size_t q = 0; q < files.size(); ++q)
-            per_rank.push_back(mf_parse_gf({g.mName, mf_rank_path(gprefix, files[q].mRank)}));
+        for (const auto& file : files)
+            per_rank.push_back(mf_parse_gf({g.mName, mf_rank_path(gprefix, file.mRank)}));
         const MfSpace& s = per_rank[0].mSpace;
         const bool h1 = s.mKind == MfSpace::H1;
         const bool l2p0 = (s.mKind == MfSpace::L2 || s.mKind == MfSpace::L2T1) && s.mOrder == 0;
@@ -202779,7 +201246,7 @@ Mesh mf_read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>&
         return mf_read_nurbs(*f.mpNurbs, rGridFunctions, rPath, pInfo);
     }
     if (f.mParallel || mf_rank_siblings(rPath))
-        return mf_read_parallel(rPath, std::move(f), rGridFunctions, rOptions);
+        return mf_read_parallel(rPath, f, rGridFunctions, rOptions);
     if (rOptions.mPieceSet && rOptions.mPiece != 0)
         throw ReadError("MFEM mesh: " + rPath + " is not parallel; its only piece is 0");
     const auto& geoms = mf_geoms();
@@ -203160,7 +201627,10 @@ Mesh mf_read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>&
     return mesh;
 }
 
-}  // namespace
+
+}  // namespace detail::mfem_detail
+
+using namespace detail::mfem_detail;
 
 Mesh read_mfem(const std::string& rPath) {
     return read_mfem(rPath, {});
@@ -203186,6 +201656,1733 @@ Mesh read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>& rG
 // ===========================================================================
 // Writer
 // ===========================================================================
+
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/mfem.cpp =====
+// ===== begin src/cpp/src/formats/mfem_nurbs.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus::detail::mfem_detail {
+
+// --- NURBS meshes ----------------------------------------------------------------
+//
+// `MFEM NURBS mesh v1.0`/`v1.1`: the patch topology, its knot vectors and
+// control points, numbered the way MFEM's NURBSExtension numbers them
+// (mesh/nurbs.cpp, BSD-3-Clause), so the knot-span elements, their vertices
+// and every patch's control points are MFEM's. The global form keeps every
+// control point once: the topological vertices, then the interior points of
+// every edge, face and patch; each patch reaches its own through
+// NURBSPatchMap (the patch's vertices, its edges and faces with their
+// orientations, its interior block). The `patches` form lists each patch's
+// control points itself, merged into the same numbering. Twin of _nurbs.py.
+
+constexpr int kMfQuadEdges[4][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+constexpr int kMfHexEdges[12][2] = {{0, 1}, {1, 2}, {3, 2}, {0, 3}, {4, 5}, {5, 6},
+                                    {7, 6}, {4, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+constexpr int kMfHexFaces[6][4] = {{3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5},
+                                   {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}};
+
+int mf_nurbs_geom(int Dim) {
+    return Dim == 1 ? 1 : (Dim == 2 ? 3 : 5);
+}
+int mf_nurbs_bdr_geom(int Dim) {
+    return Dim == 1 ? 0 : (Dim == 2 ? 1 : 3);
+}
+std::int64_t mf_flip_sign(std::int64_t K) {
+    return -1 - K;
+}
+std::int64_t mf_unsign(std::int64_t K) {
+    return K >= 0 ? K : -1 - K;
+}
+
+
+MfKnotVector mf_read_knot(MfLexer& rLex) {
+    const std::size_t line = rLex.Line();
+    MfKnotVector k;
+    const std::int64_t order = rLex.Int("a knot vector order");
+    const std::int64_t ncp = rLex.Int("a control point count");
+    if (order < 0 || ncp < order + 1)
+        rLex.Fail("knot vector of order " + std::to_string(order) + " with " + std::to_string(ncp) +
+                      " control points",
+                  line);
+    k.mOrder = static_cast<int>(order);
+    for (std::int64_t i = 0; i < ncp + order + 1; ++i)
+        k.mKnots.push_back(rLex.Real("a knot"));
+    for (std::size_t i = 1; i < k.mKnots.size(); ++i)
+        if (k.mKnots[i] < k.mKnots[i - 1])
+            rLex.Fail("knots out of order", line);
+    k.Finish();
+    return k;
+}
+
+// Mesh::GetQuadOrientation.
+int mf_quad_orientation(const std::int64_t* pBase, const std::int64_t* pTest) {
+    int i = 0;
+    while (i < 3 && pTest[i] != pBase[0])
+        ++i;
+    return pTest[(i + 1) % 4] == pBase[1] ? 2 * i : 2 * i + 1;
+}
+
+std::int64_t mf_or1d(std::int64_t N, std::int64_t BigN, int Or) {
+    return Or > 0 ? N : BigN - 1 - N;
+}
+
+std::int64_t mf_or2d(std::int64_t N1, std::int64_t N2, std::int64_t B1, std::int64_t B2, int Or) {
+    switch (Or) {
+        case 0:
+            return N1 + N2 * B1;
+        case 1:
+            return N2 + N1 * B2;
+        case 2:
+            return N2 + (B1 - 1 - N1) * B2;
+        case 3:
+            return (B1 - 1 - N1) + N2 * B1;
+        case 4:
+            return (B1 - 1 - N1) + (B2 - 1 - N2) * B1;
+        case 5:
+            return (B2 - 1 - N2) + (B1 - 1 - N1) * B2;
+        case 6:
+            return (B2 - 1 - N2) + N1 * B2;
+        default:
+            return N1 + (B2 - 1 - N2) * B1;
+    }
+}
+
+int mf_f(std::int64_t N, std::int64_t BigN) {
+    return N < 0 ? 0 : (N >= BigN ? 2 : 1);
+}
+
+// NURBSPatchMap: patch lattice index -> global number, of the mesh vertices or
+// of the control points.
+
+// A knot-span element: its patch and span indices.
+
+
+
+void MfNurbs::Topology() {
+    const std::size_t np = mPatches.size();
+    if (mDim == 1) {
+        if (mEdgeRows.size() != np)
+            Fail(std::to_string(mEdgeRows.size()) + " edges for " + std::to_string(np) +
+                 " patches");
+        for (const auto& r : mEdgeRows)
+            mEdgeToUkv.push_back(r[1] <= r[2] ? r[0] : mf_flip_sign(r[0]));
+    } else {
+        for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
+            const auto& r = mEdgeRows[e];
+            mEdgeOf[{std::min(r[1], r[2]), std::max(r[1], r[2])}] = e;
+            mEdgeToUkv.push_back(r[1] <= r[2] ? r[0] : mf_flip_sign(r[0]));
+        }
+    }
+    mPEdges.assign(np, {});
+    mPEdgeOr.assign(np, {});
+    if (mDim > 1) {
+        for (std::size_t p = 0; p < np; ++p) {
+            const auto& v = mPatches[p].mVertices;
+            const std::size_t ne = mDim == 2 ? 4 : 12;
+            for (std::size_t j = 0; j < ne; ++j) {
+                const int a = mDim == 2 ? kMfQuadEdges[j][0] : kMfHexEdges[j][0];
+                const int b = mDim == 2 ? kMfQuadEdges[j][1] : kMfHexEdges[j][1];
+                const std::int64_t va = v[static_cast<std::size_t>(a)];
+                const std::int64_t vb = v[static_cast<std::size_t>(b)];
+                mPEdges[p].push_back(EdgeOf(va, vb));
+                mPEdgeOr[p].push_back(va < vb ? 1 : -1);
+            }
+        }
+    }
+    mPFaces.assign(np, {});
+    mPFaceOr.assign(np, {});
+    if (mDim == 3) {
+        for (std::size_t p = 0; p < np; ++p) {
+            const auto& v = mPatches[p].mVertices;
+            for (const auto& fv : kMfHexFaces) {
+                std::array<std::int64_t, 4> verts{};
+                for (std::size_t c = 0; c < 4; ++c)
+                    verts[c] = v[static_cast<std::size_t>(fv[c])];
+                std::array<std::int64_t, 4> key = verts;
+                std::sort(key.begin(), key.end());
+                const auto [it, fresh] = mFaceIndex.emplace(key, mFaceVerts.size());
+                if (fresh) {
+                    mFaceVerts.push_back(verts);
+                    mPFaceOr[p].push_back(0);
+                } else {
+                    mPFaceOr[p].push_back(
+                        mf_quad_orientation(mFaceVerts[it->second].data(), verts.data()));
+                }
+                mPFaces[p].push_back(it->second);
+            }
+        }
+    }
+    BoundaryPatches();
+    KnotVectors();
+}
+
+// FinalizeTopology and CheckBdrElementOrientation: without a boundary
+// section, the faces of one patch become the boundary (attribute 1); a
+// boundary patch is turned to run as the face does in the first patch holding
+// it.
+void MfNurbs::BoundaryPatches() {
+    using Face = std::vector<std::int64_t>;
+    std::map<Face, std::pair<Face, int>> stored;  // sorted -> (first patch's order, count)
+    std::vector<Face> order;
+    for (const MfElement& el : mPatches) {
+        const auto& v = el.mVertices;
+        std::vector<Face> faces;
+        if (mDim == 1) {
+            faces = {{v[0]}, {v[1]}};
+        } else if (mDim == 2) {
+            for (const auto& e : kMfQuadEdges)
+                faces.push_back(
+                    {v[static_cast<std::size_t>(e[0])], v[static_cast<std::size_t>(e[1])]});
+        } else {
+            for (const auto& fv : kMfHexFaces) {
+                Face f;
+                for (int c : fv)
+                    f.push_back(v[static_cast<std::size_t>(c)]);
+                faces.push_back(f);
+            }
+        }
+        for (const Face& f : faces) {
+            Face key = f;
+            std::sort(key.begin(), key.end());
+            const auto [it, fresh] = stored.emplace(key, std::make_pair(f, 0));
+            if (fresh)
+                order.push_back(key);
+            ++it->second.second;
+        }
+    }
+    if (mBPatches.empty()) {
+        if (mDim == 1)
+            std::sort(order.begin(), order.end());  // 1-D faces are the vertices
+        else if (mDim == 2)
+            std::sort(order.begin(), order.end(), [&](const Face& rA, const Face& rB) {
+                return EdgeOf(rA[0], rA[1]) < EdgeOf(rB[0], rB[1]);
+            });
+        for (const Face& k : order) {
+            const auto& [verts, count] = stored.at(k);
+            if (count != 1)
+                continue;
+            MfElement b;
+            b.mAttribute = 1;
+            b.mGeom = mf_nurbs_bdr_geom(mDim);
+            b.mVertices = verts;
+            b.mLine = 0;
+            mBPatches.push_back(std::move(b));
+        }
+        return;
+    }
+    for (MfElement& b : mBPatches) {
+        Face key = b.mVertices;
+        std::sort(key.begin(), key.end());
+        const auto it = stored.find(key);
+        if (it == stored.end() || it->second.second != 1)
+            continue;
+        const Face& fv = it->second.first;
+        auto& bv = b.mVertices;
+        if (mDim == 2 && bv[0] != fv[0])
+            std::swap(bv[0], bv[1]);
+        else if (mDim == 3 && mf_quad_orientation(fv.data(), bv.data()) % 2)
+            std::swap(bv[0], bv[2]);
+    }
+}
+
+void MfNurbs::KnotVectors() {
+    const std::size_t np = mPatches.size();
+    if (mPatchForm) {
+        std::int64_t nkv = 0;
+        for (std::int64_t k : mEdgeToUkv)
+            nkv = std::max(nkv, mf_unsign(k) + 1);
+        std::vector<bool> have(static_cast<std::size_t>(nkv), false);
+        mKvs.assign(static_cast<std::size_t>(nkv), MfKnotVector{});
+        for (std::size_t p = 0; p < np; ++p) {
+            const std::vector<int> kvdir = KvDir(p);
+            const std::vector<std::size_t> dirs = DirEdges(p);
+            for (std::size_t d = 0; d < dirs.size(); ++d) {
+                const auto k = static_cast<std::size_t>(mf_unsign(mEdgeToUkv[dirs[d]]));
+                if (have[k])
+                    continue;
+                const MfKnotVector& kv = mPatchData[p].mKvs[d];
+                mKvs[k] = kvdir[d] == -1 ? kv.Flipped() : kv;
+                have[k] = true;
+            }
+        }
+        for (bool h : have)
+            if (!h)
+                Fail("a knot vector no patch defines");
+    }
+    for (std::int64_t k : mEdgeToUkv)
+        if (static_cast<std::size_t>(mf_unsign(k)) >= mKvs.size())
+            Fail("knot vector " + std::to_string(mf_unsign(k)) + " is not defined");
+    mCompr.assign(np, {});
+    for (std::size_t p = 0; p < np; ++p) {
+        const std::vector<int> kvdir = KvDir(p);
+        const std::vector<std::size_t> dirs = DirEdges(p);
+        for (std::size_t d = 0; d < dirs.size(); ++d) {
+            const MfKnotVector& kv = KvOfEdge(dirs[d]);
+            mCompr[p].push_back(kvdir[d] == -1 ? kv.Flipped() : kv);
+        }
+    }
+}
+
+// NURBSExtension::GenerateOffsets
+void MfNurbs::Offsets() {
+    for (int kind = 0; kind < 2; ++kind) {
+        const auto count = [kind](const MfKnotVector& rKv) {
+            return kind == 0 ? static_cast<std::int64_t>(rKv.NumElements()) - 1
+                             : static_cast<std::int64_t>(rKv.mNumCp) - 2;
+        };
+        std::int64_t n = static_cast<std::int64_t>(mNumTopoVertices);
+        mEOff[kind].clear();
+        mFOff[kind].clear();
+        mPOff[kind].clear();
+        if (mDim > 1)
+            for (std::size_t e = 0; e < mEdgeRows.size(); ++e) {
+                mEOff[kind].push_back(n);
+                n += count(KvOfEdge(e));
+            }
+        for (const auto& fv : mFaceVerts) {
+            mFOff[kind].push_back(n);
+            n += count(KvOfEdge(EdgeOf(fv[0], fv[1]))) * count(KvOfEdge(EdgeOf(fv[1], fv[2])));
+        }
+        for (std::size_t p = 0; p < mPatches.size(); ++p) {
+            mPOff[kind].push_back(n);
+            std::int64_t size = 1;
+            for (std::size_t e : DirEdges(p))
+                size *= count(KvOfEdge(e));
+            n += size;
+        }
+        mTotal[kind] = n;
+    }
+}
+
+MfPatchMap MfNurbs::PatchMap(std::size_t P, bool Space) const {
+    const int kind = Space ? 1 : 0;
+    MfPatchMap m;
+    m.mVerts = mPatches[P].mVertices;
+    for (std::size_t d = 0; d < mCompr[P].size(); ++d) {
+        const MfKnotVector& kv = mCompr[P][d];
+        m.mN[d] = Space ? static_cast<std::int64_t>(kv.mNumCp) - 2
+                        : static_cast<std::int64_t>(kv.NumElements()) - 1;
+    }
+    if (mDim > 1) {
+        for (std::size_t e : mPEdges[P])
+            m.mEdges.push_back(mEOff[kind][e]);
+        m.mOEdge = mPEdgeOr[P];
+    }
+    if (mDim == 3) {
+        for (std::size_t f : mPFaces[P])
+            m.mFaces.push_back(mFOff[kind][f]);
+        m.mOFace = mPFaceOr[P];
+    }
+    m.mPOffset = mPOff[kind][P];
+    m.mOPatch = 0;
+    return m;
+}
+
+// SetBdrPatchVertexMap: the map, the knot-vector orientations and the knot
+// vectors of boundary patch B.
+MfPatchMap MfNurbs::BdrPatchMap(std::size_t B, std::vector<int>& rOkv,
+                                std::vector<const MfKnotVector*>& rKvs) const {
+    MfPatchMap m;
+    m.mVerts = mBPatches[B].mVertices;
+    rOkv.clear();
+    rKvs.clear();
+    if (mDim == 1) {
+        rOkv.push_back(1);
+        return m;
+    }
+    const auto& v = m.mVerts;
+    if (mDim == 2) {
+        const std::size_t e = EdgeOf(v[0], v[1]);
+        const int o = v[0] < v[1] ? 1 : -1;
+        rKvs.push_back(&KvOfEdge(e));
+        rOkv.push_back(mEdgeToUkv[e] >= 0 ? o : -o);
+        m.mPOffset = mEOff[0][e];
+        m.mN[0] = static_cast<std::int64_t>(KvOfEdge(e).NumElements()) - 1;
+        m.mOPatch = o;
+        return m;
+    }
+    std::vector<std::size_t> es;
+    for (const auto& ed : kMfQuadEdges) {
+        const std::int64_t a = v[static_cast<std::size_t>(ed[0])];
+        const std::int64_t c = v[static_cast<std::size_t>(ed[1])];
+        es.push_back(EdgeOf(a, c));
+        m.mOEdge.push_back(a < c ? 1 : -1);
+        m.mEdges.push_back(mEOff[0][es.back()]);
+    }
+    for (std::size_t d = 0; d < 2; ++d) {
+        rKvs.push_back(&KvOfEdge(es[d]));
+        rOkv.push_back(mEdgeToUkv[es[d]] >= 0 ? m.mOEdge[d] : -m.mOEdge[d]);
+        m.mN[d] = static_cast<std::int64_t>(rKvs.back()->NumElements()) - 1;
+    }
+    std::array<std::int64_t, 4> key = {v[0], v[1], v[2], v[3]};
+    std::sort(key.begin(), key.end());
+    const auto it = mFaceIndex.find(key);
+    if (it == mFaceIndex.end())
+        Fail("a boundary patch is not a face of the mesh");
+    m.mOPatch = mf_quad_orientation(mFaceVerts[it->second].data(), v.data());
+    m.mPOffset = mFOff[0][it->second];
+    return m;
+}
+
+std::vector<MfNurbsElement> MfNurbs::Elements() const {
+    std::vector<MfNurbsElement> out;
+    const int geom = mf_nurbs_geom(mDim);
+    for (std::size_t p = 0; p < mPatches.size(); ++p) {
+        const MfPatchMap m = PatchMap(p, false);
+        const auto& kvs = mCompr[p];
+        const std::int64_t nx = static_cast<std::int64_t>(kvs[0].NumElements());
+        const std::int64_t ny = mDim > 1 ? static_cast<std::int64_t>(kvs[1].NumElements()) : 1;
+        const std::int64_t nz = mDim > 2 ? static_cast<std::int64_t>(kvs[2].NumElements()) : 1;
+        for (std::int64_t k = 0; k < nz; ++k)
+            for (std::int64_t j = 0; j < ny; ++j)
+                for (std::int64_t i = 0; i < nx; ++i) {
+                    MfNurbsElement el;
+                    el.mPatch = p;
+                    el.mSpan[0] = i;
+                    el.mSpan[1] = j;
+                    el.mSpan[2] = k;
+                    el.mElement.mAttribute = mPatches[p].mAttribute;
+                    el.mElement.mGeom = geom;
+                    el.mElement.mLine = mPatches[p].mLine;
+                    auto& v = el.mElement.mVertices;
+                    if (mDim == 1) {
+                        v = {m(i), m(i + 1)};
+                    } else if (mDim == 2) {
+                        v = {m(i, j), m(i + 1, j), m(i + 1, j + 1), m(i, j + 1)};
+                    } else {
+                        v = {m(i, j, k),
+                             m(i + 1, j, k),
+                             m(i + 1, j + 1, k),
+                             m(i, j + 1, k),
+                             m(i, j, k + 1),
+                             m(i + 1, j, k + 1),
+                             m(i + 1, j + 1, k + 1),
+                             m(i, j + 1, k + 1)};
+                    }
+                    out.push_back(std::move(el));
+                }
+    }
+    return out;
+}
+
+// The boundary elements; `pPatchOf` gets each one's boundary patch.
+std::vector<MfElement> MfNurbs::Boundary(std::vector<std::int64_t>* pPatchOf) const {
+    std::vector<MfElement> out;
+    const int geom = mf_nurbs_bdr_geom(mDim);
+    std::vector<int> okv;
+    std::vector<const MfKnotVector*> kvs;
+    for (std::size_t b = 0; b < mBPatches.size(); ++b) {
+        if (pPatchOf)
+            pPatchOf->resize(out.size(), static_cast<std::int64_t>(b) - 1);
+        const MfPatchMap m = BdrPatchMap(b, okv, kvs);
+        MfElement el;
+        el.mAttribute = mBPatches[b].mAttribute;
+        el.mGeom = geom;
+        el.mLine = mBPatches[b].mLine;
+        if (mDim == 1) {
+            el.mVertices = {m(0)};
+            out.push_back(el);
+        } else if (mDim == 2) {
+            const std::int64_t nx = static_cast<std::int64_t>(kvs[0]->NumElements());
+            for (std::int64_t i = 0; i < nx; ++i) {
+                const std::int64_t ii = okv[0] >= 0 ? i : nx - 1 - i;
+                el.mVertices = {m(ii), m(ii + 1)};
+                out.push_back(el);
+            }
+        } else {
+            const std::int64_t nx = static_cast<std::int64_t>(kvs[0]->NumElements());
+            const std::int64_t ny = static_cast<std::int64_t>(kvs[1]->NumElements());
+            for (std::int64_t j = 0; j < ny; ++j) {
+                const std::int64_t jj = okv[1] >= 0 ? j : ny - 1 - j;
+                for (std::int64_t i = 0; i < nx; ++i) {
+                    const std::int64_t ii = okv[0] >= 0 ? i : nx - 1 - i;
+                    el.mVertices = {m(ii, jj), m(ii + 1, jj), m(ii + 1, jj + 1), m(ii, jj + 1)};
+                    out.push_back(el);
+                }
+            }
+        }
+    }
+    if (pPatchOf)
+        pPatchOf->resize(out.size(), static_cast<std::int64_t>(mBPatches.size()) - 1);
+    return out;
+}
+
+// The weights and Cartesian control points (NumDofs x SpaceDim) in MFEM's
+// global numbering.
+void MfNurbs::ControlPoints(std::vector<double>& rWeights, std::vector<double>& rXyz,
+                            int& rSpaceDim) const {
+    const auto ndofs = static_cast<std::size_t>(NumDofs());
+    if (mPatchForm) {
+        rSpaceDim = mPatchData[0].mSpaceDim;
+        const auto sd = static_cast<std::size_t>(rSpaceDim);
+        rWeights.assign(ndofs, std::numeric_limits<double>::quiet_NaN());
+        rXyz.assign(ndofs * sd, std::numeric_limits<double>::quiet_NaN());
+        for (std::size_t p = 0; p < mPatchData.size(); ++p) {
+            const MfNurbsPatchData& pd = mPatchData[p];
+            if (pd.mSpaceDim != rSpaceDim)
+                Fail("patches of different dimensions");
+            std::int64_t n[3] = {1, 1, 1};
+            for (std::size_t d = 0; d < pd.mKvs.size(); ++d) {
+                if (pd.mKvs[d].mNumCp != mCompr[p][d].mNumCp)
+                    Fail("a patch disagrees with its knot vectors");
+                n[d] = static_cast<std::int64_t>(pd.mKvs[d].mNumCp);
+            }
+            const MfPatchMap m = PatchMap(p, true);
+            std::size_t t = 0;
+            for (std::int64_t k = 0; k < n[2]; ++k)
+                for (std::int64_t j = 0; j < n[1]; ++j)
+                    for (std::int64_t i = 0; i < n[0]; ++i, ++t) {
+                        const std::int64_t idx[3] = {i, j, k};
+                        const auto g = static_cast<std::size_t>(m.At(idx, mDim));
+                        const double* cp = pd.mCps.data() + t * (sd + 1);
+                        rWeights[g] = cp[sd];
+                        for (std::size_t c = 0; c < sd; ++c)
+                            rXyz[g * sd + c] = cp[c] / cp[sd];
+                    }
+        }
+        return;
+    }
+    if (!mHasNodes)
+        Fail("no control points");
+    const auto vdim = static_cast<std::size_t>(mSpace.mVDim);
+    if (mNodes.size() != ndofs * vdim)
+        Fail(std::to_string(mNodes.size()) + " node values for " + std::to_string(ndofs) +
+             " control points of dimension " + std::to_string(vdim));
+    rSpaceDim = mSpace.mVDim;
+    rXyz.resize(ndofs * vdim);
+    for (std::size_t g = 0; g < ndofs; ++g)
+        for (std::size_t c = 0; c < vdim; ++c)
+            rXyz[g * vdim + c] = mf_value(mNodes, mSpace, ndofs, g, c);
+    rWeights = mWeights.empty() ? std::vector<double>(ndofs, 1.0) : mWeights;
+}
+
+// rTable (NumDofs x NumComp) at the reference points of a knot-span element:
+// the rational (NURBS) interpolant, NumComp values per point into rOut.
+void MfNurbs::Evaluate(const std::vector<double>& rWeights, const std::vector<double>& rTable,
+                       std::size_t NumComp, const MfNurbsElement& rEl,
+                       const std::vector<std::array<double, 3>>& rRefs,
+                       std::vector<double>& rOut) const {
+    const auto& kvs = mCompr[rEl.mPatch];
+    const MfPatchMap m = PatchMap(rEl.mPatch, true);
+    const std::size_t dim = kvs.size();
+    rOut.assign(rRefs.size() * NumComp, 0.0);
+    std::vector<double> basis[3];
+    std::int64_t first[3] = {0, 0, 0};
+    std::int64_t n[3] = {1, 1, 1};
+    std::vector<double> num(NumComp);
+    for (std::size_t t = 0; t < rRefs.size(); ++t) {
+        for (std::size_t d = 0; d < dim; ++d) {
+            const std::size_t s = kvs[d].mSpans[static_cast<std::size_t>(rEl.mSpan[d])];
+            first[d] = static_cast<std::int64_t>(s) - kvs[d].mOrder;
+            n[d] = kvs[d].mOrder + 1;
+            kvs[d].Basis(s, rRefs[t][d], basis[d]);
+        }
+        std::fill(num.begin(), num.end(), 0.0);
+        double den = 0.0;
+        for (std::int64_t c = 0; c < n[2]; ++c)
+            for (std::int64_t b = 0; b < n[1]; ++b)
+                for (std::int64_t a = 0; a < n[0]; ++a) {
+                    const std::int64_t ab[3] = {a, b, c};
+                    double w = 1.0;
+                    std::int64_t cp[3] = {0, 0, 0};
+                    for (std::size_t d = 0; d < dim; ++d) {
+                        w *= basis[d][static_cast<std::size_t>(ab[d])];
+                        cp[d] = first[d] + ab[d];
+                    }
+                    const auto g = static_cast<std::size_t>(m.At(cp, static_cast<int>(dim)));
+                    const double nw = w * rWeights[g];
+                    for (std::size_t k = 0; k < NumComp; ++k)
+                        num[k] += nw * rTable[g * NumComp + k];
+                    den += nw;
+                }
+        for (std::size_t k = 0; k < NumComp; ++k)
+            rOut[t * NumComp + k] = num[k] / den;
+    }
+}
+
+// Skips v1.1's refinement and spacing sections after the knot vectors.
+void mf_nurbs_skip_spacing(MfLexer& rLex) {
+    if (!rLex.AtEnd() && rLex.Peek().mText == "refinements") {
+        rLex.Next("refinements");
+        rLex.Reals();
+    }
+    if (!rLex.AtEnd() && rLex.Peek().mText == "knotvector_refinements") {
+        rLex.Next("knotvector_refinements");
+        rLex.Reals();
+    }
+    if (rLex.AtEnd() || rLex.Peek().mText != "spacing")
+        return;
+    rLex.Next("spacing");
+    const std::int64_t n = rLex.Int("a spacing count");
+    for (std::int64_t k = 0; k < n; ++k) {
+        rLex.Int("a knot vector");
+        rLex.Int("a spacing type");
+        const std::int64_t ni = rLex.Int("a parameter count");
+        const std::int64_t nr = rLex.Int("a parameter count");
+        for (std::int64_t i = 0; i < ni; ++i)
+            rLex.Int("a parameter");
+        for (std::int64_t i = 0; i < nr; ++i)
+            rLex.Real("a parameter");
+    }
+}
+
+MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11) {
+    MfNurbs n;
+    n.mPath = rPath;
+    const auto section = [&](const char* pName) {
+        const MfToken& t = rLex.Next(pName);
+        if (t.mText != pName)
+            rLex.Fail(std::string("expected '") + pName + "', found '" + t.mText + "'", t.mLine);
+    };
+    section("dimension");
+    const std::int64_t d = rLex.Int("a dimension");
+    if (d < 1 || d > 3)
+        rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", rLex.Line());
+    n.mDim = static_cast<int>(d);
+    section("elements");
+    n.mPatches = mf_read_elements(rLex, "patch");
+    section("boundary");
+    n.mBPatches = mf_read_elements(rLex, "boundary patch");
+    for (const MfElement& el : n.mPatches)
+        if (el.mGeom != mf_nurbs_geom(n.mDim))
+            rLex.Fail("a patch of geometry " + std::to_string(el.mGeom) + " in a " +
+                          std::to_string(n.mDim) + "-D mesh",
+                      el.mLine);
+    for (const MfElement& el : n.mBPatches)
+        if (el.mGeom != mf_nurbs_bdr_geom(n.mDim))
+            rLex.Fail("a boundary patch of geometry " + std::to_string(el.mGeom), el.mLine);
+    section("edges");
+    const std::int64_t ne = rLex.Int("an edge count");
+    for (std::int64_t e = 0; e < ne; ++e) {
+        std::array<std::int64_t, 3> row{};
+        row[0] = rLex.Int("a knot vector");
+        row[1] = rLex.Int("a vertex");
+        row[2] = rLex.Int("a vertex");
+        n.mEdgeRows.push_back(row);
+    }
+    section("vertices");
+    const std::int64_t nv = rLex.Int("a vertex count");
+    if (nv < 0)
+        rLex.Fail("negative vertex count", rLex.Line());
+    n.mNumTopoVertices = static_cast<std::size_t>(nv);
+    for (const auto* list : {&n.mPatches, &n.mBPatches})
+        for (const MfElement& el : *list)
+            for (std::int64_t v : el.mVertices)
+                if (v >= nv)
+                    rLex.Fail("vertex out of range (" + std::to_string(nv) + " vertices)",
+                              el.mLine);
+    for (const auto& r : n.mEdgeRows)
+        if (r[0] < 0 || r[1] < 0 || r[2] < 0 || r[1] >= nv || r[2] >= nv)
+            rLex.Fail("bad edge row", rLex.Line());
+    if (n.mEdgeRows.empty() && n.mDim > 1)
+        throw ReadError("MFEM NURBS mesh: " + rPath +
+                        " has no edges section (edges MFEM derives itself are not supported)");
+    const MfToken& t = rLex.Next("'knotvectors' or 'patches'");
+    if (t.mText == "knotvectors") {
+        const std::int64_t nk = rLex.Int("a count");
+        for (std::int64_t k = 0; k < nk; ++k)
+            n.mKvs.push_back(mf_read_knot(rLex));
+        if (V11)
+            mf_nurbs_skip_spacing(rLex);
+    } else if (t.mText == "patches") {
+        n.mPatchForm = true;
+        for (std::size_t p = 0; p < n.mPatches.size(); ++p) {
+            MfNurbsPatchData pd;
+            section("knotvectors");
+            const std::int64_t nk = rLex.Int("a count");
+            for (std::int64_t k = 0; k < nk; ++k)
+                pd.mKvs.push_back(mf_read_knot(rLex));
+            if (static_cast<int>(pd.mKvs.size()) != n.mDim)
+                rLex.Fail("a patch with " + std::to_string(pd.mKvs.size()) + " knot vectors",
+                          t.mLine);
+            section("dimension");
+            const std::int64_t sd = rLex.Int("a space dimension");
+            if (sd < 1 || sd > 3)
+                rLex.Fail("space dimension " + std::to_string(sd), rLex.Line());
+            pd.mSpaceDim = static_cast<int>(sd);
+            const MfToken& cpt = rLex.Next("control points");
+            if (cpt.mText != "controlpoints" && cpt.mText != "controlpoints_homogeneous" &&
+                cpt.mText != "controlpoints_cartesian")
+                rLex.Fail("expected control points, found '" + cpt.mText + "'", cpt.mLine);
+            const bool cartesian = cpt.mText == "controlpoints_cartesian";
+            std::size_t count = 1;
+            for (const MfKnotVector& kv : pd.mKvs)
+                count *= kv.mNumCp;
+            const auto w = static_cast<std::size_t>(sd) + 1;
+            pd.mCps.reserve(count * w);
+            for (std::size_t k = 0; k < count * w; ++k)
+                pd.mCps.push_back(rLex.Real("a coordinate"));
+            if (cartesian)
+                for (std::size_t k = 0; k < count; ++k)
+                    for (std::size_t c = 0; c + 1 < w; ++c)
+                        pd.mCps[k * w + c] *= pd.mCps[k * w + w - 1];
+            n.mPatchData.push_back(std::move(pd));
+        }
+    } else {
+        rLex.Fail("expected 'knotvectors' or 'patches', found '" + t.mText + "'", t.mLine);
+    }
+    n.Topology();
+    n.Offsets();
+    while (!rLex.AtEnd()) {
+        const MfToken& s = rLex.Next("a section");
+        if (s.mText == "mesh_elements" || s.mText == "periodic") {
+            throw ReadError("MFEM NURBS mesh: the '" + s.mText + "' section of " + rPath +
+                            " is not supported");
+        } else if (s.mText == "weights") {
+            if (n.mPatchForm)
+                rLex.Fail("weights in a mesh whose patches carry their own", s.mLine);
+            for (std::int64_t k = 0; k < n.NumDofs(); ++k)
+                n.mWeights.push_back(rLex.Real("a weight"));
+        } else if (s.mText == "unitweights" || s.mText == "autoweights") {
+            n.mWeights.assign(static_cast<std::size_t>(n.NumDofs()), 1.0);
+        } else if (s.mText == "FiniteElementSpace" || (s.mText == "MFEM" && !rLex.AtEnd() &&
+                                                       rLex.Peek().mText == "FiniteElementSpace")) {
+            const bool versioned = s.mText == "MFEM";
+            if (versioned) {
+                rLex.Next("FiniteElementSpace");
+                const MfToken& v = rLex.Next("a version");
+                if (v.mText != "v1.0")
+                    rLex.Fail("FiniteElementSpace version '" + v.mText + "'", v.mLine);
+            }
+            n.mSpace = mf_read_space_body(rLex, s.mLine);
+            if (n.mSpace.mKind != MfSpace::Nurbs)
+                rLex.Fail("NURBS mesh nodes outside a NURBS space", s.mLine);
+            if (versioned)
+                mf_read_space_end(rLex);
+            n.mNodes = rLex.Reals();
+            n.mHasNodes = true;
+        } else if (s.mText == "mfem_mesh_end") {
+            break;
+        } else {
+            rLex.Fail("unexpected '" + s.mText + "'", s.mLine);
+        }
+    }
+    return n;
+}
+
+MfFile mf_parse(const std::string& rPath) {
+    const std::string what = "MFEM mesh";
+    MfLexer lex(what, mf_read_text(rPath, "MFEM mesh"));
+    const std::string& header = lex.Header();
+    if (header == "MFEM NC mesh v1.0" || header == "MFEM NC mesh v1.1")
+        return mf_parse_nc(lex, rPath, header == "MFEM NC mesh v1.1");
+    if (header.starts_with("MFEM NC mesh"))
+        lex.Fail("non-conforming mesh version '" + header + "' is not supported", lex.HeaderLine());
+    if (header == "MFEM NURBS mesh v1.0" || header == "MFEM NURBS mesh v1.1") {
+        MfFile f;
+        auto nurbs =
+            std::make_shared<MfNurbs>(mf_parse_nurbs(lex, rPath, header == "MFEM NURBS mesh v1.1"));
+        f.mDim = nurbs->mDim;
+        f.mpNurbs = std::move(nurbs);
+        return f;
+    }
+    if (header.starts_with("MFEM NURBS") || header.starts_with("MFEM INLINE"))
+        lex.Fail("'" + header + "' meshes are not supported", lex.HeaderLine());
+    if (header != "MFEM mesh v1.0" && header != "MFEM mesh v1.1" && header != "MFEM mesh v1.2" &&
+        header != "MFEM mesh v1.3")
+        lex.Fail("not an MFEM mesh (the first line is '" + header + "')", lex.HeaderLine());
+    MfFile f;
+    bool saw_vertices = false;
+    while (!lex.AtEnd()) {
+        const MfToken& t = lex.Next("a section");
+        if (t.mText == "dimension") {
+            const std::int64_t d = lex.Int("a dimension");
+            if (d < 1 || d > 3)
+                lex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", t.mLine);
+            f.mDim = static_cast<int>(d);
+        } else if (t.mText == "elements") {
+            f.mElements = mf_read_elements(lex, "element");
+        } else if (t.mText == "boundary") {
+            f.mBoundary = mf_read_elements(lex, "boundary element");
+        } else if (t.mText == "attribute_sets") {
+            f.mSets = mf_read_sets(lex);
+        } else if (t.mText == "bdr_attribute_sets") {
+            f.mBdrSets = mf_read_sets(lex);
+        } else if (t.mText == "vertices") {
+            saw_vertices = true;
+            const std::int64_t nv = lex.Int("a vertex count");
+            if (nv < 0)
+                lex.Fail("negative vertex count", t.mLine);
+            f.mNumVertices = static_cast<std::size_t>(nv);
+            if (!lex.AtEnd() && lex.Peek().mText == "nodes") {
+                lex.Next("nodes");
+                f.mHasNodes = true;
+                f.mNodesSpace = mf_read_space(lex);
+                f.mNodes = lex.Reals();
+                f.mSpaceDim = f.mNodesSpace.mVDim;
+            } else {
+                const std::int64_t sd = lex.Int("a space dimension");
+                if (sd < 1 || sd > 3)
+                    lex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
+                f.mSpaceDim = static_cast<int>(sd);
+                f.mCoords.reserve(f.mNumVertices * static_cast<std::size_t>(sd));
+                for (std::size_t k = 0; k < f.mNumVertices * static_cast<std::size_t>(sd); ++k)
+                    f.mCoords.push_back(lex.Real("a coordinate"));
+            }
+        } else if (t.mText == "vertex_parents" || t.mText == "coarse_elements") {
+            // The legacy non-conforming layout: the leaf mesh, then how it
+            // refines; read as its leaves.
+            f.mNonConforming = true;
+            const std::int64_t n = lex.Int("a count");
+            for (std::int64_t k = 0; k < n; ++k) {
+                const std::size_t line = lex.Line();
+                while (!lex.AtEnd() && lex.Line() == line)
+                    lex.Next("a value");
+            }
+        } else if (t.mText == "mfem_serial_mesh_end") {
+            mf_read_groups(lex, f);
+            break;
+        } else if (t.mText == "mfem_mesh_end") {
+            break;
+        } else {
+            lex.Fail("unexpected '" + t.mText + "'", t.mLine);
+        }
+    }
+    if (f.mDim < 0)
+        throw ReadError("MFEM mesh: no dimension section in " + rPath);
+    if (!saw_vertices)
+        throw ReadError("MFEM mesh: no vertices section in " + rPath);
+    for (const auto* list : {&f.mElements, &f.mBoundary})
+        for (const MfElement& el : *list)
+            for (std::int64_t v : el.mVertices)
+                if (static_cast<std::size_t>(v) >= f.mNumVertices)
+                    lex.Fail("vertex " + std::to_string(v) + " out of range (" +
+                                 std::to_string(f.mNumVertices) + " vertices)",
+                             el.mLine);
+    return f;
+}
+
+
+MfGridData mf_parse_gf(const MfemGridFunction& rGf) {
+    MfLexer lex("MFEM grid function", "\n" + mf_read_text(rGf.mPath, "MFEM grid function"));
+    // The lexer took the first line as a header; a grid function has none, so
+    // it was prefixed with an empty line and the header is "FiniteElementSpace"
+    // (or the versioned form MFEM writes for NURBS spaces).
+    MfGridData g;
+    g.mName = rGf.mName;
+    const bool versioned = lex.Header() == "MFEM FiniteElementSpace v1.0";
+    if (lex.Header() != "FiniteElementSpace" && !versioned)
+        throw ReadError("MFEM grid function: '" + rGf.mPath +
+                        "' does not start with FiniteElementSpace (variable-order spaces are "
+                        "not supported)");
+    g.mSpace = mf_read_space_body(lex, 1);
+    if (versioned)
+        mf_read_space_end(lex);
+    g.mValues = lex.Reals();
+    if (!lex.AtEnd())
+        lex.Fail("unexpected '" + lex.Peek().mText + "'", lex.Line());
+    return g;
+}
+
+NDArray mf_entries(const std::vector<std::int64_t>& rIds) {
+    NDArray a(DType::Int64, {rIds.size()});
+    std::copy(rIds.begin(), rIds.end(), a.As<std::int64_t>());
+    return a;
+}
+
+// Cell regions from the element and boundary attributes and the attribute
+// sets: `rCellAttr`/`rCellIsBoundary` per global cell.
+void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_t>& rCellAttr,
+                    const std::vector<bool>& rCellIsBoundary) {
+    const int dim = rF.mDim;
+    std::map<std::pair<bool, std::int64_t>, std::vector<std::int64_t>> by_attr;
+    for (std::size_t g = 0; g < rCellAttr.size(); ++g)
+        by_attr[{rCellIsBoundary[g], rCellAttr[g]}].push_back(static_cast<std::int64_t>(g));
+    for (const auto& [key, ids] : by_attr) {
+        const bool bdr = key.first;
+        rMesh.AddRegion(Region((bdr ? "boundary_" : "attribute_") + std::to_string(key.second),
+                               RegionKind::Cell, bdr ? dim - 1 : dim, key.second, mf_entries(ids)));
+    }
+    auto add_sets = [&](const std::vector<MfAttributeSet>& rSets, bool Bdr) {
+        for (const MfAttributeSet& s : rSets) {
+            std::vector<std::int64_t> ids;
+            for (std::int64_t a : s.mAttributes) {
+                const auto it = by_attr.find({Bdr, a});
+                if (it != by_attr.end())
+                    ids.insert(ids.end(), it->second.begin(), it->second.end());
+            }
+            rMesh.AddRegion(
+                Region(s.mName, RegionKind::Cell, Bdr ? dim - 1 : dim, -1, mf_entries(ids)));
+        }
+    };
+    add_sets(rF.mSets, false);
+    add_sets(rF.mBdrSets, true);
+}
+
+
+}  // namespace meshioplusplus::detail::mfem_detail
+// ===== end src/cpp/src/formats/mfem_nurbs.cpp =====
+// ===== begin src/cpp/src/formats/mfem_parse.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus::detail::mfem_detail {
+
+
+// ---------------------------------------------------------------------------
+// Geometry tables. MFEM's local edge and face lists (fem/geom.cpp and
+// Mesh::GetElementToFaceTable) in MFEM's vertex order; they decide the order
+// in which edges and faces are first met, hence the degree-of-freedom numbering.
+// ---------------------------------------------------------------------------
+
+
+const std::vector<MfGeom>& mf_geoms() {
+    static const std::vector<MfGeom> g = {
+        {"vertex", "vertex", 0, 1, {}, {}, false},
+        {"line", "line3", 1, 2, {}, {}, true},
+        {"triangle", "triangle6", 2, 3, {{0, 1}, {1, 2}, {2, 0}}, {}, false},
+        {"quad", "quad9", 2, 4, {{0, 1}, {1, 2}, {2, 3}, {3, 0}}, {}, true},
+        {"tetra",
+         "tetra10",
+         3,
+         4,
+         {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}},
+         {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}},
+         false},
+        {"hexahedron",
+         "hexahedron27",
+         3,
+         8,
+         {{0, 1},
+          {1, 2},
+          {3, 2},
+          {0, 3},
+          {4, 5},
+          {5, 6},
+          {7, 6},
+          {4, 7},
+          {0, 4},
+          {1, 5},
+          {2, 6},
+          {3, 7}},
+         {{3, 2, 1, 0}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}},
+         true},
+        {"wedge",
+         "wedge18",
+         3,
+         6,
+         {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}},
+         {{0, 2, 1}, {3, 4, 5}, {0, 1, 4, 3}, {1, 2, 5, 4}, {2, 0, 3, 5}},
+         false},
+        {"pyramid",
+         nullptr,
+         3,
+         5,
+         {{0, 1}, {1, 2}, {3, 2}, {0, 3}, {0, 4}, {1, 4}, {2, 4}, {3, 4}},
+         {{3, 2, 1, 0}, {0, 1, 4}, {1, 2, 4}, {2, 3, 4}, {3, 0, 4}},
+         false},
+    };
+    return g;
+}
+
+// The MFEM vertex that meshio++ corner `K` of a `Geom` cell comes from: always
+// `K`. MFEM's reference cells are meshio++'s, the prism included (its base
+// triangle turns towards the top face, as gmsh's does); MFEM's own VTK export
+// reverses its prisms (mesh/vtk.cpp's PrismMap) only because classic VTK winds
+// the wedge the other way round.
+std::size_t mf_vtk_corner(int /*Geom*/, std::size_t K) {
+    return K;
+}
+
+// The non-corner nodes of each order-2 meshio++ type, by the corners (meshio++
+// local indices) they sit between: 2 = an edge, 4 = a quad face, all corners =
+// the cell centre.
+const std::vector<std::vector<int>>& mf_slots(std::string_view Type) {
+    static const std::map<std::string_view, std::vector<std::vector<int>>> slots = {
+        {"vertex", {}},
+        {"line3", {{0, 1}}},
+        {"triangle6", {{0, 1}, {1, 2}, {2, 0}}},
+        {"quad9", {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 1, 2, 3}}},
+        {"tetra10", {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}},
+        {"wedge18",
+         {{0, 1},
+          {1, 2},
+          {2, 0},
+          {3, 4},
+          {4, 5},
+          {5, 3},
+          {0, 3},
+          {1, 4},
+          {2, 5},
+          {0, 1, 4, 3},
+          {1, 2, 5, 4},
+          {2, 0, 3, 5}}},
+        {"hexahedron27",
+         {{0, 1},
+          {1, 2},
+          {2, 3},
+          {3, 0},
+          {4, 5},
+          {5, 6},
+          {6, 7},
+          {7, 4},
+          {0, 4},
+          {1, 5},
+          {2, 6},
+          {3, 7},
+          {0, 4, 7, 3},
+          {1, 2, 6, 5},
+          {0, 1, 5, 4},
+          {3, 2, 6, 7},
+          {0, 1, 2, 3},
+          {4, 5, 6, 7},
+          {0, 1, 2, 3, 4, 5, 6, 7}}},
+    };
+    static const std::vector<std::vector<int>> none;
+    const auto it = slots.find(Type);
+    return it == slots.end() ? none : it->second;
+}
+
+int mf_geom_of_type(std::string_view Type) {
+    // VTK Lagrange cells of any order: written as order-p H1 nodes.
+    static const std::pair<std::string_view, int> lagrange_types[] = {
+        {"VTK_LAGRANGE_CURVE", 1},         {"VTK_LAGRANGE_TRIANGLE", 2},
+        {"VTK_LAGRANGE_QUADRILATERAL", 3}, {"VTK_LAGRANGE_TETRAHEDRON", 4},
+        {"VTK_LAGRANGE_HEXAHEDRON", 5},    {"VTK_LAGRANGE_WEDGE", 6}};
+    for (const auto& [name, geom] : lagrange_types)
+        if (Type == name)
+            return geom;
+    // Serendipity and quadratic pyramids: written by completing them (or as
+    // their corners); never read.
+    if (Type == "quad8")
+        return 3;
+    if (Type == "hexahedron20")
+        return 5;
+    if (Type == "wedge15")
+        return 6;
+    if (Type == "pyramid13" || Type == "pyramid14")
+        return 7;
+    const auto& g = mf_geoms();
+    for (std::size_t k = 0; k < g.size(); ++k)
+        if (Type == g[k].mLinear || (g[k].mQuadratic && Type == g[k].mQuadratic))
+            return static_cast<int>(k);
+    return -1;
+}
+
+
+
+MfKey mf_key(std::vector<std::int64_t> v) {
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+
+// MFEM's order-2 H1 numbering for a set of elements: vertices, edges and (3-D)
+// faces in order of first appearance, then element interiors.
+
+MfNumbering mf_number(const std::vector<MfElement>& rElements, int Dim, std::size_t NumVertices) {
+    const auto& geoms = mf_geoms();
+    MfNumbering n;
+    n.mNumVertices = NumVertices;
+    for (std::size_t v = 0; v < NumVertices; ++v)
+        n.mNodeKeys.push_back({static_cast<std::int64_t>(v)});
+    if (Dim >= 2) {
+        for (const MfElement& el : rElements)
+            for (const auto& e : geoms[static_cast<std::size_t>(el.mGeom)].mEdges) {
+                MfKey key = mf_key({el.mVertices[static_cast<std::size_t>(e[0])],
+                                    el.mVertices[static_cast<std::size_t>(e[1])]});
+                if (n.mEdges.emplace(key, n.mNodeKeys.size()).second)
+                    n.mNodeKeys.push_back(std::move(key));
+            }
+    }
+    if (Dim == 3) {
+        // Faces are numbered over every face; only the quad ones carry a dof.
+        std::unordered_map<MfKey, bool, MfKeyHash> seen;
+        std::vector<MfKey> quads;
+        for (const MfElement& el : rElements)
+            for (const auto& f : geoms[static_cast<std::size_t>(el.mGeom)].mFaces) {
+                std::vector<std::int64_t> v;
+                v.reserve(f.size());
+                for (int k : f)
+                    v.push_back(el.mVertices[static_cast<std::size_t>(k)]);
+                MfKey key = mf_key(std::move(v));
+                if (seen.emplace(key, true).second && key.size() == 4)
+                    quads.push_back(std::move(key));
+            }
+        for (MfKey& key : quads) {
+            n.mFaces.emplace(key, n.mNodeKeys.size());
+            n.mNodeKeys.push_back(std::move(key));
+        }
+    }
+    for (const MfElement& el : rElements) {
+        const MfGeom& g = geoms[static_cast<std::size_t>(el.mGeom)];
+        if (g.mInterior && g.mDim == Dim) {
+            n.mInterior.push_back(static_cast<std::int64_t>(n.mNodeKeys.size()));
+            n.mNodeKeys.push_back(mf_key(el.mVertices));
+        } else {
+            n.mInterior.push_back(-1);
+        }
+    }
+    return n;
+}
+
+// The dof of one non-corner node of a cell: `rSlotVertices` are the global
+// vertices it sits between; `Element` is the element index when the cell is an
+// element (for its interior), else -1. Returns -1 when the entity is unknown.
+std::int64_t mf_slot_dof(const MfNumbering& rN, int Dim, const std::vector<std::int64_t>& rSlot,
+                         std::size_t NumCorners, std::int64_t Element) {
+    if (rSlot.size() == NumCorners && Element >= 0 && (Dim != 3 || rSlot.size() != 4) &&
+        (Dim != 2 || rSlot.size() != 2)) {
+        return rN.mInterior[static_cast<std::size_t>(Element)];
+    }
+    const MfKey key = mf_key(rSlot);
+    if (key.size() == 2 && Dim >= 2) {
+        const auto it = rN.mEdges.find(key);
+        return it == rN.mEdges.end() ? -1 : static_cast<std::int64_t>(it->second);
+    }
+    if (key.size() == 4 && Dim == 3) {
+        const auto it = rN.mFaces.find(key);
+        return it == rN.mFaces.end() ? -1 : static_cast<std::int64_t>(it->second);
+    }
+    if (Element >= 0)
+        return rN.mInterior[static_cast<std::size_t>(Element)];
+    return -1;
+}
+
+// ---------------------------------------------------------------------------
+// Tokenizer: whitespace-separated tokens; a line whose first non-blank
+// character is `#` is a comment; `"..."` (with backslash escapes) is one token.
+// ---------------------------------------------------------------------------
+
+
+
+std::string mf_read_text(const std::string& rPath, const char* pWhat) {
+    return std::string(
+        detail::open_source(rPath, std::string(pWhat) + ": cannot open " + rPath).View());
+}
+
+// A finite element space, as a `FiniteElementSpace` header names it.
+
+// `H1_2D_P2`, `H1@GL_3D_P1`, `Linear`, `Quadratic`, `L2_T1_2D_P1`, `L2_3D_P0`...
+MfSpace mf_classify(const std::string& rName) {
+    MfSpace s;
+    s.mCollection = rName;
+    auto order_after_p = [&]() {
+        const std::size_t p = rName.rfind("_P");
+        std::int64_t v = -1;
+        if (p != std::string::npos && detail::parse_int64_strict(rName.substr(p + 2), v))
+            return static_cast<int>(v);
+        return -1;
+    };
+    if (rName == "Linear") {
+        s.mKind = MfSpace::H1;
+        s.mOrder = 1;
+    } else if (rName == "Quadratic") {
+        s.mKind = MfSpace::H1;
+        s.mOrder = 2;
+    } else if (rName == "Cubic") {
+        s.mKind = MfSpace::H1;
+        s.mOrder = 3;
+        s.mPoints = MfSpace::Cubic;
+    } else if (rName == "QuadraticPos") {
+        s.mKind = MfSpace::H1Other;
+        s.mOrder = 2;
+    } else if (rName.starts_with("H1_") || rName.starts_with("H1@")) {
+        s.mOrder = order_after_p();
+        // Gauss-Lobatto (the default) and equispaced (`H1@U`) points are read at
+        // any order; they coincide up to order 2, where any closed basis is.
+        const char basis = rName[2] == '@' && rName.size() > 3 ? rName[3] : 'G';
+        s.mPoints = basis == 'U' ? MfSpace::Uniform : MfSpace::Gll;
+        const bool nodal = basis == 'G' || basis == 'U' || s.mOrder <= 2;
+        s.mKind = s.mOrder >= 1 && nodal ? MfSpace::H1 : MfSpace::H1Other;
+    } else if (rName.starts_with("H1Pos_") || rName.starts_with("H1Ser_")) {
+        s.mOrder = order_after_p();
+        s.mKind = s.mOrder >= 1 ? MfSpace::H1 : MfSpace::H1Other;
+        if (s.mOrder >= 2)
+            s.mPoints = rName[2] == 'P' ? MfSpace::Bernstein : MfSpace::Serendipity;
+    } else if (rName.starts_with("NURBS")) {
+        // NURBS<p>, or NURBS alone for the orders of the mesh's knot vectors
+        std::int64_t v = -1;
+        if (rName.size() == 5 || detail::parse_int64_strict(rName.substr(5), v)) {
+            s.mKind = MfSpace::Nurbs;
+            s.mOrder = static_cast<int>(v);
+        }
+    } else if (rName.starts_with("L2_T1_")) {
+        s.mOrder = order_after_p();
+        s.mKind = MfSpace::L2T1;
+    } else if (rName.starts_with("L2_")) {
+        s.mOrder = order_after_p();
+        s.mKind = MfSpace::L2;
+    }
+    return s;
+}
+
+// The collection, VDim and Ordering lines of a FiniteElementSpace header.
+MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line);
+
+MfSpace mf_read_space(MfLexer& rLex) {
+    const MfToken& fes = rLex.Next("FiniteElementSpace");
+    if (fes.mText != "FiniteElementSpace")
+        rLex.Fail("expected FiniteElementSpace, found '" + fes.mText +
+                      "' (NURBS and variable-order spaces are not supported)",
+                  fes.mLine);
+    return mf_read_space_body(rLex, fes.mLine);
+}
+
+// The `End: MFEM FiniteElementSpace v1.0` closing the versioned header MFEM
+// writes for NURBS spaces (its variable-order element lists are not read).
+void mf_read_space_end(MfLexer& rLex) {
+    const MfToken& end = rLex.Next("'End:'");
+    if (end.mText != "End:")
+        rLex.Fail("'" + end.mText + "' in a versioned FiniteElementSpace (not supported)",
+                  end.mLine);
+    for (const char* word : {"MFEM", "FiniteElementSpace", "v1.0"}) {
+        const MfToken& t = rLex.Next(word);
+        if (t.mText != word)
+            rLex.Fail(std::string("expected '") + word + "', found '" + t.mText + "'", t.mLine);
+    }
+}
+
+MfSpace mf_read_space_body(MfLexer& rLex, std::size_t Line) {
+    MfSpace s;
+    bool have_fec = false;
+    while (!rLex.AtEnd()) {
+        const std::string& key = rLex.Peek().mText;
+        if (key == "FiniteElementCollection:") {
+            rLex.Next("a collection");
+            const std::string name = rLex.Next("a collection name").mText;
+            const int vdim = s.mVDim, ordering = s.mOrdering;
+            s = mf_classify(name);
+            s.mVDim = vdim;
+            s.mOrdering = ordering;
+            have_fec = true;
+        } else if (key == "VDim:") {
+            rLex.Next("VDim");
+            std::int64_t v = 0;
+            const MfToken& t = rLex.Next("a VDim");
+            if (!detail::parse_int64_strict(t.mText, v) || v < 1)
+                rLex.Fail("bad VDim '" + t.mText + "'", t.mLine);
+            s.mVDim = static_cast<int>(v);
+        } else if (key == "Ordering:") {
+            rLex.Next("Ordering");
+            std::int64_t v = 0;
+            const MfToken& t = rLex.Next("an Ordering");
+            if (!detail::parse_int64_strict(t.mText, v) || (v != 0 && v != 1))
+                rLex.Fail("bad Ordering '" + t.mText + "'", t.mLine);
+            s.mOrdering = static_cast<int>(v);
+        } else {
+            break;
+        }
+    }
+    if (!have_fec)
+        rLex.Fail("a FiniteElementSpace without a FiniteElementCollection", Line);
+    return s;
+}
+
+// Value `Component` of dof `Dof` in a grid function vector.
+double mf_value(const std::vector<double>& rValues, const MfSpace& rSpace, std::size_t NumDofs,
+                std::size_t Dof, std::size_t Component) {
+    return rSpace.mOrdering == 0
+               ? rValues[Component * NumDofs + Dof]
+               : rValues[Dof * static_cast<std::size_t>(rSpace.mVDim) + Component];
+}
+
+
+
+
+std::vector<MfElement> mf_read_elements(MfLexer& rLex, const char* pWhat) {
+    const std::int64_t n = rLex.Int("an element count");
+    if (n < 0)
+        rLex.Fail(std::string("negative ") + pWhat + " count", rLex.Line());
+    // No reserve: n comes from the file, and the lexer fails at its end long
+    // before a corrupt count is reached.
+    std::vector<MfElement> out;
+    for (std::int64_t k = 0; k < n; ++k) {
+        const std::size_t line = rLex.Line();
+        MfElement el;
+        el.mAttribute = rLex.Int("an attribute");
+        const std::int64_t geom = rLex.Int("a geometry type");
+        if (geom < 0 || geom > 7)
+            rLex.Fail("unknown geometry type " + std::to_string(geom), line);
+        el.mGeom = static_cast<int>(geom);
+        el.mLine = line;
+        const std::size_t nv = mf_geoms()[static_cast<std::size_t>(geom)].mNumVertices;
+        for (std::size_t j = 0; j < nv; ++j) {
+            const std::int64_t v = rLex.Int("a vertex index");
+            if (v < 0)
+                rLex.Fail("negative vertex index", line);
+            el.mVertices.push_back(v);
+        }
+        out.push_back(std::move(el));
+    }
+    return out;
+}
+
+std::vector<MfAttributeSet> mf_read_sets(MfLexer& rLex) {
+    const std::int64_t n = rLex.Int("an attribute set count");
+    std::vector<MfAttributeSet> out;
+    for (std::int64_t k = 0; k < n; ++k) {
+        MfAttributeSet s;
+        s.mName = rLex.Next("an attribute set name").mText;
+        const std::int64_t size = rLex.Int("an attribute set size");
+        for (std::int64_t j = 0; j < size; ++j)
+            s.mAttributes.push_back(rLex.Int("an attribute"));
+        std::sort(s.mAttributes.begin(), s.mAttributes.end());
+        s.mAttributes.erase(std::unique(s.mAttributes.begin(), s.mAttributes.end()),
+                            s.mAttributes.end());
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+// An `MFEM NC mesh` (ncmesh.cpp's NCMesh::Print): the refinement tree, read as
+// its leaf elements. Rows are `rank attribute geometry ref_type` then the
+// vertices (a leaf) or the children (refined); `-1` after the attribute marks an
+// unused slot. Top-level vertices are the `coordinates`; every other vertex is
+// placed between its two `vertex_parents` (at the v1.1 scale, else halfway).
+// Only the leaves of the file's own rank are kept.
+// MFEM's Hilbert-curve child orders and states (mesh/ncmesh_tables.hpp).
+constexpr int kMfQuadHilbertOrder[8][4] = {{0, 1, 2, 3}, {0, 3, 2, 1}, {1, 2, 3, 0}, {1, 0, 3, 2},
+                                           {2, 3, 0, 1}, {2, 1, 0, 3}, {3, 0, 1, 2}, {3, 2, 1, 0}};
+constexpr int kMfQuadHilbertState[8][4] = {{1, 0, 0, 5}, {0, 1, 1, 4}, {3, 2, 2, 7}, {2, 3, 3, 6},
+                                           {5, 4, 4, 1}, {4, 5, 5, 0}, {7, 6, 6, 3}, {6, 7, 7, 2}};
+constexpr int kMfHexHilbertOrder[24][8] = {
+    {0, 1, 2, 3, 7, 6, 5, 4}, {0, 3, 7, 4, 5, 6, 2, 1}, {0, 4, 5, 1, 2, 6, 7, 3},
+    {1, 0, 3, 2, 6, 7, 4, 5}, {1, 2, 6, 5, 4, 7, 3, 0}, {1, 5, 4, 0, 3, 7, 6, 2},
+    {2, 1, 5, 6, 7, 4, 0, 3}, {2, 3, 0, 1, 5, 4, 7, 6}, {2, 6, 7, 3, 0, 4, 5, 1},
+    {3, 0, 4, 7, 6, 5, 1, 2}, {3, 2, 1, 0, 4, 5, 6, 7}, {3, 7, 6, 2, 1, 5, 4, 0},
+    {4, 0, 1, 5, 6, 2, 3, 7}, {4, 5, 6, 7, 3, 2, 1, 0}, {4, 7, 3, 0, 1, 2, 6, 5},
+    {5, 1, 0, 4, 7, 3, 2, 6}, {5, 4, 7, 6, 2, 3, 0, 1}, {5, 6, 2, 1, 0, 3, 7, 4},
+    {6, 2, 3, 7, 4, 0, 1, 5}, {6, 5, 1, 2, 3, 0, 4, 7}, {6, 7, 4, 5, 1, 0, 3, 2},
+    {7, 3, 2, 6, 5, 1, 0, 4}, {7, 4, 0, 3, 2, 1, 5, 6}, {7, 6, 5, 4, 0, 1, 2, 3}};
+constexpr int kMfHexHilbertState[24][8] = {
+    {1, 2, 2, 7, 7, 21, 21, 17},     {2, 0, 0, 22, 22, 16, 16, 8},
+    {0, 1, 1, 15, 15, 6, 6, 23},     {4, 5, 5, 10, 10, 18, 18, 14},
+    {5, 3, 3, 19, 19, 13, 13, 11},   {3, 4, 4, 12, 12, 9, 9, 20},
+    {8, 7, 7, 17, 17, 23, 23, 2},    {6, 8, 8, 0, 0, 15, 15, 22},
+    {7, 6, 6, 21, 21, 1, 1, 16},     {11, 10, 10, 14, 14, 20, 20, 5},
+    {9, 11, 11, 3, 3, 12, 12, 19},   {10, 9, 9, 18, 18, 4, 4, 13},
+    {13, 14, 14, 5, 5, 19, 19, 10},  {14, 12, 12, 20, 20, 11, 11, 4},
+    {12, 13, 13, 9, 9, 3, 3, 18},    {16, 17, 17, 2, 2, 22, 22, 7},
+    {17, 15, 15, 23, 23, 8, 8, 1},   {15, 16, 16, 6, 6, 0, 0, 21},
+    {20, 19, 19, 11, 11, 14, 14, 3}, {18, 20, 20, 4, 4, 10, 10, 12},
+    {19, 18, 18, 13, 13, 5, 5, 9},   {23, 22, 22, 8, 8, 17, 17, 0},
+    {21, 23, 23, 1, 1, 7, 7, 15},    {22, 21, 21, 16, 16, 2, 2, 6}};
+
+MfFile mf_parse_nc(MfLexer& rLex, const std::string& rPath, bool Scaled) {
+    const auto& geoms = mf_geoms();
+    MfFile f;
+    f.mNonConforming = true;
+    struct NcElement {
+        std::int64_t mRank = 0, mAttribute = 0;
+        int mGeom = -1, mRefType = 0;
+        std::vector<std::int64_t> mIds;
+        std::size_t mLine = 0;
+    };
+    std::vector<NcElement> elements;
+    std::vector<int> root_states;
+    std::map<std::int64_t, std::pair<std::pair<std::int64_t, std::int64_t>, double>> parents;
+    std::vector<double> top;  // top-level coordinates, 3 per node
+    std::size_t top_count = 0;
+    std::int64_t my_rank = 0;
+    int sdim = 0;
+    bool have_coordinates = false;
+    while (!rLex.AtEnd()) {
+        const MfToken& t = rLex.Next("a section");
+        if (t.mText == "dimension") {
+            const std::int64_t d = rLex.Int("a dimension");
+            if (d < 1 || d > 3)
+                rLex.Fail("dimension " + std::to_string(d) + " (1, 2 or 3)", t.mLine);
+            f.mDim = static_cast<int>(d);
+        } else if (t.mText == "rank") {
+            my_rank = rLex.Int("a rank");
+        } else if (t.mText == "sfc_version") {
+            rLex.Int("an SFC version");
+        } else if (t.mText == "elements") {
+            const std::int64_t n = rLex.Int("an element count");
+            if (n < 0)
+                rLex.Fail("negative element count", t.mLine);
+            if (static_cast<std::uint64_t>(n) > rLex.Remaining() / 3)
+                rLex.Fail("element count " + std::to_string(n) + " exceeds the file", t.mLine);
+            elements.resize(static_cast<std::size_t>(n));
+            for (NcElement& el : elements) {
+                el.mLine = rLex.Line();
+                el.mRank = rLex.Int("a rank");
+                el.mAttribute = rLex.Int("an attribute");
+                const std::int64_t geom = rLex.Int("a geometry type");
+                if (geom == -1)
+                    continue;  // an unused slot
+                if (geom < 1 || geom > 7)
+                    rLex.Fail("unknown geometry type " + std::to_string(geom), el.mLine);
+                el.mGeom = static_cast<int>(geom);
+                el.mRefType = static_cast<int>(rLex.Int("a refinement type"));
+                // The rest of the row: the vertices, or as many children as it lists.
+                while (!rLex.AtEnd() && rLex.Peek().mLine == el.mLine)
+                    el.mIds.push_back(rLex.Int("a node or child"));
+                if (el.mRefType == 0 &&
+                    el.mIds.size() != geoms[static_cast<std::size_t>(geom)].mNumVertices)
+                    rLex.Fail(
+                        "a leaf element lists " + std::to_string(el.mIds.size()) + " vertices",
+                        el.mLine);
+            }
+        } else if (t.mText == "boundary") {
+            f.mBoundary = mf_read_elements(rLex, "boundary element");
+        } else if (t.mText == "vertex_parents") {
+            const std::int64_t n = rLex.Int("a vertex count");
+            for (std::int64_t k = 0; k < n; ++k) {
+                const std::int64_t id = rLex.Int("a vertex");
+                const std::int64_t p1 = rLex.Int("a parent");
+                const std::int64_t p2 = rLex.Int("a parent");
+                const double scale = Scaled ? rLex.Real("a scale") : 0.5;
+                parents[id] = {{p1, p2}, scale};
+            }
+        } else if (t.mText == "root_state") {
+            const std::int64_t n = rLex.Int("a root count");
+            for (std::int64_t k = 0; k < n; ++k)
+                root_states.push_back(static_cast<int>(rLex.Int("a root state")));
+        } else if (t.mText == "coordinates") {
+            const std::int64_t n = rLex.Int("a vertex count");
+            if (n < 0)
+                rLex.Fail("negative vertex count", t.mLine);
+            top_count = static_cast<std::size_t>(n);
+            if (n > 0) {
+                const std::int64_t sd = rLex.Int("a space dimension");
+                if (sd < 1 || sd > 3)
+                    rLex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
+                sdim = static_cast<int>(sd);
+                if (top_count > rLex.Remaining() / static_cast<std::size_t>(sdim))
+                    rLex.Fail("vertex count " + std::to_string(n) + " exceeds the file", t.mLine);
+                top.assign(top_count * 3, 0.0);
+                for (std::size_t k = 0; k < top_count; ++k)
+                    for (int c = 0; c < sdim; ++c)
+                        top[3 * k + static_cast<std::size_t>(c)] = rLex.Real("a coordinate");
+            }
+            have_coordinates = true;
+        } else if (t.mText == "nodes") {
+            rLex.Fail("curved non-conforming meshes (a 'nodes' section) are not supported",
+                      t.mLine);
+        } else if (t.mText == "mfem_mesh_end" || t.mText == "mfem_serial_mesh_end") {
+            break;
+        } else {
+            rLex.Fail("unexpected '" + t.mText + "'", t.mLine);
+        }
+    }
+    if (f.mDim < 0)
+        throw ReadError("MFEM mesh: no dimension section in " + rPath);
+    if (!have_coordinates)
+        throw ReadError("MFEM mesh: the non-conforming mesh " + rPath +
+                        " has no top-level coordinates");
+
+    // Leaves, depth first from the roots (elements no other one lists as a child).
+    std::vector<bool> is_child(elements.size(), false);
+    for (const NcElement& el : elements)
+        if (el.mGeom > 0 && el.mRefType != 0)
+            for (std::int64_t c : el.mIds) {
+                if (c < 0 || static_cast<std::size_t>(c) >= elements.size())
+                    throw ReadError("MFEM mesh: child element " + std::to_string(c) +
+                                    " out of range (line " + std::to_string(el.mLine) + ")");
+                is_child[static_cast<std::size_t>(c)] = true;
+            }
+    // MFEM's leaf order (NCMesh::CollectLeafElements): the roots in order,
+    // children along its Hilbert curve for quadrilaterals refined in both
+    // directions and hexahedra in all three, else in child order; a file's
+    // roots start in their root_state (0 by default).
+    std::vector<std::size_t> ordered;
+    std::vector<std::pair<std::size_t, int>> stack;
+    {
+        std::vector<std::size_t> roots;
+        for (std::size_t r = 0; r < elements.size(); ++r)
+            if (elements[r].mGeom > 0 && !is_child[r])
+                roots.push_back(r);
+        for (std::size_t k = roots.size(); k-- > 0;)
+            stack.emplace_back(roots[k], k < root_states.size() ? root_states[k] : 0);
+    }
+    std::vector<bool> seen(elements.size(), false);
+    while (!stack.empty()) {
+        const auto [e, state] = stack.back();
+        stack.pop_back();
+        if (seen[e])
+            throw ReadError("MFEM mesh: element " + std::to_string(e) +
+                            " is reached twice in the refinement tree");
+        seen[e] = true;
+        const NcElement& el = elements[e];
+        if (el.mRefType == 0) {
+            if (el.mRank >= 0)
+                ordered.push_back(e);
+            continue;
+        }
+        std::vector<std::pair<std::size_t, int>> kids;
+        const auto child = [&](std::size_t I) {
+            if (I >= el.mIds.size())
+                throw ReadError("MFEM mesh: element " + std::to_string(e) +
+                                " lacks a child (line " + std::to_string(el.mLine) + ")");
+            return static_cast<std::size_t>(el.mIds[I]);
+        };
+        if (el.mGeom == 3 && el.mRefType == 3 && state >= 0 && state < 8) {
+            for (std::size_t i = 0; i < 4; ++i)
+                kids.emplace_back(child(static_cast<std::size_t>(kMfQuadHilbertOrder[state][i])),
+                                  kMfQuadHilbertState[state][i]);
+        } else if (el.mGeom == 5 && el.mRefType == 7 && state >= 0 && state < 24) {
+            for (std::size_t i = 0; i < 8; ++i)
+                kids.emplace_back(child(static_cast<std::size_t>(kMfHexHilbertOrder[state][i])),
+                                  kMfHexHilbertState[state][i]);
+        } else {
+            for (std::int64_t c : el.mIds)
+                kids.emplace_back(static_cast<std::size_t>(c), state);
+        }
+        for (std::size_t k = kids.size(); k-- > 0;)
+            stack.push_back(kids[k]);
+    }
+    std::vector<std::size_t> leaves;
+    for (std::size_t e : ordered)
+        if (elements[e].mRank == my_rank)
+            leaves.push_back(e);
+    const std::size_t ghosts = ordered.size() - leaves.size();
+    if (ghosts) {
+        log::warn("MFEM mesh: {} ghost element(s) of other ranks in {} dropped", ghosts, rPath);
+        // a rank of a parallel mesh: only the boundary of its own leaves
+        std::set<std::vector<std::int64_t>> faces;
+        for (std::size_t e : leaves) {
+            const NcElement& el = elements[e];
+            const MfGeom& g = geoms[static_cast<std::size_t>(el.mGeom)];
+            std::vector<std::vector<int>> facets;
+            if (el.mGeom == 1)
+                facets = {{0}, {1}};
+            else if (g.mDim == 2)
+                for (const auto& ed : g.mEdges)
+                    facets.push_back({ed[0], ed[1]});
+            else
+                facets = g.mFaces;
+            for (const auto& fv : facets) {
+                std::vector<std::int64_t> key;
+                key.reserve(fv.size());
+                for (int k : fv)
+                    key.push_back(el.mIds[static_cast<std::size_t>(k)]);
+                std::sort(key.begin(), key.end());
+                faces.insert(std::move(key));
+            }
+        }
+        std::vector<MfElement> kept;
+        for (MfElement& b : f.mBoundary) {
+            std::vector<std::int64_t> key = b.mVertices;
+            std::sort(key.begin(), key.end());
+            if (faces.count(key))
+                kept.push_back(std::move(b));
+        }
+        f.mBoundary = std::move(kept);
+    }
+
+    // MFEM's vertex numbers (NCMesh::UpdateVertices): the top-level vertices of
+    // the rank's leaves by node id, then the others as the leaves (ghosts
+    // included) meet them.
+    std::map<std::int64_t, bool> local;  // node -> top-level
+    for (std::size_t e : leaves)
+        for (std::int64_t id : elements[e].mIds) {
+            const bool top_level = parents.find(id) == parents.end();
+            local[id] = local[id] || top_level;
+        }
+    std::vector<std::int64_t> order;
+    for (const auto& [id, top_level] : local)
+        if (top_level)
+            order.push_back(id);
+    std::map<std::int64_t, std::int64_t> index;
+    for (std::int64_t id : order)
+        index.emplace(id, static_cast<std::int64_t>(index.size()));
+    const auto number = [&](std::int64_t Id) {
+        if (index.emplace(Id, static_cast<std::int64_t>(index.size())).second)
+            order.push_back(Id);
+    };
+    for (std::size_t e : ordered)
+        for (std::int64_t id : elements[e].mIds)
+            if (local.count(id))
+                number(id);
+    for (const MfElement& b : f.mBoundary)
+        for (std::int64_t id : b.mVertices)
+            number(id);
+    f.mRank = my_rank;
+    for (std::size_t e : ordered)
+        if (elements[e].mRank != my_rank)
+            for (std::int64_t id : elements[e].mIds)
+                if (local.count(id))
+                    f.mInterface.push_back(index.at(id));
+    std::sort(f.mInterface.begin(), f.mInterface.end());
+    f.mInterface.erase(std::unique(f.mInterface.begin(), f.mInterface.end()), f.mInterface.end());
+    std::map<std::int64_t, std::array<double, 3>> pos;
+    std::set<std::int64_t> visiting;
+    std::function<std::array<double, 3>(std::int64_t)> position = [&](std::int64_t Id) {
+        const auto found = pos.find(Id);
+        if (found != pos.end())
+            return found->second;
+        std::array<double, 3> x = {0, 0, 0};
+        const auto par = parents.find(Id);
+        if (par == parents.end()) {
+            if (Id < 0 || static_cast<std::size_t>(Id) >= top_count)
+                throw ReadError("MFEM mesh: vertex " + std::to_string(Id) +
+                                " has neither coordinates nor parents");
+            for (std::size_t c = 0; c < 3; ++c)
+                x[c] = top[3 * static_cast<std::size_t>(Id) + c];
+        } else {
+            if (!visiting.insert(Id).second)
+                throw ReadError("MFEM mesh: cyclic vertex parents at vertex " + std::to_string(Id));
+            const auto a = position(par->second.first.first);
+            const auto b = position(par->second.first.second);
+            const double s = par->second.second;
+            for (std::size_t c = 0; c < 3; ++c)
+                x[c] = (1.0 - s) * a[c] + s * b[c];
+        }
+        pos.emplace(Id, x);
+        return x;
+    };
+    f.mSpaceDim = sdim > 0 ? sdim : f.mDim;
+    f.mNumVertices = index.size();
+    for (std::int64_t id : order) {
+        const auto x = position(id);
+        for (int c = 0; c < f.mSpaceDim; ++c)
+            f.mCoords.push_back(x[static_cast<std::size_t>(c)]);
+    }
+    for (std::size_t e : leaves) {
+        const NcElement& el = elements[e];
+        MfElement out{el.mAttribute, el.mGeom, {}, el.mLine};
+        for (std::int64_t id : el.mIds)
+            out.mVertices.push_back(index.at(id));
+        f.mElements.push_back(std::move(out));
+    }
+    for (MfElement& b : f.mBoundary)
+        for (std::int64_t& v : b.mVertices)
+            v = index.at(v);
+    log::warn(
+        "MFEM mesh: the non-conforming mesh {} is read as its {} leaf element(s); hanging "
+        "nodes are left unconstrained",
+        rPath, leaves.size());
+    return f;
+}
+
+// A parallel mesh's `communication_groups` (GroupTopology::Save) and shared
+// entities (ParMesh::ParPrint), after `mfem_serial_mesh_end`. Only the shared
+// vertices matter: shared edges and faces follow from them.
+void mf_read_groups(MfLexer& rLex, MfFile& rF) {
+    rF.mParallel = true;
+    const MfToken& head = rLex.Next("communication_groups");
+    if (head.mText != "communication_groups")
+        rLex.Fail("expected communication_groups, found '" + head.mText + "'", head.mLine);
+    if (rLex.Next("number_of_groups").mText != "number_of_groups")
+        rLex.Fail("expected number_of_groups", head.mLine);
+    const std::int64_t ngroups = rLex.Int("a group count");
+    if (ngroups < 1)
+        rLex.Fail("a parallel mesh needs at least one communication group", head.mLine);
+    for (std::int64_t g = 0; g < ngroups; ++g) {
+        const std::int64_t size = rLex.Int("a group size");
+        if (size < 1)
+            rLex.Fail("an empty communication group", rLex.Line());
+        std::vector<std::int64_t> ranks;
+        ranks.reserve(std::min<std::size_t>(static_cast<std::size_t>(size), rLex.Remaining()));
+        for (std::int64_t k = 0; k < size; ++k)
+            ranks.push_back(rLex.Int("a rank"));
+        std::sort(ranks.begin(), ranks.end());
+        rF.mGroups.push_back(std::move(ranks));
+    }
+    if (rF.mGroups[0].size() != 1)
+        rLex.Fail("communication group 0 must hold this rank alone", head.mLine);
+    rF.mRank = rF.mGroups[0][0];
+    rF.mGroupVertices.assign(static_cast<std::size_t>(ngroups), {});
+    std::int64_t group = 0;
+    while (!rLex.AtEnd()) {
+        const MfToken& t = rLex.Next("a shared-entity section");
+        if (t.mText == "mfem_mesh_end")
+            break;
+        if (t.mText == "total_shared_vertices" || t.mText == "total_shared_edges" ||
+            t.mText == "total_shared_faces") {
+            rLex.Int("a count");
+        } else if (t.mText == "shared_vertices") {
+            if (++group >= ngroups)
+                rLex.Fail("more shared-vertex groups than communication groups", t.mLine);
+            const std::int64_t n = rLex.Int("a vertex count");
+            for (std::int64_t k = 0; k < n; ++k)
+                rF.mGroupVertices[static_cast<std::size_t>(group)].push_back(
+                    rLex.Int("a shared vertex"));
+        } else if (t.mText == "shared_edges") {
+            const std::int64_t n = rLex.Int("an edge count");
+            for (std::int64_t k = 0; k < 2 * n; ++k)
+                rLex.Int("an edge vertex");
+        } else if (t.mText == "shared_faces") {
+            const std::int64_t n = rLex.Int("a face count");
+            for (std::int64_t k = 0; k < n; ++k) {
+                const std::int64_t geom = rLex.Int("a face geometry");
+                for (int v = 0; v < (geom == 3 ? 4 : 3); ++v)
+                    rLex.Int("a face vertex");
+            }
+        } else {
+            rLex.Fail("unexpected '" + t.mText + "' in the communication groups", t.mLine);
+        }
+    }
+}
+
+
+}  // namespace meshioplusplus::detail::mfem_detail
+// ===== end src/cpp/src/formats/mfem_parse.cpp =====
+// ===== begin src/cpp/src/formats/mfem_write.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <initializer_list>
+#include <ios>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus {
+
+using namespace detail::mfem_detail;
 
 namespace {
 
@@ -203269,7 +203466,7 @@ std::string mf_quote(const std::string& rName) {
 
 bool mf_generated_name(const std::string& rName, const char* pPrefix, std::int64_t& rId) {
     const std::string prefix(pPrefix);
-    if (rName.rfind(prefix, 0) != 0)
+    if (!rName.starts_with(prefix))
         return false;
     return detail::parse_int64_strict(rName.substr(prefix.size()), rId) && rId > 0 &&
            rName.substr(prefix.size()) == std::to_string(rId);
@@ -203443,7 +203640,7 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
     const auto as_write_error = [](const ReadError& rE) -> WriteError {
         std::string what = rE.what();
         const std::string prefix = "MFEM NURBS mesh: ";
-        if (what.rfind(prefix, 0) == 0)
+        if (what.starts_with(prefix))
             what = what.substr(prefix.size());
         return WriteError("MFEM NURBS writer: " + what);
     };
@@ -203469,8 +203666,8 @@ MfNurbs mf_nurbs_from_info(const NurbsInfo& rInfo, std::vector<std::vector<doubl
         n.mPatchData.clear();
         n.KnotVectors();
         n.Offsets();
-    } catch (const ReadError& rE) {
-        throw as_write_error(rE);
+    } catch (const ReadError& err) {
+        throw as_write_error(err);
     }
     for (std::size_t p = 0; p < kvs.size(); ++p)
         for (std::size_t d = 0; d < kvs[p].size(); ++d) {
@@ -203690,13 +203887,13 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
     std::set<std::string> dropped;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const int g = cb.IsRagged() ? -1 : mf_geom_of_type(type);
         const bool known =
             g >= 0 && (type == geoms[static_cast<std::size_t>(g)].mLinear ||
                        type == geoms[static_cast<std::size_t>(g)].mQuadratic || type == "quad8" ||
                        type == "hexahedron20" || type == "wedge15" || type == "pyramid13" ||
-                       type == "pyramid14" || type.rfind("VTK_LAGRANGE_", 0) == 0);
+                       type == "pyramid14" || type.starts_with("VTK_LAGRANGE_"));
         block_geom[b] = known ? g : -1;
         if (known && cb.NumCells())
             dim = std::max(dim, geoms[static_cast<std::size_t>(g)].mDim);
@@ -203837,7 +204034,7 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
         if (g < 0)
             continue;
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type = cb.Type();
         const detail::Int64View conn(cb.Conn());
         const std::size_t k = cb.NodesPerCell();
         quadratic = quadratic || k > geoms[static_cast<std::size_t>(g)].mNumVertices;
@@ -203881,7 +204078,7 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
     std::size_t serendipity = 0;
     for (const auto* list : {&elements, &boundary})
         for (const MfOutCell& c : *list)
-            if (c.mType.rfind("VTK_LAGRANGE_", 0) == 0)
+            if (c.mType.starts_with("VTK_LAGRANGE_"))
                 high = std::max(high, mf_cell_order(c.mGeom, c.mNodes.size()));
     if (high > 0) {
         for (const auto* list : {&elements, &boundary})
@@ -204407,7 +204604,7 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions,
 }
 
 }  // namespace meshioplusplus
-// ===== end src/cpp/src/formats/mfem.cpp =====
+// ===== end src/cpp/src/formats/mfem_write.cpp =====
 // ===== begin src/cpp/src/formats/mff.cpp =====
 #include <algorithm>
 #include <fstream>

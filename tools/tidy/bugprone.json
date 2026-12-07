@@ -81,7 +81,6 @@
 {"file":"src/cpp/src/formats/mdpa.cpp","line":1366,"check":"bugprone-unchecked-optional-access","message":"unchecked access to optional value"},
 {"file":"src/cpp/src/formats/medit.cpp","line":1284,"check":"bugprone-implicit-widening-of-multiplication-result","message":"performing an implicit widening conversion to type 'std::int64_t' (aka 'long') of a multiplication performed in type 'int'"},
 {"file":"src/cpp/src/formats/medit.cpp","line":1746,"check":"bugprone-implicit-widening-of-multiplication-result","message":"performing an implicit widening conversion to type 'std::int64_t' (aka 'long') of a multiplication performed in type 'int'"},
-{"file":"src/cpp/src/formats/mfem.cpp","line":3312,"check":"bugprone-branch-clone","message":"repeated branch body in conditional chain"},
 {"file":"src/cpp/src/formats/nastran_h5.cpp","line":3132,"check":"bugprone-implicit-widening-of-multiplication-result","message":"performing an implicit widening conversion to type 'size_type' (aka 'unsigned long') of a multiplication performed in type 'int'"},
 {"file":"src/cpp/src/formats/nastran_h5.cpp","line":3828,"check":"bugprone-unchecked-optional-access","message":"unchecked access to optional value"},
 {"file":"src/cpp/src/formats/nek5000.cpp","line":496,"check":"bugprone-not-null-terminated-result","message":"the result from calling 'memcpy' is not null-terminated"},
