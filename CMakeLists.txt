@@ -956,6 +956,7 @@ function(meshioplusplus_target_warnings target)
     if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS)
       list(APPEND _flags /WX)
     endif()
+    target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
   else()
     set(_flags -Wall -Wextra)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -1115,6 +1116,9 @@ if(_mio_sanitize_list)
   list(APPEND _mio_core_lopts -fsanitize=${_mio_sanitize})
   if(_mio_sanitize_list MATCHES "undefined")
     list(APPEND _mio_core_copts -fno-sanitize-recover=undefined)
+  endif()
+  if(_mio_sanitize_list MATCHES "memory")
+    list(APPEND _mio_core_copts -fsanitize-memory-track-origins=2)
   endif()
 endif()
 
@@ -2422,6 +2426,18 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
                          src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
   target_link_libraries(meshioplusplus_tests PRIVATE meshioplusplus_core_obj GTest::gtest_main)
+  option(MESHIOPLUSPLUS_USE_PCH "Use precompiled headers for meshioplusplus_tests (roadmap 3.17.3)" OFF)
+  if(MESHIOPLUSPLUS_USE_PCH)
+    target_precompile_headers(meshioplusplus_tests PRIVATE
+      <gtest/gtest.h>
+      <meshioplusplus/mesh.hpp>
+      <meshioplusplus/mesh_api.hpp>
+      <algorithm>
+      <cmath>
+      <cstdint>
+      <string>
+      <vector>)
+  endif()
   if(MESHIOPLUSPLUS_BUILD_C_API)
     # Link the C API's objects directly (not the shared lib): the gtest binary
     # then needs no install RPATH and the per-backend CI legs stay one-target.

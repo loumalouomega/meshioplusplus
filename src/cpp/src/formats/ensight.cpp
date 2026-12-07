@@ -1120,7 +1120,7 @@ bool ensight_variable_looks_ascii(std::string_view Data) {
     if (head.find('\0') != std::string_view::npos)
         return false;
     const std::size_t eol = head.find('\n');
-    return eol != std::string_view::npos && eol < 81;
+    return eol < 81;
 }
 
 /// Reads a variable file in the encoding of its geometry file, as EnSight

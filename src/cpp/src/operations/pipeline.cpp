@@ -233,7 +233,10 @@ std::vector<double> pipe_dvec(const PipelineStep& rStep, const char* pKey) {
     if (const auto* d = std::get_if<std::vector<double>>(v))
         return *d;
     if (const auto* i = std::get_if<std::vector<std::int64_t>>(v)) {
-        std::vector<double> out(i->begin(), i->end());
+        std::vector<double> out;
+        out.reserve(i->size());
+        for (const std::int64_t val : *i)
+            out.push_back(static_cast<double>(val));
         return out;
     }
     throw std::invalid_argument(

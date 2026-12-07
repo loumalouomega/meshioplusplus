@@ -2087,10 +2087,8 @@ bool gmsh_has_periodic(std::string_view rBuf) {
     return false;
 }
 
-}  // namespace
-
-static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
-                           bool keep_periodic) {
+Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
+                    bool keep_periodic) {
     // Memory-mapped where that pays (see detail/file_source.hpp), copied
     // otherwise. The source is function-local: every parsed value is copied
     // into owning mesh storage below, so nothing in the returned Mesh points
@@ -2294,6 +2292,8 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
         rInfo.mPeriodic.push_back(std::move(link));
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_gmsh(const std::string& rPath, const ReadOptions& rOpts) {
     GmshInfo unused;

@@ -324,7 +324,7 @@ ReorderResult reorder_apply(const Mesh& rMesh, std::vector<std::int64_t> node_pe
             const detail::Int64View conn_v(conn);
             const std::size_t npc = cb.NodesPerCell();
             detail::dispatch_dtype(conn.Dtype(), [&]<class T>() {
-                const T* ids = conn.As<T>();
+                [[maybe_unused]] const T* ids = conn.As<T>();
                 parallel_for_bw(nc, [&](std::size_t c) {
                     std::int64_t m = std::numeric_limits<std::int64_t>::max();
                     bool any = false;

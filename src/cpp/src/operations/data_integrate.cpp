@@ -86,9 +86,7 @@ std::string dint_unknown_or_point_message(const Mesh& rMesh, const std::string& 
     return data_unknown_key_message(rMesh, DataLocation::Cell, rName);
 }
 
-}  // namespace
-
-static DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptions& rOptions) {
+DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptions& rOptions) {
     // --- resolve which arrays to integrate (validation before any work) -----
     std::vector<std::string> names = rOptions.mArrayNames;
     if (names.empty()) {
@@ -208,6 +206,8 @@ static DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptio
 
     return report;
 }
+
+}  // namespace
 
 // ---------------------------------------------------------------------------
 // Integration modes carried by the array name

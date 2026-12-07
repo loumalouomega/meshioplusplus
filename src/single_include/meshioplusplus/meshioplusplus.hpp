@@ -54551,15 +54551,15 @@ inline void iga_refine_line(int P, const std::vector<double>& rU, const double* 
         }
         for (std::size_t c = 0; c < C; ++c)
             row(rQw, k - p - 1)[c] = row(rQw, k - p)[c];
-        for (I l = 1; l <= p; ++l) {
-            const I ind = k - p + l;
-            double alfa = rUbar[static_cast<std::size_t>(k + l)] - xj;
+        for (I idx = 1; idx <= p; ++idx) {
+            const I ind = k - p + idx;
+            double alfa = rUbar[static_cast<std::size_t>(k + idx)] - xj;
             if (std::fabs(alfa) == 0.0) {
                 for (std::size_t c = 0; c < C; ++c)
                     row(rQw, ind - 1)[c] = row(rQw, ind)[c];
             } else {
-                alfa = alfa / (rUbar[static_cast<std::size_t>(k + l)] -
-                               rU[static_cast<std::size_t>(i - p + l)]);
+                alfa = alfa / (rUbar[static_cast<std::size_t>(k + idx)] -
+                               rU[static_cast<std::size_t>(i - p + idx)]);
                 for (std::size_t c = 0; c < C; ++c)
                     row(rQw, ind - 1)[c] =
                         alfa * row(rQw, ind - 1)[c] + (1.0 - alfa) * row(rQw, ind)[c];
@@ -111446,7 +111446,7 @@ void lsq_levenberg_marquardt(std::vector<double>& rTheta, const std::vector<doub
     if (!std::isfinite(cost))
         return;
     double lambda = 1e-3;
-    std::vector<double> h(k * k), g(k), m, delta, trial(k), step(k);
+    std::vector<double> h(k * k), g(k), mat, delta, trial(k), step(k);
     for (int it = 0; it < MaxIterations; ++it) {
         for (std::size_t j = 0; j < k; ++j) {
             std::vector<double> t = rTheta;
@@ -111473,13 +111473,13 @@ void lsq_levenberg_marquardt(std::vector<double>& rTheta, const std::vector<doub
         bool accepted = false;
         double cost_new = cost;
         for (int attempt = 0; attempt < 12; ++attempt) {
-            m = h;
+            mat = h;
             delta.assign(k, 0.0);
             for (std::size_t a = 0; a < k; ++a) {
-                m[a * k + a] += lambda * (h[a * k + a] > 1e-300 ? h[a * k + a] : 1e-300);
+                mat[a * k + a] += lambda * (h[a * k + a] > 1e-300 ? h[a * k + a] : 1e-300);
                 delta[a] = -g[a];
             }
-            if (!lsq_solve(m, delta, k)) {
+            if (!lsq_solve(mat, delta, k)) {
                 lambda *= 10.0;
                 continue;
             }
@@ -138732,6 +138732,7 @@ std::vector<unsigned char> vtk_codec_compress_block(VtkCodec codec, const unsign
         case VtkCodec::LZMA:
             return lzma_compress_block(pSrc, n);
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -138764,6 +138765,7 @@ std::vector<unsigned char> vtk_codec_decompress_block(VtkCodec codec, const unsi
         case VtkCodec::LZMA:
             return lzma_decompress(pSrc, n, expected);
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -139246,6 +139248,7 @@ std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc, std:
             return dec.size();
         }
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -139292,6 +139295,8 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 
     // vtu_decode_blocks, decompressing each block straight into the array.
     vtk_codec_require_read(codec);
+#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) ||                        \
+    defined(MESHIOPLUSPLUS_HAS_LZ4) || defined(MESHIOPLUSPLUS_HAS_LZMA)
     const std::size_t first_chars = ((hsz + 2) / 3) * 4;
     if (len < first_chars)
         throw ReadError("VTU compressed-block header too short");
@@ -139361,6 +139366,9 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
         },
         /*grain=*/1);
     return a;
+#else
+    throw ReadError(vtk_codec_missing_message(codec, /*for_write=*/false));
+#endif
 }
 
 }  // namespace detail
@@ -140130,7 +140138,7 @@ NDArray pack_mixed_topology(const Mesh& rMesh, std::size_t& rTotalCells) {
         std::int64_t* block = cp + pos;
         const std::size_t stride = prefix + npc;
         detail::dispatch_dtype(conn.Dtype(), [&]<class T>() {
-            const T* src = conn.As<T>();
+            [[maybe_unused]] const T* src = conn.As<T>();
             parallel_for_bw(nc, [&](std::size_t r) {
                 std::int64_t* row = block + r * stride;
                 for (std::size_t pq = 0; pq < prefix; ++pq)
@@ -160137,7 +160145,7 @@ bool ensight_variable_looks_ascii(std::string_view Data) {
     if (head.find('\0') != std::string_view::npos)
         return false;
     const std::size_t eol = head.find('\n');
-    return eol != std::string_view::npos && eol < 81;
+    return eol < 81;
 }
 
 /// Reads a variable file in the encoding of its geometry file, as EnSight
@@ -178420,10 +178428,8 @@ bool gmsh_has_periodic(std::string_view rBuf) {
     return false;
 }
 
-}  // namespace
-
-static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
-                           bool keep_periodic) {
+Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
+                    bool keep_periodic) {
     // Memory-mapped where that pays (see detail/file_source.hpp), copied
     // otherwise. The source is function-local: every parsed value is copied
     // into owning mesh storage below, so nothing in the returned Mesh points
@@ -178627,6 +178633,8 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
         rInfo.mPeriodic.push_back(std::move(link));
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_gmsh(const std::string& rPath, const ReadOptions& rOpts) {
     GmshInfo unused;
@@ -244386,7 +244394,6 @@ namespace {
 
 using detail::cols;
 using detail::read_double;
-using detail::read_int;
 using h5::Hid;
 
 constexpr int kVtkhdfKnownMinor = 8;
@@ -256983,7 +256990,7 @@ void MESHIOPLUSPLUS_BACKEND_SYM(MESHIOPLUSPLUS_ACTIVE_BACKEND)() {}
 namespace meshioplusplus {
 namespace detail {
 
-void* ndarray_heap_alloc(std::size_t Bytes) {
+MESHIOPLUSPLUS_HEAP_ALLOC void* ndarray_heap_alloc(std::size_t Bytes) {
     return ::operator new(Bytes);
 }
 
@@ -270344,9 +270351,7 @@ std::string dint_unknown_or_point_message(const Mesh& rMesh, const std::string& 
     return data_unknown_key_message(rMesh, DataLocation::Cell, rName);
 }
 
-}  // namespace
-
-static DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptions& rOptions) {
+DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptions& rOptions) {
     // --- resolve which arrays to integrate (validation before any work) -----
     std::vector<std::string> names = rOptions.mArrayNames;
     if (names.empty()) {
@@ -270466,6 +270471,8 @@ static DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptio
 
     return report;
 }
+
+}  // namespace
 
 // ---------------------------------------------------------------------------
 // Integration modes carried by the array name
@@ -273141,8 +273148,8 @@ DenoiseSurfaceResult denoise_surface(const Mesh& rMesh, const DenoiseSurfaceOpti
             next_xyz[v] = cand;
         });
 
-        for (std::uint8_t fl : skip_flags)
-            skipped_foldover += fl;
+        for (std::uint8_t flag : skip_flags)
+            skipped_foldover += flag;
         xyz.swap(next_xyz);
     }
 
@@ -278773,11 +278780,13 @@ std::vector<std::vector<std::size_t>> native_resegment(const ClosedFacets& rFc,
 
 }  // namespace detail
 
+namespace {
+
 // One build of the solid, as `fit_cad` makes it: the options checked, the
 // backend chosen, the freeform modes' general fit run first. `fit_cad` adds the
 // constrained-primitives choice on top of it.
-static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPath,
-                                  const FitCadOptions& rOptions) {
+FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPath,
+                           const FitCadOptions& rOptions) {
     if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
         throw std::invalid_argument(std::string(kFcnPrefix) + "tolerance must be finite");
     if ((rOptions.mTypes & ~kFitAllTypes) != 0)
@@ -278890,6 +278899,8 @@ static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPat
     progress_checkpoint(1.0, "fit_cad:done");
     return native_res;
 }
+
+}  // namespace
 
 FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
                      const FitCadOptions& rOptions) {
@@ -289679,18 +289690,18 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
     }
     if (how == "plane_through") {
         need(3);
-        const Vec3 p0 = Get(of[0], where).mPoint, p1 = Get(of[1], where).mPoint,
-                   p2 = Get(of[2], where).mPoint;
-        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(p1, p0),
-                                                detail::MathUtils::Sub(p2, p0));
+        const Vec3 pt0 = Get(of[0], where).mPoint, pt1 = Get(of[1], where).mPoint,
+                   pt2 = Get(of[2], where).mPoint;
+        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(pt1, pt0),
+                                                detail::MathUtils::Sub(pt2, pt0));
         if (detail::MathUtils::Norm(n) <
             kMsParallel *
-                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(p1, p0)) *
-                                  detail::MathUtils::Norm(detail::MathUtils::Sub(p2, p0))))
+                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(pt1, pt0)) *
+                                  detail::MathUtils::Norm(detail::MathUtils::Sub(pt2, pt0))))
             ms_refuse(where + ": the three points are collinear");
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(n);
-        e.mPoint = p0;
+        e.mPoint = pt0;
         return e;
     }
     ms_refuse(where + ": unknown construction '" + how +
@@ -294188,11 +294199,11 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 for (Vec2& r_c : corner_uv)
                     r_c = pl.pDisc->Locate(r_c).mUv;
                 xs = surface_at(uv);
-                const Vec3& p0 = pos(tri[0]);
-                const Vec3& p1 = pos(tri[1]);
-                const Vec3& p2 = pos(tri[2]);
-                const Vec3 a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
-                const Vec3 b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+                const Vec3& pt0 = pos(tri[0]);
+                const Vec3& pt1 = pos(tri[1]);
+                const Vec3& pt2 = pos(tri[2]);
+                const Vec3 a{pt1[0] - pt0[0], pt1[1] - pt0[1], pt1[2] - pt0[2]};
+                const Vec3 b{pt2[0] - pt0[0], pt2[1] - pt0[1], pt2[2] - pt0[2]};
                 nrm = detail::MathUtils::Cross(a, b);
             } else {
                 Vec3 su{}, sv{};
@@ -296488,11 +296499,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             tri_face.push_back(static_cast<std::int64_t>(owner));
             if (order == 1)
                 continue;
-            std::array<std::int64_t, 10> el{};
-            el.fill(-1);
+            std::array<std::int64_t, 10> elem{};
+            elem.fill(-1);
             std::size_t inner_slot = 0;
             for (; inner_slot < 3; ++inner_slot)
-                el[inner_slot] = tri[inner_slot];
+                elem[inner_slot] = tri[inner_slot];
             for (std::size_t k = 0; k < 3; ++k) {
                 const McadFace::CurvedEdge& r_c = r_f.mCurvedEdges[t][k];
                 std::array<std::int64_t, 2> ids{-1, -1};
@@ -296513,11 +296524,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                             high_base[f] + r_c.mNodes[static_cast<std::size_t>(j)];
                 }
                 for (int j = 0; j + 1 < order; ++j)
-                    el[inner_slot++] = ids[static_cast<std::size_t>(j)];
+                    elem[inner_slot++] = ids[static_cast<std::size_t>(j)];
             }
             if (order == 3)
-                el[inner_slot] = high_base[f] + r_f.mCurvedCentre[t];
-            curved.push_back(el);
+                elem[inner_slot] = high_base[f] + r_f.mCurvedCentre[t];
+            curved.push_back(elem);
             curved_normal.push_back(r_f.mCurvedNormal[t]);
             // The face whose surface holds it: a merged pair's triangle
             // (6.5.2) its own face's.
@@ -300892,11 +300903,11 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
             out.mDist = NDArray::Uninit(DType::Float64, {rParents.size()});
         for (std::size_t i = 0; i < rParents.size(); ++i) {
             const std::size_t n = rParents[i];
-            out.mLevel.As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
-            out.mCut.As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
-            out.mLeaf.As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
+            out.mLevel.template As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
+            out.mCut.template As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
+            out.mLeaf.template As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
             if (rOptions.mAttachDistance)
-                out.mDist.As<double>()[i] = distance[kept[n]];
+                out.mDist.template As<double>()[i] = distance[kept[n]];
         }
         return out;
     };
@@ -307334,7 +307345,10 @@ std::vector<double> pipe_dvec(const PipelineStep& rStep, const char* pKey) {
     if (const auto* d = std::get_if<std::vector<double>>(v))
         return *d;
     if (const auto* i = std::get_if<std::vector<std::int64_t>>(v)) {
-        std::vector<double> out(i->begin(), i->end());
+        std::vector<double> out;
+        out.reserve(i->size());
+        for (const std::int64_t val : *i)
+            out.push_back(static_cast<double>(val));
         return out;
     }
     throw std::invalid_argument(
@@ -328189,7 +328203,7 @@ ReorderResult reorder_apply(const Mesh& rMesh, std::vector<std::int64_t> node_pe
             const detail::Int64View conn_v(conn);
             const std::size_t npc = cb.NodesPerCell();
             detail::dispatch_dtype(conn.Dtype(), [&]<class T>() {
-                const T* ids = conn.As<T>();
+                [[maybe_unused]] const T* ids = conn.As<T>();
                 parallel_for_bw(nc, [&](std::size_t c) {
                     std::int64_t m = std::numeric_limits<std::int64_t>::max();
                     bool any = false;
@@ -347004,7 +347018,7 @@ int load_plugins(const std::string& rPaths) noexcept {
     return loaded;
 }
 
-static void register_compiled_in_providers() noexcept {
+void register_compiled_in_providers() noexcept {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     // A slot's builtin goes in once, and never over a provider already there.

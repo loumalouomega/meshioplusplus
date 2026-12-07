@@ -1688,11 +1688,13 @@ std::vector<std::vector<std::size_t>> native_resegment(const ClosedFacets& rFc,
 
 }  // namespace detail
 
+namespace {
+
 // One build of the solid, as `fit_cad` makes it: the options checked, the
 // backend chosen, the freeform modes' general fit run first. `fit_cad` adds the
 // constrained-primitives choice on top of it.
-static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPath,
-                                  const FitCadOptions& rOptions) {
+FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPath,
+                           const FitCadOptions& rOptions) {
     if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
         throw std::invalid_argument(std::string(kFcnPrefix) + "tolerance must be finite");
     if ((rOptions.mTypes & ~kFitAllTypes) != 0)
@@ -1805,6 +1807,8 @@ static FitCadResult fit_cad_build(const Mesh& rMesh, const std::string& rStepPat
     progress_checkpoint(1.0, "fit_cad:done");
     return native_res;
 }
+
+}  // namespace
 
 FitCadResult fit_cad(const Mesh& rMesh, const std::string& rStepPath,
                      const FitCadOptions& rOptions) {

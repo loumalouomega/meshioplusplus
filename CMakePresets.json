@@ -92,6 +92,28 @@
       }
     },
     {
+      "name": "msan",
+      "displayName": "libFuzzer + MSan (Clang, SEQ, non-library formats)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "MESHIOPLUSPLUS_PARALLEL_BACKEND": "SEQ",
+        "MESHIOPLUSPLUS_SANITIZE": "memory",
+        "MESHIOPLUSPLUS_BUILD_FUZZERS": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_ZLIB": "OFF",
+        "MESHIOPLUSPLUS_WITH_BZIP2": "OFF",
+        "MESHIOPLUSPLUS_WITH_ZSTD": "OFF",
+        "MESHIOPLUSPLUS_WITH_LZ4": "OFF",
+        "MESHIOPLUSPLUS_WITH_LZMA": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF",
+        "MESHIOPLUSPLUS_WITH_GIDPOST": "OFF"
+      }
+    },
+    {
       "name": "coverage",
       "displayName": "Coverage (gcov, SEQ, tests)",
       "inherits": "base",
@@ -168,6 +190,7 @@
     { "name": "sanitize", "configurePreset": "sanitize" },
     { "name": "tsan", "configurePreset": "tsan" },
     { "name": "fuzzers", "configurePreset": "fuzzers" },
+    { "name": "msan", "configurePreset": "msan" },
     { "name": "coverage", "configurePreset": "coverage" },
     { "name": "lto", "configurePreset": "lto" },
     { "name": "bench", "configurePreset": "bench" },

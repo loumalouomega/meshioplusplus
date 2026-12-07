@@ -436,7 +436,6 @@ struct mio_iga_evaluation {
 namespace {
 
 using meshioplusplus::DType;
-using meshioplusplus::Mesh;
 using meshioplusplus::NDArray;
 
 // The C header's MIO_CELL_TYPES list must mirror the C++ enum exactly; any
@@ -499,6 +498,10 @@ mio_status guarded(F&& f) {
 }
 
 // Variant for functions returning a pointer/count instead of a status.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4702)
+#endif
 template <class T, class F>
 T guarded_ptr(T on_error, F&& f) {
     T result = on_error;
@@ -508,6 +511,9 @@ T guarded_ptr(T on_error, F&& f) {
     });
     return result;
 }
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 // Shorthands for guarded_ptr with the usual sentinels: NULL for a new handle,
 // -1 for a count, length or index. Same guard, same sentinel, less noise.
@@ -961,6 +967,8 @@ mio_mesh* mio_read(const char* path, const char* format) {
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /** @brief Resolve a read format, falling back to a content sniff. */
@@ -1034,6 +1042,8 @@ static const std::vector<std::string>& capi_metadata_names(
 }
 
 }  // namespace
+
+extern "C" {
 
 // The layout the Fortran (`mio_read_opts_t`) and Julia (`_CReadOpts`, which also
 // checks it at load time) mirrors are written against: every field added since
@@ -1329,6 +1339,8 @@ mio_status mio_write_gltf(const char* path, const mio_mesh* mesh, const mio_gltf
 
 static_assert(sizeof(mio_gltf_opts) == 168, "mio_gltf_opts layout changed");
 
+}  // extern "C"
+
 namespace {
 
 /// mio_write_opts -> WriteOptions, shared by mio_write_ex and
@@ -1383,6 +1395,8 @@ mio_status write_opts_to_cxx(const mio_write_opts& rOpts, meshioplusplus::WriteO
 
 }  // namespace
 
+extern "C" {
+
 mio_status mio_write_ex(const char* path, const mio_mesh* mesh, const char* format,
                         const mio_write_opts* opts) {
     return guarded([&]() -> mio_status {
@@ -1399,6 +1413,8 @@ mio_status mio_write_ex(const char* path, const mio_mesh* mesh, const char* form
         return MIO_OK;
     });
 }
+
+}  // extern "C"
 
 namespace {
 
@@ -1439,6 +1455,8 @@ void capi_index_brep(mio_format_info& rHandle) {
 }
 
 }  // namespace
+
+extern "C" {
 
 static_assert(sizeof(mio_cad_read_opts) == 64, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, heal) == 16, "mio_cad_read_opts layout");
@@ -1587,6 +1605,8 @@ void mio_format_info_free(mio_format_info* info) {
     delete info;
 }
 
+}  // extern "C"
+
 namespace {
 static const meshioplusplus::GmshInfo& capi_gmsh(const mio_format_info* pInfo) {
     if (!pInfo)
@@ -1604,6 +1624,8 @@ std::size_t capi_gmsh_count(const meshioplusplus::GmshInfo& rInfo, int section) 
     throw std::invalid_argument("meshio++: unknown gmsh side-channel section");
 }
 }  // namespace
+
+extern "C" {
 
 int64_t mio_gmsh_info_count(const mio_format_info* info, int32_t section) {
     return capi_guarded_count([&]() -> std::int64_t {
@@ -1647,6 +1669,8 @@ mio_status mio_gmsh_info_array(const mio_format_info* info, int32_t section, int
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// The NurbsInfo behind a handle, or a throw naming what it is instead.
@@ -1685,6 +1709,8 @@ static std::string capi_nurbs_bad_field(int Section, int Field) {
 }
 
 }  // namespace
+
+extern "C" {
 
 int64_t mio_nurbs_info_count(const mio_format_info* info, int32_t section) {
     return capi_guarded_count([&]() -> std::int64_t {
@@ -1777,6 +1803,8 @@ int64_t mio_nurbs_info_string(const mio_format_info* info, int32_t section, int6
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// The BrepInfo (and its index) behind a handle, or a throw naming what it is.
@@ -1867,6 +1895,8 @@ mio_status capi_brep_guarded(F&& f) {
 }  // extern "C++"
 
 }  // namespace
+
+extern "C" {
 
 int64_t mio_brep_info_count(const mio_format_info* info, int32_t section) {
     return capi_guarded_count([&]() -> std::int64_t {
@@ -2028,6 +2058,8 @@ int64_t mio_brep_info_string(const mio_format_info* info, int32_t section, int64
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// The MdpaInfo behind a handle, or a throw naming what it is instead.
@@ -2125,6 +2157,8 @@ mio_status capi_ids_out(const std::vector<std::int64_t>& rIds, const void** ppDa
 }
 
 }  // namespace
+
+extern "C" {
 
 int64_t mio_mdpa_info_count(const mio_format_info* info, int32_t section) {
     return capi_guarded_count([&]() -> std::int64_t {
@@ -2289,6 +2323,8 @@ mio_status mio_mdpa_info_data_array(const mio_format_info* info, int32_t section
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// The thread-local stack of open provenance scopes -- the exact twin of the
@@ -2303,6 +2339,8 @@ provenance_scope_stack() {
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_status mio_provenance_scope_begin(int mode) {
     return guarded([&]() -> mio_status {
@@ -2461,6 +2499,8 @@ mio_mesh* mio_clean(const mio_mesh* mesh, int weld, double atol, int remove_orph
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// 0-based id list -> a per-point pin mask, range-checked against `pMesh`'s
@@ -2562,6 +2602,8 @@ mio_mesh* capi_smooth(const mio_mesh* pMesh, const meshioplusplus::SmoothOptions
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_smooth(const mio_mesh* mesh, const char* method, int iterations, double lambda,
                      double mu, int fix_boundary, int preserve_features, double feature_angle,
@@ -2751,6 +2793,8 @@ void mio_adapt_volume_opts_init(mio_adapt_volume_opts* opts) {
     opts->smooth = 1;
 }
 
+}  // extern "C"
+
 namespace {
 
 /// The core options of a flat mio_adapt_volume_opts (NULL: the defaults).
@@ -2837,6 +2881,8 @@ void capi_adapt_volume_report(const meshioplusplus::AdaptVolumeResult& rR,
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_adapt_volume(const mio_mesh* mesh, const mio_adapt_volume_opts* opts,
                            mio_adapt_volume_report* report) {
@@ -3202,9 +3248,11 @@ int64_t mio_clip_warnings(char* buf, int64_t buflen) {
 static_assert(sizeof(mio_offset_report) == 64, "mio_offset_report layout");
 static_assert(offsetof(mio_offset_report, max_move) == 32, "mio_offset_report layout");
 
+}  // extern "C"
+
+namespace {
 // The shared tail of mio_offset_surface, mio_thicken and mio_hollow.
-static mio_mesh* capi_offset_done(meshioplusplus::OffsetSurfaceResult& rR,
-                                  mio_offset_report* pReport) {
+mio_mesh* capi_offset_done(meshioplusplus::OffsetSurfaceResult& rR, mio_offset_report* pReport) {
     for (const std::string& w : rR.mWarnings)
         capi_offset_warnings() += (capi_offset_warnings().empty() ? "" : "\n") + w;
     if (pReport) {
@@ -3218,6 +3266,9 @@ static mio_mesh* capi_offset_done(meshioplusplus::OffsetSurfaceResult& rR,
     }
     return new mio_mesh{std::move(rR.mMesh)};
 }
+}  // namespace
+
+extern "C" {
 
 mio_mesh* mio_offset_surface(const mio_mesh* mesh, double distance, int32_t smooth_iterations,
                              mio_offset_report* report) {
@@ -3370,10 +3421,16 @@ static_assert(sizeof(mio_fit_cad_iterate_report) == 96, "mio_fit_cad_iterate_rep
 static_assert(sizeof(mio_profile_feature) == 96, "mio_profile_feature layout");
 static_assert(sizeof(mio_profile_solid_report) == 64, "mio_profile_solid_report layout");
 
-static std::string& capi_profile_warnings() {
+}  // extern "C"
+
+namespace {
+std::string& capi_profile_warnings() {
     thread_local std::string last;
     return last;
 }
+}  // namespace
+
+extern "C" {
 
 void mio_profile_feature_init(mio_profile_feature* feature) {
     if (!feature)
@@ -3472,9 +3529,11 @@ void mio_constrain_primitives_opts_init(mio_constrain_primitives_opts* opts) {
     opts->min_fraction = -1.0;
 }
 
+}  // extern "C"
+
+namespace {
 // Triples (a, b, kind) as relations.
-static std::vector<meshioplusplus::PrimitiveRelation> capi_relations(const int64_t* pTriples,
-                                                                     int64_t N) {
+std::vector<meshioplusplus::PrimitiveRelation> capi_relations(const int64_t* pTriples, int64_t N) {
     std::vector<meshioplusplus::PrimitiveRelation> out;
     if (N < 0 || (N > 0 && !pTriples))
         throw std::invalid_argument("meshio++: constrain_primitives: a relation list is NULL");
@@ -3489,6 +3548,9 @@ static std::vector<meshioplusplus::PrimitiveRelation> capi_relations(const int64
     }
     return out;
 }
+}  // namespace
+
+extern "C" {
 
 mio_mesh* mio_constrain_primitives(const mio_mesh* mesh, const mio_constrain_primitives_opts* opts,
                                    mio_constrain_primitives_report* report) {
@@ -3573,9 +3635,11 @@ void mio_face_support_opts_init(mio_face_support_opts* opts) {
     opts->inferred_share = 0.1;
 }
 
+}  // extern "C"
+
+namespace {
 // The C options as FaceSupportOptions (NULL: the defaults).
-static meshioplusplus::FaceSupportOptions capi_face_support_options(
-    const mio_face_support_opts* pOpts) {
+meshioplusplus::FaceSupportOptions capi_face_support_options(const mio_face_support_opts* pOpts) {
     meshioplusplus::FaceSupportOptions o;
     if (pOpts) {
         o.mTolerance = pOpts->tolerance;
@@ -3586,6 +3650,9 @@ static meshioplusplus::FaceSupportOptions capi_face_support_options(
     }
     return o;
 }
+}  // namespace
+
+extern "C" {
 
 mio_mesh* mio_face_support(const mio_mesh* solid, const mio_mesh* scan,
                            const mio_face_support_opts* opts, mio_face_support_report* report) {
@@ -3866,6 +3933,8 @@ mio_mesh* mio_estimate_error(const mio_mesh* mesh, const char* array_name, const
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 /// Translate the flat option struct into the core's RemeshOptions -- the
@@ -3902,6 +3971,8 @@ mio_mesh* capi_remesh(const mio_mesh* pMesh, const meshioplusplus::RemeshOptions
 }
 
 }  // namespace
+
+extern "C" {
 
 static_assert(sizeof(mio_remesh_opts) == 120, "mio_remesh_opts grew outside its reserved tail");
 static_assert(sizeof(mio_remesh_report) == 72, "mio_remesh_report grew outside its reserved tail");
@@ -4349,6 +4420,8 @@ void mio_refine_opts_init(mio_refine_opts* opts) {
     opts->levels = 1;
 }
 
+}  // extern "C"
+
 namespace {
 
 /// Translate the flat option struct into the core's RefineOptions.
@@ -4383,6 +4456,8 @@ mio_refine_result* capi_refine(const mio_mesh* pMesh,
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_refine_result* mio_refine(const mio_mesh* mesh, int levels, int record_parent_ids) {
     return capi_guarded_null<mio_refine_result>([&]() -> mio_refine_result* {
@@ -4469,6 +4544,8 @@ mio_mesh* mio_tessellate(const mio_mesh* mesh, const mio_tessellate_opts* opts,
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 // The options of decimate and decimate_volume, from either the positional
@@ -4509,6 +4586,8 @@ mio_decimate_result* capi_decimate(const mio_mesh* pMesh,
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_decimate_result* mio_decimate(const mio_mesh* mesh, double target_ratio, int64_t target_faces,
                                   double max_error, const char* placement, int preserve_boundary,
@@ -4626,6 +4705,8 @@ void mio_decimate_result_free(mio_decimate_result* result) {
     delete result;
 }
 
+}  // extern "C"
+
 namespace {
 
 mio_decimate_volume_result* capi_decimate_volume(
@@ -4643,6 +4724,8 @@ mio_decimate_volume_result* capi_decimate_volume(
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_decimate_volume_result* mio_decimate_volume(const mio_mesh* mesh, double target_ratio,
                                                 int64_t target_cells, double max_error,
@@ -4742,6 +4825,8 @@ void mio_decimate_volume_result_free(mio_decimate_volume_result* result) {
     delete result;
 }
 
+}  // extern "C"
+
 namespace {
 
 // Shared option assembly for mio_partition / mio_partition_labels. NULL strings
@@ -4771,6 +4856,8 @@ static meshioplusplus::PartitionOptions partition_options_from_c(
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_partition_result* mio_partition(const mio_mesh* mesh, int nparts, const char* method,
                                     double imbalance, const char* mode, int seed, int record_ids,
@@ -4982,6 +5069,8 @@ static_assert(static_cast<int>(meshioplusplus::NanPolicy::Ignore) == MIO_NAN_IGN
 static_assert(static_cast<int>(meshioplusplus::NanPolicy::Replace) == MIO_NAN_REPLACE, "");
 static_assert(static_cast<int>(meshioplusplus::NanPolicy::Fail) == MIO_NAN_FAIL, "");
 
+}  // extern "C"
+
 namespace {
 
 /* Turn the (names, count) pair the ABI uses into a vector, rejecting a NULL
@@ -5014,6 +5103,8 @@ meshioplusplus::DataLocation data_location_of(mio_data_location loc) {
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_data_drop(const mio_mesh* mesh, mio_data_location location, const char* const* names,
                         int64_t count, int ignore_missing) {
@@ -5246,6 +5337,8 @@ int64_t mio_data_integrate_name(const mio_data_integrate* result, int64_t index,
     });
 }
 
+}  // extern "C"
+
 namespace {
 mio_status fill_field_integral_info(const meshioplusplus::FieldIntegralRegion& rRegion,
                                     mio_field_integral_info* out) {
@@ -5273,6 +5366,8 @@ mio_status fill_field_integral_component(const meshioplusplus::FieldIntegralRegi
     return MIO_OK;
 }
 }  // namespace
+
+extern "C" {
 
 mio_status mio_data_integrate_entry(const mio_data_integrate* result, int64_t index,
                                     mio_field_integral_info* out) {
@@ -5599,6 +5694,8 @@ mio_status mio_mesh_add_cell_block(mio_mesh* mesh, const char* cell_type, int64_
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 // Validate one CSR offsets array of `count + 1` entries spanning [0, total].
@@ -5640,6 +5737,8 @@ mio_status poly_check_nodes(const std::int64_t* pNodes, std::int64_t Count) {
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_status mio_mesh_add_polygon_block(mio_mesh* mesh, const char* cell_type, int64_t num_cells,
                                       const int64_t* row_offsets, const int64_t* nodes,
@@ -5777,6 +5876,8 @@ mio_status mio_mesh_cell_block_info(const mio_mesh* mesh, int64_t block, int64_t
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 // The one place a CellView is unrolled into flat CSR. Shared by
@@ -5811,6 +5912,8 @@ void poly_flatten(const meshioplusplus::Mesh::CellView& rView, mio_poly_conn& rO
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_status mio_mesh_cell_block_info_ex(const mio_mesh* mesh, int64_t block,
                                        mio_cell_block_info* out) {
@@ -5907,6 +6010,8 @@ mio_status mio_poly_conn_get_shape(const mio_poly_conn* poly, mio_poly_conn_shap
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 const int64_t* poly_array_out(const mio_poly_conn* pPoly, const std::vector<std::int64_t>& rVec,
@@ -5918,6 +6023,8 @@ const int64_t* poly_array_out(const mio_poly_conn* pPoly, const std::vector<std:
 }
 
 }  // namespace
+
+extern "C" {
 
 const int64_t* mio_poly_conn_nodes(const mio_poly_conn* poly, int64_t* count) {
     return capi_guarded_null<const int64_t>(
@@ -5944,6 +6051,8 @@ void mio_poly_conn_free(mio_poly_conn* poly) {
  * shape, implemented once below over a traits type per family. Names are
  * returned in ascending lexicographic order -- the uniform API's *DataNames()
  * guarantee, identical on every backend. */
+
+}  // extern "C"
 
 namespace {
 
@@ -6015,6 +6124,8 @@ mio_status capi_data_get(const mio_mesh* pMesh, const char* pName, const void** 
 }  // extern "C++"
 
 }  // namespace
+
+extern "C" {
 
 int64_t mio_mesh_num_point_data(const mio_mesh* mesh) {
     return capi_data_count<CapiPointDataTraits>(mesh);
@@ -6573,6 +6684,8 @@ void mio_pipeline_report_free(mio_pipeline_report* report) {
     delete report;
 }
 
+}  // extern "C"
+
 namespace {
 
 /// mio_sequence_opts -> SequenceInput, shared by the three open* entry points.
@@ -6620,6 +6733,8 @@ static const meshioplusplus::SequenceEntry& seq_entry(const mio_sequence* pSeq, 
 }
 
 }  // namespace
+
+extern "C" {
 
 void mio_sequence_opts_init(mio_sequence_opts* opts) {
     if (opts)
@@ -6812,6 +6927,8 @@ mio_status mio_sequence_pipeline_run_json(const char* json_text) {
 /* ------------------------------------------------------------------------- */
 /* Regular grids and signed distance                                         */
 /* ------------------------------------------------------------------------- */
+
+}  // extern "C"
 
 namespace {
 
@@ -7118,6 +7235,8 @@ void capi_fill_quality(const meshioplusplus::SurfaceQuality& rQuality, mio_surfa
 
 }  // namespace
 
+extern "C" {
+
 void mio_sdf_opts_init(mio_sdf_opts* opts) {
     if (!opts)
         return;
@@ -7298,6 +7417,8 @@ mio_mesh* mio_grid(const int64_t dims[3], const double origin[3], const double s
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 // The spelling of a generator's cell type, or its default when the options leave
@@ -7351,6 +7472,8 @@ mio_mesh* capi_gen_build(const mio_gen_opts* pOpts, F&& build) {
 }  // extern "C++"
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_rectangle(const mio_gen_opts* opts) {
     return capi_gen_build(opts, [](const mio_gen_opts& o) {
@@ -7479,6 +7602,8 @@ mio_mesh* mio_honeycomb(const mio_gen_opts* opts) {
     });
 }
 
+}  // extern "C"
+
 namespace {
 
 void capi_gen_linear_only(const mio_gen_opts& rOpts, const char* pShape) {
@@ -7511,6 +7636,8 @@ static std::string capi_gen_solid_cell(const mio_gen_opts& rOpts, const char* pS
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_line(const mio_gen_opts* opts) {
     return capi_gen_build(opts, [](const mio_gen_opts& o) {
@@ -8812,11 +8939,15 @@ mio_mesh* mio_reconstruct_surface(const mio_mesh* mesh, const mio_reconstruct_su
 
 // --- field-aligned quad remeshing (roadmap 7.7.3) -----------------------------
 
+}  // extern "C"
+
 namespace {
 // Defined with the tetrahedral meshers' names below: a name kept for the
 // library's lifetime.
 const char* capi_tet_name(const std::string& rName);
 }  // namespace
+
+extern "C" {
 
 static_assert(sizeof(mio_remesh_quads_opts) == 80,
               "mio_remesh_quads_opts grew outside its reserved tail");
@@ -8907,6 +9038,8 @@ void mio_cut_opts_init(mio_cut_opts* opts) {
     opts->record_parent_ids = d.mRecordParentIds ? 1 : 0;
 }
 
+}  // extern "C"
+
 namespace {
 // C API parameter names mirror the header
 // NOLINTNEXTLINE(readability-identifier-naming)
@@ -8945,6 +9078,8 @@ static meshioplusplus::CutOptions capi_cut_options(const mio_cut_opts* opts) {
     return options;
 }
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_cut_level_set(const mio_mesh* mesh, const mio_cut_opts* opts,
                             mio_cut_report* report) {
@@ -9651,6 +9786,8 @@ void mio_refine_patches_opts_init(mio_refine_patches_opts* opts) {
     opts->prefix = nullptr;  // "patch"
 }
 
+}  // extern "C"
+
 namespace {
 
 // The C refine options as the C++ ones; a NULL or "" prefix keeps "patch".
@@ -9674,6 +9811,8 @@ static meshioplusplus::RefinePatchesOptions capi_refine_patches_options(
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_mesh* mio_refine_patches(const mio_mesh* mesh, const mio_refine_patches_opts* opts,
                              mio_refine_patches_report* report) {
@@ -10455,6 +10594,8 @@ static_assert(offsetof(mio_project_to_cad_report, max_move) == 56,
 static_assert(offsetof(mio_project_to_cad_report, num_on_curves) == 64,
               "mio_project_to_cad_report layout");
 
+}  // extern "C"
+
 namespace {
 
 static std::vector<std::int64_t>& capi_project_to_cad_outside() {
@@ -10463,6 +10604,8 @@ static std::vector<std::int64_t>& capi_project_to_cad_outside() {
 }
 
 }  // namespace
+
+extern "C" {
 
 void mio_project_to_cad_opts_init(mio_project_to_cad_opts* opts) {
     if (!opts)
@@ -11005,6 +11148,8 @@ static_assert(static_cast<int>(meshioplusplus::TetrahedralizeBackend::Netgen) ==
                       MIO_TETRAHEDRALIZE_BACKEND_NAMED,
               "mio_tetrahedralize_backend drifted from TetrahedralizeBackend");
 
+}  // extern "C"
+
 namespace {
 
 // A backend name kept for the library's lifetime, for the `const char*` the
@@ -11019,6 +11164,8 @@ const char* capi_tet_name(const std::string& rName) {
 }
 
 }  // namespace
+
+extern "C" {
 
 int64_t mio_tet_mesher_count(void) {
     return capi_guarded_count([]() -> int64_t {
@@ -12443,6 +12590,8 @@ static_assert(sizeof(mio_render_opts) == 432, "mio_render_opts grew outside its 
 static_assert(sizeof(mio_text_opts) == 96, "mio_text_opts grew outside its reserved tail");
 static_assert(sizeof(mio_snapshot_opts) == 72, "mio_snapshot_opts grew outside its reserved tail");
 
+}  // extern "C"
+
 namespace {
 
 meshioplusplus::RenderColor render_color(std::uint32_t Rgba) {
@@ -12626,6 +12775,8 @@ static const meshioplusplus::Frame& frame_of(const mio_frame* pFrame) {
 }
 
 }  // namespace
+
+extern "C" {
 
 void mio_render_opts_init(mio_render_opts* opts) {
     if (!opts)
@@ -13013,6 +13164,8 @@ int64_t mio_mass_report_count(const mio_mass_report* report) {
     });
 }
 
+}  // extern "C"
+
 namespace {
 static const meshioplusplus::MassProperties& capi_mass_entry(const mio_mass_report* pReport,
                                                              int64_t Index) {
@@ -13023,6 +13176,8 @@ static const meshioplusplus::MassProperties& capi_mass_entry(const mio_mass_repo
                       : pReport->mReport.mRegions[static_cast<std::size_t>(Index - 1)];
 }
 }  // namespace
+
+extern "C" {
 
 mio_status mio_mass_report_entry(const mio_mass_report* report, int64_t index,
                                  mio_mass_entry* out) {
@@ -13088,6 +13243,8 @@ void mio_locate_points_opts_init(mio_locate_points_opts* opts) {
     opts->tolerance = 1e-12;
 }
 
+}  // extern "C"
+
 namespace {
 
 // A nearest-hit CastRaysResult into the optional flat outputs of mio_cast_rays.
@@ -13111,6 +13268,8 @@ void capi_cast_rays_out(const meshioplusplus::CastRaysResult& rR, int32_t* hit, 
 }
 
 }  // namespace
+
+extern "C" {
 
 mio_status mio_cast_rays(const mio_mesh* mesh, const double* origins, int64_t num_rays,
                          const double* directions, int64_t num_directions,
@@ -13301,12 +13460,16 @@ static_assert(sizeof(mio_filter_points_opts) == 80,
 static_assert(offsetof(mio_filter_points_opts, reserved) == 56,
               "mio_filter_points_opts: the reserved tail moved");
 
+}  // extern "C"
+
 namespace {
 static std::string& capi_filter_points_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
 }  // namespace
+
+extern "C" {
 
 void mio_filter_points_opts_init(mio_filter_points_opts* opts) {
     if (!opts)
@@ -13362,12 +13525,16 @@ static_assert(sizeof(mio_subsample_points_opts) == 120,
 static_assert(offsetof(mio_subsample_points_opts, reserved) == 96,
               "mio_subsample_points_opts: the reserved tail moved");
 
+}  // extern "C"
+
 namespace {
 static std::string& capi_subsample_points_warnings() {
     thread_local std::string warnings;
     return warnings;
 }
 }  // namespace
+
+extern "C" {
 
 void mio_subsample_points_opts_init(mio_subsample_points_opts* opts) {
     if (!opts)
@@ -13420,6 +13587,8 @@ static_assert(sizeof(mio_subdivide_surface_opts) == 64,
 static_assert(offsetof(mio_subdivide_surface_opts, reserved) == 32,
               "mio_subdivide_surface_opts: the reserved tail moved");
 
+}  // extern "C"
+
 namespace {
 static std::string& capi_subdivide_surface_warnings() {
     thread_local std::string warnings;
@@ -13435,6 +13604,8 @@ void capi_join_warnings(std::string& rOut, const std::vector<std::string>& rWarn
         rOut += (rOut.empty() ? "" : "\n") + r_w;
 }
 }  // namespace
+
+extern "C" {
 
 void mio_subdivide_surface_opts_init(mio_subdivide_surface_opts* opts) {
     if (!opts)

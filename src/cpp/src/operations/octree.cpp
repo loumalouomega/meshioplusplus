@@ -839,11 +839,11 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
             out.mDist = NDArray::Uninit(DType::Float64, {rParents.size()});
         for (std::size_t i = 0; i < rParents.size(); ++i) {
             const std::size_t n = rParents[i];
-            out.mLevel.As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
-            out.mCut.As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
-            out.mLeaf.As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
+            out.mLevel.template As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
+            out.mCut.template As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
+            out.mLeaf.template As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
             if (rOptions.mAttachDistance)
-                out.mDist.As<double>()[i] = distance[kept[n]];
+                out.mDist.template As<double>()[i] = distance[kept[n]];
         }
         return out;
     };

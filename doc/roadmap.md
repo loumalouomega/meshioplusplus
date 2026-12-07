@@ -362,15 +362,7 @@ The CAD corpus ([benchmarks](./benchmarks.md#cad-corpus), `tools/cad_corpus.py`)
 
 ### 3.5 Clang-Tidy beyond includes
 
-The checked set is enabled, baselined in `tools/tidy/*.json` and gated on changed lines (`tidy-diff`) and on `master` (`tidy-report`; see [static analysis](./static_analysis.md#clang-tidy)). Remaining: **3.5.1** pay down the per-family baselines (`tools/tidy/*.json`), **3.5.2** add NATIVE and KRATOS baselines, and **3.5.3** mark `tidy-diff` as a required check in repository branch-protection settings. **S–M**
-
-### 3.6 Compiler warnings
-
-GCC and Clang builds are clean under `-Werror`, and `warnings-msvc` passes in `ci.yml`. Remaining: promote MSVC consumer/header checks to `/W4 /WX` once clean. **S**
-
-### 3.9 More sanitizers and hardened runs
-
-`cpp-tsan`, `cpp-hardened`, and `python-asan` are green in `ci.yml`. Remaining: **3.9.4** add an advisory MemorySanitizer leg on `meshioplusplus_fuzz_read` for non-library formats. **S–M**
+The checked set is enabled, baselined in `tools/tidy/*.json` and gated on changed lines (`tidy-diff`) and on `master` (`tidy-report`; see [static analysis](./static_analysis.md#clang-tidy)). `tools/tidy/misc.json` is at zero findings. Remaining: **3.5.1** pay down the remaining per-family baselines (`cert`, `bugprone`, `performance`, `cppcoreguidelines`, `modernize`, `readability`), **3.5.2** add NATIVE and KRATOS baselines, and **3.5.3** mark `tidy-diff` as a required check in repository branch-protection settings. **S–M**
 
 ### 3.10 More analyzers, triaged once
 
@@ -379,15 +371,15 @@ GCC and Clang builds are clean under `-Werror`, and `warnings-msvc` passes in `c
 ### 3.11 Coverage and test depth
 
 - **3.11.4 Examples that run.** Python notebooks run in `notebooks.yml`. Remaining: C++, Julia, R and Octave notebooks, and `pytest --codeblocks README.md doc/` in CI. **S–M**
-- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** Confirm >80% line coverage across the six targeted files (`_abaqus.py`, `_vtkhdf.py`, `external_mesher`, `measure`, `pipeline`, `_vtx.py`) in SonarCloud's `component_tree`, and exercise `_vtx.py` directly where `_core` masks it. **S**
+- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** Direct in-process `_vtx.py` tests (`tests/python/test_vtx_python_twin.py`) are landed so `_vtx.py` is exercised even when `_core` carries ADIOS2. Remaining: confirm >80% line coverage across the six targeted files (`_abaqus.py`, `_vtkhdf.py`, `external_mesher`, `measure`, `pipeline`, `_vtx.py`) in SonarCloud's `component_tree`. **S**
 
 ### 3.14 Supply chain
 
-`SECURITY.md`, Dependabot, SHA-pinned actions, `scorecard.yml`, weekly `deps-pins-check`, build provenance attestation (`actions/attest-build-provenance`), and CycloneDX SBOMs (`tools/gen_sbom.py`) are landed. Remaining: **3.14.7** `REUSE.toml`, `LICENSES/`, and SPDX headers in installed headers (riding a release that already has an ABI review). **S**
+`SECURITY.md`, Dependabot, SHA-pinned actions, `scorecard.yml`, weekly `deps-pins-check`, build provenance attestation (`actions/attest-build-provenance`), CycloneDX SBOMs (`tools/gen_sbom.py`), `REUSE.toml`, and `LICENSES/` (`MIT.txt`, `BSD-2-Clause-Views.txt`) are landed. Remaining: **3.14.7** per-file SPDX headers in installed headers (riding a release that already has an ABI review). **S**
 
 ### 3.15 The platform matrix
 
-- **3.15.1 Free-threaded CPython.** `py::mod_gil_not_used()`, `cp313t-*`/`cp314t-*` wheel targets, and registry/cache locks are landed. Remaining: confirm the first `cp313t`/`cp314t` release wheel build and add a `3.14t` leg to `ci.yml`'s `test` matrix. **S**
+- **3.15.1 Free-threaded CPython.** `py::mod_gil_not_used()`, `cp313t-*`/`cp314t-*` wheel targets, registry/cache locks, and the `3.14t` leg in `ci.yml`'s `test` matrix (with `not sys._is_gil_enabled()`) are landed. Remaining: confirm the first `cp313t`/`cp314t` release wheel build. **S**
 - **3.15.2 musllinux.** Drop `*-musllinux*` from `CIBW_SKIP` for the base wheel once `build/build-permissive-libs.sh` is verified under musl. **S–M**
 - **3.15.3 Big-endian.** Weekly `s390x-big-endian` QEMU job landed in `weekly_quality.yml`; confirm the first run and list any endianness findings in §1. **S**
 
@@ -397,17 +389,12 @@ GCC and Clang builds are clean under `-Werror`, and `warnings-msvc` passes in `c
 
 ### 3.17 Build ergonomics
 
-- **3.17.1 CMake presets.** `CMakePresets.json` and `build/configure.sh --preset` are landed; remaining: migrate CI configure lines to presets gradually. **S**
-- **3.17.3 Compile time.** `-ftime-trace` profile with ClangBuildAnalyzer, splitting `_core.cpp` and `js_bindings.cpp` (paired with 3.24), precompiled headers for `meshioplusplus_tests`, and a `CMAKE_UNITY_BUILD=ON` check. **M**
-- **3.17.4 Hardening the released binaries.** `MESHIOPLUSPLUS_HARDENING=ON` is enabled in `cli.yml` and `wheels.yml`; remaining: record its measured delta on the instruction-count gate in [benchmarks](./benchmarks.md). **S**
-
-### 3.19 Index and identifier widths
-
-- **3.19.4 Narrowing warnings.** Triage the `narrowing` CI job's `-Wshorten-64-to-32` count across the core to zero unexplained findings. **S**
+- **3.17.1 CMake presets.** `CMakePresets.json` (including `msan`), `build/configure.sh --preset`, and the `cpp-sanitize`, `cpp-tsan` and `fuzz-msan` CI jobs use presets; remaining: migrate remaining CI configure lines gradually. **S**
+- **3.17.3 Compile time.** Optional precompiled headers (`MESHIOPLUSPLUS_USE_PCH`) are landed for `meshioplusplus_tests`. Remaining: `-ftime-trace` profile with ClangBuildAnalyzer, splitting `_core.cpp` and `js_bindings.cpp` (paired with 3.24), and a `CMAKE_UNITY_BUILD=ON` check. **M**
 
 ### 3.22 The `kahip` 3.27 wheel crashes on import {#kahip-327}
 
-The `kahip` PyPI wheel 3.27 dies with `Illegal instruction` (`SIGILL`) on import on GitHub-hosted runners (`pyproject.toml` and `ci.yml` pin `kahip<3.27`). Check what 3.27 was built for, report it upstream, and lift the bound once a release imports on the runners. **S**
+The `kahip` PyPI wheel 3.27 dies with `Illegal instruction` (`SIGILL`) on import on GitHub-hosted runners (`pyproject.toml` and `ci.yml` pin `kahip<3.27`). Disassembly of `kahip-3.27-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl` (`kahip.cpython-312-x86_64-linux-gnu.so`) shows AVX-512 instructions (`zmm0`–`zmm15`, `vmovdqu32`/`vmovdqu64`), which fault on runners without AVX-512. Remaining: report upstream and lift the bound once a baseline-x86-64 wheel ships. **S**
 
 ### 3.23 clice beside clang-tidy {#clice}
 
@@ -1008,7 +995,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Depth before breadth in what is new, smallest first: what CGNS's structured read left open (2.3.1.2), Exodus assemblies from a SEACAS file and in the flat bindings (2.3.2.4), the EnSight measured binary check (2.3.3.5) and MOAB's sets written back (2.3.10.2). Of 2.4, the checks against files the tools wrote (2.4.2, 2.4.3, 2.4.5, 2.4.9) come first; Fluent's `.dat` check and CFF case files (2.4.1) and the decoder-bound E57, LAZ and NanoVDB (2.4.6, 2.4.7) follow.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The dataset manager's thumbnails (4.6) can run beside them. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — remaining items: MSVC `/W4 /WX` consumer/header checks (3.6), advisory MSan on `meshioplusplus_fuzz_read` (3.9.4), CodeQL branch-protection promotion (3.10), SonarCloud hotspot coverage confirmation (3.11.5), `REUSE.toml` / SPDX headers (3.14.7), Clang-Tidy baseline paydown and `tidy-diff` gate promotion (3.5), structural decomposition of the complexity monoliths (3.24, paired with 3.17.3), and the free-threaded `3.14t` test leg (3.15.1).
+4. **Quality and tooling ([§3](#quality-of-implementation))** — remaining items: CodeQL branch-protection promotion (3.10), SonarCloud hotspot coverage confirmation (3.11.5), per-file SPDX headers in installed headers (3.14.7), Clang-Tidy baseline paydown and `tidy-diff` gate promotion (3.5), structural decomposition of the complexity monoliths (3.24, paired with 3.17.3), and confirming the first `cp313t`/`cp314t` release wheel build (3.15.1).
 5. **Performance ([§5](#performance))** — the wheels' two checks (5.2), the 64-bit WebAssembly build with the caching re-measurement (5.13), and (on profile) the HDF5 lock split (5.8.2); streaming writers (5.16) sit with large-data work.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
 7. **Bindings and front ends** — Rust (4.2) with the C-header parity guard, which Julia and R gain from too; then .NET (4.11). Zero-copy Arrow C Data Interface (4.20) serves Python, C, C++, R, Julia and Rust at once. The Jupyter widget (4.12) and the VS Code preview (4.13) share the viewer's build and the rebuild of its embedded page (7.3). Interop phases 2 and 3 (4.3, 4.10) are days each.

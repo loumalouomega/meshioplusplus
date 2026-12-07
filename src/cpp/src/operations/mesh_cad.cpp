@@ -3024,11 +3024,11 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
                 for (Vec2& r_c : corner_uv)
                     r_c = pl.pDisc->Locate(r_c).mUv;
                 xs = surface_at(uv);
-                const Vec3& p0 = pos(tri[0]);
-                const Vec3& p1 = pos(tri[1]);
-                const Vec3& p2 = pos(tri[2]);
-                const Vec3 a{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
-                const Vec3 b{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+                const Vec3& pt0 = pos(tri[0]);
+                const Vec3& pt1 = pos(tri[1]);
+                const Vec3& pt2 = pos(tri[2]);
+                const Vec3 a{pt1[0] - pt0[0], pt1[1] - pt0[1], pt1[2] - pt0[2]};
+                const Vec3 b{pt2[0] - pt0[0], pt2[1] - pt0[1], pt2[2] - pt0[2]};
                 nrm = detail::MathUtils::Cross(a, b);
             } else {
                 Vec3 su{}, sv{};
@@ -5324,11 +5324,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
             tri_face.push_back(static_cast<std::int64_t>(owner));
             if (order == 1)
                 continue;
-            std::array<std::int64_t, 10> el{};
-            el.fill(-1);
+            std::array<std::int64_t, 10> elem{};
+            elem.fill(-1);
             std::size_t inner_slot = 0;
             for (; inner_slot < 3; ++inner_slot)
-                el[inner_slot] = tri[inner_slot];
+                elem[inner_slot] = tri[inner_slot];
             for (std::size_t k = 0; k < 3; ++k) {
                 const McadFace::CurvedEdge& r_c = r_f.mCurvedEdges[t][k];
                 std::array<std::int64_t, 2> ids{-1, -1};
@@ -5349,11 +5349,11 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                             high_base[f] + r_c.mNodes[static_cast<std::size_t>(j)];
                 }
                 for (int j = 0; j + 1 < order; ++j)
-                    el[inner_slot++] = ids[static_cast<std::size_t>(j)];
+                    elem[inner_slot++] = ids[static_cast<std::size_t>(j)];
             }
             if (order == 3)
-                el[inner_slot] = high_base[f] + r_f.mCurvedCentre[t];
-            curved.push_back(el);
+                elem[inner_slot] = high_base[f] + r_f.mCurvedCentre[t];
+            curved.push_back(elem);
             curved_normal.push_back(r_f.mCurvedNormal[t]);
             // The face whose surface holds it: a merged pair's triangle
             // (6.5.2) its own face's.

@@ -478,7 +478,7 @@ int load_plugins(const std::string& rPaths) noexcept {
     return loaded;
 }
 
-static void register_compiled_in_providers() noexcept {
+void register_compiled_in_providers() noexcept {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     // A slot's builtin goes in once, and never over a provider already there.

@@ -1,19 +1,2 @@
 {"schema_version":1,"family":"misc","diagnostics":[
-{"file":"bindings/c/c_api.cpp","line":438,"check":"misc-unused-using-decls","message":"using decl 'Mesh' is unused"},
-{"file":"bindings/c/c_api.cpp","line":3181,"check":"misc-use-anonymous-namespace","message":"function 'capi_offset_done' declared 'static', move to anonymous namespace instead"},
-{"file":"bindings/c/c_api.cpp","line":3348,"check":"misc-use-anonymous-namespace","message":"function 'capi_profile_warnings' declared 'static', move to anonymous namespace instead"},
-{"file":"bindings/c/c_api.cpp","line":3451,"check":"misc-use-anonymous-namespace","message":"function 'capi_relations' declared 'static', move to anonymous namespace instead"},
-{"file":"bindings/c/c_api.cpp","line":3552,"check":"misc-use-anonymous-namespace","message":"function 'capi_face_support_options' declared 'static', move to anonymous namespace instead"},
-{"file":"src/cpp/src/detail/iga_kernels.hpp","line":130,"check":"misc-confusable-identifiers","message":"'l' is confusable with 'I'"},
-{"file":"src/cpp/src/detail/lsq_fit.cpp","line":163,"check":"misc-confusable-identifiers","message":"'m' is confusable with 'rn'"},
-{"file":"src/cpp/src/formats/ensight.cpp","line":1123,"check":"misc-redundant-expression","message":"expression is redundant"},
-{"file":"src/cpp/src/formats/gmsh.cpp","line":2092,"check":"misc-use-anonymous-namespace","message":"function 'gmsh_read_impl' declared 'static', move to anonymous namespace instead"},
-{"file":"src/cpp/src/formats/vtkhdf.cpp","line":66,"check":"misc-unused-using-decls","message":"using decl 'read_int' is unused"},
-{"file":"src/cpp/src/operations/data_integrate.cpp","line":91,"check":"misc-use-anonymous-namespace","message":"function 'dint_core' declared 'static', move to anonymous namespace instead"},
-{"file":"src/cpp/src/operations/denoise_surface.cpp","line":367,"check":"misc-confusable-identifiers","message":"'fl' is confusable with 'f1'"},
-{"file":"src/cpp/src/operations/fit_cad.cpp","line":1694,"check":"misc-use-anonymous-namespace","message":"function 'fit_cad_build' declared 'static', move to anonymous namespace instead"},
-{"file":"src/cpp/src/operations/measure.cpp","line":487,"check":"misc-confusable-identifiers","message":"'p1' is confusable with 'pl'"},
-{"file":"src/cpp/src/operations/mesh_cad.cpp","line":3028,"check":"misc-confusable-identifiers","message":"'p1' is confusable with 'pl'"},
-{"file":"src/cpp/src/operations/mesh_cad.cpp","line":5327,"check":"misc-confusable-identifiers","message":"'el' is confusable with 'e1'"},
-{"file":"src/cpp/src/providers.cpp","line":481,"check":"misc-use-anonymous-namespace","message":"function 'register_compiled_in_providers' declared 'static', move to anonymous namespace instead"}
 ]}

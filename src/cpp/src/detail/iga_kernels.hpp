@@ -127,15 +127,15 @@ inline void iga_refine_line(int P, const std::vector<double>& rU, const double* 
         }
         for (std::size_t c = 0; c < C; ++c)
             row(rQw, k - p - 1)[c] = row(rQw, k - p)[c];
-        for (I l = 1; l <= p; ++l) {
-            const I ind = k - p + l;
-            double alfa = rUbar[static_cast<std::size_t>(k + l)] - xj;
+        for (I idx = 1; idx <= p; ++idx) {
+            const I ind = k - p + idx;
+            double alfa = rUbar[static_cast<std::size_t>(k + idx)] - xj;
             if (std::fabs(alfa) == 0.0) {
                 for (std::size_t c = 0; c < C; ++c)
                     row(rQw, ind - 1)[c] = row(rQw, ind)[c];
             } else {
-                alfa = alfa / (rUbar[static_cast<std::size_t>(k + l)] -
-                               rU[static_cast<std::size_t>(i - p + l)]);
+                alfa = alfa / (rUbar[static_cast<std::size_t>(k + idx)] -
+                               rU[static_cast<std::size_t>(i - p + idx)]);
                 for (std::size_t c = 0; c < C; ++c)
                     row(rQw, ind - 1)[c] =
                         alfa * row(rQw, ind - 1)[c] + (1.0 - alfa) * row(rQw, ind)[c];
