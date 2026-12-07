@@ -2640,7 +2640,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         m.def(
             name,
             [fn](const std::string& path, py::object py_mesh, bool binary) {
-                const auto mesh = meshioplusplus_py::mesh_from_py(py_mesh, /*allow_ragged=*/false);
+                meshioplusplus_py::PyMeshRefs refs;
+                const auto mesh = meshioplusplus_py::py_to_mesh(py_mesh, refs);
                 core_nogil([&] { fn(path, mesh, binary); });
             },
             py::arg("path"), py::arg("mesh"), py::arg("binary") = true);
@@ -9494,8 +9495,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         .def(
             "write",
             [](meshioplusplus::SelafinSeriesWriter& self, double time, py::object pymesh) {
-                const auto mesh =
-                    meshioplusplus_py::mesh_from_py(pymesh, /*allow_ragged=*/false);
+                meshioplusplus_py::PyMeshRefs refs;
+                const auto mesh = meshioplusplus_py::py_to_mesh(pymesh, refs);
                 core_nogil([&] { self.Write(time, mesh); });
             },
             py::arg("time"), py::arg("mesh"))
