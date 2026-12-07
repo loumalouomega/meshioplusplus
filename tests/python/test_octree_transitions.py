@@ -409,13 +409,19 @@ def test_templates_inside_fill_names_no_missing_node():
 
     import meshioplusplus as mp
 
-    path = os.path.join(os.path.dirname(__file__), "..", "..", "example", "data", "Bunny.stl")
+    path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "example", "data", "Bunny.stl"
+    )
     if not os.path.exists(path):
         pytest.skip("example/data/Bunny.stl not available")
     skin = mp.read(path)
     for transition in ("polyhedra", "templates"):
         tree = mp.octree(
-            skin, transition=transition, max_level=6, fill="inside", padding_relative=0.02
+            skin,
+            transition=transition,
+            max_level=6,
+            fill="inside",
+            padding_relative=0.02,
         )
         for cb in tree.cells:
             if cb.type != "polyhedron":
