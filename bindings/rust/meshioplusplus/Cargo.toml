@@ -5,7 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -15,5 +14,5 @@ ndarray = ["dep:ndarray"]
 vendored = ["meshioplusplus-sys/vendored"]
 
 [dependencies]
-meshioplusplus-sys = { version = "20.2.0", path = "../meshioplusplus-sys" }
+meshioplusplus-sys = { version = "21.0.0", path = "../meshioplusplus-sys" }
 ndarray = { version = "0.16", optional = true }

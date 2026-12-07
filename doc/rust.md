@@ -1,0 +1,109 @@
+# Rust
+
+meshio++ ships a Rust workspace under [`bindings/rust/`](https://github.com/loumalouomega/meshioplusplus/tree/master/bindings/rust) layered on the [C API](/c_api), consisting of two MIT-licensed crates: `meshioplusplus-sys` (raw FFI bindings generated with `bindgen` from `meshioplusplus.h`) and `meshioplusplus` (safe, idiomatic Rust wrappers).
+
+```rust
+use meshioplusplus::{ops, read, write, Result};
+
+fn main() -> Result<()> {
+    let mesh = read("bracket.msh", None)?;
+    let surface = ops::extract_surface(&mesh, true)?;
+    write("bracket_surface.vtu", &surface, None)?;
+    Ok(())
+}
+```
+
+## Building and installing
+
+By default, `meshioplusplus-sys` links against an **installed** C library (`libmeshioplusplus`); no C++ is compiled during `cargo build`:
+
+```sh
+./build/configure.sh --c-api --build
+cmake --install build/cpp-release --prefix /opt/meshioplusplus
+```
+
+`meshioplusplus-sys`'s `build.rs` locates the headers and library in this order:
+
+1. `MESHIOPLUSPLUS_DIR` or `MESHIOPLUSPLUS_HOME` pointing at the CMake install prefix (`<prefix>/include/meshioplusplus/meshioplusplus.h` and `<prefix>/lib`).
+2. `pkg-config` (`meshioplusplus.pc`, installed under `<prefix>/lib/pkgconfig`).
+3. If neither is found, `build.rs` panics with a message naming the `build/configure.sh --c-api --build` and `cmake --install` commands.
+
+At runtime, ensure the dynamic loader can find `libmeshioplusplus` (for example `LD_LIBRARY_PATH=/opt/meshioplusplus/lib` on Linux, `DYLD_LIBRARY_PATH` on macOS, or `PATH` on Windows):
+
+```sh
+MESHIOPLUSPLUS_DIR=/opt/meshioplusplus \
+LD_LIBRARY_PATH=/opt/meshioplusplus/lib \
+cargo test --manifest-path bindings/rust/Cargo.toml
+```
+
+`bindgen` requires `libclang` (`libclang-dev` on Debian/Ubuntu, Xcode Command Line Tools on macOS, or LLVM on Windows). On Windows, `build.rs` passes `-DMIO_SHARED` to `bindgen` automatically so `MIO_API` expands to `__declspec(dllimport)`.
+
+### Crate features
+
+- `ndarray` — enables zero-copy `ndarray::ArrayView2` accessors (`Mesh::points_array`, `Mesh::cell_block_array`) on `meshioplusplus`.
+- `vendored` — builds `libmeshioplusplus` from the repository tree with the `cmake` crate (C API only, with optional HDF5, netCDF, and OpenCASCADE disabled).
+
+## Array layout and 0-based indexing
+
+Rust slices and `ndarray` arrays are **row-major** and **0-based**, matching the C API directly with no transposition or index shifting:
+
+- `Mesh::points_f64(&self)` returns a flat `&[f64]` of length `num_points * point_dim` (row `i`, coordinate `d` at `i * dim + d`); with `--features ndarray`, `Mesh::points_array(&self)` returns `ArrayView2<'_, f64>` of shape `(num_points, point_dim)`.
+- `Mesh::cell_block_conn_i64(&self, block)` returns a flat `&[i64]` of length `num_cells * nodes_per_cell` with 0-based point indices; `Mesh::cell_block_array(&self, block)` returns `ArrayView2<'_, i64>`.
+- `Mesh::point_data(&self, name)` and `Mesh::cell_data(&self, name, block)` return an `ArrayRef<'_>` carrying the C dtype, shape, and typed zero-copy slice accessors (`as_f64`, `as_f32`, `as_i64`, `as_i32`, `as_u8`, etc.).
+
+## The borrow window
+
+The C API guarantees that pointers returned by `mio_mesh_get_*` stay valid until the next **mutating** `mio_mesh_*` call on that mesh, or until the mesh is freed; read-only getters never invalidate them. In Rust, this contract is enforced at **compile time** by the borrow checker:
+
+```rust
+let mut mesh = Mesh::new()?;
+mesh.set_points_f64(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0], 3)?;
+
+{
+    let pts: &[f64] = mesh.points_f64()?; // borrows `&mesh`
+    assert_eq!(pts[3], 1.0);
+} // borrow ends here
+
+mesh.set_field_string("note", "ok")?; // takes `&mut mesh`
+```
+
+Holding a borrowed slice or `ArrayRef<'_>` across any `&mut self` call is a compile error rather than a dangling pointer at runtime.
+
+## Memory management
+
+Every owning handle (`Mesh`, `ReadMetadata`, `FormatInfo`, `SurfaceQuery`, `XdmfSeriesWriter`, `ExodusSeriesWriter`, `Sequence`, `ProvenanceScope`) wraps its opaque C pointer and releases it automatically in `Drop`. Option structs (`ReadOptions`, `WriteOptions`, and operation option builders) are always initialized through the C API's `*_opts_init` functions so reserved ABI tails stay zeroed.
+
+## Error handling
+
+Fallible functions return `meshioplusplus::Result<T>`, where `Error` carries both the numeric `mio_status` code and the thread-local diagnostic message from `mio_last_error()` (implementing `std::fmt::Display` and `std::error::Error`):
+
+```rust
+let err = meshioplusplus::read("/nonexistent.vtu", None).unwrap_err();
+eprintln!("{err}"); // includes status code and mio_last_error() detail
+```
+
+## Named regions, series, and queries
+
+- **Regions:** `Mesh::add_region`, `Mesh::regions`, and `Mesh::remove_region` wrap point, cell, and side regions with their dimension, tag, and 0-based entries.
+- **Selective reads and metadata:** `ReadMetadata::open` inspects counts, bounds, and arrays without loading coordinates; `ReadOptions` and `WriteOptions` configure binary encoding, compression, time steps, and selective array/block reads via `read_ex` and `write_ex`.
+- **Transient series:** `XdmfSeriesWriter` and `ExodusSeriesWriter` write fixed-grid time series (`write_points_cells`, `write_data`, `finalize`), and `Sequence::open` reads multi-file or multi-step sequences.
+- **Spatial queries:** `SurfaceQuery::new` builds a reusable BVH over a triangulated surface for `closest_points` and `cast_rays`.
+- **Operations:** the `meshioplusplus::ops` module wraps core mesh generation and operations (`grid`, `stats`, `extract_surface`, `attach_quality`, `clean`, `merge`, `diff`, `refine`, `reorder`, `partition`, `clip`, `slice`, `split`).
+
+## Documented gaps and raw FFI escape hatch
+
+`meshioplusplus-sys` exposes the **entire** `mio_*` C API (`allowlist_function("mio_.*")`, `allowlist_type("mio_.*")`, `allowlist_var("MIO_.*")`, plus `pub const fn version_at_least` for the `MIO_VERSION_AT_LEAST` macro). Any C API function not yet given a high-level wrapper in `meshioplusplus` can be called directly through `meshioplusplus::sys::*`.
+
+`tests/python/test_binding_parity.py` parses `bindings/c/include/meshioplusplus/meshioplusplus.h` and checks that every `MIO_API` `mio_*` function is either wrapped or explicitly recorded in `tests/python/binding_parity_exemptions.json` across Julia, R, and Rust.
+
+## Tests
+
+With the C API installed into `<prefix>`:
+
+```sh
+export MESHIOPLUSPLUS_DIR=<prefix>
+export LD_LIBRARY_PATH=<prefix>/lib
+cargo test --manifest-path bindings/rust/Cargo.toml
+cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
+cargo run --manifest-path bindings/rust/Cargo.toml --example basic
+```

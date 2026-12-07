@@ -20,16 +20,18 @@ import pathlib
 import re
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-C_HEADER = (
-    REPO / "bindings" / "c" / "include" / "meshioplusplus" / "meshioplusplus.h"
-)
+C_HEADER = REPO / "bindings" / "c" / "include" / "meshioplusplus" / "meshioplusplus.h"
 JULIA_SRC = REPO / "bindings" / "julia" / "MeshioPlusPlus" / "src"
 R_SRC = REPO / "bindings" / "r" / "meshioplusplus" / "src"
 RUST_SYS = REPO / "bindings" / "rust" / "meshioplusplus-sys"
 RUST_SAFE_SRC = REPO / "bindings" / "rust" / "meshioplusplus" / "src"
-EXEMPTIONS_PATH = pathlib.Path(__file__).resolve().parent / "binding_parity_exemptions.json"
+EXEMPTIONS_PATH = (
+    pathlib.Path(__file__).resolve().parent / "binding_parity_exemptions.json"
+)
 
-CORE_REQUIRED = {
+# Each entry is either a single required C function or a tuple of equivalent
+# entry points (e.g. a base function and its `_ex` superset).
+CORE_REQUIRED = (
     "mio_version",
     "mio_mesh_backend",
     "mio_last_error",
@@ -43,7 +45,7 @@ CORE_REQUIRED = {
     "mio_mesh_point_dim",
     "mio_mesh_add_cell_block",
     "mio_mesh_num_cell_blocks",
-    "mio_mesh_cell_block_info",
+    ("mio_mesh_cell_block_info", "mio_mesh_cell_block_info_ex"),
     "mio_mesh_cell_block_type",
     "mio_mesh_cell_block_conn",
     "mio_mesh_add_point_data",
@@ -57,10 +59,8 @@ CORE_REQUIRED = {
     "mio_regions_info",
     "mio_regions_entries",
     "mio_regions_free",
-    "mio_read",
-    "mio_read_ex",
-    "mio_write",
-    "mio_write_ex",
+    ("mio_read", "mio_read_ex"),
+    ("mio_write", "mio_write_ex"),
     "mio_convert",
     "mio_sniff_format",
     "mio_stats",
@@ -68,24 +68,24 @@ CORE_REQUIRED = {
     "mio_merge",
     "mio_diff",
     "mio_extract_surface",
-    "mio_refine",
+    ("mio_refine", "mio_refine_ex"),
     "mio_reorder",
-    "mio_partition",
+    ("mio_partition", "mio_partition_ex"),
     "mio_clip",
-    "mio_slice",
+    ("mio_slice", "mio_slice_ex"),
     "mio_split",
     "mio_surface_query_create",
     "mio_surface_query_free",
-    "mio_xdmf_series_create",
+    ("mio_xdmf_series_create", "mio_xdmf_series_create_ex"),
     "mio_xdmf_series_write_points_cells",
     "mio_xdmf_series_write_data",
     "mio_xdmf_series_finalize",
     "mio_xdmf_series_free",
-    "mio_sequence_open",
+    ("mio_sequence_open", "mio_sequence_open_ex"),
     "mio_sequence_count",
     "mio_sequence_read",
     "mio_sequence_free",
-}
+)
 
 
 def _c_header_functions():
@@ -128,7 +128,11 @@ def test_julia_r_rust_cover_c_header():
         ("Rust", rust_used, "rust_safe_exempt"),
     ):
         ex_set = set(exempt[ex_key])
-        missing_core = sorted(CORE_REQUIRED - used)
+        missing_core = []
+        for req in CORE_REQUIRED:
+            alts = (req,) if isinstance(req, str) else req
+            if not any(fn in used for fn in alts):
+                missing_core.append("/".join(alts))
         assert not missing_core, f"{name} is missing core C functions: {missing_core}"
 
         uncovered = sorted(c_fns - used - ex_set)
@@ -138,6 +142,6 @@ def test_julia_r_rust_cover_c_header():
         )
 
         stale_exempt = sorted(ex_set - c_fns)
-        assert not stale_exempt, (
-            f"{name} exemption list names removed C functions: {stale_exempt}"
-        )
+        assert (
+            not stale_exempt
+        ), f"{name} exemption list names removed C functions: {stale_exempt}"

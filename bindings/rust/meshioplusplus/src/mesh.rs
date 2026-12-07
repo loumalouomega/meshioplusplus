@@ -104,7 +104,7 @@ impl<'a> ArrayRef<'a> {
 
     /// Borrow as `&'a [f64]` if `dtype == MIO_DTYPE_FLOAT64`.
     pub fn as_f64(&self) -> Option<&'a [f64]> {
-        if self.dtype != sys::mio_dtype::MIO_DTYPE_FLOAT64 {
+        if self.dtype != sys::mio_dtype::MIO_FLOAT64 {
             return None;
         }
         let n = self.len();
@@ -116,7 +116,7 @@ impl<'a> ArrayRef<'a> {
 
     /// Borrow as `&'a [f32]` if `dtype == MIO_DTYPE_FLOAT32`.
     pub fn as_f32(&self) -> Option<&'a [f32]> {
-        if self.dtype != sys::mio_dtype::MIO_DTYPE_FLOAT32 {
+        if self.dtype != sys::mio_dtype::MIO_FLOAT32 {
             return None;
         }
         let n = self.len();
@@ -128,7 +128,7 @@ impl<'a> ArrayRef<'a> {
 
     /// Borrow as `&'a [i64]` if `dtype == MIO_DTYPE_INT64`.
     pub fn as_i64(&self) -> Option<&'a [i64]> {
-        if self.dtype != sys::mio_dtype::MIO_DTYPE_INT64 {
+        if self.dtype != sys::mio_dtype::MIO_INT64 {
             return None;
         }
         let n = self.len();
@@ -140,7 +140,7 @@ impl<'a> ArrayRef<'a> {
 
     /// Borrow as `&'a [i32]` if `dtype == MIO_DTYPE_INT32`.
     pub fn as_i32(&self) -> Option<&'a [i32]> {
-        if self.dtype != sys::mio_dtype::MIO_DTYPE_INT32 {
+        if self.dtype != sys::mio_dtype::MIO_INT32 {
             return None;
         }
         let n = self.len();
@@ -152,7 +152,7 @@ impl<'a> ArrayRef<'a> {
 
     /// Borrow as `&'a [u8]` if `dtype == MIO_DTYPE_UINT8`.
     pub fn as_u8(&self) -> Option<&'a [u8]> {
-        if self.dtype != sys::mio_dtype::MIO_DTYPE_UINT8 {
+        if self.dtype != sys::mio_dtype::MIO_UINT8 {
             return None;
         }
         let n = self.len();
@@ -234,11 +234,11 @@ impl Mesh {
     /// Zero-copy borrowed flat slice of point coordinates (`num_points * point_dim`, row-major).
     pub fn points_f64(&self) -> Result<&[f64]> {
         let mut data: *const c_void = std::ptr::null();
-        let mut dtype = sys::mio_dtype::MIO_DTYPE_FLOAT64;
+        let mut dtype = sys::mio_dtype::MIO_FLOAT64;
         check_status(unsafe {
             sys::mio_mesh_get_points(self.ptr.as_ptr(), &mut data, &mut dtype)
         })?;
-        if dtype != sys::mio_dtype::MIO_DTYPE_FLOAT64 {
+        if dtype != sys::mio_dtype::MIO_FLOAT64 {
             return Err(Error {
                 status: sys::mio_status::MIO_ERR_INVALID_ARG.0 as i32,
                 message: format!("points are not Float64 (dtype={})", dtype.0),
@@ -275,7 +275,7 @@ impl Mesh {
         check_status(unsafe {
             sys::mio_mesh_set_points(
                 self.ptr.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_FLOAT64,
+                sys::mio_dtype::MIO_FLOAT64,
                 num_points,
                 dim as i64,
                 xyz.as_ptr() as *const c_void,
@@ -317,11 +317,11 @@ impl Mesh {
     pub fn cell_block_conn_i64(&self, block: usize) -> Result<&[i64]> {
         let info = self.cell_block_info(block)?;
         let mut conn: *const c_void = std::ptr::null();
-        let mut dtype = sys::mio_dtype::MIO_DTYPE_INT64;
+        let mut dtype = sys::mio_dtype::MIO_INT64;
         check_status(unsafe {
             sys::mio_mesh_cell_block_conn(self.ptr.as_ptr(), block as i64, &mut conn, &mut dtype)
         })?;
-        if dtype != sys::mio_dtype::MIO_DTYPE_INT64 {
+        if dtype != sys::mio_dtype::MIO_INT64 {
             return Err(Error {
                 status: sys::mio_status::MIO_ERR_INVALID_ARG.0 as i32,
                 message: format!("connectivity is not Int64 (dtype={})", dtype.0),
@@ -372,7 +372,7 @@ impl Mesh {
                 ctype.as_ptr(),
                 num_cells,
                 nodes_per_cell as i64,
-                sys::mio_dtype::MIO_DTYPE_INT64,
+                sys::mio_dtype::MIO_INT64,
                 connectivity.as_ptr() as *const c_void,
             )
         })
@@ -449,7 +449,7 @@ impl Mesh {
     pub fn point_data(&self, name: &str) -> Result<ArrayRef<'_>> {
         let cname = to_cstring(name)?;
         let mut data: *const c_void = std::ptr::null();
-        let mut dtype = sys::mio_dtype::MIO_DTYPE_FLOAT64;
+        let mut dtype = sys::mio_dtype::MIO_FLOAT64;
         let mut ndim = 0i32;
         let mut shape = [0i64; 4];
         check_status(unsafe {
@@ -472,7 +472,7 @@ impl Mesh {
             sys::mio_mesh_add_point_data(
                 self.ptr.as_ptr(),
                 cname.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_FLOAT64,
+                sys::mio_dtype::MIO_FLOAT64,
                 shape.len() as i32,
                 shape.as_ptr(),
                 data.as_ptr() as *const c_void,
@@ -487,7 +487,7 @@ impl Mesh {
             sys::mio_mesh_add_point_data(
                 self.ptr.as_ptr(),
                 cname.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_INT64,
+                sys::mio_dtype::MIO_INT64,
                 shape.len() as i32,
                 shape.as_ptr(),
                 data.as_ptr() as *const c_void,
@@ -511,7 +511,7 @@ impl Mesh {
     pub fn cell_data(&self, name: &str, block: usize) -> Result<ArrayRef<'_>> {
         let cname = to_cstring(name)?;
         let mut data: *const c_void = std::ptr::null();
-        let mut dtype = sys::mio_dtype::MIO_DTYPE_FLOAT64;
+        let mut dtype = sys::mio_dtype::MIO_FLOAT64;
         let mut ndim = 0i32;
         let mut shape = [0i64; 4];
         check_status(unsafe {
@@ -535,7 +535,7 @@ impl Mesh {
             sys::mio_mesh_append_cell_data(
                 self.ptr.as_ptr(),
                 cname.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_FLOAT64,
+                sys::mio_dtype::MIO_FLOAT64,
                 shape.len() as i32,
                 shape.as_ptr(),
                 data.as_ptr() as *const c_void,
@@ -550,7 +550,7 @@ impl Mesh {
             sys::mio_mesh_append_cell_data(
                 self.ptr.as_ptr(),
                 cname.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_INT64,
+                sys::mio_dtype::MIO_INT64,
                 shape.len() as i32,
                 shape.as_ptr(),
                 data.as_ptr() as *const c_void,
@@ -574,7 +574,7 @@ impl Mesh {
     pub fn field_data(&self, name: &str) -> Result<ArrayRef<'_>> {
         let cname = to_cstring(name)?;
         let mut data: *const c_void = std::ptr::null();
-        let mut dtype = sys::mio_dtype::MIO_DTYPE_FLOAT64;
+        let mut dtype = sys::mio_dtype::MIO_FLOAT64;
         let mut ndim = 0i32;
         let mut shape = [0i64; 4];
         check_status(unsafe {
@@ -597,7 +597,7 @@ impl Mesh {
             sys::mio_mesh_add_field_data(
                 self.ptr.as_ptr(),
                 cname.as_ptr(),
-                sys::mio_dtype::MIO_DTYPE_FLOAT64,
+                sys::mio_dtype::MIO_FLOAT64,
                 shape.len() as i32,
                 shape.as_ptr(),
                 data.as_ptr() as *const c_void,
@@ -683,7 +683,8 @@ impl Mesh {
             let mut count = 0i64;
             let ptr =
                 unsafe { sys::mio_regions_entries(guard.0.as_ptr(), i as i64, &mut count) };
-            let nvals = if info.kind == sys::mio_region_kind::MIO_REGION_SIDE {
+            let kind = sys::mio_region_kind(info.kind as _);
+            let nvals = if kind == sys::mio_region_kind::MIO_REGION_SIDE {
                 (count.max(0) as usize) * 2
             } else {
                 count.max(0) as usize
@@ -695,7 +696,7 @@ impl Mesh {
             };
             out.push(Region {
                 name,
-                kind: info.kind,
+                kind,
                 dim: info.dim,
                 tag: info.tag,
                 entries,

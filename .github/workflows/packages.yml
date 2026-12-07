@@ -286,3 +286,27 @@ jobs:
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
           files: dist-packages/*
+
+  # ---------------------------------------------------------------------------
+  # Publish the Rust workspace crates (meshioplusplus-sys, then meshioplusplus)
+  # to crates.io on release tags when CARGO_REGISTRY_TOKEN is configured.
+  # ---------------------------------------------------------------------------
+  crates-publish:
+    name: Publish Rust crates to crates.io
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v') && secrets.CARGO_REGISTRY_TOKEN != ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Publish meshioplusplus-sys
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish --manifest-path bindings/rust/meshioplusplus-sys/Cargo.toml --no-verify
+      - name: Wait for crates.io index propagation
+        run: sleep 30
+      - name: Publish meshioplusplus
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          cargo publish --manifest-path bindings/rust/meshioplusplus/Cargo.toml --no-verify
+

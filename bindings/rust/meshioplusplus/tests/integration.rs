@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use meshioplusplus::{
     convert, format_readable, format_writable, ops, read, read_ex, sniff_format, sys, version,
-    version_at_least, write, write_ex, Mesh, ReadMetadata, ReadOptions, SurfaceQuery, WriteOptions,
+    version_at_least, write_ex, Mesh, ReadMetadata, ReadOptions, SurfaceQuery, WriteOptions,
     XdmfSeriesWriter,
 };
 
@@ -36,7 +36,7 @@ fn make_tet_mesh() -> Mesh {
 #[test]
 fn introspection_and_version() {
     assert!(!version().is_empty());
-    assert!(version_at_least(20, 0, 0));
+    assert!(version_at_least(21, 0, 0));
     assert!(!version_at_least(999, 0, 0));
     assert!(!meshioplusplus::mesh_backend().is_empty());
     assert!(format_readable("vtu"));
@@ -100,7 +100,10 @@ fn file_io_roundtrip_metadata_and_convert() {
 
     let back = read_ex(&vtu, Some("vtu"), &ReadOptions::new()).unwrap();
     assert_eq!(back.num_points(), 4);
-    assert_eq!(back.point_data("temp").unwrap().as_f64().unwrap(), &[1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(
+        back.point_data("temp").unwrap().as_f64().unwrap(),
+        &[1.0, 2.0, 3.0, 4.0]
+    );
 
     convert(&vtu, None, &vtk, None).unwrap();
     let from_vtk = read(&vtk, None).unwrap();
@@ -125,9 +128,12 @@ fn regions_roundtrip() {
     .unwrap();
     let regs = m.regions().unwrap();
     assert_eq!(regs.len(), 2);
-    assert_eq!(regs[0].name, "solid");
-    assert_eq!(regs[0].tag, 7);
-    assert_eq!(regs[0].entries, vec![0]);
+    let solid = regs.iter().find(|r| r.name == "solid").unwrap();
+    assert_eq!(solid.tag, 7);
+    assert_eq!(solid.entries, vec![0]);
+    let corners = regs.iter().find(|r| r.name == "corner_pts").unwrap();
+    assert_eq!(corners.tag, 2);
+    assert_eq!(corners.entries, vec![0, 3]);
 
     m.remove_region(1).unwrap();
     assert_eq!(m.regions().unwrap().len(), 1);
@@ -165,10 +171,11 @@ fn core_operations_and_surface_query() {
     let pieces = ops::partition(&g, 2, None).unwrap();
     assert_eq!(pieces.len(), 2);
 
-    let (clipped, _crep) = ops::clip(&g, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], true, false).unwrap();
+    let (clipped, _crep) =
+        ops::clip(&surf, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], true, false).unwrap();
     assert!(clipped.num_points() > 0);
 
-    let sliced = ops::slice(&g, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0], false).unwrap();
+    let sliced = ops::slice(&g, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], false).unwrap();
     assert!(sliced.num_points() > 0);
 
     // SurfaceQuery on the triangulated boundary of a tetrahedron

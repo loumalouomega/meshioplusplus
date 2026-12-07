@@ -272,6 +272,7 @@ export default defineConfig({
           { text: "Julia", link: "/julia" },
           { text: "R", link: "/r" },
           { text: "Octave / MATLAB", link: "/octave" },
+          { text: "Rust", link: "/rust" },
           { text: "API reference (Doxygen)", link: "/api/", target: "_self" },
         ],
       },

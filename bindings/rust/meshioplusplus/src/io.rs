@@ -41,9 +41,15 @@ impl ReadOptions {
         self
     }
 
-    /// Skip reading point and cell data arrays when `true`.
-    pub fn skip_data(mut self, skip: bool) -> Self {
-        self.raw.skip_data = if skip { 1 } else { 0 };
+    /// Read geometry only, skipping point and cell data arrays when `true`.
+    pub fn points_only(mut self, points_only: bool) -> Self {
+        self.raw.points_only = if points_only { 1 } else { 0 };
+        self
+    }
+
+    /// Downgrade recoverable unsupported-construct errors to warnings when `true`.
+    pub fn lenient(mut self, lenient: bool) -> Self {
+        self.raw.lenient = if lenient { 1 } else { 0 };
         self
     }
 
@@ -61,10 +67,10 @@ impl ReadOptions {
 }
 
 /// Builder for `mio_write_opts` (always initialized via `mio_write_opts_init`).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WriteOptions {
     raw: sys::mio_write_opts,
-    compression_buf: Option<CString>,
+    float_format_buf: Option<CString>,
 }
 
 impl Default for WriteOptions {
@@ -73,7 +79,7 @@ impl Default for WriteOptions {
         unsafe { sys::mio_write_opts_init(&mut raw) };
         Self {
             raw,
-            compression_buf: None,
+            float_format_buf: None,
         }
     }
 }
@@ -86,27 +92,37 @@ impl WriteOptions {
 
     /// Request binary (`true`) or ASCII (`false`) encoding.
     pub fn binary(mut self, binary: bool) -> Self {
-        self.raw.binary = if binary { 1 } else { 0 };
+        self.raw.encoding = if binary {
+            sys::mio_write_encoding::MIO_ENCODING_BINARY.0 as i32
+        } else {
+            sys::mio_write_encoding::MIO_ENCODING_ASCII.0 as i32
+        };
         self
     }
 
-    /// Set compression codec name (e.g. `"zlib"`, `"lz4"`, `"zstd"`, `"none"`).
-    pub fn compression(mut self, codec: &str) -> Result<Self> {
-        let c = to_cstring(codec)?;
-        self.raw.compression = c.as_ptr();
-        self.compression_buf = Some(c);
+    /// Set explicit write encoding (`MIO_ENCODING_*`).
+    pub fn encoding(mut self, encoding: sys::mio_write_encoding) -> Self {
+        self.raw.encoding = encoding.0 as i32;
+        self
+    }
+
+    /// Set compression codec (`MIO_CODEC_*`).
+    pub fn codec(mut self, codec: sys::mio_write_codec) -> Self {
+        self.raw.codec = codec.0 as i32;
+        self
+    }
+
+    /// Set printf-style float format for ASCII writers that support it (e.g. `".16e"`).
+    pub fn float_format(mut self, fmt: &str) -> Result<Self> {
+        let c = to_cstring(fmt)?;
+        self.raw.float_format = c.as_ptr();
+        self.float_format_buf = Some(c);
         Ok(self)
-    }
-
-    /// Set compression level.
-    pub fn compression_level(mut self, level: i32) -> Self {
-        self.raw.compression_level = level;
-        self
     }
 
     /// Raw pointer to the initialized C struct (keeps owned strings alive).
     pub fn as_raw(&self) -> &sys::mio_write_opts {
-        let _ = &self.compression_buf;
+        let _ = &self.float_format_buf;
         &self.raw
     }
 }
