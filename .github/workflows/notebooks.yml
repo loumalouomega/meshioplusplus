@@ -195,12 +195,13 @@ jobs:
           cmake --preset c-api -B build-capi -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           cmake --build build-capi --target meshioplusplus -j 4
           cmake --install build-capi --prefix "$PWD/inst"
+          ln -sfn inst inst-nohdf5  # the Julia notebooks load the library from here
           pip install jupyter nbconvert
           curl -fsSL https://install.julialang.org | sh -s -- -y
           echo "$HOME/.juliaup/bin" >> "$GITHUB_PATH"
       - name: Execute Julia notebooks
         env:
-          MESHIOPLUSPLUS_C_LIB: ${{ github.workspace }}/inst/lib/libmeshioplusplus.so
+          MESHIOPLUSPLUS_LIB: ${{ github.workspace }}/inst/lib/libmeshioplusplus.so
           LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
         run: |
           julia -e 'using Pkg; Pkg.add("IJulia"); using IJulia; IJulia.installkernel("Julia", specname="julia-1.11")'
