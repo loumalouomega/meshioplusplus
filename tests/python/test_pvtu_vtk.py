@@ -190,7 +190,9 @@ def test_we_read_a_pvtu_vtk_wrote(write_read, mode, tmp_path):
     assert len(back.points) == 4 * (N + 1) ** 2
     assert sum(len(cb.data) for cb in back.cells) == 4 * N * N
     assert [r.name for r in back.regions] == [f"piece_{i}" for i in range(4)]
-    assert sorted(back.point_data) == ["u"] and sorted(back.cell_data) == ["c"]
+    assert sorted(back.point_data) == ["u"]
+    # Reading a .pvtu attaches the piece each cell came from as `partition:part`.
+    assert sorted(back.cell_data) == ["c", "partition:part"]
     np.testing.assert_array_equal(
         np.sort(np.concatenate(back.cell_data["c"])),
         np.sort(np.tile(np.arange(N * N), 4)),

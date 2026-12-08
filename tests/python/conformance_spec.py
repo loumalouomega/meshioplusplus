@@ -1798,7 +1798,7 @@ SPEC: dict[str, dict] = {
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
-        "regions": [],
+        "regions": ["cell"],
         "note": "A UsdGeom mesh stores faces: volume cells are written as their skin.",
     },
     "openvdb": {
