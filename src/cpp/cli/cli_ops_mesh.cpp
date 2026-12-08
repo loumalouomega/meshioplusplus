@@ -16,6 +16,7 @@
 //
 //
 #include "cli_internal.hpp"
+#include "meshioplusplus/detail/classic_stream.hpp"
 
 namespace meshioplusplus::cli_verbs {
 

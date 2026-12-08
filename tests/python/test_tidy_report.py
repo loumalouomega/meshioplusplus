@@ -98,7 +98,7 @@ def test_committed_baselines_are_well_formed_and_sorted():
         doc = json.loads(path.read_text(encoding="utf-8"))
         assert doc["schema_version"] == 1 and doc["family"] == path.stem
         rows = doc["diagnostics"]
-        assert rows, path
+        assert isinstance(rows, list), path  # an empty baseline (misc) is the goal
         keys = [(r["file"], r["line"]) for r in rows]
         assert keys == sorted(keys), f"{path.name} is not sorted"
         assert all(r["check"].startswith(path.stem + "-") for r in rows)

@@ -403,7 +403,8 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
 
 struct SelafinSeriesWriter::Impl {
     std::string mPath;
-    std::ofstream mStream;
+    // Classic-locale from construction (opened later in Write).
+    decltype(detail::make_classic_ofstream()) mStream = detail::make_classic_ofstream();
     std::vector<std::string> mNames;
     std::size_t mNpoin = 0;
     std::size_t mSteps = 0;

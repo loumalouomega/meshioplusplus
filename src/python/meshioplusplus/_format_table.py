@@ -549,6 +549,7 @@ WRITER_NAMES = (
     "neuroglancer",
     "obj",
     "off",
+    "openfoam",
     "openvdb",
     "patran",
     "pcd",

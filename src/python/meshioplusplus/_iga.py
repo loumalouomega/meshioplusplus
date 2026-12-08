@@ -961,6 +961,9 @@ def _refine_nurbs(model, subdivisions, elevate):
         "patches": [],
         "field_names": list(model["field_names"]),
         "topology": copy.deepcopy(model["topology"]),
+        # Refining a non-conforming patch topology is refused above, so this is
+        # always None; the key is present, as the core's model has it.
+        "patch_topology": None,
     }
     for i, p in enumerate(model["patches"]):
         what = f"patch {i}"

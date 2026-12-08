@@ -73117,9 +73117,10 @@ enum Op2wProp {
     kOp2wPcompg
 };
 
-constexpr const char* kOp2wPropNames[] = {"PROD",   "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
-                                          "PVISC",  "PMASS",  "PBAR",   "PBEAM",  "PBUSH", "PGAP",
-                                          "PSHEAR", "PCOMP",  "PBARL",  "PBEAML", "PCOMPG"};
+// The property cards' names, in the order of `Op2wProp`.
+constexpr const char* kOp2wPropNames[] = {"PROD", "PSHELL", "PSOLID", "PTUBE",  "PELAS", "PDAMP",
+                                          "PBAR", "PCOMP",  "PBEAM",  "PBUSH",  "PVISC", "PSHEAR",
+                                          "PGAP", "PMASS",  "PBARL",  "PBEAML", "PCOMPG"};
 constexpr int kOp2wHexa20[20] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
                                  10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
 constexpr int kOp2wPenta15[15] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11};
@@ -233890,7 +233891,8 @@ void write_selafin(const std::string& rPath, const Mesh& rMesh) {
 
 struct SelafinSeriesWriter::Impl {
     std::string mPath;
-    std::ofstream mStream;
+    // Classic-locale from construction (opened later in Write).
+    decltype(detail::make_classic_ofstream()) mStream = detail::make_classic_ofstream();
     std::vector<std::string> mNames;
     std::size_t mNpoin = 0;
     std::size_t mSteps = 0;
