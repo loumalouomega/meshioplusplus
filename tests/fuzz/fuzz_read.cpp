@@ -298,7 +298,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* pData, std::size_t siz
         // A build without LAZ declines a LAZ-compressed LAS (the header's
         // compression bits, which the mutator sets), naming the flag, the way
         // STEP and IGES decline without OpenCASCADE; its Python twin takes it.
-        if (gFormat != "las" && !gCrashOnly) {
+        // OpenVDB declines every input when no provider is built in or loaded.
+        if (gFormat != "las" && gFormat != "openvdb" && !gCrashOnly) {
             std::fprintf(stderr, "meshioplusplus_fuzz_read: %s reader declined an input\n",
                          gFormat.c_str());
             std::abort();
