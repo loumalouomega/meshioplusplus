@@ -286,10 +286,10 @@ if(MESHIOPLUSPLUS_WITH_MESHOPT AND NOT EMSCRIPTEN)
 endif()
 if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN)
   find_package(lazperf CONFIG QUIET)
-  # A package config that exports neither target name (lazperf's own installs
-  # use another case) leaves no include path: look the header and library up.
+  # lazperf's own install exports a target without an include directory (or
+  # none under the names below), so the header is always looked up as well.
+  find_path(LAZPERF_INCLUDE_DIR lazperf/readers.hpp)
   if(NOT TARGET lazperf::lazperf AND NOT TARGET lazperf)
-    find_path(LAZPERF_INCLUDE_DIR lazperf/readers.hpp)
     find_library(LAZPERF_LIBRARY NAMES lazperf liblazperf)
   endif()
 endif()
@@ -1218,8 +1218,10 @@ if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN AND (TARGET lazperf::lazperf OR TA
   elseif(TARGET lazperf)
     list(APPEND _mio_core_libs lazperf)
   else()
-    list(APPEND _mio_core_sys_includes ${LAZPERF_INCLUDE_DIR})
     list(APPEND _mio_core_libs ${LAZPERF_LIBRARY})
+  endif()
+  if(LAZPERF_INCLUDE_DIR)
+    list(APPEND _mio_core_sys_includes ${LAZPERF_INCLUDE_DIR})
   endif()
 elseif(MESHIOPLUSPLUS_WITH_LAZ)
   message(STATUS "meshio++: lazperf requested but not found - LAZ stays refused in core")
