@@ -343,7 +343,7 @@ def test_face_varying_primvars_are_corner_cell_data(tmp_path, indexed):
             np.testing.assert_allclose(a, b)
 
 
-def test_face_varying_on_a_polygon_block_is_skipped_with_a_warning(tmp_path, capsys):
+def test_face_varying_on_a_polygon_block_is_kept_per_face(tmp_path):
     pytest.importorskip("pxr")
     from pxr import Sdf, Usd, UsdGeom, Vt
 
@@ -360,5 +360,6 @@ def test_face_varying_on_a_polygon_block_is_skipped_with_a_warning(tmp_path, cap
     ).Set(Vt.FloatArray([1, 2, 3, 4, 5]))
     stage.Save()
     mesh = meshioplusplus.read(path)
-    assert "usd:facevarying:shade" not in mesh.cell_data
-    assert "faceVarying" in capsys.readouterr().err
+    (block,) = mesh.cell_data["usd:facevarying:shade"]
+    # One array of corner values per ragged face, in the face's own vertex order.
+    assert [float(v) for face in block for v in np.ravel(face)] == [1, 2, 3, 4, 5]

@@ -116,7 +116,7 @@ def _surface_payload(mesh):
                 f"{len(mesh.cells)} cell block(s) of dimension {top} were "
                 "dropped and the points written as a cloud"
             )
-        return mesh.points, [], dict(mesh.point_data), {}, notes
+        return mesh.points, [], dict(mesh.point_data), {}, notes, None
 
     source = mesh
     if top == 3:
@@ -134,7 +134,7 @@ def _surface_payload(mesh):
 
     blocks = [b for b in surface.cells if b.dim == 2]
     if not blocks:
-        return surface.points, [], dict(surface.point_data), {}, notes
+        return surface.points, [], dict(surface.point_data), {}, notes, None
 
     point_data = {
         name: np.asarray(values)
