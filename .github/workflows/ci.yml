@@ -2028,6 +2028,8 @@ jobs:
           pip install . -v
       - name: Run the Python suites (native readers)
         run: |
+          # The wheel's runtime path is empty, and lazperf installs a shared library.
+          export LD_LIBRARY_PATH="$HOME/lazperf/lib:$LD_LIBRARY_PATH"
           python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__ and _core.__has_laz__ and _core.__has_e57__"
           pip install h5py pyvista
           python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py tests/python/test_contrib_routes.py -v
