@@ -2003,7 +2003,7 @@ TEST(OpenFoamWriter, CollatedProcessorsLayoutReconstructs) {
         part.As<std::int64_t>()[c] = c < 4 ? 0 : 1;
     mesh.AddCellData("partition:part", {std::move(part)});
     const fs::path base = temp_case_dir();
-    meshioplusplus::write_openfoam_decomposed((base / "case.foam").string(), mesh);
+    meshioplusplus::write_openfoam_decomposed((base / "case.foam").string(), mesh, {}, {});
 
     const fs::path p0_poly = base / "processor0" / "constant" / "polyMesh";
     const fs::path p1_poly = base / "processor1" / "constant" / "polyMesh";

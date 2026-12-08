@@ -24,6 +24,7 @@
 #include <string>
 
 #include "mesh_fixtures.hpp"
+#include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/grid_lattice.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/openvdb.hpp"
