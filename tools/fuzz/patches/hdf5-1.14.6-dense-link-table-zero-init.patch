@@ -1,0 +1,28 @@
+Make HDF5's dense-group link table safe when the file's link count exceeds the links stored.
+
+H5G__dense_build_table sizes the table from the group's link-info message (`linfo->nlinks`)
+and allocates it with malloc, then fills it while iterating the group's name B-tree. A
+corrupt file whose link-info count is larger than the number of links the B-tree and
+fractal heap really hold leaves the tail of the table unwritten, and the release step
+(H5G__link_release_table, reached from H5G__dense_iterate's `done:` block) resets every one
+of the `nlinks` entries: H5O__link_reset then frees a name pointer read from uninitialised
+memory, a wild free (found by fuzzing a corrupt UGRID netCDF file through
+nc_open -> H5Literate2 -> H5G__dense_iterate). malloc becomes calloc, so an entry that was
+never filled is a hard link with a NULL name, which the reset already handles. A valid file
+never has the mismatch, so behaviour on valid files is unchanged. This is a local fix for
+the instrumented fuzz build, not a backport, and it has not been reported upstream
+(HDF5 1.14.6).
+
+--- a/src/H5Gdense.c
++++ b/src/H5Gdense.c
+@@ -761,8 +761,8 @@
+     if (ltable->nlinks > 0) {
+         H5G_dense_bt_ud_t udata; /* User data for iteration callback */
+ 
+-        /* Allocate the table to store the links */
+-        if ((ltable->lnks = (H5O_link_t *)H5MM_malloc(sizeof(H5O_link_t) * ltable->nlinks)) == NULL)
++        /* Allocate the table to store the links (zeroed: see the patch's header) */
++        if ((ltable->lnks = (H5O_link_t *)H5MM_calloc(sizeof(H5O_link_t) * ltable->nlinks)) == NULL)
+             HGOTO_ERROR(H5E_RESOURCE, H5E_NOSPACE, FAIL, "memory allocation failed");
+ 
+         /* Set up user data for iteration */
