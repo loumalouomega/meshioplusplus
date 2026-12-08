@@ -2023,7 +2023,8 @@ jobs:
         run: ctest --test-dir build-optional -R "Vtx|Szplt|Las|E57|Sequence|Registry|Sniff" --output-on-failure
       - name: Install meshioplusplus with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
-          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DMESHIOPLUSPLUS_WITH_LAZ=ON -DMESHIOPLUSPLUS_WITH_E57=ON -DTECIO_ROOT=$HOME/tecio -DCMAKE_PREFIX_PATH=$HOME/lazperf;$HOME/e57format"
+          CMAKE_PREFIX_PATH="$HOME/lazperf:$HOME/e57format"
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DMESHIOPLUSPLUS_WITH_LAZ=ON -DMESHIOPLUSPLUS_WITH_E57=ON -DTECIO_ROOT=$HOME/tecio"
           pip install . -v
       - name: Run the Python suites (native readers)
         run: |
