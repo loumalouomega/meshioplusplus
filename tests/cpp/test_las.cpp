@@ -76,9 +76,15 @@ TEST(Las, ExtendedVlrsRoundTrip) {
     ASSERT_TRUE(back.HasFieldData("las:evlrs"));
     const auto& got = back.FieldData("las:evlrs");
     ASSERT_EQ(got.Size(), evlr.size());
-    EXPECT_EQ(std::memcmp(got.Data(), evlr.data(), evlr.size()), 0);
+    // Through the element accessor: NATIVE holds uint8 arrays widened to int64.
+    for (std::size_t k = 0; k < evlr.size(); ++k)
+        ASSERT_EQ(meshioplusplus::detail::read_int(got, k), static_cast<unsigned char>(evlr[k]))
+            << k;
     ASSERT_TRUE(back.HasFieldData("meshio:crs"));
     const auto& crs = back.FieldData("meshio:crs");
-    EXPECT_EQ(std::string(reinterpret_cast<const char*>(crs.Data()), crs.Size()), wkt);
+    std::string crs_text;
+    for (std::size_t k = 0; k < crs.Size(); ++k)
+        crs_text += static_cast<char>(meshioplusplus::detail::read_int(crs, k));
+    EXPECT_EQ(crs_text, wkt);
     std::remove(p.c_str());
 }

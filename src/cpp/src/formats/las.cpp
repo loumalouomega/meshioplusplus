@@ -282,6 +282,15 @@ NDArray las_bytes(std::string_view Text) {
     return out;
 }
 
+// A byte blob field-data entry as a string: read through the element accessor,
+// because a backend may hold its uint8 arrays widened (NATIVE keeps int64).
+std::string las_blob(const NDArray& rArray) {
+    std::string out(rArray.Size(), '\0');
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<char>(static_cast<unsigned char>(detail::read_int(rArray, i)));
+    return out;
+}
+
 }  // namespace
 
 Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasReadOptions& rLas) {
@@ -463,8 +472,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     std::string vlrs;
     std::uint16_t encoding = 16;  // WKT, which point formats 6 to 10 require
     if (rMesh.HasFieldData("las:vlrs")) {
-        const NDArray& v = rMesh.FieldData("las:vlrs");
-        vlrs.assign(reinterpret_cast<const char*>(v.Data()), v.Size());
+        vlrs = las_blob(rMesh.FieldData("las:vlrs"));
     }
     vlrs = las_vlrs_for_crs(vlrs, detail::mesh_crs(rMesh));
     std::size_t nvlr = 0;
@@ -545,8 +553,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     std::string evlrs;
     std::uint32_t nevlr = 0;
     if (rMesh.HasFieldData("las:evlrs")) {
-        const NDArray& ev = rMesh.FieldData("las:evlrs");
-        evlrs.assign(reinterpret_cast<const char*>(ev.Data()), ev.Size());
+        evlrs = las_blob(rMesh.FieldData("las:evlrs"));
         std::size_t eat = 0;
         while (eat + 60 <= evlrs.size()) {
             const std::uint64_t elen = las_get<std::uint64_t>(evlrs, eat + 20);
