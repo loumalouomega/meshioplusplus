@@ -1482,7 +1482,9 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                                          std::to_string(r_r.mFace) + " is not meshed (" +
                                          mesh_cad_face_status_name(r_r.mStatus) +
                                          "): " + r_r.mReason);
-    return result;
+    // `result` is a reference into the caller's input, so name the move: a KRATOS
+    // mesh is not copy-constructible.
+    return std::move(result);
 }
 
 }  // namespace meshioplusplus::detail::mcad_detail
