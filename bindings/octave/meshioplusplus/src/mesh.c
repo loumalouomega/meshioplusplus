@@ -129,11 +129,7 @@ static mxArray *O_mio_write(const mxArray **a) {
     mio_write_opts opts;
     mio_write_opts_init(&opts);
     /* The wrapper passes R's 0-based choice index (default, ascii, binary,
-     * raw_appended). Map it through the symbolic names rather than passing
-     * the number: the header's render-text `#define MIO_ENCODING_ASCII 4`
-     * shadows the mio_write_encoding enumerator of the same name, and the C
-     * API's own switch compares against the macro, so the literal 1 is
-     * rejected. The names stay right whichever way that clash is resolved. */
+     * raw_appended); map it through the mio_write_encoding names. */
     static const int kEncodings[] = {MIO_ENCODING_DEFAULT, MIO_ENCODING_ASCII,
                                      MIO_ENCODING_BINARY, MIO_ENCODING_RAW_APPENDED};
     int enc = mio_o_int(a[3], "encoding");

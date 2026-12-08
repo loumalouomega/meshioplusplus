@@ -3196,7 +3196,7 @@ module meshioplusplus
     integer, parameter, public :: MIO_DIAGNOSTIC_EDGE_LENGTH = 6
     integer, parameter, public :: MIO_ENCODING_HALFBLOCK = 0, MIO_ENCODING_QUADRANT = 1
     integer, parameter, public :: MIO_ENCODING_SEXTANT = 2, MIO_ENCODING_BRAILLE = 3
-    integer, parameter, public :: MIO_ENCODING_ASCII = 4, MIO_ENCODING_KITTY = 5
+    integer, parameter, public :: MIO_TEXT_ENCODING_ASCII = 4, MIO_ENCODING_KITTY = 5
     integer, parameter, public :: MIO_ENCODING_ITERM2 = 6, MIO_ENCODING_SIXEL = 7
     integer, parameter, public :: MIO_COLOR_TRUECOLOR = 0, MIO_COLOR_256 = 1
     integer, parameter, public :: MIO_COLOR_16 = 2, MIO_COLOR_MONO = 3

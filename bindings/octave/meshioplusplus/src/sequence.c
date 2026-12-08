@@ -136,10 +136,6 @@ static mxArray *O_mio_sequence_to_timeseries(const mxArray **a) {
     }
     mio_write_opts opts;
     mio_write_opts_init(&opts);
-    /* The token, as the R binding and c_api.cpp spell it: the header's later
-     * `#define MIO_ENCODING_ASCII` (a mio_text_opts value) shadows the
-     * mio_write_encoding enumerator, and the C API compares against the same
-     * expansion. */
     opts.encoding = MIO_ENCODING_ASCII;
     mio_o_check(mio_sequence_to_timeseries_ex(seq, out_path, out_format, &opts),
                 "sequence_to_timeseries");

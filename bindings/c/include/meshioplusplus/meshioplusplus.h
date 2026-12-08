@@ -9280,7 +9280,7 @@ MIO_API void mio_render_opts_init(mio_render_opts* opts);
 #define MIO_ENCODING_QUADRANT 1
 #define MIO_ENCODING_SEXTANT 2
 #define MIO_ENCODING_BRAILLE 3
-#define MIO_ENCODING_ASCII 4
+#define MIO_TEXT_ENCODING_ASCII 4 /**< not MIO_ENCODING_ASCII: that is mio_write_encoding's, value 1 */
 #define MIO_ENCODING_KITTY 5
 #define MIO_ENCODING_ITERM2 6
 #define MIO_ENCODING_SIXEL 7
