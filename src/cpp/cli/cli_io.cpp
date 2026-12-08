@@ -168,8 +168,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
             try {
                 from = meshioplusplus::resolve_format(infile, in_fmt);
                 to = meshioplusplus::resolve_write_format(outfile, out_fmt);
-            } catch (
-                const std::exception&) {  // NOLINT(bugprone-empty-catch): format resolved below
+                // NOLINTNEXTLINE(bugprone-empty-catch): the formats are resolved below
+            } catch (const std::exception&) {
             }
             const meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
             const bool healing = cad.mHeal || cad.mSewTolerance > 0.0;

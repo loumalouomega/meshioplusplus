@@ -406,9 +406,9 @@ bool gmsh_is_kept_section(const std::string& rName) {
 bool gmsh_is_private_field(const std::string& rName) {
     constexpr std::string_view kSecPrefix = kGmshSectionPrefix;
     constexpr std::string_view kElemNodeCompPrefix = "gmsh:element_node_components:";
-    constexpr std::string_view kIpPrefix = detail::kIpLayoutPrefix;
+    constexpr std::string_view ip_prefix = detail::kIpLayoutPrefix;
     return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix) ||
-           rName.starts_with(kIpPrefix);
+           rName.starts_with(ip_prefix);
 }
 
 /// A section's body, line by line to its `$End` line, as the bytes a writer puts back.

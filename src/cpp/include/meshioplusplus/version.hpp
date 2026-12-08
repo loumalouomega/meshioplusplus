@@ -67,12 +67,14 @@
  * wrong answer.
  */
 
+// NOLINTBEGIN(modernize-macro-to-enum): public preprocessor macros
 /// Major component of the release version.
 #define MESHIOPLUSPLUS_VERSION_MAJOR 21
 /// Minor component of the release version.
 #define MESHIOPLUSPLUS_VERSION_MINOR 0
 /// Patch component of the release version.
 #define MESHIOPLUSPLUS_VERSION_PATCH 0
+// NOLINTEND(modernize-macro-to-enum)
 
 /// The release version as one ordered integer: `major*10000 + minor*100 + patch`.
 #define MESHIOPLUSPLUS_VERSION                                                   \

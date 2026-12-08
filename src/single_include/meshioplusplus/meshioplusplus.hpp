@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 48
+#define MESHIOPLUSPLUS_ABI_VERSION 48  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -14316,12 +14316,14 @@ inline PointTriangleHit closest_point_on_triangle(const Vec3& rP, const Vec3& rA
  * wrong answer.
  */
 
+// NOLINTBEGIN(modernize-macro-to-enum): public preprocessor macros
 /// Major component of the release version.
 #define MESHIOPLUSPLUS_VERSION_MAJOR 21
 /// Minor component of the release version.
 #define MESHIOPLUSPLUS_VERSION_MINOR 0
 /// Patch component of the release version.
 #define MESHIOPLUSPLUS_VERSION_PATCH 0
+// NOLINTEND(modernize-macro-to-enum)
 
 /// The release version as one ordered integer: `major*10000 + minor*100 + patch`.
 #define MESHIOPLUSPLUS_VERSION                                                   \
@@ -178567,9 +178569,9 @@ bool gmsh_is_kept_section(const std::string& rName) {
 bool gmsh_is_private_field(const std::string& rName) {
     constexpr std::string_view kSecPrefix = kGmshSectionPrefix;
     constexpr std::string_view kElemNodeCompPrefix = "gmsh:element_node_components:";
-    constexpr std::string_view kIpPrefix = detail::kIpLayoutPrefix;
+    constexpr std::string_view ip_prefix = detail::kIpLayoutPrefix;
     return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix) ||
-           rName.starts_with(kIpPrefix);
+           rName.starts_with(ip_prefix);
 }
 
 /// A section's body, line by line to its `$End` line, as the bytes a writer puts back.

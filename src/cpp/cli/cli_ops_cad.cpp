@@ -325,10 +325,10 @@ int cmd_iga_refine(const std::vector<std::string>& rArgs) {
         mapped.emplace();
         mesh = meshioplusplus::iga_sample(r, so, &*mapped);
         patches = r.mPatches.size();
+    } else if (!model.mBrep) {
+        throw std::logic_error("iga: the model holds neither NURBS nor a B-rep");
     } else {
-        refined = meshioplusplus::iga_refine(
-            model.mBrep.value(),
-            ro);  // NOLINT(bugprone-unchecked-optional-access): cli_iga_read sets mNurbs or mBrep
+        refined = meshioplusplus::iga_refine(*model.mBrep, ro);
         mesh = meshioplusplus::iga_sample(*refined, so);
         patches = refined->mPatches.size();
     }
@@ -896,12 +896,13 @@ int cmd_iga_evaluate(const std::vector<std::string>& rArgs) {
     const std::size_t d = dim ? dim : 2;
     NDArray params(meshioplusplus::DType::Float64, {flat.size() / d, d});
     std::copy(flat.begin(), flat.end(), params.As<double>());
-    const meshioplusplus::IgaEvaluation e =
-        model.mNurbs ? meshioplusplus::iga_evaluate(*model.mNurbs, patch, params, derivatives)
-                     : meshioplusplus::iga_evaluate(
-                           model.mBrep.value(), patch, params, derivatives,
-                           trim_samples);  // NOLINT(bugprone-unchecked-optional-access):
-                                           // cli_iga_read sets mNurbs or mBrep
+    const meshioplusplus::IgaEvaluation e = [&]() {
+        if (model.mNurbs)
+            return meshioplusplus::iga_evaluate(*model.mNurbs, patch, params, derivatives);
+        if (!model.mBrep)
+            throw std::logic_error("iga: the model holds neither NURBS nor a B-rep");
+        return meshioplusplus::iga_evaluate(*model.mBrep, patch, params, derivatives, trim_samples);
+    }();
     meshioplusplus::cli::JsonOut json(std::cout);
     const auto array = [&](const char* pName, const NDArray& rA) {
         json.Key(pName);

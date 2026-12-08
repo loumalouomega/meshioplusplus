@@ -432,10 +432,7 @@ int cmd_data_condition_impl(const std::vector<std::string>& rArgs, bool clamp) {
             for (std::size_t k = 0; k < opts.names.size(); ++k)
                 std::cout << (k ? ", " : "") << opts.names[k];
         }
-        if (clamp)
-            std::cout << " to [" << data_g6(lo) << ", " << data_g6(hi)
-                      << "]\n";  // NOLINT(bugprone-branch-clone): clamp vs range branch
-        else if (zero_mean)
+        if (zero_mean && !clamp)
             std::cout << " to zero mean / unit std\n";
         else
             std::cout << " to [" << data_g6(lo) << ", " << data_g6(hi) << "]\n";
