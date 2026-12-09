@@ -337,7 +337,7 @@ int main(int argc, char** argv) {
                     r.mMaxG1AngleAtEvDeg, static_cast<long long>(r.mNumCoupledRegions));
                 out << line;
                 out.flush();
-                std::cerr << f.mName << " " << backend << " " << mode << ": facets "
+                std::cerr << f.mName << " " << backend_name << " " << mode_name << ": facets "
                           << r.mFacetAreaFraction << ", " << secs << " s\n";
             }
     return 0;

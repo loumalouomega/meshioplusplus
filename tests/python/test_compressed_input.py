@@ -49,13 +49,15 @@ COMPRESSORS = {
 
 
 def _zip(data, name, method=zipfile.ZIP_DEFLATED):
-    path = tempfile.mktemp(suffix=".zip")
-    with zipfile.ZipFile(path, "w", method) as z:
-        z.writestr(name, data)
-    with open(path, "rb") as fh:
-        out = fh.read()
-    os.unlink(path)
-    return out
+    fd, path = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(path, "w", method) as z:
+            z.writestr(name, data)
+        with open(path, "rb") as fh:
+            return fh.read()
+    finally:
+        os.unlink(path)
 
 
 @pytest.fixture

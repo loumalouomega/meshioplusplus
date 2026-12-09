@@ -574,7 +574,7 @@ NDArray pcd_unpack_colour(const NDArray& rColumn, char type, bool alpha) {
     for (std::size_t i = 0; i < n; ++i) {
         std::uint32_t packed = 0;
         if (type == 'F')
-            std::memcpy(&packed, rColumn.Data() + i * sizeof(float), sizeof(packed));
+            std::memcpy(&packed, &rColumn.Data()[i * sizeof(float)], sizeof(packed));
         else
             packed = static_cast<std::uint32_t>((*integers)[i]);
         std::uint8_t* row = dst + i * (alpha ? 4 : 3);
