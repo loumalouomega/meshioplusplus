@@ -224376,7 +224376,8 @@ std::string oscad_resolve_backend(const std::string& rExplicit) {
 std::string oscad_json_escape(std::string_view rS) {
     std::string out;
     out.reserve(rS.size() + 8);
-    for (unsigned char c : rS) {
+    for (char ch : rS) {
+        const auto c = static_cast<unsigned char>(ch);
         if (c == '"')
             out += "\\\"";
         else if (c == '\\')
