@@ -38,6 +38,7 @@
 
 // System includes
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,20 @@ struct MESHIOPLUSPLUS_API NurbsTopology {
 };
 
 /**
+ * @brief Non-conforming patch topology of an `MFEM NURBS NC-patch mesh`
+ * (`vertex_to_knotspan` hanging-knot constraints and optional topological
+ * corner coordinates).
+ */
+struct MESHIOPLUSPLUS_API NurbsPatchTopology {
+    /// Int64 `(N, 4)` in 2D: `(vertex, ks, parent_v0, parent_v1)`.
+    /// Int64 `(N, 7)` in 3D: `(vertex, ks0, ks1, parent_v0, parent_v1, parent_v2, parent_v3)`.
+    NDArray mVertexToKnotSpan{DType::Int64, {0, 0}};
+    /// Float64 `(num_vertices, space_dim)`: top-level corner coordinates from `coordinates`,
+    /// empty when absent.
+    NDArray mCoordinates{DType::Float64, {0, 0}};
+};
+
+/**
  * @brief The NURBS description of a sampled mesh: patches, fields, topology
  * and the cell-to-patch map. Empty (`mPatches` empty) for a mesh that is not
  * NURBS.
@@ -116,6 +131,8 @@ struct MESHIOPLUSPLUS_API NurbsInfo {
     /// Int64 `(boundary cells)`: the boundary patch of each cell after the
     /// first block, in block order.
     NDArray mBoundaryCellPatch{DType::Int64, {0}};
+    /// Non-conforming patch topology (`MFEM NURBS NC-patch mesh`), when present.
+    std::optional<NurbsPatchTopology> mPatchTopology;
 };
 
 }  // namespace meshioplusplus

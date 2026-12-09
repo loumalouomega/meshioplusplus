@@ -118,6 +118,7 @@
 #include "meshioplusplus/formats/ugrid.hpp"
 #include "meshioplusplus/formats/unv.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
+#include "meshioplusplus/formats/openvdb.hpp"
 #include "meshioplusplus/formats/vti.hpp"
 #include "meshioplusplus/formats/vts.hpp"
 #include "meshioplusplus/formats/vtr.hpp"
@@ -664,6 +665,9 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx = [](const std::string& path,
                        const ReadOptions& opts) { return meshioplusplus::read_unv(path, opts); },
          .mMetadata = meshioplusplus::read_unv_metadata},
+        {.mName = "openvdb",
+         .mRead = meshioplusplus::read_openvdb,
+         .mWrite = meshioplusplus::write_openvdb},
         {.mName = "vti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vti(path); },
          .mWrite =
@@ -720,16 +724,22 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_pvtu,
          .mMetadata = meshioplusplus::read_pvtu_metadata},
-        // Parallel indexes of structured data: read only (a general mesh is not
-        // a lattice; write the whole lattice as a .vti/.vtr/.vts).
+        // Parallel indexes of structured data: read places pieces by Extent;
+        // write splits by partition:part when parts are boxes, else one piece.
         {.mName = "pvti",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvti(path); },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvti(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvti},
         {.mName = "pvtr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtr(path); },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvtr(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvtr},
         {.mName = "pvts",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvts(path); },
+         .mWrite = [](const std::string& p,
+                      const Mesh& mm) { meshioplusplus::write_pvts(p, mm, /*binary=*/true); },
          .mReadEx = meshioplusplus::read_pvts},
         {.mName = "pvtp",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pvtp(path); },
@@ -1121,6 +1131,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".ugrid", "ugrid"},
         {".unv", "unv"},
         {".uff", "unv"},
+        {".vdb", "openvdb"},
         {".vti", "vti"},
         {".vtk", "vtk"},
         {".vts", "vts"},

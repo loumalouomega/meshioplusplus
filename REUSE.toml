@@ -1,0 +1,22 @@
+version = 1
+SPDX-PackageName = "meshio++"
+SPDX-PackageSupplier = "Vicente Mataix Ferrándiz"
+SPDX-PackageDownloadLocation = "https://github.com/loumalouomega/meshioplusplus"
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2015-2021 Nico Schlömer et al.; 2026 Vicente Mataix Ferrándiz"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "src/cpp/third_party/gidpost/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2015-2024 CIMNE"
+SPDX-License-Identifier = "BSD-2-Clause-Views"
+
+[[annotations]]
+path = "src/cpp/third_party/pugixml/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2006-2023 Arseny Kapoulkine"
+SPDX-License-Identifier = "MIT"

@@ -94,3 +94,32 @@ TEST(PvtkStructured, PiecesArePlacedByTheirExtent) {
 TEST(PvtkStructured, AGapIsRefused) {
     EXPECT_THROW(meshioplusplus::read_pvts(pvs_index(1)), meshioplusplus::ReadError);
 }
+
+TEST(PvtkStructured, WriteSplitsByPartitionPartBoxes) {
+    Mesh m = pvs_lattice(5, 0.0);  // 4 x 1 x 1 hexahedra
+    meshioplusplus::NDArray parts(meshioplusplus::DType::Int64, {4});
+    parts.As<std::int64_t>()[0] = 0;
+    parts.As<std::int64_t>()[1] = 0;
+    parts.As<std::int64_t>()[2] = 1;
+    parts.As<std::int64_t>()[3] = 1;
+    std::vector<meshioplusplus::NDArray> pblocks;
+    pblocks.push_back(std::move(parts));
+    m.AddCellData("partition:part", std::move(pblocks));
+
+    for (const auto& [ext, wfn, rfn] :
+         {std::tuple{".pvti", &meshioplusplus::write_pvti, &meshioplusplus::read_pvti},
+          std::tuple{".pvtr", &meshioplusplus::write_pvtr, &meshioplusplus::read_pvtr},
+          std::tuple{".pvts", &meshioplusplus::write_pvts, &meshioplusplus::read_pvts}}) {
+        const std::string path = mt::temp_path(ext);
+        wfn(path, m, false);
+        const Mesh back = rfn(path, meshioplusplus::ReadOptions{});
+        ASSERT_EQ(back.NumPoints(), m.NumPoints()) << ext;
+        ASSERT_EQ(back.NumCellBlocks(), 1U) << ext;
+        EXPECT_EQ(back.Cells(0).NumCells(), 4U) << ext;
+        ASSERT_EQ(back.NumRegions(), 2U) << ext;
+        EXPECT_EQ(back.Region(0).mName, "piece_0") << ext;
+        EXPECT_EQ(back.Region(1).mName, "piece_1") << ext;
+        EXPECT_EQ(back.Region(0).NumEntries(), 2U) << ext;
+        EXPECT_EQ(back.Region(1).NumEntries(), 2U) << ext;
+    }
+}

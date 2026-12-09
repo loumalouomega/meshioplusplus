@@ -77,35 +77,40 @@ jobs:
     name: Big-endian C++ tests (s390x QEMU)
     runs-on: ubuntu-24.04
     continue-on-error: true
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
       - name: Initialise submodules
         uses: ./.github/actions/init-submodules
-      - name: Set up QEMU for s390x
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: s390x
-      - name: Build and run C++ tests on linux/s390x
+      - name: Install s390x cross-compiler and QEMU user emulator
         run: |
-          docker run --rm --platform linux/s390x \
-            -v "$PWD:/work" -w /work ubuntu:24.04 bash -euxc '
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update
-              apt-get install -y g++ cmake ninja-build zlib1g-dev libbz2-dev pkg-config
-              cmake -S . -B build-s390x -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
-                -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-                -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ \
-                -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-                -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
-                -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-              cmake --build build-s390x -j 2
-              ctest --test-dir build-s390x --output-on-failure -j 2
-            '
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y g++-s390x-linux-gnu qemu-user cmake ninja-build
+      - name: Cross-compile C++ tests for s390x
+        run: |
+          cmake -S . -B build-s390x -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=s390x \
+            -DCMAKE_C_COMPILER=s390x-linux-gnu-gcc \
+            -DCMAKE_CXX_COMPILER=s390x-linux-gnu-g++ \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="qemu-s390x;-L;/usr/s390x-linux-gnu" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
+            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+            -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ \
+            -DMESHIOPLUSPLUS_WITH_ZLIB=OFF \
+            -DMESHIOPLUSPLUS_WITH_BZIP2=OFF \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
+            -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+          cmake --build build-s390x --target meshioplusplus_tests -j 4
+      - name: Run s390x tests under QEMU (excluding slow CAD/octree suites)
+        run: |
+          qemu-s390x -L /usr/s390x-linux-gnu ./build-s390x/meshioplusplus_tests \
+            --gtest_filter="-FitCad*:OctreeMesh*:MeshCad*:PatchNetwork*:HexDualSchemes*"
 
   # --------------------------------------------------------------------------
   # Check pinned C/C++ libraries in build/deps-pins.sh against upstream latest

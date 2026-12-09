@@ -1995,3 +1995,47 @@ TEST(OpenFoamCompressed, ADecomposedCaseIsGzippedToo) {
     std::error_code ec;
     fs::remove_all(base, ec);
 }
+
+TEST(OpenFoamWriter, CollatedProcessorsLayoutReconstructs) {
+    meshioplusplus::Mesh mesh = foam_test_grid(2);
+    meshioplusplus::NDArray part(meshioplusplus::DType::Int64, {std::size_t{8}});
+    for (std::size_t c = 0; c < 8; ++c)
+        part.As<std::int64_t>()[c] = c < 4 ? 0 : 1;
+    mesh.AddCellData("partition:part", {std::move(part)});
+    const fs::path base = temp_case_dir();
+    meshioplusplus::write_openfoam_decomposed((base / "case.foam").string(), mesh, {}, {});
+
+    const fs::path p0_poly = base / "processor0" / "constant" / "polyMesh";
+    const fs::path p1_poly = base / "processor1" / "constant" / "polyMesh";
+    const fs::path col_poly = base / "processors2" / "constant" / "polyMesh";
+    std::error_code ec;
+    fs::create_directories(col_poly, ec);
+
+    auto slurp = [](const fs::path& rP) {
+        std::ifstream in(rP, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    for (const auto& entry : fs::directory_iterator(p0_poly, ec)) {
+        if (!entry.is_regular_file(ec))
+            continue;
+        const std::string name = entry.path().filename().string();
+        const std::string b0 = slurp(p0_poly / name);
+        const std::string b1 = slurp(p1_poly / name);
+        std::ofstream out(col_poly / name, std::ios::binary);
+        out << "FoamFile\n{\n    version 2.0;\n    format ascii;\n"
+               "    class decomposedBlockData;\n    object "
+            << name << ";\n}\n2\n(\n"
+            << b0.size() << "(" << b0 << ")\n"
+            << b1.size() << "(" << b1 << ")\n)\n";
+    }
+    fs::remove_all(base / "processor0", ec);
+    fs::remove_all(base / "processor1", ec);
+
+    meshioplusplus::OpenFoamInfo info;
+    const meshioplusplus::Mesh back =
+        meshioplusplus::read_openfoam((base / "case.foam").string(), info);
+    ASSERT_GE(back.NumCellBlocks(), 1u);
+    EXPECT_EQ(back.Cells(0).NumCells(), 8u);
+    EXPECT_EQ(back.NumPoints(), 27u);
+    fs::remove_all(base, ec);
+}

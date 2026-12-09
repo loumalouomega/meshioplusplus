@@ -1,0 +1,215 @@
+//! Integration test suite for `meshioplusplus`, ported from the Julia suite's sections:
+//! introspection, shape identity, borrow window, file round-trip, regions,
+//! operations, errors carrying `mio_last_error()`, XDMF series, and SurfaceQuery.
+
+use std::path::PathBuf;
+
+use meshioplusplus::{
+    convert, format_readable, format_writable, ops, read, read_ex, sniff_format, sys, version,
+    version_at_least, write_ex, Mesh, ReadMetadata, ReadOptions, SurfaceQuery, WriteOptions,
+    XdmfSeriesWriter,
+};
+
+fn tmp_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("mio_rust_{}_{}", std::process::id(), name))
+}
+
+fn make_tet_mesh() -> Mesh {
+    let mut m = Mesh::new().unwrap();
+    m.set_points_f64(
+        &[
+            0.0, 0.0, 0.0, //
+            1.0, 0.0, 0.0, //
+            0.0, 1.0, 0.0, //
+            0.0, 0.0, 1.0, //
+        ],
+        3,
+    )
+    .unwrap();
+    m.add_cell_block_i64("tetra", &[0, 1, 2, 3], 4).unwrap();
+    m.add_point_data_f64("temp", &[1.0, 2.0, 3.0, 4.0], &[4])
+        .unwrap();
+    m.append_cell_data_f64("mat", &[42.0], &[1]).unwrap();
+    m
+}
+
+#[test]
+fn introspection_and_version() {
+    assert!(!version().is_empty());
+    assert!(version_at_least(21, 0, 0));
+    assert!(!version_at_least(999, 0, 0));
+    assert!(!meshioplusplus::mesh_backend().is_empty());
+    assert!(format_readable("vtu"));
+    assert!(format_writable("vtu"));
+    assert!(format_readable("gmsh"));
+    assert!(!format_readable("nonexistent_format_xyz"));
+
+    let tet = meshioplusplus::cell_type_from_name("tetra").unwrap();
+    assert_eq!(meshioplusplus::cell_type_name(tet), "tetra");
+    assert_eq!(meshioplusplus::cell_type_num_nodes(tet), 4);
+    assert_eq!(meshioplusplus::cell_type_dimension(tet), 3);
+}
+
+#[test]
+fn mesh_construction_borrow_window_and_shapes() {
+    let mut m = make_tet_mesh();
+    assert_eq!(m.num_points(), 4);
+    assert_eq!(m.point_dim(), 3);
+    assert_eq!(m.num_cell_blocks(), 1);
+
+    // Zero-copy borrows live strictly inside this scope, before any `&mut self` call.
+    {
+        let pts = m.points_f64().unwrap();
+        assert_eq!(pts.len(), 12);
+        assert_eq!(pts[3], 1.0);
+        let conn = m.cell_block_conn_i64(0).unwrap();
+        assert_eq!(conn, &[0, 1, 2, 3]);
+        let pd = m.point_data("temp").unwrap();
+        assert_eq!(pd.shape(), &[4]);
+        assert_eq!(pd.as_f64().unwrap(), &[1.0, 2.0, 3.0, 4.0]);
+        let cd = m.cell_data("mat", 0).unwrap();
+        assert_eq!(cd.as_f64().unwrap(), &[42.0]);
+    }
+
+    // Mutate after borrows drop.
+    m.set_field_string("note", "rust-binding").unwrap();
+    assert_eq!(m.get_field_string("note").unwrap(), "rust-binding");
+
+    #[cfg(feature = "ndarray")]
+    {
+        let arr = m.points_array().unwrap();
+        assert_eq!(arr.shape(), &[4, 3]);
+        assert_eq!(arr[[1, 0]], 1.0);
+        let carr = m.cell_block_array(0).unwrap();
+        assert_eq!(carr.shape(), &[1, 4]);
+    }
+}
+
+#[test]
+fn file_io_roundtrip_metadata_and_convert() {
+    let m = make_tet_mesh();
+    let vtu = tmp_path("tet.vtu");
+    let vtk = tmp_path("tet.vtk");
+
+    write_ex(&vtu, &m, Some("vtu"), &WriteOptions::new().binary(true)).unwrap();
+    assert_eq!(sniff_format(&vtu).unwrap(), "vtu");
+
+    let meta = ReadMetadata::open(&vtu, Some("vtu")).unwrap();
+    assert_eq!(meta.num_points(), 4);
+    assert_eq!(meta.num_cells(), 1);
+
+    let back = read_ex(&vtu, Some("vtu"), &ReadOptions::new()).unwrap();
+    assert_eq!(back.num_points(), 4);
+    assert_eq!(
+        back.point_data("temp").unwrap().as_f64().unwrap(),
+        &[1.0, 2.0, 3.0, 4.0]
+    );
+
+    convert(&vtu, None, &vtk, None).unwrap();
+    let from_vtk = read(&vtk, None).unwrap();
+    assert_eq!(from_vtk.num_points(), 4);
+
+    let _ = std::fs::remove_file(&vtu);
+    let _ = std::fs::remove_file(&vtk);
+}
+
+#[test]
+fn regions_roundtrip() {
+    let mut m = make_tet_mesh();
+    m.add_region("solid", sys::mio_region_kind::MIO_REGION_CELL, 3, 7, &[0])
+        .unwrap();
+    m.add_region(
+        "corner_pts",
+        sys::mio_region_kind::MIO_REGION_POINT,
+        0,
+        2,
+        &[0, 3],
+    )
+    .unwrap();
+    let regs = m.regions().unwrap();
+    assert_eq!(regs.len(), 2);
+    let solid = regs.iter().find(|r| r.name == "solid").unwrap();
+    assert_eq!(solid.tag, 7);
+    assert_eq!(solid.entries, vec![0]);
+    let corners = regs.iter().find(|r| r.name == "corner_pts").unwrap();
+    assert_eq!(corners.tag, 2);
+    assert_eq!(corners.entries, vec![0, 3]);
+
+    m.remove_region(1).unwrap();
+    assert_eq!(m.regions().unwrap().len(), 1);
+}
+
+#[test]
+fn core_operations_and_surface_query() {
+    let g = ops::grid([2, 2, 2], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 10_000).unwrap();
+    assert_eq!(g.num_points(), 27);
+    assert_eq!(g.cell_block_info(0).unwrap().num_cells, 8);
+
+    let st = ops::stats(&g).unwrap();
+    assert_eq!(st.num_points, 27);
+    assert_eq!(st.num_cells, 8);
+
+    let surf = ops::extract_surface(&g, true).unwrap();
+    assert!(surf.cell_block_info(0).unwrap().num_cells > 0);
+
+    let q = ops::attach_quality(&g).unwrap();
+    assert!(!q.cell_data_names().unwrap().is_empty());
+
+    let (cleaned, _rep) = ops::clean(&g, true, 1e-12, true, true, true).unwrap();
+    assert_eq!(cleaned.num_points(), 27);
+
+    let (verdict, max_abs) = ops::diff(&g, &cleaned, 1e-12, 1e-12, false).unwrap();
+    assert_eq!(verdict, sys::mio_diff_verdict::MIO_DIFF_IDENTICAL);
+    assert!(max_abs <= 1e-12);
+
+    let refined = ops::refine(&make_tet_mesh(), 1, false).unwrap();
+    assert_eq!(refined.cell_block_info(0).unwrap().num_cells, 8);
+
+    let reordered = ops::reorder(&g, "rcm").unwrap();
+    assert_eq!(reordered.num_points(), 27);
+
+    let pieces = ops::partition(&g, 2, None).unwrap();
+    assert_eq!(pieces.len(), 2);
+
+    let (clipped, _crep) =
+        ops::clip(&surf, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], true, false).unwrap();
+    assert!(clipped.num_points() > 0);
+
+    let sliced = ops::slice(&g, [0.5, 0.0, 0.0], [1.0, 0.0, 0.0], false).unwrap();
+    assert!(sliced.num_points() > 0);
+
+    // SurfaceQuery on the triangulated boundary of a tetrahedron
+    let tet_surf = ops::extract_surface(&make_tet_mesh(), false).unwrap();
+    let sq = SurfaceQuery::new(&tet_surf, None).unwrap();
+    assert_eq!(sq.num_triangles(), 4);
+    let cp = sq.closest_points(&[0.0, 0.0, -1.0]).unwrap();
+    assert!((cp.distances[0] - 1.0).abs() < 1e-12);
+    let rays = sq
+        .cast_rays(&[0.2, 0.2, -1.0], &[0.0, 0.0, 1.0], 10.0)
+        .unwrap();
+    assert_eq!(rays.num_hits, 1);
+    assert!((rays.distance[0] - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn errors_carry_last_error_message() {
+    let err = read("/nonexistent/path/does_not_exist_12345.vtu", None).unwrap_err();
+    assert!(!err.message.is_empty(), "expected mio_last_error() message");
+    assert!(err.status != 0);
+}
+
+#[test]
+fn xdmf_series_writer() {
+    let xdmf_path = tmp_path("series.xdmf");
+    let mut m = make_tet_mesh();
+    let mut writer = XdmfSeriesWriter::create(&xdmf_path, Some("XML"), 0).unwrap();
+    writer.write_points_cells(&m).unwrap();
+    writer.write_data(0.0, &m).unwrap();
+    m.add_point_data_f64("temp", &[10.0, 20.0, 30.0, 40.0], &[4])
+        .unwrap();
+    writer.write_data(1.0, &m).unwrap();
+    writer.finalize().unwrap();
+    assert!(writer.is_finalized());
+    assert_eq!(writer.num_steps().unwrap(), 2);
+    let _ = std::fs::remove_file(&xdmf_path);
+}

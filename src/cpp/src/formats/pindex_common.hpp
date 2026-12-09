@@ -275,7 +275,8 @@ inline MergeResult merge_keeping_field_data(const std::vector<const Mesh*>& rPie
  * region would hide the regions it already has (a `.pvd` step that is one
  * `.pvtu`).
  */
-inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames) {
+inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
+                         bool AddPartitionPart = false) {
     if (Pieces.size() == 1)
         return std::move(Pieces.front());
 
@@ -327,6 +328,32 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         std::copy(flat.begin(), flat.end(), entries.As<std::int64_t>());
         result.mMesh.AddRegion(
             Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(entries)));
+    }
+
+    if (AddPartitionPart && !result.mMesh.HasCellData(detail::kPartitionPart) &&
+        result.mMesh.NumCellBlocks() > 0) {
+        const std::size_t nb = result.mMesh.NumCellBlocks();
+        std::vector<std::size_t> bases(nb + 1, 0);
+        std::vector<NDArray> parts;
+        parts.reserve(nb);
+        for (std::size_t b = 0; b < nb; ++b) {
+            const std::size_t nc = result.mMesh.Cells(b).NumCells();
+            bases[b + 1] = bases[b] + nc;
+            parts.emplace_back(DType::Int64, std::vector<std::size_t>{nc});
+        }
+        for (std::size_t i = 0; i < Pieces.size(); ++i) {
+            const NDArray& cmap = result.mCellMaps[i];
+            const std::int64_t* gids = cmap.As<std::int64_t>();
+            for (std::size_t k = 0; k < cmap.Size(); ++k) {
+                const auto g = static_cast<std::size_t>(gids[k]);
+                const auto it = std::upper_bound(bases.begin() + 1, bases.end(), g);
+                if (it != bases.end()) {
+                    const auto b = static_cast<std::size_t>(it - bases.begin() - 1);
+                    parts[b].As<std::int64_t>()[g - bases[b]] = static_cast<std::int64_t>(i);
+                }
+            }
+        }
+        result.mMesh.AddCellData(detail::kPartitionPart, std::move(parts));
     }
 
     for (std::size_t i = 0; i < Pieces.size(); ++i)

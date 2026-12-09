@@ -136,17 +136,39 @@ class _PatchMap:
     """``NURBSPatchMap``: patch lattice index -> global number, for the mesh
     vertices (``space=False``) or the control points (``space=True``)."""
 
-    def __init__(self, verts, edges, oedge, faces, oface, poff, counts, opatch):
+    def __init__(
+        self,
+        verts,
+        edges,
+        oedge,
+        faces,
+        oface,
+        poff,
+        counts,
+        opatch=0,
+        edge_maps=None,
+        face_maps=None,
+        patch_map=None,
+    ):
         self.verts, self.edges, self.oedge = verts, edges, oedge
         self.faces, self.oface = faces, oface
         self.poff, self.opatch = poff, opatch
         self.n = counts  # interior counts per direction
+        self.edge_maps = edge_maps or []
+        self.face_maps = face_maps or []
+        self.patch_map = patch_map
 
     def ec(self, e, n, big_n, s=1):
-        return self.edges[e] + _or1d(n, big_n, s * self.oedge[e])
+        pos = _or1d(n, big_n, s * self.oedge[e])
+        if e < len(self.edge_maps) and self.edge_maps[e] is not None:
+            return self.edge_maps[e][pos]
+        return self.edges[e] + pos
 
     def fc(self, f, m, n, big_m, big_n):
-        return self.faces[f] + _or2d(m, n, big_m, big_n, self.oface[f])
+        pos = _or2d(m, n, big_m, big_n, self.oface[f])
+        if f < len(self.face_maps) and self.face_maps[f] is not None:
+            return self.face_maps[f][pos]
+        return self.faces[f] + pos
 
     def __call__(self, *ijk):
         if len(ijk) == 1:
@@ -156,17 +178,27 @@ class _PatchMap:
                 return self.verts[0]
             if c == 2:
                 return self.verts[1]
-            return self.poff + _or1d(i1, self.n[0], self.opatch)
+            pos = _or1d(i1, self.n[0], self.opatch)
+            if self.patch_map is not None:
+                return self.patch_map[pos]
+            return self.poff + pos
         if len(ijk) == 2:
             i1, j1 = ijk[0] - 1, ijk[1] - 1
             big_i, big_j = self.n[0], self.n[1]
             c = 3 * _f(j1, big_j) + _f(i1, big_i)
+
+            def _center():
+                pos = _or2d(i1, j1, big_i, big_j, self.opatch)
+                if self.patch_map is not None:
+                    return self.patch_map[pos]
+                return self.poff + pos
+
             return [
                 lambda: self.verts[0],
                 lambda: self.ec(0, i1, big_i),
                 lambda: self.verts[1],
                 lambda: self.ec(3, j1, big_j, -1),
-                lambda: self.poff + _or2d(i1, j1, big_i, big_j, self.opatch),
+                _center,
                 lambda: self.ec(1, j1, big_j),
                 lambda: self.verts[3],
                 lambda: self.ec(2, i1, big_i, -1),
@@ -221,9 +253,21 @@ class Nurbs:
         self.weights = None
         self.space = None
         self.nodes = None
+        self.nc_patch = header == "MFEM NURBS NC-patch mesh v1.0"
+        self.vertex_to_knotspan = []
+        self.nc_coords = None
+        self.master_edges = set()
+        self.master_faces = set()
+        self.master_edge_verts = {}
+        self.master_face_verts = {}
+        self.master_edge_slots = {"mesh": {}, "space": {}}
+        self.master_face_slots = {"mesh": {}, "space": {}}
+        self.hanging_vertices = set()
         self._parse(lex, header)
         self._topology()
+        self._build_nc_masters()
         self._offsets()
+        self._build_nc_slots()
         self._parse_tail(lex)
 
     # --- parsing -----------------------------------------------------------------
@@ -241,7 +285,28 @@ class Nurbs:
         if self.dim < 1 or self.dim > 3:
             lex.fail(f"dimension {self.dim} (1, 2 or 3)", lex.line())
         section("elements")
-        self.patches = _read_elements(lex, "patch")
+        if self.nc_patch:
+            nel = lex.int("a patch count")
+            if nel < 0:
+                lex.fail("negative patch count", lex.line())
+            nvert = 1 << self.dim
+            self.patches = []
+            for _ in range(nel):
+                line = lex.line()
+                _ = lex.int("a patch rank")
+                attr = lex.int("a patch attribute")
+                geom = lex.int("a patch geometry")
+                ref_type = lex.int("a refinement type")
+                if ref_type != 0:
+                    lex.fail(
+                        f"refined NC-patch element trees (ref_type={ref_type}) "
+                        "are not supported",
+                        line,
+                    )
+                verts = [lex.int("a vertex") for _ in range(nvert)]
+                self.patches.append((attr, geom, verts, line))
+        else:
+            self.patches = _read_elements(lex, "patch")
         section("boundary")
         self.bpatches = _read_elements(lex, "boundary patch")
         for attr, geom, verts, line in self.patches:
@@ -250,13 +315,44 @@ class Nurbs:
         for attr, geom, verts, line in self.bpatches:
             if geom != BDR_GEOM_OF_DIM[self.dim]:
                 lex.fail(f"a boundary patch of geometry {geom}", line)
-        section("edges")
-        for _ in range(lex.int("an edge count")):
-            self.edge_rows.append(
-                (lex.int("a knot vector"), lex.int("a vertex"), lex.int("a vertex"))
-            )
-        section("vertices")
-        self.nv = lex.int("a vertex count")
+        if self.nc_patch:
+            if not lex.at_end() and lex.peek() == "vertex_to_knotspan":
+                lex.next("vertex_to_knotspan")
+                nvk = lex.int("a vertex_to_knotspan count")
+                if nvk < 0:
+                    lex.fail("negative vertex_to_knotspan count", lex.line())
+                cols = 7 if self.dim == 3 else 4
+                self.vertex_to_knotspan = [
+                    [lex.int("a vertex_to_knotspan entry") for _ in range(cols)]
+                    for _ in range(nvk)
+                ]
+            vt, vtline, _ = lex.next("'coordinates' or 'vertices'")
+            if vt == "coordinates":
+                self.nv = lex.int("a vertex count")
+                sdim = lex.int("a space dimension")
+                if self.nv < 0 or sdim < 1 or sdim > 3:
+                    lex.fail("bad coordinates header", vtline)
+                self.nc_coords = np.array(
+                    [lex.real("a coordinate") for _ in range(self.nv * sdim)],
+                    dtype=np.float64,
+                ).reshape(self.nv, sdim)
+            elif vt == "vertices":
+                self.nv = lex.int("a vertex count")
+            else:
+                lex.fail(f"expected 'coordinates' or 'vertices', found '{vt}'", vtline)
+            section("edges")
+            for _ in range(lex.int("an edge count")):
+                self.edge_rows.append(
+                    (lex.int("a knot vector"), lex.int("a vertex"), lex.int("a vertex"))
+                )
+        else:
+            section("edges")
+            for _ in range(lex.int("an edge count")):
+                self.edge_rows.append(
+                    (lex.int("a knot vector"), lex.int("a vertex"), lex.int("a vertex"))
+                )
+            section("vertices")
+            self.nv = lex.int("a vertex count")
         for group in (self.patches, self.bpatches):
             for _, _, verts, line in group:
                 if any(v < 0 or v >= self.nv for v in verts):
@@ -269,7 +365,7 @@ class Nurbs:
         text, line, _ = lex.next("'knotvectors' or 'patches'")
         if text == "knotvectors":
             self.kvs = [_read_knot(lex) for _ in range(lex.int("a count"))]
-            if header.endswith("v1.1"):
+            if header.endswith("v1.1") or self.nc_patch:
                 self._skip_spacing(lex)
         elif text == "patches":
             self.patch_data = []
@@ -527,6 +623,78 @@ class Nurbs:
                 row.append(kv.flipped() if kvdir[d] == -1 else kv)
             self.compr.append(row)
 
+    # --- non-conforming patch topology -------------------------------------------
+    def _build_nc_masters(self):
+        if not self.nc_patch or not self.vertex_to_knotspan:
+            return
+
+        def add_edge_vert(a, b, ks, vert):
+            e = self.edge_of.get((min(a, b), max(a, b)))
+            if e is None:
+                raise ReadError(
+                    f"MFEM NURBS mesh: vertex_to_knotspan edge {a}-{b} is not in edges"
+                )
+            ne = self._kv_of_edge(e).ne
+            ks_canon = ks if a < b else ne - ks
+            if ks_canon <= 0 or ks_canon >= ne:
+                raise ReadError(
+                    f"MFEM NURBS mesh: vertex_to_knotspan knot span {ks} out of range "
+                    f"for edge {a}-{b}"
+                )
+            self.master_edges.add(e)
+            self.master_edge_verts.setdefault(e, []).append((ks_canon, vert))
+            self.hanging_vertices.add(vert)
+
+        if self.dim == 2:
+            for row in self.vertex_to_knotspan:
+                add_edge_vert(row[2], row[3], row[1], row[0])
+        elif self.dim == 3:
+            for row in self.vertex_to_knotspan:
+                vert, ks0, ks1 = row[0], row[1], row[2]
+                pv = row[3:7]
+                f = self.face_index.get(tuple(sorted(pv)))
+                if f is None:
+                    raise ReadError(
+                        "MFEM NURBS mesh: vertex_to_knotspan parent face is not a face"
+                    )
+                fv = self.face_verts[f]
+                e0 = self.edge_of[(min(fv[0], fv[1]), max(fv[0], fv[1]))]
+                e1 = self.edge_of[(min(fv[1], fv[2]), max(fv[1], fv[2]))]
+                ne0 = self._kv_of_edge(e0).ne
+                ne1 = self._kv_of_edge(e1).ne
+                corner_uv = [(0, 0), (ne0, 0), (ne0, ne1), (0, ne1)]
+                c0, c1, c3 = fv.index(pv[0]), fv.index(pv[1]), fv.index(pv[3])
+                ne_pv0 = self._kv_of_edge(
+                    self.edge_of[(min(pv[0], pv[1]), max(pv[0], pv[1]))]
+                ).ne
+                ne_pv1 = self._kv_of_edge(
+                    self.edge_of[(min(pv[0], pv[3]), max(pv[0], pv[3]))]
+                ).ne
+                du0 = (corner_uv[c1][0] - corner_uv[c0][0]) // ne_pv0
+                dw0 = (corner_uv[c1][1] - corner_uv[c0][1]) // ne_pv0
+                du1 = (corner_uv[c3][0] - corner_uv[c0][0]) // ne_pv1
+                dw1 = (corner_uv[c3][1] - corner_uv[c0][1]) // ne_pv1
+                u = corner_uv[c0][0] + ks0 * du0 + ks1 * du1
+                w = corner_uv[c0][1] + ks0 * dw0 + ks1 * dw1
+                if u < 0 or u > ne0 or w < 0 or w > ne1:
+                    raise ReadError(
+                        "MFEM NURBS mesh: vertex_to_knotspan 3D knot span out of range"
+                    )
+                self.master_faces.add(f)
+                self.master_face_verts.setdefault(f, {})[(u, w)] = vert
+                self.hanging_vertices.add(vert)
+                if w == 0 and 0 < u < ne0:
+                    add_edge_vert(fv[0], fv[1], u, vert)
+                elif w == ne1 and 0 < u < ne0:
+                    add_edge_vert(fv[3], fv[2], u, vert)
+                elif u == 0 and 0 < w < ne1:
+                    add_edge_vert(fv[0], fv[3], w, vert)
+                elif u == ne0 and 0 < w < ne1:
+                    add_edge_vert(fv[1], fv[2], w, vert)
+
+        for e, vec in self.master_edge_verts.items():
+            self.master_edge_verts[e] = sorted(set(vec))
+
     # --- numbering (GenerateOffsets) ---------------------------------------------
     def _offsets(self):
         dim = self.dim
@@ -539,13 +707,15 @@ class Nurbs:
             if dim > 1:
                 for e in range(len(self.edge_rows)):
                     eoff.append(n)
-                    n += count(self._kv_of_edge(e))
+                    if e not in self.master_edges:
+                        n += count(self._kv_of_edge(e))
             foff = []
-            for fv in self.face_verts:
+            for f, fv in enumerate(self.face_verts):
                 foff.append(n)
-                e0 = self.edge_of[(min(fv[0], fv[1]), max(fv[0], fv[1]))]
-                e1 = self.edge_of[(min(fv[1], fv[2]), max(fv[1], fv[2]))]
-                n += count(self._kv_of_edge(e0)) * count(self._kv_of_edge(e1))
+                if f not in self.master_faces:
+                    e0 = self.edge_of[(min(fv[0], fv[1]), max(fv[0], fv[1]))]
+                    e1 = self.edge_of[(min(fv[1], fv[2]), max(fv[1], fv[2]))]
+                    n += count(self._kv_of_edge(e0)) * count(self._kv_of_edge(e1))
             poff = []
             for p in range(len(self.patches)):
                 poff.append(n)
@@ -557,19 +727,159 @@ class Nurbs:
         self.num_vertices = self.mesh_offsets[3]
         self.num_dofs = self.space_offsets[3]
 
+    def _build_nc_slots(self):
+        if not self.nc_patch or (not self.master_edges and not self.master_faces):
+            return
+        for kind in ("mesh", "space"):
+            count = (
+                (lambda kv: kv.ne - 1) if kind == "mesh" else (lambda kv: kv.ncp - 2)
+            )
+            eoff, foff, _, _ = (
+                self.mesh_offsets if kind == "mesh" else self.space_offsets
+            )
+            self.master_edge_slots[kind] = {}
+            self.master_face_slots[kind] = {}
+            for e in sorted(self.master_edges):
+                ev0 = min(self.edge_rows[e][1], self.edge_rows[e][2])
+                ev1 = max(self.edge_rows[e][1], self.edge_rows[e][2])
+                ne = self._kv_of_edge(e).ne
+                expected = count(self._kv_of_edge(e))
+                chain = [(0, ev0)] + list(self.master_edge_verts[e]) + [(ne, ev1)]
+                slots = []
+                for s in range(len(chain) - 1):
+                    u, w = chain[s][1], chain[s + 1][1]
+                    se = self.edge_of.get((min(u, w), max(u, w)))
+                    if se is None:
+                        raise ReadError(
+                            f"MFEM NURBS mesh: missing slave edge {u}-{w} on master "
+                            f"edge {ev0}-{ev1}"
+                        )
+                    orient = 1 if u < w else -1
+                    sc = count(self._kv_of_edge(se))
+                    for i in range(sc):
+                        vid = eoff[se] + _or1d(i, sc, orient)
+                        slots.append(vid)
+                        if kind == "mesh":
+                            self.hanging_vertices.add(vid)
+                    if s + 2 < len(chain):
+                        slots.append(w)
+                if len(slots) != expected:
+                    raise ReadError(
+                        f"MFEM NURBS mesh: master edge {ev0}-{ev1} slot count mismatch "
+                        f"({len(slots)} vs {expected})"
+                    )
+                self.master_edge_slots[kind][e] = slots
+            for f in sorted(self.master_faces):
+                fv = self.face_verts[f]
+                e0 = self.edge_of[(min(fv[0], fv[1]), max(fv[0], fv[1]))]
+                e1 = self.edge_of[(min(fv[1], fv[2]), max(fv[1], fv[2]))]
+                ne0 = self._kv_of_edge(e0).ne
+                ne1 = self._kv_of_edge(e1).ne
+                b1 = count(self._kv_of_edge(e0))
+                b2 = count(self._kv_of_edge(e1))
+                slots = [-1] * (b1 * b2)
+                grid = dict(self.master_face_verts[f])
+                grid[(0, 0)] = fv[0]
+                grid[(ne0, 0)] = fv[1]
+                grid[(ne0, ne1)] = fv[2]
+                grid[(0, ne1)] = fv[3]
+                step0 = (b1 + 1) // ne0
+                step1 = (b2 + 1) // ne1
+                us = sorted({u for u, _ in grid})
+                ws = sorted({w for _, w in grid})
+                for (u, w), v in grid.items():
+                    if 0 < u < ne0 and 0 < w < ne1:
+                        slots[(u * step0 - 1) + (w * step1 - 1) * b1] = v
+                for w in ws:
+                    if not (0 < w < ne1):
+                        continue
+                    sj = w * step1 - 1
+                    row = [(u, grid[(u, w)]) for u in us if (u, w) in grid]
+                    for s in range(len(row) - 1):
+                        va, vb = row[s][1], row[s + 1][1]
+                        se = self.edge_of.get((min(va, vb), max(va, vb)))
+                        if se is None or se in self.master_edges:
+                            continue
+                        orient = 1 if va < vb else -1
+                        sc = count(self._kv_of_edge(se))
+                        s0 = row[s][0] * step0
+                        for i in range(sc):
+                            vid = eoff[se] + _or1d(i, sc, orient)
+                            slots[(s0 + i) + sj * b1] = vid
+                            if kind == "mesh":
+                                self.hanging_vertices.add(vid)
+                for u in us:
+                    if not (0 < u < ne0):
+                        continue
+                    si = u * step0 - 1
+                    col = [(w, grid[(u, w)]) for w in ws if (u, w) in grid]
+                    for s in range(len(col) - 1):
+                        va, vb = col[s][1], col[s + 1][1]
+                        se = self.edge_of.get((min(va, vb), max(va, vb)))
+                        if se is None or se in self.master_edges:
+                            continue
+                        orient = 1 if va < vb else -1
+                        sc = count(self._kv_of_edge(se))
+                        s0 = col[s][0] * step1
+                        for j in range(sc):
+                            vid = eoff[se] + _or1d(j, sc, orient)
+                            slots[si + (s0 + j) * b1] = vid
+                            if kind == "mesh":
+                                self.hanging_vertices.add(vid)
+                for i0 in range(len(us) - 1):
+                    for j0 in range(len(ws) - 1):
+                        u0, u1 = us[i0], us[i0 + 1]
+                        w0, w1 = ws[j0], ws[j0 + 1]
+                        corners = [(u0, w0), (u1, w0), (u1, w1), (u0, w1)]
+                        if not all(c in grid for c in corners):
+                            continue
+                        sv = [grid[c] for c in corners]
+                        sf = self.face_index.get(tuple(sorted(sv)))
+                        if sf is None or sf in self.master_faces:
+                            continue
+                        ori = _quad_orientation(self.face_verts[sf], sv)
+                        sb1 = count(
+                            self._kv_of_edge(
+                                self.edge_of[(min(sv[0], sv[1]), max(sv[0], sv[1]))]
+                            )
+                        )
+                        sb2 = count(
+                            self._kv_of_edge(
+                                self.edge_of[(min(sv[1], sv[2]), max(sv[1], sv[2]))]
+                            )
+                        )
+                        s0, t0 = u0 * step0, w0 * step1
+                        for jj in range(sb2):
+                            for ii in range(sb1):
+                                vid = foff[sf] + _or2d(ii, jj, sb1, sb2, ori)
+                                slots[(s0 + ii) + (t0 + jj) * b1] = vid
+                                if kind == "mesh":
+                                    self.hanging_vertices.add(vid)
+                if any(v < 0 for v in slots):
+                    raise ReadError(
+                        f"MFEM NURBS mesh: unresolved slot on 3D master face {f}"
+                    )
+                self.master_face_slots[kind][f] = slots
+
     def patch_map(self, p, space):
+        kind = "space" if space else "mesh"
         eoff, foff, poff, _ = self.space_offsets if space else self.mesh_offsets
         kvs = self.compr[p]
         counts = [(kv.ncp - 2) if space else (kv.ne - 1) for kv in kvs]
         verts = list(self.patches[p][2])
         edges, oedge, faces, oface = [], [], [], []
+        edge_maps, face_maps = [], []
         if self.dim > 1:
             edges = [eoff[e] for e in self.pedges[p][0]]
             oedge = self.pedges[p][1]
+            edge_maps = [self.master_edge_slots[kind].get(e) for e in self.pedges[p][0]]
         if self.dim == 3:
             faces = [foff[f] for f in self.pfaces[p][0]]
             oface = self.pfaces[p][1]
-        return _PatchMap(verts, edges, oedge, faces, oface, poff[p], counts, 0)
+            face_maps = [self.master_face_slots[kind].get(f) for f in self.pfaces[p][0]]
+        return _PatchMap(
+            verts, edges, oedge, faces, oface, poff[p], counts, 0, edge_maps, face_maps
+        )
 
     def bdr_patch_map(self, b):
         """``SetBdrPatchVertexMap``: the map and the knot-vector orientations."""
@@ -588,7 +898,17 @@ class Nurbs:
             o = 1 if a < c else -1
             kv = self._kv_of_edge(e)
             okv = o if self.edge_to_ukv[e] >= 0 else -o
-            m = _PatchMap(verts, [], [], [], [], eoff[e], [kv.ne - 1], o)
+            m = _PatchMap(
+                verts,
+                [],
+                [],
+                [],
+                [],
+                eoff[e],
+                [kv.ne - 1],
+                o,
+                patch_map=self.master_edge_slots["mesh"].get(e),
+            )
             return m, [okv], [kv]
         es, os_, kvs, okvs = [], [], [], []
         for x, y in QUAD_EDGES:
@@ -618,6 +938,8 @@ class Nurbs:
             foff[f],
             [kvs[0].ne - 1, kvs[1].ne - 1],
             opatch,
+            edge_maps=[self.master_edge_slots["mesh"].get(e) for e in es],
+            patch_map=self.master_face_slots["mesh"].get(f),
         )
         return m, okvs, kvs
 
@@ -726,6 +1048,23 @@ class Nurbs:
         n.nv = int(topo["num_vertices"])
         n.kvs = None
         n.weights = n.space = n.nodes = None
+        pt = info.get("patch_topology")
+        n.nc_patch = pt is not None
+        n.vertex_to_knotspan = []
+        n.nc_coords = None
+        n.master_edges = set()
+        n.master_faces = set()
+        n.master_edge_verts = {}
+        n.master_face_verts = {}
+        n.master_edge_slots = {"mesh": {}, "space": {}}
+        n.master_face_slots = {"mesh": {}, "space": {}}
+        n.hanging_vertices = set()
+        if pt is not None:
+            cols = 7 if n.dim == 3 else 4
+            vk = np.asarray(pt["vertex_to_knotspan"], dtype=np.int64).reshape(-1, cols)
+            n.vertex_to_knotspan = [[int(v) for v in row] for row in vk]
+            if pt.get("coordinates") is not None:
+                n.nc_coords = np.asarray(pt["coordinates"], dtype=np.float64)
         patches = info["patches"]
         kvs = [
             [KnotVector(int(d), k) for d, k in zip(p["degrees"], p["knots"])]
@@ -752,6 +1091,12 @@ class Nurbs:
         n.kvs = table
         n.patch_data = None
         n._knot_vectors()
+        try:
+            n._build_nc_masters()
+            n._offsets()
+            n._build_nc_slots()
+        except ReadError as exc:
+            raise WriteError(str(exc).replace("MFEM NURBS mesh:", "MFEM NURBS writer:"))
         for p, row in enumerate(kvs):
             for d, kv in enumerate(row):
                 want = n.compr[p][d]
@@ -765,7 +1110,6 @@ class Nurbs:
                         f"MFEM NURBS writer: patch {p} disagrees in direction {d} with "
                         "the knot vector its edge shares"
                     )
-        n._offsets()
         sdim = np.asarray(patches[0]["control_points"]).shape[1]
         nfields = len(info["field_names"])
         tables = [np.full((n.num_dofs, sdim + 1), np.nan)]

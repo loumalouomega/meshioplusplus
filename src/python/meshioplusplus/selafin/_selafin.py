@@ -207,7 +207,7 @@ def _padded(text, width):
     return text[:width].ljust(width).encode("latin-1")
 
 
-def write(filename, mesh):
+def _encode_header(mesh):
     if len(mesh.cells) != 1 or mesh.cells[0].type not in ("triangle", "quad"):
         raise WriteError(
             "meshio++: selafin: the writer takes one triangle or quad block (a 2-D "
@@ -250,18 +250,74 @@ def write(filename, mesh):
     for c in range(2):
         col = pts[:, c] if c < pts.shape[1] else np.zeros(npoin)
         out.append(fortran_record(col.astype(">f8").tobytes(), _LAYOUT))
+    return b"".join(out), names, npoin
+
+
+def _encode_step(time, mesh, names, npoin):
+    if len(mesh.points) != npoin:
+        raise WriteError(
+            "meshio++: selafin: every step of a series must share the first step's "
+            "point count"
+        )
+    out = [fortran_record(struct.pack(">d", float(time)), _LAYOUT)]
+    for name in names:
+        arr = mesh.point_data.get(name)
+        if arr is None or np.asarray(arr).size != npoin:
+            vals = np.zeros(npoin, dtype=">f8")
+        else:
+            vals = np.asarray(arr, dtype=">f8").reshape(npoin)
+        out.append(fortran_record(vals.tobytes(), _LAYOUT))
+    return b"".join(out)
+
+
+class SeriesWriter:
+    """Streaming multi-step writer for TELEMAC Selafin (``.slf``) time series."""
+
+    def __init__(self, filename):
+        self._filename = str(filename)
+        self._fh = None
+        self._names = None
+        self._npoin = 0
+        self._steps = 0
+        self._closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    def write(self, time, mesh):
+        if self._closed:
+            raise WriteError("meshio++: selafin: cannot write to a closed SeriesWriter")
+        if self._steps == 0:
+            header, self._names, self._npoin = _encode_header(mesh)
+            self._fh = open(self._filename, "wb")
+            self._fh.write(header)
+        self._fh.write(_encode_step(time, mesh, self._names, self._npoin))
+        self._steps += 1
+
+    def close(self):
+        if not self._closed:
+            if self._fh is not None:
+                self._fh.close()
+                self._fh = None
+            self._closed = True
+
+    @property
+    def num_steps(self):
+        return self._steps
+
+
+def write(filename, mesh):
+    header, names, npoin = _encode_header(mesh)
     time = mesh.field_data.get("meshio:time")
     time = (
         float(np.asarray(time).reshape(-1)[0])
         if time is not None and np.size(time)
         else 0.0
     )
-    out.append(fortran_record(struct.pack(">d", time), _LAYOUT))
-    for name in names:
-        out.append(
-            fortran_record(
-                np.asarray(mesh.point_data[name]).astype(">f8").tobytes(), _LAYOUT
-            )
-        )
+    payload = header + _encode_step(time, mesh, names, npoin)
     with open(filename, "wb") as f:
-        f.write(b"".join(out))
+        f.write(payload)

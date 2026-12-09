@@ -75,6 +75,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="obj">`obj`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | cell |
 | <span id="off">`off`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | — |
 | <span id="openfoam">`openfoam`</span> |  |  |  |  | ↻ | ↻ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point, side |
+| <span id="openvdb">`openvdb`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="patran">`patran`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point |
 | <span id="pcd">`pcd`</span> | ✓ | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | approx | `p_f64` float64, `p_i32` int32, `p_vec` float64 | — | — | — |
 | <span id="permas">`permas`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | — |
@@ -82,7 +83,10 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="ply">`ply`</span> | ✗ | ✗ | ✗ | ✗ | → tri | → quad | → quad+tri | → quad+tri | subset | — | — | — | — |
 | <span id="pmsh">`pmsh`</span> | ✗ | ✗ | ✗ | ✗ | ✓ | → tet | → tet | → tet | approx | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | — |
 | <span id="pvd">`pvd`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
+| <span id="pvti">`pvti`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvtp">`pvtp`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point |
+| <span id="pvtr">`pvtr`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
+| <span id="pvts">`pvts`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvtu">`pvtu`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="pyfr">`pyfr`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | side |
 | <span id="radioss">`radioss`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
@@ -101,7 +105,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="ugrid">`ugrid`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | — |
 | <span id="ugrid-nc">`ugrid_nc`</span> |  | ✓ | ✓ | ✓ |  |  |  |  | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="unv">`unv`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point |
-| <span id="usd">`usd`</span> |  |  | ✗ | ✗ | → tri | → quad | → quad+tri | → quad+tri | subset | — | — | — | — |
+| <span id="usd">`usd`</span> |  |  | ✗ | ✗ | → tri | → quad | → quad+tri | → quad+tri | subset | — | — | — | cell |
 | <span id="vti">`vti`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="vtk">`vtk`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="vtk42">`vtk42`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
@@ -155,10 +159,14 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`netgen`**: Field data is interpreted as Netgen name tables ([id, dimension]), not arbitrary numeric arrays; periodic tables use reserved netgen:* keys.
 - **`obj`**: A cell region is a `usemtl` material (the faces in none get one more, `material0`).
 - **`openfoam`**: Fields are written to time directory 0 as volume and point fields (float64); OpenFOAM has no field_data.
+- **`openvdb`**: OpenVDB holds sparse 3D uniform lattices (and requires the optional `meshioplusplus-openvdb` provider); the canonical mesh is not a lattice ([OpenVDB](./formats/openvdb.md)).
 - **`pcd`**: A point cloud: every node is kept as a vertex, cells are not.
 - **`plot3d`**: PLOT3D holds lattice blocks (`plot3d:dims`); the canonical mesh is not one, so the writer refuses it by name.
 - **`ply`**: PLY stores faces: volume cells are written as their skin.
 - **`pmsh`**: The physics-ML mesh stores tetrahedra: other volume cells are simplexified, and non-volume blocks dropped.
+- **`pvti`**: Parallel ImageData holds one regular hexahedral lattice split into axis-aligned pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
+- **`pvtr`**: Parallel RectilinearGrid holds one axis-aligned lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
+- **`pvts`**: Parallel StructuredGrid holds one curvilinear lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
 - **`pyfr`**: PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.
 - **`radioss`**: A starter deck holds no data arrays; a `vertex` has no element card.
 - **`radioss_anim`**: Everything is stored as 32-bit floats, so coordinates and data are approximate and integers come back as float64; the animation holds one state, so the data are the state's and field data other than the time are not kept.
@@ -192,6 +200,3 @@ Every registered format is meant to read and write, in both engines ([roadmap de
 |---|---|---|
 | <span id="ansys-rst-cyclic">`ansys_rst_cyclic`</span> | writer | Exempt, not a gap: not a file of its own but the full rotor that a static cyclic-symmetry `.rst` expands to, read from `ansys_rst`'s file. Its write side is `ansys_rst`'s cyclic option (roadmap non-goals: every format reads and writes). |
 | <span id="iges">`iges`</span> | writer | Exempt, not a gap: a CAD exchange format read through OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes. |
-| <span id="pvti">`pvti`</span> | writer | Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; meshio++ writes the whole lattice as one `.vti` and places the pieces of an existing index by their `Extent` on read. |
-| <span id="pvtr">`pvtr`</span> | writer | Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; meshio++ writes the whole lattice as one `.vtr` and places the pieces of an existing index by their `Extent` on read. |
-| <span id="pvts">`pvts`</span> | writer | Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; meshio++ writes the whole lattice as one `.vts` and places the pieces of an existing index by their `Extent` on read. |

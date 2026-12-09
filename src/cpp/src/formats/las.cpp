@@ -112,6 +112,24 @@ std::string las_crs_from_vlrs(std::string_view Vlrs) {
     return epsg;
 }
 
+// OGC WKT CRS from a LAS 1.4 EVLR (60-byte header: reserved[2], user[16],
+// record_id[2], len[8], description[32]) when none was in the standard VLRs.
+std::string las_crs_from_evlrs(std::string_view Evlrs) {
+    for (std::size_t at = 0; at + 60 <= Evlrs.size();) {
+        const std::uint64_t len = las_get<std::uint64_t>(Evlrs, at + 20);
+        if (len > Evlrs.size() - (at + 60))
+            break;
+        if (las_is_projection(Evlrs, at) && las_get<std::uint16_t>(Evlrs, at + 18) == 2112) {
+            const std::string_view body = Evlrs.substr(at + 60, static_cast<std::size_t>(len));
+            std::string wkt(body.substr(0, std::min(body.find('\0'), body.size())));
+            if (!wkt.empty())
+                return wkt;
+        }
+        at += 60U + static_cast<std::size_t>(len);
+    }
+    return {};
+}
+
 // The VLRs to write for a mesh whose CRS is @p rCrs: verbatim when they
 // already state it, else without their projection records and, for a WKT
 // CRS, with a 2112 record of it (an `EPSG:<code>` CRS is warned about: LAS 1.4
@@ -264,6 +282,15 @@ NDArray las_bytes(std::string_view Text) {
     return out;
 }
 
+// A byte blob field-data entry as a string: read through the element accessor,
+// because a backend may hold its uint8 arrays widened (NATIVE keeps int64).
+std::string las_blob(const NDArray& rArray) {
+    std::string out(rArray.Size(), '\0');
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<char>(static_cast<unsigned char>(detail::read_int(rArray, i)));
+    return out;
+}
+
 }  // namespace
 
 Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasReadOptions& rLas) {
@@ -379,11 +406,32 @@ Mesh read_las(const std::string& rPath, const ReadOptions& rOptions, const LasRe
     mesh.AddFieldData("las:point_format", std::move(f));
     if (!vlrs.empty())
         mesh.AddFieldData("las:vlrs", las_bytes(vlrs));
-    const std::string crs = las_crs_from_vlrs(vlrs);
+    std::string_view evlrs;
+    if (minor >= 4 && header >= 375) {
+        const std::uint64_t evlr_off = las_get<std::uint64_t>(d, 235);
+        const std::uint32_t nevlr = las_get<std::uint32_t>(d, 243);
+        if (nevlr > 0) {
+            if (evlr_off > d.size())
+                throw ReadError("meshio++: las: extended VLR offset is past end of file");
+            std::size_t eat = static_cast<std::size_t>(evlr_off);
+            for (std::uint32_t k = 0; k < nevlr; ++k) {
+                if (eat + 60 > d.size())
+                    throw ReadError("meshio++: las: an extended VLR header runs past end of file");
+                const std::uint64_t elen = las_get<std::uint64_t>(d, eat + 20);
+                if (elen > d.size() - (eat + 60))
+                    throw ReadError("meshio++: las: an extended VLR payload runs past end of file");
+                eat += 60U + static_cast<std::size_t>(elen);
+            }
+            evlrs = d.substr(static_cast<std::size_t>(evlr_off),
+                             eat - static_cast<std::size_t>(evlr_off));
+            mesh.AddFieldData("las:evlrs", las_bytes(evlrs));
+        }
+    }
+    std::string crs = las_crs_from_vlrs(vlrs);
+    if (crs.empty() && !evlrs.empty())
+        crs = las_crs_from_evlrs(evlrs);
     if (!crs.empty())
         detail::set_mesh_crs(mesh, crs);
-    if (minor >= 4 && header >= 375 && las_get<std::uint32_t>(d, 243) > 0)
-        log::warn("las: '{}' has extended VLRs, which are not kept", rPath);
     return mesh;
 }
 
@@ -424,8 +472,7 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     std::string vlrs;
     std::uint16_t encoding = 16;  // WKT, which point formats 6 to 10 require
     if (rMesh.HasFieldData("las:vlrs")) {
-        const NDArray& v = rMesh.FieldData("las:vlrs");
-        vlrs.assign(reinterpret_cast<const char*>(v.Data()), v.Size());
+        vlrs = las_blob(rMesh.FieldData("las:vlrs"));
     }
     vlrs = las_vlrs_for_crs(vlrs, detail::mesh_crs(rMesh));
     std::size_t nvlr = 0;
@@ -503,14 +550,31 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         las_put(out, hi[c]);
         las_put(out, lo[c]);
     }
-    las_put<std::uint64_t>(out, 0);  // waveform data
-    las_put<std::uint64_t>(out, 0);  // first EVLR
-    las_put<std::uint32_t>(out, 0);  // EVLR count
+    std::string evlrs;
+    std::uint32_t nevlr = 0;
+    if (rMesh.HasFieldData("las:evlrs")) {
+        evlrs = las_blob(rMesh.FieldData("las:evlrs"));
+        std::size_t eat = 0;
+        while (eat + 60 <= evlrs.size()) {
+            const std::uint64_t elen = las_get<std::uint64_t>(evlrs, eat + 20);
+            if (elen > evlrs.size() - (eat + 60))
+                throw WriteError("meshio++: las: las:evlrs contains a truncated extended VLR");
+            eat += 60U + static_cast<std::size_t>(elen);
+            ++nevlr;
+        }
+        evlrs.resize(eat);
+    }
+    const std::uint64_t evlr_off =
+        nevlr > 0 ? static_cast<std::uint64_t>(375 + vlrs.size() + points.size()) : 0;
+    las_put<std::uint64_t>(out, 0);         // waveform data
+    las_put<std::uint64_t>(out, evlr_off);  // first EVLR
+    las_put<std::uint32_t>(out, nevlr);     // EVLR count
     las_put<std::uint64_t>(out, n);
     for (const std::uint64_t c : by_return)
         las_put(out, c);
     out += vlrs;
     out += points;
+    out += evlrs;
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("meshio++: las: could not open file for writing: " + rPath);

@@ -496,6 +496,7 @@ std::vector<unsigned char> vtk_codec_compress_block(VtkCodec codec, const unsign
         case VtkCodec::LZMA:
             return lzma_compress_block(pSrc, n);
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -528,6 +529,7 @@ std::vector<unsigned char> vtk_codec_decompress_block(VtkCodec codec, const unsi
         case VtkCodec::LZMA:
             return lzma_decompress(pSrc, n, expected);
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -971,8 +973,9 @@ namespace {
 // Decompresses one block into `pDst` (capacity `Expected`, the size the VTU
 // block header gives), with the same checks and messages as
 // vtk_codec_decompress_block; returns the bytes written.
-std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc, std::size_t n,
-                                 unsigned char* pDst, std::size_t Expected) {
+[[maybe_unused]] std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc,
+                                                  std::size_t n, unsigned char* pDst,
+                                                  std::size_t Expected) {
     if (Expected > (std::size_t{1} << 16) * (n + 1) + (std::size_t{1} << 20))
         throw ReadError("VTK compressed block declares an implausible decompressed size");
     switch (codec) {
@@ -1010,6 +1013,7 @@ std::size_t vtub_decompress_into(VtkCodec codec, const unsigned char* pSrc, std:
             return dec.size();
         }
 #endif
+        case VtkCodec::None:
         default:
             break;
     }
@@ -1056,6 +1060,8 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 
     // vtu_decode_blocks, decompressing each block straight into the array.
     vtk_codec_require_read(codec);
+#if defined(MESHIOPLUSPLUS_HAS_ZLIB) || defined(MESHIOPLUSPLUS_HAS_ZSTD) || \
+    defined(MESHIOPLUSPLUS_HAS_LZ4) || defined(MESHIOPLUSPLUS_HAS_LZMA)
     const std::size_t first_chars = ((hsz + 2) / 3) * 4;
     if (len < first_chars)
         throw ReadError("VTU compressed-block header too short");
@@ -1125,6 +1131,9 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
         },
         /*grain=*/1);
     return a;
+#else
+    throw ReadError(vtk_codec_missing_message(codec, /*for_write=*/false));
+#endif
 }
 
 }  // namespace detail

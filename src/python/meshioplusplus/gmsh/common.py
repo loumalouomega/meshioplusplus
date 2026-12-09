@@ -288,21 +288,31 @@ def _element_node_cell_data(cells, element_node):
                 "Gmsh: element-node data has fewer rows than the elements it annotates"
             )
         blocks, at = [], 0
+        max_nodes = 0
         for size in sizes:
             chunk = rows[at : at + size]
             at += size
             widths = {len(r) for r in chunk}
             if len(widths) > 1:
                 raise ReadError("Gmsh: element-node rows of one block differ in length")
+            if widths and num_components > 0:
+                w = next(iter(widths))
+                if w > 0 and w % num_components == 0:
+                    max_nodes = max(max_nodes, w // num_components)
             blocks.append(
                 np.array(chunk, dtype=float).reshape(len(chunk), -1)
                 if chunk
                 else np.empty((0, 0))
             )
-        cell_data[ELEMENT_NODE_PREFIX + name] = blocks
+        cd_key = ELEMENT_NODE_PREFIX + name
+        cell_data[cd_key] = blocks
         field_data[ELEMENT_NODE_COMPONENTS + name] = np.array(
             [num_components], dtype=np.int64
         )
+        if max_nodes > 0 and num_components > 0:
+            field_data["meshio:ip:" + cd_key] = np.array(
+                [max_nodes, num_components, 0], dtype=np.int64
+            )
     return cell_data, field_data
 
 
@@ -478,7 +488,9 @@ def _write_physical_names(fh, field_data):
     # Write physical names
     entries = []
     for phys_name in field_data:
-        if phys_name.startswith((ELEMENT_NODE_COMPONENTS, SECTION_PREFIX)):
+        if phys_name.startswith(
+            (ELEMENT_NODE_COMPONENTS, SECTION_PREFIX, "meshio:ip:")
+        ):
             continue
         try:
             phys_num, phys_dim = field_data[phys_name]

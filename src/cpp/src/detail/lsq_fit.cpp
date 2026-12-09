@@ -160,7 +160,7 @@ void lsq_levenberg_marquardt(std::vector<double>& rTheta, const std::vector<doub
     if (!std::isfinite(cost))
         return;
     double lambda = 1e-3;
-    std::vector<double> h(k * k), g(k), m, delta, trial(k), step(k);
+    std::vector<double> h(k * k), g(k), mat, delta, trial(k), step(k);
     for (int it = 0; it < MaxIterations; ++it) {
         for (std::size_t j = 0; j < k; ++j) {
             std::vector<double> t = rTheta;
@@ -187,13 +187,13 @@ void lsq_levenberg_marquardt(std::vector<double>& rTheta, const std::vector<doub
         bool accepted = false;
         double cost_new = cost;
         for (int attempt = 0; attempt < 12; ++attempt) {
-            m = h;
+            mat = h;
             delta.assign(k, 0.0);
             for (std::size_t a = 0; a < k; ++a) {
-                m[a * k + a] += lambda * (h[a * k + a] > 1e-300 ? h[a * k + a] : 1e-300);
+                mat[a * k + a] += lambda * (h[a * k + a] > 1e-300 ? h[a * k + a] : 1e-300);
                 delta[a] = -g[a];
             }
-            if (!lsq_solve(m, delta, k)) {
+            if (!lsq_solve(mat, delta, k)) {
                 lambda *= 10.0;
                 continue;
             }

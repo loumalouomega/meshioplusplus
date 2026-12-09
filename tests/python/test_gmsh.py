@@ -1580,3 +1580,74 @@ def test_parametric_nodes_are_read(tmp_path, binary, engine):
     )
     assert mesh.point_data["gmsh:dim_tags"].tolist() == [[0, 1], [1, 1], [2, 1]]
     assert [c.type for c in mesh.cells] == ["triangle"]
+
+
+def test_element_node_data_emits_ip_layout(tmp_path):
+    from meshioplusplus.gmsh import main as gmsh_main
+
+    msh = (
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+        "$Elements\n2\n"
+        "1 2 2 10 1 1 2 3\n"
+        "2 2 2 10 1 1 3 4\n"
+        "$EndElements\n"
+        '$ElementNodeData\n1\n"temp"\n1\n0.0\n3\n0\n1\n2\n'
+        "1 3 10.0 20.0 30.0\n"
+        "2 3 14.0 34.0 40.0\n"
+        "$EndElementNodeData\n"
+    )
+    path = tmp_path / "en.msh"
+    path.write_text(msh)
+    for read in (meshioplusplus.gmsh.read, gmsh_main.read):
+        mesh = read(str(path))
+        key = "gmsh:element_node:temp"
+        assert key in mesh.cell_data
+        np.testing.assert_array_equal(
+            mesh.field_data["meshio:ip:" + key], np.array([3, 1, 0], dtype=np.int64)
+        )
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_msh22_partition_and_ghost_tags(tmp_path, binary):
+    import struct
+
+    from meshioplusplus.gmsh import main as gmsh_main
+
+    path = tmp_path / f"part22_{int(binary)}.msh"
+    if not binary:
+        path.write_text(
+            "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+            "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+            "$Elements\n2\n"
+            "1 2 4 10 1 1 1 1 2 3\n"
+            "2 2 5 10 1 2 2 -1 1 3 4\n"
+            "$EndElements\n"
+        )
+    else:
+        out = [b"$MeshFormat\n2.2 1 8\n", struct.pack("<i", 1), b"\n$EndMeshFormat\n"]
+        out.append(b"$Nodes\n4\n")
+        for idx, x, y, z in (
+            (1, 0.0, 0.0, 0.0),
+            (2, 1.0, 0.0, 0.0),
+            (3, 1.0, 1.0, 0.0),
+            (4, 0.0, 1.0, 0.0),
+        ):
+            out.append(struct.pack("<i3d", idx, x, y, z))
+        out.append(b"\n$EndNodes\n$Elements\n2\n")
+        # Two binary groups of triangles with different tag counts (4 and 5)
+        out.append(struct.pack("<3i", 2, 1, 4))
+        out.append(struct.pack("<8i", 1, 10, 1, 1, 1, 1, 2, 3))
+        out.append(struct.pack("<3i", 2, 1, 5))
+        out.append(struct.pack("<9i", 2, 10, 1, 2, 2, -1, 1, 3, 4))
+        out.append(b"\n$EndElements\n")
+        path.write_bytes(b"".join(out))
+
+    for read in (meshioplusplus.gmsh.read, gmsh_main.read):
+        mesh = read(str(path))
+        assert [c.type for c in mesh.cells] == ["triangle"]
+        assert len(mesh.cells[0].data) == 2
+        assert mesh.cell_data["gmsh:physical"][0].tolist() == [10, 10]
+        assert mesh.cell_data["gmsh:geometrical"][0].tolist() == [1, 1]
+        assert mesh.cell_data["partition:part"][0].tolist() == [1, 2]
+        assert mesh.cell_data["partition:ghost"][0].tolist() == [0, 1]

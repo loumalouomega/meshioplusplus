@@ -63,7 +63,6 @@ namespace {
 
 using detail::cols;
 using detail::read_double;
-using detail::read_int;
 using h5::Hid;
 
 constexpr int kVtkhdfKnownMinor = 8;

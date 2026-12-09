@@ -13,7 +13,8 @@ mkdir -p "$PREFIX" "$WORK"
 patch_hash=$(sha256sum "$(dirname "$0")/patches/netcdf-4.9.3-utf8proc-null-guard.patch" | cut -d' ' -f1)
 hdf5_patch_hash=$(sha256sum "$(dirname "$0")/patches/hdf5-1.14.6-dimension-scale-zero-init.patch" | cut -d' ' -f1)
 coord_patch_hash=$(sha256sum "$(dirname "$0")/patches/netcdf-4.9.3-coordinates-read-type.patch" | cut -d' ' -f1)
-manifest=$(printf '%s\n' "recipe=6 zlib=1.3.1 hdf5=1.14.6 netcdf=4.9.3 hdf5-no-function-check netcdf-null-guard=$patch_hash hdf5-dimension-scale-zero-init=$hdf5_patch_hash netcdf-coordinates-read-type=$coord_patch_hash" \
+dense_patch_hash=$(sha256sum "$(dirname "$0")/patches/hdf5-1.14.6-dense-link-table-zero-init.patch" | cut -d' ' -f1)
+manifest=$(printf '%s\n' "recipe=7 zlib=1.3.1 hdf5=1.14.6 netcdf=4.9.3 hdf5-no-function-check netcdf-null-guard=$patch_hash hdf5-dimension-scale-zero-init=$hdf5_patch_hash netcdf-coordinates-read-type=$coord_patch_hash hdf5-dense-link-table-zero-init=$dense_patch_hash" \
     "$($CC --version)" "$($CXX --version)" "$CFLAGS" "$CXXFLAGS")
 if [ -f "$PREFIX/instrumentation.txt" ]; then
     [ "$(cat "$PREFIX/instrumentation.txt")" = "$manifest" ] || {
@@ -67,6 +68,10 @@ fetch_tag netcdf-c-4.9.3.tar.gz 990f46d49525d6ab5dc4249f8684c6deeaf54de6fec63a18
 # corrupt DIMENSION_LIST (see the patch's header). Applied after every extract, like the next one.
 patch -d "$WORK/hdf5-1.14.6" -N -p1 --no-backup-if-mismatch \
     < "$(dirname "$0")/patches/hdf5-1.14.6-dimension-scale-zero-init.patch"
+# A local fix for HDF5's dense-group link table, whose unwritten tail a corrupt link count lets
+# the release step free (see the patch's header).
+patch -d "$WORK/hdf5-1.14.6" -N -p1 --no-backup-if-mismatch \
+    < "$(dirname "$0")/patches/hdf5-1.14.6-dense-link-table-zero-init.patch"
 # Backported upstream maintenance fix for the bundled Unicode helper's
 # measuring pass (see tools/fuzz/patches/). Applied after every extract so
 # a reused work directory cannot keep an unpatched tree.

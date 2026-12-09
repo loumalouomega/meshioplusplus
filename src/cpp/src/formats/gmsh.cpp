@@ -68,6 +68,7 @@
 #include "../detail/text_cursor.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/ghost_names.hpp"
+#include "../detail/integration_points.hpp"
 #include "../detail/text_utils.hpp"
 
 namespace meshioplusplus {
@@ -229,9 +230,14 @@ struct EBlock {
     std::string mType;
     std::size_t mN = 0;
     std::size_t mCount = 0;
-    std::size_t mNumTags = 0;
-    std::vector<std::int64_t> mConn;  // count*n, 0-based gmsh ids
-    std::vector<std::int64_t> mTags;  // count*num_tags
+    std::size_t mMinTags = SIZE_MAX;
+    bool mHasPart = false;
+    bool mHasGhost = false;
+    std::vector<std::int64_t> mConn;         // count*n, 0-based gmsh ids
+    std::vector<std::int32_t> mPhysical;     // count (0 when num_tags < 1)
+    std::vector<std::int32_t> mGeometrical;  // count (0 when num_tags < 2)
+    std::vector<std::int64_t> mPart;         // count (owner partition id, or 0)
+    std::vector<std::int64_t> mGhost;        // count (1 if any negative partition id, else 0)
 };
 
 // Periodic records use text in 2.2 even in binary files. 4.0 binary uses
@@ -400,7 +406,9 @@ bool gmsh_is_kept_section(const std::string& rName) {
 bool gmsh_is_private_field(const std::string& rName) {
     constexpr std::string_view kSecPrefix = kGmshSectionPrefix;
     constexpr std::string_view kElemNodeCompPrefix = "gmsh:element_node_components:";
-    return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix);
+    constexpr std::string_view ip_prefix = detail::kIpLayoutPrefix;
+    return rName.starts_with(kSecPrefix) || rName.starts_with(kElemNodeCompPrefix) ||
+           rName.starts_with(ip_prefix);
 }
 
 /// A section's body, line by line to its `$End` line, as the bytes a writer puts back.
@@ -775,18 +783,46 @@ void read_nodes(GmshCursor& rCur, bool is_ascii, NDArray& rPoints,
     rCur.skip_to_end("Nodes");
 }
 
+/// Decode an MSH 2.2 element's tag list into physical, geometrical, owner partition and ghost flag.
+void gmsh22_decode_tags(std::size_t NumTags, const std::int64_t* pTags, std::int32_t& rPhys,
+                        std::int32_t& rGeom, std::int64_t& rPart, std::int64_t& rGhost,
+                        bool& rHasPart, bool& rHasGhost) {
+    rPhys = NumTags >= 1 ? static_cast<std::int32_t>(pTags[0]) : 0;
+    rGeom = NumTags >= 2 ? static_cast<std::int32_t>(pTags[1]) : 0;
+    rPart = 0;
+    rGhost = 0;
+    if (NumTags >= 3) {
+        const std::int64_t npart = pTags[2];
+        if (npart > 0 && 3 + static_cast<std::size_t>(npart) <= NumTags) {
+            rHasPart = true;
+            rPart = pTags[3];
+            for (std::int64_t k = 0; k < npart; ++k) {
+                if (pTags[3 + static_cast<std::size_t>(k)] < 0) {
+                    rGhost = 1;
+                    rHasGhost = true;
+                }
+            }
+        }
+    }
+}
+
 void append_element(std::vector<EBlock>& rBlocks, const std::string& rType, std::size_t n,
                     std::size_t num_tags, const std::int64_t* pTags, const std::int64_t* pNodes) {
-    if (rBlocks.empty() || rBlocks.back().mType != rType || rBlocks.back().mNumTags != num_tags) {
+    if (rBlocks.empty() || rBlocks.back().mType != rType) {
         EBlock b;
         b.mType = rType;
         b.mN = n;
-        b.mNumTags = num_tags;
         rBlocks.push_back(std::move(b));
     }
     EBlock& cur = rBlocks.back();
-    for (std::size_t j = 0; j < num_tags; ++j)
-        cur.mTags.push_back(pTags[j]);
+    cur.mMinTags = std::min(cur.mMinTags, num_tags);
+    std::int32_t phys = 0, geom = 0;
+    std::int64_t part = 0, ghost = 0;
+    gmsh22_decode_tags(num_tags, pTags, phys, geom, part, ghost, cur.mHasPart, cur.mHasGhost);
+    cur.mPhysical.push_back(phys);
+    cur.mGeometrical.push_back(geom);
+    cur.mPart.push_back(part);
+    cur.mGhost.push_back(ghost);
     for (std::size_t j = 0; j < n; ++j)
         cur.mConn.push_back(pNodes[j] - 1);
     ++cur.mCount;
@@ -818,8 +854,8 @@ bool gmsh22_int_token(std::string_view Token, std::int64_t& rOut) {
  * Gmsh 2.2's ASCII `$Elements` rows, parsed in parallel (roadmap 5.7.2): one
  * line per element, `id type ntags tags... nodes...`. The lines are indexed
  * (a serial `memchr` walk), then parsed in parallel and checked; a serial
- * pass over their (type, tag count) gives the blocks `append_element` would
- * open and each row's place in its block; a last parallel pass fills them.
+ * pass over their type gives the blocks `append_element` would open and each
+ * row's place in its block; a last parallel pass fills them.
  * False, with the cursor and the blocks untouched, when the serial loop must
  * run instead: fewer lines than elements, or any line it would read
  * otherwise or reject -- a token that is not a whole integer, an unknown
@@ -915,28 +951,34 @@ bool gmsh22_parallel_elements(GmshCursor& rCur, std::size_t Total, std::vector<E
     std::vector<std::size_t> row_of(Total);
     for (std::size_t e = 0; e < Total; ++e) {
         const Head& h = heads[e];
-        if (rBlocks.empty() || rBlocks.back().mType != *h.mType ||
-            rBlocks.back().mNumTags != h.mNumTags) {
+        if (rBlocks.empty() || rBlocks.back().mType != *h.mType) {
             EBlock b;
             b.mType = *h.mType;
             b.mN = h.mN;
-            b.mNumTags = h.mNumTags;
             rBlocks.push_back(std::move(b));
         }
+        rBlocks.back().mMinTags =
+            std::min(rBlocks.back().mMinTags, static_cast<std::size_t>(h.mNumTags));
         block_of[e] = static_cast<std::uint32_t>(rBlocks.size() - 1);
         row_of[e] = rBlocks.back().mCount++;
     }
     for (EBlock& b : rBlocks) {
-        b.mTags.resize(b.mCount * b.mNumTags);
+        b.mPhysical.resize(b.mCount, 0);
+        b.mGeometrical.resize(b.mCount, 0);
+        b.mPart.resize(b.mCount, 0);
+        b.mGhost.resize(b.mCount, 0);
         b.mConn.resize(b.mCount * b.mN);
     }
+    std::vector<std::uint8_t> row_has_part(Total, 0);
+    std::vector<std::uint8_t> row_has_ghost(Total, 0);
     parallel_for(
         Total,
         [&](std::size_t e) {
             EBlock& b = rBlocks[block_of[e]];
-            std::int64_t* tags = b.mTags.data() + row_of[e] * b.mNumTags;
-            std::int64_t* conn = b.mConn.data() + row_of[e] * b.mN;
-            const std::size_t nt = b.mNumTags, n = b.mN;
+            const std::size_t r = row_of[e];
+            std::int64_t* conn = b.mConn.data() + r * b.mN;
+            const std::size_t nt = heads[e].mNumTags, n = b.mN;
+            std::vector<std::int64_t> tags(nt);
             for_each_int(line(e), [&](std::size_t k, std::int64_t x) {
                 if (k < 3)
                     return true;
@@ -948,8 +990,19 @@ bool gmsh22_parallel_elements(GmshCursor& rCur, std::size_t Total, std::vector<E
                     return false;  // the rest is never read
                 return true;
             });
+            bool has_part = false, has_ghost = false;
+            gmsh22_decode_tags(nt, tags.data(), b.mPhysical[r], b.mGeometrical[r], b.mPart[r],
+                               b.mGhost[r], has_part, has_ghost);
+            row_has_part[e] = has_part ? 1 : 0;
+            row_has_ghost[e] = has_ghost ? 1 : 0;
         },
         1024);
+    for (std::size_t e = 0; e < Total; ++e) {
+        if (row_has_part[e])
+            rBlocks[block_of[e]].mHasPart = true;
+        if (row_has_ghost[e])
+            rBlocks[block_of[e]].mHasGhost = true;
+    }
     rCur.Seek(starts[Total]);
     return true;
 }
@@ -1210,6 +1263,7 @@ void gmsh_add_element_node_data(Mesh& rMesh,
         const std::size_t width = raw.mData.Shape().size() >= 2 ? raw.mData.Shape()[1] : 0;
         std::vector<NDArray> per_block;
         std::size_t offset = 0;
+        std::size_t max_nodes = 0;
         for (const auto& b : rBlocks) {
             std::size_t block_width = 0;
             for (std::size_t r = 0; r < b.mCount; ++r) {
@@ -1218,6 +1272,10 @@ void gmsh_add_element_node_data(Mesh& rMesh,
                     throw ReadError("Gmsh: element-node rows of one block differ in length");
                 block_width = len;
             }
+            if (raw.mComponents > 0 && block_width > 0 &&
+                block_width % static_cast<std::size_t>(raw.mComponents) == 0)
+                max_nodes =
+                    std::max(max_nodes, block_width / static_cast<std::size_t>(raw.mComponents));
             NDArray blk(DType::Float64, {b.mCount, block_width});
             double* bp = blk.As<double>();
             // Through a plain reference: GCC 11 reads `raw.mData.As<double>()` on a
@@ -1230,10 +1288,14 @@ void gmsh_add_element_node_data(Mesh& rMesh,
             per_block.push_back(std::move(blk));
             offset += b.mCount;
         }
-        rMesh.AddCellData(std::string(kGmshElementNodePrefix) + name, std::move(per_block));
+        const std::string cd_key = std::string(kGmshElementNodePrefix) + name;
+        rMesh.AddCellData(cd_key, std::move(per_block));
         NDArray comp(DType::Int64, {1});
         *comp.As<std::int64_t>() = raw.mComponents;
         rMesh.AddFieldData(std::string(kGmshElementNodeComponents) + name, std::move(comp));
+        if (max_nodes > 0 && raw.mComponents > 0)
+            detail::set_ip_layout(rMesh, cd_key, static_cast<std::int64_t>(max_nodes),
+                                  raw.mComponents, 0);
     }
 }
 
@@ -2087,10 +2149,8 @@ bool gmsh_has_periodic(std::string_view rBuf) {
     return false;
 }
 
-}  // namespace
-
-static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
-                           bool keep_periodic) {
+Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions& rOpts,
+                    bool keep_periodic) {
     // Memory-mapped where that pays (see detail/file_source.hpp), copied
     // otherwise. The source is function-local: every parsed value is copied
     // into owning mesh storage below, so nothing in the returned Mesh points
@@ -2231,10 +2291,15 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
 
     // Determine which tag columns are present across all blocks.
     std::size_t min_tags = eblocks.empty() ? 0 : SIZE_MAX;
-    for (const auto& b : eblocks)
-        min_tags = std::min(min_tags, b.mNumTags);
+    bool any_part = false;
+    bool any_ghost = false;
+    for (const auto& b : eblocks) {
+        min_tags = std::min(min_tags, b.mMinTags);
+        any_part = any_part || b.mHasPart;
+        any_ghost = any_ghost || b.mHasGhost;
+    }
 
-    std::vector<NDArray> physical_blocks, geometrical_blocks;
+    std::vector<NDArray> physical_blocks, geometrical_blocks, part_blocks, ghost_blocks;
     for (const auto& b : eblocks)
         for (const std::int64_t gid : b.mConn)
             if (gid < 0 || static_cast<std::size_t>(gid) >= remap.size() ||
@@ -2256,19 +2321,30 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
 
         if (min_tags >= 1) {
             NDArray ph(DType::Int32, {b.mCount});
-            std::int32_t* php = ph.As<std::int32_t>();
-            parallel_for_bw(b.mCount, [&](std::size_t r) {
-                php[r] = static_cast<std::int32_t>(b.mTags[r * b.mNumTags + 0]);
-            });
+            if (b.mCount > 0)
+                std::memcpy(ph.As<std::int32_t>(), b.mPhysical.data(),
+                            b.mCount * sizeof(std::int32_t));
             physical_blocks.push_back(std::move(ph));
         }
         if (min_tags >= 2) {
             NDArray ge(DType::Int32, {b.mCount});
-            std::int32_t* gep = ge.As<std::int32_t>();
-            parallel_for_bw(b.mCount, [&](std::size_t r) {
-                gep[r] = static_cast<std::int32_t>(b.mTags[r * b.mNumTags + 1]);
-            });
+            if (b.mCount > 0)
+                std::memcpy(ge.As<std::int32_t>(), b.mGeometrical.data(),
+                            b.mCount * sizeof(std::int32_t));
             geometrical_blocks.push_back(std::move(ge));
+        }
+        if (any_part) {
+            NDArray pt(DType::Int64, {b.mCount});
+            if (b.mCount > 0)
+                std::memcpy(pt.As<std::int64_t>(), b.mPart.data(), b.mCount * sizeof(std::int64_t));
+            part_blocks.push_back(std::move(pt));
+        }
+        if (any_ghost) {
+            NDArray gh(DType::Int64, {b.mCount});
+            if (b.mCount > 0)
+                std::memcpy(gh.As<std::int64_t>(), b.mGhost.data(),
+                            b.mCount * sizeof(std::int64_t));
+            ghost_blocks.push_back(std::move(gh));
         }
     }
 
@@ -2287,6 +2363,10 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
         mesh.AddCellData("gmsh:physical", std::move(physical_blocks));
     if (!geometrical_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray("gmsh:geometrical"))
         mesh.AddCellData("gmsh:geometrical", std::move(geometrical_blocks));
+    if (!part_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray(detail::kPartitionPart))
+        mesh.AddCellData(detail::kPartitionPart, std::move(part_blocks));
+    if (!ghost_blocks.empty() && rOpts.WantsAnyData() && rOpts.WantsArray(detail::kPartitionGhost))
+        mesh.AddCellData(detail::kPartitionGhost, std::move(ghost_blocks));
 
     gmsh_attach_regions(mesh);
 
@@ -2294,6 +2374,8 @@ static Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const Read
         rInfo.mPeriodic.push_back(std::move(link));
     return mesh;
 }
+
+}  // namespace
 
 Mesh read_gmsh(const std::string& rPath, const ReadOptions& rOpts) {
     GmshInfo unused;

@@ -256,7 +256,7 @@ NDArray pack_mixed_topology(const Mesh& rMesh, std::size_t& rTotalCells) {
         std::int64_t* block = cp + pos;
         const std::size_t stride = prefix + npc;
         detail::dispatch_dtype(conn.Dtype(), [&]<class T>() {
-            const T* src = conn.As<T>();
+            [[maybe_unused]] const T* src = conn.As<T>();
             parallel_for_bw(nc, [&](std::size_t r) {
                 std::int64_t* row = block + r * stride;
                 for (std::size_t pq = 0; pq < prefix; ++pq)

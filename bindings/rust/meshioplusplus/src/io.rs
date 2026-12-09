@@ -1,0 +1,330 @@
+//! File I/O, format detection, selective reads, metadata, and side-channel info.
+
+use std::ffi::CString;
+use std::path::Path;
+use std::ptr::NonNull;
+
+use meshioplusplus_sys as sys;
+
+use crate::error::{
+    check_nonneg, check_ptr, check_status, opt_cstring, opt_ptr, read_c_string, to_cstring, Result,
+};
+use crate::mesh::Mesh;
+
+fn path_to_cstring(path: impl AsRef<Path>) -> Result<CString> {
+    to_cstring(&path.as_ref().to_string_lossy())
+}
+
+/// Builder for `mio_read_opts` (always initialized via `mio_read_opts_init`).
+#[derive(Debug, Clone)]
+pub struct ReadOptions {
+    raw: sys::mio_read_opts,
+}
+
+impl Default for ReadOptions {
+    fn default() -> Self {
+        let mut raw = sys::mio_read_opts::default();
+        unsafe { sys::mio_read_opts_init(&mut raw) };
+        Self { raw }
+    }
+}
+
+impl ReadOptions {
+    /// Create default read options via `mio_read_opts_init`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Select a specific time step (0-based; negative counts from the end).
+    pub fn time_step(mut self, step: i64) -> Self {
+        self.raw.time_step = step;
+        self
+    }
+
+    /// Read geometry only, skipping point and cell data arrays when `true`.
+    pub fn points_only(mut self, points_only: bool) -> Self {
+        self.raw.points_only = if points_only { 1 } else { 0 };
+        self
+    }
+
+    /// Downgrade recoverable unsupported-construct errors to warnings when `true`.
+    pub fn lenient(mut self, lenient: bool) -> Self {
+        self.raw.lenient = if lenient { 1 } else { 0 };
+        self
+    }
+
+    /// Select a single piece index for partitioned files.
+    pub fn piece(mut self, piece: i64) -> Self {
+        self.raw.piece = piece;
+        self.raw.piece_set = 1;
+        self
+    }
+
+    /// Raw pointer to the initialized C struct.
+    pub fn as_raw(&self) -> &sys::mio_read_opts {
+        &self.raw
+    }
+}
+
+/// Builder for `mio_write_opts` (always initialized via `mio_write_opts_init`).
+#[derive(Debug)]
+pub struct WriteOptions {
+    raw: sys::mio_write_opts,
+    float_format_buf: Option<CString>,
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        let mut raw = sys::mio_write_opts::default();
+        unsafe { sys::mio_write_opts_init(&mut raw) };
+        Self {
+            raw,
+            float_format_buf: None,
+        }
+    }
+}
+
+impl WriteOptions {
+    /// Create default write options via `mio_write_opts_init`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Request binary (`true`) or ASCII (`false`) encoding.
+    pub fn binary(mut self, binary: bool) -> Self {
+        self.raw.encoding = if binary {
+            sys::mio_write_encoding::MIO_ENCODING_BINARY.0 as i32
+        } else {
+            sys::mio_write_encoding::MIO_ENCODING_ASCII.0 as i32
+        };
+        self
+    }
+
+    /// Set explicit write encoding (`MIO_ENCODING_*`).
+    pub fn encoding(mut self, encoding: sys::mio_write_encoding) -> Self {
+        self.raw.encoding = encoding.0 as i32;
+        self
+    }
+
+    /// Set compression codec (`MIO_CODEC_*`).
+    pub fn codec(mut self, codec: sys::mio_write_codec) -> Self {
+        self.raw.codec = codec.0 as i32;
+        self
+    }
+
+    /// Set printf-style float format for ASCII writers that support it (e.g. `".16e"`).
+    pub fn float_format(mut self, fmt: &str) -> Result<Self> {
+        let c = to_cstring(fmt)?;
+        self.raw.float_format = c.as_ptr();
+        self.float_format_buf = Some(c);
+        Ok(self)
+    }
+
+    /// Raw pointer to the initialized C struct (keeps owned strings alive).
+    pub fn as_raw(&self) -> &sys::mio_write_opts {
+        let _ = &self.float_format_buf;
+        &self.raw
+    }
+}
+
+/// Read a mesh from `path`, inferring the format from the extension when `format` is `None`.
+pub fn read(path: impl AsRef<Path>, format: Option<&str>) -> Result<Mesh> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    unsafe { Mesh::from_raw(sys::mio_read(cpath.as_ptr(), opt_ptr(&cfmt))) }
+}
+
+/// Read a mesh from `path` with explicit [`ReadOptions`].
+pub fn read_ex(
+    path: impl AsRef<Path>,
+    format: Option<&str>,
+    opts: &ReadOptions,
+) -> Result<Mesh> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    unsafe { Mesh::from_raw(sys::mio_read_ex(cpath.as_ptr(), opt_ptr(&cfmt), opts.as_raw())) }
+}
+
+/// Write `mesh` to `path`, inferring the format from the extension when `format` is `None`.
+pub fn write(path: impl AsRef<Path>, mesh: &Mesh, format: Option<&str>) -> Result<()> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    check_status(unsafe { sys::mio_write(cpath.as_ptr(), mesh.as_ptr(), opt_ptr(&cfmt)) })
+}
+
+/// Write `mesh` to `path` with explicit [`WriteOptions`].
+pub fn write_ex(
+    path: impl AsRef<Path>,
+    mesh: &Mesh,
+    format: Option<&str>,
+    opts: &WriteOptions,
+) -> Result<()> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    check_status(unsafe {
+        sys::mio_write_ex(cpath.as_ptr(), mesh.as_ptr(), opt_ptr(&cfmt), opts.as_raw())
+    })
+}
+
+/// Convert a mesh file directly from `in_path` to `out_path`.
+pub fn convert(
+    in_path: impl AsRef<Path>,
+    in_format: Option<&str>,
+    out_path: impl AsRef<Path>,
+    out_format: Option<&str>,
+) -> Result<()> {
+    let cin = path_to_cstring(in_path)?;
+    let cin_fmt = opt_cstring(in_format)?;
+    let cout = path_to_cstring(out_path)?;
+    let cout_fmt = opt_cstring(out_format)?;
+    check_status(unsafe {
+        sys::mio_convert(
+            cin.as_ptr(),
+            opt_ptr(&cin_fmt),
+            cout.as_ptr(),
+            opt_ptr(&cout_fmt),
+        )
+    })
+}
+
+/// Sniff the format of `path` by inspecting its contents/header.
+pub fn sniff_format(path: impl AsRef<Path>) -> Result<String> {
+    let cpath = path_to_cstring(path)?;
+    read_c_string(|buf, len| unsafe { sys::mio_sniff_format(cpath.as_ptr(), buf, len) })
+}
+
+/// Return whether `format` is readable in this build of `libmeshioplusplus`.
+pub fn format_readable(format: &str) -> bool {
+    to_cstring(format)
+        .map(|c| unsafe { sys::mio_format_readable(c.as_ptr()) != 0 })
+        .unwrap_or(false)
+}
+
+/// Return whether `format` is writable in this build of `libmeshioplusplus`.
+pub fn format_writable(format: &str) -> bool {
+    to_cstring(format)
+        .map(|c| unsafe { sys::mio_format_writable(c.as_ptr()) != 0 })
+        .unwrap_or(false)
+}
+
+/// Owned format side-channel handle (`*mut mio_format_info`).
+pub struct FormatInfo {
+    ptr: NonNull<sys::mio_format_info>,
+}
+
+unsafe impl Send for FormatInfo {}
+
+impl Drop for FormatInfo {
+    fn drop(&mut self) {
+        unsafe { sys::mio_format_info_free(self.ptr.as_ptr()) };
+    }
+}
+
+impl FormatInfo {
+    /// Name of the format that populated this side channel.
+    pub fn format(&self) -> Result<String> {
+        read_c_string(|buf, len| unsafe {
+            sys::mio_format_info_format(self.ptr.as_ptr(), buf, len)
+        })
+    }
+
+    /// Raw pointer for interop with `meshioplusplus-sys`.
+    pub fn as_ptr(&self) -> *const sys::mio_format_info {
+        self.ptr.as_ptr()
+    }
+}
+
+/// Read a mesh together with its format-specific [`FormatInfo`] side channel.
+pub fn read_with_info(
+    path: impl AsRef<Path>,
+    format: Option<&str>,
+    opts: Option<&ReadOptions>,
+) -> Result<(Mesh, Option<FormatInfo>)> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    let mut info_ptr: *mut sys::mio_format_info = std::ptr::null_mut();
+    let opts_ptr = opts.map_or(std::ptr::null(), |o| o.as_raw() as *const _);
+    let mesh = unsafe {
+        Mesh::from_raw(sys::mio_read_with_info(
+            cpath.as_ptr(),
+            opt_ptr(&cfmt),
+            opts_ptr,
+            &mut info_ptr,
+        ))?
+    };
+    let info = NonNull::new(info_ptr).map(|ptr| FormatInfo { ptr });
+    Ok((mesh, info))
+}
+
+/// Write a mesh together with its [`FormatInfo`] side channel.
+pub fn write_with_info(
+    path: impl AsRef<Path>,
+    mesh: &Mesh,
+    format: Option<&str>,
+    info: Option<&FormatInfo>,
+) -> Result<()> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    let info_ptr = info.map_or(std::ptr::null(), |i| i.as_ptr());
+    check_status(unsafe {
+        sys::mio_write_with_info(cpath.as_ptr(), mesh.as_ptr(), opt_ptr(&cfmt), info_ptr)
+    })
+}
+
+/// Owned file-metadata handle (`*mut mio_read_metadata`) for header-only inspection.
+pub struct ReadMetadata {
+    ptr: NonNull<sys::mio_read_metadata>,
+}
+
+unsafe impl Send for ReadMetadata {}
+
+impl Drop for ReadMetadata {
+    fn drop(&mut self) {
+        unsafe { sys::mio_read_metadata_free(self.ptr.as_ptr()) };
+    }
+}
+
+impl ReadMetadata {
+    /// Inspect `path` without loading full arrays when the format supports it.
+    pub fn open(path: impl AsRef<Path>, format: Option<&str>) -> Result<Self> {
+        let cpath = path_to_cstring(path)?;
+        let cfmt = opt_cstring(format)?;
+        let ptr = check_ptr(unsafe {
+            sys::mio_read_metadata_create(cpath.as_ptr(), opt_ptr(&cfmt))
+        })?;
+        Ok(Self { ptr })
+    }
+
+    pub fn num_points(&self) -> usize {
+        unsafe { sys::mio_read_metadata_num_points(self.ptr.as_ptr()).max(0) as usize }
+    }
+
+    pub fn point_dim(&self) -> usize {
+        unsafe { sys::mio_read_metadata_point_dim(self.ptr.as_ptr()).max(0) as usize }
+    }
+
+    pub fn num_cells(&self) -> usize {
+        unsafe { sys::mio_read_metadata_num_cells(self.ptr.as_ptr()).max(0) as usize }
+    }
+
+    pub fn num_cell_blocks(&self) -> usize {
+        unsafe { sys::mio_read_metadata_num_cell_blocks(self.ptr.as_ptr()).max(0) as usize }
+    }
+
+    pub fn time_values(&self) -> Result<Vec<f64>> {
+        let n = check_nonneg(unsafe {
+            sys::mio_read_metadata_num_time_values(self.ptr.as_ptr())
+        })?;
+        let mut out = vec![0.0f64; n];
+        if n > 0 {
+            check_nonneg(unsafe {
+                sys::mio_read_metadata_time_values(self.ptr.as_ptr(), out.as_mut_ptr(), n as i64)
+            })?;
+        }
+        Ok(out)
+    }
+
+    pub fn fell_back(&self) -> bool {
+        unsafe { sys::mio_read_metadata_fell_back(self.ptr.as_ptr()) != 0 }
+    }
+}

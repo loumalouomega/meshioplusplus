@@ -23,6 +23,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = ROOT / "tools" / "pipeline_steps.json"
 PY_SRC = ROOT / "src" / "python" / "meshioplusplus" / "_pipeline.py"
 CPP_SRC = ROOT / "src" / "cpp" / "src" / "operations" / "pipeline.cpp"
+# `pipe_apply_step` is split over these translation units (roadmap 3.24.1).
+CPP_SRCS = tuple(
+    CPP_SRC.with_name(name)
+    for name in ("pipeline.cpp", "pipeline_dispatch_a.cpp", "pipeline_dispatch_b.cpp")
+)
 
 pytestmark = pytest.mark.skipif(
     not (SPEC.exists() and PY_SRC.exists() and CPP_SRC.exists()),
@@ -99,7 +104,13 @@ def _python_reads():
 
 def _cpp_reads():
     """(ops, key, kind, default, line) per literal-default read in pipe_apply_step."""
-    text = CPP_SRC.read_text(encoding="utf-8")
+    reads = []
+    for src in CPP_SRCS:
+        reads.extend(_cpp_reads_in(src.read_text(encoding="utf-8")))
+    return reads
+
+
+def _cpp_reads_in(text):
     reads = []
     for m in re.finditer(r'if \(op == "\w+"(?: \|\| op == "\w+")*\) \{', text):
         ops = tuple(re.findall(r'op == "(\w+)"', m.group(0)))

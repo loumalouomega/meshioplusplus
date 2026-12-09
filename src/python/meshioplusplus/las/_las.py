@@ -125,6 +125,24 @@ def _crs_from_vlrs(vlrs):
     return epsg
 
 
+def _crs_from_evlrs(evlrs):
+    at = 0
+    while at + 60 <= len(evlrs):
+        (length,) = struct.unpack_from("<Q", evlrs, at + 20)
+        if length > len(evlrs) - (at + 60):
+            break
+        if (
+            _is_projection(evlrs, at)
+            and struct.unpack_from("<H", evlrs, at + 18)[0] == 2112
+        ):
+            body = evlrs[at + 60 : at + 60 + length]
+            wkt = body.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+            if wkt:
+                return wkt
+        at += 60 + length
+    return ""
+
+
 def _vlrs_for_crs(vlrs, crs):
     """The VLRs to write for CRS ``crs``: verbatim when they already state it,
     else without their projection records and, for a WKT CRS, with a 2112
@@ -238,11 +256,31 @@ def read(filename, every=1, arrays=None, points_only=False):
     }
     if vlrs:
         field_data["las:vlrs"] = np.frombuffer(vlrs, dtype=np.uint8).copy()
-    crs = _crs_from_vlrs(vlrs)
+    evlrs = b""
+    if minor >= 4 and header >= 375:
+        evlr_off, nevlr = struct.unpack_from("<QI", d, 235)
+        if nevlr > 0:
+            if evlr_off > len(d):
+                raise ReadError(
+                    "meshio++: las: extended VLR offset is past end of file"
+                )
+            eat = evlr_off
+            for _ in range(nevlr):
+                if eat + 60 > len(d):
+                    raise ReadError(
+                        "meshio++: las: an extended VLR header runs past end of file"
+                    )
+                (elen,) = struct.unpack_from("<Q", d, eat + 20)
+                if elen > len(d) - (eat + 60):
+                    raise ReadError(
+                        "meshio++: las: an extended VLR payload runs past end of file"
+                    )
+                eat += 60 + elen
+            evlrs = d[evlr_off:eat]
+            field_data["las:evlrs"] = np.frombuffer(evlrs, dtype=np.uint8).copy()
+    crs = _crs_from_vlrs(vlrs) or (_crs_from_evlrs(evlrs) if evlrs else "")
     if crs:
         field_data[CRS_KEY] = np.frombuffer(crs.encode("utf-8"), dtype=np.uint8).copy()
-    if minor >= 4 and header >= 375 and struct.unpack_from("<I", d, 243)[0] > 0:
-        warn(f"las: '{filename}' has extended VLRs, which are not kept")
     cells = [("vertex", np.arange(n, dtype=np.int64).reshape(-1, 1))] if n else []
     return Mesh(points, cells, point_data=point_data, field_data=field_data)
 
@@ -346,6 +384,22 @@ def write(filename, mesh):
             rec[name] = as_int(field(name, 0), np.uint16)
     by_return = np.bincount(ret[ret >= 1].astype(np.int64) - 1, minlength=15)[:15]
     ident = b"meshio++".ljust(32, b"\0")
+    evlrs = b""
+    nevlr = 0
+    if "las:evlrs" in (mesh.field_data or {}):
+        raw_ev = np.asarray(mesh.field_data["las:evlrs"], dtype=np.uint8).tobytes()
+        eat = 0
+        while eat + 60 <= len(raw_ev):
+            (elen,) = struct.unpack_from("<Q", raw_ev, eat + 20)
+            if elen > len(raw_ev) - (eat + 60):
+                raise WriteError(
+                    "meshio++: las: las:evlrs contains a truncated extended VLR"
+                )
+            eat += 60 + elen
+            nevlr += 1
+        evlrs = raw_ev[:eat]
+    pt_bytes = rec.tobytes()
+    evlr_off = 375 + len(vlrs) + len(pt_bytes) if nevlr > 0 else 0
     head = (
         b"LASF"
         + struct.pack("<HH", 0, 16)
@@ -359,10 +413,10 @@ def write(filename, mesh):
         + struct.pack("<3d", *scale)
         + struct.pack("<3d", *origin)
         + struct.pack("<6d", hi[0], lo[0], hi[1], lo[1], hi[2], lo[2])
-        + struct.pack("<QQIQ", 0, 0, 0, n)
+        + struct.pack("<QQIQ", 0, evlr_off, nevlr, n)
         + struct.pack("<15Q", *[int(c) for c in by_return])
     )
-    payload = head + vlrs + rec.tobytes()
+    payload = head + vlrs + pt_bytes + evlrs
     if hasattr(filename, "write"):
         filename.write(payload)
     else:

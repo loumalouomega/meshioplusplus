@@ -163,8 +163,7 @@ jobs:
       # suite and the fortran_api ctest run once per mesh backend.
       - name: Configure
         run: >-
-          cmake -S . -B build -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
+          cmake --preset dev -B build
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
           -DMESHIOPLUSPLUS_BUILD_FORTRAN=ON
           -DMESHIOPLUSPLUS_MESH_BACKEND=${{ matrix.mesh }}
@@ -324,19 +323,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libhdf5-dev libnetcdf-dev zlib1g-dev libbz2-dev pkg-config ninja-build
       - name: Configure
-        env:
-          CC: clang
-          CXX: clang++
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DMESHIOPLUSPLUS_SANITIZE="address;undefined"
+          cmake --preset sanitize -B build
           -DMESHIOPLUSPLUS_WARNINGS=ON
           -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
       - name: Build
         run: cmake --build build
@@ -383,15 +374,8 @@ jobs:
           if [ "${{ matrix.backend }}" = "TBB" ]; then extra="libtbb-dev"; fi
           sudo apt-get install -y clang zlib1g-dev pkg-config ninja-build $extra
       - name: Configure
-        env:
-          CC: clang
-          CXX: clang++
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DMESHIOPLUSPLUS_SANITIZE=thread
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
+          cmake --preset tsan -B build
           -DMESHIOPLUSPLUS_PARALLEL_BACKEND=${{ matrix.backend }}
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
@@ -618,7 +602,6 @@ jobs:
     name: Compiler warnings (msvc)
     needs: [lint]
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -636,6 +619,7 @@ jobs:
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
           -DMESHIOPLUSPLUS_WARNINGS=ON
+          -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=ON
           -DMESHIOPLUSPLUS_BUILD_TESTS=OFF
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
           -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
@@ -728,7 +712,6 @@ jobs:
     name: Narrowing conversions (Clang)
     needs: [lint]
     runs-on: ubuntu-24.04
-    continue-on-error: true
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -755,7 +738,7 @@ jobs:
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
-          "-DCMAKE_CXX_FLAGS=-Wshorten-64-to-32"
+          "-DCMAKE_CXX_FLAGS=-Wshorten-64-to-32 -Werror=shorten-64-to-32"
           -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
           -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
@@ -1918,18 +1901,22 @@ jobs:
       - name: Syntax-check the OpenCASCADE sources
         run: sh tools/occt_syntax.sh "$PWD/occt80/include/opencascade"
 
-  # The two read-only formats behind a library that is never a default
-  # (v16.13.0): DOLFINx VTX `.bp` through ADIOS2 (Ubuntu's serial package) and
-  # Tecplot SZL through TecIO (the redistributable TecIO source SU2 vendors,
-  # built here from a pinned commit into a cached prefix -- never committed).
+  # The optional-library formats that are never defaults: DOLFINx VTX `.bp`
+  # through ADIOS2 (Ubuntu's serial package), Tecplot SZL through TecIO (the
+  # redistributable TecIO source SU2 vendors, built here from a pinned commit
+  # into a cached prefix -- never committed), LAZ through lazperf (Apache-2.0)
+  # and E57 through libE57Format (BSL-1.0).
   # First the native readers (gtest + Python), then a plain wheel with the
-  # Python twins: the `adios2` package and a shared TecIO through ctypes.
+  # Python twins: the `adios2` package, a shared TecIO through ctypes, and
+  # `laspy[lazrs]`.
   optional-readers:
-    name: ADIOS2 (DOLFINx .bp) and TecIO (.szplt) readers
+    name: Optional readers (ADIOS2, TecIO, lazperf, libE57Format)
     needs: [lint]
     runs-on: ubuntu-24.04
     env:
       SU2_TECIO_COMMIT: bc15466602a687d6fb796d5df7a12ce3fde0949a
+      LAZPERF_TAG: 3.4.0
+      E57FORMAT_TAG: v3.4.1
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
     steps:
@@ -1950,7 +1937,7 @@ jobs:
         run: |
           sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
-          sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config libadios2-serial-c++11-dev
+          sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config libadios2-serial-c++11-dev libxerces-c-dev
           # Debian installs the serial flavour's CMake config under a
           # subdirectory find_package does not search by itself.
           echo "ADIOS2_DIR=$(dirname "$(dpkg -L libadios2-serial-c++11-dev libadios2-serial-core-dev | grep -m1 'adios2-config.cmake$')")" >> "$GITHUB_ENV"
@@ -1982,7 +1969,43 @@ jobs:
           cp teciosrc/TECIO.h teciosrc/tecio_Exports.h teciosrc/StandardIntegralTypes.h ~/tecio/include/
           cp build-STATIC/libtecio.a ~/tecio/lib/
           cp build-SHARED/libtecio.so ~/tecio/shared/
-      - name: Configure C++ tests with ADIOS2 and TecIO
+      - name: Cache the lazperf build
+        id: lazperf-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/lazperf
+          key: lazperf-${{ env.LAZPERF_TAG }}-${{ runner.os }}
+      - name: Build lazperf (static) from pinned release
+        if: steps.lazperf-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$LAZPERF_TAG" https://github.com/hobuinc/laz-perf.git /tmp/lazperf-src
+          cmake -S /tmp/lazperf-src -B /tmp/lazperf-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/lazperf" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DWITH_TESTS=OFF
+          cmake --build /tmp/lazperf-build
+          cmake --install /tmp/lazperf-build
+      - name: Cache the libE57Format build
+        id: e57format-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/e57format
+          key: e57format-${{ env.E57FORMAT_TAG }}-${{ runner.os }}
+      - name: Build libE57Format (static) from pinned release
+        if: steps.e57format-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$E57FORMAT_TAG" https://github.com/asmaloney/libE57Format.git /tmp/e57format-src
+          cmake -S /tmp/e57format-src -B /tmp/e57format-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$HOME/e57format" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DE57_BUILD_SHARED=OFF \
+            -DE57_BUILD_TEST=OFF
+          cmake --build /tmp/e57format-build
+          cmake --install /tmp/e57format-build
+      - name: Configure C++ tests with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
           cmake -S . -B build-optional -G Ninja
           -DMESHIOPLUSPLUS_BUILD_TESTS=ON
@@ -1990,28 +2013,35 @@ jobs:
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
           -DMESHIOPLUSPLUS_WITH_ADIOS2=ON
           -DMESHIOPLUSPLUS_WITH_TECIO=ON
+          -DMESHIOPLUSPLUS_WITH_LAZ=ON
+          -DMESHIOPLUSPLUS_WITH_E57=ON
           -DTECIO_ROOT=$HOME/tecio
+          -DCMAKE_PREFIX_PATH="$HOME/lazperf;$HOME/e57format"
       - name: Build
         run: cmake --build build-optional
-      - name: Run the VTX, SZL, sequence and registry suites
-        run: ctest --test-dir build-optional -R "Vtx|Szplt|Sequence|Registry|Sniff" --output-on-failure
-      - name: Install meshioplusplus with ADIOS2 and TecIO
+      - name: Run the VTX, SZL, LAS/LAZ, E57, sequence and registry suites
+        run: ctest --test-dir build-optional -R "Vtx|Szplt|Las|E57|Sequence|Registry|Sniff" --output-on-failure
+      - name: Install meshioplusplus with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
-          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DTECIO_ROOT=$HOME/tecio"
+          CMAKE_PREFIX_PATH="$HOME/lazperf:$HOME/e57format"
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DMESHIOPLUSPLUS_WITH_LAZ=ON -DMESHIOPLUSPLUS_WITH_E57=ON -DTECIO_ROOT=$HOME/tecio"
           pip install . -v
       - name: Run the Python suites (native readers)
         run: |
-          python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__"
+          # The wheel's runtime path is empty, and lazperf installs a shared library.
+          export LD_LIBRARY_PATH="$HOME/lazperf/lib:$LD_LIBRARY_PATH"
+          python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__ and _core.__has_laz__ and _core.__has_e57__"
           pip install h5py pyvista
-          python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_contrib_routes.py -v
-      # A plain wheel: the adios2 package and a shared TecIO through ctypes.
+          python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py tests/python/test_contrib_routes.py -v
+      # A plain wheel: the adios2 package, a shared TecIO through ctypes, and
+      # laspy[lazrs] for LAZ.
       - name: Run them again through the Python twins
         run: |
           pip uninstall -y meshioplusplus
-          pip install . adios2
-          python -c "from meshioplusplus import _core; assert not _core.__has_adios2__"
+          pip install . adios2 "laspy[lazrs]"
+          python -c "from meshioplusplus import _core; assert not _core.__has_adios2__ and not _core.__has_laz__ and not _core.__has_e57__"
           MESHIOPLUSPLUS_TECIO_LIBRARY=$HOME/tecio/shared/libtecio.so \
-            python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py -v
+            python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py -v
 
   # The Kokkos parallel backend (host execution space) -- bring-your-own like
   # KaHIP, never picked by AUTO. Source-built from the pinned release into a
@@ -2230,6 +2260,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.14t"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2318,15 +2351,24 @@ jobs:
           pip install "adios2==2.12.1.1001" || echo "no adios2 wheel: the vtx tests skip"
 
       - name: Install meshio++ and test deps
+        shell: bash
         run: |
           python -m pip install --upgrade pip
           # hypothesis runs test_properties.py (its "ci" profile is derandomized,
           # so a failure reproduces); without it the module skips (roadmap 3.11.2).
-          pip install pytest pytest-codeblocks h5py netCDF4 foamlib hypothesis
+          if [[ "${{ matrix.python-version }}" == *t ]]; then
+            pip install pytest pytest-codeblocks hypothesis
+            pip install h5py netCDF4 foamlib || echo "some optional wheels unavailable on free-threaded Python"
+          else
+            pip install pytest pytest-codeblocks h5py netCDF4 foamlib hypothesis
+          fi
           # The DOLFINx VTX reader's Python twin; best effort, since the
           # adios2 wheels do not cover every platform and Python here.
           pip install adios2 || echo "no adios2 wheel: the vtx tests skip"
           pip install . --verbose
+          if [[ "${{ matrix.python-version }}" == *t ]]; then
+            python -c "import sys, meshioplusplus._core; assert not sys._is_gil_enabled(), 'GIL unexpectedly re-enabled by _core'"
+          fi
 
       # Coverage is not collected here -- the dedicated `coverage` job below
       # owns it, so this matrix stays focused on cross-platform correctness.
@@ -2452,13 +2494,9 @@ jobs:
         timeout-minutes: 150
         if: steps.lfs.outputs.available != 'false'
         run: |
-          cmake -S . -B build-cpp-cov -G Ninja \
-            -DMESHIOPLUSPLUS_COVERAGE=ON \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
+          cmake --preset coverage -B build-cpp-cov \
             -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=ON \
-            -DCMAKE_BUILD_TYPE=Debug \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CROSSCOMPILING_EMULATOR="$GITHUB_WORKSPACE/tools/ci/private_tmpdir.sh" \
@@ -3706,3 +3744,57 @@ jobs:
           fi
           grep -q 'configure.sh --c-api' err.log
           echo "ok: failed by name"
+
+  # The Rust workspace (bindings/rust/) against the installed C API.
+  rust:
+    name: Rust binding
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install native libraries
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libclang-dev pkg-config
+      - name: Install build tools
+        run: python -m pip install --upgrade pip cmake ninja
+      - name: Build and install the C API
+        run: |
+          cmake -S . -B build-capi -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
+            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
+            -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+          cmake --build build-capi
+          cmake --install build-capi --prefix "$PWD/inst"
+      - name: Run the Rust test suite
+        env:
+          MESHIOPLUSPLUS_DIR: ${{ github.workspace }}/inst
+          LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
+        run: |
+          cargo test --manifest-path bindings/rust/Cargo.toml
+          cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
+      - name: Run the doc example
+        env:
+          MESHIOPLUSPLUS_DIR: ${{ github.workspace }}/inst
+          LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
+        run: cargo run --manifest-path bindings/rust/Cargo.toml --example basic
+      - name: A missing library fails by name
+        run: |
+          if env -u MESHIOPLUSPLUS_DIR -u MESHIOPLUSPLUS_HOME -u PKG_CONFIG_PATH \
+            cargo build --manifest-path bindings/rust/Cargo.toml --target-dir target-missing 2>err.log; then
+            echo "expected the build to fail without the library" && exit 1
+          fi
+          grep -q 'configure.sh --c-api' err.log
+          echo "ok: failed by name"
+

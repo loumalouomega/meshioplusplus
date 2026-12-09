@@ -9,17 +9,17 @@ cmake_minimum_required(VERSION 3.15...3.30)
 # properties, and the find_package/pkg-config metadata of the C API.
 project(
   meshioplusplus_core
-  VERSION 20.2.0
+  VERSION 21.0.0
   LANGUAGES C CXX
   DESCRIPTION "C++ core for the meshio++ mesh I/O library")
 
 # A split-build add-on (packages/python/meshioplusplus-<name>) builds only its
 # provider against the installed base wheel's shared core: see
 # cmake/addon_occt.cmake and doc/python_packages_plan.md.
-set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg, manifold)")
+set(MESHIOPLUSPLUS_ADDON "" CACHE STRING "Build only this add-on wheel's extension (occt, netgen, mmg, manifold, openvdb)")
 if(MESHIOPLUSPLUS_ADDON)
-  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg|manifold)$")
-    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg, manifold)")
+  if(NOT MESHIOPLUSPLUS_ADDON MATCHES "^(occt|netgen|mmg|manifold|openvdb)$")
+    message(FATAL_ERROR "meshio++: unknown MESHIOPLUSPLUS_ADDON '${MESHIOPLUSPLUS_ADDON}' (occt, netgen, mmg, manifold, openvdb)")
   endif()
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/addon_${MESHIOPLUSPLUS_ADDON}.cmake)
   return()
@@ -286,8 +286,10 @@ if(MESHIOPLUSPLUS_WITH_MESHOPT AND NOT EMSCRIPTEN)
 endif()
 if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN)
   find_package(lazperf CONFIG QUIET)
-  if(NOT lazperf_FOUND)
-    find_path(LAZPERF_INCLUDE_DIR lazperf/readers.hpp)
+  # lazperf's own install exports a target without an include directory (or
+  # none under the names below), so the header is always looked up as well.
+  find_path(LAZPERF_INCLUDE_DIR lazperf/readers.hpp)
+  if(NOT TARGET lazperf::lazperf AND NOT TARGET lazperf)
     find_library(LAZPERF_LIBRARY NAMES lazperf liblazperf)
   endif()
 endif()
@@ -379,6 +381,20 @@ endif()
 option(MESHIOPLUSPLUS_WITH_MANIFOLD "Build the Manifold surface boolean provider (Apache-2.0)" OFF)
 if(MESHIOPLUSPLUS_WITH_MANIFOLD AND NOT EMSCRIPTEN)
   find_package(manifold CONFIG QUIET HINTS ${MANIFOLD_ROOT} $ENV{MANIFOLD_ROOT})
+endif()
+
+option(MESHIOPLUSPLUS_WITH_OPENVDB "Build the OpenVDB (.vdb) sparse-volume provider (Apache-2.0 >= 12.0)" OFF)
+if(MESHIOPLUSPLUS_WITH_OPENVDB AND NOT EMSCRIPTEN)
+  if(DEFINED OPENVDB_ROOT)
+    list(APPEND CMAKE_MODULE_PATH "${OPENVDB_ROOT}/lib/cmake/OpenVDB"
+                                  "${OPENVDB_ROOT}/lib64/cmake/OpenVDB")
+  elseif(DEFINED ENV{OPENVDB_ROOT})
+    list(APPEND CMAKE_MODULE_PATH "$ENV{OPENVDB_ROOT}/lib/cmake/OpenVDB"
+                                  "$ENV{OPENVDB_ROOT}/lib64/cmake/OpenVDB")
+  endif()
+  list(APPEND CMAKE_MODULE_PATH "/usr/lib/x86_64-linux-gnu/cmake/OpenVDB"
+                                "/usr/local/lib/cmake/OpenVDB")
+  find_package(OpenVDB QUIET)
 endif()
 
 # CutCells (MIT), the backend of the level-set cutting operations cut_level_set
@@ -956,6 +972,7 @@ function(meshioplusplus_target_warnings target)
     if(MESHIOPLUSPLUS_WARNINGS_AS_ERRORS)
       list(APPEND _flags /WX)
     endif()
+    target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
   else()
     set(_flags -Wall -Wextra)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -1116,6 +1133,9 @@ if(_mio_sanitize_list)
   if(_mio_sanitize_list MATCHES "undefined")
     list(APPEND _mio_core_copts -fno-sanitize-recover=undefined)
   endif()
+  if(_mio_sanitize_list MATCHES "memory")
+    list(APPEND _mio_core_copts -fsanitize-memory-track-origins=2)
+  endif()
 endif()
 
 if(MESHIOPLUSPLUS_WITH_ZLIB AND EMSCRIPTEN)
@@ -1190,7 +1210,7 @@ if(MESHIOPLUSPLUS_WITH_MESHOPT AND meshoptimizer_FOUND AND NOT EMSCRIPTEN)
 elseif(MESHIOPLUSPLUS_WITH_MESHOPT)
   message(STATUS "meshio++: meshoptimizer requested but not found - meshopt glTF stays refused")
 endif()
-if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN AND (lazperf_FOUND OR (LAZPERF_INCLUDE_DIR AND LAZPERF_LIBRARY)))
+if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN AND (TARGET lazperf::lazperf OR TARGET lazperf OR (LAZPERF_INCLUDE_DIR AND LAZPERF_LIBRARY)))
   message(STATUS "meshio++: LAZ point-cloud codec enabled (lazperf)")
   list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_LAZ)
   if(TARGET lazperf::lazperf)
@@ -1198,8 +1218,10 @@ if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN AND (lazperf_FOUND OR (LAZPERF_INC
   elseif(TARGET lazperf)
     list(APPEND _mio_core_libs lazperf)
   else()
-    list(APPEND _mio_core_sys_includes ${LAZPERF_INCLUDE_DIR})
     list(APPEND _mio_core_libs ${LAZPERF_LIBRARY})
+  endif()
+  if(LAZPERF_INCLUDE_DIR)
+    list(APPEND _mio_core_sys_incs ${LAZPERF_INCLUDE_DIR})
   endif()
 elseif(MESHIOPLUSPLUS_WITH_LAZ)
   message(STATUS "meshio++: lazperf requested but not found - LAZ stays refused in core")
@@ -1210,7 +1232,7 @@ if(MESHIOPLUSPLUS_WITH_E57 AND NOT EMSCRIPTEN AND (E57Format_FOUND OR (E57FORMAT
   if(TARGET E57Format)
     list(APPEND _mio_core_libs E57Format)
   else()
-    list(APPEND _mio_core_sys_includes ${E57FORMAT_INCLUDE_DIR})
+    list(APPEND _mio_core_sys_incs ${E57FORMAT_INCLUDE_DIR})
     list(APPEND _mio_core_libs ${E57FORMAT_LIBRARY})
   endif()
 elseif(MESHIOPLUSPLUS_WITH_E57)
@@ -1337,6 +1359,16 @@ if(MESHIOPLUSPLUS_WITH_MANIFOLD AND TARGET manifold::manifold)
 elseif(MESHIOPLUSPLUS_WITH_MANIFOLD)
   message(STATUS "meshio++: Manifold requested but not found (set MANIFOLD_ROOT) - "
                  "mesh_boolean will raise unless a provider is registered")
+endif()
+
+if(MESHIOPLUSPLUS_WITH_OPENVDB AND TARGET OpenVDB::openvdb)
+  message(STATUS "meshio++: OpenVDB (.vdb) sparse-volume provider enabled (${OpenVDB_VERSION})")
+  list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_OPENVDB)
+  list(APPEND _mio_core_libs OpenVDB::openvdb)
+  meshioplusplus_add_provider_sources(openvdb)
+elseif(MESHIOPLUSPLUS_WITH_OPENVDB)
+  message(STATUS "meshio++: OpenVDB requested but not found (set OPENVDB_ROOT) - "
+                 "read_openvdb/write_openvdb will raise unless a provider is registered")
 endif()
 
 if(MESHIOPLUSPLUS_WITH_NETGEN AND NETGEN_FOUND)
@@ -2257,7 +2289,16 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   include(GNUInstallDirs)  # before any use of CMAKE_INSTALL_*DIR below
   include(CMakePackageConfigHelpers)
 
-  add_library(meshioplusplus_c_obj OBJECT bindings/c/c_api.cpp)
+  add_library(meshioplusplus_c_obj OBJECT
+    bindings/c/c_api_core.cpp
+    bindings/c/c_api_mesh.cpp
+    bindings/c/c_api_ops_surface.cpp
+    bindings/c/c_api_ops_cad.cpp
+    bindings/c/c_api_ops_field.cpp
+    bindings/c/c_api_io.cpp
+    bindings/c/c_api_ops_geo.cpp
+    bindings/c/c_api_ops_mesh.cpp
+    bindings/c/c_api_ops_render.cpp)
   set_target_properties(meshioplusplus_c_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(meshioplusplus_c_obj
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/include>)
@@ -2422,6 +2463,18 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
                          src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
   target_link_libraries(meshioplusplus_tests PRIVATE meshioplusplus_core_obj GTest::gtest_main)
+  option(MESHIOPLUSPLUS_USE_PCH "Use precompiled headers for meshioplusplus_tests (roadmap 3.17.3)" OFF)
+  if(MESHIOPLUSPLUS_USE_PCH)
+    target_precompile_headers(meshioplusplus_tests PRIVATE
+      <gtest/gtest.h>
+      <meshioplusplus/mesh.hpp>
+      <meshioplusplus/mesh_api.hpp>
+      <algorithm>
+      <cmath>
+      <cstdint>
+      <string>
+      <vector>)
+  endif()
   if(MESHIOPLUSPLUS_BUILD_C_API)
     # Link the C API's objects directly (not the shared lib): the gtest binary
     # then needs no install RPATH and the per-backend CI legs stay one-target.
@@ -2647,7 +2700,15 @@ endif()
 # --------------------------------------------------------------------------
 option(MESHIOPLUSPLUS_BUILD_CLI "Build the native command-line binary" OFF)
 if(MESHIOPLUSPLUS_BUILD_CLI)
-  add_executable(meshioplusplus_cli src/cpp/cli/main.cpp)
+  add_executable(meshioplusplus_cli
+    src/cpp/cli/main.cpp
+    src/cpp/cli/cli_common.cpp
+    src/cpp/cli/cli_io.cpp
+    src/cpp/cli/cli_ops_cad.cpp
+    src/cpp/cli/cli_ops_geo.cpp
+    src/cpp/cli/cli_ops_mesh.cpp
+    src/cpp/cli/cli_ops_remesh.cpp
+    src/cpp/cli/cli_data.cpp)
   target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
                                            src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                                            src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp

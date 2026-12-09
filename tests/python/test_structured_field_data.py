@@ -160,7 +160,8 @@ def test_pvtu_write_keeps_the_pieces_of_a_read_file(engine, tmp_path):
         ("piece_0", [0, 1]),
         ("piece_1", [2, 3]),
     ]
-    assert list(back.cell_data) == ["c"]
+    # Reading a .pvtu attaches the piece each cell came from as `partition:part`.
+    assert list(back.cell_data) == ["c", "partition:part"]
 
 
 def test_the_python_vtu_writer_takes_a_piece_that_opens_with_an_empty_block(tmp_path):

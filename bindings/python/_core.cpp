@@ -132,6 +132,7 @@
 #include "meshioplusplus/formats/tikz.hpp"
 #include "meshioplusplus/formats/ugrid.hpp"
 #include "meshioplusplus/formats/unv.hpp"
+#include "meshioplusplus/formats/openvdb.hpp"
 #include "meshioplusplus/formats/vti.hpp"
 #include "meshioplusplus/formats/vts.hpp"
 #include "meshioplusplus/formats/vtr.hpp"
@@ -2596,8 +2597,27 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // plus one .vtu/.vtp piece per part. allow_ragged=true like vtm -- a piece is a
     // standalone file that may hold jagged blocks. `write_pieces_codec` takes the
     // list `partition` returns; `ghosts` is "keep" or "drop".
-    // Parallel indexes of structured data (.pvti / .pvtr / .pvts), read only:
-    // every piece placed by its Extent in the WholeExtent lattice.
+    // OpenVDB (.vdb): dispatched through the runtime openvdb_provider()
+    // (`meshioplusplus-openvdb` add-on or `-DMESHIOPLUSPLUS_WITH_OPENVDB=ON`).
+    m.def(
+        "openvdb_read",
+        [](const std::string& path) {
+            return meshioplusplus_py::mesh_to_py(
+                core_nogil([&] { return meshioplusplus::read_openvdb(path); }));
+        },
+        py::arg("path"), "Read an OpenVDB (.vdb) sparse-volume file.");
+    m.def(
+        "openvdb_write",
+        [](const std::string& path, py::object pymesh) {
+            meshioplusplus_py::PyMeshRefs refs;
+            core_nogil([&, mesh = meshioplusplus_py::py_to_mesh(pymesh, refs)] {
+                meshioplusplus::write_openvdb(path, mesh);
+            });
+        },
+        py::arg("path"), py::arg("mesh"), "Write a uniform 3D lattice mesh to OpenVDB (.vdb).");
+
+    // Parallel indexes of structured data (.pvti / .pvtr / .pvts): every piece
+    // placed by its Extent on read; split by partition:part box on write.
     for (const auto& [name, format, fn] :
          {std::tuple{"pvti_read", "pvti", &meshioplusplus::read_pvti},
           std::tuple{"pvtr_read", "pvtr", &meshioplusplus::read_pvtr},
@@ -2612,6 +2632,18 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                          }),
               py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
               py::arg("piece") = py::none());
+    }
+    for (const auto& [name, fn] : {std::pair{"pvti_write", &meshioplusplus::write_pvti},
+                                   std::pair{"pvtr_write", &meshioplusplus::write_pvtr},
+                                   std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {
+        m.def(
+            name,
+            [fn](const std::string& path, py::object py_mesh, bool binary) {
+                meshioplusplus_py::PyMeshRefs refs;
+                const auto mesh = meshioplusplus_py::py_to_mesh(py_mesh, refs);
+                core_nogil([&] { fn(path, mesh, binary); });
+            },
+            py::arg("path"), py::arg("mesh"), py::arg("binary") = true);
     }
     core_def_parallel_xml(m, "pvtu", &meshioplusplus::write_pvtu_codec,
                           &meshioplusplus::write_pvtu_pieces_codec, &meshioplusplus::read_pvtu);
@@ -9457,6 +9489,19 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 [&] { return meshioplusplus::read_selafin_metadata(path, {}).mTimeValues; });
         },
         py::arg("path"));
+    py::class_<meshioplusplus::SelafinSeriesWriter>(m, "SelafinSeriesWriter")
+        .def(py::init<const std::string&>(), py::arg("path"))
+        .def(
+            "write",
+            [](meshioplusplus::SelafinSeriesWriter& self, double time, py::object pymesh) {
+                meshioplusplus_py::PyMeshRefs refs;
+                const auto mesh = meshioplusplus_py::py_to_mesh(pymesh, refs);
+                core_nogil([&] { self.Write(time, mesh); });
+            },
+            py::arg("time"), py::arg("mesh"))
+        .def("close",
+             [](meshioplusplus::SelafinSeriesWriter& self) { core_nogil([&] { self.Close(); }); })
+        .def_property_readonly("num_steps", &meshioplusplus::SelafinSeriesWriter::NumSteps);
     core_def_write(m, "plot3d_write", &meshioplusplus::write_plot3d);
     m.def("plot3d_read",
           guard_read(
@@ -9804,6 +9849,19 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         out["cell_patch"] = numpy_from_ndarray(std::move(rInfo.mCellPatch));
         out["cell_span"] = numpy_from_ndarray(std::move(rInfo.mCellSpan));
         out["boundary_cell_patch"] = numpy_from_ndarray(std::move(rInfo.mBoundaryCellPatch));
+        if (rInfo.mPatchTopology.has_value()) {
+            py::dict pt;
+            pt["vertex_to_knotspan"] =
+                numpy_from_ndarray(std::move(rInfo.mPatchTopology->mVertexToKnotSpan));
+            if (rInfo.mPatchTopology->mCoordinates.Size() > 0)
+                pt["coordinates"] =
+                    numpy_from_ndarray(std::move(rInfo.mPatchTopology->mCoordinates));
+            else
+                pt["coordinates"] = py::none();
+            out["patch_topology"] = std::move(pt);
+        } else {
+            out["patch_topology"] = py::none();
+        }
         return out;
     };
     auto nurbs_info_from_py = [](py::handle obj) {
@@ -9860,6 +9918,21 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         info.mCellPatch = ints(key(obj, "cell_patch"), "cell_patch");
         info.mCellSpan = ints(key(obj, "cell_span"), "cell_span");
         info.mBoundaryCellPatch = ints(key(obj, "boundary_cell_patch"), "boundary_cell_patch");
+        if (py::isinstance<py::dict>(obj) && obj.cast<py::dict>().contains("patch_topology")) {
+            py::object pt_obj = obj.cast<py::dict>()["patch_topology"];
+            if (!pt_obj.is_none()) {
+                meshioplusplus::NurbsPatchTopology pt;
+                pt.mVertexToKnotSpan =
+                    ints(key(pt_obj, "vertex_to_knotspan"), "vertex_to_knotspan");
+                if (py::isinstance<py::dict>(pt_obj) &&
+                    pt_obj.cast<py::dict>().contains("coordinates") &&
+                    !pt_obj.cast<py::dict>()["coordinates"].is_none()) {
+                    pt.mCoordinates =
+                        doubles(pt_obj.cast<py::dict>()["coordinates"], "coordinates");
+                }
+                info.mPatchTopology = std::move(pt);
+            }
+        }
         return info;
     };
     m.def(

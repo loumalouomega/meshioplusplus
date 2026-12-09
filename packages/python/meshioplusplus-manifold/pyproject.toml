@@ -1,16 +1,16 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==20.2.0"]
+requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==21.0.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "meshioplusplus-manifold"
-version = "20.2.0"
+version = "21.0.0"
 description = "Manifold surface booleans for meshio++: mesh_boolean's union, difference and intersection"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE", "LICENSE-MANIFOLD"]
-dependencies = ["meshioplusplus==20.2.0"]
+dependencies = ["meshioplusplus==21.0.0"]
 
 [project.entry-points."meshioplusplus.plugins"]
 manifold = "meshioplusplus_manifold"

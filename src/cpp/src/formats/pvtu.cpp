@@ -528,7 +528,8 @@ Mesh pvtu_read(pvtu_kind Kind, const std::string& rPath, const ReadOptions& rOpt
         pieces.push_back(pvtu_read_one(sources[i], rOpts));
         names.push_back("piece_" + std::to_string(i));
     }
-    return pidx::merge_pieces(std::move(pieces), names);
+    return pidx::merge_pieces(std::move(pieces), names,
+                              /*AddPartitionPart=*/Kind == pvtu_kind::Pvtu);
 }
 
 MeshMetadata pvtu_read_metadata(pvtu_kind Kind, const std::string& rPath,

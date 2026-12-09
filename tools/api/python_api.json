@@ -9035,6 +9035,9 @@
   "openfoam": {
    "kind": "module"
   },
+  "openvdb": {
+   "kind": "module"
+  },
   "optimize_volume": {
    "kind": "function",
    "signature": {

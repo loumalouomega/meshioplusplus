@@ -116,7 +116,7 @@ def _surface_payload(mesh):
                 f"{len(mesh.cells)} cell block(s) of dimension {top} were "
                 "dropped and the points written as a cloud"
             )
-        return mesh.points, [], dict(mesh.point_data), {}, notes
+        return mesh.points, [], dict(mesh.point_data), {}, notes, None
 
     source = mesh
     if top == 3:
@@ -134,7 +134,7 @@ def _surface_payload(mesh):
 
     blocks = [b for b in surface.cells if b.dim == 2]
     if not blocks:
-        return surface.points, [], dict(surface.point_data), {}, notes
+        return surface.points, [], dict(surface.point_data), {}, notes, None
 
     point_data = {
         name: np.asarray(values)
@@ -157,10 +157,13 @@ def _surface_payload(mesh):
         if rows and all(_numeric(r) for r in rows):
             cell_data[name] = rows
 
+    parent_cells = None
     parents = surface.cell_data.get("surface:parent_cell")
     if parents is not None and source is not None:
         bases = block_bases(source.cells)
         parent_rows = [np.asarray(parents[i], dtype=np.int64) for i in keep]
+        if parent_rows:
+            parent_cells = np.concatenate(parent_rows, axis=0)
         for name, arrays in source.cell_data.items():
             if name.startswith(("surface:", "convert:")) or name in cell_data:
                 continue
@@ -176,7 +179,7 @@ def _surface_payload(mesh):
                 continue
             cell_data[name] = [flat[rows] for rows in parent_rows]
 
-    return surface.points, blocks, point_data, cell_data, notes
+    return surface.points, blocks, point_data, cell_data, notes, parent_cells
 
 
 def _topology(blocks):
@@ -277,7 +280,9 @@ class SeriesWriter:
         Usd, UsdGeom, Sdf, Vt = _require_usd("usd")
         code = Usd.TimeCode.Default() if time is None else Usd.TimeCode(float(time))
 
-        points, blocks, point_data, cell_data, notes = _surface_payload(mesh)
+        points, blocks, point_data, cell_data, notes, parent_cells = _surface_payload(
+            mesh
+        )
         _emit("usd", notes)
         coords = _as_vec3(points)
 
@@ -329,30 +334,41 @@ class SeriesWriter:
             )
 
         if blocks:
-            self._write_region_subsets(UsdGeom, Vt, geom, mesh, blocks, code)
+            self._write_region_subsets(
+                UsdGeom, Vt, geom, mesh, blocks, code, parent_cells=parent_cells
+            )
 
         if time is not None:
             self._update_time_range(float(time))
         self._samples += 1
 
     @staticmethod
-    def _write_region_subsets(UsdGeom, Vt, geom, mesh, blocks, code):
-        """Each cell region of a surface mesh as a face ``GeomSubset`` (the face index
-        is the global cell index only when the mesh is its own surface, so a volume's
-        regions, which would need the parent-cell map, are not written)."""
+    def _write_region_subsets(UsdGeom, Vt, geom, mesh, blocks, code, parent_cells=None):
+        """Each cell region as a face ``GeomSubset``: directly by cell index on a
+        surface mesh, or projected onto the skin faces whose parent volume cell
+        belongs to the region when ``mesh`` was skinned."""
         regions = [r for r in getattr(mesh, "regions", []) if r.kind == "cell"]
-        if not regions or len(blocks) != len(mesh.cells):
+        if not regions:
             return
-        if any(
-            b.type not in _SURFACE_TYPES and b.type != "polygon" for b in mesh.cells
-        ):
-            return
-        num_faces = sum(len(b.data) for b in mesh.cells)
+        if parent_cells is None:
+            if len(blocks) != len(mesh.cells) or any(
+                b.type not in _SURFACE_TYPES and b.type != "polygon" for b in mesh.cells
+            ):
+                return
+            num_faces = sum(len(b.data) for b in mesh.cells)
+        else:
+            num_faces = len(parent_cells)
         used = set()
         for region in regions:
-            ids = np.asarray(region.entries, dtype=np.int64)
-            if len(ids) and (ids.min() < 0 or ids.max() >= num_faces):
-                continue
+            entries = np.asarray(region.entries, dtype=np.int64)
+            if parent_cells is not None:
+                ids = np.nonzero(np.isin(parent_cells, entries))[0].astype(np.int64)
+                if len(ids) == 0:
+                    continue
+            else:
+                ids = entries
+                if len(ids) and (ids.min() < 0 or ids.max() >= num_faces):
+                    continue
             name = re.sub(r"\W", "_", region.name) or "_"
             if name[0].isdigit():
                 name = "_" + name
@@ -383,15 +399,35 @@ class SeriesWriter:
 
 
 def _set_face_varying(UsdGeom, Sdf, Vt, primvars, name, rows, blocks, corners, code):
-    """``cell_data["usd:facevarying:<name>"]`` (one ``(cells, corners[, width])``
-    array per block) as the ``faceVarying`` primvar ``<name>``: the blocks' rows in
-    the order the topology was written, each face's corners in its own order."""
+    """``cell_data["usd:facevarying:<name>"]`` as the ``faceVarying`` primvar ``<name>``:
+    rectangular ``(cells, corners[, width])`` arrays for fixed-size blocks, or a list of
+    per-face ``(corners_i[, width])`` arrays for ragged polygon blocks."""
     short = name[len(FACE_VARYING_PREFIX) :]
     flat = []
     for block, values in zip(blocks, rows):
+        if block.type == "polygon" and (
+            isinstance(values, list)
+            or (isinstance(values, np.ndarray) and values.dtype == object)
+        ):
+            if len(values) != len(block.data):
+                warn(
+                    f"usd: '{name}' has {len(values)} face(s) on a polygon block of "
+                    f"{len(block.data)}; dropped"
+                )
+                return
+            for face_nodes, face_vals in zip(block.data, values):
+                fv = np.asarray(face_vals)
+                if fv.ndim < 1 or fv.shape[0] != len(face_nodes):
+                    warn(
+                        f"usd: '{name}' face corner count {fv.shape} does not match "
+                        f"polygon face of {len(face_nodes)} vertices; dropped"
+                    )
+                    return
+                flat.append(fv)
+            continue
         values = np.asarray(values)
         k = 0 if not len(block.data) else len(block.data[0])
-        if block.type == "polygon" or values.shape[:2] != (len(block.data), k):
+        if values.shape[:2] != (len(block.data), k):
             warn(
                 f"usd: '{name}' is not one value per corner of every face "
                 f"(shape {values.shape} on a {block.type} block); dropped"
@@ -554,15 +590,12 @@ def _resolve_time_step(times, time_step):
 
 def _face_corners(values, blocks, order):
     """A ``faceVarying`` primvar of one prim (one value per face corner, faces in
-    the file's order) as one ``(cells, corners[, width])`` array per block of
-    ``_blocks_from_topology``; ``None`` when a block is a ragged polygon block,
-    whose corners have no rectangular home."""
+    the file's order) as one ``(cells, corners[, width])`` array per fixed-size block,
+    or a list of per-face ``(corners_i[, width])`` arrays for a ragged polygon block."""
     starts = []
     start = 0
     counts = {}
     for block, rows in zip(blocks, order):
-        if block.type == "polygon":
-            return None
         for face, row in zip(rows, block.data):
             counts[face] = len(row)
     for face in range(len(counts)):
@@ -570,6 +603,11 @@ def _face_corners(values, blocks, order):
         start += counts[face]
     out = []
     for block, rows in zip(blocks, order):
+        if block.type == "polygon":
+            out.append(
+                [values[starts[face] : starts[face] + counts[face]] for face in rows]
+            )
+            continue
         k = len(block.data[0]) if len(block.data) else 0
         gather = np.asarray(
             [starts[face] + c for face in rows for c in range(k)], dtype=np.int64
@@ -808,12 +846,28 @@ def read(filename, time_step=0):
             else:
                 # `cell_data` must carry one array per block; a prim that does
                 # not have this primvar contributes zeros rather than a hole.
-                sample = np.asarray(next(iter(per_prim.values()))[0])
-                shape = (len(block.data),) + sample.shape[1:]
+                first_val = next(iter(per_prim.values()))[0]
                 if name.startswith(FACE_VARYING_PREFIX):
-                    # (cells, corners[, width]): this block's own corner count.
-                    shape = (len(block.data), len(block.data[0])) + sample.shape[2:]
-                blocks.append(np.zeros(shape, dtype=np.float64))
+                    if isinstance(first_val, list):
+                        tail = np.asarray(first_val[0]).shape[1:] if first_val else ()
+                    else:
+                        tail = np.asarray(first_val).shape[2:]
+                    if block.type == "polygon":
+                        blocks.append(
+                            [
+                                np.zeros((len(r),) + tail, dtype=np.float64)
+                                for r in block.data
+                            ]
+                        )
+                    else:
+                        k = len(block.data[0]) if len(block.data) else 0
+                        blocks.append(
+                            np.zeros((len(block.data), k) + tail, dtype=np.float64)
+                        )
+                else:
+                    sample = np.asarray(first_val)
+                    shape = (len(block.data),) + sample.shape[1:]
+                    blocks.append(np.zeros(shape, dtype=np.float64))
         cell_data[name] = blocks
 
     if len(prims) > 1 and all_blocks:

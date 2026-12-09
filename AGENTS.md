@@ -8,7 +8,7 @@ Keep this file focused on working rules, commands, and architectural constraints
 
 ## Change checklist
 
-- Update `README.md` and relevant `doc/` pages with user-facing changes. Format changes belong in [doc/formats.md](doc/formats.md) and their `doc/formats/<format>.md` page. Registry or binding changes also require the affected [WASM](doc/wasm.md), [C](doc/c_api.md), [Fortran](doc/fortran.md), [Julia](doc/julia.md), [R](doc/r.md), and [Octave / MATLAB](doc/octave.md) docs.
+- Update `README.md` and relevant `doc/` pages with user-facing changes. Format changes belong in [doc/formats.md](doc/formats.md) and their `doc/formats/<format>.md` page. Registry or binding changes also require the affected [WASM](doc/wasm.md), [C](doc/c_api.md), [Fortran](doc/fortran.md), [Julia](doc/julia.md), [R](doc/r.md), [Octave / MATLAB](doc/octave.md), and [Rust](doc/rust.md) docs.
 - Keep the MCP server in sync with the Python public API: update both `src/python/meshioplusplus/mcp/_tools.py` and `_server.py`, `tests/python/test_mcp.py`, and [doc/mcp.md](doc/mcp.md) in the same change. This includes signatures, defaults, report fields, and format capabilities. The `test_every_operation_has_a_tool` parity guard checks `__all__` against tool `wraps`; use `_NOT_TOOLS` exemptions only for APIs that cannot be expressed through file paths, such as in-memory interop and interactive viewing.
 - Regenerate the Python API dump with `python tools/gen_api_dump.py` when a public Python name, parameter or default changes ([static analysis](doc/static_analysis.md#python-api-dump)). Removing or renaming public API, or changing a default, also needs a `**Breaking:**` line in `CHANGELOG.md`; the `lint` job checks it.
 - When implementing a gap in [doc/roadmap.md](doc/roadmap.md), remove the completed item or narrow it to the remaining work.
@@ -42,6 +42,7 @@ Run from the repository root unless specified otherwise.
 | C / Fortran libraries | `build/configure.sh --c-api` or `--fortran`, then build and install the configured tree |
 | Installable C++ API | `build/configure.sh --install-cpp --cpp-backends MESHIO,NATIVE`; see [doc/cpp_api.md](doc/cpp_api.md) |
 | Octave / MATLAB | With the C API installed: `tar -C bindings/octave -czf mio.tgz meshioplusplus` and `octave --eval "pkg install mio.tgz"`, or `addpath bindings/octave/meshioplusplus/inst; mio_build`; then `octave --eval "exit(run_tests() > 0)"` in `bindings/octave/meshioplusplus/tests`. Use only the MATLAB-compatible language subset and the MEX API; see [doc/octave.md](doc/octave.md) |
+| Rust | With the C API installed into `<prefix>`: `MESHIOPLUSPLUS_DIR=<prefix> LD_LIBRARY_PATH=<prefix>/lib cargo test --manifest-path bindings/rust/Cargo.toml` (and `--features ndarray`); see [doc/rust.md](doc/rust.md) |
 | WASM | `build/configure-wasm.sh --build`; requires Emscripten; see [doc/wasm.md](doc/wasm.md) |
 | Single header | `tools/amalgamate.sh` to regenerate; `--check` to check freshness; `--smoke` to regenerate and compile |
 | C++ includes | `tools/include-cleanup.sh --check` with HDF5/netCDF installed; unused includes fail, missing-include suggestions are advisory |
@@ -63,7 +64,7 @@ Run from the repository root unless specified otherwise.
 | Native interfaces and implementations | `src/cpp/include/meshioplusplus/`, `src/cpp/src/` |
 | Python conversion and bindings | `bindings/python/np_conversions.hpp`, `_core.cpp` |
 | Shared native format registry | `src/cpp/src/registry.cpp`; consumed by the native CLI, C API, and WASM |
-| Language bindings | `bindings/{c,fortran,julia,r,octave,wasm}/`; the Octave/MATLAB binding ports the R binding entry point for entry point, and `tests/python/test_octave_binding_parity.py` fails an R change without its Octave counterpart |
+| Language bindings | `bindings/{c,fortran,julia,r,octave,rust,wasm}/`; the Octave/MATLAB binding ports the R binding entry point for entry point (`tests/python/test_octave_binding_parity.py`), and `tests/python/test_binding_parity.py` guards C-header coverage across Julia, R, and Rust |
 | CLIs | `src/python/meshioplusplus/_cli/`, `src/cpp/cli/` |
 | Browser viewer / npm library | `src/viewer/` / `src/wasm/`; separate packages and dependencies |
 | Tests | `tests/python/`, `tests/cpp/`; per-format round trips use `tests/python/helpers.py` |
@@ -93,12 +94,12 @@ See [architecture](doc/architecture.md), [mesh data model](doc/mesh_data_model.m
 
 Follow [doc/abi.md](doc/abi.md) for every installed C++ header change. Layout changes and changes to existing inline/template bodies or default arguments require a bump to `MESHIOPLUSPLUS_ABI_VERSION` in `abi_version.hpp`. Pure additions use a release-specific [ABI review](doc/abi_reviews.md) naming each changed header. Keep `tests/cpp/test_abi_layout.cpp` current; layout tests cannot detect inline-body changes.
 
-C entry points must catch exceptions through the existing guards and return status/errors. Setters copy; getter borrows expire on mutation. Preserve C option-struct layouts and reserved tails. Update Fortran, Julia, R, Octave/MATLAB, and WASM wrappers with native API changes, including layout checks, exports (especially R's `NAMESPACE` and the matching `inst/+mio/*.m` files), defaults, and reports. See the language-specific docs for indexing and ownership conventions.
+C entry points must catch exceptions through the existing guards and return status/errors. Setters copy; getter borrows expire on mutation. Preserve C option-struct layouts and reserved tails. Update Fortran, Julia, R, Octave/MATLAB, Rust, and WASM wrappers with native API changes, including layout checks, exports (especially R's `NAMESPACE` and the matching `inst/+mio/*.m` files), defaults, and reports. See the language-specific docs for indexing and ownership conventions.
 
 ### Adding a new format or operation
 
 1. For a format, add the Python reference and registration under `src/python/meshioplusplus/<format>/`, then export it in the package `__init__.py` (`__all__` and the `TYPE_CHECKING` imports) and run `python tools/gen_format_table.py`: format subpackages load on first use through the generated `_format_table.py`, not through the package import. A native implementation is optional. If added, put it in `src/cpp/{include/meshioplusplus,src}/formats/`, bind it in `_core.cpp`, register it in `registry.cpp` (one `registry_rows()` row holds its reader, writer, options reader and metadata reader; the extension defaults are their own table), and add the C++/Python fallback shim: a shim that only tries `_core.<fmt>_read` / `<fmt>_write` is `read, write = plain_shims(__name__, ...)` (`_shims.py`; `vtk_xml_shims` for the VTK XML family), keeping its `register_format` call in the package. In a hand-written shim, ask `core_declined(exc, "<fmt>", "read"|"write", filename)` from `_fallback.py` inside `except Exception as exc:` and re-raise when it returns `False`; never write a bare `except Exception: pass` (`tests/python/test_no_broad_core_swallow.py` fails it). Set `MESHIOPLUSPLUS_STRICT_CORE=1` to make every fallback an error and prove the core handles a file. An operation's shim asks `core_op_declined(exc, "<op>")` instead (bad arguments propagate; a native kernel declines an input its twin handles by throwing `Unsupported`), and an import-only guard catches `ImportError` alone; the same test fails either mistake.
-2. For a native operation, use `operations/` and expose it through Python, C, Fortran, Julia, R, Octave/MATLAB, WASM, and both CLIs as appropriate. Add pipeline support where the operation fits the pipeline contract: add the step and its keys (with each key's kind and default) to `tools/pipeline_steps.json`, run `python tools/gen_pipeline_table.py`, which writes both engines' step tables, and parse the options in `_pipeline.py` and `pipeline.cpp` with the spec's defaults (`tests/python/test_pipeline_spec.py` checks both). Python-only integrations can remain Python-only.
+2. For a native operation, use `operations/` and expose it through Python, C, Fortran, Julia, R, Octave/MATLAB, Rust, WASM, and both CLIs as appropriate. Add pipeline support where the operation fits the pipeline contract: add the step and its keys (with each key's kind and default) to `tools/pipeline_steps.json`, run `python tools/gen_pipeline_table.py`, which writes both engines' step tables, and parse the options in `_pipeline.py` and `pipeline.cpp` with the spec's defaults (`tests/python/test_pipeline_spec.py` checks both). Python-only integrations can remain Python-only.
 3. A native reader must return a mesh or throw `ReadError` on any input: check tokens and header counts with `detail/parse_guard.hpp` before indexing or allocating. Every reader crash fix commits its minimized input under `tests/fuzz/regressions/<format>/` ([doc/fuzzing.md](doc/fuzzing.md)), and a new writable format needs a declaration in `tests/python/conformance_spec.py`.
 4. Test direct C++ behavior as well as Python dispatch: broad fallback handlers can hide a broken native implementation. Check cross-compatibility with the Python reference, optional dependencies, relevant mesh backends, and meaningful edge cases. Preserve documented numerical parity; do not silently substitute a different algorithm where parity is unavailable.
 5. Follow the change checklist above, including MCP, docs, examples, and generated outputs.
@@ -111,8 +112,8 @@ Update all of these files to the same release version:
 
 | File | Field |
 | --- | --- |
-| `pyproject.toml` | `version`, and the `meshioplusplus-{occt,netgen,mmg,manifold}==` pins of the `occt`, `netgen`, `mmg`, `manifold` and `addons` extras |
-| `packages/python/meshioplusplus-{occt,netgen,mmg,manifold}/pyproject.toml` | `version`, and the `meshioplusplus==` pins of `build-system.requires` and `dependencies` (four files) |
+| `pyproject.toml` | `version`, and the `meshioplusplus-{occt,netgen,mmg,manifold,openvdb}==` pins of the `occt`, `netgen`, `mmg`, `manifold`, `openvdb` and `addons` extras |
+| `packages/python/meshioplusplus-{occt,netgen,mmg,manifold,openvdb}/pyproject.toml` | `version`, and the `meshioplusplus==` pins of `build-system.requires` and `dependencies` (five files) |
 | `CMakeLists.txt` | `project(... VERSION ...)` |
 | `conanfile.py` | `version` |
 | `packages/vcpkg/meshioplusplus/vcpkg.json` | `version` |
@@ -121,6 +122,8 @@ Update all of these files to the same release version:
 | `bindings/julia/MeshioPlusPlus/Project.toml` | `version` |
 | `bindings/r/meshioplusplus/DESCRIPTION` | `Version:` |
 | `bindings/octave/meshioplusplus/DESCRIPTION` | `Version:` and `Date:` |
+| `bindings/rust/Cargo.toml` | `[workspace.package] version` |
+| `bindings/rust/meshioplusplus/Cargo.toml` | `meshioplusplus-sys` dependency `version` |
 | `src/cpp/include/meshioplusplus/version.hpp` | `MESHIOPLUSPLUS_VERSION_MAJOR/MINOR/PATCH` and `MESHIOPLUSPLUS_VERSION_STRING` |
 | `bindings/c/include/meshioplusplus/meshioplusplus.h` | `MIO_VERSION_MAJOR/MINOR/PATCH` |
 

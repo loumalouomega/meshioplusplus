@@ -1,0 +1,18 @@
+[package]
+name = "meshioplusplus"
+description = "Safe Rust bindings to the meshio++ scientific mesh I/O and geometry library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = []
+ndarray = ["dep:ndarray"]
+vendored = ["meshioplusplus-sys/vendored"]
+
+[dependencies]
+meshioplusplus-sys = { version = "21.0.0", path = "../meshioplusplus-sys" }
+ndarray = { version = "0.16", optional = true }

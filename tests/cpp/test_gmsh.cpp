@@ -34,6 +34,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
+#include "meshioplusplus/operations/ip_ops.hpp"
 #include "meshioplusplus/registry.hpp"
 #include "meshioplusplus/region.hpp"
 
@@ -854,4 +855,58 @@ TEST(Gmsh41, ParametricNodesAreRead) {
     EXPECT_EQ(p[6], 0.5);
     EXPECT_EQ(p[7], 0.75);
     EXPECT_EQ(mesh.Points().As<double>()[7], 0.5);  // y of node 3
+}
+
+TEST(Gmsh, ElementNodeDataIpLayoutAndIpToPoints) {
+    const std::string path = gmsh_write_fixture(
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+        "$Elements\n2\n"
+        "1 2 2 10 1 1 2 3\n"
+        "2 2 2 10 1 1 3 4\n"
+        "$EndElements\n"
+        "$ElementNodeData\n1\n\"temp\"\n1\n0.0\n3\n0\n1\n2\n"
+        "1 3 10.0 20.0 30.0\n"
+        "2 3 14.0 34.0 40.0\n"
+        "$EndElementNodeData\n");
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path);
+    const std::string key = "gmsh:element_node:temp";
+    ASSERT_TRUE(mesh.HasCellData(key));
+    ASSERT_TRUE(mesh.HasFieldData("meshio:ip:" + key));
+    const auto& layout = mesh.FieldData("meshio:ip:" + key);
+    ASSERT_EQ(layout.Size(), 3U);
+    EXPECT_EQ(layout.As<std::int64_t>()[0], 3);
+    EXPECT_EQ(layout.As<std::int64_t>()[1], 1);
+    EXPECT_EQ(layout.As<std::int64_t>()[2], 0);
+
+    const auto res = meshioplusplus::ip_to_points(mesh);
+    ASSERT_TRUE(res.mMesh.HasPointData(key));
+    const double* pd = res.mMesh.PointData(key).As<double>();
+    EXPECT_NEAR(pd[0], 12.0, 1e-12);  // avg(10, 14)
+    EXPECT_NEAR(pd[1], 20.0, 1e-12);
+    EXPECT_NEAR(pd[2], 32.0, 1e-12);  // avg(30, 34)
+    EXPECT_NEAR(pd[3], 40.0, 1e-12);
+    std::remove(path.c_str());
+}
+
+TEST(Gmsh, Msh22PartitionAndGhostTags) {
+    const std::string path = gmsh_write_fixture(
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n"
+        "$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n$EndNodes\n"
+        "$Elements\n2\n"
+        "1 2 4 10 1 1 1 1 2 3\n"
+        "2 2 5 10 1 2 2 -1 1 3 4\n"
+        "$EndElements\n");
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path);
+    ASSERT_EQ(mesh.NumCellBlocks(), 1U);
+    ASSERT_EQ(mesh.Cells(0).NumCells(), 2U);
+    ASSERT_TRUE(mesh.HasCellData("partition:part"));
+    ASSERT_TRUE(mesh.HasCellData("partition:ghost"));
+    const std::int64_t* part = mesh.CellData("partition:part", 0).As<std::int64_t>();
+    const std::int64_t* ghost = mesh.CellData("partition:ghost", 0).As<std::int64_t>();
+    EXPECT_EQ(part[0], 1);
+    EXPECT_EQ(part[1], 2);
+    EXPECT_EQ(ghost[0], 0);
+    EXPECT_EQ(ghost[1], 1);
+    std::remove(path.c_str());
 }

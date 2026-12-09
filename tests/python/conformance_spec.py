@@ -1798,8 +1798,14 @@ SPEC: dict[str, dict] = {
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
-        "regions": [],
+        "regions": ["cell"],
         "note": "A UsdGeom mesh stores faces: volume cells are written as their skin.",
+    },
+    "openvdb": {
+        "error": "no cell type round-trips",
+        "note": "OpenVDB holds sparse 3D uniform lattices (and requires the optional "
+        "`meshioplusplus-openvdb` provider); the canonical mesh is not a lattice "
+        "([OpenVDB](./formats/openvdb.md)).",
     },
     "vti": {
         "error": "no cell type round-trips",
@@ -1908,6 +1914,18 @@ SPEC: dict[str, dict] = {
         "error": "no cell type round-trips",
         "note": "RectilinearGrid holds one axis-aligned lattice; the canonical mesh is not "
         "one.",
+    },
+    "pvti": {
+        "error": "no cell type round-trips",
+        "note": "Parallel ImageData holds one regular hexahedral lattice split into axis-aligned pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).",
+    },
+    "pvtr": {
+        "error": "no cell type round-trips",
+        "note": "Parallel RectilinearGrid holds one axis-aligned lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).",
+    },
+    "pvts": {
+        "error": "no cell type round-trips",
+        "note": "Parallel StructuredGrid holds one curvilinear lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).",
     },
     "vts": {
         "error": "no cell type round-trips",
@@ -2018,18 +2036,6 @@ SPEC: dict[str, dict] = {
 _GAP = "Tracked gap, roadmap §{item}: no writer yet. {why}"
 _RESULT = "{tool}'s result file; the writer is the physics-ML loop's missing half."
 READ_ONLY = {
-    "pvti": (
-        "Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; "
-        "meshio++ writes the whole lattice as one `.vti` and places the pieces of an existing index by their `Extent` on read."
-    ),
-    "pvtr": (
-        "Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; "
-        "meshio++ writes the whole lattice as one `.vtr` and places the pieces of an existing index by their `Extent` on read."
-    ),
-    "pvts": (
-        "Exempt, not a gap (roadmap non-goals: every format reads and writes): a parallel index of structured pieces; "
-        "meshio++ writes the whole lattice as one `.vts` and places the pieces of an existing index by their `Extent` on read."
-    ),
     "iges": (
         "Exempt, not a gap: a CAD exchange format read through "
         "OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes."

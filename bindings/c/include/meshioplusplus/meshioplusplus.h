@@ -259,8 +259,8 @@ typedef struct mio_region_info {
  * c_api.cpp, and CMake hard-fails at configure time if either disagrees with
  * project(... VERSION ...), so the copies cannot drift.
  */
-#define MIO_VERSION_MAJOR 20
-#define MIO_VERSION_MINOR 2
+#define MIO_VERSION_MAJOR 21
+#define MIO_VERSION_MINOR 0
 #define MIO_VERSION_PATCH 0
 #define MIO_VERSION (MIO_VERSION_MAJOR * 10000 + MIO_VERSION_MINOR * 100 + MIO_VERSION_PATCH)
 
@@ -9280,7 +9280,8 @@ MIO_API void mio_render_opts_init(mio_render_opts* opts);
 #define MIO_ENCODING_QUADRANT 1
 #define MIO_ENCODING_SEXTANT 2
 #define MIO_ENCODING_BRAILLE 3
-#define MIO_ENCODING_ASCII 4
+/** Not `MIO_ENCODING_ASCII`: that name is mio_write_encoding's enumerator (1). */
+#define MIO_TEXT_ENCODING_ASCII 4
 #define MIO_ENCODING_KITTY 5
 #define MIO_ENCODING_ITERM2 6
 #define MIO_ENCODING_SIXEL 7

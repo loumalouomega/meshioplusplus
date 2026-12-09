@@ -484,18 +484,18 @@ MeasureElement MsRun::Construct(const JsonValue& rSpec, const std::string& rName
     }
     if (how == "plane_through") {
         need(3);
-        const Vec3 p0 = Get(of[0], where).mPoint, p1 = Get(of[1], where).mPoint,
-                   p2 = Get(of[2], where).mPoint;
-        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(p1, p0),
-                                                detail::MathUtils::Sub(p2, p0));
+        const Vec3 pt0 = Get(of[0], where).mPoint, pt1 = Get(of[1], where).mPoint,
+                   pt2 = Get(of[2], where).mPoint;
+        const Vec3 n = detail::MathUtils::Cross(detail::MathUtils::Sub(pt1, pt0),
+                                                detail::MathUtils::Sub(pt2, pt0));
         if (detail::MathUtils::Norm(n) <
             kMsParallel *
-                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(p1, p0)) *
-                                  detail::MathUtils::Norm(detail::MathUtils::Sub(p2, p0))))
+                std::max(1.0, detail::MathUtils::Norm(detail::MathUtils::Sub(pt1, pt0)) *
+                                  detail::MathUtils::Norm(detail::MathUtils::Sub(pt2, pt0))))
             ms_refuse(where + ": the three points are collinear");
         e.mKind = ElementKind::Plane;
         e.mDir = ms_unit(n);
-        e.mPoint = p0;
+        e.mPoint = pt0;
         return e;
     }
     ms_refuse(where + ": unknown construction '" + how +

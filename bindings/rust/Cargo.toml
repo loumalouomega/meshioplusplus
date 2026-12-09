@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = [
+    "meshioplusplus-sys",
+    "meshioplusplus",
+]
+
+[workspace.package]
+version = "21.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/loumalouomega/meshioplusplus"
+keywords = ["mesh", "fem", "cfd", "scientific-computing", "geometry"]
+categories = ["science", "external-ffi-bindings"]

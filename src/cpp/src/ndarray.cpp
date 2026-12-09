@@ -26,7 +26,7 @@
 namespace meshioplusplus {
 namespace detail {
 
-void* ndarray_heap_alloc(std::size_t Bytes) {
+MESHIOPLUSPLUS_HEAP_ALLOC void* ndarray_heap_alloc(std::size_t Bytes) {
     return ::operator new(Bytes);
 }
 

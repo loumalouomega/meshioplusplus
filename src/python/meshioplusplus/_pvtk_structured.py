@@ -181,22 +181,116 @@ def read(filename, kind, piece=None):
     )
 
 
+def _part_boxes(mesh, dims):
+    """If ``mesh`` has ``cell_data['partition:part']`` with >= 2 parts where each
+    part is a complete axis-aligned cell box of ``dims``, return each part's point
+    extent in WholeExtent coordinates (sorted by part id); else return ``[]``."""
+    if "partition:part" not in mesh.cell_data or len(mesh.cells) != 1:
+        return []
+    cx, cy, cz = (max(int(d), 1) for d in dims)
+    n_cells = cx * cy * cz
+    parts = np.asarray(mesh.cell_data["partition:part"][0], dtype=np.int64).ravel()
+    if len(mesh.cells[0].data) != n_cells or parts.size != n_cells:
+        return []
+    unique_ids = np.unique(parts)
+    if unique_ids.size < 2:
+        return []
+    parts_3d = parts.reshape((cz, cy, cx))
+    out = []
+    for pid in unique_ids:
+        ks, js, is_ = np.nonzero(parts_3d == pid)
+        i0, i1 = int(is_.min()), int(is_.max())
+        j0, j1 = int(js.min()), int(js.max())
+        k0, k1 = int(ks.min()), int(ks.max())
+        if (i1 - i0 + 1) * (j1 - j0 + 1) * (k1 - k0 + 1) != int(is_.size):
+            return []
+        out.append(
+            [
+                i0,
+                i1 + 1 if int(dims[0]) > 0 else 0,
+                j0,
+                j1 + 1 if int(dims[1]) > 0 else 0,
+                k0,
+                k1 + 1 if int(dims[2]) > 0 else 0,
+            ]
+        )
+    return out
+
+
+def _extract_box(mesh, ext, whole):
+    gp = _local_to_global(ext, whole, False)
+    gc = _local_to_global(ext, whole, True)
+    n = [ext[2 * a + 1] - ext[2 * a] + 1 for a in range(3)]
+    cell_type, conn = lattice_cells(*n)
+    pts = np.asarray(mesh.points)[gp]
+    pdata = {k: np.asarray(v)[gp] for k, v in mesh.point_data.items()}
+    cdata = (
+        {k: [np.asarray(v[0])[gc]] for k, v in mesh.cell_data.items()}
+        if len(conn)
+        else {}
+    )
+    cells = [(cell_type, conn.astype(np.int64))] if len(conn) else []
+    return Mesh(pts, cells, point_data=pdata, cell_data=cdata)
+
+
+def write_with_core(filename, mesh, kind, binary=True, **kwargs):
+    """The core's writer (``_core.<kind>_write``), the twin below when the core
+    declines or was built without it."""
+    from . import _core
+    from ._fallback import core_declined
+    from ._files import is_buffer
+
+    core_write = getattr(_core, f"{kind}_write", None)
+    if core_write is not None and not is_buffer(filename, "w") and not kwargs:
+        try:
+            core_write(str(filename), mesh, binary=bool(binary))
+            return
+        except Exception as exc:
+            if not core_declined(exc, kind, "write", filename):
+                raise
+    write(filename, mesh, kind, binary=binary, **kwargs)
+
+
 def write(filename, mesh, kind, **kwargs):
-    """The whole lattice as one piece (``<stem>/<stem>_0000.vt?``) and an index."""
+    """Write ``mesh`` as a parallel structured index and its ``.vt?`` piece(s),
+    splitting by ``partition:part`` when every part is an axis-aligned box."""
     import importlib
 
+    from ._grid import lattice_from_mesh
+
     root_tag, ext, pkg = KINDS[kind]
+    writer = importlib.import_module(f".{pkg}", __package__).write
     filename = str(filename)
     stem = os.path.splitext(os.path.basename(filename))[0]
     parent = os.path.dirname(filename)
     piece_dir = os.path.join(parent, stem) if parent else stem
     os.makedirs(piece_dir, exist_ok=True)
-    piece_name = f"{stem}_0000{ext}"
-    piece_path = os.path.join(piece_dir, piece_name)
-    importlib.import_module(f".{pkg}", __package__).write(piece_path, mesh, **kwargs)
-    # The piece's own extent and grid attributes, read back from what was written.
+
+    lat = lattice_from_mesh(mesh)
+    boxes = _part_boxes(mesh, lat[0]) if lat is not None else []
+    written = []
+    if len(boxes) >= 2:
+        dims, origin, spacing = lat
+        whole = [0, int(dims[0]), 0, int(dims[1]), 0, int(dims[2])]
+        width = max(4, len(str(len(boxes) - 1)))
+        for i, box in enumerate(boxes):
+            piece_name = f"{stem}_{i:0{width}d}{ext}"
+            piece_path = os.path.join(piece_dir, piece_name)
+            writer(piece_path, _extract_box(mesh, box, whole), **kwargs)
+            written.append(
+                (" ".join(str(v) for v in box), f"{stem}/{piece_name}", piece_path)
+            )
+        first_path = written[0][2]
+        whole_str = " ".join(str(v) for v in whole)
+    else:
+        piece_name = f"{stem}_0000{ext}"
+        first_path = os.path.join(piece_dir, piece_name)
+        writer(first_path, mesh, **kwargs)
+        written.append((None, f"{stem}/{piece_name}", first_path))
+        whole_str = None
+
     grid = (
-        ET.parse(piece_path)
+        ET.parse(first_path)
         .getroot()
         .find(
             {"pvti": "ImageData", "pvtr": "RectilinearGrid", "pvts": "StructuredGrid"}[
@@ -204,13 +298,21 @@ def write(filename, mesh, kind, **kwargs):
             ]
         )
     )
-    extent = grid.get("WholeExtent")
-    attrs = {k: v for k, v in grid.attrib.items() if k != "WholeExtent"}
+    if whole_str is None:
+        whole_str = grid.get("WholeExtent")
+        written[0] = (whole_str, written[0][1], first_path)
+    if len(boxes) >= 2 and kind == "pvti":
+        attrs = {
+            "Origin": " ".join(f"{float(v):.17g}" for v in lat[1]),
+            "Spacing": " ".join(f"{float(v):.17g}" for v in lat[2]),
+        }
+    else:
+        attrs = {k: v for k, v in grid.attrib.items() if k != "WholeExtent"}
     root = ET.Element(
         "VTKFile", type=root_tag, version="1.0", byte_order="LittleEndian"
     )
-    body = ET.SubElement(root, root_tag, WholeExtent=extent, **attrs)
-    first = ET.parse(piece_path).getroot().find(grid.tag).find("Piece")
+    body = ET.SubElement(root, root_tag, WholeExtent=whole_str, **attrs)
+    first = ET.parse(first_path).getroot().find(grid.tag).find("Piece")
     for section, decl in (("PPointData", "PointData"), ("PCellData", "CellData")):
         src = first.find(decl)
         if src is not None:
@@ -245,5 +347,6 @@ def write(filename, mesh, kind, **kwargs):
             ET.SubElement(
                 pc, "PDataArray", {k: v for k, v in da.attrib.items() if k in ("type",)}
             )
-    ET.SubElement(body, "Piece", Extent=extent, Source=f"{stem}/{piece_name}")
+    for ext_s, src_s, _ in written:
+        ET.SubElement(body, "Piece", Extent=ext_s, Source=src_s)
     ET.ElementTree(root).write(filename, xml_declaration=True, encoding="utf-8")

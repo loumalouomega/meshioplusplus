@@ -839,11 +839,11 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
             out.mDist = NDArray::Uninit(DType::Float64, {rParents.size()});
         for (std::size_t i = 0; i < rParents.size(); ++i) {
             const std::size_t n = rParents[i];
-            out.mLevel.As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
-            out.mCut.As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
-            out.mLeaf.As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
+            out.mLevel.template As<std::int64_t>()[i] = leaves[kept[n]].mLevel;
+            out.mCut.template As<std::int64_t>()[i] = leaves[kept[n]].mCut ? 1 : 0;
+            out.mLeaf.template As<std::int64_t>()[i] = static_cast<std::int64_t>(n);
             if (rOptions.mAttachDistance)
-                out.mDist.As<double>()[i] = distance[kept[n]];
+                out.mDist.template As<double>()[i] = distance[kept[n]];
         }
         return out;
     };
@@ -970,9 +970,12 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
             };
             // `rLo[A]` already holds the plane's coordinate.
             if (Size >= 2) {
-                const Lat centre = at(Size / 2, Size / 2);
-                if (node_at(centre) >= 0) {
-                    const std::int64_t h = Size / 2;
+                const std::int64_t h = Size / 2;
+                // Split only when the centre and all four edge midpoints exist: beside
+                // leaves that were not kept (fill="inside") a quarter's corner can be
+                // absent, and the face stays whole rather than naming a missing node.
+                if (node_at(at(h, h)) >= 0 && node_at(at(h, 0)) >= 0 && node_at(at(Size, h)) >= 0 &&
+                    node_at(at(h, Size)) >= 0 && node_at(at(0, h)) >= 0) {
                     for (std::int64_t qv = 0; qv < 2; ++qv)
                         for (std::int64_t qu = 0; qu < 2; ++qu)
                             face_squares(rLo, A, Sd, U0 + qu * h, V0 + qv * h, h, rOut);

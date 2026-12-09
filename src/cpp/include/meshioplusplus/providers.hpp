@@ -288,6 +288,25 @@ MESHIOPLUSPLUS_API void unregister_crs_provider() noexcept;
 /// The registered CRS backend, or null.
 MESHIOPLUSPLUS_API std::shared_ptr<const CrsProvider> crs_provider() noexcept;
 
+/// An OpenVDB (.vdb) sparse-volume I/O provider (Apache-2.0 since OpenVDB 12.0.0;
+/// roadmap 2.4.7). Registered by `meshioplusplus-openvdb` or compiled in when
+/// `MESHIOPLUSPLUS_WITH_OPENVDB=ON`.
+struct OpenVdbProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Reads a `.vdb` file into a uniform 3D hexahedral lattice `Mesh`.
+    std::function<Mesh(const std::string&)> mRead;
+    /// Writes a uniform 3D hexahedral lattice `Mesh` to a `.vdb` file.
+    std::function<void(const std::string&, const Mesh&)> mWrite;
+};
+
+/// Registers `Provider` as the OpenVDB backend, replacing any earlier one.
+MESHIOPLUSPLUS_API void register_openvdb_provider(OpenVdbProvider Provider);
+/// Removes the registered OpenVDB backend (the builtin is not re-registered).
+MESHIOPLUSPLUS_API void unregister_openvdb_provider() noexcept;
+/// The registered OpenVDB backend, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const OpenVdbProvider> openvdb_provider() noexcept;
+
 /// Registers `Provider` as the remesher, replacing any earlier one.
 MESHIOPLUSPLUS_API void register_remesher(RemesherProvider Provider);
 /// Removes the registered remesher (the builtin is not re-registered).

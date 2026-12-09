@@ -1,4 +1,4 @@
-"""VTK XML parallel index ``.pvti``: a whole structured grid placed from its pieces. Read-only; the C++ core reads it, with a Python twin."""
+"""VTK XML parallel index ``.pvti``: a whole structured grid placed from its pieces. The C++ core reads and writes it, with a Python twin."""
 
 from .. import _pvtk_structured as _ps
 from .._helpers import register_format
@@ -11,6 +11,12 @@ def read(filename, piece=None):
     return _ps.read_with_core(filename, "pvti", piece=piece)
 
 
-register_format("pvti", [".pvti"], read, {})
+def write(filename, mesh, binary=True, **kwargs):
+    """Write a ``.pvti`` index and its ``.vti`` piece(s), splitting by
+    ``partition:part`` when every part is an axis-aligned box."""
+    _ps.write_with_core(filename, mesh, "pvti", binary=binary, **kwargs)
 
-__all__ = ["read"]
+
+register_format("pvti", [".pvti"], read, {"pvti": write})
+
+__all__ = ["read", "write"]

@@ -364,8 +364,8 @@ DenoiseSurfaceResult denoise_surface(const Mesh& rMesh, const DenoiseSurfaceOpti
             next_xyz[v] = cand;
         });
 
-        for (std::uint8_t fl : skip_flags)
-            skipped_foldover += fl;
+        for (std::uint8_t flag : skip_flags)
+            skipped_foldover += flag;
         xyz.swap(next_xyz);
     }
 

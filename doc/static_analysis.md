@@ -174,4 +174,23 @@ Decision: a recurring monthly mutation job is not warranted while direct Python-
 
 `isort` (black profile), `black`, `flake8` and `flake8-bugbear` stay the active Python lint stack in `.pre-commit-config.yaml` and `tox.ini`: `flake8-bugbear` already covers the `B` rule family, the current check finishes in seconds in `lint`, and replacing three tools with `ruff` would introduce a repository-wide formatting diff without adding new defect coverage.
 
+## clice spike and editor setup {#clice-spike}
+
+Roadmap 3.23 weighed `clice` (`v1.1.2026120610`, binary version `1.0.0+g466d06b`, Linux x64) against Ubuntu 24.04's `clang-tidy` (LLVM 18.1.3) on nine representative core/CLI/C-API translation units (`ansys_model.cpp`, `brep_deviation.cpp`, `bspline_fit.cpp`, `cdt2d.cpp`, `c_api.cpp`, `main.cpp`, `view_payload.cpp`, `render_args.cpp`, `music.cpp`) with two workers using the repository `.clang-tidy`:
+
+| Tool | Workers | Wall time | `performance-*` findings | Notes |
+| --- | ---: | ---: | ---: | --- |
+| `clang-tidy` (LLVM 18.1.3) | 2 | 91.65 s | 27 | Matches `tools/tidy/*.json` and `tidy-diff`; includes header findings (`meshio_mesh.hpp`). |
+| `clice lint` (`v1.1.2026120610`) | 2 | 21.59 s (4.25× faster) | 17 | Embeds a newer LLVM/Clang: diagnostic messages include `of type '...'` suffixes, new checks (`misc-use-internal-linkage`) fire under `misc-*`, and `performance-*` findings diverge (`brep_deviation.cpp:270`, `c_api.cpp:10371` only in `clice`; header findings differ). |
+
+Decision: `--engine clice` is declined for `tools/tidy_report.py` because the embedded LLVM/Clang diverges from Ubuntu 24.04's `clang-tidy` 18.1.3 that pins `tools/tidy/*.json` and `tidy-diff`. `clang-tidy` remains the sole linting engine.
+
+For local editor navigation (`clangd` or `clice serve`), generate a compile database without building Python:
+
+```sh
+cmake -S . -B build/compile-db -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_C_API=ON -DMESHIOPLUSPLUS_BUILD_CLI=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
+```
+
+Point your editor at `build/compile-db/compile_commands.json` (for `clice`, a local uncommitted `clice.toml` with `[[rules]]` and `compile_commands = ["build/compile-db"]`); no editor-specific file is committed.
+
 

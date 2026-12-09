@@ -394,7 +394,7 @@ TEST(Mfem, NurbsPatchSampledAtItsLattice) {
     EXPECT_NEAR(detail::read_double(mesh.PointData("u"), static_cast<std::size_t>(centre)), 1.5 * s,
                 1e-15);
     EXPECT_EQ(detail::read_int(mesh.CellData("mfem:attribute", 0), 0), 5);
-    EXPECT_THROW(meshioplusplus::read_mfem(write_file("MFEM NURBS NC-patch mesh v1.0\n")),
+    EXPECT_THROW(meshioplusplus::read_mfem(write_file("MFEM NURBS NC-patch mesh v2.0\n")),
                  ReadError);
 }
 
@@ -604,4 +604,58 @@ TEST(Mfem, AnElementVertexOutsideItsPartIsAReadError) {
                                         "element-vertex-outside-part";
     ASSERT_TRUE(std::filesystem::exists(input)) << input;
     EXPECT_THROW(meshioplusplus::read_mfem(input.string()), ReadError);
+}
+
+TEST(Mfem, NurbsNcPatch2D) {
+    const std::string body =
+        "MFEM NURBS NC-patch mesh v1.0\n"
+        "dimension\n2\n"
+        "elements\n3\n"
+        "0 1 3 0 0 4 5 1\n"
+        "0 1 3 0 6 7 4 2\n"
+        "0 1 3 0 6 3 5 7\n"
+        "boundary\n7\n"
+        "1 1 0 4\n1 1 5 1\n1 1 1 0\n1 1 2 6\n1 1 6 3\n1 1 4 2\n1 1 5 3\n"
+        "vertex_to_knotspan\n1\n"
+        "7 1 4 5\n"
+        "coordinates\n8\n2\n"
+        "0 0\n0 1\n2 0\n2 1\n1 0\n1 1\n2 0.5\n1 0.5\n"
+        "edges\n11\n"
+        "0 0 4\n1 4 5\n0 1 5\n1 0 1\n2 6 7\n4 7 4\n2 2 4\n4 6 2\n3 6 3\n2 3 5\n3 7 5\n"
+        "knotvectors\n5\n"
+        "1 3 0 0 0.5 1 1\n"
+        "1 3 0 0 0.5 1 1\n"
+        "1 2 0 0 1 1\n"
+        "1 2 0 0 1 1\n"
+        "1 2 0 0 1 1\n"
+        "spacing\n0\n"
+        "weights\n"
+        "1 1 1 1 1 1 1 1 1 1 1 1\n"
+        "FiniteElementSpace\nFiniteElementCollection: NURBS1\nVDim: 2\nOrdering: 1\n"
+        "0 0\n0 1\n2 0\n2 1\n1 0\n1 1\n2 0.5\n1 0.5\n0.5 0\n0.5 1\n0 0.5\n0.5 0.5\n"
+        "mfem_mesh_end\n";
+    const std::string path = write_file(body);
+    meshioplusplus::NurbsInfo info;
+    const Mesh mesh = meshioplusplus::read_mfem(path, {}, meshioplusplus::ReadOptions{}, info);
+    EXPECT_EQ(mesh.NumPoints(), 12u);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2u);
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 6u);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 10u);
+    ASSERT_TRUE(mesh.HasPointData("refine:hanging"));
+    const auto& hanging = mesh.PointData("refine:hanging");
+    EXPECT_EQ(detail::read_int(hanging, 7), 1);
+    EXPECT_EQ(detail::read_int(hanging, 0), 0);
+    ASSERT_TRUE(info.mPatchTopology.has_value());
+    EXPECT_EQ(info.mPatchTopology->mVertexToKnotSpan.Shape()[0], 1u);
+    EXPECT_EQ(info.mPatchTopology->mVertexToKnotSpan.Shape()[1], 4u);
+    EXPECT_EQ(detail::read_int(info.mPatchTopology->mVertexToKnotSpan, 0), 7);
+    // Round-trip write & re-read
+    const std::string rt_path = mt::temp_path("_nc_nurbs_rt.mesh");
+    meshioplusplus::write_mfem(rt_path, mesh, false, info);
+    meshioplusplus::NurbsInfo info2;
+    const Mesh mesh2 = meshioplusplus::read_mfem(rt_path, {}, meshioplusplus::ReadOptions{}, info2);
+    EXPECT_EQ(mesh2.NumPoints(), 12u);
+    ASSERT_TRUE(info2.mPatchTopology.has_value());
+    EXPECT_EQ(detail::read_int(mesh2.PointData("refine:hanging"), 7), 1);
+    std::filesystem::remove(rt_path);
 }

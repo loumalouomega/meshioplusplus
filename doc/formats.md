@@ -82,9 +82,9 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`pmsh`](./formats/pmsh.md) | `.pmsh` | ✓ | ✓ | — | [1/8 cells · data PCF](./conformance.md#pmsh) |
 | [`pvd`](./formats/pvd.md) | `.pvd` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#pvd) |
 | [`pvtp`](./formats/pvtp.md) | `.pvtp` | ✓ | ✓ | — | [4/8 cells · data PCF · regions CP](./conformance.md#pvtp) |
-| [`pvti`](./formats/pvti.md) | `.pvti` | ✓ | — | — | [read-only](./conformance.md#pvti) |
-| [`pvtr`](./formats/pvtr.md) | `.pvtr` | ✓ | — | — | [read-only](./conformance.md#pvtr) |
-| [`pvts`](./formats/pvts.md) | `.pvts` | ✓ | — | — | [read-only](./conformance.md#pvts) |
+| [`pvti`](./formats/pvti.md) | `.pvti` | ✓ | ✓ | — | [fails](./conformance.md#pvti) |
+| [`pvtr`](./formats/pvtr.md) | `.pvtr` | ✓ | ✓ | — | [fails](./conformance.md#pvtr) |
+| [`pvts`](./formats/pvts.md) | `.pvts` | ✓ | ✓ | — | [fails](./conformance.md#pvts) |
 | [`pvtu`](./formats/pvtu.md) | `.pvtu` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#pvtu) |
 | [`radioss`](./formats/radioss.md) | `.rad` (starter deck) | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#radioss) |
 | [`radioss_anim`](./formats/radioss_anim.md) | `<run>A001`… (animation files, by name or content) | ✓ | ✓ | — | [8/8 cells · data PC · regions C](./conformance.md#radioss-anim) |
@@ -105,7 +105,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`nek5000`](./formats/nek5000.md) | `.re2`, `.fld` | ✓ (`.re2` `#v002`/`#v004` meshes + side BCs; `#std` `.fld` spectral-element fields) | ✓ | — | [fails](./conformance.md#nek5000) |
 | [`e57`](./formats/e57.md) | `.e57` | ✓ (multi-scan `data3D` with pose, intensity & RGB) | ✓ | `libE57Format` (core), `pye57` (Python) | [1/8 cells · no data](./conformance.md#e57) |
 | [`unv`](./formats/unv.md) | `.unv`, `.uff` | ✓ | ✓ | — | [7/8 cells · data PC · regions CP](./conformance.md#unv) |
-| [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data](./conformance.md#usd) |
+| [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data · regions C](./conformance.md#usd) |
+| [`openvdb`](./formats/openvdb.md) | `.vdb` | ✓ (provider) | ✓ (provider) | — | [fails](./conformance.md#openvdb) |
 | [`vti`](./formats/vti.md) | `.vti` | ✓ | ✓ | — | [fails](./conformance.md#vti) |
 | [`vtk` / `vtk42` / `vtk51`](./formats/vtk.md) | `.vtk` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#vtk) |
 | [`vtkhdf`](./formats/vtkhdf.md) | `.vtkhdf`, `.hdf` | ✓ | ✓ | `h5py` | [8/8 cells · data PCF](./conformance.md#vtkhdf) |

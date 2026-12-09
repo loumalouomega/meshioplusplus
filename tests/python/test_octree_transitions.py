@@ -397,3 +397,33 @@ def test_numpy_reference_declines_core_only_options():
             "pseudonormal",
             transition="templates",
         )
+
+
+def test_templates_inside_fill_names_no_missing_node():
+    """Beside leaves that fill="inside" does not keep, a split face's quarter corner can
+    be absent; the face must stay whole instead of naming node -1 (the Stanford bunny
+    of example/python/43_conformity_and_planes.ipynb used to put -1 in 18 pyramids)."""
+    import os
+
+    import numpy as np
+
+    import meshioplusplus as mp
+
+    path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "example", "data", "Bunny.stl"
+    )
+    if not os.path.exists(path):
+        pytest.skip("example/data/Bunny.stl not available")
+    skin = mp.read(path)
+    for transition in ("polyhedra", "templates"):
+        tree = mp.octree(
+            skin,
+            transition=transition,
+            max_level=6,
+            fill="inside",
+            padding_relative=0.02,
+        )
+        for cb in tree.cells:
+            if cb.type != "polyhedron":
+                assert np.asarray(cb.data).min() >= 0, (transition, cb.type)
+        mp.check_conformity(tree)
