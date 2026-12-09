@@ -164931,12 +164931,12 @@ void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteS
         check(nc_put_att_int(Ncid, var, "_type", NC_INT, 1, &a.mType), "assembly type", true);
         check(nc_put_att_text(Ncid, var, "_name", a.mName.size() + 1, a.mName.c_str()),
               "assembly name", true);
-        const char* type_name = a.mType == 1    ? "element block"
+        const std::string_view type_name = a.mType == 1    ? "element block"
                                 : a.mType == 2  ? "node set"
                                 : a.mType == 3  ? "side set"
                                 : a.mType == 16 ? "assembly"
                                                 : "unknown";
-        check(nc_put_att_text(Ncid, var, "_typename", std::strlen(type_name) + 1, type_name),
+        check(nc_put_att_text(Ncid, var, "_typename", type_name.size() + 1, type_name.data()),
               "assembly typename", true);
         check(nc_put_var_longlong(Ncid, var, ids.data()), "assembly members", true);
     }
@@ -219774,6 +219774,7 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <random>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -220711,11 +220712,22 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
 
 CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     static std::atomic<std::uint64_t> s_seq{0};
-    const std::uint64_t id = ++s_seq;
-    mRoot = fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id));
     std::error_code ec;
-    fs::remove_all(mRoot, ec);
-    fs::create_directories(mRoot, ec);
+    // create_directory fails on an existing path, so an attacker-planted directory or
+    // symlink in the shared temp dir is never reused (or deleted); retry with a new name.
+    std::random_device rd;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const std::uint64_t id = ++s_seq;
+        const fs::path candidate =
+            fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id) +
+                                         "_" + std::to_string(rd()));
+        if (fs::create_directory(candidate, ec) && !ec) {
+            mRoot = candidate;
+            break;
+        }
+    }
+    if (mRoot.empty())
+        throw ReadError("OpenFOAM: cannot create a temporary directory");
     const fs::path poly = rCollatedDir / "constant" / "polyMesh";
     for (const auto& entry : fs::directory_iterator(poly, ec)) {
         if (!entry.is_regular_file(ec))
@@ -225170,7 +225182,7 @@ NDArray pcd_unpack_colour(const NDArray& rColumn, char type, bool alpha) {
     for (std::size_t i = 0; i < n; ++i) {
         std::uint32_t packed = 0;
         if (type == 'F')
-            std::memcpy(&packed, rColumn.Data() + i * sizeof(float), sizeof(packed));
+            std::memcpy(&packed, &rColumn.Data()[i * sizeof(float)], sizeof(packed));
         else
             packed = static_cast<std::uint32_t>((*integers)[i]);
         std::uint8_t* row = dst + i * (alpha ? 4 : 3);

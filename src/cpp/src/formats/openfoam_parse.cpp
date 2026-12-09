@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <random>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -987,11 +988,22 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
 
 CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     static std::atomic<std::uint64_t> s_seq{0};
-    const std::uint64_t id = ++s_seq;
-    mRoot = fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id));
     std::error_code ec;
-    fs::remove_all(mRoot, ec);
-    fs::create_directories(mRoot, ec);
+    // create_directory fails on an existing path, so an attacker-planted directory or
+    // symlink in the shared temp dir is never reused (or deleted); retry with a new name.
+    std::random_device rd;
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const std::uint64_t id = ++s_seq;
+        const fs::path candidate =
+            fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id) +
+                                         "_" + std::to_string(rd()));
+        if (fs::create_directory(candidate, ec) && !ec) {
+            mRoot = candidate;
+            break;
+        }
+    }
+    if (mRoot.empty())
+        throw ReadError("OpenFOAM: cannot create a temporary directory");
     const fs::path poly = rCollatedDir / "constant" / "polyMesh";
     for (const auto& entry : fs::directory_iterator(poly, ec)) {
         if (!entry.is_regular_file(ec))
