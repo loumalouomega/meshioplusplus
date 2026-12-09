@@ -394,7 +394,7 @@ private:
                     }
                     continue;
                 }
-                mrWarnings.push_back("unexpected vector entry -- skipping");
+                mrWarnings.emplace_back("unexpected vector entry -- skipping");
                 ++mPos;
             }
             return CsgValue{std::move(flat)};

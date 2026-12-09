@@ -51,7 +51,7 @@ inline constexpr std::int32_t kCsgDefaultUseMaxFn = 16;
 inline constexpr double kCsgDefaultFaDeg = 12.0;
 inline constexpr double kCsgDefaultFs = 2.0;
 /// Maximum accepted `.csg` byte size (10 MiB).
-inline constexpr std::size_t kCsgMaxBytes = 10u * 1024u * 1024u;
+inline constexpr std::size_t kCsgMaxBytes = std::size_t{10} * 1024 * 1024;
 
 /// A parameter value in a `.csg` node.
 /// Nested numeric vectors are stored flattened in `std::vector<double>` for

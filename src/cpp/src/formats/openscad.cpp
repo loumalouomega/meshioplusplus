@@ -184,14 +184,16 @@ std::string oscad_convert_scad_to_csg(const std::string& rPath, const OpenScadRe
             throw std::invalid_argument("meshio++: openscad: invalid -D variable name '" + name +
                                         "'");
         }
-        argv.push_back("-D");
-        argv.push_back(name + "=" + expr);
+        argv.emplace_back("-D");
+        argv.emplace_back(name);
+        argv.back() += '=';
+        argv.back() += expr;
     }
 
     OscadWorkDir tmp("openscad");
     const std::string out_csg = tmp.File("model.csg");
     const std::string log_path = tmp.File("openscad.log");
-    argv.push_back("-o");
+    argv.emplace_back("-o");
     argv.push_back(out_csg);
     argv.push_back(abs_src.string());
 
@@ -199,21 +201,21 @@ std::string oscad_convert_scad_to_csg(const std::string& rPath, const OpenScadRe
     proc_opts.mTimeoutMs = rOptions.mTimeoutMs;
     if (!rOptions.mLibraryPaths.empty()) {
 #if defined(_WIN32)
-        constexpr char kSep = ';';
+        constexpr char sep = ';';
 #else
-        constexpr char kSep = ':';
+        constexpr char sep = ':';
 #endif
         std::string joined;
         for (const std::string& r_dir : rOptions.mLibraryPaths) {
             if (!r_dir.empty()) {
                 if (!joined.empty())
-                    joined.push_back(kSep);
+                    joined.push_back(sep);
                 joined += r_dir;
             }
         }
         if (const char* p_old = std::getenv("OPENSCADPATH"); p_old != nullptr && *p_old != '\0') {
             if (!joined.empty())
-                joined.push_back(kSep);
+                joined.push_back(sep);
             joined += p_old;
         }
         if (!joined.empty())

@@ -42,7 +42,7 @@
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
-#include <signal.h>
+#include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
 extern "C" char** environ;
@@ -269,8 +269,11 @@ ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::s
         for (const auto& [k, v] : rOptions.mEnvOverrides)
             merged[k] = v;
         env_storage.reserve(merged.size());
-        for (const auto& [k, v] : merged)
-            env_storage.push_back(k + "=" + v);
+        for (const auto& [k, v] : merged) {
+            env_storage.emplace_back(k);
+            env_storage.back() += '=';
+            env_storage.back() += v;
+        }
         envp.reserve(env_storage.size() + 1);
         for (std::string& r_entry : env_storage)
             envp.push_back(r_entry.data());
