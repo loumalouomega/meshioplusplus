@@ -1623,10 +1623,10 @@ void exo_put_assemblies(int Ncid, const Mesh& rMesh, const std::vector<ExoWriteS
         check(nc_put_att_text(Ncid, var, "_name", a.mName.size() + 1, a.mName.c_str()),
               "assembly name", true);
         const std::string_view type_name = a.mType == 1    ? "element block"
-                                : a.mType == 2  ? "node set"
-                                : a.mType == 3  ? "side set"
-                                : a.mType == 16 ? "assembly"
-                                                : "unknown";
+                                           : a.mType == 2  ? "node set"
+                                           : a.mType == 3  ? "side set"
+                                           : a.mType == 16 ? "assembly"
+                                                           : "unknown";
         check(nc_put_att_text(Ncid, var, "_typename", type_name.size() + 1, type_name.data()),
               "assembly typename", true);
         check(nc_put_var_longlong(Ncid, var, ids.data()), "assembly members", true);

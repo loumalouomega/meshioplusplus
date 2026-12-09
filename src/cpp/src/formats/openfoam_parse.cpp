@@ -995,8 +995,8 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     for (int attempt = 0; attempt < 64; ++attempt) {
         const std::uint64_t id = ++s_seq;
         const fs::path candidate =
-            fs::temp_directory_path() / ("meshioplusplus_foam_collated_" + std::to_string(id) +
-                                         "_" + std::to_string(rd()));
+            fs::temp_directory_path() /
+            ("meshioplusplus_foam_collated_" + std::to_string(id) + "_" + std::to_string(rd()));
         if (fs::create_directory(candidate, ec) && !ec) {
             mRoot = candidate;
             break;
