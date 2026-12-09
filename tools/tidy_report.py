@@ -163,8 +163,15 @@ def parse_diagnostics(
         path = (directory / match[1]).resolve()
         if not first_party(path):
             continue
+        rel = path.relative_to(ROOT).as_posix()
         for check in match[6].split(","):
             if enabled_checks is not None and check not in enabled_checks:
+                continue
+            # bindings/c/.clang-tidy exempts the C binding from naming (its parameters
+            # match the public C header); the explicit --config bypasses that file.
+            if check == "readability-identifier-naming" and rel.startswith(
+                "bindings/c/"
+            ):
                 continue
             if enabled_checks is None and not check.startswith("performance-"):
                 continue

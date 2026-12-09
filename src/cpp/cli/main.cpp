@@ -34,8 +34,8 @@ struct CliVerb {
     int (*mRun)(const std::vector<std::string>&);
 };
 
+// NOLINTNEXTLINE(cert-err58-cpp): static CLI verb table
 const CliVerb kCliVerbs[] = {
-    // NOLINT(cert-err58-cpp): static CLI verb table
     {"convert", "c",
      "  convert (c)             Convert between mesh formats\n"
      "                            --points-only / --arrays a,b narrow what is read\n"
