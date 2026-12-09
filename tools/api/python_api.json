@@ -9035,6 +9035,9 @@
   "openfoam": {
    "kind": "module"
   },
+  "openscad": {
+   "kind": "module"
+  },
   "openvdb": {
    "kind": "module"
   },

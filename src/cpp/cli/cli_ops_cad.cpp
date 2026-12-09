@@ -192,11 +192,20 @@ CliIgaModel cli_iga_read(const std::string& rPath, const std::string& rFormat,
         m.mMesh = meshioplusplus::read_mfem(rPath, {}, meshioplusplus::ReadOptions{}, *m.mNurbs);
         if (m.mNurbs->mPatches.empty())
             throw std::runtime_error("'" + rPath + "' is not an MFEM NURBS mesh");
-    } else if (m.mFormat == "cad_json" || m.mFormat == "step" || m.mFormat == "iges") {
+    } else if (m.mFormat == "cad_json" || m.mFormat == "step" || m.mFormat == "iges" ||
+               m.mFormat == "openscad") {
         m.mBrep.emplace();
-        m.mMesh = m.mFormat == "cad_json" ? meshioplusplus::read_cad_json(rPath, *m.mBrep)
-                  : m.mFormat == "step"   ? meshioplusplus::read_step(rPath, *m.mBrep, rCad)
-                                          : meshioplusplus::read_iges(rPath, *m.mBrep, rCad);
+        if (m.mFormat == "cad_json") {
+            m.mMesh = meshioplusplus::read_cad_json(rPath, *m.mBrep);
+        } else if (m.mFormat == "step") {
+            m.mMesh = meshioplusplus::read_step(rPath, *m.mBrep, rCad);
+        } else if (m.mFormat == "iges") {
+            m.mMesh = meshioplusplus::read_iges(rPath, *m.mBrep, rCad);
+        } else {
+            meshioplusplus::OpenScadReadOptions scad_opts;
+            scad_opts.mCad = rCad;
+            m.mMesh = meshioplusplus::read_openscad(rPath, *m.mBrep, scad_opts);
+        }
     } else {
         throw std::runtime_error(
             "'" + m.mFormat +

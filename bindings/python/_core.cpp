@@ -50,6 +50,7 @@
 #include <chrono>
 #include "meshioplusplus/progress.hpp"
 #include "meshioplusplus/formats/iges.hpp"
+#include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/lsdyna.hpp"
 #include "meshioplusplus/formats/lsdyna_binout.hpp"
@@ -10315,6 +10316,52 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
               py::arg("path"), py::arg("deflection") = 0.0, py::arg("angular_deflection") = 0.5,
               py::arg("heal") = false, py::arg("sew_tolerance") = 0.0);
     }
+
+    m.def(
+        "openscad_read",
+        [](const std::string& path, double deflection, double angular, bool heal,
+           double sew_tolerance, std::int32_t use_max_fn,
+           const std::vector<std::pair<std::string, std::string>>& defines,
+           const std::string& backend, const std::vector<std::string>& library_paths,
+           const std::string& binary, std::int32_t timeout_ms) {
+            if (!std::isfinite(deflection) || !(angular > 0.0) || !std::isfinite(angular))
+                throw py::value_error(
+                    "meshio++: the deflection must be finite and the angular deflection positive");
+            if (!std::isfinite(sew_tolerance) || sew_tolerance < 0.0)
+                throw py::value_error(
+                    "meshio++: the sewing tolerance must be finite and at least 0");
+            if (use_max_fn < 0)
+                throw py::value_error("meshio++: openscad: use_max_fn must be at least 0");
+            meshioplusplus::OpenScadReadOptions opts;
+            opts.mCad.mDeflection = deflection;
+            opts.mCad.mAngularDeflection = angular;
+            opts.mCad.mHeal = heal;
+            opts.mCad.mSewTolerance = sew_tolerance;
+            opts.mUseMaxFn = use_max_fn;
+            opts.mDefines = defines;
+            opts.mBackend = backend;
+            opts.mLibraryPaths = library_paths;
+            opts.mBinary = binary;
+            opts.mTimeoutMs = timeout_ms;
+            return guard_read("openscad", [&](const std::string& p) {
+                meshioplusplus::BrepInfo info;
+                py::object pymesh = meshioplusplus_py::mesh_to_py(
+                    core_nogil([&] { return meshioplusplus::read_openscad(p, info, opts); }));
+                core_attach_brep(pymesh, std::move(info));
+                return pymesh;
+            })(path);
+        },
+        py::arg("path"), py::arg("deflection") = 0.0, py::arg("angular_deflection") = 0.5,
+        py::arg("heal") = false, py::arg("sew_tolerance") = 0.0, py::arg("use_max_fn") = 16,
+        py::arg("defines") = std::vector<std::pair<std::string, std::string>>{},
+        py::arg("backend") = std::string{},
+        py::arg("library_paths") = std::vector<std::string>{}, py::arg("binary") = std::string{},
+        py::arg("timeout_ms") = 120000);
+
+    m.def(
+        "openscad_available",
+        [](const std::string& binary) { return meshioplusplus::openscad_available(binary); },
+        py::arg("binary") = std::string{});
 
     m.def(
         "brep_sample",

@@ -8,6 +8,10 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 **Keep this file current: add an entry in the same change as every version bump.** See the
 "Version bumps" section of `AGENTS.md`.
 
+## Unreleased
+
+- **Added (C++ ABI 49):** [OpenSCAD](doc/formats/openscad.md) (`.scad`, `.csg`) read-only CAD input format. Uses a two-stage architecture modeled after CAD-Preview and FreeCAD: `.scad` scripts are evaluated to `.csg` via a user-installed `openscad` executable (`-D` overrides, `--backend=cgal|manifold`, `OPENSCADPATH`, and timeout backstop in `detail/subprocess`), while `.csg` trees are parsed in pure C++ (`detail/csg_parser`) and built into an OpenCASCADE B-rep (`CadKernelProvider::mReadCsg`, bumping `MESHIOPLUSPLUS_ABI_VERSION` to 49) feeding the shared NURBS and tessellation pipeline (`mesh.info["brep"]`, `mesh_cad_surface`, `write_cad_json`). `.csg` files require no `openscad` binary and also work in full WebAssembly builds.
+
 ## v21.0.0 (2026-12-07)
 
 A major release (rolling the unreleased v20.2.0 work directly into v21.0.0): a new MIT-licensed **Rust binding** (`meshioplusplus-sys` + `meshioplusplus`) with a C-header parity guard across Julia, R and Rust; seven new formats (Fluent cases, 3MF, LAS, GIFTI, ADCIRC, `ugrid_nc`, PLOT3D) plus the Apache-2.0 OpenVDB `.vdb` provider add-on (`meshioplusplus-openvdb`), MFEM NC-patch NURBS, Fides VTX, ParaView Catalyst 2 / Ascent Blueprint runs, C++ `Result<T>` / `MeshView` / `MeshLike`, `merge_partitions`, smooth subdivision surfaces, physical units & CRS, surface booleans (`meshioplusplus-manifold`), cooperative cancellation, FVM quality, denoising, skeletons, geodesics, FFD/RBF deformation, high-order evaluation, spectral descriptors, transfer operators, and major performance, quality and code-cleaning passes. **C++ ABI 48** ([ABI](doc/abi.md)): rebuild C++ consumers against the new headers; the C API option structs stay backwards-compatible via reserved tails. See the **Breaking:** entries below for part-based Abaqus region names, Exodus QA records, and MCP/WASM signature updates.

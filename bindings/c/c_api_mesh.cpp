@@ -680,7 +680,7 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
             *info = handle.release();
             return mesh.release();
         }
-        if (fmt == "cad_json" || fmt == "step" || fmt == "iges") {
+        if (fmt == "cad_json" || fmt == "step" || fmt == "iges" || fmt == "openscad") {
             auto handle = std::make_unique<mio_format_info>();
             handle->mFormat = fmt;
             meshioplusplus::BrepInfo brep;
@@ -691,10 +691,13 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
                 cad.mHeal = cad_opts->heal != 0;
                 cad.mSewTolerance = cad_opts->sew_tolerance;
             }
+            meshioplusplus::OpenScadReadOptions scad_opts;
+            scad_opts.mCad = cad;
             auto mesh = std::make_unique<mio_mesh>(
                 mio_mesh{fmt == "cad_json" ? meshioplusplus::read_cad_json(path, brep)
                          : fmt == "step"   ? meshioplusplus::read_step(path, brep, cad)
-                                           : meshioplusplus::read_iges(path, brep, cad)});
+                         : fmt == "iges"   ? meshioplusplus::read_iges(path, brep, cad)
+                                           : meshioplusplus::read_openscad(path, brep, scad_opts)});
             handle->mInfo = std::move(brep);
             capi_index_brep(*handle);
             *info = handle.release();

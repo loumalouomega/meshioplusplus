@@ -21,10 +21,13 @@
 
 // System includes
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 
 // Project includes
 #include "meshioplusplus/exceptions.hpp"
@@ -34,14 +37,15 @@
 #include <windows.h>
 
 #include <atomic>
-#include <chrono>
 #else
 #include <stdlib.h>  // mkdtemp
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern "C" char** environ;
 #endif
 
 namespace meshioplusplus::detail {
@@ -66,6 +70,11 @@ std::string find_executable(const std::string&, const char*) {
 }
 
 int run_process(const std::vector<std::string>&, const std::string&, const std::string&) {
+    throw Unsupported("meshio++: running an external program is not available in WebAssembly");
+}
+
+ProcessResult run_process_ex(const std::vector<std::string>&, const std::string&,
+                             const std::string&, const ProcessOptions&) {
     throw Unsupported("meshio++: running an external program is not available in WebAssembly");
 }
 
@@ -153,8 +162,8 @@ std::wstring sp_quote(const std::wstring& rArg) {
 
 }  // namespace
 
-int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
-                const std::string& rLogPath) {
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions) {
     if (rArgv.empty())
         throw std::runtime_error("meshio++: run_process: no program");
     std::wstring command;
@@ -171,26 +180,68 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
     si.hStdInput = INVALID_HANDLE_VALUE;
     si.hStdOutput = log;
     si.hStdError = log;
+
+    std::wstring env_block;
+    void* p_env = nullptr;
+    DWORD flags = CREATE_NO_WINDOW;
+    if (!rOptions.mEnvOverrides.empty()) {
+        std::map<std::wstring, std::wstring> merged;
+        if (LPWCH p_raw = GetEnvironmentStringsW()) {
+            for (const wchar_t* p = p_raw; *p != L'\0';) {
+                const std::wstring entry(p);
+                p += entry.size() + 1;
+                const std::size_t eq = entry.find(L'=', 1);
+                if (eq != std::wstring::npos)
+                    merged[entry.substr(0, eq)] = entry.substr(eq + 1);
+            }
+            FreeEnvironmentStringsW(p_raw);
+        }
+        for (const auto& [k, v] : rOptions.mEnvOverrides)
+            merged[sp_wide(k)] = sp_wide(v);
+        for (const auto& [k, v] : merged) {
+            env_block += k + L"=" + v;
+            env_block.push_back(L'\0');
+        }
+        env_block.push_back(L'\0');
+        p_env = env_block.data();
+        flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
+
     PROCESS_INFORMATION pi{};
     const std::wstring dir = sp_wide(rWorkDir);
     const BOOL ok = CreateProcessW(sp_wide(rArgv[0]).c_str(), command.data(), nullptr, nullptr,
-                                   TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi);
+                                   TRUE, flags, p_env, dir.c_str(), &si, &pi);
     if (log != INVALID_HANDLE_VALUE)
         CloseHandle(log);
     if (!ok)
         throw std::runtime_error("meshio++: cannot start '" + rArgv[0] + "'");
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
+    const DWORD wait_ms =
+        rOptions.mTimeoutMs > 0 ? static_cast<DWORD>(rOptions.mTimeoutMs) : INFINITE;
+    const DWORD waited = WaitForSingleObject(pi.hProcess, wait_ms);
+    ProcessResult res;
+    if (waited == WAIT_TIMEOUT) {
+        res.mTimedOut = true;
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    } else {
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        res.mExitCode = static_cast<int>(code);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return static_cast<int>(code);
+    return res;
+}
+
+int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                const std::string& rLogPath) {
+    return run_process_ex(rArgv, rWorkDir, rLogPath, {}).mExitCode;
 }
 
 #else
 
-int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
-                const std::string& rLogPath) {
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions) {
     if (rArgv.empty())
         throw std::runtime_error("meshio++: run_process: no program");
     // fork and exec rather than posix_spawn, which has no portable
@@ -201,6 +252,31 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
     for (std::string& r_arg : args)
         argv.push_back(r_arg.data());
     argv.push_back(nullptr);
+
+    std::vector<std::string> env_storage;
+    std::vector<char*> envp;
+    const bool custom_env = !rOptions.mEnvOverrides.empty();
+    if (custom_env) {
+        std::map<std::string, std::string> merged;
+        if (::environ != nullptr) {
+            for (char** pp = ::environ; *pp != nullptr; ++pp) {
+                const std::string entry(*pp);
+                const std::size_t eq = entry.find('=');
+                if (eq != std::string::npos)
+                    merged[entry.substr(0, eq)] = entry.substr(eq + 1);
+            }
+        }
+        for (const auto& [k, v] : rOptions.mEnvOverrides)
+            merged[k] = v;
+        env_storage.reserve(merged.size());
+        for (const auto& [k, v] : merged)
+            env_storage.push_back(k + "=" + v);
+        envp.reserve(env_storage.size() + 1);
+        for (std::string& r_entry : env_storage)
+            envp.push_back(r_entry.data());
+        envp.push_back(nullptr);
+    }
+
     const pid_t pid = fork();
     if (pid < 0)
         throw std::runtime_error("meshio++: cannot start '" + rArgv[0] + "'");
@@ -217,17 +293,50 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
         }
         if (chdir(rWorkDir.c_str()) != 0)
             _exit(126);
-        execv(argv[0], argv.data());
+        if (custom_env)
+            execve(argv[0], argv.data(), envp.data());
+        else
+            execv(argv[0], argv.data());
         _exit(127);
     }
+
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR)
-            throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+    ProcessResult res;
+    if (rOptions.mTimeoutMs > 0) {
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(rOptions.mTimeoutMs);
+        while (true) {
+            const pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid)
+                break;
+            if (done < 0) {
+                if (errno == EINTR)
+                    continue;
+                throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                res.mTimedOut = true;
+                kill(pid, SIGKILL);
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+                return res;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    } else {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR)
+                throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+        }
     }
     if (WIFEXITED(status))
-        return WEXITSTATUS(status);
-    return -1;
+        res.mExitCode = WEXITSTATUS(status);
+    return res;
+}
+
+int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                const std::string& rLogPath) {
+    return run_process_ex(rArgv, rWorkDir, rLogPath, {}).mExitCode;
 }
 
 #endif

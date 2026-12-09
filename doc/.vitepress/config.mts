@@ -377,6 +377,7 @@ export default defineConfig({
           { text: "h5m", link: "/formats/h5m" },
           { text: "hmf", link: "/formats/hmf" },
           { text: "iges", link: "/formats/iges" },
+          { text: "openscad", link: "/formats/openscad" },
           { text: "ip", link: "/formats/ip" },
           { text: "libmesh", link: "/formats/libmesh" },
           { text: "lsdyna", link: "/formats/lsdyna" },

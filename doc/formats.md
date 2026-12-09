@@ -49,6 +49,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC](./conformance.md#h5m) |
 | [`hmf`](./formats/hmf.md) | `.hmf` | ✓ | ✓ | `h5py` | [8/8 cells · data PC](./conformance.md#hmf) |
 | [`iges`](./formats/iges.md) | `.igs`, `.iges` | ✓ (OpenCASCADE) | — | OpenCASCADE | [read-only](./conformance.md#iges) |
+| [`openscad`](./formats/openscad.md) | `.scad`, `.csg` | ✓ (OpenCASCADE; `openscad` for `.scad`) | — | OpenCASCADE (+ `openscad` CLI for `.scad`) | [read-only](./conformance.md#openscad) |
 | [`ip`](./formats/ip.md) | `.ip` | ✓ | ✓ | — | [0/8 cells · data P](./conformance.md#ip) |
 | [`libmesh`](./formats/libmesh.md) | `.xda`, `.xdr` (and `.gz`, `.bz2`) | ✓ | ✓ | native gzip reading and writing need zlib, bzip2 needs libbz2 (`MESHIOPLUSPLUS_WITH_BZIP2`); without them Python does it | [8/8 cells · no data · regions CPS](./conformance.md#libmesh) |
 | [`lsdyna`](./formats/lsdyna.md) | `.k`, `.key`, `.dyn` | ✓ | ✓ | — | [8/8 cells · no data · regions CPS](./conformance.md#lsdyna) |
@@ -263,7 +264,7 @@ A mesh whose file states its length unit carries it as `field_data["meshio:lengt
 | [CGNS](./formats/cgns.md) | `DimensionalUnits_t`'s `LengthUnits` of the base, or of the zone, which overrides it (both engines, and the cgnslib reader) | the base's `DimensionalUnits_t` when the unit is `Meter`, `Centimeter`, `Millimeter`, `Foot` or `Inch`; any other unit stays field data, with a warning (both engines) |
 | [MED](./formats/med.md) | `UNI` when every axis names the same `m`, `cm`, `mm`, `um`/`µm`, `km`, `in` or `ft` (both engines) | `UNI`, that name per axis, when `unit_coords` is empty (both engines) |
 | [DXF](./formats/dxf.md) | `$INSUNITS` codes 1–7, 10 and 12–14 (inches to decimetres; both engines) | `$INSUNITS` when the unit is one of those codes, else 0, unitless (both engines) |
-| [STEP](./formats/step.md), [IGES](./formats/iges.md) | always `0.001`: OpenCASCADE converts the file's unit to millimetres, which the provider pins (`xstep.cad.unit`), so the coordinates are millimetres whatever the file declared | the length unit: an `SI_UNIT` of the metre (no prefix, `CENTI`, `MILLI`, `MICRO`, `KILO`), or a `CONVERSION_BASED_UNIT` on the millimetre (`INCH`, `FOOT`, else `LENGTH UNIT`); millimetres without one (both engines) |
+| [STEP](./formats/step.md), [IGES](./formats/iges.md), [OpenSCAD](./formats/openscad.md) | always `0.001`: OpenCASCADE converts STEP/IGES to millimetres (`xstep.cad.unit`), and OpenSCAD models are conventionally authored in millimetres | the length unit: an `SI_UNIT` of the metre (no prefix, `CENTI`, `MILLI`, `MICRO`, `KILO`), or a `CONVERSION_BASED_UNIT` on the millimetre (`INCH`, `FOOT`, else `LENGTH UNIT`); millimetres without one (both engines) |
 
 [`transform`](./transform.md)'s `scale_units` (the pipeline's `ScaleUnits`, both CLIs' `--scale-units`) divides the stated unit by the factor: millimetres scaled by `0.001` state metres. Every other operation carries the key as field data, and every format that writes field data keeps it. The key is `meshioplusplus._units.LENGTH_UNIT_KEY` in Python and `detail::kLengthUnitName` (`detail/length_unit.hpp`) in C++.
 

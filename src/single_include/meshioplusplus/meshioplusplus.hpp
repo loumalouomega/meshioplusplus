@@ -128,7 +128,7 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 48  // NOLINT(modernize-macro-to-enum): public preprocessor macro
+#define MESHIOPLUSPLUS_ABI_VERSION 49  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
@@ -23555,6 +23555,73 @@ private:
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/openfoam.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/openscad.hpp =====
+/**
+ * @file formats/openscad.hpp
+ * @brief OpenSCAD (`.scad`, `.csg`) CAD reader through OpenCASCADE.
+ *
+ * Two-stage architecture (following FreeCAD and CAD-Preview):
+ *  1. A `.scad` script is evaluated to an OpenSCAD `.csg` tree by invoking a
+ *     user-installed `openscad` binary as a separate process (never linked,
+ *     preserving meshio++'s MIT license). A `.csg` input skips this stage
+ *     completely and works without `openscad` installed (including in full
+ *     WebAssembly builds).
+ *  2. The `.csg` tree is parsed by meshio++'s pure C++ parser and built into an
+ *     OpenCASCADE B-rep `TopoDS_Shape`, then converted to NURBS and
+ *     triangulated via the exact same pipeline as `read_step` and `read_iges`.
+ *
+ * Read-only. Both `.scad` and `.csg` require the OpenCASCADE backend
+ * (`MESHIOPLUSPLUS_WITH_OCCT` / `meshioplusplus-occt`). See
+ * `doc/formats/openscad.md`.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Options for `read_openscad`.
+struct OpenScadReadOptions {
+    /// Tessellation and optional healing options (same as `read_step`/`read_iges`).
+    CadReadOptions mCad;
+    /// Faceting threshold (`use_max_fn`, FreeCAD/CAD-Preview default 16): a
+    /// cylinder resolving to at most this many segments builds a faceted N-gon
+    /// prism; above it builds an analytic cylinder.
+    std::int32_t mUseMaxFn = 16;
+    /// Explicit path to the `openscad` executable; empty checks
+    /// `OPENSCAD_BINARY`, then `MESHIOPLUSPLUS_OPENSCAD`, then `openscad` on `PATH`.
+    std::string mBinary;
+    /// OpenSCAD geometry backend (`""`/`"auto"`, `"cgal"`, `"manifold"`).
+    /// Empty falls back to `OPENSCAD_BACKEND`.
+    std::string mBackend;
+    /// Library search paths prepended to `OPENSCADPATH` for the child process.
+    std::vector<std::string> mLibraryPaths;
+    /// Parameter overrides passed as `-D name=expr` to `openscad` (`.scad` only).
+    std::vector<std::pair<std::string, std::string>> mDefines;
+    /// Timeout for `openscad` evaluation in milliseconds (default 120 s; <= 0 disables).
+    std::int32_t mTimeoutMs = 120000;
+};
+
+/// Whether a usable `openscad` executable can be found (`.csg` files do not need it).
+MESHIOPLUSPLUS_API bool openscad_available(const std::string& rBinary = "") noexcept;
+
+/// Read an OpenSCAD `.scad` or `.csg` file as its triangulated CAD mesh.
+/// @throws Unsupported when OpenCASCADE is unavailable, or when reading `.scad`
+///         without an installed `openscad` binary (or in WebAssembly).
+/// @throws ReadError on evaluation failure, timeout, or malformed `.csg`.
+MESHIOPLUSPLUS_API Mesh read_openscad(const std::string& rPath);
+
+/// Read an OpenSCAD `.scad` or `.csg` file as its triangulated mesh and B-rep.
+MESHIOPLUSPLUS_API Mesh read_openscad(const std::string& rPath, BrepInfo& rInfo,
+                                      const OpenScadReadOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/openscad.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/openvdb.hpp =====
 /**
  * @file formats/openvdb.hpp
@@ -47330,6 +47397,11 @@ struct CadKernelProvider {
     /// A STEP file read back and checked (unreleased); empty in a kernel
     /// without it.
     std::function<CadStepCheck(const std::string&)> mCheckStep;
+    /// OpenSCAD `.csg` text read into a `Mesh` and `BrepInfo` (ABI 49); throws
+    /// `ReadError` on a bad file.
+    std::function<Mesh(const std::string&, std::int32_t, BrepInfo&, const CadReadOptions&,
+                       std::vector<std::string>&)>
+        mReadCsg;
 };
 
 /// One closed region handed to a tetrahedral mesher: its points and its
@@ -48312,6 +48384,37 @@ void occt_welded_triangles(const Poly_Triangulation& rTri, bool Reversed,
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
 // ===== end src/cpp/providers/occt/occt_brep.hpp =====
+// ===== begin src/cpp/providers/occt/occt_csg.hpp =====
+/**
+ * @file providers/occt/occt_csg.hpp
+ * @brief Build an OpenCASCADE `TopoDS_Shape` from OpenSCAD `.csg` text.
+ *
+ * Core-private (not installed); compiled only with `MESHIOPLUSPLUS_HAS_OCCT`.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// External includes (OpenCASCADE)
+#include <TopoDS_Shape.hxx>
+
+namespace meshioplusplus::detail {
+
+/// Parses OpenSCAD `.csg` text and constructs the corresponding OpenCASCADE
+/// B-rep `TopoDS_Shape`. Skipped constructs append human-readable notes to
+/// @p rWarnings. Throws `ReadError` if parsing fails or no geometry is built.
+TopoDS_Shape occt_build_csg_shape(std::string_view rCsgText, std::int32_t UseMaxFn,
+                                  std::vector<std::string>& rWarnings);
+
+}  // namespace meshioplusplus::detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/occt_csg.hpp =====
 // ===== begin src/cpp/providers/occt/occt_provider.hpp =====
 
 namespace meshioplusplus::providers {
@@ -52829,6 +52932,118 @@ inline int cross_valence(const CrossField& rField, std::size_t V) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cross_field.hpp =====
+// ===== begin src/cpp/src/detail/csg_parser.hpp =====
+/**
+ * @file detail/csg_parser.hpp
+ * @brief Pure C++ parser for OpenSCAD `.csg` evaluated CSG trees (OCCT-free).
+ *
+ * OpenSCAD's `.csg` export is the fully evaluated model -- loops unrolled,
+ * modules inlined, variables literalized, `if` branches collapsed, every
+ * transform an explicit node -- so there is no scripting language to
+ * implement. This module parses `.csg` text into a `CsgNode` AST and provides
+ * `csg_resolve_segments` (OpenSCAD's `$fn`/`$fa`/`$fs` faceting rule) and
+ * `-D` parameter validation helpers (`scad_is_valid_name`, `scad_parse_parameters`).
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// Default `use_max_fn` threshold (FreeCAD / CAD-Preview convention): cylinders
+/// resolving to at most this many segments become faceted N-gon prisms; above
+/// it they become analytic cylinders.
+inline constexpr std::int32_t kCsgDefaultUseMaxFn = 16;
+inline constexpr double kCsgDefaultFaDeg = 12.0;
+inline constexpr double kCsgDefaultFs = 2.0;
+/// Maximum accepted `.csg` byte size (10 MiB).
+inline constexpr std::size_t kCsgMaxBytes = 10u * 1024u * 1024u;
+
+/// A parameter value in a `.csg` node.
+/// Nested numeric vectors are stored flattened in `std::vector<double>` for
+/// `points`/`m`/`size`, while `polyhedron` face index lists are preserved
+/// unflattened on `CsgNode::mFaces`.
+struct CsgValue {
+    std::variant<std::monostate, double, bool, std::string, std::vector<double>> mData;
+
+    bool IsNull() const noexcept { return std::holds_alternative<std::monostate>(mData); }
+    bool IsNumber() const noexcept { return std::holds_alternative<double>(mData); }
+    bool IsBool() const noexcept { return std::holds_alternative<bool>(mData); }
+    bool IsString() const noexcept { return std::holds_alternative<std::string>(mData); }
+    bool IsVector() const noexcept { return std::holds_alternative<std::vector<double>>(mData); }
+
+    std::optional<double> AsNumber() const noexcept {
+        if (const auto* p = std::get_if<double>(&mData))
+            return *p;
+        return std::nullopt;
+    }
+    bool AsBool(bool Default = false) const noexcept {
+        if (const auto* p = std::get_if<bool>(&mData))
+            return *p;
+        return Default;
+    }
+    const std::string* AsString() const noexcept { return std::get_if<std::string>(&mData); }
+    const std::vector<double>* AsVector() const noexcept {
+        return std::get_if<std::vector<double>>(&mData);
+    }
+};
+
+/// One statement node in an evaluated `.csg` tree.
+struct CsgNode {
+    std::string mName;
+    /// Debug modifier prefix: `'%'`, `'#'`, `'!'`, `'*'`, or `'\0'` for none.
+    char mModifier = '\0';
+    std::map<std::string, CsgValue> mParams;
+    std::vector<CsgNode> mChildren;
+    /// Unflattened index rows for `polyhedron(faces=[[...], ...])`
+    /// (also accepts `triangles=` and `polygons=`).
+    std::vector<std::vector<std::int64_t>> mFaces;
+};
+
+/// Result of parsing a `.csg` document.
+struct CsgParseResult {
+    std::vector<CsgNode> mRoots;
+    std::vector<std::string> mWarnings;
+};
+
+/// OpenSCAD's `get_fragments_from_r`: `$fn > 0` wins, else
+/// `max(5, ceil(360 / $fa), ceil(2 * pi * r / $fs))`.
+MESHIOPLUSPLUS_API std::int32_t csg_resolve_segments(double Radius, std::optional<double> Fn,
+                                                     std::optional<double> Fa,
+                                                     std::optional<double> Fs) noexcept;
+
+/// Parses `.csg` text into an AST. Throws `ReadError` if the input exceeds
+/// `kCsgMaxBytes`, is empty, or yields no statements.
+MESHIOPLUSPLUS_API CsgParseResult parse_csg(std::string_view rText);
+
+/// Returns true iff @p rName is a valid OpenSCAD identifier for `-D name=value`.
+MESHIOPLUSPLUS_API bool scad_is_valid_name(std::string_view rName) noexcept;
+
+/// Structured diagnostic parsed from one `openscad` stderr line.
+struct ScadDiagnostic {
+    /// 0 = error, 1 = warning, 2 = deprecated, 3 = echo.
+    int mSeverity = 1;
+    std::string mSeverityName = "warning";
+    std::string mMessage;
+};
+
+/// Parses `openscad` stderr into severity-capped diagnostics (errors first,
+/// then warnings, deprecations, echo), keeping file order among survivors.
+MESHIOPLUSPLUS_API std::vector<ScadDiagnostic> scad_parse_stderr(std::string_view rStderr,
+                                                                 std::size_t Cap,
+                                                                 std::size_t& rDroppedCount);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/csg_parser.hpp =====
 // ===== begin src/cpp/src/detail/curved_triangle.hpp =====
 /**
  * @file detail/curved_triangle.hpp
@@ -67320,10 +67535,28 @@ inline bool curvilinear_from_mesh(const Mesh& rMesh, std::array<std::int64_t, 3>
  */
 
 // System includes
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meshioplusplus::detail {
+
+/// Options for `run_process_ex`.
+struct ProcessOptions {
+    /// Maximum runtime in milliseconds; at most 0 waits indefinitely.
+    std::int32_t mTimeoutMs = 0;
+    /// Environment variables set in the child process only (name, value).
+    std::vector<std::pair<std::string, std::string>> mEnvOverrides;
+};
+
+/// Result of `run_process_ex`.
+struct ProcessResult {
+    /// Process exit code, or -1 if terminated by signal / timeout.
+    int mExitCode = -1;
+    /// True if the child was killed because `mTimeoutMs` elapsed.
+    bool mTimedOut = false;
+};
 
 /// Whether this build can start processes.
 bool subprocess_available() noexcept;
@@ -67339,6 +67572,10 @@ std::string find_executable(const std::string& rName, const char* pOverride = nu
 /// cannot start.
 int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
                 const std::string& rLogPath);
+
+/// Runs @p rArgv with timeout and optional child-only environment overrides.
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions = {});
 
 /// A fresh, empty directory under the system temporary directory, named after
 /// @p rTag; the caller removes it.
@@ -98106,6 +98343,525 @@ CrossField cross_field(const std::vector<PatchVec>& rPts, const std::vector<Patc
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cross_field.cpp =====
+// ===== begin src/cpp/src/detail/csg_parser.cpp =====
+
+// System includes
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numeric>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr int kCsgpMaxDepth = 256;
+constexpr double kCsgpTwoPi = 6.283185307179586476925286766559;
+constexpr std::size_t kCsgpMaxDiagLen = 400;
+
+enum class CsgpTokKind : std::uint8_t { Ident, Num, Str, Punc };
+
+struct CsgpTok {
+    CsgpTokKind mKind = CsgpTokKind::Punc;
+    std::string mText;
+    double mNum = 0.0;
+};
+
+bool csgp_is_ident_start(char C) noexcept {
+    const unsigned char u = static_cast<unsigned char>(C);
+    return std::isalpha(u) != 0 || C == '_' || C == '$';
+}
+
+bool csgp_is_ident_char(char C) noexcept {
+    const unsigned char u = static_cast<unsigned char>(C);
+    return std::isalnum(u) != 0 || C == '_' || C == '$' || C == '-';
+}
+
+bool csgp_is_digit(char C) noexcept {
+    return C >= '0' && C <= '9';
+}
+
+bool csgp_is_modifier(char C) noexcept {
+    return C == '%' || C == '#' || C == '!' || C == '*';
+}
+
+bool csgp_is_punc(char C) noexcept {
+    return C == '{' || C == '}' || C == '(' || C == ')' || C == '[' || C == ']' || C == ',' ||
+           C == ';' || C == '=';
+}
+
+std::vector<CsgpTok> csgp_tokenize(std::string_view rText, std::vector<std::string>& rWarnings) {
+    std::vector<CsgpTok> toks;
+    const std::size_t n = rText.size();
+    std::size_t i = 0;
+    while (i < n) {
+        const char c = rText[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+            continue;
+        }
+        // Line comment
+        if (c == '/' && i + 1 < n && rText[i + 1] == '/') {
+            while (i < n && rText[i] != '\n')
+                ++i;
+            continue;
+        }
+        // Block comment
+        if (c == '/' && i + 1 < n && rText[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < n && !(rText[i] == '*' && rText[i + 1] == '/'))
+                ++i;
+            i = std::min(i + 2, n);
+            continue;
+        }
+        // Debug modifier prefix before identifier
+        if (csgp_is_modifier(c) && i + 1 < n && csgp_is_ident_start(rText[i + 1])) {
+            toks.push_back({CsgpTokKind::Punc, std::string(1, c), 0.0});
+            ++i;
+            continue;
+        }
+        // Identifier
+        if (csgp_is_ident_start(c)) {
+            std::size_t j = i + 1;
+            while (j < n && csgp_is_ident_char(rText[j]))
+                ++j;
+            toks.push_back({CsgpTokKind::Ident, std::string(rText.substr(i, j - i)), 0.0});
+            i = j;
+            continue;
+        }
+        // Number (locale-independent via fast_number::parse_double)
+        const bool signed_num = (c == '+' || c == '-') && i + 1 < n &&
+                                (csgp_is_digit(rText[i + 1]) || rText[i + 1] == '.');
+        if (csgp_is_digit(c) || (c == '.' && i + 1 < n && csgp_is_digit(rText[i + 1])) ||
+            signed_num) {
+            std::size_t j = i;
+            if (rText[j] == '+' || rText[j] == '-')
+                ++j;
+            while (j < n && csgp_is_digit(rText[j]))
+                ++j;
+            if (j < n && rText[j] == '.') {
+                ++j;
+                while (j < n && csgp_is_digit(rText[j]))
+                    ++j;
+            }
+            if (j < n && (rText[j] == 'e' || rText[j] == 'E')) {
+                std::size_t k = j + 1;
+                if (k < n && (rText[k] == '+' || rText[k] == '-'))
+                    ++k;
+                if (k < n && csgp_is_digit(rText[k])) {
+                    j = k + 1;
+                    while (j < n && csgp_is_digit(rText[j]))
+                        ++j;
+                }
+            }
+            const std::string num_str(rText.substr(i, j - i));
+            const char* p_next = nullptr;
+            const double val = parse_double(num_str.c_str(), p_next);
+            if (p_next > num_str.c_str()) {
+                toks.push_back({CsgpTokKind::Num, {}, val});
+                i += static_cast<std::size_t>(p_next - num_str.c_str());
+                continue;
+            }
+        }
+        // Unary minus punctuation (e.g. before non-number)
+        if (c == '-') {
+            toks.push_back({CsgpTokKind::Punc, "-", 0.0});
+            ++i;
+            continue;
+        }
+        // String literal
+        if (c == '"') {
+            std::size_t j = i + 1;
+            std::string out;
+            while (j < n && rText[j] != '"') {
+                if (rText[j] == '\\' && j + 1 < n) {
+                    out.push_back(rText[j + 1]);
+                    j += 2;
+                } else {
+                    out.push_back(rText[j]);
+                    ++j;
+                }
+            }
+            toks.push_back({CsgpTokKind::Str, std::move(out), 0.0});
+            i = std::min(j + 1, n);
+            continue;
+        }
+        // Punctuation
+        if (csgp_is_punc(c)) {
+            toks.push_back({CsgpTokKind::Punc, std::string(1, c), 0.0});
+            ++i;
+            continue;
+        }
+        rWarnings.push_back(std::string("skipping unexpected character '") + c + "'");
+        ++i;
+    }
+    return toks;
+}
+
+class CsgpParser {
+public:
+    CsgpParser(const std::vector<CsgpTok>& rToks, std::vector<std::string>& rWarnings)
+        : mrToks(rToks), mrWarnings(rWarnings) {}
+
+    std::vector<CsgNode> ParseFile() {
+        std::vector<CsgNode> out;
+        while (Peek() != nullptr) {
+            if (auto node = ParseStatement(0))
+                out.push_back(std::move(*node));
+            else if (Next() == nullptr)
+                break;
+        }
+        return out;
+    }
+
+private:
+    const std::vector<CsgpTok>& mrToks;
+    std::vector<std::string>& mrWarnings;
+    std::size_t mPos = 0;
+
+    const CsgpTok* Peek(std::size_t Offset = 0) const noexcept {
+        return (mPos + Offset < mrToks.size()) ? &mrToks[mPos + Offset] : nullptr;
+    }
+    const CsgpTok* Next() noexcept { return (mPos < mrToks.size()) ? &mrToks[mPos++] : nullptr; }
+    bool ExpectPunc(char C) noexcept {
+        const CsgpTok* p = Peek();
+        if (p != nullptr && p->mKind == CsgpTokKind::Punc && p->mText.size() == 1 &&
+            p->mText[0] == C) {
+            ++mPos;
+            return true;
+        }
+        return false;
+    }
+
+    std::optional<CsgNode> ParseStatement(int Depth) {
+        if (Depth > kCsgpMaxDepth)
+            throw ReadError("meshio++: openscad: .csg nesting depth exceeds limit");
+        CsgNode node;
+        if (const CsgpTok* p_first = Peek()) {
+            if (p_first->mKind == CsgpTokKind::Punc && p_first->mText.size() == 1 &&
+                csgp_is_modifier(p_first->mText[0])) {
+                node.mModifier = p_first->mText[0];
+                ++mPos;
+            }
+        }
+        const CsgpTok* p_head = Next();
+        if (p_head == nullptr || p_head->mKind != CsgpTokKind::Ident)
+            return std::nullopt;
+        node.mName = p_head->mText;
+
+        if (ExpectPunc('(')) {
+            ParseParams(node);
+            if (!ExpectPunc(')')) {
+                mrWarnings.push_back("unbalanced params on " + node.mName +
+                                     " -- skipping statement");
+                return std::nullopt;
+            }
+        }
+        if (ExpectPunc('{')) {
+            while (true) {
+                const CsgpTok* p_c = Peek();
+                if (p_c == nullptr) {
+                    mrWarnings.push_back("unbalanced block on " + node.mName);
+                    break;
+                }
+                if (p_c->mKind == CsgpTokKind::Punc && p_c->mText == "}") {
+                    ++mPos;
+                    break;
+                }
+                if (auto child = ParseStatement(Depth + 1))
+                    node.mChildren.push_back(std::move(*child));
+                else
+                    Next();
+            }
+        } else {
+            ExpectPunc(';');
+        }
+        return node;
+    }
+
+    void ParseParams(CsgNode& rNode) {
+        int positional = 0;
+        while (const CsgpTok* p = Peek()) {
+            if (p->mKind == CsgpTokKind::Punc && (p->mText == ")" || p->mText == ";"))
+                break;
+            if (p->mKind == CsgpTokKind::Punc && p->mText == ",") {
+                ++mPos;
+                continue;
+            }
+            const CsgpTok* p_next = Peek(1);
+            if (p->mKind == CsgpTokKind::Ident && p_next != nullptr &&
+                p_next->mKind == CsgpTokKind::Punc && p_next->mText == "=") {
+                const std::string key = p->mText;
+                mPos += 2;
+                if (rNode.mName == "polyhedron" &&
+                    (key == "faces" || key == "triangles" || key == "polygons")) {
+                    rNode.mFaces = ParseFaceRows();
+                    rNode.mParams[key] = CsgValue{true};
+                } else {
+                    rNode.mParams[key] = ParseValue(0);
+                }
+            } else {
+                rNode.mParams["#" + std::to_string(positional++)] = ParseValue(0);
+            }
+        }
+    }
+
+    std::vector<std::vector<std::int64_t>> ParseFaceRows() {
+        std::vector<std::vector<std::int64_t>> faces;
+        if (!ExpectPunc('[')) {
+            (void)ParseValue(0);
+            return faces;
+        }
+        while (const CsgpTok* p = Peek()) {
+            if (p->mKind == CsgpTokKind::Punc && p->mText == "]") {
+                ++mPos;
+                break;
+            }
+            if (p->mKind == CsgpTokKind::Punc && p->mText == ",") {
+                ++mPos;
+                continue;
+            }
+            if (ExpectPunc('[')) {
+                std::vector<std::int64_t> row;
+                while (const CsgpTok* q = Peek()) {
+                    if (q->mKind == CsgpTokKind::Punc && q->mText == "]") {
+                        ++mPos;
+                        break;
+                    }
+                    if (q->mKind == CsgpTokKind::Punc && q->mText == ",") {
+                        ++mPos;
+                        continue;
+                    }
+                    if (q->mKind == CsgpTokKind::Num && std::isfinite(q->mNum)) {
+                        row.push_back(static_cast<std::int64_t>(std::llround(q->mNum)));
+                        ++mPos;
+                        continue;
+                    }
+                    ++mPos;
+                }
+                if (row.size() >= 3)
+                    faces.push_back(std::move(row));
+            } else {
+                ++mPos;
+            }
+        }
+        return faces;
+    }
+
+    CsgValue ParseValue(int Depth) {
+        if (Depth > kCsgpMaxDepth)
+            throw ReadError("meshio++: openscad: .csg value nesting exceeds limit");
+        const CsgpTok* p = Next();
+        if (p == nullptr)
+            return {};
+        if (p->mKind == CsgpTokKind::Num)
+            return CsgValue{p->mNum};
+        if (p->mKind == CsgpTokKind::Str)
+            return CsgValue{p->mText};
+        if (p->mKind == CsgpTokKind::Ident) {
+            if (p->mText == "true")
+                return CsgValue{true};
+            if (p->mText == "false")
+                return CsgValue{false};
+            if (p->mText == "undef")
+                return {};
+            return CsgValue{p->mText};
+        }
+        if (p->mKind == CsgpTokKind::Punc && p->mText == "[") {
+            std::vector<double> flat;
+            int depth = 1;
+            while (depth > 0) {
+                const CsgpTok* c = Peek();
+                if (c == nullptr)
+                    break;
+                if (c->mKind == CsgpTokKind::Punc && c->mText == "[") {
+                    ++depth;
+                    if (depth > kCsgpMaxDepth)
+                        throw ReadError("meshio++: openscad: .csg vector nesting exceeds limit");
+                    ++mPos;
+                    continue;
+                }
+                if (c->mKind == CsgpTokKind::Punc && c->mText == "]") {
+                    --depth;
+                    ++mPos;
+                    continue;
+                }
+                if (c->mKind == CsgpTokKind::Punc && c->mText == ",") {
+                    ++mPos;
+                    continue;
+                }
+                if (c->mKind == CsgpTokKind::Num) {
+                    flat.push_back(c->mNum);
+                    ++mPos;
+                    continue;
+                }
+                if (c->mKind == CsgpTokKind::Ident && (c->mText == "true" || c->mText == "false")) {
+                    flat.push_back(c->mText == "true" ? 1.0 : 0.0);
+                    ++mPos;
+                    continue;
+                }
+                if (c->mKind == CsgpTokKind::Punc && c->mText == "-") {
+                    ++mPos;
+                    const CsgpTok* d = Peek();
+                    if (d != nullptr && d->mKind == CsgpTokKind::Num) {
+                        flat.push_back(-d->mNum);
+                        ++mPos;
+                    }
+                    continue;
+                }
+                mrWarnings.push_back("unexpected vector entry -- skipping");
+                ++mPos;
+            }
+            return CsgValue{std::move(flat)};
+        }
+        if (p->mKind == CsgpTokKind::Punc && p->mText == "-") {
+            CsgValue v = ParseValue(Depth + 1);
+            if (const auto num = v.AsNumber())
+                return CsgValue{-*num};
+            return v;
+        }
+        return {};
+    }
+};
+
+std::string_view csgp_trim(std::string_view rS) noexcept {
+    while (!rS.empty() &&
+           (rS.front() == ' ' || rS.front() == '\t' || rS.front() == '\r' || rS.front() == '\n'))
+        rS.remove_prefix(1);
+    while (!rS.empty() &&
+           (rS.back() == ' ' || rS.back() == '\t' || rS.back() == '\r' || rS.back() == '\n'))
+        rS.remove_suffix(1);
+    return rS;
+}
+
+bool csgp_starts_with_ci(std::string_view rS, std::string_view rPrefix) noexcept {
+    if (rS.size() < rPrefix.size())
+        return false;
+    for (std::size_t i = 0; i < rPrefix.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(rS[i])) !=
+            std::tolower(static_cast<unsigned char>(rPrefix[i])))
+            return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+std::int32_t csg_resolve_segments(double Radius, std::optional<double> Fn, std::optional<double> Fa,
+                                  std::optional<double> Fs) noexcept {
+    if (Fn.has_value() && std::isfinite(*Fn) && *Fn > 0.0)
+        return std::max<std::int32_t>(3, static_cast<std::int32_t>(std::floor(*Fn)));
+    const double fa_v =
+        (Fa.has_value() && std::isfinite(*Fa) && *Fa > 0.0) ? *Fa : kCsgDefaultFaDeg;
+    const double fs_v = (Fs.has_value() && std::isfinite(*Fs) && *Fs > 0.0) ? *Fs : kCsgDefaultFs;
+    if (!(Radius > 0.0) || !std::isfinite(Radius))
+        return 5;
+    const double by_fa = std::ceil(360.0 / fa_v);
+    const double by_fs = std::ceil((kCsgpTwoPi * Radius) / fs_v);
+    const double n = std::max({5.0, by_fa, by_fs});
+    if (!std::isfinite(n) || n > 1e6)
+        return 1000000;
+    return static_cast<std::int32_t>(n);
+}
+
+CsgParseResult parse_csg(std::string_view rText) {
+    if (rText.size() > kCsgMaxBytes)
+        throw ReadError("meshio++: openscad: refusing .csg larger than 10 MiB");
+    if (csgp_trim(rText).empty())
+        throw ReadError("meshio++: openscad: empty .csg input");
+    CsgParseResult res;
+    const std::vector<CsgpTok> toks = csgp_tokenize(rText, res.mWarnings);
+    CsgpParser parser(toks, res.mWarnings);
+    res.mRoots = parser.ParseFile();
+    if (res.mRoots.empty())
+        throw ReadError("meshio++: openscad: no CSG statements parsed");
+    return res;
+}
+
+bool scad_is_valid_name(std::string_view rName) noexcept {
+    if (rName.empty())
+        return false;
+    const unsigned char c0 = static_cast<unsigned char>(rName[0]);
+    if (std::isalpha(c0) == 0 && rName[0] != '_' && rName[0] != '$')
+        return false;
+    for (std::size_t i = 1; i < rName.size(); ++i) {
+        const unsigned char ci = static_cast<unsigned char>(rName[i]);
+        if (std::isalnum(ci) == 0 && rName[i] != '_' && rName[i] != '$')
+            return false;
+    }
+    return true;
+}
+
+std::vector<ScadDiagnostic> scad_parse_stderr(std::string_view rStderr, std::size_t Cap,
+                                              std::size_t& rDroppedCount) {
+    std::vector<ScadDiagnostic> all;
+    std::size_t pos = 0;
+    while (pos < rStderr.size()) {
+        std::size_t nl = rStderr.find('\n', pos);
+        if (nl == std::string_view::npos)
+            nl = rStderr.size();
+        std::string_view line = csgp_trim(rStderr.substr(pos, nl - pos));
+        pos = nl + 1;
+        if (line.empty())
+            continue;
+        ScadDiagnostic d;
+        if (csgp_starts_with_ci(line, "ERROR:")) {
+            d.mSeverity = 0;
+            d.mSeverityName = "error";
+            line = csgp_trim(line.substr(6));
+        } else if (csgp_starts_with_ci(line, "WARNING:")) {
+            d.mSeverity = 1;
+            d.mSeverityName = "warning";
+            line = csgp_trim(line.substr(8));
+        } else if (csgp_starts_with_ci(line, "DEPRECATED:")) {
+            d.mSeverity = 2;
+            d.mSeverityName = "deprecated";
+            line = csgp_trim(line.substr(11));
+        } else if (csgp_starts_with_ci(line, "ECHO:")) {
+            d.mSeverity = 3;
+            d.mSeverityName = "echo";
+            line = csgp_trim(line.substr(5));
+        } else {
+            d.mSeverity = 1;
+            d.mSeverityName = "warning";
+        }
+        if (line.size() > kCsgpMaxDiagLen)
+            line = line.substr(0, kCsgpMaxDiagLen);
+        d.mMessage = std::string(line);
+        all.push_back(std::move(d));
+    }
+    if (all.size() <= Cap) {
+        rDroppedCount = 0;
+        return all;
+    }
+    std::vector<std::size_t> order(all.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+        return all[A].mSeverity < all[B].mSeverity;
+    });
+    std::vector<bool> keep(all.size(), false);
+    for (std::size_t i = 0; i < Cap; ++i)
+        keep[order[i]] = true;
+    std::vector<ScadDiagnostic> out;
+    out.reserve(Cap);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (keep[i])
+            out.push_back(std::move(all[i]));
+    }
+    rDroppedCount = all.size() - out.size();
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/csg_parser.cpp =====
 // ===== begin src/cpp/src/detail/curved_quad.cpp =====
 #include <algorithm>
 #include <array>
@@ -133131,10 +133887,13 @@ StreamlineTraces trace_streamlines_timed(const Mesh& rMesh, const double* pXyz, 
 
 // System includes
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 
 // Project includes
 
@@ -133143,14 +133902,15 @@ StreamlineTraces trace_streamlines_timed(const Mesh& rMesh, const double* pXyz, 
 #include <windows.h>
 
 #include <atomic>
-#include <chrono>
 #else
 #include <stdlib.h>  // mkdtemp
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+extern "C" char** environ;
 #endif
 
 namespace meshioplusplus::detail {
@@ -133175,6 +133935,11 @@ std::string find_executable(const std::string&, const char*) {
 }
 
 int run_process(const std::vector<std::string>&, const std::string&, const std::string&) {
+    throw Unsupported("meshio++: running an external program is not available in WebAssembly");
+}
+
+ProcessResult run_process_ex(const std::vector<std::string>&, const std::string&,
+                             const std::string&, const ProcessOptions&) {
     throw Unsupported("meshio++: running an external program is not available in WebAssembly");
 }
 
@@ -133262,8 +134027,8 @@ std::wstring sp_quote(const std::wstring& rArg) {
 
 }  // namespace
 
-int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
-                const std::string& rLogPath) {
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions) {
     if (rArgv.empty())
         throw std::runtime_error("meshio++: run_process: no program");
     std::wstring command;
@@ -133280,26 +134045,68 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
     si.hStdInput = INVALID_HANDLE_VALUE;
     si.hStdOutput = log;
     si.hStdError = log;
+
+    std::wstring env_block;
+    void* p_env = nullptr;
+    DWORD flags = CREATE_NO_WINDOW;
+    if (!rOptions.mEnvOverrides.empty()) {
+        std::map<std::wstring, std::wstring> merged;
+        if (LPWCH p_raw = GetEnvironmentStringsW()) {
+            for (const wchar_t* p = p_raw; *p != L'\0';) {
+                const std::wstring entry(p);
+                p += entry.size() + 1;
+                const std::size_t eq = entry.find(L'=', 1);
+                if (eq != std::wstring::npos)
+                    merged[entry.substr(0, eq)] = entry.substr(eq + 1);
+            }
+            FreeEnvironmentStringsW(p_raw);
+        }
+        for (const auto& [k, v] : rOptions.mEnvOverrides)
+            merged[sp_wide(k)] = sp_wide(v);
+        for (const auto& [k, v] : merged) {
+            env_block += k + L"=" + v;
+            env_block.push_back(L'\0');
+        }
+        env_block.push_back(L'\0');
+        p_env = env_block.data();
+        flags |= CREATE_UNICODE_ENVIRONMENT;
+    }
+
     PROCESS_INFORMATION pi{};
     const std::wstring dir = sp_wide(rWorkDir);
     const BOOL ok = CreateProcessW(sp_wide(rArgv[0]).c_str(), command.data(), nullptr, nullptr,
-                                   TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi);
+                                   TRUE, flags, p_env, dir.c_str(), &si, &pi);
     if (log != INVALID_HANDLE_VALUE)
         CloseHandle(log);
     if (!ok)
         throw std::runtime_error("meshio++: cannot start '" + rArgv[0] + "'");
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
+    const DWORD wait_ms =
+        rOptions.mTimeoutMs > 0 ? static_cast<DWORD>(rOptions.mTimeoutMs) : INFINITE;
+    const DWORD waited = WaitForSingleObject(pi.hProcess, wait_ms);
+    ProcessResult res;
+    if (waited == WAIT_TIMEOUT) {
+        res.mTimedOut = true;
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 5000);
+    } else {
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        res.mExitCode = static_cast<int>(code);
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return static_cast<int>(code);
+    return res;
+}
+
+int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                const std::string& rLogPath) {
+    return run_process_ex(rArgv, rWorkDir, rLogPath, {}).mExitCode;
 }
 
 #else
 
-int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
-                const std::string& rLogPath) {
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions) {
     if (rArgv.empty())
         throw std::runtime_error("meshio++: run_process: no program");
     // fork and exec rather than posix_spawn, which has no portable
@@ -133310,6 +134117,31 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
     for (std::string& r_arg : args)
         argv.push_back(r_arg.data());
     argv.push_back(nullptr);
+
+    std::vector<std::string> env_storage;
+    std::vector<char*> envp;
+    const bool custom_env = !rOptions.mEnvOverrides.empty();
+    if (custom_env) {
+        std::map<std::string, std::string> merged;
+        if (::environ != nullptr) {
+            for (char** pp = ::environ; *pp != nullptr; ++pp) {
+                const std::string entry(*pp);
+                const std::size_t eq = entry.find('=');
+                if (eq != std::string::npos)
+                    merged[entry.substr(0, eq)] = entry.substr(eq + 1);
+            }
+        }
+        for (const auto& [k, v] : rOptions.mEnvOverrides)
+            merged[k] = v;
+        env_storage.reserve(merged.size());
+        for (const auto& [k, v] : merged)
+            env_storage.push_back(k + "=" + v);
+        envp.reserve(env_storage.size() + 1);
+        for (std::string& r_entry : env_storage)
+            envp.push_back(r_entry.data());
+        envp.push_back(nullptr);
+    }
+
     const pid_t pid = fork();
     if (pid < 0)
         throw std::runtime_error("meshio++: cannot start '" + rArgv[0] + "'");
@@ -133326,17 +134158,50 @@ int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkD
         }
         if (chdir(rWorkDir.c_str()) != 0)
             _exit(126);
-        execv(argv[0], argv.data());
+        if (custom_env)
+            execve(argv[0], argv.data(), envp.data());
+        else
+            execv(argv[0], argv.data());
         _exit(127);
     }
+
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR)
-            throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+    ProcessResult res;
+    if (rOptions.mTimeoutMs > 0) {
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(rOptions.mTimeoutMs);
+        while (true) {
+            const pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid)
+                break;
+            if (done < 0) {
+                if (errno == EINTR)
+                    continue;
+                throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                res.mTimedOut = true;
+                kill(pid, SIGKILL);
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+                return res;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    } else {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR)
+                throw std::runtime_error("meshio++: lost track of '" + rArgv[0] + "'");
+        }
     }
     if (WIFEXITED(status))
-        return WEXITSTATUS(status);
-    return -1;
+        res.mExitCode = WEXITSTATUS(status);
+    return res;
+}
+
+int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                const std::string& rLogPath) {
+    return run_process_ex(rArgv, rWorkDir, rLogPath, {}).mExitCode;
 }
 
 #endif
@@ -223420,6 +224285,285 @@ void OpenFoamSeriesWriter::Finalize() {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/openfoam_write.cpp =====
+// ===== begin src/cpp/src/formats/openscad.cpp =====
+
+// System includes
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus {
+
+namespace {
+
+constexpr std::size_t kOscadMaxStderrDiagnostics = 8;
+
+struct OscadWorkDir {
+    std::string mPath;
+    explicit OscadWorkDir(const std::string& rTag) : mPath(detail::make_temp_dir(rTag)) {}
+    OscadWorkDir(const OscadWorkDir&) = delete;
+    OscadWorkDir& operator=(const OscadWorkDir&) = delete;
+    ~OscadWorkDir() {
+        const char* p_keep = std::getenv("MESHIOPLUSPLUS_KEEP_TEMP");
+        if (p_keep != nullptr && *p_keep != '\0' && std::string_view(p_keep) != "0")
+            return;
+        std::error_code ec;
+        std::filesystem::remove_all(mPath, ec);
+    }
+    std::string File(const std::string& rName) const {
+        return (std::filesystem::path(mPath) / rName).string();
+    }
+};
+
+std::string oscad_lower_ext(const std::string& rPath) {
+    std::string ext = std::filesystem::path(rPath).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char C) { return static_cast<char>(std::tolower(C)); });
+    return ext;
+}
+
+std::string oscad_read_file_text(const std::string& rPath) {
+    auto in = detail::make_classic_ifstream(rPath);
+    if (!in)
+        throw ReadError("meshio++: openscad: cannot open '" + rPath + "'");
+    auto ss = detail::make_classic_ostringstream();
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+std::string oscad_resolve_binary(const std::string& rExplicit) {
+    if (!rExplicit.empty()) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(rExplicit, ec))
+            return rExplicit;
+        return detail::find_executable(rExplicit, nullptr);
+    }
+    if (std::string p = detail::find_executable("openscad", "OPENSCAD_BINARY"); !p.empty())
+        return p;
+    return detail::find_executable("openscad", "MESHIOPLUSPLUS_OPENSCAD");
+}
+
+std::string oscad_resolve_backend(const std::string& rExplicit) {
+    std::string raw = rExplicit;
+    if (raw.empty()) {
+        if (const char* p_env = std::getenv("OPENSCAD_BACKEND"); p_env != nullptr && *p_env != '\0')
+            raw = p_env;
+    }
+    std::string low = raw;
+    std::transform(low.begin(), low.end(), low.begin(),
+                   [](unsigned char C) { return static_cast<char>(std::tolower(C)); });
+    if (low.empty() || low == "auto")
+        return {};
+    if (low == "cgal" || low == "manifold")
+        return low;
+    throw std::invalid_argument(
+        "meshio++: openscad: backend must be 'auto', 'cgal' or 'manifold', got '" + raw + "'");
+}
+
+std::string oscad_json_escape(std::string_view rS) {
+    std::string out;
+    out.reserve(rS.size() + 8);
+    for (unsigned char c : rS) {
+        if (c == '"')
+            out += "\\\"";
+        else if (c == '\\')
+            out += "\\\\";
+        else if (c == '\n')
+            out += "\\n";
+        else if (c == '\r')
+            out += "\\r";
+        else if (c == '\t')
+            out += "\\t";
+        else if (c >= 0x20)
+            out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+void oscad_attach_warnings(BrepInfo& rInfo, const std::vector<std::string>& rWarnings) {
+    if (rWarnings.empty())
+        return;
+    std::string arr = "[";
+    for (std::size_t i = 0; i < rWarnings.size(); ++i) {
+        if (i > 0)
+            arr.push_back(',');
+        arr.push_back('"');
+        arr += oscad_json_escape(rWarnings[i]);
+        arr.push_back('"');
+    }
+    arr.push_back(']');
+    std::string& r_extra = rInfo.mExtra;
+    const std::size_t close = r_extra.rfind('}');
+    if (close == std::string::npos)
+        r_extra = "{\"warnings\":" + arr + "}";
+    else
+        r_extra.insert(close, std::string(close > 1 ? "," : "") + "\"warnings\":" + arr);
+}
+
+std::string oscad_convert_scad_to_csg(const std::string& rPath, const OpenScadReadOptions& rOptions,
+                                      std::vector<std::string>& rWarnings) {
+    if (!detail::subprocess_available()) {
+        throw Unsupported(
+            "meshio++: openscad: evaluating .scad scripts requires an external openscad "
+            "process (not available in WebAssembly; pass an evaluated .csg file instead)");
+    }
+    const std::string bin = oscad_resolve_binary(rOptions.mBinary);
+    if (bin.empty()) {
+        throw Unsupported(
+            "meshio++: openscad: cannot find the 'openscad' executable to evaluate '" + rPath +
+            "' (install OpenSCAD, set OPENSCAD_BINARY / MESHIOPLUSPLUS_OPENSCAD, or pass an "
+            "evaluated .csg file)");
+    }
+
+    std::error_code ec;
+    const std::filesystem::path abs_src = std::filesystem::absolute(rPath, ec);
+    if (ec || !std::filesystem::is_regular_file(abs_src, ec))
+        throw ReadError("meshio++: openscad: cannot open '" + rPath + "'");
+
+    const std::string backend = oscad_resolve_backend(rOptions.mBackend);
+    std::vector<std::string> argv;
+    argv.push_back(bin);
+    if (!backend.empty())
+        argv.push_back("--backend=" + backend);
+    for (const auto& [name, expr] : rOptions.mDefines) {
+        if (!detail::scad_is_valid_name(name)) {
+            throw std::invalid_argument("meshio++: openscad: invalid -D variable name '" + name +
+                                        "'");
+        }
+        argv.push_back("-D");
+        argv.push_back(name + "=" + expr);
+    }
+
+    OscadWorkDir tmp("openscad");
+    const std::string out_csg = tmp.File("model.csg");
+    const std::string log_path = tmp.File("openscad.log");
+    argv.push_back("-o");
+    argv.push_back(out_csg);
+    argv.push_back(abs_src.string());
+
+    detail::ProcessOptions proc_opts;
+    proc_opts.mTimeoutMs = rOptions.mTimeoutMs;
+    if (!rOptions.mLibraryPaths.empty()) {
+#if defined(_WIN32)
+        constexpr char kSep = ';';
+#else
+        constexpr char kSep = ':';
+#endif
+        std::string joined;
+        for (const std::string& r_dir : rOptions.mLibraryPaths) {
+            if (!r_dir.empty()) {
+                if (!joined.empty())
+                    joined.push_back(kSep);
+                joined += r_dir;
+            }
+        }
+        if (const char* p_old = std::getenv("OPENSCADPATH"); p_old != nullptr && *p_old != '\0') {
+            if (!joined.empty())
+                joined.push_back(kSep);
+            joined += p_old;
+        }
+        if (!joined.empty())
+            proc_opts.mEnvOverrides.emplace_back("OPENSCADPATH", std::move(joined));
+    }
+
+    const std::string work_dir =
+        abs_src.has_parent_path() ? abs_src.parent_path().string() : std::string(".");
+    const detail::ProcessResult res = detail::run_process_ex(argv, work_dir, log_path, proc_opts);
+
+    std::string log_text;
+    {
+        auto in = detail::make_classic_ifstream(log_path);
+        if (in) {
+            auto ss = detail::make_classic_ostringstream();
+            ss << in.rdbuf();
+            log_text = ss.str();
+        }
+    }
+
+    if (res.mTimedOut) {
+        throw ReadError("meshio++: openscad: evaluation of '" + rPath + "' timed out after " +
+                        std::to_string(rOptions.mTimeoutMs) + " ms");
+    }
+    if (res.mExitCode != 0) {
+        std::string tail = log_text;
+        if (tail.size() > 1024)
+            tail = tail.substr(tail.size() - 1024);
+        throw ReadError("meshio++: openscad: openscad exited with code " +
+                        std::to_string(res.mExitCode) + " evaluating '" + rPath + "'" +
+                        (tail.empty() ? "" : ": " + tail));
+    }
+
+    std::size_t dropped = 0;
+    const auto diags = detail::scad_parse_stderr(log_text, kOscadMaxStderrDiagnostics, dropped);
+    for (const auto& r_d : diags)
+        rWarnings.push_back("openscad " + r_d.mSeverityName + ": " + r_d.mMessage);
+    if (dropped > 0) {
+        rWarnings.push_back("openscad: " + std::to_string(dropped) +
+                            " more diagnostic(s) not shown");
+    }
+
+    return oscad_read_file_text(out_csg);
+}
+
+}  // namespace
+
+bool openscad_available(const std::string& rBinary) noexcept {
+    if (!detail::subprocess_available())
+        return false;
+    try {
+        return !oscad_resolve_binary(rBinary).empty();
+    } catch (...) {
+        return false;
+    }
+}
+
+Mesh read_openscad(const std::string& rPath) {
+    BrepInfo info;
+    return read_openscad(rPath, info);
+}
+
+Mesh read_openscad(const std::string& rPath, BrepInfo& rInfo, const OpenScadReadOptions& rOptions) {
+    if (rOptions.mUseMaxFn < 0)
+        throw std::invalid_argument("meshio++: openscad: use_max_fn must be at least 0");
+    const auto p_kernel = cad_kernel();
+    if (!p_kernel || !p_kernel->mReadCsg) {
+        throw Unsupported(
+            "meshio++: openscad: reading needs a CAD kernel (OpenCASCADE), which the release "
+            "binaries carry and the Python wheels provide through the meshioplusplus-occt "
+            "package (pip install meshioplusplus[occt]); a source build needs "
+            "-DMESHIOPLUSPLUS_WITH_OCCT=ON (OpenCASCADE 7.6 or later, build/build-occt.sh builds "
+            "one)");
+    }
+
+    std::vector<std::string> warnings;
+    const std::string csg_text = (oscad_lower_ext(rPath) == ".csg")
+                                     ? oscad_read_file_text(rPath)
+                                     : oscad_convert_scad_to_csg(rPath, rOptions, warnings);
+
+    Mesh mesh = p_kernel->mReadCsg(csg_text, rOptions.mUseMaxFn, rInfo, rOptions.mCad, warnings);
+    for (const std::string& r_w : warnings)
+        log::warn("openscad: {}", r_w);
+    oscad_attach_warnings(rInfo, warnings);
+    // OpenSCAD models are conventionally authored in millimetres, matching STEP/IGES.
+    detail::set_mesh_length_unit(mesh, 1e-3);
+    return mesh;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/openscad.cpp =====
 // ===== begin src/cpp/src/formats/openvdb.cpp =====
 #include <string>
 
@@ -310104,16 +311248,17 @@ Mesh pipe_read_with_model(const std::string& rPath, const std::string& rFormat,
             rModel.mNurbs = std::move(nurbs);
         return mesh;
     }
-    if (rFormat == "cad_json" || rFormat == "step" || rFormat == "iges") {
+    if (rFormat == "cad_json" || rFormat == "step" || rFormat == "iges" || rFormat == "openscad") {
         BrepInfo brep;
         Mesh mesh = rFormat == "cad_json" ? read_cad_json(rPath, brep)
                     : rFormat == "step"   ? read_step(rPath, brep)
-                                          : read_iges(rPath, brep);
+                    : rFormat == "iges"   ? read_iges(rPath, brep)
+                                          : read_openscad(rPath, brep);
         rModel.mBrep = std::move(brep);
         return mesh;
     }
     rModel.Drop("Input format '" + rFormat +
-                "' carries none (read CAD JSON, STEP, IGES or an MFEM NURBS mesh)");
+                "' carries none (read CAD JSON, STEP, IGES, OpenSCAD or an MFEM NURBS mesh)");
     return registry_read(rPath, rFormat, rOptions);
 }
 
@@ -350000,6 +351145,10 @@ const std::vector<RegistryRow>& registry_rows() {
         // throws Unsupported naming the flag instead of "unknown format".
         {.mName = "iges",
          .mRead = [](const std::string& p) { return meshioplusplus::read_iges(p); }},
+        // OpenSCAD (.scad / .csg) reads through OpenCASCADE (and external
+        // openscad for .scad); registered either way for clear Unsupported errors.
+        {.mName = "openscad",
+         .mRead = [](const std::string& p) { return meshioplusplus::read_openscad(p); }},
         {.mName = "gmsh",
          .mRead = [](const std::string& path) { return meshioplusplus::read_gmsh(path); },
          .mWrite = [](const std::string& p,
@@ -350634,6 +351783,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".ply", "ply"},
         {".igs", "iges"},
         {".iges", "iges"},
+        {".scad", "openscad"},
+        {".csg", "openscad"},
         {".step", "step"},
         {".stl", "stl"},
         {".stp", "step"},
@@ -358915,6 +360066,869 @@ void occt_write_step(const TopoDS_Shape& rShape, const std::string& rPath, const
 
 #endif  // MESHIOPLUSPLUS_HAS_OCCT
 // ===== end src/cpp/providers/occt/occt_brep.cpp =====
+// ===== begin src/cpp/providers/occt/occt_csg.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_OCCT
+
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// External includes (OpenCASCADE)
+#include <BRepAlgoAPI_Common.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_GTransform.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeSolid.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepBuilderAPI_Sewing.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <BRepGProp.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCone.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
+#include <BRepPrimAPI_MakePrism.hxx>
+#include <BRepPrimAPI_MakeRevol.hxx>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <BRep_Builder.hxx>
+#include <GProp_GProps.hxx>
+#include <Standard_Failure.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Face.hxx>
+#include <TopoDS_Shell.hxx>
+#include <TopoDS_Solid.hxx>
+#include <gp_Ax1.hxx>
+#include <gp_Ax2.hxx>
+#include <gp_Dir.hxx>
+#include <gp_GTrsf.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
+
+// Project includes
+
+// Project includes (private, not installed)
+#include "detail/csg_parser.hpp"
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr double kOcsgPi = 3.1415926535897932384626433832795;
+constexpr double kOcsgTwoPi = 6.283185307179586476925286766559;
+constexpr double kOcsgDegToRad = kOcsgPi / 180.0;
+constexpr double kOcsgSewTol = 1e-6;
+
+using OcsgMat4 = std::array<double, 16>;
+using OcsgVec3 = std::array<double, 3>;
+using OcsgVec2 = std::array<double, 2>;
+
+const CsgValue* ocsg_param(const CsgNode& rNode, const char* pKey) {
+    const auto it = rNode.mParams.find(pKey);
+    return it == rNode.mParams.end() ? nullptr : &it->second;
+}
+
+std::optional<double> ocsg_num(const CsgNode& rNode, const char* pKey) {
+    const CsgValue* p = ocsg_param(rNode, pKey);
+    if (p == nullptr)
+        return std::nullopt;
+    const auto v = p->AsNumber();
+    if (v.has_value() && std::isfinite(*v))
+        return v;
+    return std::nullopt;
+}
+
+bool ocsg_bool(const CsgNode& rNode, const char* pKey, bool Default = false) {
+    const CsgValue* p = ocsg_param(rNode, pKey);
+    return p != nullptr ? p->AsBool(Default) : Default;
+}
+
+std::optional<OcsgVec3> ocsg_vec3(const CsgValue* pVal) {
+    if (pVal == nullptr)
+        return std::nullopt;
+    const auto* p_vec = pVal->AsVector();
+    if (p_vec == nullptr || p_vec->size() != 3)
+        return std::nullopt;
+    for (double x : *p_vec) {
+        if (!std::isfinite(x))
+            return std::nullopt;
+    }
+    return OcsgVec3{(*p_vec)[0], (*p_vec)[1], (*p_vec)[2]};
+}
+
+TopoDS_Shape ocsg_orient_positive(const TopoDS_Shape& rSolid) {
+    GProp_GProps props;
+    BRepGProp::VolumeProperties(rSolid, props);
+    const double v = props.Mass();
+    if (!std::isfinite(v) || std::abs(v) < 1e-9)
+        return TopoDS_Shape();
+    return v < 0.0 ? rSolid.Reversed() : rSolid;
+}
+
+TopoDS_Compound ocsg_compound(const std::vector<TopoDS_Shape>& rShapes) {
+    TopoDS_Compound comp;
+    BRep_Builder builder;
+    builder.MakeCompound(comp);
+    for (const TopoDS_Shape& r_s : rShapes) {
+        if (!r_s.IsNull())
+            builder.Add(comp, r_s);
+    }
+    return comp;
+}
+
+TopoDS_Face ocsg_make_flat_face(const std::vector<gp_Pnt>& rPts) {
+    if (rPts.size() < 3)
+        return TopoDS_Face();
+    BRepBuilderAPI_MakeWire wire_mk;
+    for (std::size_t i = 0; i < rPts.size(); ++i) {
+        const gp_Pnt& r_a = rPts[i];
+        const gp_Pnt& r_b = rPts[(i + 1) % rPts.size()];
+        if (r_a.Distance(r_b) <= 1e-12)
+            continue;
+        BRepBuilderAPI_MakeEdge e(r_a, r_b);
+        if (!e.IsDone())
+            return TopoDS_Face();
+        wire_mk.Add(e.Edge());
+    }
+    if (!wire_mk.IsDone())
+        return TopoDS_Face();
+    BRepBuilderAPI_MakeFace face_mk(wire_mk.Wire(), Standard_True);
+    if (!face_mk.IsDone())
+        return TopoDS_Face();
+    return face_mk.Face();
+}
+
+OcsgMat4 ocsg_translate_mat(const OcsgVec3& rV) {
+    return {1.0, 0.0, 0.0, rV[0], 0.0, 1.0, 0.0, rV[1], 0.0, 0.0, 1.0, rV[2], 0.0, 0.0, 0.0, 1.0};
+}
+
+OcsgMat4 ocsg_scale_mat(const OcsgVec3& rV) {
+    return {rV[0], 0.0, 0.0, 0.0, 0.0, rV[1], 0.0, 0.0, 0.0, 0.0, rV[2], 0.0, 0.0, 0.0, 0.0, 1.0};
+}
+
+OcsgMat4 ocsg_mirror_mat(const OcsgVec3& rN) {
+    const double len = std::sqrt(rN[0] * rN[0] + rN[1] * rN[1] + rN[2] * rN[2]);
+    const double nx = rN[0] / len;
+    const double ny = rN[1] / len;
+    const double nz = rN[2] / len;
+    return {1.0 - 2.0 * nx * nx,
+            -2.0 * nx * ny,
+            -2.0 * nx * nz,
+            0.0,
+            -2.0 * ny * nx,
+            1.0 - 2.0 * ny * ny,
+            -2.0 * ny * nz,
+            0.0,
+            -2.0 * nz * nx,
+            -2.0 * nz * ny,
+            1.0 - 2.0 * nz * nz,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0};
+}
+
+OcsgMat4 ocsg_mat_mul(const OcsgMat4& rA, const OcsgMat4& rB) {
+    OcsgMat4 out{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k)
+                s += rA[static_cast<std::size_t>(r * 4 + k)] *
+                     rB[static_cast<std::size_t>(k * 4 + c)];
+            out[static_cast<std::size_t>(r * 4 + c)] = s;
+        }
+    }
+    return out;
+}
+
+std::optional<OcsgMat4> ocsg_rotate_mat(const CsgNode& rNode) {
+    const CsgValue* p_a = ocsg_param(rNode, "a");
+    if (p_a == nullptr)
+        p_a = ocsg_param(rNode, "#0");
+    if (p_a == nullptr)
+        return std::nullopt;
+
+    if (const auto a_deg = p_a->AsNumber()) {
+        if (!std::isfinite(*a_deg))
+            return std::nullopt;
+        OcsgVec3 axis{0.0, 0.0, 1.0};
+        const CsgValue* p_v = ocsg_param(rNode, "v");
+        if (p_v == nullptr)
+            p_v = ocsg_param(rNode, "#1");
+        if (p_v != nullptr) {
+            if (const auto v = ocsg_vec3(p_v))
+                axis = *v;
+            else
+                return std::nullopt;
+        }
+        const double len = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+        if (!(len > 0.0))
+            return std::nullopt;
+        const double ux = axis[0] / len;
+        const double uy = axis[1] / len;
+        const double uz = axis[2] / len;
+        const double rad = *a_deg * kOcsgDegToRad;
+        const double c = std::cos(rad);
+        const double s = std::sin(rad);
+        const double t = 1.0 - c;
+        return OcsgMat4{t * ux * ux + c,
+                        t * ux * uy - s * uz,
+                        t * ux * uz + s * uy,
+                        0.0,
+                        t * uy * ux + s * uz,
+                        t * uy * uy + c,
+                        t * uy * uz - s * ux,
+                        0.0,
+                        t * uz * ux - s * uy,
+                        t * uz * uy + s * ux,
+                        t * uz * uz + c,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0};
+    }
+    if (const auto eul = ocsg_vec3(p_a)) {
+        const double rx = (*eul)[0] * kOcsgDegToRad;
+        const double ry = (*eul)[1] * kOcsgDegToRad;
+        const double rz = (*eul)[2] * kOcsgDegToRad;
+        const double cx = std::cos(rx), sx = std::sin(rx);
+        const double cy = std::cos(ry), sy = std::sin(ry);
+        const double cz = std::cos(rz), sz = std::sin(rz);
+        const OcsgMat4 mx{1, 0, 0, 0, 0, cx, -sx, 0, 0, sx, cx, 0, 0, 0, 0, 1};
+        const OcsgMat4 my{cy, 0, sy, 0, 0, 1, 0, 0, -sy, 0, cy, 0, 0, 0, 0, 1};
+        const OcsgMat4 mz{cz, -sz, 0, 0, sz, cz, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        return ocsg_mat_mul(mz, ocsg_mat_mul(my, mx));
+    }
+    return std::nullopt;
+}
+
+bool ocsg_is_proper_rigid(const OcsgMat4& rM) {
+    // Check R^T * R == I and det(R) == +1 within 1e-6.
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            double dot = 0.0;
+            for (int k = 0; k < 3; ++k)
+                dot += rM[static_cast<std::size_t>(k * 4 + i)] *
+                       rM[static_cast<std::size_t>(k * 4 + j)];
+            const double target = (i == j) ? 1.0 : 0.0;
+            if (std::abs(dot - target) > 1e-6)
+                return false;
+        }
+    }
+    const double det = rM[0] * (rM[5] * rM[10] - rM[6] * rM[9]) -
+                       rM[1] * (rM[4] * rM[10] - rM[6] * rM[8]) +
+                       rM[2] * (rM[4] * rM[9] - rM[5] * rM[8]);
+    return std::abs(det - 1.0) <= 1e-6;
+}
+
+std::optional<std::vector<TopoDS_Shape>> ocsg_apply_matrix(const std::vector<TopoDS_Shape>& rShapes,
+                                                           const OcsgMat4& rM,
+                                                           std::vector<std::string>& rWarnings) {
+    constexpr std::array<double, 4> kAffine{0.0, 0.0, 0.0, 1.0};
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (std::abs(rM[12 + i] - kAffine[i]) > 1e-9) {
+            rWarnings.push_back(
+                "transform with projective last row -- dropping children (affine only)");
+            return std::nullopt;
+        }
+    }
+    const bool rigid = ocsg_is_proper_rigid(rM);
+    std::vector<TopoDS_Shape> out;
+    out.reserve(rShapes.size());
+    for (const TopoDS_Shape& r_s : rShapes) {
+        try {
+            if (rigid) {
+                gp_Trsf trsf;
+                trsf.SetValues(rM[0], rM[1], rM[2], rM[3], rM[4], rM[5], rM[6], rM[7], rM[8], rM[9],
+                               rM[10], rM[11]);
+                BRepBuilderAPI_Transform op(r_s, trsf, Standard_True);
+                if (!op.IsDone()) {
+                    rWarnings.push_back("rigid transform did not complete -- dropping child");
+                    return std::nullopt;
+                }
+                out.push_back(op.Shape());
+            } else {
+                gp_GTrsf g;
+                for (int r = 1; r <= 3; ++r) {
+                    for (int c = 1; c <= 4; ++c)
+                        g.SetValue(r, c, rM[static_cast<std::size_t>((r - 1) * 4 + (c - 1))]);
+                }
+                BRepBuilderAPI_GTransform op(r_s, g, Standard_True);
+                if (!op.IsDone()) {
+                    rWarnings.push_back("general transform did not complete -- dropping child");
+                    return std::nullopt;
+                }
+                out.push_back(op.Shape());
+            }
+        } catch (const Standard_Failure& rErr) {
+            rWarnings.push_back(std::string("transform build threw (") + rErr.GetMessageString() +
+                                ") -- dropping child");
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+TopoDS_Shape ocsg_build_box(const CsgNode& rNode, std::vector<std::string>& rWarnings) {
+    const CsgValue* p_s = ocsg_param(rNode, "size");
+    if (p_s == nullptr)
+        p_s = ocsg_param(rNode, "#0");
+    std::optional<OcsgVec3> size;
+    if (p_s != nullptr) {
+        if (const auto scalar = p_s->AsNumber(); scalar.has_value() && std::isfinite(*scalar))
+            size = OcsgVec3{*scalar, *scalar, *scalar};
+        else
+            size = ocsg_vec3(p_s);
+    }
+    if (!size.has_value() || !((*size)[0] > 0.0 && (*size)[1] > 0.0 && (*size)[2] > 0.0)) {
+        rWarnings.push_back("cube with non-positive/unparseable size -- skipping");
+        return TopoDS_Shape();
+    }
+    const bool center = ocsg_bool(rNode, "center", false);
+    const OcsgVec3 lo = center ? OcsgVec3{-(*size)[0] * 0.5, -(*size)[1] * 0.5, -(*size)[2] * 0.5}
+                               : OcsgVec3{0.0, 0.0, 0.0};
+    const OcsgVec3 hi =
+        center ? OcsgVec3{(*size)[0] * 0.5, (*size)[1] * 0.5, (*size)[2] * 0.5} : *size;
+    return BRepPrimAPI_MakeBox(gp_Pnt(lo[0], lo[1], lo[2]), gp_Pnt(hi[0], hi[1], hi[2])).Shape();
+}
+
+TopoDS_Shape ocsg_build_sphere(const CsgNode& rNode, std::int32_t UseMaxFn,
+                               std::vector<std::string>& rWarnings) {
+    std::optional<double> r = ocsg_num(rNode, "r");
+    if (!r.has_value()) {
+        if (const auto d = ocsg_num(rNode, "d"))
+            r = *d * 0.5;
+    }
+    if (!r.has_value() || !(*r > 0.0)) {
+        rWarnings.push_back("sphere with unparseable radius -- skipping");
+        return TopoDS_Shape();
+    }
+    const std::int32_t n = csg_resolve_segments(*r, ocsg_num(rNode, "$fn"), ocsg_num(rNode, "$fa"),
+                                                ocsg_num(rNode, "$fs"));
+    if (n <= UseMaxFn) {
+        rWarnings.push_back("sphere(r=" + std::to_string(*r) + ", segments=" + std::to_string(n) +
+                            ") is faceted in OpenSCAD -- importing analytic");
+    }
+    return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), *r).Shape();
+}
+
+TopoDS_Shape ocsg_build_ngon_prism(const OcsgVec3& rBase, double Radius, std::int32_t Sides,
+                                   double Height) {
+    std::vector<gp_Pnt> pts;
+    pts.reserve(static_cast<std::size_t>(Sides));
+    for (std::int32_t i = 0; i < Sides; ++i) {
+        const double a = (kOcsgTwoPi * static_cast<double>(i)) / static_cast<double>(Sides);
+        pts.emplace_back(rBase[0] + Radius * std::cos(a), rBase[1] + Radius * std::sin(a),
+                         rBase[2]);
+    }
+    const TopoDS_Face face = ocsg_make_flat_face(pts);
+    if (face.IsNull())
+        return TopoDS_Shape();
+    return BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, Height), Standard_False, Standard_True)
+        .Shape();
+}
+
+TopoDS_Shape ocsg_build_cylinder(const CsgNode& rNode, std::int32_t UseMaxFn,
+                                 std::vector<std::string>& rWarnings) {
+    std::optional<double> h = ocsg_num(rNode, "h");
+    if (!h.has_value())
+        h = ocsg_num(rNode, "height");
+    if (!h.has_value() || !(*h > 0.0)) {
+        rWarnings.push_back("cylinder with unparseable height -- skipping");
+        return TopoDS_Shape();
+    }
+    std::optional<double> r1 = ocsg_num(rNode, "r1");
+    if (!r1.has_value()) {
+        if (const auto d1 = ocsg_num(rNode, "d1"))
+            r1 = *d1 * 0.5;
+    }
+    std::optional<double> r2 = ocsg_num(rNode, "r2");
+    if (!r2.has_value()) {
+        if (const auto d2 = ocsg_num(rNode, "d2"))
+            r2 = *d2 * 0.5;
+    }
+    std::optional<double> r = ocsg_num(rNode, "r");
+    if (!r.has_value()) {
+        if (const auto d = ocsg_num(rNode, "d"))
+            r = *d * 0.5;
+    }
+    if (r.has_value()) {
+        r1 = r;
+        r2 = r;
+    }
+    if (!r1.has_value() || !r2.has_value() || *r1 < 0.0 || *r2 < 0.0 || !(*r1 > 0.0 || *r2 > 0.0)) {
+        rWarnings.push_back("cylinder with unparseable radii -- skipping");
+        return TopoDS_Shape();
+    }
+    const bool center = ocsg_bool(rNode, "center", false);
+    const OcsgVec3 base{0.0, 0.0, center ? -(*h) * 0.5 : 0.0};
+    const gp_Ax2 ax2(gp_Pnt(base[0], base[1], base[2]), gp_Dir(0.0, 0.0, 1.0));
+    const double r_max = std::max(*r1, *r2);
+    const std::int32_t n = csg_resolve_segments(r_max, ocsg_num(rNode, "$fn"),
+                                                ocsg_num(rNode, "$fa"), ocsg_num(rNode, "$fs"));
+    if (*r1 == *r2 && n <= UseMaxFn)
+        return ocsg_build_ngon_prism(base, *r1, n, *h);
+    if (*r1 == *r2)
+        return BRepPrimAPI_MakeCylinder(ax2, *r1, *h).Shape();
+    if (n <= UseMaxFn) {
+        rWarnings.push_back("tapered cylinder with " + std::to_string(n) +
+                            " segments is faceted in OpenSCAD -- importing analytic frustum");
+    }
+    return BRepPrimAPI_MakeCone(ax2, *r1, *r2, *h).Shape();
+}
+
+std::optional<std::vector<OcsgVec2>> ocsg_profile_2d(const CsgNode& rNode,
+                                                     std::vector<std::string>& rWarnings) {
+    if (rNode.mName == "polygon") {
+        if (ocsg_param(rNode, "paths") != nullptr) {
+            rWarnings.push_back("polygon() with paths= (holes) is not supported -- skipping");
+            return std::nullopt;
+        }
+        const CsgValue* p_pts = ocsg_param(rNode, "points");
+        const auto* p_raw = p_pts != nullptr ? p_pts->AsVector() : nullptr;
+        if (p_raw == nullptr || p_raw->size() < 6 || (p_raw->size() % 2) != 0) {
+            rWarnings.push_back("polygon() with <3 points -- skipping");
+            return std::nullopt;
+        }
+        std::vector<OcsgVec2> out;
+        out.reserve(p_raw->size() / 2);
+        for (std::size_t i = 0; i + 1 < p_raw->size(); i += 2) {
+            if (!std::isfinite((*p_raw)[i]) || !std::isfinite((*p_raw)[i + 1])) {
+                rWarnings.push_back("polygon() with non-finite points -- skipping");
+                return std::nullopt;
+            }
+            out.push_back({(*p_raw)[i], (*p_raw)[i + 1]});
+        }
+        return out;
+    }
+    if (rNode.mName == "square") {
+        const CsgValue* p_s = ocsg_param(rNode, "size");
+        if (p_s == nullptr)
+            p_s = ocsg_param(rNode, "#0");
+        double w = 0.0, h = 0.0;
+        if (p_s != nullptr) {
+            if (const auto scalar = p_s->AsNumber(); scalar.has_value() && std::isfinite(*scalar)) {
+                w = *scalar;
+                h = *scalar;
+            } else if (const auto* p_vec = p_s->AsVector();
+                       p_vec != nullptr && p_vec->size() == 2) {
+                w = (*p_vec)[0];
+                h = (*p_vec)[1];
+            }
+        }
+        if (!(w > 0.0 && h > 0.0 && std::isfinite(w) && std::isfinite(h))) {
+            rWarnings.push_back("square() with non-positive/unparseable size -- skipping");
+            return std::nullopt;
+        }
+        const bool center = ocsg_bool(rNode, "center", false);
+        const double x0 = center ? -w * 0.5 : 0.0;
+        const double y0 = center ? -h * 0.5 : 0.0;
+        return std::vector<OcsgVec2>{{x0, y0}, {x0 + w, y0}, {x0 + w, y0 + h}, {x0, y0 + h}};
+    }
+    if (rNode.mName == "circle") {
+        std::optional<double> r = ocsg_num(rNode, "r");
+        if (!r.has_value()) {
+            if (const auto d = ocsg_num(rNode, "d"))
+                r = *d * 0.5;
+        }
+        if (!r.has_value() || !(*r > 0.0)) {
+            rWarnings.push_back("circle() with non-positive/unparseable radius -- skipping");
+            return std::nullopt;
+        }
+        const std::int32_t n = csg_resolve_segments(*r, ocsg_num(rNode, "$fn"),
+                                                    ocsg_num(rNode, "$fa"), ocsg_num(rNode, "$fs"));
+        std::vector<OcsgVec2> out;
+        out.reserve(static_cast<std::size_t>(n));
+        for (std::int32_t i = 0; i < n; ++i) {
+            const double a = (kOcsgTwoPi * static_cast<double>(i)) / static_cast<double>(n);
+            out.push_back({(*r) * std::cos(a), (*r) * std::sin(a)});
+        }
+        return out;
+    }
+    return std::nullopt;
+}
+
+const CsgNode* ocsg_extrude_child(const CsgNode& rNode, const char* pOp,
+                                  std::vector<std::string>& rWarnings) {
+    if (rNode.mChildren.size() != 1) {
+        rWarnings.push_back(std::string(pOp) + "() with " + std::to_string(rNode.mChildren.size()) +
+                            " children (expected 1 2D profile) -- skipping");
+        return nullptr;
+    }
+    const CsgNode* p_child = &rNode.mChildren[0];
+    while ((p_child->mName == "group" || p_child->mName == "color") &&
+           p_child->mChildren.size() == 1) {
+        p_child = &p_child->mChildren[0];
+    }
+    if (p_child->mName != "polygon" && p_child->mName != "square" && p_child->mName != "circle") {
+        rWarnings.push_back(std::string(pOp) + "() of " + p_child->mName +
+                            "() (only polygon/square/circle supported) -- skipping");
+        return nullptr;
+    }
+    return p_child;
+}
+
+bool ocsg_is_identity_scale(const CsgValue* pVal) {
+    if (pVal == nullptr || pVal->IsNull())
+        return true;
+    if (const auto s = pVal->AsNumber())
+        return *s == 1.0;
+    if (const auto* p_vec = pVal->AsVector()) {
+        return !p_vec->empty() &&
+               std::all_of(p_vec->begin(), p_vec->end(), [](double X) { return X == 1.0; });
+    }
+    return false;
+}
+
+TopoDS_Shape ocsg_build_linear_extrude(const CsgNode& rNode, std::vector<std::string>& rWarnings) {
+    const CsgNode* p_child = ocsg_extrude_child(rNode, "linear_extrude", rWarnings);
+    if (p_child == nullptr)
+        return TopoDS_Shape();
+    std::optional<double> h = ocsg_num(rNode, "height");
+    if (!h.has_value())
+        h = ocsg_num(rNode, "h");
+    if (!h.has_value() || !(*h > 0.0)) {
+        rWarnings.push_back("linear_extrude() with non-positive/unparseable height -- skipping");
+        return TopoDS_Shape();
+    }
+    if (const auto tw = ocsg_num(rNode, "twist"); tw.has_value() && *tw != 0.0) {
+        rWarnings.push_back("linear_extrude() with twist is not supported -- skipping");
+        return TopoDS_Shape();
+    }
+    if (!ocsg_is_identity_scale(ocsg_param(rNode, "scale"))) {
+        rWarnings.push_back(
+            "linear_extrude() with non-identity scale is not supported -- skipping");
+        return TopoDS_Shape();
+    }
+    const auto pts2d = ocsg_profile_2d(*p_child, rWarnings);
+    if (!pts2d.has_value())
+        return TopoDS_Shape();
+    std::vector<gp_Pnt> pts3d;
+    pts3d.reserve(pts2d->size());
+    for (const OcsgVec2& r_p : *pts2d)
+        pts3d.emplace_back(r_p[0], r_p[1], 0.0);
+    const TopoDS_Face face = ocsg_make_flat_face(pts3d);
+    if (face.IsNull()) {
+        rWarnings.push_back("linear_extrude() profile failed to face -- skipping");
+        return TopoDS_Shape();
+    }
+    TopoDS_Shape solid =
+        BRepPrimAPI_MakePrism(face, gp_Vec(0.0, 0.0, *h), Standard_False, Standard_True).Shape();
+    if (ocsg_bool(rNode, "center", false)) {
+        const auto moved =
+            ocsg_apply_matrix({solid}, ocsg_translate_mat({0.0, 0.0, -(*h) * 0.5}), rWarnings);
+        if (!moved.has_value() || moved->empty())
+            return TopoDS_Shape();
+        solid = (*moved)[0];
+    }
+    solid = ocsg_orient_positive(solid);
+    if (solid.IsNull())
+        rWarnings.push_back("linear_extrude() collapsed to zero volume -- skipping");
+    return solid;
+}
+
+TopoDS_Shape ocsg_build_rotate_extrude(const CsgNode& rNode, std::vector<std::string>& rWarnings) {
+    const CsgNode* p_child = ocsg_extrude_child(rNode, "rotate_extrude", rWarnings);
+    if (p_child == nullptr)
+        return TopoDS_Shape();
+    const double angle_deg = ocsg_num(rNode, "angle").value_or(360.0);
+    if (!std::isfinite(angle_deg) || angle_deg == 0.0) {
+        rWarnings.push_back("rotate_extrude() with non-finite/zero angle -- skipping");
+        return TopoDS_Shape();
+    }
+    const auto pts2d = ocsg_profile_2d(*p_child, rWarnings);
+    if (!pts2d.has_value())
+        return TopoDS_Shape();
+    // OpenSCAD maps profile (x, y) to (radius, height) = (x, 0, y) revolved about +Z.
+    std::vector<gp_Pnt> pts3d;
+    pts3d.reserve(pts2d->size());
+    for (const OcsgVec2& r_p : *pts2d)
+        pts3d.emplace_back(r_p[0], 0.0, r_p[1]);
+    const TopoDS_Face face = ocsg_make_flat_face(pts3d);
+    if (face.IsNull()) {
+        rWarnings.push_back("rotate_extrude() profile failed to face -- skipping");
+        return TopoDS_Shape();
+    }
+    const gp_Ax1 ax(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0));
+    TopoDS_Shape solid =
+        BRepPrimAPI_MakeRevol(face, ax, angle_deg * kOcsgDegToRad, Standard_False).Shape();
+    solid = ocsg_orient_positive(solid);
+    if (solid.IsNull())
+        rWarnings.push_back("rotate_extrude() collapsed to zero volume -- skipping");
+    return solid;
+}
+
+TopoDS_Shape ocsg_build_polyhedron(const CsgNode& rNode, std::vector<std::string>& rWarnings) {
+    const CsgValue* p_pts = ocsg_param(rNode, "points");
+    const auto* p_flat = p_pts != nullptr ? p_pts->AsVector() : nullptr;
+    if (p_flat == nullptr || p_flat->size() < 12 || (p_flat->size() % 3) != 0) {
+        rWarnings.push_back("polyhedron with <4 points -- skipping");
+        return TopoDS_Shape();
+    }
+    std::vector<gp_Pnt> pts;
+    pts.reserve(p_flat->size() / 3);
+    for (std::size_t i = 0; i + 2 < p_flat->size(); i += 3) {
+        const double x = (*p_flat)[i];
+        const double y = (*p_flat)[i + 1];
+        const double z = (*p_flat)[i + 2];
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+            rWarnings.push_back("polyhedron with non-finite points -- skipping");
+            return TopoDS_Shape();
+        }
+        pts.emplace_back(x, y, z);
+    }
+    if (rNode.mFaces.size() < 4) {
+        rWarnings.push_back("polyhedron with <4 faces -- skipping");
+        return TopoDS_Shape();
+    }
+    BRepBuilderAPI_Sewing sew(kOcsgSewTol, Standard_True, Standard_True, Standard_True,
+                              Standard_False);
+    const std::int64_t n_pts = static_cast<std::int64_t>(pts.size());
+    for (const auto& r_f : rNode.mFaces) {
+        if (r_f.size() < 3) {
+            rWarnings.push_back("polyhedron with degenerate face -- skipping");
+            return TopoDS_Shape();
+        }
+        for (std::int64_t idx : r_f) {
+            if (idx < 0 || idx >= n_pts) {
+                rWarnings.push_back("polyhedron with out-of-range face index -- skipping");
+                return TopoDS_Shape();
+            }
+        }
+        for (std::size_t i = 1; i + 1 < r_f.size(); ++i) {
+            const TopoDS_Face f = ocsg_make_flat_face({pts[static_cast<std::size_t>(r_f[0])],
+                                                       pts[static_cast<std::size_t>(r_f[i])],
+                                                       pts[static_cast<std::size_t>(r_f[i + 1])]});
+            if (f.IsNull()) {
+                rWarnings.push_back("polyhedron face failed to build -- skipping");
+                return TopoDS_Shape();
+            }
+            sew.Add(f);
+        }
+    }
+    sew.Perform();
+    if (sew.NbFreeEdges() > 0) {
+        rWarnings.push_back("polyhedron did not close (" + std::to_string(sew.NbFreeEdges()) +
+                            " free edges) -- skipping");
+        return TopoDS_Shape();
+    }
+    TopExp_Explorer exp(sew.SewedShape(), TopAbs_SHELL);
+    if (!exp.More()) {
+        rWarnings.push_back("polyhedron produced no shell -- skipping");
+        return TopoDS_Shape();
+    }
+    TopoDS_Solid solid = BRepBuilderAPI_MakeSolid(TopoDS::Shell(exp.Current())).Solid();
+    TopoDS_Shape oriented = ocsg_orient_positive(solid);
+    if (oriented.IsNull())
+        rWarnings.push_back("polyhedron collapsed to zero volume -- skipping");
+    return oriented;
+}
+
+TopoDS_Shape ocsg_boolean(int Kind, const TopoDS_Shape& rA, const TopoDS_Shape& rB) {
+    if (Kind == 0) {
+        BRepAlgoAPI_Fuse op(rA, rB);
+        return op.IsDone() ? op.Shape() : TopoDS_Shape();
+    }
+    if (Kind == 1) {
+        BRepAlgoAPI_Cut op(rA, rB);
+        return op.IsDone() ? op.Shape() : TopoDS_Shape();
+    }
+    BRepAlgoAPI_Common op(rA, rB);
+    return op.IsDone() ? op.Shape() : TopoDS_Shape();
+}
+
+std::vector<TopoDS_Shape> ocsg_eval(const CsgNode& rNode, std::int32_t UseMaxFn,
+                                    std::vector<std::string>& rWarnings) {
+    if (rNode.mModifier == '*') {
+        rWarnings.push_back("disabled (*" + rNode.mName + ") subtree -- skipping");
+        return {};
+    }
+    if (rNode.mModifier == '!') {
+        rWarnings.push_back("show-only (!" + rNode.mName +
+                            ") treated as transparent -- siblings are not hidden");
+    }
+
+    const std::string& r_name = rNode.mName;
+    if (r_name == "group" || r_name == "color" || r_name == "render") {
+        std::vector<TopoDS_Shape> out;
+        for (const CsgNode& r_c : rNode.mChildren) {
+            auto sub = ocsg_eval(r_c, UseMaxFn, rWarnings);
+            out.insert(out.end(), sub.begin(), sub.end());
+        }
+        return out;
+    }
+    if (r_name == "union" || r_name == "intersection") {
+        const int kind = (r_name == "union") ? 0 : 2;
+        std::vector<TopoDS_Shape> all;
+        for (const CsgNode& r_c : rNode.mChildren) {
+            auto sub = ocsg_eval(r_c, UseMaxFn, rWarnings);
+            all.insert(all.end(), sub.begin(), sub.end());
+        }
+        if (all.empty()) {
+            rWarnings.push_back(r_name + "() -- every child was skipped, nothing to combine");
+            return {};
+        }
+        if (all.size() == 1)
+            return all;
+        TopoDS_Shape acc = all[0];
+        for (std::size_t i = 1; i < all.size(); ++i) {
+            TopoDS_Shape next = ocsg_boolean(kind, acc, all[i]);
+            if (next.IsNull()) {
+                rWarnings.push_back(r_name +
+                                    "() boolean did not complete -- keeping operands uncombined");
+                return all;
+            }
+            acc = next;
+        }
+        return {acc};
+    }
+    if (r_name == "difference") {
+        if (rNode.mChildren.empty()) {
+            rWarnings.push_back("difference() with no children -- skipping");
+            return {};
+        }
+        auto first = ocsg_eval(rNode.mChildren[0], UseMaxFn, rWarnings);
+        std::vector<TopoDS_Shape> rest;
+        for (std::size_t i = 1; i < rNode.mChildren.size(); ++i) {
+            auto sub = ocsg_eval(rNode.mChildren[i], UseMaxFn, rWarnings);
+            rest.insert(rest.end(), sub.begin(), sub.end());
+        }
+        if (first.empty()) {
+            rWarnings.push_back("difference() base child was skipped -- skipping");
+            return {};
+        }
+        if (rest.empty())
+            return first;
+        TopoDS_Shape acc = first.size() == 1 ? first[0] : TopoDS_Shape(ocsg_compound(first));
+        for (const TopoDS_Shape& r_tool : rest) {
+            TopoDS_Shape next = ocsg_boolean(1, acc, r_tool);
+            if (next.IsNull()) {
+                rWarnings.push_back("difference() boolean did not complete -- keeping base");
+                return {acc};
+            }
+            acc = next;
+        }
+        return {acc};
+    }
+    if (r_name == "multmatrix" || r_name == "translate" || r_name == "scale" ||
+        r_name == "mirror" || r_name == "rotate") {
+        std::vector<TopoDS_Shape> kids;
+        for (const CsgNode& r_c : rNode.mChildren) {
+            auto sub = ocsg_eval(r_c, UseMaxFn, rWarnings);
+            kids.insert(kids.end(), sub.begin(), sub.end());
+        }
+        if (kids.empty())
+            return {};
+        std::optional<OcsgMat4> mat;
+        if (r_name == "multmatrix") {
+            const CsgValue* p_m = ocsg_param(rNode, "m");
+            if (p_m == nullptr)
+                p_m = ocsg_param(rNode, "#0");
+            const auto* p_vec = p_m != nullptr ? p_m->AsVector() : nullptr;
+            if (p_vec != nullptr && p_vec->size() == 16 &&
+                std::all_of(p_vec->begin(), p_vec->end(),
+                            [](double X) { return std::isfinite(X); })) {
+                OcsgMat4 m{};
+                std::copy(p_vec->begin(), p_vec->end(), m.begin());
+                mat = m;
+            }
+        } else if (r_name == "translate") {
+            const CsgValue* p_v = ocsg_param(rNode, "v");
+            if (p_v == nullptr)
+                p_v = ocsg_param(rNode, "#0");
+            if (const auto v = ocsg_vec3(p_v))
+                mat = ocsg_translate_mat(*v);
+        } else if (r_name == "scale") {
+            const CsgValue* p_v = ocsg_param(rNode, "v");
+            if (p_v == nullptr)
+                p_v = ocsg_param(rNode, "#0");
+            if (p_v != nullptr) {
+                if (const auto s = p_v->AsNumber(); s.has_value() && std::isfinite(*s))
+                    mat = ocsg_scale_mat({*s, *s, *s});
+                else if (const auto v = ocsg_vec3(p_v))
+                    mat = ocsg_scale_mat(*v);
+            }
+        } else if (r_name == "mirror") {
+            const CsgValue* p_v = ocsg_param(rNode, "v");
+            if (p_v == nullptr)
+                p_v = ocsg_param(rNode, "#0");
+            if (p_v == nullptr)
+                p_v = ocsg_param(rNode, "vec");
+            if (const auto v = ocsg_vec3(p_v)) {
+                if ((*v)[0] * (*v)[0] + (*v)[1] * (*v)[1] + (*v)[2] * (*v)[2] > 0.0)
+                    mat = ocsg_mirror_mat(*v);
+            }
+        } else if (r_name == "rotate") {
+            mat = ocsg_rotate_mat(rNode);
+        }
+        if (!mat.has_value()) {
+            rWarnings.push_back(r_name + " with unparseable parameters -- dropping children");
+            return {};
+        }
+        auto moved = ocsg_apply_matrix(kids, *mat, rWarnings);
+        return moved.has_value() ? std::move(*moved) : std::vector<TopoDS_Shape>{};
+    }
+
+    TopoDS_Shape leaf;
+    if (r_name == "cube")
+        leaf = ocsg_build_box(rNode, rWarnings);
+    else if (r_name == "sphere")
+        leaf = ocsg_build_sphere(rNode, UseMaxFn, rWarnings);
+    else if (r_name == "cylinder")
+        leaf = ocsg_build_cylinder(rNode, UseMaxFn, rWarnings);
+    else if (r_name == "polyhedron")
+        leaf = ocsg_build_polyhedron(rNode, rWarnings);
+    else if (r_name == "linear_extrude")
+        leaf = ocsg_build_linear_extrude(rNode, rWarnings);
+    else if (r_name == "rotate_extrude")
+        leaf = ocsg_build_rotate_extrude(rNode, rWarnings);
+    else {
+        rWarnings.push_back(r_name + "() is not supported for B-rep import -- skipping");
+        return {};
+    }
+    if (leaf.IsNull())
+        return {};
+    return {leaf};
+}
+
+}  // namespace
+
+TopoDS_Shape occt_build_csg_shape(std::string_view rCsgText, std::int32_t UseMaxFn,
+                                  std::vector<std::string>& rWarnings) {
+    CsgParseResult parsed = parse_csg(rCsgText);
+    rWarnings.insert(rWarnings.end(), parsed.mWarnings.begin(), parsed.mWarnings.end());
+    std::vector<TopoDS_Shape> shapes;
+    for (const CsgNode& r_root : parsed.mRoots) {
+        auto built = ocsg_eval(r_root, UseMaxFn, rWarnings);
+        shapes.insert(shapes.end(), built.begin(), built.end());
+    }
+    if (shapes.empty())
+        throw ReadError("meshio++: openscad: no solid geometry could be built from .csg");
+    if (shapes.size() == 1)
+        return shapes[0];
+    return ocsg_compound(shapes);
+}
+
+}  // namespace meshioplusplus::detail
+
+#endif  // MESHIOPLUSPLUS_HAS_OCCT
+// ===== end src/cpp/providers/occt/occt_csg.cpp =====
 // ===== begin src/cpp/providers/occt/occt_provider.cpp =====
 #ifdef MESHIOPLUSPLUS_HAS_OCCT
 
@@ -358938,44 +360952,66 @@ namespace meshioplusplus {
 
 namespace {
 
-Mesh occt_read_shape(const std::string& rPath, bool Iges, BrepInfo& rInfo,
-                     const CadReadOptions& rOptions) {
-    const char* fmt = Iges ? "iges" : "step";
+void occt_check_read_options(const char* pFmt, const CadReadOptions& rOptions) {
     if (!std::isfinite(rOptions.mDeflection) || !(rOptions.mAngularDeflection > 0.0) ||
         !std::isfinite(rOptions.mAngularDeflection))
-        throw std::invalid_argument(std::string("meshio++: ") + fmt +
+        throw std::invalid_argument(std::string("meshio++: ") + pFmt +
                                     ": the deflection must be finite and the angular "
                                     "deflection positive");
     if (!std::isfinite(rOptions.mSewTolerance) || rOptions.mSewTolerance < 0.0)
-        throw std::invalid_argument(std::string("meshio++: ") + fmt +
+        throw std::invalid_argument(std::string("meshio++: ") + pFmt +
                                     ": the sewing tolerance must be finite and at least 0");
+}
+
+Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptions& rOptions) {
+    const bool heal = rOptions.mHeal || rOptions.mSewTolerance > 0.0;
+    detail::OcctHealReport report;
+    if (heal)
+        Shape = detail::occt_heal_shape(Shape, rOptions, report);
+    detail::OcctNurbs nurbs = detail::occt_nurbs(Shape);
+    if (heal) {
+        // The report joins the file's top-level members, `{"version_number":1}`.
+        std::string& r_extra = nurbs.mInfo.mExtra;
+        const std::size_t close = r_extra.rfind('}');
+        if (close == std::string::npos)
+            r_extra = "{\"heal\":" + report.ToJson() + "}";
+        else
+            r_extra.insert(close,
+                           std::string(close > 1 ? "," : "") + "\"heal\":" + report.ToJson());
+    }
+    Mesh mesh = detail::occt_tessellate(nurbs.mShape, nurbs.mInfo, rOptions.mDeflection,
+                                        rOptions.mAngularDeflection);
+    rInfo = std::move(nurbs.mInfo);
+    return mesh;
+}
+
+Mesh occt_read_shape(const std::string& rPath, bool Iges, BrepInfo& rInfo,
+                     const CadReadOptions& rOptions) {
+    const char* fmt = Iges ? "iges" : "step";
+    occt_check_read_options(fmt, rOptions);
     detail::LibraryLock lock;
     detail::OcctQuiet quiet;
     try {
         TopoDS_Shape shape = detail::occt_read_cad_file(rPath, Iges, fmt);
-        const bool heal = rOptions.mHeal || rOptions.mSewTolerance > 0.0;
-        detail::OcctHealReport report;
-        if (heal)
-            shape = detail::occt_heal_shape(shape, rOptions, report);
-        detail::OcctNurbs nurbs = detail::occt_nurbs(shape);
-        if (heal) {
-            // The report joins the file's top-level members, `{"version_number":1}`.
-            std::string& r_extra = nurbs.mInfo.mExtra;
-            const std::size_t close = r_extra.rfind('}');
-            if (close == std::string::npos)
-                r_extra = "{\"heal\":" + report.ToJson() + "}";
-            else
-                r_extra.insert(close,
-                               std::string(close > 1 ? "," : "") + "\"heal\":" + report.ToJson());
-        }
-        Mesh mesh = detail::occt_tessellate(nurbs.mShape, nurbs.mInfo, rOptions.mDeflection,
-                                            rOptions.mAngularDeflection);
-        rInfo = std::move(nurbs.mInfo);
-        return mesh;
+        return occt_finalize_shape(std::move(shape), rInfo, rOptions);
     } catch (const Standard_Failure& rErr) {
         // Never OpenCASCADE's own exception, which is no std::exception.
         throw ReadError(std::string("meshio++: ") + fmt + ": OpenCASCADE failed converting '" +
                         rPath + "': " + rErr.GetMessageString());
+    }
+}
+
+Mesh occt_read_csg(const std::string& rCsgText, std::int32_t UseMaxFn, BrepInfo& rInfo,
+                   const CadReadOptions& rOptions, std::vector<std::string>& rWarnings) {
+    occt_check_read_options("openscad", rOptions);
+    detail::LibraryLock lock;
+    detail::OcctQuiet quiet;
+    try {
+        TopoDS_Shape shape = detail::occt_build_csg_shape(rCsgText, UseMaxFn, rWarnings);
+        return occt_finalize_shape(std::move(shape), rInfo, rOptions);
+    } catch (const Standard_Failure& rErr) {
+        throw ReadError(std::string("meshio++: openscad: OpenCASCADE failed building CSG: ") +
+                        rErr.GetMessageString());
     }
 }
 
@@ -358997,6 +361033,7 @@ CadKernelProvider make_occt_provider() {
     };
     provider.mFitCad = detail::occt_fit_cad;
     provider.mCheckStep = detail::occt_check_step;
+    provider.mReadCsg = occt_read_csg;
     return provider;
 }
 

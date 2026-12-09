@@ -649,7 +649,7 @@ def write_one_step(template, index, count, time, mesh, file_format=None, **kwarg
 #: The values of the reader's Ghosts property, ``read``'s ``ghosts``.
 GHOST_POLICIES = ("keep", "drop")
 #: The formats the tessellation options reach (``step.read``, ``iges.read``).
-CAD_FORMATS = ("step", "iges")
+CAD_FORMATS = ("step", "iges", "openscad")
 _METADATA: dict = {}
 
 

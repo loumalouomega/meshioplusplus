@@ -76,6 +76,11 @@ struct CadKernelProvider {
     /// A STEP file read back and checked (unreleased); empty in a kernel
     /// without it.
     std::function<CadStepCheck(const std::string&)> mCheckStep;
+    /// OpenSCAD `.csg` text read into a `Mesh` and `BrepInfo` (ABI 49); throws
+    /// `ReadError` on a bad file.
+    std::function<Mesh(const std::string&, std::int32_t, BrepInfo&, const CadReadOptions&,
+                       std::vector<std::string>&)>
+        mReadCsg;
 };
 
 /// One closed region handed to a tetrahedral mesher: its points and its

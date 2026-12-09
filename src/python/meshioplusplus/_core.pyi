@@ -224,6 +224,8 @@ __all__: list[str] = [
     "iga_sample_brep",
     "iga_sample_nurbs",
     "iges_read",
+    "openscad_available",
+    "openscad_read",
     "interpolate",
     "ip_read",
     "ip_to_cells",
@@ -2116,6 +2118,20 @@ def iges_read(
     angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
     heal: bool = False,
     sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+) -> typing.Any: ...
+def openscad_available(binary: str = "") -> bool: ...
+def openscad_read(
+    path: str,
+    deflection: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
+    heal: bool = False,
+    sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    use_max_fn: typing.SupportsInt | typing.SupportsIndex = 16,
+    defines: list[tuple[str, str]] = ...,
+    backend: str = "",
+    library_paths: list[str] = ...,
+    binary: str = "",
+    timeout_ms: typing.SupportsInt | typing.SupportsIndex = 120000,
 ) -> typing.Any: ...
 def interpolate(
     source: typing.Any,

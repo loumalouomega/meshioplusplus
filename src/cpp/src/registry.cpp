@@ -103,6 +103,7 @@
 #include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/netgen.hpp"
 #include "meshioplusplus/formats/obj_off.hpp"
+#include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/formats/pcd.hpp"
 #include "meshioplusplus/formats/permas.hpp"
@@ -454,6 +455,10 @@ const std::vector<RegistryRow>& registry_rows() {
         // throws Unsupported naming the flag instead of "unknown format".
         {.mName = "iges",
          .mRead = [](const std::string& p) { return meshioplusplus::read_iges(p); }},
+        // OpenSCAD (.scad / .csg) reads through OpenCASCADE (and external
+        // openscad for .scad); registered either way for clear Unsupported errors.
+        {.mName = "openscad",
+         .mRead = [](const std::string& p) { return meshioplusplus::read_openscad(p); }},
         {.mName = "gmsh",
          .mRead = [](const std::string& path) { return meshioplusplus::read_gmsh(path); },
          .mWrite = [](const std::string& p,
@@ -1088,6 +1093,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".ply", "ply"},
         {".igs", "iges"},
         {".iges", "iges"},
+        {".scad", "openscad"},
+        {".csg", "openscad"},
         {".step", "step"},
         {".stl", "stl"},
         {".stp", "step"},

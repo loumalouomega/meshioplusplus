@@ -173,18 +173,31 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
             }
             const meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
             const bool healing = cad.mHeal || cad.mSewTolerance > 0.0;
-            if (healing && from != "step" && from != "iges")
-                throw std::invalid_argument("--heal/--sew-tolerance apply to STEP and IGES inputs");
-            if (to == "cad_json" && (from == "cad_json" || from == "step" || from == "iges")) {
+            if (healing && from != "step" && from != "iges" && from != "openscad")
+                throw std::invalid_argument(
+                    "--heal/--sew-tolerance apply to STEP, IGES and OpenSCAD inputs");
+            if (to == "cad_json" &&
+                (from == "cad_json" || from == "step" || from == "iges" || from == "openscad")) {
                 brep.emplace();
-                return from == "cad_json" ? meshioplusplus::read_cad_json(infile, *brep)
-                       : from == "step"   ? meshioplusplus::read_step(infile, *brep, cad)
-                                          : meshioplusplus::read_iges(infile, *brep, cad);
+                if (from == "cad_json")
+                    return meshioplusplus::read_cad_json(infile, *brep);
+                if (from == "step")
+                    return meshioplusplus::read_step(infile, *brep, cad);
+                if (from == "iges")
+                    return meshioplusplus::read_iges(infile, *brep, cad);
+                meshioplusplus::OpenScadReadOptions scad_opts;
+                scad_opts.mCad = cad;
+                return meshioplusplus::read_openscad(infile, *brep, scad_opts);
             }
             if (healing) {
                 meshioplusplus::BrepInfo info;
-                return from == "step" ? meshioplusplus::read_step(infile, info, cad)
-                                      : meshioplusplus::read_iges(infile, info, cad);
+                if (from == "step")
+                    return meshioplusplus::read_step(infile, info, cad);
+                if (from == "iges")
+                    return meshioplusplus::read_iges(infile, info, cad);
+                meshioplusplus::OpenScadReadOptions scad_opts;
+                scad_opts.mCad = cad;
+                return meshioplusplus::read_openscad(infile, info, scad_opts);
             }
             return read_mesh_cli(infile, in_fmt, opts);
         }
