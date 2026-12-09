@@ -10354,9 +10354,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
         py::arg("path"), py::arg("deflection") = 0.0, py::arg("angular_deflection") = 0.5,
         py::arg("heal") = false, py::arg("sew_tolerance") = 0.0, py::arg("use_max_fn") = 16,
         py::arg("defines") = std::vector<std::pair<std::string, std::string>>{},
-        py::arg("backend") = std::string{},
-        py::arg("library_paths") = std::vector<std::string>{}, py::arg("binary") = std::string{},
-        py::arg("timeout_ms") = 120000);
+        py::arg("backend") = std::string{}, py::arg("library_paths") = std::vector<std::string>{},
+        py::arg("binary") = std::string{}, py::arg("timeout_ms") = 120000);
 
     m.def(
         "openscad_available",
