@@ -14,5 +14,5 @@ ndarray = ["dep:ndarray"]
 vendored = ["meshioplusplus-sys/vendored"]
 
 [dependencies]
-meshioplusplus-sys = { version = "21.0.0", path = "../meshioplusplus-sys" }
+meshioplusplus-sys = { version = "21.0.1", path = "../meshioplusplus-sys" }
 ndarray = { version = "0.16", optional = true }

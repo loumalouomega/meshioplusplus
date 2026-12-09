@@ -8,6 +8,13 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 **Keep this file current: add an entry in the same change as every version bump.** See the
 "Version bumps" section of `AGENTS.md`.
 
+## v21.0.1 (2026-12-09)
+
+A bugfix release; no API or ABI change.
+
+- **Fixed:** the `wheels` workflow no longer selects `cp313t-*` (free-threaded 3.13): cibuildwheel 4.x rejects it, which failed every platform's `Build wheels` step for the v21.0.0 release run; `cp314t-*` remains.
+- **Fixed (CI):** the Clang-Tidy full report no longer counts `bindings/c/` pointer-parameter naming (exempted by `bindings/c/.clang-tidy`, which the report's explicit `--config` bypassed) and the `kCliVerbs` `NOLINT` is now a `NOLINTNEXTLINE`.
+
 ## v21.0.0 (2026-12-07)
 
 A major release (rolling the unreleased v20.2.0 work directly into v21.0.0): a new MIT-licensed **Rust binding** (`meshioplusplus-sys` + `meshioplusplus`) with a C-header parity guard across Julia, R and Rust; seven new formats (Fluent cases, 3MF, LAS, GIFTI, ADCIRC, `ugrid_nc`, PLOT3D) plus the Apache-2.0 OpenVDB `.vdb` provider add-on (`meshioplusplus-openvdb`), MFEM NC-patch NURBS, Fides VTX, ParaView Catalyst 2 / Ascent Blueprint runs, C++ `Result<T>` / `MeshView` / `MeshLike`, `merge_partitions`, smooth subdivision surfaces, physical units & CRS, surface booleans (`meshioplusplus-manifold`), cooperative cancellation, FVM quality, denoising, skeletons, geodesics, FFD/RBF deformation, high-order evaluation, spectral descriptors, transfer operators, and major performance, quality and code-cleaning passes. **C++ ABI 48** ([ABI](doc/abi.md)): rebuild C++ consumers against the new headers; the C API option structs stay backwards-compatible via reserved tails. See the **Breaking:** entries below for part-based Abaqus region names, Exodus QA records, and MCP/WASM signature updates.
