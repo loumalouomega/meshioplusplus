@@ -3079,7 +3079,7 @@ def test_heal_on_cad_reads(tmp_path):
         str(step), str(surface), 20.0, heal=True, sew_tolerance=1e-3
     )
     assert report["num_points"] > 0
-    with pytest.raises(ValueError, match="STEP and IGES"):
+    with pytest.raises(ValueError, match="STEP, IGES and OpenSCAD"):
         _tools.tool_convert(str(surface), str(tmp_path / "x.vtk"), heal=True)
 
 

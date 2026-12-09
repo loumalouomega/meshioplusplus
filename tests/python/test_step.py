@@ -405,5 +405,5 @@ def test_heal_sews_a_duplicated_shared_edge(tmp_path):
     from meshioplusplus.step import _read_healed
 
     assert _open_edges(_read_healed(path, None, True, 0.0)) == 6
-    with pytest.raises(ValueError, match="STEP and IGES"):
+    with pytest.raises(ValueError, match="STEP, IGES and OpenSCAD"):
         _read_healed(tmp_path / "x.vtu", None, True, 0.0)
