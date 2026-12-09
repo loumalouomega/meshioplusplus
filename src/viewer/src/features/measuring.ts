@@ -54,6 +54,10 @@ interface Fitted {
     tolerance: number;
 }
 
+function esc(v: unknown): string {
+    return String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 function fmt(v: number | null | undefined, digits = 5): string {
     if (v === null || v === undefined || !Number.isFinite(v)) return '–';
     return String(Number(v.toPrecision(digits)));
@@ -156,16 +160,16 @@ export function initMeasuring(opts: MeasuringOptions): MeasuringController {
         );
         if (view?.kind === 'deviation') {
             resultBox.innerHTML = [
-                `<div><span>Deviation from</span><b>${view.feature}</b></div>`,
+                `<div><span>Deviation from</span><b>${esc(view.feature)}</b></div>`,
                 `<div><span>Within ± ${fmt(view.tolerance)}</span><b>${fmt(100 * (view.shareWithin ?? NaN), 4)} %</b></div>`,
                 `<div><span>RMS</span><b>${fmt(view.rms, 3)}</b></div>`,
                 `<div><span>Min / max</span><b>${fmt(view.min, 3)} / ${fmt(view.max, 3)}</b></div>`,
             ].join('');
         } else if (view?.kind === 'thickness') {
             resultBox.innerHTML = [
-                `<div><span>Thickness</span><b>${view.method}</b></div>`,
+                `<div><span>Thickness</span><b>${esc(view.method)}</b></div>`,
                 `<div><span>Min / mean</span><b>${fmt(view.min, 4)} / ${fmt(view.mean, 4)}</b></div>`,
-                `<div><span>Missed</span><b>${view.missed ?? '–'}</b></div>`,
+                `<div><span>Missed</span><b>${esc(view.missed ?? '–')}</b></div>`,
             ].join('');
         } else {
             resultBox.innerHTML = '';

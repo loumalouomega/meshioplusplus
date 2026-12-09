@@ -1,0 +1,6 @@
+# Generated, minified viewer bundle: it is rebuilt from src/viewer (whose own
+# sources are still analysed), and its flagged code comes from bundled
+# third-party dependencies, so findings in it cannot be fixed in place.
+name: meshio++ CodeQL config
+paths-ignore:
+  - src/python/meshioplusplus/_viewer_assets/**

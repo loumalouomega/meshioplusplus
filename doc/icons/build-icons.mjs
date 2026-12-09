@@ -37,8 +37,13 @@ export function postProcess(svg) {
     let out = svg
         // dvisvgm writes a single-quoted prolog and a provenance comment.
         .replace(/^<\?xml[^>]*\?>\s*/, '')
-        .replace(/<!--[^]*?-->\s*/g, '')
         .trim();
+
+    // Strip comments repeatedly: one pass can leave a new `<!--` behind.
+    for (let prev = null; prev !== out; ) {
+        prev = out;
+        out = out.replace(/<!--[^]*?-->\s*/g, '');
+    }
 
     // Drop the fixed size (dvisvgm emits pt), keeping viewBox so CSS controls
     // the rendered size. Attributes may be single- or double-quoted.
