@@ -1052,6 +1052,8 @@ def roadmap_map():
                 ("vector<bool> race guard", "S"),
                 ("metamorphic property suite", "M"),
                 ("cross-ISA float parity", "S"),
+                ("mesh-backend digest parity", "M"),
+                ("warnings contract table", "M"),
             ],
             [(6, 7)],
         ),
@@ -1075,6 +1077,8 @@ def roadmap_map():
                 ("Arrow C Data Interface", "M"),
                 ("multiscale ML graph", "M"),
                 ("3D Tiles (design first)", "L"),
+                ("pipeline JSON Schema", "S"),
+                ("PyVista · meshio round trip", "M"),
             ],
             [(3, 4), (6, 7), (7, 8), (14, 15)],
         ),
@@ -1093,6 +1097,7 @@ def roadmap_map():
                 ("reader CSR: Foam · Tec · Nas", "M"),
                 ("tile-binned SSAA render", "M"),
                 ("CI allocation ratchet gate", "S"),
+                ("chunked parse: 6 ASCII readers", "M"),
             ],
             [(3, 4), (9, 10), (10, 11)],
         ),
@@ -1110,6 +1115,7 @@ def roadmap_map():
             "§12 provenance · limits",
             [
                 ("per-reader resource audit", "M"),
+                ("checksummed remote cache", "M"),
             ],
             [],
         ),
@@ -1141,8 +1147,8 @@ def roadmap_map():
         (
             "§15 math on meshes",
             [
-                ("render on the timed tracer", "S"),
-                ("vortex criteria · WSS", "M"),
+                ("render tracer: close or unify", "S"),
+                ("Δ · enstrophy · wall shear", "M"),
                 ("streaming POD · DMD series", "M"),
                 ("vector-field topology", "M"),
                 ("SPR + Hessian error metric", "M"),
@@ -1153,7 +1159,7 @@ def roadmap_map():
         (
             "§16 curved · hex · swept",
             [
-                ("untangle_curved (design first)", "L"),
+                ("3-D curved untangle (design first)", "L"),
                 ("3-D rail sweep · multi-loft", "M"),
                 ("sweep_hex (design first)", "L"),
                 ("quad cleanup · hex pillow", "M"),
