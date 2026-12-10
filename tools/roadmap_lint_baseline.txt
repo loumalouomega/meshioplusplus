@@ -1,0 +1,2 @@
+# Open roadmap items that still lack a State today, Steps or Done when block.
+# tools/check_roadmap.py fails when a listed item is complete, so this file only shrinks.
