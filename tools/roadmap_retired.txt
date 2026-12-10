@@ -1,0 +1,21 @@
+# Numbers of closed roadmap sections and items: a heading or label in doc/roadmap.md may not take one.
+# A new section or item takes the next free number (tools/check_roadmap.py).
+6
+8
+9
+10
+11
+2.1.2
+2.3.5.4
+2.3.6.1
+2.3.6.2
+2.3.7.3
+2.3.9.9
+2.4.6
+2.4.6.1
+2.4.6.2
+2.4.6.3
+2.4.9.1
+2.4.9.2
+3.24.2
+4.2
