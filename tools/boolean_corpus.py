@@ -163,8 +163,18 @@ def run(args):
         for pair in pairs(ids, manifest["pairs"]["seed"]):
             a = mio.read(dest / f"{pair['a']}.stl")
             b = mio.read(dest / f"{pair['b']}.stl")
-            tri_a = np.vstack([c.data for c in a.cells if c.type == "triangle"])
-            tri_b = np.vstack([c.data for c in b.cells if c.type == "triangle"])
+            tris = [[c.data for c in m.cells if c.type == "triangle"] for m in (a, b)]
+            if not all(tris):
+                # An empty or degenerate sample file has no facets: not a harness
+                # failure, so skip the pair instead of crashing the whole run.
+                empty = [n for n, t in zip((pair["a"], pair["b"]), tris) if not t]
+                print(
+                    f"boolean_corpus: skipping {pair['case']}: no triangles in "
+                    f"model(s) {sorted(set(empty))}",
+                    file=sys.stderr,
+                )
+                continue
+            tri_a, tri_b = (np.vstack(t) for t in tris)
             ident = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
             pa = place(a.points, ident, [0.0, 0.0, 0.0], pair["unit"])
             pb = place(b.points, pair["rotation"], pair["shift"], pair["unit"])

@@ -13,6 +13,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 A bugfix release; no API or ABI change.
 
 - **Fixed:** the `wheels` workflow no longer selects `cp313t-*` (free-threaded 3.13): cibuildwheel 4.x rejects it, which failed every platform's `Build wheels` step for the v21.0.0 release run; `cp314t-*` remains.
+- **Fixed:** `MESHIOPLUSPLUS_HARDENING` no longer adds `-mbranch-protection=standard` on Apple platforms, where Apple clang rejects it for `arm64-apple-darwin`; this failed the macOS `Build wheels` step once the `cp313t` selector no longer stopped the build earlier.
 - **Fixed (CI):** the Clang-Tidy full report no longer counts `bindings/c/` pointer-parameter naming (exempted by `bindings/c/.clang-tidy`, which the report's explicit `--config` bypassed) and the `kCliVerbs` `NOLINT` is now a `NOLINTNEXTLINE`.
 
 ## v21.0.0 (2026-12-07)

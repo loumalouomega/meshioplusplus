@@ -1063,7 +1063,9 @@ function(meshioplusplus_target_hardening target)
     set(_h_copts -fstack-protector-strong)
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
       list(APPEND _h_copts -fcf-protection=full)
-    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" AND NOT APPLE)
+      # Apple clang rejects -mbranch-protection= for arm64-apple-darwin (it uses
+      # arm64e pointer authentication instead), which failed the macOS wheel build.
       list(APPEND _h_copts -mbranch-protection=standard)
     endif()
     # _FORTIFY_SOURCE requires optimization; skip on Debug / -O0 builds.
