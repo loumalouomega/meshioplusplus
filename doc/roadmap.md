@@ -538,6 +538,28 @@ On `x86_64`, `tools/bench_ops.sh --hash` guarantees bit-identical digests across
   - **3.27.2 Cross-runner digest comparison (`x86_64` vs `aarch64` vs `wasm32`).** Run `meshioplusplus_bench_ops --hash --tier S` on `ubuntu-24.04` (`x86_64`), `ubuntu-24.04-arm` (`aarch64`), `macos-14` (`arm64`), `windows-latest`, and Node `wasm32`, diffing every row's SHA-256 digest: classify operations into *ISA-bit-identical* (pure IEEE-754 `+,-,*,/,sqrt`, such as `refine`, `extract_surface`, `clean`, `subdivide`, `iga_sample`) and *libm-transcendental* (documenting maximum observed ULP difference in [benchmarks](./benchmarks.md#determinism-check)).
 - **Done when.** No unintended FMA contraction difference exists across Linux/macOS/Windows/WASM builds for pure-algebraic operations, and an `aarch64` determinism check runs in `.github/workflows/weekly_quality.yml`.
 
+### 3.28 Mesh-backend digest parity (`MESHIO`, `NATIVE`, `KRATOS`) {#mesh-backend-parity}
+
+Every operation is written against the uniform mesh API so that it runs under all three mesh backends, and the `ci.yml` matrix builds and runs the whole C++ suite once per backend. Nothing compares the *results* across them: `tools/bench_ops.sh` loops over the parallel backends and thread counts of one mesh backend (its `BACKENDS` and `THREADS` arguments), and a mesh-backend build is a separate configure (`-DMESHIOPLUSPLUS_MESH_BACKEND`). A backend whose container orders data differently, or whose scalar type differs, can pass its own tests and still return a different mesh. **M**
+
+- **State today.** The matrix legs `{ mesh: NATIVE, parallel: OPENMP }` and `{ mesh: KRATOS, parallel: OPENMP }` of the `cpp-tests` job in `.github/workflows/ci.yml` run `ctest` per backend; `tests/cpp/test_native_backend.cpp`, `test_kratos_backend.cpp` and `test_kratos_bridge.cpp` test the backends themselves. `src/cpp/benchmark/bench_ops.cpp` writes one SHA-256 digest per row (`--hash`); the digests of `MESHIO` and the other two backends have never been diffed.
+- **Steps.**
+  - **3.28.1 A mesh-backend loop in the script.** Let `tools/bench_ops.sh` take `MESH_BACKENDS="MESHIO NATIVE KRATOS"`, configuring one tree per backend (`build/bench-ops-<mesh>-<parallel>`), writing a `mesh_backend` column and diffing every row's digest against the `MESHIO` run, as `BASELINE` already does for a file.
+  - **3.28.2 Classify the differences.** Run tier S once and sort each differing row into a defect (fix it in the operation), an input-ordering difference of the backend (document it in [mesh backends](./cpp_backends.md)), or a row whose digest depends on a container's iteration order (make the digest canonical).
+  - **3.28.3 A scheduled job.** A `mesh-backends` job in `.github/workflows/weekly_quality.yml` running 3.28.1 on tier S and failing on a new difference.
+- **Done when.** `tools/bench_ops.sh … --hash` with the three mesh backends exits 0 on tier S, or every remaining difference is a documented row of [mesh backends](./cpp_backends.md) with its cause.
+
+### 3.29 A warnings contract: every warning is documented and reachable {#warnings-contract}
+
+Operations report problems as strings: 107 `mWarnings.push_back` and 12 `rWarnings.push_back` calls under `src/cpp/src`, 44 `warnings.warn` calls in the Python package, and `log::warn` calls in the readers. Tests assert some of them by substring (`tests/python/test_pipeline.py` checks `"section is empty"` and `"Lenient"`). No list says which exist, and a warning whose condition a refactor removed is never noticed, because nothing fails when it stops firing. **M**
+
+- **State today.** No `doc/warnings.md` and no generator. The warnings of an operation are documented, when at all, in its own page.
+- **Steps.**
+  - **3.29.1 Extract.** `tools/gen_warning_table.py` greps the literal text of every `mWarnings`/`rWarnings` push, `log::warn` and `warnings.warn` (the literal up to its first format placeholder) and writes `doc/warnings.md`, one row per warning: the source file, the operation or format, and the test that fires it.
+  - **3.29.2 Fire each one.** For each row, a test that triggers it and asserts the text; the first run lists the untested warnings in `tools/warnings_baseline.txt`, and the file only shrinks (the pattern of `tools/tidy/`).
+  - **3.29.3 Guard.** `tests/python/test_warnings_contract.py` regenerates the table in memory and fails when a warning is missing from `doc/warnings.md` or from the baseline, or when a baseline entry has gained a test.
+- **Done when.** `python tools/gen_warning_table.py --check` and `pytest tests/python/test_warnings_contract.py` pass, and the baseline lists only warnings no fixture reaches yet.
+
 ---
 
 ## 4. Ecosystem reach {#ecosystem-reach}
@@ -797,6 +819,28 @@ Even with 4 GB 32-bit WASM or 5.13's `wasm64`, rendering a 5 × 10⁷-triangle L
   - **4.22.4 Validate.** Run `3d-tiles-validator` on the output of a 10⁶-triangle surface in CI.
 - **Done when.** `meshioplusplus tile` converts a 2 × 10⁷-triangle surface into a 3D Tiles 1.1 directory that passes `3d-tiles-validator`† and renders first-frame overview in `src/viewer/` in < 400 ms while keeping browser JS+GPU memory under 512 MB during zoom-to-leaf inspection.
 
+### 4.23 A JSON Schema of the pipeline file {#pipeline-json-schema}
+
+A pipeline is a JSON document of steps ([pipeline](./pipeline.md)), and both engines accept it. Editors, workflow tools and other languages' validators cannot check one before running it: the step names and each key's kind and default live in `tools/pipeline_steps.json` and in the two generated tables, with no schema an external tool can load. **S**
+
+- **State today.** `tools/pipeline_steps.json` holds every step with each key's kind and default, `tools/gen_pipeline_table.py` writes both engines' tables from it, and `tests/python/test_pipeline_spec.py` checks the two engines against it. Nothing exports a JSON Schema or an OpenAPI description.
+- **Steps.**
+  - **4.23.1 Generate the schema.** Extend `tools/gen_pipeline_table.py` to write `doc/public/pipeline.schema.json` (draft 2020-12): a `steps` array whose items are a `oneOf` over the step names, each with its keys typed by kind and carrying the spec's default.
+  - **4.23.2 Check it.** A test that every step of `tests/python/test_pipeline.py`'s examples validates against the schema (with `jsonschema`, gated) and that a misspelled key fails; `gen_pipeline_table.py --check` fails when the file is stale.
+  - **4.23.3 Publish.** Link it from [pipeline](./pipeline.md) and, if 4.4.2's tool-schema file lands, generate both from the one spec.
+- **Done when.** `jsonschema` validates the examples of `doc/pipeline.md` against `pipeline.schema.json` and rejects an unknown step name.
+
+### 4.24 A round-trip matrix for PyVista and upstream meshio {#interop-roundtrip-matrix}
+
+`to_pyvista` and `from_pyvista` (`_interop.py`) have tests (`tests/python/test_interop.py`), but no test sweeps the cell types and data kinds the [conformance matrix](./conformance.md) lists, and there is no bridge to upstream `meshio`'s own `Mesh`, the object a migrating user already holds. **S–M**
+
+- **State today.** `_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh` and the table bridges; `grep -n "import meshio" tests/python/*.py` finds no use of upstream meshio.
+- **Steps.**
+  - **4.24.1 A PyVista sweep.** For every cell type PyVista can hold, build a one-cell mesh with point and cell data, round-trip it through `to_pyvista` and `from_pyvista` and compare; the types that cannot round trip are a table in [interop](./interop.md) with the reason.
+  - **4.24.2 A meshio bridge.** `to_meshio(mesh)` and `from_meshio(m)` over upstream's `points`, `cells` and `point_data`/`cell_data` dictionaries, a pure payload function tested without `meshio`, a gated test with it, and a `meshio` extra.
+  - **4.24.3 The badge.** Generate the supported-types table of 4.24.1 into [interop](./interop.md) and let the README link it; nothing in the README is typed by hand.
+- **Done when.** `pytest tests/python/test_interop.py -k roundtrip` runs the sweep and the gated `meshio` test passes in the `interop` CI job.
+
 ---
 
 ## 5. Performance {#performance}
@@ -961,6 +1005,17 @@ After 5.29 removes the allocation and redundant-quality bottlenecks on `SEQ`, `o
   - **5.37.2 Drop `--advisory` in `.github/workflows/ci.yml`** and document the re-recording policy beside the instruction gate in `AGENTS.md` and [benchmarks](./benchmarks.md#instruction-count-gate).
 - **Done when.** `.github/workflows/ci.yml` fails a test PR that introduces an unreserved `push_back` loop in a tier-S row, and `tools/bench_allocs.py --check benchmark/allocs_S.csv` passes green on `master`.
 
+### 5.38 Chunked parallel number parsing for the remaining large ASCII readers {#perf-ascii-chunked}
+
+`detail/chunked_parse.hpp` (roadmap 5.7.2, closed) parses blank-separated numbers in parallel and `detail/file_source.hpp` memory-maps the file; `gmsh.cpp`, `vtk_read.cpp`, `vtk_xml.cpp`, `medit.cpp` and `stl.cpp` use them. The other large ASCII readers still parse serially: `obj.cpp`, `ply.cpp`, `off.cpp`, `su2.cpp`, `tecplot.cpp` and `ensight.cpp`. Whether each gains is unmeasured. **S–M, measure first**
+
+- **State today.** `grep -ln chunked_parse src/cpp/src/formats/*.cpp src/cpp/src/detail/*.cpp` lists the five above and `vtk_xml.cpp`; `read_row(op, format, ext, mesh)` in `src/cpp/benchmark/bench_ops.cpp` times a reader per format.
+- **Steps.**
+  - **5.38.1 Measure.** Record the tier-L read time and the share spent in number parsing (`perf record` or the instruction counts of `tools/bench_instructions.py`) for the six readers.
+  - **5.38.2 Adopt where it pays.** Call `parse_tokens` first in each reader whose number runs are long (OBJ's `v` lines are not a run of blank-separated numbers, so its gain may be nil; PLY ASCII and OFF are), keeping the serial loop as the fallback, so values and errors do not change.
+  - **5.38.3 Check.** `tools/bench_ops.sh … --hash` digests unchanged across backends and thread counts, and the reader fuzz regressions replayed.
+- **Done when.** Each adopting reader reads a tier-L file at least 1.5 times faster on 4 threads with equal digests, and each reader that was measured and not changed is listed here with its number.
+
 ---
 
 ## 7. SonarCloud findings {#sonarcloud-findings}
@@ -988,6 +1043,17 @@ After 5.29 removes the allocation and redundant-quality bottlenecks on `SEQ`, `o
   - **12.4.2 XML and HDF5 external-reference lockdown.** Audit every `pugi::xml_document::load_*` call to confirm `pugi::parse_minimal` / `parse_default` never expands external DTD entities or deep recursive entity chains, and configure `detail::h5::open_file` / dataset access property lists (`detail/hdf5_util.hpp`) to refuse unresolved external file links (`H5L_TYPE_EXTERNAL` traversal outside the parent directory) and unbounded HDF5 virtual-dataset (`H5D_VIRTUAL`) mappings by default (`ReadError` naming the external target).
   - **12.4.3 Per-reader matrix and regression corpus.** Publish a complete 84-row audit table in [fuzzing](./fuzzing.md) (`Format | Header count cap | Single-alloc cap | Decompression-ratio cap | XML entity cap | External-link refusal`), patch any reader or Python twin with an unguarded `resize`/`reserve`, commit one minimized bomb/overflow seed per codec family under `tests/fuzz/regressions/`, and cross-check `mcp/_tools.py` (`_resolve`, `tempfile.NamedTemporaryFile` `0o600` permissions inside `_ROOT`) against 4.9.
 - **Done when.** Every row and column of the [fuzzing](./fuzzing.md) resource-limit table is filled and verified by `tests/cpp/test_reader_resource_limits.cpp` and `tests/python/test_reader_resource_limits.py` (testing a 1000:1 zlib/zstd/zip bomb and an external-link `.h5` across every codec- and HDF5-bearing reader under a 64 MB RLIMIT/cap with `ReadError` in both engines).
+
+### 12.5 A checksummed read cache for remote URLs {#remote-read-cache}
+
+`read` accepts fsspec URLs (`src/python/meshioplusplus/_remote.py`), and a chained `simplecache::https://…` URL keeps a local copy. fsspec's cache is keyed on the URL only: a file that changed behind the same URL is served stale, and a truncated download is served as if it were whole. For a dataset read repeatedly in training or CI, the copy should be verified. **S–M**
+
+- **State today.** `_remote.py` resolves URLs and documents the `simplecache::` chain; `grep -n "sha\|hash\|checksum" src/python/meshioplusplus/_remote.py` finds nothing. The dataset manifests ([datasets](./datasets.md)) already carry file hashes.
+- **Steps.**
+  - **12.5.1 A cache layer.** `read(url, cache=dir)` stores the download under `<dir>/<sha256 of the bytes>` with a sidecar of the URL, `ETag`, `Last-Modified` and size, and revalidates with a conditional request.
+  - **12.5.2 Verify against a manifest.** When the URL belongs to a dataset manifest entry, compare the SHA-256 and raise a named error on a mismatch instead of reading.
+  - **12.5.3 Tests.** A local HTTP server fixture (`http.server` in a thread): a changed body is refetched, a truncated body is rejected, an unchanged one is served from the cache with no body transferred.
+- **Done when.** `pytest tests/python/test_remote_input.py -k cache` passes the three cases without network access, and [provenance](./provenance.md) records the hash of a remotely read file.
 
 ## 13. Educational animation with manim {#manim}
 
@@ -1453,6 +1519,9 @@ Recorded so they are not re-proposed as gaps. A decision is reopened when what i
 - **Terminal rendering stays software, dependency-free and core-only** — no GPU, no windowing stack, no new dependency and no audio library; it is a *preview*, not a replacement for Polyscope or vtk.js, and does not try to match their fidelity, lighting or picking. Python calls the core or raises by name (the [`remesh_volume`](./remesh_volume.md) precedent: a NumPy edge-function rasterizer would be slow and double the surface that has to stay byte-identical). Vector output is unchanged: SVG, TikZ and glTF keep the painter's algorithm and their byte-pinned twins, and their colormap tables are only ever extended. The interactive loop is not a library feature (raw mode, signals and the event loop live in the CLI layer; the library exposes frames and encoders, never a tty, and WASM and the C API carry frames and text only). `--follow` polls modification times and does not use inotify or kqueue. The soundtrack is generated, played by an external player and silent unless asked for, in CI and over SSH. See [terminal rendering](./tui.md#design-decisions).
 - **Remote reads stay in Python** (decided December 2026, formerly roadmap 12.2). URLs are read through the optional `fsspec` in Python ([formats](./formats.md#remote-files)); the native CLI, the C API and WebAssembly take local paths (and WebAssembly its virtual file system). An HTTP(S) range reader in the core would mean a vendored client, with its TLS stack, in every binary and a new line in the SBOM ([supply chain](#314-supply-chain)), and a network surface beside readers that are fuzzed as file parsers; the bundled HDF5 is built without the ROS3 driver, so the HDF5 formats would not gain from it either. A native-CLI user fetches the file first (`curl -O`, `aws s3 cp`) or runs the Python CLI. Reopen it for a consumer that cannot do either, such as a native service reading object storage without a local disk.
 - **`clice lint` as a second engine for `tools/tidy_report.py`** (decided December 2026, formerly roadmap 3.23). Measured on nine core/CLI/C-API translation units against Ubuntu 24.04's `clang-tidy` (LLVM 18.1.3): `clice v1.1.2026120610` (`1.0.0+g466d06b`) ran 4.25× faster (21.59 s vs 91.65 s on 2 workers), but its embedded newer LLVM/Clang emits different diagnostic wording, new `misc-*` checks (`misc-use-internal-linkage`) and a different `performance-*` set (17 vs 27 findings), so it cannot match `tools/tidy/*.json` or `tidy-diff` ([clice spike](./static_analysis.md#clice-spike)). Reopen when CI upgrades to the same LLVM major version `clice` embeds.
+
+- **zstd or lz4 filters in the HDF5 writers (December 2026).** The HDF5 writers (`detail/hdf5_util.cpp`) set DEFLATE with a level (`H5Pset_deflate`), the one compression filter HDF5 builds in. Zstandard and LZ4 are third-party filter plugins that every reader of the file must also have installed (ParaView and h5py without `hdf5plugin` do not), so a `.vtkhdf` or `.h5` written with one would stop opening where it opens today. The level of the DEFLATE filter is the tunable; zstd and lz4 stay where the format itself defines them ([codecs](./codecs.md): the VTK XML `compressor` and the Zarr v3 codec list). Reopen if the VTKHDF specification adds a standard filter.
+- **A wall-clock gate on `import meshioplusplus` (December 2026).** A timing threshold flakes on shared runners; `tests/python/test_import_footprint.py` instead lists the modules the import must not pull in (`rich`, `ssl`, `urllib.request`, `meshioplusplus._cli`), each measured once, and format subpackages already load on first use through `_format_table.py`. The cold import of the compiled `_core` is measured by the nanobind spike (4.17), not gated.
 
 ---
 
