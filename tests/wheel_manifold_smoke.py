@@ -9,7 +9,11 @@ from importlib import metadata
 import numpy as np
 
 import meshioplusplus as mp
-from meshioplusplus import _plugins
+
+# _core first, as in the other add-ons' smoke tests: on macOS the add-on leaves the
+# core's symbols to a flat-namespace lookup, so the core must already be loaded
+# when the add-on is imported (importing meshioplusplus alone loads it lazily).
+from meshioplusplus import _core, _plugins  # noqa: F401
 
 assert "manifold" in _plugins.load_plugins(), _plugins.plugin_errors()
 assert mp.has_boolean_provider(), "the add-on registered no boolean provider"
