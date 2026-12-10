@@ -74,7 +74,7 @@ Three files of Ansys' DPF example data hold records with both flags set; their l
 
 Sizes: **S** ≈ days, **M** ≈ two weeks, **L** ≈ a month or more, including tests, docs page and CLI wiring. They assume a new format reuses the shared components rather than growing its own: the card tokenizer (`detail/keyword_card.hpp`), the [node-ordering registry](./node_ordering.md), the Fortran record reader (`detail/fortran_records.hpp`) and the directory sniffing that sequence globs share.
 
-Link legend: unmarked links were opened or returned by a search while this section was written (September 2026); links marked † are quoted from memory and must be checked before relying on them. Vendor documentation portals move often — when a link is dead, search the document title.
+Link legend: unmarked links were opened or returned by a search while this section was written (September 2026; the specification index and its bibliographic entries were re-checked by search on 10 December 2026); links marked † are quoted from memory and must be checked before relying on them. Vendor documentation portals move often — when a link is dead, search the document title.
 
 ---
 
@@ -1420,12 +1420,12 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 ### Specification index
 
-Links unmarked below were verified via DOI/arXiv resolution; links marked † are quoted from memory and must be opened before relying on them (the legend of [format reach](#format-reach)).
+Entries unmarked below were checked against a search result for the title, authors and venue on 10 December 2026; entries marked † could not be opened or matched and must be checked before relying on them (the legend of [format reach](#format-reach)). Most hosts behind the † links are not reachable from the CI sandbox, so a reader with a browser closes the rest.
 
 | Topic | Where to read |
 | --- | --- |
 | meshio (upstream) | github.com/nschloe/meshio † |
-| VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org, *VTK file formats*, *VTKHDF file format*, and `vtkXMLPartitionedDataSetCollectionReader` † |
+| VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org: *VTK File Formats* (`design_documents/VTKFileFormats.html`) and *VTKHDF File Format* (`vtk_file_formats/vtkhdf_file_format/`, whose changelog adds `PartitionedDataSetCollection` in version 2.1); the class page of `vtkXMLPartitionedDataSetCollectionReader` was not opened † |
 | Gmsh MSH 2.2 and 4.1 | gmsh.info, *Gmsh file formats* † |
 | CGNS SIDS and MLL | cgns.github.io † |
 | Exodus, Nemesis, `exodiff` | SEACAS documentation (sandialabs.github.io/seacas-docs) † |
@@ -1454,24 +1454,24 @@ Links unmarked below were verified via DOI/arXiv resolution; links marked † ar
 | MSC 2020, ACM CCS | msc2020.org, dl.acm.org/ccs † |
 | Creative Commons BY 4.0 | creativecommons.org/licenses/by/4.0 † |
 | VTK mesh-aware math | Kitware's *Math on Meshes* (kitware.com/math-on-meshes); docs.vtk.org, `vtkmodules.numpy_interface.algorithms`, `vtkCellDerivatives`, `vtkMatrixMathFilter`, `vtkGradientFilter`, the CellGrid filters † |
-| Verdict quality metrics | Stimpson et al., *The Verdict Geometric Quality Library*, Sandia report SAND2007-1751 † |
-| Vortex criteria | Hunt, Wray and Moin 1988 (Q); Chong, Perry and Cantwell 1990 (Δ), *Phys. Fluids A* 2; Jeong and Hussain 1995 (λ2), *J. Fluid Mech.* 285 † |
+| Verdict quality metrics | Stimpson et al., *The Verdict Geometric Quality Library*, Sandia report SAND2007-1751 |
+| Vortex criteria | Hunt, Wray and Moin 1988 (Q); Chong, Perry and Cantwell 1990 (Δ), *Phys. Fluids A* 2; Jeong and Hussain 1995 (λ2), *J. Fluid Mech.* 285, `10.1017/S0022112095000462` |
 | POD and Dynamic Mode Decomposition | Jovanović, Schmid and Nichols 2014, *Sparsity-promoting dynamic mode decomposition*, *Phys. Fluids* 26, `10.1063/1.4863670` (`arXiv:1309.4165`); Erichson, Mathelin, Brunton and Kutz 2019, *Randomized Dynamic Mode Decomposition*, *SIAM J. Appl. Dyn. Syst.* 18(4), `10.1137/18M1215013` (`arXiv:1702.02912`) |
-| Superconvergent Patch Recovery (SPR) | Zienkiewicz and Zhu 1992, *The superconvergent patch recovery and a posteriori error estimates. Part 1: The recovery technique*, *Int. J. Numer. Methods Eng.* 33(7) † |
-| Multi-scale Physics-ML Mesh Graphs | Fortunato, Pfaff, Wirnsberger, Pritzel and Battaglia 2022, *MultiScale MeshGraphNets*, `arXiv:2210.00612`; Cao, Chai, Lou and Wang 2023, *Efficient Learning of Mesh-Based Physical Simulation with Bi-Stride Multi-Scale Graph Neural Network*, *ICML* † |
-| High-order curvilinear mesh untangling and accuracy | Toulorge, Geuzaine, Remacle and Lambrechts 2013, *Robust untangling of curvilinear meshes*, *J. Comput. Phys.* 254 †; Toulorge, Lambrechts and Remacle 2016, *Optimizing the geometrical accuracy of curvilinear meshes*, *J. Comput. Phys.* 310, `10.1016/j.jcp.2016.01.023` (`arXiv:1507.04052`); Gargallo-Peiró, Roca, Peraire and Sarrate 2015, *Optimization of a regularized distortion measure to generate curved high-order unstructured tetrahedral meshes*, *Int. J. Numer. Methods Eng.* 103 † |
+| Superconvergent Patch Recovery (SPR) | Zienkiewicz and Zhu 1992, *The superconvergent patch recovery and a posteriori error estimates. Part 1: The recovery technique*, *Int. J. Numer. Methods Eng.* 33(7), `10.1002/nme.1620330702` |
+| Multi-scale Physics-ML Mesh Graphs | Fortunato, Pfaff, Wirnsberger, Pritzel and Battaglia 2022, *MultiScale MeshGraphNets*, `arXiv:2210.00612`; Cao, Chai, Li and Jiang 2023, *Efficient Learning of Mesh-Based Physical Simulation with Bi-Stride Multi-Scale Graph Neural Network*, *ICML* (PMLR 202), `arXiv:2210.02573` |
+| High-order curvilinear mesh untangling and accuracy | Toulorge, Geuzaine, Remacle and Lambrechts 2013, *Robust untangling of curvilinear meshes*, *J. Comput. Phys.* 254, `10.1016/j.jcp.2013.07.022` (volume and pages not opened: †); Toulorge, Lambrechts and Remacle 2016, *Optimizing the geometrical accuracy of curvilinear meshes*, *J. Comput. Phys.* 310, `10.1016/j.jcp.2016.01.023` (`arXiv:1507.04052`); Gargallo-Peiró, Roca, Peraire and Sarrate 2015, *Optimization of a regularized distortion measure to generate curved high-order unstructured tetrahedral meshes*, *Int. J. Numer. Methods Eng.* 103 † |
 | Parallel-transport frames and swept hex meshing | Hanson and Ma 1995, *Parallel Transport Approach to Curve Framing*; Staten, Canann and Owen 1999, *BMSweep: Locating Interior Nodes During Sweeping*, *Eng. Comput.* 15; Mitchell 1996 / Shepherd and Johnson 2008 (hexahedral sheet pillowing) † |
-| Intrinsic triangulations | Sharp, Soliman and Crane 2019, *Navigating Intrinsic Triangulations*, *ACM Trans. Graph.* 38(5) † |
-| Screened Poisson and Ball-Pivoting surface reconstruction | Kazhdan and Hoppe 2013, *Screened Poisson Surface Reconstruction*, *ACM Trans. Graph.* 32(3) †; Bernardini, Mittleman, Rushmeier, Silva and Taubin 1999, *The Ball-Pivoting Algorithm for Surface Reconstruction*, *IEEE Trans. Vis. Comput. Graph.* 5(4) † |
+| Intrinsic triangulations | Sharp, Soliman and Crane 2019, *Navigating Intrinsic Triangulations*, *ACM Trans. Graph.* 38(4), article 55, `10.1145/3306346.3322979` |
+| Screened Poisson and Ball-Pivoting surface reconstruction | Kazhdan and Hoppe 2013, *Screened Poisson Surface Reconstruction*, *ACM Trans. Graph.* 32(3), `10.1145/2487228.2487237`; Bernardini, Mittleman, Rushmeier, Silva and Taubin 1999, *The Ball-Pivoting Algorithm for Surface Reconstruction*, *IEEE Trans. Vis. Comput. Graph.* 5(4), `10.1109/2945.817351` |
 | ARAP and cage-based mesh deformation | Sorkine and Alexa 2007, *As-Rigid-As-Possible Surface Modeling*, *SGP*; Chao, Pinkall, Sanan and Schröder 2010, *A Simple Geometric Model for Elastic Deformations*, *ACM Trans. Graph.* 29(4); Ju, Schaefer and Warren 2005, *Mean Value Coordinates for Closed Triangular Meshes*, *ACM Trans. Graph.* 24(3); Lipman, Levin and Cohen-Or 2008 (Green Coordinates) † |
-| Flip-free UV parameterization (SLIM) | Rabinovich, Poranne, Panozzo and Sorkine-Hornung 2017, *Scalable Locally Injective Mappings*, *ACM Trans. Graph.* 36(2) † |
+| Flip-free UV parameterization (SLIM) | Rabinovich, Poranne, Panozzo and Sorkine-Hornung 2017, *Scalable Locally Injective Mappings*, *ACM Trans. Graph.* 36(2), article 16 |
 | Aggressive tetrahedral improvement | Klingner and Shewchuk 2007, *Aggressive Tetrahedral Mesh Improvement*, *Proc. 16th Int. Meshing Roundtable*; Freitag and Ollivier-Gooch 1997, *Tetrahedral mesh improvement using swapping and smoothing*, *Int. J. Numer. Methods Eng.* 40 † |
 | Discrete exterior calculus, heat method | Desbrun, Hirani, Leok and Marsden, *Discrete Exterior Calculus* (`arXiv:math/0508341`) †; Crane, *Discrete Differential Geometry: An Applied Introduction* †; Crane, Weischedel and Wardetzky 2013 (heat method) † |
 | Bilateral / guided mesh denoising | Fleishman, Drori and Cohen-Or 2003 (*SIGGRAPH*); Sun et al. 2007 (*IEEE TVCG*); Zheng et al. 2011 (*IEEE TVCG*); Zhang et al. 2015 (*IEEE TVCG*) † |
 | Mean-curvature flow skeletonization | Au et al. 2008 (*SIGGRAPH*); Tagliasacchi et al. 2012 (*SGP*) † |
-| Exact geodesic paths and flip-based geodesics | Sharp and Crane 2020 (*SIGGRAPH Asia*, *You Can Find Geodesic Paths in Triangle Meshes by Just Flipping Edges*) † |
+| Exact geodesic paths and flip-based geodesics | Sharp and Crane 2020 (*ACM Trans. Graph.* 39(6), *SIGGRAPH Asia*, *You Can Find Geodesic Paths in Triangle Meshes by Just Flipping Edges*, `10.1145/3414685.3417839`) |
 | FFD and RBF mesh morphing | Sederberg and Parry 1986 (*SIGGRAPH*); de Boer, van der Schoot and Bijl 2007 (*Computers & Structures* 85) † |
-| Preconditioned LOBPCG | Knyazev 2001 (*SIAM J. Sci. Comput.* 23) † |
-| Spectral shape descriptors (HKS, WKS) | Sun, Ovsjanikov and Guibas 2009 (*SGP*); Aubry, Schlickewei and Cremers 2011 (*ICCV Workshops*) † |
-| Runge–Kutta step control | Dormand and Prince 1980, *J. Comput. Appl. Math.* 6 † |
+| Preconditioned LOBPCG | Knyazev 2001 (*SIAM J. Sci. Comput.* 23(2), `10.1137/S1064827500366124`) |
+| Spectral shape descriptors (HKS, WKS) | Sun, Ovsjanikov and Guibas 2009 (*SGP*); Aubry, Schlickewei and Cremers 2011 (*ICCV Workshops*) |
+| Runge–Kutta step control | Dormand and Prince 1980, *J. Comput. Appl. Math.* 6(1), `10.1016/0771-050X(80)90013-3` |
 
