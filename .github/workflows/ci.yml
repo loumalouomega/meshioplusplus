@@ -41,6 +41,9 @@ jobs:
         run: node doc/icons/check-icons.mjs
       - name: Diagrams are current, twinned and referenced
         run: python doc/diagrams/gen_diagrams.py --check
+      # The rules of doc/roadmap.md's "How this file works" (tools/check_roadmap.py).
+      - name: Roadmap follows its own rules
+        run: python tools/check_roadmap.py
       # Keeps MESHIOPLUSPLUS_ABI_VERSION honest: an installed header changed
       # since the last release tag, the ABI version did not, and doc/abi_reviews.md
       # records no additive review => red. Needs no build, hence the lint job.
