@@ -57,7 +57,7 @@ def load_list(path):
     if not path.exists():
         return set()
     out = set()
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.split("#", 1)[0].strip()
         if line:
             out.add(line)
@@ -93,7 +93,7 @@ def main(argv=None):
         help="print every open item missing a block",
     )
     args = ap.parse_args(argv)
-    text = Path(args.path).read_text()
+    text = Path(args.path).read_text(encoding="utf-8")
     lines = text.split("\n")
     problems = []
     retired = load_list(RETIRED)
