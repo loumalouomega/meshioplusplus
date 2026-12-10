@@ -24,7 +24,7 @@ def _load():
 
 def _lint(tmp_path, text, capsys):
     path = tmp_path / "roadmap.md"
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     status = _load().main([str(path)])
     return status, capsys.readouterr().out
 
