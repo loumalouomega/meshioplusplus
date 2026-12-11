@@ -12,6 +12,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 ## Unreleased
 
 - **Changed:** `interpolate` finds nearest source points and cell centroids with a flat KD-tree (`detail/point_kdtree.hpp`) instead of expanding bucket-grid shells, and its `cell_data` gather resolves source blocks once; results are unchanged (same lowest-id tie-break). No API or ABI change.
+- **Changed:** `conservative_interpolate` skips the exact clip for source simplices whose bounding box is disjoint from the target's, and reuses its candidate scratch; results are unchanged.
 
 ## v21.1.0 (2026-12-11)
 

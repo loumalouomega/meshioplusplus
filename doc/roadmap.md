@@ -920,13 +920,7 @@ At tier XL (10.37M tetrahedra), `interpolate_cells` takes **268.24 s** (+1.5 GB)
 
 `conservative_interpolate` is the #6 heaviest row in `benchmark/instructions_S.csv` (**3.13 G** instructions, **87.3 MB** requested across `11,594` allocations at tier S on 10,368 tets). **S–M**
 
-- **State today (verified in `src/cpp/src/operations/conservative_interpolate.cpp`).**
-  - Line 502 allocates `std::vector<std::int64_t> cand;` **inside** `parallel_for(ntgt, ...)` on every target simplex (`10,368` heap allocations at tier S), even though lines 284–291 already maintain `thread_local ConsClipScratch tScratch` for the clipper.
-  - Lines 512–518 run the full 3-D convex polytope clipper `cons_clip_tetra_tetra_volume` (4 half-space triangle clips, chord deduplication, tangent-basis construction, `std::atan2` per cap vertex, `std::sort`, and divergence volume) on **every** source simplex `s` sharing a coarse quantized `BucketTable` cell with `t` — without first testing whether the continuous bounding boxes of `s` and `t` overlap.
-  - Lines 112 & 119 (`cons_extract_simplices`), lines 433 & 436 (`scoord`/`tcoord`), and lines 556–561 (`cons_accumulate_array`) invoke `read_int`, `read_point`, `global_to_block_row`, `CellData(rSourceName, br.first)`, and `read_double` inside inner per-simplex/per-pair loops.
-- **Steps.**
-  - **5.31.1 Continuous AABB table and `tScratch.mCand`.** Move `mCand` into `ConsClipScratch`; store a flat `std::vector<double> src_aabb(nsrc * 6)` during the existing `parallel_for(nsrc)` broad-phase pass (lines 470–484) and skip `s` immediately in line 512 when `src_aabb[6*s + 3] < tblo[0] || src_aabb[6*s + 0] > tbhi[0]` (and `y`, `z`). Any pair with disjoint continuous AABBs has exact intersection volume `0.0`, so `mBySimplex` and all accumulated sums stay bit-identical.
-  - **5.31.2 Hoist `Int64View`, `DoubleView`, and source block tables.** Replace per-element `read_int`/`read_point`/`read_double` and per-pair `CellData(rSourceName, br.first)` map lookups with hoisted `Int64View` and `std::vector<detail::DoubleView>` per source block.
+- **State today.** The narrow phase skips source simplices whose continuous bounding box is strictly disjoint from the target's, reuses a thread-local candidate vector, and `cons_accumulate_array` resolves source blocks once. Remaining: hoist `Int64View` / `DoubleView` for `cons_extract_simplices` and `scoord` / `tcoord`, and measure tier-S instructions and allocations against `before.csv`.
 - **ABI.** Core-private (`operations/conservative_interpolate.cpp`): ABI unchanged.
 - **Done when.** `conservative_interpolate` tier-S allocations drop from `11,594` to `< 300`, tier-S instructions drop by `> 40%`, and every `bench_ops --hash` digest matches `before.csv` bit-for-bit.
 

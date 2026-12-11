@@ -465,6 +465,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // The source boxes, grouped into a frozen grid whose buckets list their
     // simplices ascending, as serial inserts in source order did (roadmap 5.4.1).
+    std::vector<double> src_aabb(nsrc * 6);
     std::vector<detail::GridKey> box_lo(nsrc);
     std::vector<detail::GridKey> box_hi(nsrc);
     parallel_for(nsrc, [&](std::size_t s) {
@@ -478,6 +479,10 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                 if (p[static_cast<std::size_t>(d)] > bhi[static_cast<std::size_t>(d)])
                     bhi[static_cast<std::size_t>(d)] = p[static_cast<std::size_t>(d)];
             }
+        }
+        for (std::size_t d = 0; d < 3; ++d) {
+            src_aabb[6 * s + d] = blo[d];
+            src_aabb[6 * s + 3 + d] = bhi[d];
         }
         box_lo[s] = detail::bucket_key(blo.data(), cell);
         box_hi[s] = detail::bucket_key(bhi.data(), cell);
@@ -499,7 +504,9 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                     tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
             }
 
-        std::vector<std::int64_t> cand;
+        // Scratch reused across the targets a thread handles.
+        thread_local std::vector<std::int64_t> cand;
+        cand.clear();
         grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
                           [&](const detail::BucketView& rIds) {
                               cand.insert(cand.end(), rIds.begin(), rIds.end());
@@ -510,6 +517,11 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
         auto& result = out.mBySimplex[t];
         result.reserve(cand.size());
         for (std::int64_t s : cand) {
+            // Continuously disjoint boxes cannot overlap: measure is exactly 0.
+            const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
+            if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
+                sb[5] < tblo[2] || sb[2] > tbhi[2])
+                continue;
             detail::Vec3 s_corners[4];
             for (std::size_t k = 0; k < nv; ++k)
                 s_corners[k] = scoord(static_cast<std::size_t>(s), k);
@@ -547,6 +559,9 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
     // target-simplex index -- floating-point addition is not associative, so
     // this many-to-few fold must not be parallelised (data_average.cpp's
     // cell-to-point averaging documents the identical rule).
+    std::vector<const NDArray*> src_blocks(src_bases.size() > 0 ? src_bases.size() - 1 : 0);
+    for (std::size_t b = 0; b < src_blocks.size(); ++b)
+        src_blocks[b] = &rValueSource.CellData(rSourceName, b);
     for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
@@ -554,7 +569,7 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
-            const NDArray& src_arr = rValueSource.CellData(rSourceName, br.first);
+            const NDArray& src_arr = *src_blocks[br.first];
             for (std::size_t c = 0; c < comps; ++c)
                 out_row[c] +=
                     sm.second *
