@@ -1,16 +1,16 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==21.0.1"]
+requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==21.1.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
 name = "meshioplusplus-openvdb"
-version = "21.0.1"
+version = "21.1.0"
 description = "OpenVDB (.vdb) sparse-volume reader and writer for meshio++"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["meshioplusplus==21.0.1"]
+dependencies = ["meshioplusplus==21.1.0"]
 
 [project.entry-points."meshioplusplus.plugins"]
 openvdb = "meshioplusplus_openvdb"
