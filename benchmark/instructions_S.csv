@@ -85,7 +85,7 @@ compute_curvature,10368,3396948
 decimate_volume,10368,6832893615
 conservative_interpolate,10368,2252085364
 find_intersections,10368,7184522
-tet_to_poly,10368,188404686
+tet_to_poly,10368,151099270
 poly_to_tet,10368,186735845
 thickness,10368,20066199
 extrude,10368,30937037

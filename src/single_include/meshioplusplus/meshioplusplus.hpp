@@ -344904,30 +344904,51 @@ struct TpBoundaryTri {
     std::array<double, 3> mNormal{0.0, 0.0, 0.0};
 };
 
-/// One dual cell, as local face CSR.
-struct TpCell {
-    std::size_t mBlock = 0;
+/// The dual cells and boundary polygons of one chunk of vertices, flat: every
+/// array is cumulative (`*End` entries), so a record's range starts where the
+/// previous record's ended and nothing is allocated per cell or polygon.
+struct TpArena {
+    // Cells.
+    std::vector<std::size_t> mCellBlock;
+    std::vector<std::int64_t> mCellNumBoundaryFaces;
+    std::vector<std::int64_t> mCellFaceEnd;  // into mFaceNodeEnd
+    std::vector<std::int64_t> mCellTetEnd;   // into mTets
+    std::vector<std::int64_t> mFaceNodeEnd;  // into mNodes
     std::vector<std::int64_t> mNodes;
-    std::vector<std::int64_t> mFaceStart{0};
-    std::vector<std::int64_t> mTets;  // compact ids, ascending
-    std::int64_t mNumBoundaryFaces = 0;
-
-    void AddFace(const std::vector<std::int64_t>& rRing) {
-        mNodes.insert(mNodes.end(), rRing.begin(), rRing.end());
-        mFaceStart.push_back(static_cast<std::int64_t>(mNodes.size()));
-    }
-};
-
-/// One dual boundary polygon destined for an output polygon block.
-struct TpPolygon {
-    std::size_t mTag = 0;
+    std::vector<std::int64_t> mTets;  // compact ids, ascending per cell
+    // Boundary polygons.
+    std::vector<std::size_t> mPolyTag;
+    std::vector<std::int64_t> mPolyRingEnd;  // into mRing
+    std::vector<std::int64_t> mPolyFaceEnd;  // into mFaces
     std::vector<std::int64_t> mRing;
-    std::vector<std::int64_t> mFaces;  // the input triangles it covers
+    std::vector<std::int64_t> mFaces;  // the input triangles each polygon covers
+    // Per vertex of the chunk: cumulative cell and polygon counts.
+    std::vector<std::int64_t> mVertCellEnd;
+    std::vector<std::int64_t> mVertPolyEnd;
 };
 
-struct TpVertexOut {
-    std::vector<TpCell> mCells;
-    std::vector<TpPolygon> mPolygons;
+/// Per-chunk scratch of tp_build_vertex, cleared and reused across vertices.
+struct TpScratch {
+    struct Cand {
+        std::int64_t mTet;
+        std::int64_t mCcw;
+        std::int64_t mCw;
+        bool mSeen;
+    };
+    std::vector<std::size_t> mParent;
+    std::vector<std::int64_t> mCompOfRoot;
+    std::vector<std::size_t> mCompOf;
+    std::vector<std::size_t> mCompStart;
+    std::vector<std::size_t> mMembers;
+    std::vector<std::int64_t> mCellTets;
+    std::vector<TpBoundaryTri> mBts;
+    std::vector<std::int64_t> mOthers;
+    std::vector<Cand> mCands;
+    std::vector<std::int64_t> mRing;
+    std::vector<char> mVisited;
+    std::vector<char> mCut;
+    std::vector<std::size_t> mSeq;
+    std::vector<std::size_t> mRun;
 };
 
 std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std::int64_t a,
@@ -344956,14 +344977,20 @@ double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
 
 /// Find-with-path-halving over a small local forest.
 /// Build every dual cell (and destined boundary polygon) around vertex @p v.
-TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
-    TpVertexOut out;
+void tp_build_vertex(const TpContext& rCtx, std::int64_t v, TpScratch& rS, TpArena& rOut) {
+    struct Finish {
+        TpArena& mOut;
+        ~Finish() {
+            mOut.mVertCellEnd.push_back(static_cast<std::int64_t>(mOut.mCellBlock.size()));
+            mOut.mVertPolyEnd.push_back(static_cast<std::int64_t>(mOut.mPolyTag.size()));
+        }
+    } finish{rOut};
     const auto uv = static_cast<std::size_t>(v);
     const std::int64_t* tets = rCtx.mVertTets.data() + rCtx.mVertTetStart[uv];
     const std::size_t ntets =
         static_cast<std::size_t>(rCtx.mVertTetStart[uv + 1] - rCtx.mVertTetStart[uv]);
     if (ntets == 0)
-        return out;
+        return;
     auto local_of = [&](std::int64_t t) -> std::size_t {
         const std::int64_t* it = std::lower_bound(tets, tets + ntets, t);
         if (it == tets + ntets || *it != t)
@@ -344971,8 +344998,12 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
         return static_cast<std::size_t>(it - tets);
     };
 
-    // Components: tets around v joined through faces at v interior to a block.
-    detail::UnionFind<std::size_t> sets(ntets);
+    // Components: tets around v joined through faces at v interior to a block;
+    // the smaller root wins, so a root is its component's smallest local index.
+    std::vector<std::size_t>& parent = rS.mParent;
+    parent.resize(ntets);
+    for (std::size_t i = 0; i < ntets; ++i)
+        parent[i] = i;
     for (std::size_t i = 0; i < ntets; ++i) {
         const std::int64_t t = tets[i];
         for (int k = 0; k < 4; ++k) {
@@ -344980,40 +345011,73 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             if (!tp_contains(rCtx.Ring(t, k), v) || !rCtx.Interior(f))
                 continue;
             const std::size_t j = local_of(rCtx.Across(f, t));
-            sets.Unite(i, j);
+            const std::size_t ra = detail::UnionFind<std::size_t>::FindIn(parent, i);
+            const std::size_t rb = detail::UnionFind<std::size_t>::FindIn(parent, j);
+            if (ra == rb)
+                continue;
+            if (ra < rb)
+                parent[rb] = ra;
+            else
+                parent[ra] = rb;
         }
     }
-    // Roots are each component's smallest local index, so walking i upward
-    // meets the components in ascending order of their smallest tet.
-    std::vector<std::vector<std::size_t>> comps;
-    std::vector<std::int64_t> comp_of_root(ntets, -1);
+    // Walking i upward meets the components in ascending order of their
+    // smallest tet; members are scattered flat in ascending i.
+    std::vector<std::int64_t>& comp_of_root = rS.mCompOfRoot;
+    std::vector<std::size_t>& comp_of = rS.mCompOf;
+    std::vector<std::size_t>& comp_start = rS.mCompStart;
+    comp_of_root.assign(ntets, -1);
+    comp_of.resize(ntets);
+    comp_start.assign(1, 0);
     for (std::size_t i = 0; i < ntets; ++i) {
-        const std::size_t r = sets.Find(i);
+        const std::size_t r = detail::UnionFind<std::size_t>::FindIn(parent, i);
         if (comp_of_root[r] < 0) {
-            comp_of_root[r] = static_cast<std::int64_t>(comps.size());
-            comps.emplace_back();
+            comp_of_root[r] = static_cast<std::int64_t>(comp_start.size() - 1);
+            comp_start.push_back(0);
         }
-        comps[static_cast<std::size_t>(comp_of_root[r])].push_back(i);
+        const auto c = static_cast<std::size_t>(comp_of_root[r]);
+        comp_of[i] = c;
+        ++comp_start[c + 1];
+    }
+    for (std::size_t c = 0; c + 1 < comp_start.size(); ++c)
+        comp_start[c + 1] += comp_start[c];
+    std::vector<std::size_t>& members_flat = rS.mMembers;
+    members_flat.resize(ntets);
+    {
+        std::vector<std::size_t>& fill = rS.mRun;  // borrowed as a cursor table
+        fill.assign(comp_start.begin(), comp_start.end() - 1);
+        for (std::size_t i = 0; i < ntets; ++i)
+            members_flat[fill[comp_of[i]]++] = i;
     }
 
-    std::vector<std::int64_t> ring;
-    for (const std::vector<std::size_t>& members : comps) {
-        TpCell cell;
-        const std::int64_t t0 = tets[members.front()];
-        cell.mBlock = rCtx.mBlockOf[static_cast<std::size_t>(t0)];
-        for (const std::size_t i : members)
-            cell.mTets.push_back(tets[i]);
+    std::vector<std::int64_t>& ring = rS.mRing;
+    for (std::size_t comp = 0; comp + 1 < comp_start.size(); ++comp) {
+        const std::size_t* members = members_flat.data() + comp_start[comp];
+        const std::size_t nmembers = comp_start[comp + 1] - comp_start[comp];
+        std::vector<std::int64_t>& cell_tets = rS.mCellTets;
+        cell_tets.clear();
+        const std::int64_t t0 = tets[members[0]];
+        const std::size_t cell_block = rCtx.mBlockOf[static_cast<std::size_t>(t0)];
+        std::int64_t num_boundary_faces = 0;
+        for (std::size_t m = 0; m < nmembers; ++m)
+            cell_tets.push_back(tets[members[m]]);
+        auto add_face = [&](const std::vector<std::int64_t>& rRing) {
+            rOut.mNodes.insert(rOut.mNodes.end(), rRing.begin(), rRing.end());
+            rOut.mFaceNodeEnd.push_back(static_cast<std::int64_t>(rOut.mNodes.size()));
+        };
 
         // The boundary triangles of this component at v.
-        std::vector<TpBoundaryTri> bts;
+        std::vector<TpBoundaryTri>& bts = rS.mBts;
+        bts.clear();
         auto bt_of_face = [&](std::int64_t f) -> std::int64_t {
             for (std::size_t k = 0; k < bts.size(); ++k)
                 if (bts[k].mFace == f)
                     return static_cast<std::int64_t>(k);
             return -1;
         };
-        std::vector<std::int64_t> others;  // the w of every edge (v, w)
-        for (const std::int64_t t : cell.mTets) {
+        std::vector<std::int64_t>& others = rS.mOthers;  // the w of every edge (v, w)
+        others.clear();
+        for (const std::int64_t t : cell_tets) {
             for (int k = 0; k < 4; ++k) {
                 const std::int64_t n =
                     rCtx.mTetNodes[4 * static_cast<std::size_t>(t) + static_cast<std::size_t>(k)];
@@ -345046,14 +345110,10 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             // Each candidate tet's two faces through (v, w): the one its outward
             // winding traverses v -> w (counter-clockwise about v -> w) and the
             // one traversing w -> v.
-            struct Cand {
-                std::int64_t mTet;
-                std::int64_t mCcw;
-                std::int64_t mCw;
-                bool mSeen;
-            };
-            std::vector<Cand> cands;
-            for (const std::int64_t t : cell.mTets) {
+            using Cand = TpScratch::Cand;
+            std::vector<Cand>& cands = rS.mCands;
+            cands.clear();
+            for (const std::int64_t t : cell_tets) {
                 const std::int64_t* tn = rCtx.mTetNodes.data() + 4 * static_cast<std::size_t>(t);
                 if (tn[0] != w && tn[1] != w && tn[2] != w && tn[3] != w)
                     continue;
@@ -345098,7 +345158,7 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     cur = &cand_of(rCtx.Across(cur->mCcw, cur->mTet));
                 }
                 ring.push_back(rCtx.MidPoint(v, w));
-                cell.AddFace(ring);
+                add_face(ring);
             }
             // Then the closed fans that remain.
             for (Cand& start : cands) {
@@ -345114,12 +345174,13 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     if (cur->mSeen)
                         break;
                 }
-                cell.AddFace(ring);
+                add_face(ring);
             }
         }
 
         // --- boundary faces: runs of boundary quads around v ---
-        std::vector<bool> visited(bts.size(), false);
+        std::vector<char>& visited = rS.mVisited;
+        visited.assign(bts.size(), 0);
         auto brk = [&](const TpBoundaryTri& rX, const TpBoundaryTri& rY) {
             if (rX.mKind != rY.mKind || rX.mTag != rY.mTag)
                 return true;
@@ -345137,22 +345198,23 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             }
             if (!Closed)
                 ring.push_back(rCtx.MidPoint(v, bts[rRun.back()].mB));
-            cell.AddFace(ring);
-            ++cell.mNumBoundaryFaces;
+            add_face(ring);
+            ++num_boundary_faces;
             const TpBoundaryTri& first = bts[rRun.front()];
             if (first.mTag >= 0 &&
-                (first.mKind < 0 || static_cast<std::int64_t>(cell.mBlock) < first.mKind)) {
-                TpPolygon poly;
-                poly.mTag = static_cast<std::size_t>(first.mTag);
-                poly.mRing = ring;
+                (first.mKind < 0 || static_cast<std::int64_t>(cell_block) < first.mKind)) {
+                rOut.mPolyTag.push_back(static_cast<std::size_t>(first.mTag));
+                rOut.mRing.insert(rOut.mRing.end(), ring.begin(), ring.end());
+                rOut.mPolyRingEnd.push_back(static_cast<std::int64_t>(rOut.mRing.size()));
                 for (const std::size_t k : rRun)
-                    poly.mFaces.push_back(bts[k].mFace);
-                out.mPolygons.push_back(std::move(poly));
+                    rOut.mFaces.push_back(bts[k].mFace);
+                rOut.mPolyFaceEnd.push_back(static_cast<std::int64_t>(rOut.mFaces.size()));
             }
         };
         auto emit_sequence = [&](const std::vector<std::size_t>& rSeq, bool Cyclic) {
             const std::size_t n = rSeq.size();
-            std::vector<bool> cut(n, false);  // cut[k]: a break after rSeq[k]
+            std::vector<char>& cut = rS.mCut;  // cut[k]: a break after rSeq[k]
+            cut.assign(n, 0);
             bool any = !Cyclic;
             for (std::size_t k = 0; k + 1 < n || (Cyclic && k < n); ++k) {
                 cut[k] = brk(bts[rSeq[k]], bts[rSeq[(k + 1) % n]]);
@@ -345169,7 +345231,8 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     ++start;
                 start = (start + 1) % n;
             }
-            std::vector<std::size_t> run;
+            std::vector<std::size_t>& run = rS.mRun;
+            run.clear();
             for (std::size_t s = 0; s < n; ++s) {
                 const std::size_t k = (start + s) % n;
                 run.push_back(rSeq[k]);
@@ -345179,7 +345242,7 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                 }
             }
         };
-        std::vector<std::size_t> seq;
+        std::vector<std::size_t>& seq = rS.mSeq;
         // Chains (a triangle with no predecessor) first, then the cycles.
         for (int pass = 0; pass < 2; ++pass) {
             for (std::size_t k0 = 0; k0 < bts.size(); ++k0) {
@@ -345196,9 +345259,12 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                 emit_sequence(seq, cyclic);
             }
         }
-        out.mCells.push_back(std::move(cell));
+        rOut.mCellBlock.push_back(cell_block);
+        rOut.mCellNumBoundaryFaces.push_back(num_boundary_faces);
+        rOut.mCellFaceEnd.push_back(static_cast<std::int64_t>(rOut.mFaceNodeEnd.size()));
+        rOut.mTets.insert(rOut.mTets.end(), cell_tets.begin(), cell_tets.end());
+        rOut.mCellTetEnd.push_back(static_cast<std::int64_t>(rOut.mTets.size()));
     }
-    return out;
 }
 
 /// |volume| of compact tet @p t.
@@ -345547,10 +345613,31 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                         ctx.mMidEdges.end());
 
     // --- the dual cells, vertex by vertex ------------------------------------
-    std::vector<TpVertexOut> per_vertex(num_points);
-    parallel_for(num_points, [&](std::size_t p) {
-        per_vertex[p] = tp_build_vertex(ctx, static_cast<std::int64_t>(p));
+    // Fixed-size chunks of vertices, each built into its own flat arena: the
+    // chunking does not depend on the thread count, and the arenas are read
+    // back in vertex order below.
+    constexpr std::size_t kChunk = 512;
+    const std::size_t num_chunks = (num_points + kChunk - 1) / kChunk;
+    std::vector<TpArena> arenas(num_chunks);
+    parallel_for(num_chunks, [&](std::size_t c) {
+        TpScratch scratch;
+        TpArena& arena = arenas[c];
+        const std::size_t lo = c * kChunk;
+        const std::size_t hi = std::min(num_points, lo + kChunk);
+        arena.mVertCellEnd.reserve(hi - lo);
+        arena.mVertPolyEnd.reserve(hi - lo);
+        for (std::size_t p = lo; p < hi; ++p)
+            tp_build_vertex(ctx, static_cast<std::int64_t>(p), scratch, arena);
     });
+    // Cell and polygon index ranges of vertex @p p inside its chunk's arena.
+    auto vertex_range = [&](const std::vector<std::int64_t>& rEnd, std::size_t p) {
+        const std::size_t l = p % kChunk;
+        return std::pair<std::size_t, std::size_t>{
+            l == 0 ? 0 : static_cast<std::size_t>(rEnd[l - 1]), static_cast<std::size_t>(rEnd[l])};
+    };
+    auto end_before = [](const std::vector<std::int64_t>& rEnd, std::size_t i) {
+        return i == 0 ? std::size_t{0} : static_cast<std::size_t>(rEnd[i - 1]);
+    };
 
     std::vector<double> tet_volume(nc);
     parallel_for(nc, [&](std::size_t c) { tet_volume[c] = tp_tet_volume(ctx, c); });
@@ -345561,8 +345648,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
     for (std::size_t p = 0; p < num_points; ++p)
-        if (per_vertex[p].mCells.size() > 1)
+    {
+        const auto cr = vertex_range(arenas[p / kChunk].mVertCellEnd, p);
+        if (cr.second - cr.first > 1)
             ++num_split;
+    }
     {
         std::size_t bi = 0;
         for (const auto cb : rMesh.CellRange()) {
@@ -345578,33 +345668,50 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             ob.mInBlock = bi;
             ob.mIsPolygon = is_tri[bi];
             for (std::size_t p = 0; p < num_points; ++p) {
-                const TpVertexOut& vo = per_vertex[p];
+                const TpArena& ar = arenas[p / kChunk];
                 if (!ob.mIsPolygon) {
-                    for (const TpCell& cell : vo.mCells) {
-                        if (cell.mBlock != bi)
+                    const auto cr = vertex_range(ar.mVertCellEnd, p);
+                    for (std::size_t c = cr.first; c < cr.second; ++c) {
+                        if (ar.mCellBlock[c] != bi)
                             continue;
+                        const std::size_t fb = end_before(ar.mCellFaceEnd, c);
+                        const std::size_t fe = static_cast<std::size_t>(ar.mCellFaceEnd[c]);
+                        const std::size_t ns = end_before(ar.mFaceNodeEnd, fb);
+                        const std::size_t ne = end_before(ar.mFaceNodeEnd, fe);
                         const auto face_base = static_cast<std::int64_t>(ob.mFlat.size());
-                        ob.mFlat.insert(ob.mFlat.end(), cell.mNodes.begin(), cell.mNodes.end());
-                        for (std::size_t k = 1; k < cell.mFaceStart.size(); ++k)
-                            ob.mFaceStart.push_back(face_base + cell.mFaceStart[k]);
+                        ob.mFlat.insert(ob.mFlat.end(),
+                                        ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ns),
+                                        ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ne));
+                        for (std::size_t f = fb; f < fe; ++f)
+                            ob.mFaceStart.push_back(
+                                face_base + ar.mFaceNodeEnd[f] - static_cast<std::int64_t>(ns));
                         ob.mCellStart.push_back(static_cast<std::int64_t>(ob.mFaceStart.size()) -
                                                 1);
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));
-                        for (const std::int64_t t : cell.mTets) {
+                        for (std::size_t k = end_before(ar.mCellTetEnd, c);
+                             k < static_cast<std::size_t>(ar.mCellTetEnd[c]); ++k) {
+                            const std::int64_t t = ar.mTets[k];
                             ob.mMemberRow.push_back(tet_row[static_cast<std::size_t>(t)]);
                             ob.mMemberWeight.push_back(tet_volume[static_cast<std::size_t>(t)]);
                         }
                         ob.mMemberStart.push_back(static_cast<std::int64_t>(ob.mMemberRow.size()));
-                        num_boundary_faces += cell.mNumBoundaryFaces;
+                        num_boundary_faces += ar.mCellNumBoundaryFaces[c];
                     }
                 } else {
-                    for (const TpPolygon& poly : vo.mPolygons) {
-                        if (poly.mTag != bi)
+                    const auto pr = vertex_range(ar.mVertPolyEnd, p);
+                    for (std::size_t q = pr.first; q < pr.second; ++q) {
+                        if (ar.mPolyTag[q] != bi)
                             continue;
-                        ob.mFlat.insert(ob.mFlat.end(), poly.mRing.begin(), poly.mRing.end());
+                        ob.mFlat.insert(
+                            ob.mFlat.end(),
+                            ar.mRing.begin() +
+                                static_cast<std::ptrdiff_t>(end_before(ar.mPolyRingEnd, q)),
+                            ar.mRing.begin() + static_cast<std::ptrdiff_t>(ar.mPolyRingEnd[q]));
                         ob.mFaceStart.push_back(static_cast<std::int64_t>(ob.mFlat.size()));
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));
-                        for (const std::int64_t f : poly.mFaces) {
+                        for (std::size_t k = end_before(ar.mPolyFaceEnd, q);
+                             k < static_cast<std::size_t>(ar.mPolyFaceEnd[q]); ++k) {
+                            const std::int64_t f = ar.mFaces[k];
                             ob.mMemberRow.push_back(face_tri_row[static_cast<std::size_t>(f)]);
                             ob.mMemberWeight.push_back(
                                 tp_face_area(ctx, static_cast<std::size_t>(f)));
@@ -345618,7 +345725,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             ++bi;
         }
     }
-    std::vector<TpVertexOut>().swap(per_vertex);
+    std::vector<TpArena>().swap(arenas);
 
     // --- points: originals, then edge midpoints, face and tet centroids ------
     const std::size_t n_mid = ctx.mMidEdges.size();

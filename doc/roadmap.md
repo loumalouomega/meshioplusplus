@@ -944,10 +944,10 @@ In the 10.37M-tet XL study (`doc/spikes.md` lines 56, 57, and 64), the three hig
 At tier S (`benchmark/allocs_S.csv`), `tessellate` requests **69.3 MB** with **47.1 MB** peak live bytes (`26,207` allocations), and `tet_to_poly` makes **182,531** heap allocations (`45.5 MB` requested). **S–M**
 
 - **State today.**
-  - `src/cpp/src/operations/tet_poly.cpp` (lines 146–166): `TpMesh` holds `std::vector<TpCell> mCells` where every vertex's median-dual polyhedron owns three separate heap `std::vector<std::int64_t>` members (`mNodes`, `mFaceStart`, `mTets`), plus `std::vector<TpPolygon> mPolygons` each owning `mRing` and `mFaces` — creating ~ 18 heap vectors per dual vertex.
+  - `src/cpp/src/operations/tet_poly.cpp`: done (chunked flat arenas and reused scratch; `tet_to_poly` tier S 182,531 -> 844 allocations, -20% instructions, digests unchanged at tiers S and M). The 844 left are mostly per-chunk arena and output growth; reserving the arenas from `mVertTetStart` counts would take it below 500.
   - `src/cpp/src/operations/tessellate.cpp` (lines 431–460, 585–645): stages subdivided sub-simplices and edge polylines through dynamically grown `std::vector` buffers before copying into output `NDArray`s.
 - **Steps.**
-  - **5.33.1 Flat CSR `TpMesh` in `tet_poly.cpp`.** Count dual faces and face-node slots per vertex in pass 1 from `mVertTetStart` and `mMidEdges`, allocate three flat vectors (`cell_face_start`, `face_node_start`, `face_nodes`) once, and fill them in pass 2 (`detail/ragged_csr.hpp`), dropping `tet_to_poly`'s tier-S allocations from `182,531` to `< 500`.
+  - **5.33.1 Reserve the `tet_to_poly` arenas.** Size each chunk's `TpArena` arrays from `mVertTetStart` and `mMidEdges` counts so the remaining allocations fall below `500`.
   - **5.33.2 Direct output sizing in `tessellate.cpp`.** Because each `(CellType, mSubdivisions)` template `TsRef` (lines 132–135) has a fixed child count `K` and fixed stencil count `M`, compute exact output point/cell counts per block up front and write subdivided cells and interpolated `PointData` directly into `NDArray::Uninit` across `parallel_for`.
 - **ABI.** Core-private: ABI unchanged.
 - **Done when.** `tet_to_poly` tier-S allocations drop below `500`, `tessellate` tier-S peak live bytes and requested bytes drop by `> 40%`, and all digests match `before.csv`.
