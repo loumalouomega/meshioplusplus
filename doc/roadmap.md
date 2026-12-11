@@ -1536,7 +1536,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
 4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder     2.3.9.8 glTF wheels + 5.13 wasm64 ──► 4.22 viewer 3D Tiles LOD
-5.29 tet_flips 0-alloc + q-cache ──► 5.35 coloured parallel tet sweeps     5.29..5.34 alloc cleanups ──► (5.37 closed: required CI alloc gate)
+5.29 tet_flips 0-alloc + q-cache ──► 5.35 coloured parallel tet sweeps     5.29..5.34 alloc cleanups ──► (the allocation gate is already a required CI check)
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 4.3 DOLFINx, 4.10 scikit-fem ──► 4.16 solver adapters     4.23 pipeline JSON Schema ──► 4.4.2 and 4.9 schemas from one spec (optional)
 15.7 vortex_criteria / gradient_array ──► 15.9 vector_field_topology     16.3 sweep_hex ──► 16.4 pillow_hex boundary sheets
@@ -1555,7 +1555,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | --- | --- | --- |
 | Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9 to 2.4.12 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.vtpc`, `.grdecl`/`.egrid`, AMReX and STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.25, 3.26, 3.27, 3.28, 3.29, 7.1, 7.2, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); zero `vector<bool>` parallel write hazards; metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; every warning listed in `doc/warnings.md` |
-| Performance and allocation ratchet | 5.29 to 5.38 (5.37 closed) | `optimize_volume` allocs cut >95%, `interpolate_cells` XL under 15 s, `render_ss4` peak RSS <8 MB, `bench_allocs.py` promoted to required CI gate with digests unchanged |
+| Performance and allocation ratchet | 5.29 to 5.38 (allocation gate done) | `optimize_volume` allocs cut >95%, `interpolate_cells` XL under 15 s, `render_ss4` peak RSS <8 MB, `bench_allocs.py` promoted to required CI gate with digests unchanged |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 4.22, 5.16, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; a 10⁸-cell streamed write stays under its memory bound; all readers pass decompression-bomb caps |
 | Math and reduced-order analysis | 15.7 to 15.11 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr` and `mortar_interface` match analytical/VTK references |
