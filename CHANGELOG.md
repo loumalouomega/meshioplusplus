@@ -9,6 +9,10 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## Unreleased
+
+- **Changed:** `interpolate` finds nearest source points and cell centroids with a flat KD-tree (`detail/point_kdtree.hpp`) instead of expanding bucket-grid shells, and its `cell_data` gather resolves source blocks once; results are unchanged (same lowest-id tie-break). No API or ABI change.
+
 ## v21.1.0 (2026-12-11)
 
 A minor release: the [OpenSCAD](doc/formats/openscad.md) CAD input format, and a new C++ ABI. **C++ ABI 49** ([ABI](doc/abi.md)): rebuild C++ consumers against the new headers.

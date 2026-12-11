@@ -64225,6 +64225,135 @@ MIO_ALWAYS_INLINE void require_point_field(const Mesh& rMesh, const std::string&
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/point_field_check.hpp =====
+// ===== begin src/cpp/src/detail/point_kdtree.hpp =====
+/**
+ * @file detail/point_kdtree.hpp
+ * @brief Flat, array-backed 3-D KD-tree answering exact nearest-point queries
+ * with the tie-break of `interpolate`: smallest squared distance
+ * (`dx*dx + dy*dy + dz*dz`, in that order), then the lowest point id.
+ *
+ * Median-split implicit tree: node `m` of a range `[lo, hi)` sits at
+ * `m = (lo + hi) / 2`, the split axis is the widest extent of the range, and
+ * the coordinates and ids are stored in tree order (one allocation each).
+ * Unlike a bucket grid, the query cost does not depend on the gap between
+ * query and source (graded meshes, mismatched domains). Queries are const and
+ * may run concurrently.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+class PointKdTree {
+public:
+    PointKdTree() = default;
+
+    /// Index @p N points; @p rCoord maps `std::size_t i` to a `Vec3`.
+    template <class TCoord>
+    PointKdTree(std::size_t N, TCoord&& rCoord) : mIds(N), mXyz(3 * N), mAxis(N, 0) {
+        std::vector<Vec3> pts(N);
+        for (std::size_t i = 0; i < N; ++i) {
+            pts[i] = rCoord(i);
+            mIds[i] = static_cast<std::int64_t>(i);
+        }
+        Build(pts, 0, N);
+        for (std::size_t k = 0; k < N; ++k)
+            for (std::size_t d = 0; d < 3; ++d)
+                mXyz[3 * k + d] = pts[static_cast<std::size_t>(mIds[k])][d];
+    }
+
+    /// Id of the point nearest to @p rP (lowest id on ties); -1 when empty.
+    std::int64_t Nearest(const Vec3& rP) const {
+        double best_d2 = std::numeric_limits<double>::infinity();
+        std::int64_t best = -1;
+        Search(rP, 0, mIds.size(), best_d2, best);
+        return best;
+    }
+
+private:
+    void Build(const std::vector<Vec3>& rPts, std::size_t Lo, std::size_t Hi) {
+        // Iterative over the larger side would do; depth is log2(N).
+        if (Hi - Lo <= 1)
+            return;
+        double lo[3] = {std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::infinity()};
+        double hi[3] = {-lo[0], -lo[1], -lo[2]};
+        for (std::size_t k = Lo; k < Hi; ++k) {
+            const Vec3& p = rPts[static_cast<std::size_t>(mIds[k])];
+            for (std::size_t d = 0; d < 3; ++d) {
+                lo[d] = std::min(lo[d], p[d]);
+                hi[d] = std::max(hi[d], p[d]);
+            }
+        }
+        std::size_t axis = 0;
+        for (std::size_t d = 1; d < 3; ++d)
+            if (hi[d] - lo[d] > hi[axis] - lo[axis])
+                axis = d;
+        const std::size_t mid = (Lo + Hi) / 2;
+        std::nth_element(mIds.begin() + static_cast<std::ptrdiff_t>(Lo),
+                         mIds.begin() + static_cast<std::ptrdiff_t>(mid),
+                         mIds.begin() + static_cast<std::ptrdiff_t>(Hi),
+                         [&](std::int64_t a, std::int64_t b) {
+                             const double x = rPts[static_cast<std::size_t>(a)][axis];
+                             const double y = rPts[static_cast<std::size_t>(b)][axis];
+                             return x < y || (x == y && a < b);
+                         });
+        mAxis[mid] = static_cast<unsigned char>(axis);
+        Build(rPts, Lo, mid);
+        Build(rPts, mid + 1, Hi);
+    }
+
+    void Search(const Vec3& rP, std::size_t Lo, std::size_t Hi, double& rBestD2,
+                std::int64_t& rBest) const {
+        while (Lo < Hi) {
+            const std::size_t mid = (Lo + Hi) / 2;
+            const double* q = &mXyz[3 * mid];
+            double d2 = 0.0;
+            for (std::size_t d = 0; d < 3; ++d) {
+                const double delta = rP[d] - q[d];
+                d2 += delta * delta;
+            }
+            const std::int64_t id = mIds[mid];
+            if (d2 < rBestD2 || (d2 == rBestD2 && id < rBest)) {
+                rBestD2 = d2;
+                rBest = id;
+            }
+            if (Hi - Lo == 1)
+                return;
+            const std::size_t axis = mAxis[mid];
+            const double diff = rP[axis] - q[axis];
+            // Points equal to the split value may lie on either side, so the
+            // far side is skipped only when its plane is strictly farther.
+            const bool left_first = diff < 0.0;
+            const std::size_t nlo = left_first ? Lo : mid + 1;
+            const std::size_t nhi = left_first ? mid : Hi;
+            const std::size_t flo = left_first ? mid + 1 : Lo;
+            const std::size_t fhi = left_first ? Hi : mid;
+            Search(rP, nlo, nhi, rBestD2, rBest);
+            if (diff * diff > rBestD2)
+                return;
+            Lo = flo;
+            Hi = fhi;
+        }
+    }
+
+    std::vector<std::int64_t> mIds;
+    std::vector<double> mXyz;
+    std::vector<unsigned char> mAxis;
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/point_kdtree.hpp =====
 // ===== begin src/cpp/src/detail/point_knn.hpp =====
 /**
  * @file detail/point_knn.hpp
@@ -290693,93 +290822,6 @@ std::size_t interp_total_cells(const Mesh& rMesh) {
     return total;
 }
 
-// The grid cell size for `n` items spread over the bbox `[pLo, pHi]`: the
-// largest axis extent divided by the smallest integer R with R*R*R >= n.
-// Deliberately no cbrt/pow — the integer loop is exact in both C++ and Python,
-// and the single division is IEEE-identical, which is what keeps the numpy
-// fallback's grid byte-compatible.
-double interp_cell_size(const double* pLo, const double* pHi, std::size_t n) {
-    return detail::point_grid_cell_size(pLo, pHi, n);
-}
-
-// The point grid of `n` coordinates, id `i` for coordinate `i`: keys filled
-// in parallel, then grouped by `build_bucket_table` -- every bucket ascending,
-// as serial inserts in id order left the map this replaced (roadmap 5.4.1).
-template <class TCoord>
-detail::BucketTable interp_point_grid(double Cell, std::size_t n, TCoord&& coord) {
-    std::vector<detail::GridKey> keys(n);
-    parallel_for(n, [&](std::size_t i) {
-        const detail::Vec3 c = coord(i);
-        keys[i] =
-            detail::GridKey{detail::grid_quantize(c[0], Cell), detail::grid_quantize(c[1], Cell),
-                            detail::grid_quantize(c[2], Cell)};
-    });
-    return detail::build_bucket_table(Cell, keys, keys);
-}
-
-// Nearest id in `rGrid` to `rP` by expanding-shell search: any candidate in a
-// cell at Chebyshev key radius r >= 1 lies at least (r-1)*cell away, so once
-// ((r-1)*cell)^2 exceeds the best squared distance no farther shell can win;
-// the occupied-key bbox bounds the expansion (the grid is never empty here).
-// Tie-break: smallest squared distance, then lowest id — enforced by the
-// strict comparison plus the ascending id order within every bucket.
-template <class TCoord>
-std::int64_t interp_nearest(const detail::BucketTable& rGrid, TCoord&& coord,
-                            const detail::Vec3& rP) {
-    const detail::GridKey k = rGrid.KeyOf(rP.data());
-    const detail::GridKey& klo = rGrid.OccupiedLo();
-    const detail::GridKey& khi = rGrid.OccupiedHi();
-    auto axis_cap = [](std::int64_t v, std::int64_t lo, std::int64_t hi) {
-        const std::int64_t a = v > lo ? v - lo : lo - v;
-        const std::int64_t b = v > hi ? v - hi : hi - v;
-        return a > b ? a : b;
-    };
-    std::int64_t rcap = axis_cap(k.x, klo.x, khi.x);
-    rcap = std::max(rcap, axis_cap(k.y, klo.y, khi.y));
-    rcap = std::max(rcap, axis_cap(k.z, klo.z, khi.z));
-    // Shells below the Chebyshev distance to the occupied bbox are provably
-    // empty; starting there skips them without affecting any candidate.
-    auto axis_start = [](std::int64_t v, std::int64_t lo, std::int64_t hi) {
-        if (v < lo)
-            return lo - v;
-        if (v > hi)
-            return v - hi;
-        return std::int64_t{0};
-    };
-    std::int64_t r0 = axis_start(k.x, klo.x, khi.x);
-    r0 = std::max(r0, axis_start(k.y, klo.y, khi.y));
-    r0 = std::max(r0, axis_start(k.z, klo.z, khi.z));
-
-    const double cell = rGrid.CellSize();
-    double best_d2 = std::numeric_limits<double>::infinity();
-    std::int64_t best = -1;
-    for (std::int64_t r = r0;; ++r) {
-        if (best >= 0 && r >= 1) {
-            const double ring = static_cast<double>(r - 1) * cell;
-            if (ring * ring > best_d2)
-                break;
-        }
-        if (r > rcap)
-            break;
-        rGrid.ForEachInShell(k, r, [&](const detail::BucketView& rIds) {
-            for (std::int64_t id : rIds) {
-                const detail::Vec3 q = coord(id);
-                double d2 = 0.0;
-                for (int d = 0; d < 3; ++d) {
-                    const double delta =
-                        rP[static_cast<std::size_t>(d)] - q[static_cast<std::size_t>(d)];
-                    d2 += delta * delta;
-                }
-                if (d2 < best_d2 || (d2 == best_d2 && id < best)) {
-                    best_d2 = d2;
-                    best = id;
-                }
-            }
-        });
-    }
-    return best;
-}
-
 // The output shape for `nrows` sampled rows mirroring `rSrc`'s trailing
 // dimensions (a 1-D scalar array stays 1-D, the merge convention).
 std::vector<std::size_t> interp_out_shape(const NDArray& rSrc, std::size_t nrows) {
@@ -290899,17 +290941,14 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = rSource.PointDim();
             const std::size_t ns = rSource.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            double lo[3], hi[3];
-            detail::BoundingBoxUtils::FromCoords(
-                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); }, lo, hi);
-            const detail::BucketTable grid = interp_point_grid(
-                interp_cell_size(lo, hi, ns), ns,
-                [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+            const detail::PointKdTree tree(ns, [&](std::size_t i) {
+                return scoord(static_cast<std::int64_t>(i));
+            });
 
             std::vector<std::int64_t> nearest(nt);
             parallel_for(nt, [&](std::size_t t) {
                 const detail::Vec3 p = detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                nearest[t] = interp_nearest(grid, scoord, p);
+                nearest[t] = tree.Nearest(p);
             });
             for (std::size_t i = 0; i < point_names.size(); ++i)
                 out.AddPointData(point_out[i],
@@ -290937,8 +290976,6 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = smesh.PointDim();
             const std::size_t ns = smesh.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            const double* lo = locator.Lo();
-            const double* hi = locator.Hi();
 
             std::vector<std::int64_t> simplex_of(nt, -1);
             std::vector<std::array<double, 4>> wts(nt);
@@ -290960,16 +290997,16 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
             std::vector<std::int64_t> near_of;
             if (n_outside > 0 && rOptions.mExtrapolate) {
-                const detail::BucketTable pgrid = interp_point_grid(
-                    interp_cell_size(lo, hi, ns), ns,
-                    [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+                const detail::PointKdTree ptree(ns, [&](std::size_t i) {
+                    return scoord(static_cast<std::int64_t>(i));
+                });
                 near_of.assign(nt, -1);
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0)
                         return;
                     const detail::Vec3 p =
                         detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                    near_of[t] = interp_nearest(pgrid, scoord, p);
+                    near_of[t] = ptree.Nearest(p);
                 });
             } else if (n_outside > 0) {
                 log::warn(
@@ -291032,18 +291069,14 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                 const std::size_t j = static_cast<std::size_t>(i);
                 return detail::Vec3{scent[3 * j], scent[3 * j + 1], scent[3 * j + 2]};
             };
-            double lo[3], hi[3];
-            detail::BoundingBoxUtils::FromCoords(
-                src_total, [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); }, lo,
-                hi);
-            const detail::BucketTable grid = interp_point_grid(
-                interp_cell_size(lo, hi, src_total), src_total,
-                [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); });
+            const detail::PointKdTree tree(src_total, [&](std::size_t i) {
+                return ccoord(static_cast<std::int64_t>(i));
+            });
 
             std::vector<std::int64_t> nearest_cell(tgt_total);
             parallel_for(tgt_total, [&](std::size_t t) {
                 const detail::Vec3 p{tcent[3 * t], tcent[3 * t + 1], tcent[3 * t + 2]};
-                nearest_cell[t] = interp_nearest(grid, ccoord, p);
+                nearest_cell[t] = tree.Nearest(p);
             });
 
             // Source block offsets in the global cell numbering.
@@ -291062,23 +291095,28 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                     if (rSource.CellData(name, b).Dtype() != dt)
                         dt = DType::Float64;  // mixed dtypes widen
 
+                // Source blocks resolved once: no string-map lookup per target cell.
+                std::vector<const NDArray*> src_blocks(nblocks);
+                for (std::size_t b = 0; b < nblocks; ++b)
+                    src_blocks[b] = &rSource.CellData(name, b);
+                const std::size_t row_bytes = comps * dtype_size(dt);
+
                 std::vector<NDArray> blocks_out;
                 blocks_out.reserve(rTarget.NumCellBlocks());
                 std::size_t tbase = 0;
                 for (const auto cb : rTarget.CellRange()) {
                     const std::size_t ncells = cb.NumCells();
-                    NDArray arr =
-                        NDArray::Uninit(dt, interp_out_shape(rSource.CellData(name, 0), ncells));
+                    NDArray arr = NDArray::Uninit(dt, interp_out_shape(*src_blocks[0], ncells));
                     parallel_for_bw(ncells, [&, tbase](std::size_t c) {
                         const std::size_t g = static_cast<std::size_t>(nearest_cell[tbase + c]);
-                        std::size_t sb = 0;
-                        while (g >= soff[sb + 1])
-                            ++sb;
+                        // First block whose end offset exceeds g (skips empty blocks).
+                        const std::size_t sb = static_cast<std::size_t>(
+                            std::upper_bound(soff.begin() + 1, soff.end(), g) - (soff.begin() + 1));
                         const std::size_t sl = g - soff[sb];
-                        const NDArray& src = rSource.CellData(name, sb);
+                        const NDArray& src = *src_blocks[sb];
                         if (src.Dtype() == dt) {
-                            const std::size_t rb = comps * dtype_size(dt);
-                            std::memcpy(arr.Data() + c * rb, src.Data() + sl * rb, rb);
+                            std::memcpy(arr.Data() + c * row_bytes, src.Data() + sl * row_bytes,
+                                        row_bytes);
                         } else {
                             for (std::size_t k = 0; k < comps; ++k)
                                 detail::store_double_truncating(
