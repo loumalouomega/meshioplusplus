@@ -48,12 +48,20 @@ StepWriteOptions faces(StepFaces Faces) {
 
 std::string step_text(const Mesh& rMesh, const std::string& rName = "part.step",
                       const StepWriteOptions& rOptions = faces(StepFaces::Facet)) {
-    const std::string path = (std::filesystem::temp_directory_path() / rName).string();
+    // A directory per test: ctest runs the tests as parallel processes, and a shared
+    // <tmp>/part.step let one test remove the file another was about to read. The
+    // basename stays rName because the writer records it in FILE_NAME.
+    const auto* info = testing::UnitTest::GetInstance()->current_test_info();
+    const std::filesystem::path dir =
+        std::filesystem::temp_directory_path() /
+        (std::string("meshioplusplus_step_") + info->test_suite_name() + "_" + info->name());
+    std::filesystem::create_directories(dir);
+    const std::string path = (dir / rName).string();
     write_step(path, rMesh, rOptions);
     std::ifstream in(path);
     std::stringstream ss;
     ss << in.rdbuf();
-    std::filesystem::remove(path);
+    std::filesystem::remove_all(dir);
     return ss.str();
 }
 
