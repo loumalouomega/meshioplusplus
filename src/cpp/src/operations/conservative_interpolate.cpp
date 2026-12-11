@@ -25,6 +25,7 @@
 
 // System includes
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -48,6 +49,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/parallel.hpp"
 
+#include "../detail/typed_view.hpp"
 #include "../detail/bucket_build.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/transfer_names.hpp"
@@ -108,15 +110,16 @@ ConsSimplices cons_extract_simplices(const Mesh& rOriginal, const Mesh& rSimplex
             const std::size_t n = cb.NumCells() * out.mNv;
             const std::size_t base = out.mConn.size();
             out.mConn.resize(base + n);
-            for (std::size_t j = 0; j < n; ++j)
-                out.mConn[base + j] = detail::read_int(conn, j);
+            const detail::Int64View conn_view(conn);
+            std::copy_n(conn_view.Data(), n, out.mConn.begin() + static_cast<std::ptrdiff_t>(base));
 
             const std::size_t pbase = out.mParent.size();
             out.mParent.resize(pbase + cb.NumCells());
             if (has_parent) {
                 const NDArray& pc = rSimplexMesh.CellData("convert:parent_cell", block_idx);
+                const detail::Int64View parent_view(pc);
                 for (std::size_t c = 0; c < cb.NumCells(); ++c)
-                    out.mParent[pbase + c] = bases[block_idx] + detail::read_int(pc, c);
+                    out.mParent[pbase + c] = bases[block_idx] + parent_view[c];
             } else {
                 // 1:1 pass-through block (no children were ever created for
                 // it) -- the local row index is already the parent's own.
@@ -278,6 +281,23 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     const double eps_abs = 1e-9 * scale;
     const double eps_abs2 = eps_abs * eps_abs;
 
+    // Separating-plane reject: when every source corner lies beyond one target
+    // face plane by a wide margin (twice the clip's own on-plane tolerance),
+    // that half-space clip removes the whole source (clipped points are convex
+    // combinations of its corners), so the overlap is exactly 0.
+    for (const auto& f : detail::kTetOutwardFaces) {
+        const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
+        const detail::Vec3 nrm =
+            detail::vec3_cross(detail::vec3_sub(tgt[static_cast<std::size_t>(f[1])], q0),
+                               detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
+        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        bool all_out = true;
+        for (const detail::Vec3& p : src)
+            all_out = all_out && detail::vec3_dot(detail::vec3_sub(p, q0), nrm) > margin;
+        if (all_out)
+            return 0.0;
+    }
+
     // Scratch reused across the calls of a thread (the clip runs once per
     // candidate pair): only the allocations go, every value is computed as
     // before.
@@ -429,11 +449,18 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const NDArray& tpts = rTargetSimp.Points();
     const std::size_t tdim = rTargetSimp.PointDim();
 
+    // Typed views hoisted once: no per-element dtype dispatch in the loops.
+    const detail::DoubleView sview(spts);
+    const detail::DoubleView tview(tpts);
+    auto point_at = [](const detail::DoubleView& rView, std::size_t dim, std::int64_t i) {
+        const std::size_t o = static_cast<std::size_t>(i) * dim;
+        return detail::Vec3{rView[o], dim > 1 ? rView[o + 1] : 0.0, dim > 2 ? rView[o + 2] : 0.0};
+    };
     auto scoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(spts, sdim, out.mSrc.mConn[simp * nv + corner]);
+        return point_at(sview, sdim, out.mSrc.mConn[simp * nv + corner]);
     };
     auto tcoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(tpts, tdim, out.mTgt.mConn[simp * nv + corner]);
+        return point_at(tview, tdim, out.mTgt.mConn[simp * nv + corner]);
     };
 
     // Broad phase: quantize every source simplex's own bounding box into a
@@ -560,8 +587,11 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
     // this many-to-few fold must not be parallelised (data_average.cpp's
     // cell-to-point averaging documents the identical rule).
     std::vector<const NDArray*> src_blocks(src_bases.size() > 0 ? src_bases.size() - 1 : 0);
-    for (std::size_t b = 0; b < src_blocks.size(); ++b)
+    std::vector<std::unique_ptr<detail::DoubleView>> src_views(src_blocks.size());
+    for (std::size_t b = 0; b < src_blocks.size(); ++b) {
         src_blocks[b] = &rValueSource.CellData(rSourceName, b);
+        src_views[b] = std::make_unique<detail::DoubleView>(*src_blocks[b]);
+    }
     for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
@@ -569,11 +599,9 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
-            const NDArray& src_arr = *src_blocks[br.first];
+            const detail::DoubleView& src_arr = *src_views[br.first];
             for (std::size_t c = 0; c < comps; ++c)
-                out_row[c] +=
-                    sm.second *
-                    detail::read_double(src_arr, static_cast<std::size_t>(br.second) * comps + c);
+                out_row[c] += sm.second * src_arr[static_cast<std::size_t>(br.second) * comps + c];
         }
     }
 

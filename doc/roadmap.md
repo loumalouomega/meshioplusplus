@@ -920,9 +920,10 @@ At tier XL (10.37M tetrahedra), `interpolate_cells` takes **268.24 s** (+1.5 GB)
 
 `conservative_interpolate` is the #6 heaviest row in `benchmark/instructions_S.csv` (**3.13 G** instructions, **87.3 MB** requested across `11,594` allocations at tier S on 10,368 tets). **S–M**
 
-- **State today.** The narrow phase skips source simplices whose continuous bounding box is strictly disjoint from the target's, reuses a thread-local candidate vector, and `cons_accumulate_array` resolves source blocks once. Remaining: hoist `Int64View` / `DoubleView` for `cons_extract_simplices` and `scoord` / `tcoord`, and measure tier-S instructions and allocations against `before.csv`.
+- **State today.** Done: the bounding-box pre-filter, a separating-plane reject in `cons_clip_tetra_tetra_volume` (every source corner beyond one target face plane by twice the clip's tolerance gives exactly 0), a thread-local candidate vector, and hoisted views and block tables. Tier S went from 3.13 G to 2.25 G instructions (-28%) with identical digests at tiers S and M. What is left is the clipper itself on pairs whose boxes and planes do overlap.
+  - **5.31.3 Cheaper clip for overlapping pairs.** Profile which pairs reach the full clip and how many give a positive measure; cull face-touching pairs and reuse per-target plane data across candidates, keeping digests bit-identical. Measure allocations (tier S was `11,594`).
 - **ABI.** Core-private (`operations/conservative_interpolate.cpp`): ABI unchanged.
-- **Done when.** `conservative_interpolate` tier-S allocations drop from `11,594` to `< 300`, tier-S instructions drop by `> 40%`, and every `bench_ops --hash` digest matches `before.csv` bit-for-bit.
+- **Done when.** `conservative_interpolate` tier-S allocations drop from `11,594` to `< 300`, tier-S instructions drop by `> 40%` (now -28%), and every `bench_ops --hash` digest matches `before.csv` bit-for-bit.
 
 ### 5.32 XL peak-memory and scratch reduction in `feature_edges`, `agglomerate`, and `region_adjacency` {#perf-xl-peak-rss}
 
