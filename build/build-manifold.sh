@@ -70,7 +70,16 @@ if [ "$got" != "$MANIFOLD_COMMIT" ]; then
     exit 1
 fi
 
-cmake -S "$SRC" -B "$WORK/build-manifold" \
+# macOS: both architectures. The wheels are universal and the extension links
+# with dynamic lookup, so a one-architecture libmanifold only fails at import
+# ("symbol not found in flat namespace" under the x86_64 slice).
+OSX_ARGS=""
+case "$(uname -s)" in
+    Darwin) OSX_ARGS="-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.3}" ;;
+esac
+
+# shellcheck disable=SC2086 # OSX_ARGS is a deliberate word list
+cmake -S "$SRC" -B "$WORK/build-manifold" $OSX_ARGS \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON \

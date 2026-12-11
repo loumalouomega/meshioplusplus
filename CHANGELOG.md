@@ -14,6 +14,7 @@ A bugfix release; no API or ABI change.
 
 - **Fixed:** the `wheels` workflow no longer selects `cp313t-*` (free-threaded 3.13): cibuildwheel 4.x rejects it, which failed every platform's `Build wheels` step for the v21.0.0 release run; `cp314t-*` remains.
 - **Fixed:** `MESHIOPLUSPLUS_HARDENING` no longer adds `-mbranch-protection=standard` on Apple platforms, where Apple clang rejects it for `arm64-apple-darwin`; this failed the macOS `Build wheels` step once the `cp313t` selector no longer stopped the build earlier.
+- **Fixed:** `build/build-manifold.sh` builds Manifold for both `x86_64` and `arm64` on macOS (as `build-mmg.sh` and `build-netgen.sh` already do), and the manifold add-on smoke test loads `_core` first; the add-on wheel was built against an arm64-only library, so its x86_64 slice failed to import (`symbol not found in flat namespace`).
 - **Fixed (CI):** the Clang-Tidy full report no longer counts `bindings/c/` pointer-parameter naming (exempted by `bindings/c/.clang-tidy`, which the report's explicit `--config` bypassed) and the `kCliVerbs` `NOLINT` is now a `NOLINTNEXTLINE`.
 
 ## v21.0.0 (2026-12-07)
