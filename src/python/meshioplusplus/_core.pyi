@@ -3680,4 +3680,4 @@ __has_zlib__: bool = True
 __has_zstd__: bool = False
 __mesh_backend__: str = "meshio"
 __parallel_backend__: str = "openmp"
-__version__: str = "21.0.1"
+__version__: str = "21.1.0"
