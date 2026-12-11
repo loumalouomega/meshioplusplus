@@ -18,7 +18,11 @@ SHA-256 hashes, never the files. Subcommands:
     tetrahedralize each fetched model in its own process under a time limit,
     so a crash or a hang is a result that names the model, and measure it:
     status, tetrahedra, whether the boundary was kept, the dihedral extremes
-    and the time. The run exits non-zero when a model crashed or hung.
+    and the time. The run exits non-zero when a model crashed or hung that is
+    not listed in ``tools/tet_corpus/known_failures.json`` (the models the
+    backend already crashes or hangs on); a listed model that no longer does
+    is reported as fixed, to be removed from the file (``--known ""`` lists
+    none, so every crash fails).
 ``summary``
     a Markdown summary of a run: the share meshed, the share with the
     boundary kept, the dihedral extremes and the time, per backend.
@@ -45,6 +49,7 @@ import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tools" / "tet_corpus" / "manifest.json"
+KNOWN = ROOT / "tools" / "tet_corpus" / "known_failures.json"
 
 
 def canonical(value):
@@ -224,6 +229,7 @@ def run(args):
     if args.models:
         only = {int(i) for i in args.models.split(",")}
         ids = [i for i in ids if i in only]
+    known = load_known(args.known)
     results, hung = [], []
     for fid in ids:
         path = dest / f"{fid}.stl"
@@ -261,9 +267,13 @@ def run(args):
             hung.append(fid)
         results.append(row)
         print(f"tet_corpus: {fid}: {row['status']}, {row['wall_s']} s", file=sys.stderr)
+    new, fixed = ratchet(results, hung, known, ids)
     doc = {
         "Version": 1,
         "meshioplusplus": mio.__version__,
+        "known_failures": sorted(set(hung) & known),
+        "new_failures": new,
+        "fixed": fixed,
         "settings": {
             "backend": args.backend,
             "max_cells": args.max_cells,
@@ -273,8 +283,32 @@ def run(args):
     }
     pathlib.Path(args.out).write_text(canonical(finite(doc)), encoding="utf-8")
     for fid in hung:
-        print(f"tet_corpus: model {fid} crashed or hung", file=sys.stderr)
-    return 1 if hung else 0
+        tag = "known" if fid in known else "NEW"
+        print(f"tet_corpus: model {fid} crashed or hung ({tag})", file=sys.stderr)
+    for fid in fixed:
+        print(
+            f"tet_corpus: model {fid} no longer crashes or hangs: remove it from "
+            "tools/tet_corpus/known_failures.json",
+            file=sys.stderr,
+        )
+    return 1 if new else 0
+
+
+def load_known(path):
+    """The ids of the models the backend is known to crash or hang on."""
+    if not path:
+        return set()
+    doc = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    return {int(k) for k in doc["models"]}
+
+
+def ratchet(results, hung, known, ids):
+    """(new failures, fixed): the models that crashed or hung and are not
+    listed, and the listed ones, run this time, that did neither."""
+    new = sorted(set(hung) - known)
+    ran = {r["id"] for r in results if r["status"] != "unavailable"}
+    fixed = sorted((known & ran) - set(hung))
+    return new, fixed
 
 
 def render(doc):
@@ -315,6 +349,24 @@ def render(doc):
     for r in rows:
         by[r["status"]] = by.get(r["status"], 0) + 1
     lines += ["", "Status: " + ", ".join(f"{k} {v}" for k, v in sorted(by.items()))]
+    if "new_failures" in doc:
+        lines += [
+            "",
+            f"Crashed or hung: {len(doc['known_failures'])} known, "
+            f"{len(doc['new_failures'])} new"
+            + (
+                f" ({', '.join(map(str, doc['new_failures']))})"
+                if doc["new_failures"]
+                else ""
+            )
+            + f", {len(doc['fixed'])} fixed"
+            + (
+                f" ({', '.join(map(str, doc['fixed']))}: remove from "
+                "tools/tet_corpus/known_failures.json)"
+                if doc["fixed"]
+                else ""
+            ),
+        ]
     bad = [r for r in rows if r["status"] in ("crashed", "timeout", "failed")]
     if bad:
         lines += ["", "| model | status | error |", "|---|---|---|"]
@@ -345,6 +397,11 @@ def main(argv=None):
     p.add_argument("--backend", default="auto")
     p.add_argument("--max-cells", type=int, default=5_000_000)
     p.add_argument("--timeout", type=float, default=300.0)
+    p.add_argument(
+        "--known",
+        default=str(KNOWN),
+        help="the JSON list of models known to crash or hang (default: %(default)s)",
+    )
     p.add_argument("--models", help="a comma-separated subset of ids")
     p = sub.add_parser("summary", help="a Markdown summary of a run")
     p.add_argument("results")

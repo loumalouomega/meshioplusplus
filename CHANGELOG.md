@@ -14,6 +14,7 @@ A bugfix release; no API or ABI change.
 
 - **Fixed:** the `wheels` workflow no longer selects `cp313t-*` (free-threaded 3.13): cibuildwheel 4.x rejects it, which failed every platform's `Build wheels` step for the v21.0.0 release run; `cp314t-*` remains.
 - **Fixed:** `MESHIOPLUSPLUS_HARDENING` no longer adds `-mbranch-protection=standard` on Apple platforms, where Apple clang rejects it for `arm64-apple-darwin`; this failed the macOS `Build wheels` step once the `cp313t` selector no longer stopped the build earlier.
+- **Changed:** the weekly `tet_corpus` run (`tools/tet_corpus.py run`) fails only on a crash or hang of a model not listed in `tools/tet_corpus/known_failures.json` (the 54 Thingi10K sample models Netgen already crashes or hangs on), and reports listed models that no longer do; `--known ""` fails on every crash as before.
 - **Fixed:** `build/build-manifold.sh` builds Manifold for both `x86_64` and `arm64` on macOS (as `build-mmg.sh` and `build-netgen.sh` already do), and the manifold add-on smoke test loads `_core` first; the add-on wheel was built against an arm64-only library, so its x86_64 slice failed to import (`symbol not found in flat namespace`).
 - **Fixed (CI):** the Clang-Tidy full report no longer counts `bindings/c/` pointer-parameter naming (exempted by `bindings/c/.clang-tidy`, which the report's explicit `--config` bypassed) and the `kCliVerbs` `NOLINT` is now a `NOLINTNEXTLINE`.
 
