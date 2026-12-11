@@ -345,7 +345,7 @@ void rst_bin(std::int64_t Px0, std::int64_t Px1, std::int64_t Py0, std::int64_t 
 
 // Fill @p N RGBA pixels with @p rColor (one 4-byte store per pixel).
 void rst_fill_rgba(std::uint8_t* pDst, std::size_t N, const RstColor& rColor) {
-    std::uint32_t word;
+    std::uint32_t word = 0;
     std::memcpy(&word, rColor.data(), 4);
     for (std::size_t i = 0; i < N; ++i)
         std::memcpy(pDst + i * 4, &word, 4);
@@ -404,7 +404,7 @@ void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrep
 RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
     const std::int64_t tx = static_cast<std::int64_t>(T) % TilesX;
     const std::int64_t ty = static_cast<std::int64_t>(T) / TilesX;
-    RstTile tile;
+    RstTile tile{};
     tile.mX0 = tx * kRasterTile;
     tile.mX1 = std::min<std::int64_t>(tile.mX0 + kRasterTile - 1, Width - 1);
     tile.mY0 = ty * kRasterTile;
@@ -504,20 +504,20 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
             const std::size_t th = static_cast<std::size_t>(tile.mY1 - tile.mY0 + 1);
             // The tile's pixels, one tile wide: filled with the background,
             // drawn exactly as a full frame draws them, then box-filtered.
-            thread_local std::vector<std::uint8_t> tRgba;
-            thread_local std::vector<float> tDepth;
-            thread_local std::vector<std::int64_t> tIds;
-            tRgba.resize(tw * th * 4);
-            rst_fill_rgba(tRgba.data(), tw * th, rBackground);
-            tDepth.assign(tw * th, -std::numeric_limits<float>::infinity());
-            tIds.assign(tw * th, -1);
+            thread_local std::vector<std::uint8_t> tile_rgba;
+            thread_local std::vector<float> tile_depth;
+            thread_local std::vector<std::int64_t> tile_ids;
+            tile_rgba.resize(tw * th * 4);
+            rst_fill_rgba(tile_rgba.data(), tw * th, rBackground);
+            tile_depth.assign(tw * th, -std::numeric_limits<float>::infinity());
+            tile_ids.assign(tw * th, -1);
             RstSurface surf;
             surf.mOx = tile.mX0;
             surf.mOy = tile.mY0;
             surf.mW = tw;
-            surf.mDepth = tDepth.data();
-            surf.mRgba = tRgba.data();
-            surf.mIds = tIds.data();
+            surf.mDepth = tile_depth.data();
+            surf.mRgba = tile_rgba.data();
+            surf.mIds = tile_ids.data();
             rst_draw_tile(rScene, prep, t, tile, surf);
             const std::size_t ox0 = static_cast<std::size_t>(tile.mX0) / f;
             const std::size_t oy0 = static_cast<std::size_t>(tile.mY0) / f;
@@ -525,7 +525,7 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
                 for (std::size_t ox = 0; ox < tw / f; ++ox) {
                     const std::size_t in = (oy * f) * tw + ox * f;
                     const std::size_t o = (oy0 + oy) * out_w + (ox0 + ox);
-                    rst_box_pixel(tRgba.data() + in * 4, tIds.data() + in, tw, f,
+                    rst_box_pixel(tile_rgba.data() + in * 4, tile_ids.data() + in, tw, f,
                                   rRgba.data() + o * 4, rIds[o]);
                 }
         },

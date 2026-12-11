@@ -42,8 +42,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 class PointKdTree {
 public:
@@ -144,5 +143,4 @@ private:
     std::vector<unsigned char> mAxis;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

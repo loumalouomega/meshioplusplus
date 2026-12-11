@@ -852,14 +852,14 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     // Fixed-size chunks of vertices, each built into its own flat arena: the
     // chunking does not depend on the thread count, and the arenas are read
     // back in vertex order below.
-    constexpr std::size_t kChunk = 512;
-    const std::size_t num_chunks = (num_points + kChunk - 1) / kChunk;
+    constexpr std::size_t chunk_size = 512;
+    const std::size_t num_chunks = (num_points + chunk_size - 1) / chunk_size;
     std::vector<TpArena> arenas(num_chunks);
     parallel_for(num_chunks, [&](std::size_t c) {
         TpScratch scratch;
         TpArena& arena = arenas[c];
-        const std::size_t lo = c * kChunk;
-        const std::size_t hi = std::min(num_points, lo + kChunk);
+        const std::size_t lo = c * chunk_size;
+        const std::size_t hi = std::min(num_points, lo + chunk_size);
         arena.mVertCellEnd.reserve(hi - lo);
         arena.mVertPolyEnd.reserve(hi - lo);
         for (std::size_t p = lo; p < hi; ++p)
@@ -867,7 +867,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     });
     // Cell and polygon index ranges of vertex @p p inside its chunk's arena.
     auto vertex_range = [&](const std::vector<std::int64_t>& rEnd, std::size_t p) {
-        const std::size_t l = p % kChunk;
+        const std::size_t l = p % chunk_size;
         return std::pair<std::size_t, std::size_t>{
             l == 0 ? 0 : static_cast<std::size_t>(rEnd[l - 1]), static_cast<std::size_t>(rEnd[l])};
     };
@@ -884,7 +884,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
     for (std::size_t p = 0; p < num_points; ++p) {
-        const auto cr = vertex_range(arenas[p / kChunk].mVertCellEnd, p);
+        const auto cr = vertex_range(arenas[p / chunk_size].mVertCellEnd, p);
         if (cr.second - cr.first > 1)
             ++num_split;
     }
@@ -903,7 +903,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             ob.mInBlock = bi;
             ob.mIsPolygon = is_tri[bi];
             for (std::size_t p = 0; p < num_points; ++p) {
-                const TpArena& ar = arenas[p / kChunk];
+                const TpArena& ar = arenas[p / chunk_size];
                 if (!ob.mIsPolygon) {
                     const auto cr = vertex_range(ar.mVertCellEnd, p);
                     for (std::size_t c = cr.first; c < cr.second; ++c) {
