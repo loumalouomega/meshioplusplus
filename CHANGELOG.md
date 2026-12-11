@@ -14,7 +14,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - **Changed:** `interpolate` finds nearest source points and cell centroids with a flat KD-tree (`detail/point_kdtree.hpp`) instead of expanding bucket-grid shells, and its `cell_data` gather resolves source blocks once; results are unchanged (same lowest-id tie-break). No API or ABI change.
 - **Changed:** `conservative_interpolate` skips the exact clip for source simplices whose bounding box is disjoint from the target's, and rejects pairs separated by a target face plane, and reuses its candidate scratch; results are unchanged (tier S instructions -28%).
 - **Changed:** `tet_to_poly` builds its dual cells into flat per-chunk arenas with reused scratch (tier S heap allocations 182,531 to 844, instructions -20%); output unchanged.
-- **Changed:** the topological flip passes behind `optimize_volume` and `adapt_volume` reuse their per-candidate scratch (`optimize_volume` tier S heap allocations 1,745,281 to 2,635); output unchanged.
+- **Changed:** the topological flip passes behind `optimize_volume` and `adapt_volume` reuse their per-candidate scratch (`optimize_volume` tier S heap allocations 1,745,281 to 2,635), cache each tet's quality per pass and share dihedral evaluations in the worst-cell smoothing (`optimize_volume` tier S instructions -9.6%); output unchanged.
 
 ## v21.1.0 (2026-12-11)
 

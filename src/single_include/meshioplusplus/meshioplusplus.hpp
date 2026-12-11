@@ -68417,6 +68417,15 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         i = j;
     }
 
+    // The quality of an original tet is a pure function of the (unchanged)
+    // coordinates: computed on first use, then reused by every face of it.
+    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
+    const auto q_of = [&](std::size_t x) {
+        if (std::isnan(tet_q[x]))
+            tet_q[x] = rQuality(rTets[x]);
+        return tet_q[x];
+    };
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     for (std::size_t t = 0; t < nt; ++t) {
@@ -68457,7 +68466,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             const double vC = detail::tet_volume6(g2, g0, pe, pd);
             if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
                 continue;  // non-convex union -> invalid flip
-            const double q_old = std::min(rQuality(rTets[t]), rQuality(rTets[u]));
+            const double q_old = std::min(q_of(t), q_of(u));
             if (q_old >= SkipAbove)
                 continue;  // both tets already good enough: not a worst cell
             const double q_new = std::min({rQuality(A), rQuality(B), rQuality(C)});
@@ -136952,6 +136961,11 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
 
+    // Worst-cell quality of every original tet, once: an edge pass otherwise
+    // recomputes it for each of the tet's six edges.
+    std::vector<double> tet_q(nt);
+    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     std::vector<std::size_t> ring_tets;
@@ -136978,7 +136992,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
             continue;
         double q_old = 180.0;
         for (const std::size_t t : ring_tets)
-            q_old = std::min(q_old, tet_flip_worst_q(rXyz, rTets[t], eps_vol6));
+            q_old = std::min(q_old, tet_q[t]);
         if (q_old >= SkipAbove)
             continue;  // every tet around the edge is already good enough
         // Each tet holds one ring edge (a, b); chain them into a closed cycle.
@@ -137169,6 +137183,10 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         std::array<std::int64_t, 3> mV;
         std::size_t mTa, mTb;
     };
+    // Worst-cell quality of every original tet, once (each is met by up to
+    // four faces here, and again by the disc's old-quality minimum).
+    std::vector<double> tet_q(nt);
+    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     // Per-face scratch, cleared per candidate.
@@ -137189,8 +137207,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             continue;
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
         if (a == b ||
-            std::min(tet_flip_worst_q(rXyz, rTets[ta], eps_vol6),
-                     tet_flip_worst_q(rXyz, rTets[tb], eps_vol6)) >= SkipAbove ||
+            std::min(tet_q[ta], tet_q[tb]) >= SkipAbove ||
             has_edge(a, b))
             continue;
         // Grow the sandwiched disc.
@@ -137281,7 +137298,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         double q_old = 180.0, old_sum = 0.0;
         for (const SFace& f : disc)
             for (const std::size_t t : {f.mTa, f.mTb}) {
-                q_old = std::min(q_old, tet_flip_worst_q(rXyz, rTets[t], eps_vol6));
+                q_old = std::min(q_old, tet_q[t]);
                 const TetFlipTet& o = rTets[t];
                 old_sum += std::fabs(
                     detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
@@ -137426,11 +137443,19 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
             // tets are differentiated (central differences).
             const double band = 1e-3 + 1e-6 * fx;
             act.clear();
-            for (std::size_t a = 0; a < base.size(); ++a) {
-                if (base[a] > fx + band)
+            // Per tet, the central differences of all six angles come from one
+            // pair of dihedral evaluations per direction, shared by every
+            // active angle of the tet (the values are the same pure function
+            // of the same inputs as before, and `act` keeps ascending angle
+            // order).
+            for (std::size_t ti = 0; ti < local.size(); ++ti) {
+                bool any_active = false;
+                for (std::size_t j = 0; j < 6 && !any_active; ++j)
+                    any_active = !(base[6 * ti + j] > fx + band);
+                if (!any_active)
                     continue;
-                const TetFlipTet& t = local[a / 6];
-                std::array<double, 3> g{};
+                const TetFlipTet& t = local[ti];
+                std::array<double, 6> ap[3], am[3];
                 for (int d = 0; d < 3; ++d) {
                     Vec3 xp = x, xm = x;
                     xp[static_cast<std::size_t>(d)] += h;
@@ -137441,11 +137466,17 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
                         pp[c] = w == v64 ? xp : tet_flip_point(rXyz, w);
                         pm[c] = w == v64 ? xm : tet_flip_point(rXyz, w);
                     }
-                    const auto ap = tet_flip_dihedrals(pp[0], pp[1], pp[2], pp[3]);
-                    const auto am = tet_flip_dihedrals(pm[0], pm[1], pm[2], pm[3]);
-                    g[static_cast<std::size_t>(d)] = (ap[a % 6] - am[a % 6]) / (2.0 * h);
+                    ap[d] = tet_flip_dihedrals(pp[0], pp[1], pp[2], pp[3]);
+                    am[d] = tet_flip_dihedrals(pm[0], pm[1], pm[2], pm[3]);
                 }
-                act.push_back(g);
+                for (std::size_t j = 0; j < 6; ++j) {
+                    if (base[6 * ti + j] > fx + band)
+                        continue;
+                    std::array<double, 3> g{};
+                    for (std::size_t d = 0; d < 3; ++d)
+                        g[d] = (ap[d][j] - am[d][j]) / (2.0 * h);
+                    act.push_back(g);
+                }
             }
             if (act.empty())
                 break;

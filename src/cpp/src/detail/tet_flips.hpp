@@ -184,6 +184,15 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         i = j;
     }
 
+    // The quality of an original tet is a pure function of the (unchanged)
+    // coordinates: computed on first use, then reused by every face of it.
+    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
+    const auto q_of = [&](std::size_t x) {
+        if (std::isnan(tet_q[x]))
+            tet_q[x] = rQuality(rTets[x]);
+        return tet_q[x];
+    };
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     for (std::size_t t = 0; t < nt; ++t) {
@@ -224,7 +233,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             const double vC = detail::tet_volume6(g2, g0, pe, pd);
             if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
                 continue;  // non-convex union -> invalid flip
-            const double q_old = std::min(rQuality(rTets[t]), rQuality(rTets[u]));
+            const double q_old = std::min(q_of(t), q_of(u));
             if (q_old >= SkipAbove)
                 continue;  // both tets already good enough: not a worst cell
             const double q_new = std::min({rQuality(A), rQuality(B), rQuality(C)});
