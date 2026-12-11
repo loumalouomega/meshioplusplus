@@ -559,9 +559,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         if (!alive[ta] || !alive[tb])
             continue;
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
-        if (a == b ||
-            std::min(tet_q[ta], tet_q[tb]) >= SkipAbove ||
-            has_edge(a, b))
+        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
             continue;
         // Grow the sandwiched disc.
         disc.clear();

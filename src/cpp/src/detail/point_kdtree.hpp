@@ -18,9 +18,6 @@
 
 #pragma once
 
-
-#pragma once
-
 /**
  * @file detail/point_kdtree.hpp
  * @brief Flat, array-backed 3-D KD-tree answering exact nearest-point queries

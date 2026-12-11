@@ -424,8 +424,9 @@ void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::siz
 
 // One output pixel of the box filter: the Factor x Factor block whose top-left
 // supersampled pixel is at @p pRgba / @p pIds (rows @p InW pixels apart).
-MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds, std::size_t InW,
-                   std::size_t F, std::uint8_t* pOut, std::int64_t& rId) {
+MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds,
+                                     std::size_t InW, std::size_t F, std::uint8_t* pOut,
+                                     std::int64_t& rId) {
     const std::uint64_t n = static_cast<std::uint64_t>(F * F);
     std::uint64_t sum_a = 0;
     std::uint64_t sum_c[3] = {0, 0, 0};
@@ -435,7 +436,8 @@ MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64
             const std::uint64_t a = row[sx * 4 + 3];
             sum_a += a;
             for (int c = 0; c < 3; ++c)
-                sum_c[c] += static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
+                sum_c[c] +=
+                    static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
         }
     }
     if (sum_a > 0)

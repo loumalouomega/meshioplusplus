@@ -327,9 +327,9 @@ TEST(ConservativeInterpolate, DuplicateCandidatesFromMultiCellBboxAreNotDoubleCo
 // overlaps only the first: the bounding-box pre-filter must leave its value
 // uncontaminated by the second.
 TEST(ConservativeInterpolate, BucketNeighbourWithDisjointBoxIsIgnored) {
-    Mesh src = mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {3, 0, 0}, {4, 0, 0},
-                              {3, 1, 0}, {3, 0, 1}},
-                             "tetra", {{0, 1, 2, 3}, {4, 5, 6, 7}});
+    Mesh src = mt::make_mesh(
+        {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {3, 0, 0}, {4, 0, 0}, {3, 1, 0}, {3, 0, 1}},
+        "tetra", {{0, 1, 2, 3}, {4, 5, 6, 7}});
     src.AddCellData("f", {mt::data_array({1.0, 100.0})});
     Mesh tgt = one_tetra({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
     const Mesh out = conservative_interpolate(src, tgt);

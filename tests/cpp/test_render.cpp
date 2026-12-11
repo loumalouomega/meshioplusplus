@@ -124,7 +124,7 @@ TEST(Render, TopLeftRuleCoversTheHandDerivedPixels) {
 // scene spanning several tiles with overlapping depth, lines and points.
 TEST(Render, TileLocalDownsampleEqualsFullFrame) {
     detail::RasterScene scene;
-    scene.mVertices = {{5.0, 5.0, 0.2},   {120.0, 9.0, 0.4}, {40.0, 90.0, 0.1},
+    scene.mVertices = {{5.0, 5.0, 0.2},   {120.0, 9.0, 0.4},  {40.0, 90.0, 0.1},
                        {10.0, 60.0, 0.5}, {100.0, 70.0, 0.3}, {70.0, 20.0, 0.6}};
     auto add_tri = [&](int a, int b, int c, std::int64_t id, std::uint8_t g) {
         detail::RasterTri tri;

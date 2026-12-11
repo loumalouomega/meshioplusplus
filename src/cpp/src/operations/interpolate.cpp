@@ -184,9 +184,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = rSource.PointDim();
             const std::size_t ns = rSource.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            const detail::PointKdTree tree(ns, [&](std::size_t i) {
-                return scoord(static_cast<std::int64_t>(i));
-            });
+            const detail::PointKdTree tree(
+                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest(nt);
             parallel_for(nt, [&](std::size_t t) {
@@ -240,9 +239,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
             std::vector<std::int64_t> near_of;
             if (n_outside > 0 && rOptions.mExtrapolate) {
-                const detail::PointKdTree ptree(ns, [&](std::size_t i) {
-                    return scoord(static_cast<std::int64_t>(i));
-                });
+                const detail::PointKdTree ptree(
+                    ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
                 near_of.assign(nt, -1);
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0)
@@ -312,9 +310,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                 const std::size_t j = static_cast<std::size_t>(i);
                 return detail::Vec3{scent[3 * j], scent[3 * j + 1], scent[3 * j + 2]};
             };
-            const detail::PointKdTree tree(src_total, [&](std::size_t i) {
-                return ccoord(static_cast<std::int64_t>(i));
-            });
+            const detail::PointKdTree tree(
+                src_total, [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest_cell(tgt_total);
             parallel_for(tgt_total, [&](std::size_t t) {

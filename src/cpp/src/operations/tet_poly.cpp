@@ -883,8 +883,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::vector<std::int64_t> out_of_in(nblocks_in, -1);
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
-    for (std::size_t p = 0; p < num_points; ++p)
-    {
+    for (std::size_t p = 0; p < num_points; ++p) {
         const auto cr = vertex_range(arenas[p / kChunk].mVertCellEnd, p);
         if (cr.second - cr.first > 1)
             ++num_split;
@@ -919,8 +918,8 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                                         ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ns),
                                         ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ne));
                         for (std::size_t f = fb; f < fe; ++f)
-                            ob.mFaceStart.push_back(
-                                face_base + ar.mFaceNodeEnd[f] - static_cast<std::int64_t>(ns));
+                            ob.mFaceStart.push_back(face_base + ar.mFaceNodeEnd[f] -
+                                                    static_cast<std::int64_t>(ns));
                         ob.mCellStart.push_back(static_cast<std::int64_t>(ob.mFaceStart.size()) -
                                                 1);
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));

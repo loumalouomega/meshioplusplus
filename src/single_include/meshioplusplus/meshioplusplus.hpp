@@ -128475,8 +128475,9 @@ void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::siz
 
 // One output pixel of the box filter: the Factor x Factor block whose top-left
 // supersampled pixel is at @p pRgba / @p pIds (rows @p InW pixels apart).
-MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds, std::size_t InW,
-                   std::size_t F, std::uint8_t* pOut, std::int64_t& rId) {
+MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds,
+                                     std::size_t InW, std::size_t F, std::uint8_t* pOut,
+                                     std::int64_t& rId) {
     const std::uint64_t n = static_cast<std::uint64_t>(F * F);
     std::uint64_t sum_a = 0;
     std::uint64_t sum_c[3] = {0, 0, 0};
@@ -128486,7 +128487,8 @@ MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64
             const std::uint64_t a = row[sx * 4 + 3];
             sum_a += a;
             for (int c = 0; c < 3; ++c)
-                sum_c[c] += static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
+                sum_c[c] +=
+                    static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
         }
     }
     if (sum_a > 0)
@@ -137333,9 +137335,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         if (!alive[ta] || !alive[tb])
             continue;
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
-        if (a == b ||
-            std::min(tet_q[ta], tet_q[tb]) >= SkipAbove ||
-            has_edge(a, b))
+        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
             continue;
         // Grow the sandwiched disc.
         disc.clear();
@@ -291161,9 +291161,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = rSource.PointDim();
             const std::size_t ns = rSource.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            const detail::PointKdTree tree(ns, [&](std::size_t i) {
-                return scoord(static_cast<std::int64_t>(i));
-            });
+            const detail::PointKdTree tree(
+                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest(nt);
             parallel_for(nt, [&](std::size_t t) {
@@ -291217,9 +291216,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
             std::vector<std::int64_t> near_of;
             if (n_outside > 0 && rOptions.mExtrapolate) {
-                const detail::PointKdTree ptree(ns, [&](std::size_t i) {
-                    return scoord(static_cast<std::int64_t>(i));
-                });
+                const detail::PointKdTree ptree(
+                    ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
                 near_of.assign(nt, -1);
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0)
@@ -291289,9 +291287,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                 const std::size_t j = static_cast<std::size_t>(i);
                 return detail::Vec3{scent[3 * j], scent[3 * j + 1], scent[3 * j + 2]};
             };
-            const detail::PointKdTree tree(src_total, [&](std::size_t i) {
-                return ccoord(static_cast<std::int64_t>(i));
-            });
+            const detail::PointKdTree tree(
+                src_total, [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest_cell(tgt_total);
             parallel_for(tgt_total, [&](std::size_t t) {
@@ -345828,8 +345825,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::vector<std::int64_t> out_of_in(nblocks_in, -1);
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
-    for (std::size_t p = 0; p < num_points; ++p)
-    {
+    for (std::size_t p = 0; p < num_points; ++p) {
         const auto cr = vertex_range(arenas[p / kChunk].mVertCellEnd, p);
         if (cr.second - cr.first > 1)
             ++num_split;
@@ -345864,8 +345860,8 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                                         ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ns),
                                         ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ne));
                         for (std::size_t f = fb; f < fe; ++f)
-                            ob.mFaceStart.push_back(
-                                face_base + ar.mFaceNodeEnd[f] - static_cast<std::int64_t>(ns));
+                            ob.mFaceStart.push_back(face_base + ar.mFaceNodeEnd[f] -
+                                                    static_cast<std::int64_t>(ns));
                         ob.mCellStart.push_back(static_cast<std::int64_t>(ob.mFaceStart.size()) -
                                                 1);
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));
