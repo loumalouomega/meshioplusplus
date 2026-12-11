@@ -142,7 +142,7 @@ TEST(OpenScadParser, ReadsNumbersStringsBooleansAndModifiers) {
     const auto parsed = detail::parse_csg(R"(
         #cube(size = [1e1, -2.5, +.5], center = true);
         %sphere(r = 1.5E+1, name = "a\"b", flag = false, nothing = undef, up = -3);
-        !group() { translate([-1, - 2, 3]) cube(1); }
+        !group() { translate([-1, - 2, 3]) { cube(1); } }
     )");
     ASSERT_EQ(parsed.mRoots.size(), 3u);
 
@@ -176,7 +176,7 @@ TEST(OpenScadParser, ReadsNumbersStringsBooleansAndModifiers) {
 
 TEST(OpenScadParser, FlattensNestedVectorsAndKeepsOddValues) {
     const auto parsed = detail::parse_csg(R"(
-        multmatrix(m = [[1, 0, 0, 5], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube(1);
+        multmatrix(m = [[1, 0, 0, 5], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) { cube(1); }
         cube(size = [true, false, 2]);
         cube(size = -width);
         cube(size = [1, foo, "s", 2]);
@@ -203,7 +203,7 @@ TEST(OpenScadParser, RecoversFromStrayAndUnbalancedInput) {
     EXPECT_EQ(parsed.mRoots.size(), 1u);
     EXPECT_TRUE(has_warning(parsed, "unbalanced params on sphere"));
 
-    parsed = detail::parse_csg("group() { ; cube(1);");
+    parsed = detail::parse_csg("group() { cube(1);");
     ASSERT_EQ(parsed.mRoots.size(), 1u);
     EXPECT_EQ(parsed.mRoots[0].mChildren.size(), 1u);
     EXPECT_TRUE(has_warning(parsed, "unbalanced block on group"));
@@ -281,6 +281,8 @@ TEST(OpenScad, RefusesWithoutACadKernelAndOnBadOptions) {
     EXPECT_THROW(read_openscad(csg_path, info, bad), std::invalid_argument);
     if (!cad_read_has_occt())
         EXPECT_THROW(read_openscad(csg_path), Unsupported);
+    else
+        EXPECT_GT(read_openscad(csg_path).NumPoints(), 0u);
 }
 
 TEST(OpenScad, RegistryRecognizesExtensions) {
@@ -425,6 +427,12 @@ TEST(OpenScad, AnalyticPrimitivesMatchTheirClosedFormVolumes) {
         {"cylinder($fn = 64, h = 6, r1 = 3, r2 = 1);", kTestPi * 6.0 / 3.0 * (9.0 + 3.0 + 1.0)},
         // Diameter forms, centred, above the threshold: pi r^2 h.
         {"cylinder($fn = 48, h = 4, d = 4, center = true);", kTestPi * 4.0 * 4.0},
+        // Diameter spellings, a profile in a group, and a unit scale vector.
+        {"sphere($fn = 64, d = 4);", 4.0 / 3.0 * kTestPi * 8.0},
+        {"cylinder($fn = 64, h = 6, d1 = 6, d2 = 2);", kTestPi * 6.0 / 3.0 * (9.0 + 3.0 + 1.0)},
+        {"linear_extrude(h = 2) { circle(d = 4, $fn = 64); }",
+         2.0 * 0.5 * 64.0 * 4.0 * std::sin(2.0 * kTestPi / 64.0)},
+        {"linear_extrude(height = 2, scale = [1, 1]) { group() { square([2, 2]); } }", 8.0},
         // Positional cube size, then an off-centre box.
         {"cube(3);", 27.0},
         {"cube(size = [1, 2, 3], center = true);", 6.0},
@@ -454,22 +462,24 @@ TEST(OpenScad, BooleansAndTransformsKeepTheirVolumes) {
         double mVolume;
     };
     const Case cases[] = {
-        {"intersection() { cube(2); translate([1, 1, 1]) cube(2); }", 1.0},
-        {"union() { cube(1); translate([3, 0, 0]) cube(1); }", 2.0},
-        {"difference() { cube(4); translate([1, 1, -1]) cube([1, 1, 6]);"
-         " translate([2, 2, -1]) cube([1, 1, 6]); }",
+        {"intersection() { cube(2); translate([1, 1, 1]) { cube(2); } }", 1.0},
+        {"union() { cube(1); translate([3, 0, 0]) { cube(1); } }", 2.0},
+        {"difference() { cube(4); translate([1, 1, -1]) { cube([1, 1, 6]); }"
+         " translate([2.5, 2.5, -1]) { cube([1, 1, 6]); } }",
          64.0 - 4.0 * 2.0},
         // Rotations: axis-angle, Euler vector and the positional spelling stay rigid.
-        {"rotate(a = 90, v = [0, 1, 0]) cube([1, 2, 3]);", 6.0},
-        {"rotate(a = [10, 20, 30]) cube([1, 2, 3]);", 6.0},
-        {"rotate(45) cube([1, 2, 3]);", 6.0},
+        {"rotate(a = 90, v = [0, 1, 0]) { cube([1, 2, 3]); }", 6.0},
+        {"rotate(a = [10, 20, 30]) { cube([1, 2, 3]); }", 6.0},
+        {"rotate(45) { cube([1, 2, 3]); }", 6.0},
         // A mirror flips handedness; a general scale and a matrix go through the affine path.
-        {"mirror(v = [1, 0, 0]) translate([1, 0, 0]) cube(1);", 1.0},
-        {"scale(v = [1, 2, 3]) cube(1);", 6.0},
-        {"scale(2) cube(1);", 8.0},
-        {"multmatrix(m = [[1, 0, 0, 2], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube(1);", 1.0},
-        {"multmatrix(m = [[2, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube(1);", 2.0},
-        {"render() { color(\"red\") cube(1); }", 1.0},
+        {"mirror(v = [1, 0, 0]) { translate([1, 0, 0]) { cube(1); } }", 1.0},
+        {"scale(v = [1, 2, 3]) { cube(1); }", 6.0},
+        {"scale(2) { cube(1); }", 8.0},
+        {"multmatrix(m = [[1, 0, 0, 2], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) { cube(1); }",
+         1.0},
+        {"multmatrix(m = [[2, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) { cube(1); }",
+         2.0},
+        {"render() { color(\"red\") { cube(1); } }", 1.0},
     };
     for (const Case& r_case : cases) {
         SCOPED_TRACE(r_case.mCsg);
@@ -599,6 +609,7 @@ TEST(OpenScad, ScadEvaluationThroughAStubBinary) {
                           "while [ $i -lt 60 ]; do echo \"ECHO: line $i\" >&2; "
                           "i=$((i+1)); done\n"
                           "echo 'WARNING: stub warning' >&2\n"
+                          "printf 'WARNING: tab\\there back\\\\slash \\\"q\\\" cr\\rend\\n' >&2\n"
                           "while [ $# -gt 0 ]; do\n"
                           "  if [ \"$1\" = \"-o\" ]; then out=\"$2\"; fi\n"
                           "  shift\n"
@@ -617,6 +628,9 @@ TEST(OpenScad, ScadEvaluationThroughAStubBinary) {
     EXPECT_NEAR(mesh_volume(mesh), 8.0, 1e-3);
     EXPECT_NE(brep.mExtra.find("openscad warning: stub warning"), std::string::npos) << brep.mExtra;
     EXPECT_NE(brep.mExtra.find("more diagnostic(s) not shown"), std::string::npos) << brep.mExtra;
+    // Tab, backslash, quote and carriage return in a diagnostic are JSON-escaped.
+    EXPECT_NE(brep.mExtra.find("tab\\there back\\\\slash"), std::string::npos) << brep.mExtra;
+    EXPECT_NE(brep.mExtra.find("cr\\rend"), std::string::npos) << brep.mExtra;
 
     std::ifstream in(args_log);
     std::string argv_line;
@@ -631,10 +645,18 @@ TEST(OpenScad, ScadEvaluationThroughAStubBinary) {
     // The binary can also be named through the environment.
     OpenScadReadOptions env_opts;
     ASSERT_EQ(setenv("OPENSCAD_BINARY", stub.c_str(), 1), 0);
+    ASSERT_EQ(setenv("OPENSCAD_BACKEND", "cgal", 1), 0);
     EXPECT_TRUE(openscad_available());
     BrepInfo env_brep;
     const Mesh env_mesh = read_openscad(scad_path, env_brep, env_opts);
     unsetenv("OPENSCAD_BINARY");
+    unsetenv("OPENSCAD_BACKEND");
+    {
+        std::ifstream env_in(args_log);
+        std::string env_argv;
+        std::getline(env_in, env_argv);
+        EXPECT_NE(env_argv.find("--backend=cgal"), std::string::npos) << env_argv;
+    }
     EXPECT_NEAR(mesh_volume(env_mesh), 8.0, 1e-3);
     EXPECT_TRUE(openscad_available(stub));
     EXPECT_FALSE(openscad_available((tmp.mDir / "missing").string()));
@@ -658,6 +680,21 @@ TEST(OpenScad, ScadEvaluationFailuresAreNamed) {
     OpenScadReadOptions quiet;
     quiet.mBinary = quiet_stub;
     EXPECT_THROW(read_openscad((tmp.mDir / "absent.scad").string(), info, quiet), ReadError);
+    // A failing run reports the tail of a long log.
+    const std::string noisy_stub = tmp.WriteFile(
+        "noisy.sh",
+        "#!/bin/sh\ni=0\nwhile [ $i -lt 300 ]; do echo \"ERROR: line $i padding padding\" >&2; "
+        "i=$((i+1)); done\nexit 3\n");
+    chmod(noisy_stub.c_str(), 0755);
+    OpenScadReadOptions noisy;
+    noisy.mBinary = noisy_stub;
+    try {
+        read_openscad(scad_path, info, noisy);
+        FAIL() << "a failing run must throw";
+    } catch (const ReadError& rErr) {
+        EXPECT_NE(std::string(rErr.what()).find("exited with code 3"), std::string::npos);
+        EXPECT_NE(std::string(rErr.what()).find("line 299"), std::string::npos);
+    }
     // The process succeeds but writes no .csg.
     EXPECT_THROW(read_openscad(scad_path, info, quiet), ReadError);
     // A missing .csg input.
