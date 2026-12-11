@@ -2040,6 +2040,10 @@ READ_ONLY = {
         "Exempt, not a gap: a CAD exchange format read through "
         "OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes."
     ),
+    "openscad": (
+        "Exempt, not a gap: an OpenSCAD script/CSG input CAD format read through "
+        "OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes."
+    ),
     "ansys_rst_cyclic": (
         "Exempt, not a gap: not a file of its own but the full rotor that a static "
         "cyclic-symmetry `.rst` expands to, read from `ansys_rst`'s file. Its write "
@@ -2101,6 +2105,10 @@ ENGINE_EXEMPT = {
     ),
     ("iges", "read"): (
         "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading a CAD model needs the "
+        "OpenCASCADE kernel, which only the core links."
+    ),
+    ("openscad", "read"): (
+        "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading an OpenSCAD CAD model needs the "
         "OpenCASCADE kernel, which only the core links."
     ),
     ("step", "read"): (

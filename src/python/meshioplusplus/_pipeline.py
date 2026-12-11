@@ -189,7 +189,7 @@ _STRUCTURED_PRESERVING_OPS = frozenset(
         "SpectralDescriptors",
     }
 )
-_MODEL_FORMATS = ("cad_json", "step", "iges", "mfem")
+_MODEL_FORMATS = ("cad_json", "step", "iges", "openscad", "mfem")
 
 
 def _err(op, what):
@@ -3281,7 +3281,7 @@ def _project_to_cad_step(mesh, step, entry, model):
     if "Model" in step:
         path = _text(step, "Model", "")
         fmt = (_filetypes_from_path(pathlib.Path(path)) or [""])[0]
-        if fmt not in ("cad_json", "step", "iges"):
+        if fmt not in ("cad_json", "step", "iges", "openscad"):
             raise _err(
                 op, f"'Model' must be a CAD JSON, STEP or IGES file, not '{fmt}'"
             )

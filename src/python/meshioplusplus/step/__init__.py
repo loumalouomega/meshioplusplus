@@ -79,11 +79,15 @@ def _read_healed(filename, file_format=None, heal=False, sew_tolerance=0.0):
     if fmt is None:
         candidates = _filetypes_from_path(Path(filename))
         fmt = candidates[0] if candidates else None
-    if fmt not in ("step", "iges"):
+    if fmt not in ("step", "iges", "openscad"):
         raise ValueError(
-            "meshio++: heal and sew_tolerance apply to STEP and IGES inputs, "
+            "meshio++: heal and sew_tolerance apply to STEP, IGES and OpenSCAD inputs, "
             f"not {fmt!r}"
         )
+    if fmt == "openscad":
+        from .. import openscad
+
+        return openscad.read(filename, heal=heal, sew_tolerance=sew_tolerance)
     return _read_cad(fmt, filename, 0.0, 0.5, heal, sew_tolerance)
 
 

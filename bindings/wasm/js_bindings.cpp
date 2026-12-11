@@ -100,6 +100,7 @@
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/formats/iges.hpp"
+#include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/mfem.hpp"
 #include "meshioplusplus/formats/mdpa.hpp"
 #include "meshioplusplus/formats/med.hpp"
@@ -2007,10 +2008,13 @@ Mesh read_with_info(const std::string& rPath, const std::string& rFormat,
         return mesh;
     }
 #ifdef MESHIOPLUSPLUS_HAS_OCCT
-    if (rFormat == "step" || rFormat == "iges") {
+    if (rFormat == "step" || rFormat == "iges" || rFormat == "openscad") {
         meshioplusplus::BrepInfo info;
-        Mesh mesh = rFormat == "step" ? meshioplusplus::read_step(rPath, info, rCad)
-                                      : meshioplusplus::read_iges(rPath, info, rCad);
+        meshioplusplus::OpenScadReadOptions scad_opts;
+        scad_opts.mCad = rCad;
+        Mesh mesh = rFormat == "step"   ? meshioplusplus::read_step(rPath, info, rCad)
+                    : rFormat == "iges" ? meshioplusplus::read_iges(rPath, info, rCad)
+                                        : meshioplusplus::read_openscad(rPath, info, scad_opts);
         rInfoOut = brep_info_to_val(info);
         return mesh;
     }

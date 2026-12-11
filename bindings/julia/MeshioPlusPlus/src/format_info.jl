@@ -259,7 +259,7 @@ spelled them. [`write_with_info`](@ref) writes the B-rep back as CAD JSON.
 """
 function brep_info(info::FormatInfo)
     h = _handle(info)
-    format_name(info) in ("cad_json", "step", "iges") ||
+    format_name(info) in ("cad_json", "step", "iges", "openscad") ||
         throw(MeshioError(MIO_ERR_INVALID_ARG, "not a B-rep side channel"))
     n(section) = Int(_check_count(ccall(_sym(:mio_brep_info_count), Int64,
                                        (Ptr{Cvoid}, Int32), h, section), "brep count"))

@@ -100,4 +100,4 @@
  * supported opt-out.
  */
 
-#define MESHIOPLUSPLUS_ABI_VERSION 48  // NOLINT(modernize-macro-to-enum): public preprocessor macro
+#define MESHIOPLUSPLUS_ABI_VERSION 49  // NOLINT(modernize-macro-to-enum): public preprocessor macro

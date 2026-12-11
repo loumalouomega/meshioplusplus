@@ -48,6 +48,7 @@
 #include "meshioplusplus/formats/mfem.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include "meshioplusplus/formats/iges.hpp"
+#include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/step.hpp"
 #include "meshioplusplus/formats/xdmf_time_series.hpp"
 #include "meshioplusplus/formats/exodus.hpp"

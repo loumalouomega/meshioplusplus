@@ -331,8 +331,9 @@ MIO_ABI_LAYOUT(meshioplusplus::CadReadOptions, 32, 8);
 // pin the base wheel's exact version, so this only has to hold within a release.
 // ABI 46 (doc/fit_cad_freeform_plan.md): a fourth `std::function`, `mCheckStep`,
 // 160 -> 192, and the `CadStepCheck` it returns (three bools, a double and two
-// `int64_t`s).
-MIO_ABI_LAYOUT(meshioplusplus::CadKernelProvider, 192, 8);
+// `int64_t`s). ABI 49: a fifth `std::function`, `mReadCsg` (OpenSCAD `.csg`
+// B-rep import), 192 -> 224.
+MIO_ABI_LAYOUT(meshioplusplus::CadKernelProvider, 224, 8);
 MIO_ABI_LAYOUT(meshioplusplus::CadStepCheck, 32, 8);
 // The tetrahedral mesher (two `std::string`s and one `std::function`) and its
 // request and result (two vectors and scalars), and the remesher (two strings, a

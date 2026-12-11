@@ -8,6 +8,11 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 **Keep this file current: add an entry in the same change as every version bump.** See the
 "Version bumps" section of `AGENTS.md`.
 
+
+## Unreleased
+
+- **Added (C++ ABI 49):** [OpenSCAD](doc/formats/openscad.md) (`.scad`, `.csg`) read-only CAD input format. Uses a two-stage architecture modeled after CAD-Preview and FreeCAD: `.scad` scripts are evaluated to `.csg` via a user-installed `openscad` executable (`-D` overrides, `--backend=cgal|manifold`, `OPENSCADPATH`, and timeout backstop in `detail/subprocess`), while `.csg` trees are parsed in pure C++ (`detail/csg_parser`) and built into an OpenCASCADE B-rep (`CadKernelProvider::mReadCsg`, bumping `MESHIOPLUSPLUS_ABI_VERSION` to 49) feeding the shared NURBS and tessellation pipeline (`mesh.info["brep"]`, `mesh_cad_surface`, `write_cad_json`). `.csg` files require no `openscad` binary and also work in full WebAssembly builds.
+
 ## v21.0.1 (2026-12-09)
 
 A bugfix release; no API or ABI change.

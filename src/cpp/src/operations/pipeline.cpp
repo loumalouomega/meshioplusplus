@@ -59,6 +59,7 @@
 #include "meshioplusplus/operations/project_to_cad.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include "meshioplusplus/formats/iges.hpp"
+#include "meshioplusplus/formats/openscad.hpp"
 #include "meshioplusplus/formats/mfem.hpp"
 #include "meshioplusplus/formats/step.hpp"
 #include "meshioplusplus/operations/fit_primitives.hpp"
@@ -777,16 +778,17 @@ Mesh pipe_read_with_model(const std::string& rPath, const std::string& rFormat,
             rModel.mNurbs = std::move(nurbs);
         return mesh;
     }
-    if (rFormat == "cad_json" || rFormat == "step" || rFormat == "iges") {
+    if (rFormat == "cad_json" || rFormat == "step" || rFormat == "iges" || rFormat == "openscad") {
         BrepInfo brep;
         Mesh mesh = rFormat == "cad_json" ? read_cad_json(rPath, brep)
                     : rFormat == "step"   ? read_step(rPath, brep)
-                                          : read_iges(rPath, brep);
+                    : rFormat == "iges"   ? read_iges(rPath, brep)
+                                          : read_openscad(rPath, brep);
         rModel.mBrep = std::move(brep);
         return mesh;
     }
     rModel.Drop("Input format '" + rFormat +
-                "' carries none (read CAD JSON, STEP, IGES or an MFEM NURBS mesh)");
+                "' carries none (read CAD JSON, STEP, IGES, OpenSCAD or an MFEM NURBS mesh)");
     return registry_read(rPath, rFormat, rOptions);
 }
 

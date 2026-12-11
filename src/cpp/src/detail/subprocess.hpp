@@ -28,10 +28,28 @@
  */
 
 // System includes
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meshioplusplus::detail {
+
+/// Options for `run_process_ex`.
+struct ProcessOptions {
+    /// Maximum runtime in milliseconds; at most 0 waits indefinitely.
+    std::int32_t mTimeoutMs = 0;
+    /// Environment variables set in the child process only (name, value).
+    std::vector<std::pair<std::string, std::string>> mEnvOverrides;
+};
+
+/// Result of `run_process_ex`.
+struct ProcessResult {
+    /// Process exit code, or -1 if terminated by signal / timeout.
+    int mExitCode = -1;
+    /// True if the child was killed because `mTimeoutMs` elapsed.
+    bool mTimedOut = false;
+};
 
 /// Whether this build can start processes.
 bool subprocess_available() noexcept;
@@ -47,6 +65,10 @@ std::string find_executable(const std::string& rName, const char* pOverride = nu
 /// cannot start.
 int run_process(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
                 const std::string& rLogPath);
+
+/// Runs @p rArgv with timeout and optional child-only environment overrides.
+ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::string& rWorkDir,
+                             const std::string& rLogPath, const ProcessOptions& rOptions = {});
 
 /// A fresh, empty directory under the system temporary directory, named after
 /// @p rTag; the caller removes it.
