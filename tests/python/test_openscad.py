@@ -1,5 +1,6 @@
 """Tests for OpenSCAD (`.scad`, `.csg`) CAD input format."""
 
+import io
 import json
 import math
 import os
@@ -117,3 +118,101 @@ def test_live_openscad_script_with_defines_and_include(tmp_path):
     props = mp.mass_properties(mesh)
     assert props["total"]["measure"] == pytest.approx(expected_vol, abs=2.5)
     assert os.path.exists(scad)
+
+
+def test_scad_literals_for_define_values():
+    from meshioplusplus.openscad import _format_scad_value as fmt
+
+    assert fmt(True) == "true"
+    assert fmt(False) == "false"
+    assert fmt(3) == "3"
+    assert fmt(2.5) == "2.5"
+    assert fmt('a "b"') == '"a \\"b\\""'
+    assert fmt([1, 2.5, True]) == "[1,2.5,true]"
+    assert fmt((1, [2, 3])) == "[1,[2,3]]"
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="non-finite"):
+            fmt(bad)
+    for bad in (None, {"a": 1}, object()):
+        with pytest.raises(TypeError, match="unsupported -D value type"):
+            fmt(bad)
+
+
+def test_define_overrides_are_normalised():
+    from meshioplusplus.openscad import _normalize_defines as norm
+
+    assert norm(None) == []
+    assert norm({}) == []
+    assert norm({"w": 20, "label": "x"}) == [("w", "20"), ("label", '"x"')]
+    assert norm([("a", 1), ("b", [1, 2])]) == [("a", "1"), ("b", "[1,2]")]
+    for bad in ({"": 1}, {3: 1}, [(None, 1)]):
+        with pytest.raises(ValueError, match="invalid -D variable name"):
+            norm(bad)
+
+
+def test_available_is_false_for_a_missing_binary(tmp_path):
+    assert mp.openscad.available(str(tmp_path / "no-such-openscad")) is False
+    assert isinstance(mp.openscad.available(), bool)
+
+
+def test_read_needs_a_file_path():
+    with pytest.raises(NotImplementedError, match="needs a file path"):
+        mp.openscad.read(io.StringIO("cube(1);"))
+
+
+@pytest.mark.skipif(HAS_OCCT, reason="only a build without OpenCASCADE refuses")
+def test_read_without_opencascade_is_not_implemented(tmp_path):
+    csg = tmp_path / "cube.csg"
+    csg.write_text("cube(size = 1);\n", encoding="utf-8")
+    with pytest.raises(NotImplementedError, match="OpenCASCADE"):
+        mp.openscad.read(csg)
+    with pytest.raises(NotImplementedError, match="OpenCASCADE"):
+        mp.read(csg)
+
+
+@pytest.mark.skipif(not HAS_OCCT, reason="OpenCASCADE backend not available")
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell stub test")
+def test_scad_stub_evaluation_passes_every_option(tmp_path, monkeypatch):
+    scad = tmp_path / "part.scad"
+    scad.write_text("cube(10);\n", encoding="utf-8")
+    args_log = tmp_path / "args.txt"
+    stub = tmp_path / "ok.sh"
+    stub.write_text(
+        "#!/bin/sh\n"
+        f"echo \"$@\" > '{args_log}'\n"
+        f"echo \"$OPENSCADPATH\" >> '{args_log}'\n"
+        "echo 'WARNING: stub warning' >&2\n"
+        'while [ $# -gt 0 ]; do\n  if [ "$1" = "-o" ]; then out="$2"; fi\n  shift\ndone\n'
+        "printf 'cube(size = 2);\\n' > \"$out\"\n",
+        encoding="utf-8",
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    assert mp.openscad.available(str(stub))
+
+    lib = tmp_path / "lib"
+    mesh = mp.openscad.read(
+        scad,
+        deflection=0.05,
+        binary=str(stub),
+        backend="manifold",
+        defines={"w": 20, "label": "x", "dims": [1, 2]},
+        library_paths=[lib],
+    )
+    assert mp.mass_properties(mesh)["total"]["measure"] == pytest.approx(8.0, abs=0.01)
+    extra = json.loads(mesh.info["brep"]["extra"])
+    assert any("stub warning" in w for w in extra["warnings"])
+    argv_line, path_line = args_log.read_text(encoding="utf-8").splitlines()[:2]
+    assert "--backend=manifold" in argv_line
+    assert "-D w=20" in argv_line
+    assert '-D label="x"' in argv_line
+    assert "-D dims=[1,2]" in argv_line
+    assert path_line.startswith(str(lib))
+
+    # The same stub found through the environment, through the registry.
+    monkeypatch.setenv("OPENSCAD_BINARY", str(stub))
+    assert mp.openscad.available()
+    again = mp.read(scad)
+    assert mp.mass_properties(again)["total"]["measure"] == pytest.approx(8.0, abs=0.01)
+
+    with pytest.raises(mp.ReadError):
+        mp.openscad.read(tmp_path / "absent.scad", binary=str(stub))
