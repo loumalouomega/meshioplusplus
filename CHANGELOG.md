@@ -16,6 +16,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - **Changed:** `tet_to_poly` builds its dual cells into flat per-chunk arenas with reused scratch (tier S heap allocations 182,531 to 844, instructions -20%); output unchanged.
 - **Changed:** the topological flip passes behind `optimize_volume` and `adapt_volume` reuse their per-candidate scratch (`optimize_volume` tier S heap allocations 1,745,281 to 2,635), cache each tet's quality per pass and share dihedral evaluations in the worst-cell smoothing (`optimize_volume` tier S instructions -9.6%); output unchanged.
 - **Changed:** `render` rasterizes and box-filters tile by tile (`rasterize_downsampled`), so the supersampled frame is never stored (`render_ss4_800x480` tier S peak live memory 104 MB to 7.4 MB); output unchanged.
+- **Changed:** the tier S allocation and peak-memory check (`tools/bench_allocs.py --check benchmark/allocs_S.csv`) is a required CI step: a row fails above `max(32 calls, 2%)` more allocations or `max(16 KiB, 3%)` more peak live bytes; `benchmark/allocs_S.csv` is re-recorded for every row.
 
 ## v21.1.0 (2026-12-11)
 

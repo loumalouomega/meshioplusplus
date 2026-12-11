@@ -1500,10 +1500,10 @@ The gate sees instructions, not time: a change that trades instructions for memo
 
 ### Allocation and peak-memory gate {#allocation-gate}
 
-Roadmap 5.28. `meshioplusplus_bench_ops_allocs` links a benchmark-only epoch-tagged `operator new`/`delete` counter (`src/cpp/benchmark/bench_allocs.{hpp,cpp}`, never linked into the library or into `meshioplusplus_bench_ops`, so `--instructions` carries zero overhead) and runs each tier S row on a SEQ build under `--allocs`, recording total heap allocation calls, total bytes allocated and peak live bytes per row. `tools/bench_allocs.py` records and checks `benchmark/allocs_S.csv`, flagging >10% jumps in peak live bytes or >20% jumps in allocation count; CI runs it in advisory mode beside the instruction-count gate in the `instructions` job:
+Roadmap 5.28. `meshioplusplus_bench_ops_allocs` links a benchmark-only epoch-tagged `operator new`/`delete` counter (`src/cpp/benchmark/bench_allocs.{hpp,cpp}`, never linked into the library or into `meshioplusplus_bench_ops`, so `--instructions` carries zero overhead) and runs each tier S row on a SEQ build under `--allocs`, recording total heap allocation calls, total bytes allocated and peak live bytes per row. `tools/bench_allocs.py` records and checks `benchmark/allocs_S.csv`, failing a row whose peak live bytes rise by more than `max(16 KiB, 3%)` or whose allocation count rises by more than `max(32 calls, 2%)` (`--peak-slack`, `--peak-tolerance`, `--alloc-slack`, `--alloc-tolerance`; the counts are deterministic on SEQ, two full runs gave identical files, so the slacks only absorb library-initialisation jitter). CI runs it as a required step beside the instruction-count gate in the `instructions` job. A change that moves a row on purpose re-records `benchmark/allocs_S.csv` on CI's `ubuntu-24.04` toolchain and says why in the commit; `--advisory` reports without failing:
 
 ```sh
-python3 tools/bench_allocs.py --check benchmark/allocs_S.csv --advisory
+python3 tools/bench_allocs.py --check benchmark/allocs_S.csv
 python3 tools/bench_allocs.py --record benchmark/allocs_S.csv
 ```
 
