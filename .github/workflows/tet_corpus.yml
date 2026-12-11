@@ -7,7 +7,9 @@ name: tet_corpus
 # (each model carries its own licence; only ids and hashes are committed).
 # Each model runs in its own process under a time limit through the Netgen
 # backend (Ubuntu's libnglib-dev, linked dynamically); the job fails when one
-# crashes or hangs, naming it, and reports the share meshed, the share with
+# crashes or hangs that tools/tet_corpus/known_failures.json does not list,
+# naming it (a listed model that stops crashing is reported to be removed from
+# the file), and reports the share meshed, the share with
 # the boundary kept and the dihedral extremes in the job summary. Weekly, not
 # on every push: tetrahedralize's own tests run in ci.yml's netgen job.
 on:

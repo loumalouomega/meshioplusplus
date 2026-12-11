@@ -155,19 +155,73 @@ def test_one_sample_end_to_end(tmp_path, capsys):
     assert "| accepted (closed, manifold, oriented as read) | 1 of 2 (50.0%) |" in text
 
 
-def test_a_crash_fails_the_run_naming_the_model(tmp_path, monkeypatch, capsys):
+def _crashing_run(tmp_path, monkeypatch, ids, crashing, known):
+    """A run over `ids` in which the models in `crashing` segfault (the rest
+    return a minimal ok row), against a known-failures file listing `known`."""
     dest = tmp_path / "d"
     dest.mkdir()
-    (dest / "sample.json").write_text(json.dumps({"ids": [7]}))
-    (dest / "7.stl").write_text("solid x\nendsolid x\n")
+    (dest / "sample.json").write_text(json.dumps({"ids": ids}))
+    for i in ids:
+        (dest / f"{i}.stl").write_text("solid x\nendsolid x\n")
 
     class Done:
-        returncode = -11
-        stdout = ""
-        stderr = "Segmentation fault"
+        def __init__(self, fid, crash):
+            self.returncode = -11 if crash else 0
+            row = {
+                "id": fid,
+                "status": "ok",
+                "num_tetrahedra": 1,
+                "boundary_preserved": True,
+                "min_dihedral_deg": 10.0,
+                "max_dihedral_deg": 100.0,
+            }
+            self.stdout = "" if crash else json.dumps(row)
+            self.stderr = "Segmentation fault" if crash else ""
 
-    monkeypatch.setattr(corpus.subprocess, "run", lambda *a, **k: Done())
+    def fake(cmd, **_):
+        fid = int(pathlib.Path(cmd[3]).stem)
+        return Done(fid, fid in crashing)
+
+    monkeypatch.setattr(corpus.subprocess, "run", fake)
+    list_ = tmp_path / "known.json"
+    list_.write_text(
+        json.dumps({"Version": 1, "models": {str(i): "crashed" for i in known}})
+    )
     out = tmp_path / "run.json"
-    assert corpus.main(["run", "--dest", str(dest), "--out", str(out)]) == 1
-    assert "model 7 crashed or hung" in capsys.readouterr().err
-    assert json.loads(out.read_text())["models"][0]["status"] == "crashed"
+    code = corpus.main(
+        ["run", "--dest", str(dest), "--out", str(out), "--known", str(list_)]
+    )
+    return code, json.loads(out.read_text())
+
+
+def test_a_new_crash_fails_the_run_naming_the_model(tmp_path, monkeypatch, capsys):
+    code, run = _crashing_run(tmp_path, monkeypatch, [7], {7}, known=[])
+    assert code == 1
+    assert "model 7 crashed or hung (NEW)" in capsys.readouterr().err
+    assert run["models"][0]["status"] == "crashed" and run["new_failures"] == [7]
+
+
+def test_a_known_crash_passes_and_a_fixed_one_is_reported(
+    tmp_path, monkeypatch, capsys
+):
+    code, run = _crashing_run(tmp_path, monkeypatch, [7, 8], {7}, known=[7, 8])
+    err = capsys.readouterr().err
+    assert code == 0
+    assert "model 7 crashed or hung (known)" in err
+    assert "model 8 no longer crashes or hangs" in err
+    assert (run["known_failures"], run["new_failures"], run["fixed"]) == ([7], [], [8])
+    text = corpus.render(run)
+    assert "Crashed or hung: 1 known, 0 new, 1 fixed (8: remove from" in text
+
+
+def test_a_known_model_not_run_is_not_reported_fixed(tmp_path, monkeypatch):
+    _, run = _crashing_run(tmp_path, monkeypatch, [7], set(), known=[7, 99])
+    assert run["fixed"] == [7]  # 99 was not in this run's sample
+
+
+def test_the_committed_known_failures_are_sample_ids():
+    known = json.loads(corpus.KNOWN.read_text())
+    assert known["Version"] == 1 and known["models"]
+    assert all(v in ("crashed", "timeout") for v in known["models"].values())
+    assert corpus.load_known(corpus.KNOWN) == {int(k) for k in known["models"]}
+    assert corpus.load_known("") == set()

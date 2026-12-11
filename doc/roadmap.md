@@ -405,7 +405,7 @@ Calendar-bound, like the registries in [§4](#ecosystem-reach). **S**
 
 The CAD corpus ([benchmarks](./benchmarks.md#cad-corpus), `tools/cad_corpus.py`, `.github/workflows/cad_corpus.yml`) and the Thingi10K sample `tetrahedralize` is measured on (`tools/tet_corpus.py`, `.github/workflows/tet_corpus.yml`) run weekly, with `archive: "7z"` support in `fetch_https` and `--record` hash recording in both scripts. **S**
 
-- **State today.** `tools/cad_corpus.py` and `tools/tet_corpus.py` fetch, measure and (`--record`) hash their archives; `.github/workflows/cad_corpus.yml` and `tet_corpus.yml` run them weekly, and `fetch_https` takes `archive: "7z"`. What is missing is only the recorded hashes and one failing Thingi10K run, listed below.
+- **State today.** `tools/cad_corpus.py` and `tools/tet_corpus.py` fetch, measure and (`--record`) hash their archives; `.github/workflows/cad_corpus.yml` and `tet_corpus.yml` run them weekly, and `fetch_https` takes `archive: "7z"`. `tools/tet_corpus/known_failures.json` lists the 54 sample models Netgen crashes or hangs on (run `48114476738`), so `tet_corpus.yml` fails only on a new crash or hang. What is missing is only the recorded hashes and the Thingi10K table, listed below.
 - **Remaining issues.**
   - **3.3.1 NIST MBE PMI CTC/FTC archives.** Record the downloaded archive SHA-256 hashes from a scheduled `cad_corpus.yml` run (`tools/cad_corpus.py fetch --record`) and commit them to the CAD corpus manifest so subsequent runs verify integrity instead of recording.
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
