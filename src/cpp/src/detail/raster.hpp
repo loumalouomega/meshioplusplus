@@ -129,6 +129,17 @@ RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
                        const std::array<std::uint8_t, 4>& rBackground);
 
 /**
+ * @brief `rasterize` followed by `raster_downsample`, tile by tile: each tile is
+ * drawn into a small buffer and box-filtered straight into the output, so the
+ * supersampled frame is never stored. The result equals the two calls.
+ * @return false (nothing written) when @p Factor is below 2, does not divide `kRasterTile`
+ * or @p Width / @p Height, in which case the caller uses the two calls
+ */
+bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
+                           const std::array<std::uint8_t, 4>& rBackground, int Factor,
+                           std::vector<std::uint8_t>& rRgba, std::vector<std::int64_t>& rIds);
+
+/**
  * @brief The fixed-order box filter: average each `Factor` x `Factor` block of
  * @p rTarget into one pixel, weighting colour by alpha, with integer rounding.
  * The id of an output pixel is the id at its block's `(Factor/2, Factor/2)`

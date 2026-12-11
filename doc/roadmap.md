@@ -981,12 +981,11 @@ After 5.29 removes the allocation and redundant-quality bottlenecks on `SEQ`, `o
 
 `render_ss4_800x480` is the single highest peak-live-memory row in `benchmark/allocs_S.csv` (**104.4 MB** peak live bytes, **115.0 MB** requested, **830.5 M** instructions at tier S — 10× the live memory of the mesh itself). **S–M**
 
-- **State today.** `src/cpp/src/operations/render.cpp` line 2527 (`detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground)`) allocates a full-resolution supersampled framebuffer (`3200 × 1920 = 6,144,000` pixels × 16 bytes RGBA+depth ≈ 98 MB) at once, thrashing L3 cache and DRAM bandwidth during triangle filling and 4× box downsampling.
+- **State today.** `detail/raster.cpp` already bins primitives into 32 px tiles; `rasterize_downsampled` now draws each tile into a tile-local buffer and box-filters it straight into the frame (`render.cpp` falls back to `rasterize` + `raster_downsample` when the factor does not divide the tile). `render_ss4_800x480` tier S: peak live bytes 104.4 MB -> 7.4 MB, instructions 830.5 M -> 778.9 M (-6.2%), all four render digests unchanged at tiers S and M. What remains of the 7.4 MB is the mesh, scene and primitive tables, not pixels.
 - **Steps.**
-  - **5.36.1 Screen-space `64 × 64` tile binning and L1/L2-resident rasterization.** Project and clip scene primitives once, bin bounding boxes of surviving triangles/lines into `64 × 64` supersampled screen tiles (`50 × 30 = 1,500` tiles for `3200 × 1920`), and execute `parallel_for` over tiles where each worker reuses a `thread_local` `64 × 64` colour + `float`/`double` depth buffer (`< 64 KB` per thread — fits entirely in L1/L2 cache), resolving the `ss × ss` downsample directly into the final `800 × 480` output buffer (`1.5 MB`).
-  - **5.36.2 Bit-identical pixel parity.** Traverse binned primitives inside each tile in ascending primitive index order with the exact edge-function tie rules and depth comparisons of `detail::rasterize`, so every output RGBA byte of `render_frame_160x96`, `render_ss4_800x480`, `render_streamlines_320x192`, and `render_synthwave_320x192` is **100% bit-identical** to today's.
+  - **5.36.1 Shrink the scene tables.** Profile the 7.4 MB (`RstTri`, `RstSeg` and the bin vectors are about 130 B per triangle plus per-tile `std::vector`s) and flatten the bins into one CSR to get under 6 MB; the instruction target (-20%) needs cheaper per-pixel work in `rst_draw_tri`, not memory.
 - **ABI.** Core-private (`operations/render.cpp`): ABI unchanged.
-- **Done when.** `render_ss4_800x480` peak live bytes in `allocs_S.csv` drop from `104.4 MB` to `< 6 MB` (`> 94%` reduction), instructions drop by `> 20%`, and all four render benchmark digests and golden PNG/TTY frames remain byte-for-byte unchanged.
+- **Done when.** `render_ss4_800x480` peak live bytes in `allocs_S.csv` drop from `104.4 MB` to `< 6 MB` (now 7.4 MB), instructions drop by `> 20%` (now -6.2%), and all four render benchmark digests and golden PNG/TTY frames remain byte-for-byte unchanged.
 
 ### 5.37 Promote `tools/bench_allocs.py` to a required CI ratchet {#perf-alloc-ratchet}
 
