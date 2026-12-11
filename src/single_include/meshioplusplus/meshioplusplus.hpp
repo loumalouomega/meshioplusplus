@@ -136956,6 +136956,12 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
     std::int64_t applied = 0;
     std::vector<std::size_t> ring_tets;
     std::vector<std::int64_t> ring;
+    // Per-edge scratch, cleared per candidate: capacity is kept across edges.
+    std::vector<std::array<std::int64_t, 2>> link;
+    std::vector<double> best;
+    std::vector<int> pick;
+    std::vector<TetFlipTet> made;
+    std::vector<std::array<int, 2>> todo;
     for (std::size_t r0 = 0, r1 = 0; r0 < recs.size(); r0 = r1) {
         for (r1 = r0 + 1; r1 < recs.size() && recs[r1].mKey == recs[r0].mKey; ++r1) {
         }
@@ -136976,7 +136982,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         if (q_old >= SkipAbove)
             continue;  // every tet around the edge is already good enough
         // Each tet holds one ring edge (a, b); chain them into a closed cycle.
-        std::vector<std::array<std::int64_t, 2>> link(static_cast<std::size_t>(k));
+        link.assign(static_cast<std::size_t>(k), std::array<std::int64_t, 2>{});
         for (int i = 0; i < k; ++i) {
             int w = 0;
             for (std::int64_t nd : rTets[ring_tets[static_cast<std::size_t>(i)]])
@@ -137026,8 +137032,8 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         // best[i][l]: the best least angle over triangulations of r_i .. r_l.
         const auto K = static_cast<std::size_t>(k);
         constexpr double kNone = -std::numeric_limits<double>::infinity();
-        std::vector<double> best(K * K, std::numeric_limits<double>::infinity());
-        std::vector<int> pick(K * K, -1);
+        best.assign(K * K, std::numeric_limits<double>::infinity());
+        pick.assign(K * K, -1);
         const auto tri_q = [&](int i, int j, int l) {
             const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                                ring[static_cast<std::size_t>(l)], uu};
@@ -137058,8 +137064,8 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         const double q_new = best[K - 1];
         if (!(q_new > q_old + min_improve))
             continue;
-        std::vector<TetFlipTet> made;
-        std::vector<std::array<int, 2>> todo{{0, k - 1}};
+        made.clear();
+        todo.assign(1, std::array<int, 2>{0, k - 1});
         while (!todo.empty()) {
             const auto [i, l] = todo.back();
             todo.pop_back();
@@ -137159,8 +137165,20 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         return {other.mApex, other.mTet};
     };
 
+    struct SFace {
+        std::array<std::int64_t, 3> mV;
+        std::size_t mTa, mTb;
+    };
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
+    // Per-face scratch, cleared per candidate.
+    std::vector<SFace> disc;
+    std::vector<std::array<std::int64_t, 3>> seen;
+    std::vector<std::array<std::int64_t, 2>> bnd;
+    std::vector<std::array<std::int64_t, 2>> once;
+    std::vector<std::int64_t> ring;
+    std::vector<std::uint8_t> used;
+    std::vector<TetFlipTet> made;
     for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
         if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
             continue;  // the first record of an interior face only
@@ -137176,12 +137194,10 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
             has_edge(a, b))
             continue;
         // Grow the sandwiched disc.
-        struct SFace {
-            std::array<std::int64_t, 3> mV;
-            std::size_t mTa, mTb;
-        };
-        std::vector<SFace> disc{{recs[r].mKey, ta, tb}};
-        std::vector<std::array<std::int64_t, 3>> seen{recs[r].mKey};
+        disc.clear();
+        disc.push_back({recs[r].mKey, ta, tb});
+        seen.clear();
+        seen.push_back(recs[r].mKey);
         bool too_big = false;
         for (std::size_t q = 0; q < disc.size() && !too_big; ++q) {
             const SFace f = disc[q];
@@ -137204,13 +137220,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         if (too_big || disc.size() < 2)
             continue;
         // The disc's boundary: the edges one face of it uses, chained into a ring.
-        std::vector<std::array<std::int64_t, 2>> bnd;
+        bnd.clear();
         for (const SFace& f : disc)
             for (int e = 0; e < 3; ++e)
                 bnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
                                                 f.mV[static_cast<std::size_t>((e + 1) % 3)]));
         std::sort(bnd.begin(), bnd.end());
-        std::vector<std::array<std::int64_t, 2>> once;
+        once.clear();
         for (std::size_t i = 0; i < bnd.size();) {
             std::size_t j = i + 1;
             while (j < bnd.size() && bnd[j] == bnd[i])
@@ -137222,8 +137238,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         const std::size_t k = once.size();
         if (k != disc.size() + 2)
             continue;  // not a disc
-        std::vector<std::int64_t> ring{once[0][0], once[0][1]};
-        std::vector<std::uint8_t> used(k, 0);
+        ring.assign({once[0][0], once[0][1]});
+        used.assign(k, 0);
         used[0] = 1;
         bool ok = true;
         while (ring.size() < k && ok) {
@@ -137246,7 +137262,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                                                 tet_flip_point(rXyz, ring[1])) > 0.0
                                 ? 1.0
                                 : -1.0;
-        std::vector<TetFlipTet> made;
+        made.clear();
         double new_sum = 0.0;
         bool valid = true;
         for (std::size_t i = 0; i < k && valid; ++i) {
@@ -137329,11 +137345,15 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
     std::sort(order.begin(), order.end());
 
     std::int64_t improved = 0;
+    std::vector<TetFlipTet> local;
+    std::vector<std::size_t> probe;
+    std::vector<double> base;
+    std::vector<std::array<double, 3>> act;
     for (const auto& [m0, v64] : order) {
         (void)m0;
         const auto v = static_cast<std::size_t>(v64);
         // The star's tets with v as corner 0, so a move of v moves corner 0.
-        std::vector<TetFlipTet> local;
+        local.clear();
         double shortest = std::numeric_limits<double>::infinity();
         for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k) {
             const TetFlipTet& t =
@@ -137357,7 +137377,7 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         // the tet that stopped the last one (`probe` is its own order: `local`
         // keeps its order, which the gradient's active set and the
         // Frank-Wolfe step depend on, bit for bit).
-        std::vector<std::size_t> probe(local.size());
+        probe.resize(local.size());
         for (std::size_t i = 0; i < probe.size(); ++i)
             probe[i] = i;
         const auto f_at = [&](const Vec3& x,
@@ -137399,13 +137419,13 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         if (fx < 0.0 || !std::isfinite(shortest) || !(shortest > 0.0))
             continue;
         const double h = 1e-6 * shortest;
-        std::vector<double> base;
+        base.clear();
         for (int iter = 0; iter < 8; ++iter) {
             angles_at(x, base);
             // The active set: angles within a band of the least; only their
             // tets are differentiated (central differences).
             const double band = 1e-3 + 1e-6 * fx;
-            std::vector<std::array<double, 3>> act;
+            act.clear();
             for (std::size_t a = 0; a < base.size(); ++a) {
                 if (base[a] > fx + band)
                     continue;
