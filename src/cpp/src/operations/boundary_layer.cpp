@@ -99,6 +99,14 @@ std::int64_t bl_front_crossings(const detail::LayerSweepResult& rSweep, std::vec
         soup.mPoints[i] = {rSweep.mPoints[3 * i], rSweep.mPoints[3 * i + 1],
                            rSweep.mPoints[3 * i + 2]};
     std::vector<char> is_cap;
+    {
+        const std::size_t ntri = rSweep.mCapTriangles.size() + rSweep.mWallTriangles.size() +
+                                 2 * (rSweep.mCapQuads.size() + rSweep.mWallQuads.size());
+        soup.mVertices.reserve(ntri);
+        soup.mCorners.reserve(3 * ntri);
+        soup.mSourceCell.reserve(ntri);
+        is_cap.reserve(ntri);
+    }
     const auto add = [&](std::int64_t A, std::int64_t B, std::int64_t C, bool Cap) {
         soup.mVertices.push_back({A, B, C});
         for (const std::int64_t v : {A, B, C})
@@ -202,7 +210,8 @@ std::int64_t bl_front_crossings(const detail::LayerSweepResult& rSweep, std::vec
                     face_lo[f][d] = std::min({a[d], b[d], c[d]});
                     face_hi[f][d] = std::max({a[d], b[d], c[d]});
                 }
-            std::vector<std::int32_t> stack{0};
+            static thread_local std::vector<std::int32_t> stack;
+            stack.assign(1, 0);
             while (!stack.empty()) {
                 const auto n = static_cast<std::size_t>(stack.back());
                 stack.pop_back();

@@ -211,6 +211,7 @@ RingOrientation orient_rings(CellRings& rRings, const Vec3* pCoords) {
         PolyEdge mEdge;
         std::size_t mFace;
         bool mForward;  // traversed low->high as stored
+        std::size_t mSeq;  // order met, the tie-break that makes the sort stable
     };
     static thread_local std::vector<EdgeUse> uses;
     uses.clear();
@@ -223,11 +224,15 @@ RingOrientation orient_rings(CellRings& rRings, const Vec3* pCoords) {
             const std::uint32_t a = ring[i], b = ring[(i + 1) % n];
             if (a == b)
                 return RingOrientation::Unorientable;
-            uses.push_back({poly_undirected(a, b), f, a < b});
+            uses.push_back({poly_undirected(a, b), f, a < b, uses.size()});
         }
     }
-    std::stable_sort(uses.begin(), uses.end(),
-                     [](const EdgeUse& rX, const EdgeUse& rY) { return rX.mEdge < rY.mEdge; });
+    // Ordered by edge, then by the order the uses were met: the result of a
+    // stable sort by edge, without its temporary buffer (one allocation per
+    // cell oriented).
+    std::sort(uses.begin(), uses.end(), [](const EdgeUse& rX, const EdgeUse& rY) {
+        return rX.mEdge < rY.mEdge || (!(rY.mEdge < rX.mEdge) && rX.mSeq < rY.mSeq);
+    });
     // The first use of an edge in `uses`.
     const auto uses_of = [&](const PolyEdge& rEdge) {
         const auto first =

@@ -90,13 +90,16 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         parallel_for(tree.Size(), [&](std::size_t i) {
             if (!inside[i])
                 return;
-            for (const auto& d : faces)
-                for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2]))
+            std::vector<std::int64_t> nb;
+            for (const auto& d : faces) {
+                linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
+                for (std::int64_t j : nb)
                     if (tree.mLevel[static_cast<std::size_t>(j)] > tree.mLevel[i] &&
                         !inside[static_cast<std::size_t>(j)]) {
                         mark[i] = 1;
                         return;
                     }
+            }
         });
         for (std::uint8_t m : mark)
             any = any || m;
@@ -216,7 +219,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     m.AddPointData(kOctreeHangingName, std::move(hanging));
 
     // Regions.
-    std::vector<std::int64_t> in_cells, cut_cells, sides;
+    std::vector<std::int64_t> in_cells, cut_cells, sides, nb;
     for (std::size_t n = 0; n < kept.size(); ++n) {
         const std::size_t i = kept[n];
         if (oct.mCut[i])
@@ -225,8 +228,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
             continue;
         in_cells.push_back(static_cast<std::int64_t>(n));
         for (std::size_t f = 0; f < faces.size(); ++f) {
-            const auto nb =
-                linear_octree_neighbours(tree, i, faces[f][0], faces[f][1], faces[f][2]);
+            linear_octree_neighbours_into(tree, i, faces[f][0], faces[f][1], faces[f][2], nb);
             bool exposed = true;
             for (std::int64_t j : nb)
                 exposed = exposed && !inside[static_cast<std::size_t>(j)];

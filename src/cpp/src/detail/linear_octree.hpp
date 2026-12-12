@@ -159,6 +159,11 @@ bool linear_octree_is_paired(const LinearOctree& rTree, std::string* pWhy = null
 std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
                                                    int Dx, int Dy, int Dz);
 
+/// The same neighbours written into @p rOut (cleared first), so a loop over
+/// directions reuses one buffer instead of allocating a vector per call.
+void linear_octree_neighbours_into(const LinearOctree& rTree, std::size_t Leaf, int Dx, int Dy,
+                                   int Dz, std::vector<std::int64_t>& rOut);
+
 /// The neighbour directions @p Kind covers: the 6 faces first, then the 12
 /// edges, then the 8 corners.
 std::vector<std::array<int, 3>> linear_octree_directions(OctreeAdjacency Kind);

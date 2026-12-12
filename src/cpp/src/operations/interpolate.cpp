@@ -65,6 +65,16 @@ std::size_t interp_total_cells(const Mesh& rMesh) {
     return total;
 }
 
+/// Point @p i of a hoisted view, as `detail::read_point` reads it (first three
+/// components, zero-padded).
+detail::Vec3 interp_point(const detail::DoubleView& rV, std::size_t dim, std::size_t i) {
+    detail::Vec3 p = {0.0, 0.0, 0.0};
+    const std::size_t k = dim < 3 ? dim : 3;
+    for (std::size_t c = 0; c < k; ++c)
+        p[c] = rV[i * dim + c];
+    return p;
+}
+
 // The output shape for `nrows` sampled rows mirroring `rSrc`'s trailing
 // dimensions (a 1-D scalar array stays 1-D, the merge convention).
 std::vector<std::size_t> interp_out_shape(const NDArray& rSrc, std::size_t nrows) {
@@ -183,15 +193,14 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const NDArray& spts = rSource.Points();
             const std::size_t sdim = rSource.PointDim();
             const std::size_t ns = rSource.NumPoints();
-            auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            const detail::PointKdTree tree(
-                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+            const detail::DoubleView sv(spts);
+            const detail::DoubleView tv(tpts);
+            auto scoord = [&](std::size_t i) { return interp_point(sv, sdim, i); };
+            const detail::PointKdTree tree(ns, scoord);
 
             std::vector<std::int64_t> nearest(nt);
-            parallel_for(nt, [&](std::size_t t) {
-                const detail::Vec3 p = detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                nearest[t] = tree.Nearest(p);
-            });
+            parallel_for(
+                nt, [&](std::size_t t) { nearest[t] = tree.Nearest(interp_point(tv, tdim, t)); });
             for (std::size_t i = 0; i < point_names.size(); ++i)
                 out.AddPointData(point_out[i],
                                  interp_gather_rows(rSource.PointData(point_names[i]), nearest));
@@ -209,28 +218,43 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             // block-then-cell order, the quantised-box grid, the first
             // containing simplex in ascending index): detail/point_locator.hpp,
             // shared with locate_points.
-            const detail::PointLocator locator(smesh, detail::kPointLocatorTolerance,
-                                               "interpolate");
-            const std::size_t nv = locator.NodesPerSimplex();
-            const std::vector<std::int64_t>& sconn = locator.Connectivity();
-
             const NDArray& spts = smesh.Points();
             const std::size_t sdim = smesh.PointDim();
             const std::size_t ns = smesh.NumPoints();
-            auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
+            const detail::DoubleView sv(spts);
+            const detail::DoubleView tv(tpts);
+            auto scoord = [&](std::size_t i) { return interp_point(sv, sdim, i); };
 
+            std::size_t nv = 0;
             std::vector<std::int64_t> simplex_of(nt, -1);
+            std::vector<std::int64_t> corner_of;
             std::vector<std::array<double, 4>> wts(nt);
-            parallel_for(nt, [&](std::size_t t) {
-                const detail::Vec3 p = detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                double w[4] = {0.0, 0.0, 0.0, 0.0};
-                const std::int64_t s = locator.Locate(p, w);
-                if (s < 0)
-                    return;
-                simplex_of[t] = s;
-                for (std::size_t k = 0; k < nv; ++k)
-                    wts[t][k] = w[k];
-            });
+            {
+                // The locator (grid + flat connectivity) dies with this scope,
+                // before any output array is allocated.
+                const detail::PointLocator locator(smesh, detail::kPointLocatorTolerance,
+                                                   "interpolate");
+                nv = locator.NodesPerSimplex();
+                const std::vector<std::int64_t>& sconn = locator.Connectivity();
+                parallel_for(nt, [&](std::size_t t) {
+                    double w[4] = {0.0, 0.0, 0.0, 0.0};
+                    const std::int64_t s = locator.Locate(interp_point(tv, tdim, t), w);
+                    if (s < 0)
+                        return;
+                    simplex_of[t] = s;
+                    for (std::size_t k = 0; k < nv; ++k)
+                        wts[t][k] = w[k];
+                });
+                corner_of.assign(nt * nv, 0);
+                parallel_for(nt, [&](std::size_t t) {
+                    if (simplex_of[t] < 0)
+                        return;
+                    const std::int64_t* nodes =
+                        &sconn[static_cast<std::size_t>(simplex_of[t]) * nv];
+                    for (std::size_t k = 0; k < nv; ++k)
+                        corner_of[t * nv + k] = nodes[k];
+                });
+            }
 
             std::size_t n_outside = 0;
             for (std::size_t t = 0; t < nt; ++t)
@@ -239,15 +263,12 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
             std::vector<std::int64_t> near_of;
             if (n_outside > 0 && rOptions.mExtrapolate) {
-                const detail::PointKdTree ptree(
-                    ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+                const detail::PointKdTree ptree(ns, scoord);
                 near_of.assign(nt, -1);
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0)
                         return;
-                    const detail::Vec3 p =
-                        detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                    near_of[t] = ptree.Nearest(p);
+                    near_of[t] = ptree.Nearest(interp_point(tv, tdim, t));
                 });
             } else if (n_outside > 0) {
                 log::warn(
@@ -257,30 +278,28 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             }
 
             for (std::size_t i = 0; i < point_names.size(); ++i) {
-                const NDArray& src = smesh.PointData(point_names[i]);
-                const std::size_t comps = data_num_components(src);
-                NDArray arr = NDArray::Uninit(DType::Float64, interp_out_shape(src, nt));
+                const NDArray& src_arr = smesh.PointData(point_names[i]);
+                const detail::DoubleView src(src_arr);
+                const std::size_t comps = data_num_components(src_arr);
+                NDArray arr = NDArray::Uninit(DType::Float64, interp_out_shape(src_arr, nt));
                 double* o = arr.As<double>();
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0) {
-                        const std::int64_t* nodes =
-                            &sconn[static_cast<std::size_t>(simplex_of[t]) * nv];
+                        const std::int64_t* nodes = &corner_of[t * nv];
                         for (std::size_t c = 0; c < comps; ++c) {
                             // Corner-by-corner in connectivity order (fixed —
                             // the numpy twin sums in the same order).
-                            double acc = wts[t][0] *
-                                         detail::read_double(
-                                             src, static_cast<std::size_t>(nodes[0]) * comps + c);
+                            double acc =
+                                wts[t][0] * src[static_cast<std::size_t>(nodes[0]) * comps + c];
                             for (std::size_t k = 1; k < nv; ++k)
-                                acc += wts[t][k] *
-                                       detail::read_double(
-                                           src, static_cast<std::size_t>(nodes[k]) * comps + c);
+                                acc +=
+                                    wts[t][k] * src[static_cast<std::size_t>(nodes[k]) * comps + c];
                             o[t * comps + c] = acc;
                         }
                     } else if (rOptions.mExtrapolate) {
                         for (std::size_t c = 0; c < comps; ++c)
-                            o[t * comps + c] = detail::read_double(
-                                src, static_cast<std::size_t>(near_of[t]) * comps + c);
+                            o[t * comps + c] =
+                                src[static_cast<std::size_t>(near_of[t]) * comps + c];
                     } else {
                         for (std::size_t c = 0; c < comps; ++c)
                             o[t * comps + c] = rOptions.mDefaultValue;
