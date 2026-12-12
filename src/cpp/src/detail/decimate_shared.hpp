@@ -141,19 +141,28 @@ NDArray decim_point_map(const std::vector<std::int64_t>& rSuccessor,
 /// Sorted unique corners of the cells `rRows` (indices into the flat
 /// `K`-per-cell `rConn`), minus `v` itself.
 template <int K>
-std::vector<std::int64_t> decim_corner_ring(const std::vector<std::int64_t>& rRows,
-                                            const std::vector<std::int64_t>& rConn,
-                                            std::int64_t v) {
-    std::vector<std::int64_t> ring;
-    ring.reserve(rRows.size() * (K - 1));
+void decim_corner_ring_into(const std::vector<std::int64_t>& rRows,
+                            const std::vector<std::int64_t>& rConn, std::int64_t v,
+                            std::vector<std::int64_t>& rRing) {
+    rRing.clear();
+    rRing.reserve(rRows.size() * (K - 1));
     for (std::int64_t f : rRows) {
         const std::int64_t* c = rConn.data() + static_cast<std::size_t>(f) * K;
         for (int k = 0; k < K; ++k)
             if (c[k] != v)
-                ring.push_back(c[k]);
+                rRing.push_back(c[k]);
     }
-    std::sort(ring.begin(), ring.end());
-    ring.erase(std::unique(ring.begin(), ring.end()), ring.end());
+    std::sort(rRing.begin(), rRing.end());
+    rRing.erase(std::unique(rRing.begin(), rRing.end()), rRing.end());
+}
+
+/// The same ring, returned by value.
+template <int K>
+std::vector<std::int64_t> decim_corner_ring(const std::vector<std::int64_t>& rRows,
+                                            const std::vector<std::int64_t>& rConn,
+                                            std::int64_t v) {
+    std::vector<std::int64_t> ring;
+    decim_corner_ring_into<K>(rRows, rConn, v, ring);
     return ring;
 }
 

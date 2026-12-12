@@ -62,7 +62,6 @@ using detail::decim_count_common;
 using detail::decim_face_planes;
 using detail::decim_place;
 using detail::decim_vertex_faces_csr;
-using detail::decim_vertex_ring;
 using detail::DecimCsr;
 using detail::DecimFaces;
 using detail::DecimPlaceCtx;
@@ -111,9 +110,9 @@ void dv_check_blocks(const Mesh& rMesh) {
 // --- small utilities ----------------------------------------------------------
 
 // Sorted intersection of two sorted vectors (values present in both).
-std::vector<std::int64_t> dv_sorted_intersection(const std::vector<std::int64_t>& rA,
-                                                 const std::vector<std::int64_t>& rB) {
-    std::vector<std::int64_t> out;
+void dv_sorted_intersection(const std::vector<std::int64_t>& rA,
+                            const std::vector<std::int64_t>& rB, std::vector<std::int64_t>& out) {
+    out.clear();
     std::size_t i = 0;
     std::size_t j = 0;
     while (i < rA.size() && j < rB.size()) {
@@ -127,7 +126,6 @@ std::vector<std::int64_t> dv_sorted_intersection(const std::vector<std::int64_t>
             ++j;
         }
     }
-    return out;
 }
 
 // The "opposite triple" of tet `t` after removing corner `v` (the tet's other
@@ -388,12 +386,15 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
     const auto ring_of = [&](std::int64_t v) -> const std::vector<std::int64_t>& {
         const auto uv = static_cast<std::size_t>(v);
         if (!ring_known[uv]) {
-            ring_cache[uv] = detail::decim_corner_ring<4>(vtets[uv], tet_conn, v);
+            detail::decim_corner_ring_into<4>(vtets[uv], tet_conn, v, ring_cache[uv]);
             ring_known[uv] = 1;
         }
         return ring_cache[uv];
     };
     DecimateVolumeResult result;
+    // Per-candidate scratch, reused across the loop's iterations.
+    std::vector<std::int64_t> shared, link_ab, common, bshared, bmerged, bring_a, bring_b;
+    std::vector<std::array<std::int64_t, 3>> triples_a, triples_b;
     std::int64_t alive_tets = static_cast<std::int64_t>(num_tets);
     while (true) {
         if (stop.mUseTarget && alive_tets <= stop.mTarget)
@@ -421,8 +422,8 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
             continue;
 
         // Guard 1: T(ab), the shared tets.
-        const std::vector<std::int64_t> shared = dv_sorted_intersection(
-            vtets[static_cast<std::size_t>(a)], vtets[static_cast<std::size_t>(b)]);
+        dv_sorted_intersection(vtets[static_cast<std::size_t>(a)],
+                               vtets[static_cast<std::size_t>(b)], shared);
         if (shared.empty() && vtets[static_cast<std::size_t>(a)].empty() &&
             vtets[static_cast<std::size_t>(b)].empty())
             continue;  // defensive: neither endpoint has any tet left
@@ -431,7 +432,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         {
             const std::vector<std::int64_t>& link_a = ring_of(a);
             const std::vector<std::int64_t>& link_b = ring_of(b);
-            std::vector<std::int64_t> link_ab;
+            link_ab.clear();
             link_ab.reserve(shared.size() * 2);
             for (std::int64_t t : shared) {
                 const std::int64_t* c = tet_conn.data() + static_cast<std::size_t>(t) * 4;
@@ -441,7 +442,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
             }
             std::sort(link_ab.begin(), link_ab.end());
             link_ab.erase(std::unique(link_ab.begin(), link_ab.end()), link_ab.end());
-            const std::vector<std::int64_t> common = dv_sorted_intersection(link_a, link_b);
+            dv_sorted_intersection(link_a, link_b, common);
             if (common != link_ab) {
                 ++result.mCollapsesRejected;
                 continue;
@@ -452,11 +453,11 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         // its opposite triple with a survivor tet of `b`.
         bool duplicate = false;
         {
-            std::vector<std::array<std::int64_t, 3>> triples_a;
+            triples_a.clear();
             for (std::int64_t t : vtets[static_cast<std::size_t>(a)])
                 if (!std::binary_search(shared.begin(), shared.end(), t))
                     triples_a.push_back(dv_opposite_triple(tet_conn, t, a));
-            std::vector<std::array<std::int64_t, 3>> triples_b;
+            triples_b.clear();
             for (std::int64_t t : vtets[static_cast<std::size_t>(b)])
                 if (!std::binary_search(shared.begin(), shared.end(), t))
                     triples_b.push_back(dv_opposite_triple(tet_conn, t, b));
@@ -479,17 +480,17 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         // when neither endpoint's boundary-face row has any overlap -- which
         // is always true for a purely interior collapse, since an empty row
         // intersects nothing).
-        const std::vector<std::int64_t> bshared = dv_sorted_intersection(
-            vboundary[static_cast<std::size_t>(a)], vboundary[static_cast<std::size_t>(b)]);
+        dv_sorted_intersection(vboundary[static_cast<std::size_t>(a)],
+                               vboundary[static_cast<std::size_t>(b)], bshared);
         if (bshared.size() > 2) {
             ++result.mCollapsesRejected;
             continue;
         }
         {
-            const std::vector<std::int64_t> bring_a =
-                decim_vertex_ring(vboundary[static_cast<std::size_t>(a)], boundary.mCorners, a);
-            const std::vector<std::int64_t> bring_b =
-                decim_vertex_ring(vboundary[static_cast<std::size_t>(b)], boundary.mCorners, b);
+            detail::decim_corner_ring_into<3>(vboundary[static_cast<std::size_t>(a)],
+                                              boundary.mCorners, a, bring_a);
+            detail::decim_corner_ring_into<3>(vboundary[static_cast<std::size_t>(b)],
+                                              boundary.mCorners, b, bring_b);
             if (decim_count_common(bring_a, bring_b) != bshared.size()) {
                 ++result.mCollapsesRejected;
                 continue;
@@ -505,7 +506,6 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
         bool bflips = false;
         if (!vboundary[static_cast<std::size_t>(a)].empty() ||
             !vboundary[static_cast<std::size_t>(b)].empty()) {
-            std::vector<std::int64_t> bmerged;
             bflips = detail::decim_any_normal_flip(
                 xyz, boundary.mCorners, vboundary[static_cast<std::size_t>(a)],
                 vboundary[static_cast<std::size_t>(b)], bshared, a, b, placed.mX, bmerged);
