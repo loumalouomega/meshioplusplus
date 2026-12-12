@@ -387,10 +387,10 @@ MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, cons
     double merge[1536];
     double lift[3][16];
     int nlift[3];
-    for (int i = 0; i < 3; ++i) {
-        const int nx = pred_fmul(d[2 * i], nd[2 * i], d[2 * i], nd[2 * i], sq[0], scratch);
-        const int ny =
-            pred_fmul(d[2 * i + 1], nd[2 * i + 1], d[2 * i + 1], nd[2 * i + 1], sq[1], scratch);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::size_t ix = 2 * i;
+        const int nx = pred_fmul(d[ix], nd[ix], d[ix], nd[ix], sq[0], scratch);
+        const int ny = pred_fmul(d[ix + 1], nd[ix + 1], d[ix + 1], nd[ix + 1], sq[1], scratch);
         nlift[i] = pred_fsum(sq[0], nx, sq[1], ny, 1.0, lift[i], merge);
     }
     double m[16];

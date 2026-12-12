@@ -123535,10 +123535,10 @@ MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, cons
     double merge[1536];
     double lift[3][16];
     int nlift[3];
-    for (int i = 0; i < 3; ++i) {
-        const int nx = pred_fmul(d[2 * i], nd[2 * i], d[2 * i], nd[2 * i], sq[0], scratch);
-        const int ny =
-            pred_fmul(d[2 * i + 1], nd[2 * i + 1], d[2 * i + 1], nd[2 * i + 1], sq[1], scratch);
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::size_t ix = 2 * i;
+        const int nx = pred_fmul(d[ix], nd[ix], d[ix], nd[ix], sq[0], scratch);
+        const int ny = pred_fmul(d[ix + 1], nd[ix + 1], d[ix + 1], nd[ix + 1], sq[1], scratch);
         nlift[i] = pred_fsum(sq[0], nx, sq[1], ny, 1.0, lift[i], merge);
     }
     double m[16];
@@ -208525,22 +208525,22 @@ std::string_view nas_field(std::span<const std::string_view> rFields, std::size_
 // fields allocates nothing. An invalid field is parsed a second time with the
 // context, which throws the same message as before.
 std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
-    static const std::string kFormat = "Nastran";
-    static const std::string kNoContext;
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
     try {
-        return detail::card_to_int_view(rText, kNoContext, kFormat);
+        return detail::card_to_int_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_int_view(rText, " in a " + rCard + " card", kFormat);
+        return detail::card_to_int_view(rText, " in a " + rCard + " card", k_format);
     }
 }
 
 double nas_real(std::string_view rText, const std::string& rCard) {
-    static const std::string kFormat = "Nastran";
-    static const std::string kNoContext;
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
     try {
-        return detail::card_to_real_view(rText, kNoContext, kFormat);
+        return detail::card_to_real_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_real_view(rText, " in a " + rCard + " card", kFormat);
+        return detail::card_to_real_view(rText, " in a " + rCard + " card", k_format);
     }
 }
 

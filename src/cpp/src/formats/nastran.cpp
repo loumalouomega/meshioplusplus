@@ -330,22 +330,22 @@ std::string_view nas_field(std::span<const std::string_view> rFields, std::size_
 // fields allocates nothing. An invalid field is parsed a second time with the
 // context, which throws the same message as before.
 std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
-    static const std::string kFormat = "Nastran";
-    static const std::string kNoContext;
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
     try {
-        return detail::card_to_int_view(rText, kNoContext, kFormat);
+        return detail::card_to_int_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_int_view(rText, " in a " + rCard + " card", kFormat);
+        return detail::card_to_int_view(rText, " in a " + rCard + " card", k_format);
     }
 }
 
 double nas_real(std::string_view rText, const std::string& rCard) {
-    static const std::string kFormat = "Nastran";
-    static const std::string kNoContext;
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
     try {
-        return detail::card_to_real_view(rText, kNoContext, kFormat);
+        return detail::card_to_real_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_real_view(rText, " in a " + rCard + " card", kFormat);
+        return detail::card_to_real_view(rText, " in a " + rCard + " card", k_format);
     }
 }
 
