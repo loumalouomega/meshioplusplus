@@ -239475,11 +239475,10 @@ bool tecplot_polygon_ring(const std::pair<std::int64_t, std::int64_t>* pEdges, s
     std::sort(rS.mDirected.begin(), rS.mDirected.end());
     std::size_t agree = 0;
     for (std::size_t i = 0; i < rRing.size(); ++i)
-        agree += std::binary_search(
-                     rS.mDirected.begin(), rS.mDirected.end(),
-                     std::pair<std::int64_t, std::int64_t>{rRing[i], rRing[(i + 1) % rRing.size()]})
-                     ? 1
-                     : 0;
+        if (std::binary_search(
+                rS.mDirected.begin(), rS.mDirected.end(),
+                std::pair<std::int64_t, std::int64_t>{rRing[i], rRing[(i + 1) % rRing.size()]}))
+            ++agree;
     if (2 * agree < rRing.size())
         std::reverse(rRing.begin() + 1, rRing.end());
     return true;
