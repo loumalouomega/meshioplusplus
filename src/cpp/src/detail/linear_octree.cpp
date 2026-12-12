@@ -443,9 +443,9 @@ bool linear_octree_is_paired(const LinearOctree& rTree, std::string* pWhy) {
     return true;
 }
 
-std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
-                                                   int Dx, int Dy, int Dz) {
-    std::vector<std::int64_t> out;
+void linear_octree_neighbours_into(const LinearOctree& rTree, std::size_t Leaf, int Dx, int Dy,
+                                   int Dz, std::vector<std::int64_t>& out) {
+    out.clear();
     const auto lo = rTree.Lo(Leaf);
     const std::int64_t s = rTree.Span(Leaf);
     const int d[3] = {Dx, Dy, Dz};
@@ -453,13 +453,13 @@ std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, st
     for (std::size_t k = 0; k < 3; ++k)
         b[k] = lo[k] + d[k] * s;
     if (!rTree.Contains(b[0], b[1], b[2]))
-        return out;
+        return;
     const std::int64_t j = rTree.Locate(b[0], b[1], b[2]);
     if (j < 0)
-        return out;
+        return;
     if (rTree.mLevel[static_cast<std::size_t>(j)] <= rTree.mLevel[Leaf]) {
         out.push_back(j);
-        return out;
+        return;
     }
     // The same-size box on that side is subdivided: keep the leaves inside it
     // that touch the leaf's face, edge or corner.
@@ -480,6 +480,13 @@ std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, st
         if (touches)
             out.push_back(static_cast<std::int64_t>(i));
     }
+    return;
+}
+
+std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
+                                                   int Dx, int Dy, int Dz) {
+    std::vector<std::int64_t> out;
+    linear_octree_neighbours_into(rTree, Leaf, Dx, Dy, Dz, out);
     return out;
 }
 
@@ -521,12 +528,15 @@ bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind
     if (!pKind)
         return true;
     const auto dirs = linear_octree_directions(*pKind);
+    std::vector<std::int64_t> nb;
     for (std::size_t i = 0; i < rTree.Size(); ++i)
-        for (const auto& d : dirs)
-            for (std::int64_t j : linear_octree_neighbours(rTree, i, d[0], d[1], d[2]))
+        for (const auto& d : dirs) {
+            linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], nb);
+            for (std::int64_t j : nb)
                 if (rTree.mLevel[static_cast<std::size_t>(j)] > rTree.mLevel[i] + 1)
                     return fail("leaves " + std::to_string(i) + " and " + std::to_string(j) +
                                 " are more than one level apart");
+        }
     return true;
 }
 

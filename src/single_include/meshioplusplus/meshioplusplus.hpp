@@ -49194,6 +49194,11 @@ bool linear_octree_is_paired(const LinearOctree& rTree, std::string* pWhy = null
 std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
                                                    int Dx, int Dy, int Dz);
 
+/// The same neighbours written into @p rOut (cleared first), so a loop over
+/// directions reuses one buffer instead of allocating a vector per call.
+void linear_octree_neighbours_into(const LinearOctree& rTree, std::size_t Leaf, int Dx, int Dy,
+                                   int Dz, std::vector<std::int64_t>& rOut);
+
 /// The neighbour directions @p Kind covers: the 6 faces first, then the 12
 /// edges, then the 8 corners.
 std::vector<std::array<int, 3>> linear_octree_directions(OctreeAdjacency Kind);
@@ -89684,12 +89689,13 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
             const auto lo = rTree.Lo(i);
             const std::int64_t s = rTree.Span(i);  // finest units
             const BccoPoint centre{2 * lo[0] + s, 2 * lo[1] + s, 2 * lo[2] + s};
+            std::vector<std::int64_t> nb;
             for (const auto& d : faces) {
                 const std::size_t k = d[0] ? 0 : (d[1] ? 1 : 2);
                 const int sg = d[0] + d[1] + d[2];
                 const std::size_t u = (k + 1) % 3, v = (k + 2) % 3;
                 const std::int64_t plane = 2 * lo[k] + (sg > 0 ? 2 * s : 0);
-                const auto nb = linear_octree_neighbours(rTree, i, d[0], d[1], d[2]);
+                linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], nb);
                 auto at = [&](std::int64_t A, std::int64_t B) {
                     BccoPoint p{};
                     p[k] = plane;
@@ -113950,9 +113956,9 @@ bool linear_octree_is_paired(const LinearOctree& rTree, std::string* pWhy) {
     return true;
 }
 
-std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
-                                                   int Dx, int Dy, int Dz) {
-    std::vector<std::int64_t> out;
+void linear_octree_neighbours_into(const LinearOctree& rTree, std::size_t Leaf, int Dx, int Dy,
+                                   int Dz, std::vector<std::int64_t>& out) {
+    out.clear();
     const auto lo = rTree.Lo(Leaf);
     const std::int64_t s = rTree.Span(Leaf);
     const int d[3] = {Dx, Dy, Dz};
@@ -113960,13 +113966,13 @@ std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, st
     for (std::size_t k = 0; k < 3; ++k)
         b[k] = lo[k] + d[k] * s;
     if (!rTree.Contains(b[0], b[1], b[2]))
-        return out;
+        return;
     const std::int64_t j = rTree.Locate(b[0], b[1], b[2]);
     if (j < 0)
-        return out;
+        return;
     if (rTree.mLevel[static_cast<std::size_t>(j)] <= rTree.mLevel[Leaf]) {
         out.push_back(j);
-        return out;
+        return;
     }
     // The same-size box on that side is subdivided: keep the leaves inside it
     // that touch the leaf's face, edge or corner.
@@ -113987,6 +113993,13 @@ std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, st
         if (touches)
             out.push_back(static_cast<std::int64_t>(i));
     }
+    return;
+}
+
+std::vector<std::int64_t> linear_octree_neighbours(const LinearOctree& rTree, std::size_t Leaf,
+                                                   int Dx, int Dy, int Dz) {
+    std::vector<std::int64_t> out;
+    linear_octree_neighbours_into(rTree, Leaf, Dx, Dy, Dz, out);
     return out;
 }
 
@@ -114028,12 +114041,15 @@ bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind
     if (!pKind)
         return true;
     const auto dirs = linear_octree_directions(*pKind);
+    std::vector<std::int64_t> nb;
     for (std::size_t i = 0; i < rTree.Size(); ++i)
-        for (const auto& d : dirs)
-            for (std::int64_t j : linear_octree_neighbours(rTree, i, d[0], d[1], d[2]))
+        for (const auto& d : dirs) {
+            linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], nb);
+            for (std::int64_t j : nb)
                 if (rTree.mLevel[static_cast<std::size_t>(j)] > rTree.mLevel[i] + 1)
                     return fail("leaves " + std::to_string(i) + " and " + std::to_string(j) +
                                 " are more than one level apart");
+        }
     return true;
 }
 
@@ -305387,12 +305403,14 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     parallel_for(n, [&](std::size_t i) {
         if (cut[i])
             return;
+        std::vector<std::int64_t> nb;
         const auto lo = tree.Lo(i);
         const std::int64_t s = tree.Span(i);
         for (const auto& d : around) {
             if (!tree.Contains(lo[0] + d[0] * s, lo[1] + d[1] * s, lo[2] + d[2] * s))
                 return;
-            for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2]))
+            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
+            for (std::int64_t j : nb)
                 if (cut[static_cast<std::size_t>(j)])
                     return;
         }
@@ -305406,11 +305424,13 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     for (std::size_t i = 0; i < n; ++i)
         parent[i] = i;
     const int up[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    std::vector<std::int64_t> up_nb;
     for (std::size_t i = 0; i < n; ++i) {
         if (cut[i])
             continue;
-        for (const auto& d : up)
-            for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2])) {
+        for (const auto& d : up) {
+            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], up_nb);
+            for (std::int64_t j : up_nb) {
                 if (cut[static_cast<std::size_t>(j)])
                     continue;
                 const std::size_t a = octm_root(parent, i);
@@ -305418,6 +305438,7 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
                 if (a != b)
                     parent[std::max(a, b)] = std::min(a, b);
             }
+        }
     }
 
     // Each region's winding number, from up to three of its deep leaves (the
@@ -305816,13 +305837,16 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
         parallel_for(tree.Size(), [&](std::size_t i) {
             if (!inside[i])
                 return;
-            for (const auto& d : faces)
-                for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2]))
+            std::vector<std::int64_t> nb;
+            for (const auto& d : faces) {
+                linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
+                for (std::int64_t j : nb)
                     if (tree.mLevel[static_cast<std::size_t>(j)] > tree.mLevel[i] &&
                         !inside[static_cast<std::size_t>(j)]) {
                         mark[i] = 1;
                         return;
                     }
+            }
         });
         for (std::uint8_t m : mark)
             any = any || m;
@@ -305942,7 +305966,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     m.AddPointData(kOctreeHangingName, std::move(hanging));
 
     // Regions.
-    std::vector<std::int64_t> in_cells, cut_cells, sides;
+    std::vector<std::int64_t> in_cells, cut_cells, sides, nb;
     for (std::size_t n = 0; n < kept.size(); ++n) {
         const std::size_t i = kept[n];
         if (oct.mCut[i])
@@ -305951,8 +305975,7 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
             continue;
         in_cells.push_back(static_cast<std::int64_t>(n));
         for (std::size_t f = 0; f < faces.size(); ++f) {
-            const auto nb =
-                linear_octree_neighbours(tree, i, faces[f][0], faces[f][1], faces[f][2]);
+            linear_octree_neighbours_into(tree, i, faces[f][0], faces[f][1], faces[f][2], nb);
             bool exposed = true;
             for (std::int64_t j : nb)
                 exposed = exposed && !inside[static_cast<std::size_t>(j)];

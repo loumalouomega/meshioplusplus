@@ -408,12 +408,14 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     parallel_for(n, [&](std::size_t i) {
         if (cut[i])
             return;
+        std::vector<std::int64_t> nb;
         const auto lo = tree.Lo(i);
         const std::int64_t s = tree.Span(i);
         for (const auto& d : around) {
             if (!tree.Contains(lo[0] + d[0] * s, lo[1] + d[1] * s, lo[2] + d[2] * s))
                 return;
-            for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2]))
+            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], nb);
+            for (std::int64_t j : nb)
                 if (cut[static_cast<std::size_t>(j)])
                     return;
         }
@@ -427,11 +429,13 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
     for (std::size_t i = 0; i < n; ++i)
         parent[i] = i;
     const int up[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    std::vector<std::int64_t> up_nb;
     for (std::size_t i = 0; i < n; ++i) {
         if (cut[i])
             continue;
-        for (const auto& d : up)
-            for (std::int64_t j : linear_octree_neighbours(tree, i, d[0], d[1], d[2])) {
+        for (const auto& d : up) {
+            linear_octree_neighbours_into(tree, i, d[0], d[1], d[2], up_nb);
+            for (std::int64_t j : up_nb) {
                 if (cut[static_cast<std::size_t>(j)])
                     continue;
                 const std::size_t a = octm_root(parent, i);
@@ -439,6 +443,7 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
                 if (a != b)
                     parent[std::max(a, b)] = std::min(a, b);
             }
+        }
     }
 
     // Each region's winding number, from up to three of its deep leaves (the
