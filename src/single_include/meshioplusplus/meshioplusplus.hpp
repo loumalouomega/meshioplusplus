@@ -239254,38 +239254,81 @@ struct TecplotPiece {
 /// the first edge and follows it; when most edges disagree with that
 /// direction (an inconsistently wound file) it is reversed. Empty when the
 /// edges do not close one loop.
-std::vector<std::int64_t> tecplot_polygon_ring(
-    const std::vector<std::pair<std::int64_t, std::int64_t>>& rEdges) {
-    if (rEdges.size() < 3)
-        return {};
-    std::map<std::int64_t, std::vector<std::int64_t>> adj;
-    std::set<std::pair<std::int64_t, std::int64_t>> directed;
-    for (const auto& [a, b] : rEdges) {
-        adj[a].push_back(b);
-        adj[b].push_back(a);
-        directed.insert({a, b});
+/// Scratch of `tecplot_polygon_ring`, reused across the elements of a zone.
+struct TecplotRingScratch {
+    struct Link {
+        std::int64_t mNode;
+        std::int64_t mNeighbour;
+        std::size_t mSeq;  // entry order, so a node's neighbours keep file order
+    };
+    std::vector<Link> mLinks;
+    std::vector<std::pair<std::int64_t, std::int64_t>> mDirected;
+};
+
+/// The ring of a polygonal element from its @p N edges @p pEdges, written into
+/// @p rRing (cleared first); false (and an empty ring) when the edges do not
+/// close one loop. Same walk, same orientation rule and same refusals as the
+/// map-based version it replaced: neighbours keep the order edges list them,
+/// and a node must have exactly two.
+bool tecplot_polygon_ring(const std::pair<std::int64_t, std::int64_t>* pEdges, std::size_t N,
+                          TecplotRingScratch& rS, std::vector<std::int64_t>& rRing) {
+    rRing.clear();
+    if (N < 3)
+        return false;
+    rS.mLinks.clear();
+    rS.mDirected.clear();
+    for (std::size_t i = 0; i < N; ++i) {
+        rS.mLinks.push_back({pEdges[i].first, pEdges[i].second, 2 * i});
+        rS.mLinks.push_back({pEdges[i].second, pEdges[i].first, 2 * i + 1});
+        rS.mDirected.push_back(pEdges[i]);
     }
-    for (const auto& [node, nbrs] : adj)
-        if (nbrs.size() != 2)
-            return {};
-    const std::int64_t start = rEdges[0].first;
-    std::vector<std::int64_t> ring = {start, rEdges[0].second};
-    while (ring.size() < rEdges.size()) {
-        const auto& nb = adj[ring.back()];
-        const std::int64_t next = nb[0] != ring[ring.size() - 2] ? nb[0] : nb[1];
-        if (next == start)
-            return {};
-        ring.push_back(next);
+    std::sort(rS.mLinks.begin(), rS.mLinks.end(),
+              [](const TecplotRingScratch::Link& rA, const TecplotRingScratch::Link& rB) {
+                  return rA.mNode != rB.mNode ? rA.mNode < rB.mNode : rA.mSeq < rB.mSeq;
+              });
+    for (std::size_t k = 0; k < rS.mLinks.size();) {
+        std::size_t e = k;
+        while (e < rS.mLinks.size() && rS.mLinks[e].mNode == rS.mLinks[k].mNode)
+            ++e;
+        if (e - k != 2)
+            return false;
+        k = e;
     }
-    const auto& last = adj[ring.back()];
-    if (last[0] != start && last[1] != start)
-        return {};
+    // The two neighbours of a node, in the order the edges listed them.
+    const auto neighbours = [&](std::int64_t Node) {
+        const auto it = std::lower_bound(
+            rS.mLinks.begin(), rS.mLinks.end(), Node,
+            [](const TecplotRingScratch::Link& rL, std::int64_t V) { return rL.mNode < V; });
+        return std::pair<std::int64_t, std::int64_t>{it->mNeighbour, (it + 1)->mNeighbour};
+    };
+    const std::int64_t start = pEdges[0].first;
+    rRing.push_back(start);
+    rRing.push_back(pEdges[0].second);
+    while (rRing.size() < N) {
+        const auto nb = neighbours(rRing.back());
+        const std::int64_t next = nb.first != rRing[rRing.size() - 2] ? nb.first : nb.second;
+        if (next == start) {
+            rRing.clear();
+            return false;
+        }
+        rRing.push_back(next);
+    }
+    const auto last = neighbours(rRing.back());
+    if (last.first != start && last.second != start) {
+        rRing.clear();
+        return false;
+    }
+    std::sort(rS.mDirected.begin(), rS.mDirected.end());
     std::size_t agree = 0;
-    for (std::size_t i = 0; i < ring.size(); ++i)
-        agree += directed.count({ring[i], ring[(i + 1) % ring.size()]});
-    if (2 * agree < ring.size())
-        std::reverse(ring.begin() + 1, ring.end());
-    return ring;
+    for (std::size_t i = 0; i < rRing.size(); ++i)
+        agree += std::binary_search(rS.mDirected.begin(), rS.mDirected.end(),
+                                    std::pair<std::int64_t, std::int64_t>{
+                                        rRing[i], rRing[(i + 1) % rRing.size()]})
+                     ? 1
+                     : 0;
+    if (2 * agree < rRing.size())
+        std::reverse(rRing.begin() + 1, rRing.end());
+    return true;
 }
 
 /// A face-based zone's cells from its face map. A polyhedral face is wound
@@ -239297,21 +239340,37 @@ std::vector<TecplotPiece> tecplot_face_pieces(const TecplotZone& rZ, std::size_t
     const std::size_t ncells = rZ.mNumCells;
     std::vector<TecplotPiece> pieces;
     if (!rZ.IsPolyhedron()) {
-        std::vector<std::vector<std::pair<std::int64_t, std::int64_t>>> edges(ncells);
-        for (std::size_t f = 0; f + 1 < rFm.mStart.size(); ++f) {
-            const std::int64_t a = rFm.mNodes[static_cast<std::size_t>(rFm.mStart[f])];
-            const std::int64_t b = rFm.mNodes[static_cast<std::size_t>(rFm.mStart[f]) + 1];
+        // Each cell's directed edges, flat: count, prefix-sum, scatter.
+        const std::size_t nf = rFm.mStart.empty() ? 0 : rFm.mStart.size() - 1;
+        std::vector<std::size_t> edge_start(ncells + 1, 0);
+        for (std::size_t f = 0; f < nf; ++f) {
             if (rFm.mLeft[f] >= 0)
-                edges[static_cast<std::size_t>(rFm.mLeft[f])].push_back({a, b});
+                ++edge_start[static_cast<std::size_t>(rFm.mLeft[f]) + 1];
             if (rFm.mRight[f] >= 0)
-                edges[static_cast<std::size_t>(rFm.mRight[f])].push_back({b, a});
+                ++edge_start[static_cast<std::size_t>(rFm.mRight[f]) + 1];
+        }
+        for (std::size_t c = 0; c < ncells; ++c)
+            edge_start[c + 1] += edge_start[c];
+        std::vector<std::pair<std::int64_t, std::int64_t>> edges(edge_start[ncells]);
+        {
+            std::vector<std::size_t> fill(edge_start.begin(), edge_start.end() - 1);
+            for (std::size_t f = 0; f < nf; ++f) {
+                const std::int64_t a = rFm.mNodes[static_cast<std::size_t>(rFm.mStart[f])];
+                const std::int64_t b = rFm.mNodes[static_cast<std::size_t>(rFm.mStart[f]) + 1];
+                if (rFm.mLeft[f] >= 0)
+                    edges[fill[static_cast<std::size_t>(rFm.mLeft[f])]++] = {a, b};
+                if (rFm.mRight[f] >= 0)
+                    edges[fill[static_cast<std::size_t>(rFm.mRight[f])]++] = {b, a};
+            }
         }
         TecplotPiece piece;
         piece.mType = "polygon";
         piece.mRowOffsets.reserve(ncells + 1);
+        TecplotRingScratch scratch;
+        std::vector<std::int64_t> ring;
         for (std::size_t c = 0; c < ncells; ++c) {
-            std::vector<std::int64_t> ring = tecplot_polygon_ring(edges[c]);
-            if (ring.empty())
+            if (!tecplot_polygon_ring(edges.data() + edge_start[c], edge_start[c + 1] - edge_start[c],
+                                      scratch, ring))
                 throw ReadError(where + ": element " + std::to_string(c + 1) +
                                 " is not one closed polygon");
             piece.mFlat.insert(piece.mFlat.end(), ring.begin(), ring.end());
