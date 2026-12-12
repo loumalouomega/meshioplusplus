@@ -2523,12 +2523,15 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             add_point(i);
     }
 
-    const detail::RasterTarget target =
-        detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
-    detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
+                                       ss, frame.mRgba, frame.mCellIds)) {
+        const detail::RasterTarget target =
+            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
+        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    }
     if (rOpt.mTheme == RenderTheme::Synthwave)
         rnd_theme_background(frame, rOpt);
 

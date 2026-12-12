@@ -120,6 +120,56 @@ TEST(Render, TopLeftRuleCoversTheHandDerivedPixels) {
     }
 }
 
+// The tile-by-tile path equals rasterize + raster_downsample exactly, over a
+// scene spanning several tiles with overlapping depth, lines and points.
+TEST(Render, TileLocalDownsampleEqualsFullFrame) {
+    detail::RasterScene scene;
+    scene.mVertices = {{5.0, 5.0, 0.2},   {120.0, 9.0, 0.4},  {40.0, 90.0, 0.1},
+                       {10.0, 60.0, 0.5}, {100.0, 70.0, 0.3}, {70.0, 20.0, 0.6}};
+    auto add_tri = [&](int a, int b, int c, std::int64_t id, std::uint8_t g) {
+        detail::RasterTri tri;
+        tri.mV[0] = a;
+        tri.mV[1] = b;
+        tri.mV[2] = c;
+        tri.mId = id;
+        tri.mColor = {g, static_cast<std::uint8_t>(255 - g), 90, 255};
+        scene.mTris.push_back(tri);
+    };
+    add_tri(0, 1, 2, 3, 200);
+    add_tri(3, 4, 5, 4, 60);
+    add_tri(2, 4, 1, 5, 130);
+    detail::RasterLine line;
+    line.mA = 0;
+    line.mB = 4;
+    line.mColor = {255, 255, 255, 255};
+    line.mId = 9;
+    scene.mLines.push_back(line);
+    detail::RasterPoint pt;
+    pt.mV = 5;
+    pt.mColor = {10, 220, 10, 255};
+    pt.mId = 11;
+    scene.mPoints.push_back(pt);
+    for (int factor : {2, 4}) {
+        scene.mLineWidth = factor;
+        scene.mPointRadius = 1.5 * factor;
+        const int w = 128, h = 96;
+        const std::array<std::uint8_t, 4> bg{3, 4, 5, 255};
+        const detail::RasterTarget full = detail::rasterize(scene, w, h, bg);
+        std::vector<std::uint8_t> rgba_a;
+        std::vector<std::int64_t> ids_a;
+        detail::raster_downsample(full, factor, rgba_a, ids_a);
+        std::vector<std::uint8_t> rgba_b;
+        std::vector<std::int64_t> ids_b;
+        ASSERT_TRUE(detail::rasterize_downsampled(scene, w, h, bg, factor, rgba_b, ids_b));
+        EXPECT_EQ(rgba_a, rgba_b) << "factor " << factor;
+        EXPECT_EQ(ids_a, ids_b) << "factor " << factor;
+    }
+    std::vector<std::uint8_t> r;
+    std::vector<std::int64_t> i;
+    EXPECT_FALSE(detail::rasterize_downsampled(scene, 128, 96, {0, 0, 0, 0}, 1, r, i));
+    EXPECT_FALSE(detail::rasterize_downsampled(scene, 128, 96, {0, 0, 0, 0}, 5, r, i));
+}
+
 // Two triangles sharing a diagonal through pixel centres cover every pixel
 // exactly once: no gap and no pixel claimed twice (the second would lose the
 // strict depth test, so a double claim shows as the first id everywhere).

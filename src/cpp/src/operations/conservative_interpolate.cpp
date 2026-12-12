@@ -25,6 +25,7 @@
 
 // System includes
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -48,6 +49,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/parallel.hpp"
 
+#include "../detail/typed_view.hpp"
 #include "../detail/bucket_build.hpp"
 #include "../detail/fem_kernels.hpp"
 #include "../detail/transfer_names.hpp"
@@ -108,15 +110,16 @@ ConsSimplices cons_extract_simplices(const Mesh& rOriginal, const Mesh& rSimplex
             const std::size_t n = cb.NumCells() * out.mNv;
             const std::size_t base = out.mConn.size();
             out.mConn.resize(base + n);
-            for (std::size_t j = 0; j < n; ++j)
-                out.mConn[base + j] = detail::read_int(conn, j);
+            const detail::Int64View conn_view(conn);
+            std::copy_n(conn_view.Data(), n, out.mConn.begin() + static_cast<std::ptrdiff_t>(base));
 
             const std::size_t pbase = out.mParent.size();
             out.mParent.resize(pbase + cb.NumCells());
             if (has_parent) {
                 const NDArray& pc = rSimplexMesh.CellData("convert:parent_cell", block_idx);
+                const detail::Int64View parent_view(pc);
                 for (std::size_t c = 0; c < cb.NumCells(); ++c)
-                    out.mParent[pbase + c] = bases[block_idx] + detail::read_int(pc, c);
+                    out.mParent[pbase + c] = bases[block_idx] + parent_view[c];
             } else {
                 // 1:1 pass-through block (no children were ever created for
                 // it) -- the local row index is already the parent's own.
@@ -278,6 +281,23 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     const double eps_abs = 1e-9 * scale;
     const double eps_abs2 = eps_abs * eps_abs;
 
+    // Separating-plane reject: when every source corner lies beyond one target
+    // face plane by a wide margin (twice the clip's own on-plane tolerance),
+    // that half-space clip removes the whole source (clipped points are convex
+    // combinations of its corners), so the overlap is exactly 0.
+    for (const auto& f : detail::kTetOutwardFaces) {
+        const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
+        const detail::Vec3 nrm =
+            detail::vec3_cross(detail::vec3_sub(tgt[static_cast<std::size_t>(f[1])], q0),
+                               detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
+        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        bool all_out = true;
+        for (const detail::Vec3& p : src)
+            all_out = all_out && detail::vec3_dot(detail::vec3_sub(p, q0), nrm) > margin;
+        if (all_out)
+            return 0.0;
+    }
+
     // Scratch reused across the calls of a thread (the clip runs once per
     // candidate pair): only the allocations go, every value is computed as
     // before.
@@ -429,11 +449,18 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const NDArray& tpts = rTargetSimp.Points();
     const std::size_t tdim = rTargetSimp.PointDim();
 
+    // Typed views hoisted once: no per-element dtype dispatch in the loops.
+    const detail::DoubleView sview(spts);
+    const detail::DoubleView tview(tpts);
+    auto point_at = [](const detail::DoubleView& rView, std::size_t dim, std::int64_t i) {
+        const std::size_t o = static_cast<std::size_t>(i) * dim;
+        return detail::Vec3{rView[o], dim > 1 ? rView[o + 1] : 0.0, dim > 2 ? rView[o + 2] : 0.0};
+    };
     auto scoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(spts, sdim, out.mSrc.mConn[simp * nv + corner]);
+        return point_at(sview, sdim, out.mSrc.mConn[simp * nv + corner]);
     };
     auto tcoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(tpts, tdim, out.mTgt.mConn[simp * nv + corner]);
+        return point_at(tview, tdim, out.mTgt.mConn[simp * nv + corner]);
     };
 
     // Broad phase: quantize every source simplex's own bounding box into a
@@ -465,6 +492,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // The source boxes, grouped into a frozen grid whose buckets list their
     // simplices ascending, as serial inserts in source order did (roadmap 5.4.1).
+    std::vector<double> src_aabb(nsrc * 6);
     std::vector<detail::GridKey> box_lo(nsrc);
     std::vector<detail::GridKey> box_hi(nsrc);
     parallel_for(nsrc, [&](std::size_t s) {
@@ -478,6 +506,10 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                 if (p[static_cast<std::size_t>(d)] > bhi[static_cast<std::size_t>(d)])
                     bhi[static_cast<std::size_t>(d)] = p[static_cast<std::size_t>(d)];
             }
+        }
+        for (std::size_t d = 0; d < 3; ++d) {
+            src_aabb[6 * s + d] = blo[d];
+            src_aabb[6 * s + 3 + d] = bhi[d];
         }
         box_lo[s] = detail::bucket_key(blo.data(), cell);
         box_hi[s] = detail::bucket_key(bhi.data(), cell);
@@ -499,7 +531,9 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                     tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
             }
 
-        std::vector<std::int64_t> cand;
+        // Scratch reused across the targets a thread handles.
+        thread_local std::vector<std::int64_t> cand;
+        cand.clear();
         grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
                           [&](const detail::BucketView& rIds) {
                               cand.insert(cand.end(), rIds.begin(), rIds.end());
@@ -510,6 +544,11 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
         auto& result = out.mBySimplex[t];
         result.reserve(cand.size());
         for (std::int64_t s : cand) {
+            // Continuously disjoint boxes cannot overlap: measure is exactly 0.
+            const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
+            if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
+                sb[5] < tblo[2] || sb[2] > tbhi[2])
+                continue;
             detail::Vec3 s_corners[4];
             for (std::size_t k = 0; k < nv; ++k)
                 s_corners[k] = scoord(static_cast<std::size_t>(s), k);
@@ -547,6 +586,12 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
     // target-simplex index -- floating-point addition is not associative, so
     // this many-to-few fold must not be parallelised (data_average.cpp's
     // cell-to-point averaging documents the identical rule).
+    std::vector<const NDArray*> src_blocks(src_bases.size() > 0 ? src_bases.size() - 1 : 0);
+    std::vector<std::unique_ptr<detail::DoubleView>> src_views(src_blocks.size());
+    for (std::size_t b = 0; b < src_blocks.size(); ++b) {
+        src_blocks[b] = &rValueSource.CellData(rSourceName, b);
+        src_views[b] = std::make_unique<detail::DoubleView>(*src_blocks[b]);
+    }
     for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
@@ -554,11 +599,9 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
-            const NDArray& src_arr = rValueSource.CellData(rSourceName, br.first);
+            const detail::DoubleView& src_arr = *src_views[br.first];
             for (std::size_t c = 0; c < comps; ++c)
-                out_row[c] +=
-                    sm.second *
-                    detail::read_double(src_arr, static_cast<std::size_t>(br.second) * comps + c);
+                out_row[c] += sm.second * src_arr[static_cast<std::size_t>(br.second) * comps + c];
         }
     }
 

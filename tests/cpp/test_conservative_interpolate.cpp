@@ -323,4 +323,28 @@ TEST(ConservativeInterpolate, DuplicateCandidatesFromMultiCellBboxAreNotDoubleCo
     EXPECT_NEAR(md::read_double(out.CellData("f", 0), 0), 20.0, 1e-9);
 }
 
+// Two far-apart source tets share coarse bucket cells with a target that
+// overlaps only the first: the bounding-box pre-filter must leave its value
+// uncontaminated by the second.
+TEST(ConservativeInterpolate, BucketNeighbourWithDisjointBoxIsIgnored) {
+    Mesh src = mt::make_mesh(
+        {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {3, 0, 0}, {4, 0, 0}, {3, 1, 0}, {3, 0, 1}},
+        "tetra", {{0, 1, 2, 3}, {4, 5, 6, 7}});
+    src.AddCellData("f", {mt::data_array({1.0, 100.0})});
+    Mesh tgt = one_tetra({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+    const Mesh out = conservative_interpolate(src, tgt);
+    EXPECT_DOUBLE_EQ(md::read_double(out.CellData("f", 0), 0), 1.0);
+}
+
+// Tets that only share a face have touching boxes but zero overlap volume.
+TEST(ConservativeInterpolate, FaceTouchingTetraGivesDefaultValue) {
+    Mesh src = one_tetra({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1});
+    src.AddCellData("f", {mt::data_array({9.0})});
+    Mesh tgt = one_tetra({0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, -1});
+    ConservativeInterpolateOptions opts;
+    opts.mDefaultValue = -1.0;
+    const Mesh out = conservative_interpolate(src, tgt, opts);
+    EXPECT_DOUBLE_EQ(md::read_double(out.CellData("f", 0), 0), -1.0);
+}
+
 }  // namespace

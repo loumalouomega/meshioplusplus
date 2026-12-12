@@ -64225,6 +64225,133 @@ MIO_ALWAYS_INLINE void require_point_field(const Mesh& rMesh, const std::string&
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/point_field_check.hpp =====
+// ===== begin src/cpp/src/detail/point_kdtree.hpp =====
+/**
+ * @file detail/point_kdtree.hpp
+ * @brief Flat, array-backed 3-D KD-tree answering exact nearest-point queries
+ * with the tie-break of `interpolate`: smallest squared distance
+ * (`dx*dx + dy*dy + dz*dz`, in that order), then the lowest point id.
+ *
+ * Median-split implicit tree: node `m` of a range `[lo, hi)` sits at
+ * `m = (lo + hi) / 2`, the split axis is the widest extent of the range, and
+ * the coordinates and ids are stored in tree order (one allocation each).
+ * Unlike a bucket grid, the query cost does not depend on the gap between
+ * query and source (graded meshes, mismatched domains). Queries are const and
+ * may run concurrently.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+class PointKdTree {
+public:
+    PointKdTree() = default;
+
+    /// Index @p N points; @p rCoord maps `std::size_t i` to a `Vec3`.
+    template <class TCoord>
+    PointKdTree(std::size_t N, TCoord&& rCoord) : mIds(N), mXyz(3 * N), mAxis(N, 0) {
+        std::vector<Vec3> pts(N);
+        for (std::size_t i = 0; i < N; ++i) {
+            pts[i] = rCoord(i);
+            mIds[i] = static_cast<std::int64_t>(i);
+        }
+        Build(pts, 0, N);
+        for (std::size_t k = 0; k < N; ++k)
+            for (std::size_t d = 0; d < 3; ++d)
+                mXyz[3 * k + d] = pts[static_cast<std::size_t>(mIds[k])][d];
+    }
+
+    /// Id of the point nearest to @p rP (lowest id on ties); -1 when empty.
+    std::int64_t Nearest(const Vec3& rP) const {
+        double best_d2 = std::numeric_limits<double>::infinity();
+        std::int64_t best = -1;
+        Search(rP, 0, mIds.size(), best_d2, best);
+        return best;
+    }
+
+private:
+    void Build(const std::vector<Vec3>& rPts, std::size_t Lo, std::size_t Hi) {
+        // Iterative over the larger side would do; depth is log2(N).
+        if (Hi - Lo <= 1)
+            return;
+        double lo[3] = {std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::infinity(),
+                        std::numeric_limits<double>::infinity()};
+        double hi[3] = {-lo[0], -lo[1], -lo[2]};
+        for (std::size_t k = Lo; k < Hi; ++k) {
+            const Vec3& p = rPts[static_cast<std::size_t>(mIds[k])];
+            for (std::size_t d = 0; d < 3; ++d) {
+                lo[d] = std::min(lo[d], p[d]);
+                hi[d] = std::max(hi[d], p[d]);
+            }
+        }
+        std::size_t axis = 0;
+        for (std::size_t d = 1; d < 3; ++d)
+            if (hi[d] - lo[d] > hi[axis] - lo[axis])
+                axis = d;
+        const std::size_t mid = (Lo + Hi) / 2;
+        std::nth_element(mIds.begin() + static_cast<std::ptrdiff_t>(Lo),
+                         mIds.begin() + static_cast<std::ptrdiff_t>(mid),
+                         mIds.begin() + static_cast<std::ptrdiff_t>(Hi),
+                         [&](std::int64_t a, std::int64_t b) {
+                             const double x = rPts[static_cast<std::size_t>(a)][axis];
+                             const double y = rPts[static_cast<std::size_t>(b)][axis];
+                             return x < y || (x == y && a < b);
+                         });
+        mAxis[mid] = static_cast<unsigned char>(axis);
+        Build(rPts, Lo, mid);
+        Build(rPts, mid + 1, Hi);
+    }
+
+    void Search(const Vec3& rP, std::size_t Lo, std::size_t Hi, double& rBestD2,
+                std::int64_t& rBest) const {
+        while (Lo < Hi) {
+            const std::size_t mid = (Lo + Hi) / 2;
+            const double* q = &mXyz[3 * mid];
+            double d2 = 0.0;
+            for (std::size_t d = 0; d < 3; ++d) {
+                const double delta = rP[d] - q[d];
+                d2 += delta * delta;
+            }
+            const std::int64_t id = mIds[mid];
+            if (d2 < rBestD2 || (d2 == rBestD2 && id < rBest)) {
+                rBestD2 = d2;
+                rBest = id;
+            }
+            if (Hi - Lo == 1)
+                return;
+            const std::size_t axis = mAxis[mid];
+            const double diff = rP[axis] - q[axis];
+            // Points equal to the split value may lie on either side, so the
+            // far side is skipped only when its plane is strictly farther.
+            const bool left_first = diff < 0.0;
+            const std::size_t nlo = left_first ? Lo : mid + 1;
+            const std::size_t nhi = left_first ? mid : Hi;
+            const std::size_t flo = left_first ? mid + 1 : Lo;
+            const std::size_t fhi = left_first ? Hi : mid;
+            Search(rP, nlo, nhi, rBestD2, rBest);
+            if (diff * diff > rBestD2)
+                return;
+            Lo = flo;
+            Hi = fhi;
+        }
+    }
+
+    std::vector<std::int64_t> mIds;
+    std::vector<double> mXyz;
+    std::vector<unsigned char> mAxis;
+};
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/point_kdtree.hpp =====
 // ===== begin src/cpp/src/detail/point_knn.hpp =====
 /**
  * @file detail/point_knn.hpp
@@ -65381,6 +65508,17 @@ struct RasterTarget {
  */
 RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
                        const std::array<std::uint8_t, 4>& rBackground);
+
+/**
+ * @brief `rasterize` followed by `raster_downsample`, tile by tile: each tile is
+ * drawn into a small buffer and box-filtered straight into the output, so the
+ * supersampled frame is never stored. The result equals the two calls.
+ * @return false (nothing written) when @p Factor is below 2, does not divide `kRasterTile`
+ * or @p Width / @p Height, in which case the caller uses the two calls
+ */
+bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
+                           const std::array<std::uint8_t, 4>& rBackground, int Factor,
+                           std::vector<std::uint8_t>& rRgba, std::vector<std::int64_t>& rIds);
 
 /**
  * @brief The fixed-order box filter: average each `Factor` x `Factor` block of
@@ -68288,6 +68426,15 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         i = j;
     }
 
+    // The quality of an original tet is a pure function of the (unchanged)
+    // coordinates: computed on first use, then reused by every face of it.
+    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
+    const auto q_of = [&](std::size_t x) {
+        if (std::isnan(tet_q[x]))
+            tet_q[x] = rQuality(rTets[x]);
+        return tet_q[x];
+    };
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     for (std::size_t t = 0; t < nt; ++t) {
@@ -68328,7 +68475,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             const double vC = detail::tet_volume6(g2, g0, pe, pd);
             if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
                 continue;  // non-convex union -> invalid flip
-            const double q_old = std::min(rQuality(rTets[t]), rQuality(rTets[u]));
+            const double q_old = std::min(q_of(t), q_of(u));
             if (q_old >= SkipAbove)
                 continue;  // both tets already good enough: not a worst cell
             const double q_new = std::min({rQuality(A), rQuality(B), rQuality(C)});
@@ -127928,6 +128075,7 @@ QuadRecombineResult quad_recombine(
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -128080,7 +128228,22 @@ struct RstTile {
     std::int64_t mX0, mX1, mY0, mY1;  // inclusive pixel range
 };
 
-void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
+// The pixels a draw call writes: a window of the frame with its own origin, so
+// a tile can be drawn into a small buffer (pixel (px, py) of the frame is
+// element (py - mOy) * mW + (px - mOx)).
+struct RstSurface {
+    std::int64_t mOx = 0;
+    std::int64_t mOy = 0;
+    std::size_t mW = 0;
+    float* mDepth = nullptr;
+    std::uint8_t* mRgba = nullptr;
+    std::int64_t* mIds = nullptr;
+    std::size_t Index(std::int64_t Px, std::int64_t Py) const {
+        return static_cast<std::size_t>(Py - mOy) * mW + static_cast<std::size_t>(Px - mOx);
+    }
+};
+
+void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
     const std::int64_t px0 = std::max(rT.mPx0, rTile.mX0);
     const std::int64_t px1 = std::min(rT.mPx1, rTile.mX1);
     const std::int64_t py0 = std::max(rT.mPy0, rTile.mY0);
@@ -128095,10 +128258,12 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
         dy[k] = rT.mY[b] - rT.mY[a];
     }
     const double area = static_cast<double>(rT.mArea);
-    const std::size_t width = static_cast<std::size_t>(rOut.mWidth);
     const std::int64_t start_x = px0 * kRstOne + kRstHalf;
     for (std::int64_t py = py0; py <= py1; ++py) {
         const std::int64_t sy = py * kRstOne + kRstHalf;
+        // Row start minus the origin column: the index of pixel (px, py) is row_base + px.
+        const std::size_t row_base =
+            static_cast<std::size_t>(py - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
         std::int64_t e[3];
         for (int k = 0; k < 3; ++k) {
             const int a = (k + 1) % 3;
@@ -128111,12 +128276,11 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
                 const double w2 = static_cast<double>(e[2]);
                 const double z = (w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area;
                 const float zf = static_cast<float>(z);
-                const std::size_t idx =
-                    static_cast<std::size_t>(py) * width + static_cast<std::size_t>(px);
+                const std::size_t idx = row_base + static_cast<std::size_t>(px);
                 if (zf > rOut.mDepth[idx]) {
                     const double i = (w0 * rT.mI[0] + w1 * rT.mI[1] + w2 * rT.mI[2]) / area;
                     rOut.mDepth[idx] = zf;
-                    std::uint8_t* pc = rOut.mRgba.data() + idx * 4;
+                    std::uint8_t* pc = rOut.mRgba + idx * 4;
                     pc[0] = rst_scale(rT.mColor[0], i);
                     pc[1] = rst_scale(rT.mColor[1], i);
                     pc[2] = rst_scale(rT.mColor[2], i);
@@ -128131,20 +128295,19 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
 }
 
 void rst_plot(std::int64_t Px, std::int64_t Py, float Z, const RstColor& rColor, std::int64_t Id,
-              const RstTile& rTile, RasterTarget& rOut) {
+              const RstTile& rTile, RstSurface& rOut) {
     if (Px < rTile.mX0 || Px > rTile.mX1 || Py < rTile.mY0 || Py > rTile.mY1)
         return;
-    const std::size_t idx = static_cast<std::size_t>(Py) * static_cast<std::size_t>(rOut.mWidth) +
-                            static_cast<std::size_t>(Px);
+    const std::size_t idx = rOut.Index(Px, Py);
     if (Z > rOut.mDepth[idx]) {
         rOut.mDepth[idx] = Z;
-        std::copy(rColor.begin(), rColor.end(), rOut.mRgba.data() + idx * 4);
+        std::copy(rColor.begin(), rColor.end(), rOut.mRgba + idx * 4);
         rOut.mIds[idx] = Id;
     }
 }
 
 void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& rScene,
-                  const RstTile& rTile, RasterTarget& rOut) {
+                  const RstTile& rTile, RstSurface& rOut) {
     if (std::max(rS.mPx0, rTile.mX0) > std::min(rS.mPx1, rTile.mX1) ||
         std::max(rS.mPy0, rTile.mY0) > std::min(rS.mPy1, rTile.mY1))
         return;
@@ -128196,7 +128359,7 @@ void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& 
 }
 
 void rst_draw_point(const RasterPoint& rPoint, const RasterScene& rScene, const RstTile& rTile,
-                    RasterTarget& rOut) {
+                    RstSurface& rOut) {
     const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rPoint.mV)];
     if (std::isnan(v.mX) || std::isnan(v.mY))
         return;
@@ -128229,41 +128392,49 @@ void rst_bin(std::int64_t Px0, std::int64_t Px1, std::int64_t Py0, std::int64_t 
             rBins[static_cast<std::size_t>(ty * TilesX + tx)].push_back(Index);
 }
 
-}  // namespace
+// Fill @p N RGBA pixels with @p rColor (one 4-byte store per pixel).
+void rst_fill_rgba(std::uint8_t* pDst, std::size_t N, const RstColor& rColor) {
+    std::uint32_t word = 0;
+    std::memcpy(&word, rColor.data(), 4);
+    for (std::size_t i = 0; i < N; ++i)
+        std::memcpy(pDst + i * 4, &word, 4);
+}
 
-RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
-                       const std::array<std::uint8_t, 4>& rBackground) {
-    RasterTarget out;
-    out.mWidth = Width;
-    out.mHeight = Height;
-    const std::size_t num_px = static_cast<std::size_t>(Width) * static_cast<std::size_t>(Height);
-    out.mRgba.resize(num_px * 4);
-    for (std::size_t i = 0; i < num_px; ++i)
-        std::copy(rBackground.begin(), rBackground.end(), out.mRgba.data() + i * 4);
-    out.mDepth.assign(num_px, -std::numeric_limits<float>::infinity());
-    out.mIds.assign(num_px, -1);
-    if (num_px == 0)
-        return out;
+// The primitives of a scene prepared for a frame of the given size and binned
+// into tiles (each bin in primitive order).
+struct RstPrepared {
+    std::vector<RstTri> mTris;
+    std::vector<RstSeg> mSegs;
+    std::int64_t mTilesX = 0;
+    std::int64_t mTilesY = 0;
+    std::vector<std::vector<std::size_t>> mTriBins, mSegBins, mPtBins;
+};
 
-    std::vector<RstTri> tris(rScene.mTris.size());
+void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrepared& rOut) {
+    rOut.mTris.resize(rScene.mTris.size());
     parallel_for(rScene.mTris.size(), [&](std::size_t i) {
-        rst_prepare_tri(rScene, rScene.mTris[i], Width, Height, tris[i]);
+        rst_prepare_tri(rScene, rScene.mTris[i], Width, Height, rOut.mTris[i]);
     });
-    std::vector<RstSeg> segs(rScene.mLines.size());
+    rOut.mSegs.resize(rScene.mLines.size());
     parallel_for(rScene.mLines.size(), [&](std::size_t i) {
-        rst_prepare_seg(rScene, rScene.mLines[i], Width, Height, segs[i]);
+        rst_prepare_seg(rScene, rScene.mLines[i], Width, Height, rOut.mSegs[i]);
     });
 
-    const std::int64_t tiles_x = (Width + kRasterTile - 1) / kRasterTile;
-    const std::int64_t tiles_y = (Height + kRasterTile - 1) / kRasterTile;
-    const std::size_t num_tiles = static_cast<std::size_t>(tiles_x * tiles_y);
-    std::vector<std::vector<std::size_t>> tri_bins(num_tiles), seg_bins(num_tiles),
-        pt_bins(num_tiles);
-    for (std::size_t i = 0; i < tris.size(); ++i)
-        if (tris[i].mArea > 0)
-            rst_bin(tris[i].mPx0, tris[i].mPx1, tris[i].mPy0, tris[i].mPy1, i, tiles_x, tri_bins);
-    for (std::size_t i = 0; i < segs.size(); ++i)
-        rst_bin(segs[i].mPx0, segs[i].mPx1, segs[i].mPy0, segs[i].mPy1, i, tiles_x, seg_bins);
+    rOut.mTilesX = (Width + kRasterTile - 1) / kRasterTile;
+    rOut.mTilesY = (Height + kRasterTile - 1) / kRasterTile;
+    const std::size_t num_tiles = static_cast<std::size_t>(rOut.mTilesX * rOut.mTilesY);
+    rOut.mTriBins.assign(num_tiles, {});
+    rOut.mSegBins.assign(num_tiles, {});
+    rOut.mPtBins.assign(num_tiles, {});
+    for (std::size_t i = 0; i < rOut.mTris.size(); ++i) {
+        const RstTri& t = rOut.mTris[i];
+        if (t.mArea > 0)
+            rst_bin(t.mPx0, t.mPx1, t.mPy0, t.mPy1, i, rOut.mTilesX, rOut.mTriBins);
+    }
+    for (std::size_t i = 0; i < rOut.mSegs.size(); ++i) {
+        const RstSeg& g = rOut.mSegs[i];
+        rst_bin(g.mPx0, g.mPx1, g.mPy0, g.mPy1, i, rOut.mTilesX, rOut.mSegBins);
+    }
     const double r = rScene.mPointRadius;
     for (std::size_t i = 0; i < rScene.mPoints.size(); ++i) {
         const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
@@ -128275,28 +128446,140 @@ RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
                 std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1),
                 std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0),
                 std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1), i,
-                tiles_x, pt_bins);
+                rOut.mTilesX, rOut.mPtBins);
     }
+}
 
+RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
+    const std::int64_t tx = static_cast<std::int64_t>(T) % TilesX;
+    const std::int64_t ty = static_cast<std::int64_t>(T) / TilesX;
+    RstTile tile{};
+    tile.mX0 = tx * kRasterTile;
+    tile.mX1 = std::min<std::int64_t>(tile.mX0 + kRasterTile - 1, Width - 1);
+    tile.mY0 = ty * kRasterTile;
+    tile.mY1 = std::min<std::int64_t>(tile.mY0 + kRasterTile - 1, Height - 1);
+    return tile;
+}
+
+void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::size_t T,
+                   const RstTile& rTile, RstSurface& rSurf) {
+    for (std::size_t i : rPrep.mTriBins[T])
+        rst_draw_tri(rPrep.mTris[i], rTile, rSurf);
+    for (std::size_t i : rPrep.mSegBins[T])
+        rst_draw_seg(rPrep.mSegs[i], rScene.mLines[i], rScene, rTile, rSurf);
+    for (std::size_t i : rPrep.mPtBins[T])
+        rst_draw_point(rScene.mPoints[i], rScene, rTile, rSurf);
+}
+
+// One output pixel of the box filter: the Factor x Factor block whose top-left
+// supersampled pixel is at @p pRgba / @p pIds (rows @p InW pixels apart).
+MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds,
+                                     std::size_t InW, std::size_t F, std::uint8_t* pOut,
+                                     std::int64_t& rId) {
+    const std::uint64_t n = static_cast<std::uint64_t>(F * F);
+    std::uint64_t sum_a = 0;
+    std::uint64_t sum_c[3] = {0, 0, 0};
+    for (std::size_t sy = 0; sy < F; ++sy) {
+        const std::uint8_t* row = pRgba + sy * InW * 4;
+        for (std::size_t sx = 0; sx < F; ++sx) {
+            const std::uint64_t a = row[sx * 4 + 3];
+            sum_a += a;
+            for (int c = 0; c < 3; ++c)
+                sum_c[c] +=
+                    static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
+        }
+    }
+    if (sum_a > 0)
+        for (int c = 0; c < 3; ++c)
+            pOut[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
+    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
+    rId = pIds[(F / 2) * InW + F / 2];
+}
+
+}  // namespace
+
+RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
+                       const std::array<std::uint8_t, 4>& rBackground) {
+    RasterTarget out;
+    out.mWidth = Width;
+    out.mHeight = Height;
+    const std::size_t num_px = static_cast<std::size_t>(Width) * static_cast<std::size_t>(Height);
+    out.mRgba.resize(num_px * 4);
+    rst_fill_rgba(out.mRgba.data(), num_px, rBackground);
+    out.mDepth.assign(num_px, -std::numeric_limits<float>::infinity());
+    out.mIds.assign(num_px, -1);
+    if (num_px == 0)
+        return out;
+
+    RstPrepared prep;
+    rst_prepare_scene(rScene, Width, Height, prep);
+    const std::size_t num_tiles = static_cast<std::size_t>(prep.mTilesX * prep.mTilesY);
     parallel_for(
         num_tiles,
         [&](std::size_t t) {
-            const std::int64_t tx = static_cast<std::int64_t>(t) % tiles_x;
-            const std::int64_t ty = static_cast<std::int64_t>(t) / tiles_x;
-            RstTile tile;
-            tile.mX0 = tx * kRasterTile;
-            tile.mX1 = std::min<std::int64_t>(tile.mX0 + kRasterTile - 1, Width - 1);
-            tile.mY0 = ty * kRasterTile;
-            tile.mY1 = std::min<std::int64_t>(tile.mY0 + kRasterTile - 1, Height - 1);
-            for (std::size_t i : tri_bins[t])
-                rst_draw_tri(tris[i], tile, out);
-            for (std::size_t i : seg_bins[t])
-                rst_draw_seg(segs[i], rScene.mLines[i], rScene, tile, out);
-            for (std::size_t i : pt_bins[t])
-                rst_draw_point(rScene.mPoints[i], rScene, tile, out);
+            const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
+            RstSurface surf;
+            surf.mW = static_cast<std::size_t>(Width);
+            surf.mDepth = out.mDepth.data();
+            surf.mRgba = out.mRgba.data();
+            surf.mIds = out.mIds.data();
+            rst_draw_tile(rScene, prep, t, tile, surf);
         },
         1);
     return out;
+}
+
+bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
+                           const std::array<std::uint8_t, 4>& rBackground, int Factor,
+                           std::vector<std::uint8_t>& rRgba, std::vector<std::int64_t>& rIds) {
+    if (Factor < 2 || kRasterTile % Factor != 0 || Width % Factor != 0 || Height % Factor != 0)
+        return false;
+    const std::size_t f = static_cast<std::size_t>(Factor);
+    const std::size_t out_w = static_cast<std::size_t>(Width) / f;
+    const std::size_t out_h = static_cast<std::size_t>(Height) / f;
+    rRgba.assign(out_w * out_h * 4, 0);
+    rIds.assign(out_w * out_h, -1);
+    if (out_w == 0 || out_h == 0)
+        return true;
+
+    RstPrepared prep;
+    rst_prepare_scene(rScene, Width, Height, prep);
+    const std::size_t num_tiles = static_cast<std::size_t>(prep.mTilesX * prep.mTilesY);
+    parallel_for(
+        num_tiles,
+        [&](std::size_t t) {
+            const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
+            const std::size_t tw = static_cast<std::size_t>(tile.mX1 - tile.mX0 + 1);
+            const std::size_t th = static_cast<std::size_t>(tile.mY1 - tile.mY0 + 1);
+            // The tile's pixels, one tile wide: filled with the background,
+            // drawn exactly as a full frame draws them, then box-filtered.
+            thread_local std::vector<std::uint8_t> tile_rgba;
+            thread_local std::vector<float> tile_depth;
+            thread_local std::vector<std::int64_t> tile_ids;
+            tile_rgba.resize(tw * th * 4);
+            rst_fill_rgba(tile_rgba.data(), tw * th, rBackground);
+            tile_depth.assign(tw * th, -std::numeric_limits<float>::infinity());
+            tile_ids.assign(tw * th, -1);
+            RstSurface surf;
+            surf.mOx = tile.mX0;
+            surf.mOy = tile.mY0;
+            surf.mW = tw;
+            surf.mDepth = tile_depth.data();
+            surf.mRgba = tile_rgba.data();
+            surf.mIds = tile_ids.data();
+            rst_draw_tile(rScene, prep, t, tile, surf);
+            const std::size_t ox0 = static_cast<std::size_t>(tile.mX0) / f;
+            const std::size_t oy0 = static_cast<std::size_t>(tile.mY0) / f;
+            for (std::size_t oy = 0; oy < th / f; ++oy)
+                for (std::size_t ox = 0; ox < tw / f; ++ox) {
+                    const std::size_t in = (oy * f) * tw + ox * f;
+                    const std::size_t o = (oy0 + oy) * out_w + (ox0 + ox);
+                    rst_box_pixel(tile_rgba.data() + in * 4, tile_ids.data() + in, tw, f,
+                                  rRgba.data() + o * 4, rIds[o]);
+                }
+        },
+        1);
+    return true;
 }
 
 void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std::uint8_t>& rRgba,
@@ -128312,31 +128595,13 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
     const std::size_t in_w = static_cast<std::size_t>(rTarget.mWidth);
     rRgba.assign(out_w * out_h * 4, 0);
     rIds.assign(out_w * out_h, -1);
-    const std::uint64_t n = static_cast<std::uint64_t>(f * f);
     parallel_for(
         out_h,
         [&](std::size_t oy) {
             for (std::size_t ox = 0; ox < out_w; ++ox) {
-                std::uint64_t sum_a = 0;
-                std::uint64_t sum_c[3] = {0, 0, 0};
-                for (std::size_t sy = 0; sy < f; ++sy) {
-                    const std::uint8_t* row =
-                        rTarget.mRgba.data() + ((oy * f + sy) * in_w + ox * f) * 4;
-                    for (std::size_t sx = 0; sx < f; ++sx) {
-                        const std::uint64_t a = row[sx * 4 + 3];
-                        sum_a += a;
-                        for (int c = 0; c < 3; ++c)
-                            sum_c[c] += static_cast<std::uint64_t>(
-                                            row[sx * 4 + static_cast<std::size_t>(c)]) *
-                                        a;
-                    }
-                }
-                std::uint8_t* out = rRgba.data() + (oy * out_w + ox) * 4;
-                if (sum_a > 0)
-                    for (int c = 0; c < 3; ++c)
-                        out[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
-                out[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
-                rIds[oy * out_w + ox] = rTarget.mIds[(oy * f + f / 2) * in_w + ox * f + f / 2];
+                const std::size_t in = (oy * f) * in_w + ox * f;
+                rst_box_pixel(rTarget.mRgba.data() + in * 4, rTarget.mIds.data() + in, in_w, f,
+                              rRgba.data() + (oy * out_w + ox) * 4, rIds[oy * out_w + ox]);
             }
         },
         1);
@@ -136823,10 +137088,21 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
 
+    // Worst-cell quality of every original tet, once: an edge pass otherwise
+    // recomputes it for each of the tet's six edges.
+    std::vector<double> tet_q(nt);
+    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
     std::vector<std::size_t> ring_tets;
     std::vector<std::int64_t> ring;
+    // Per-edge scratch, cleared per candidate: capacity is kept across edges.
+    std::vector<std::array<std::int64_t, 2>> link;
+    std::vector<double> best;
+    std::vector<int> pick;
+    std::vector<TetFlipTet> made;
+    std::vector<std::array<int, 2>> todo;
     for (std::size_t r0 = 0, r1 = 0; r0 < recs.size(); r0 = r1) {
         for (r1 = r0 + 1; r1 < recs.size() && recs[r1].mKey == recs[r0].mKey; ++r1) {
         }
@@ -136843,11 +137119,11 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
             continue;
         double q_old = 180.0;
         for (const std::size_t t : ring_tets)
-            q_old = std::min(q_old, tet_flip_worst_q(rXyz, rTets[t], eps_vol6));
+            q_old = std::min(q_old, tet_q[t]);
         if (q_old >= SkipAbove)
             continue;  // every tet around the edge is already good enough
         // Each tet holds one ring edge (a, b); chain them into a closed cycle.
-        std::vector<std::array<std::int64_t, 2>> link(static_cast<std::size_t>(k));
+        link.assign(static_cast<std::size_t>(k), std::array<std::int64_t, 2>{});
         for (int i = 0; i < k; ++i) {
             int w = 0;
             for (std::int64_t nd : rTets[ring_tets[static_cast<std::size_t>(i)]])
@@ -136897,8 +137173,8 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         // best[i][l]: the best least angle over triangulations of r_i .. r_l.
         const auto K = static_cast<std::size_t>(k);
         constexpr double kNone = -std::numeric_limits<double>::infinity();
-        std::vector<double> best(K * K, std::numeric_limits<double>::infinity());
-        std::vector<int> pick(K * K, -1);
+        best.assign(K * K, std::numeric_limits<double>::infinity());
+        pick.assign(K * K, -1);
         const auto tri_q = [&](int i, int j, int l) {
             const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                                ring[static_cast<std::size_t>(l)], uu};
@@ -136929,8 +137205,8 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         const double q_new = best[K - 1];
         if (!(q_new > q_old + min_improve))
             continue;
-        std::vector<TetFlipTet> made;
-        std::vector<std::array<int, 2>> todo{{0, k - 1}};
+        made.clear();
+        todo.assign(1, std::array<int, 2>{0, k - 1});
         while (!todo.empty()) {
             const auto [i, l] = todo.back();
             todo.pop_back();
@@ -137030,8 +137306,24 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         return {other.mApex, other.mTet};
     };
 
+    struct SFace {
+        std::array<std::int64_t, 3> mV;
+        std::size_t mTa, mTb;
+    };
+    // Worst-cell quality of every original tet, once (each is met by up to
+    // four faces here, and again by the disc's old-quality minimum).
+    std::vector<double> tet_q(nt);
+    parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
+    // Per-face scratch, cleared per candidate.
+    std::vector<SFace> disc;
+    std::vector<std::array<std::int64_t, 3>> seen;
+    std::vector<std::array<std::int64_t, 2>> bnd;
+    std::vector<std::array<std::int64_t, 2>> once;
+    std::vector<std::int64_t> ring;
+    std::vector<std::uint8_t> used;
+    std::vector<TetFlipTet> made;
     for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
         if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
             continue;  // the first record of an interior face only
@@ -137041,18 +137333,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         if (!alive[ta] || !alive[tb])
             continue;
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
-        if (a == b ||
-            std::min(tet_flip_worst_q(rXyz, rTets[ta], eps_vol6),
-                     tet_flip_worst_q(rXyz, rTets[tb], eps_vol6)) >= SkipAbove ||
-            has_edge(a, b))
+        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
             continue;
         // Grow the sandwiched disc.
-        struct SFace {
-            std::array<std::int64_t, 3> mV;
-            std::size_t mTa, mTb;
-        };
-        std::vector<SFace> disc{{recs[r].mKey, ta, tb}};
-        std::vector<std::array<std::int64_t, 3>> seen{recs[r].mKey};
+        disc.clear();
+        disc.push_back({recs[r].mKey, ta, tb});
+        seen.clear();
+        seen.push_back(recs[r].mKey);
         bool too_big = false;
         for (std::size_t q = 0; q < disc.size() && !too_big; ++q) {
             const SFace f = disc[q];
@@ -137075,13 +137362,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         if (too_big || disc.size() < 2)
             continue;
         // The disc's boundary: the edges one face of it uses, chained into a ring.
-        std::vector<std::array<std::int64_t, 2>> bnd;
+        bnd.clear();
         for (const SFace& f : disc)
             for (int e = 0; e < 3; ++e)
                 bnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
                                                 f.mV[static_cast<std::size_t>((e + 1) % 3)]));
         std::sort(bnd.begin(), bnd.end());
-        std::vector<std::array<std::int64_t, 2>> once;
+        once.clear();
         for (std::size_t i = 0; i < bnd.size();) {
             std::size_t j = i + 1;
             while (j < bnd.size() && bnd[j] == bnd[i])
@@ -137093,8 +137380,8 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         const std::size_t k = once.size();
         if (k != disc.size() + 2)
             continue;  // not a disc
-        std::vector<std::int64_t> ring{once[0][0], once[0][1]};
-        std::vector<std::uint8_t> used(k, 0);
+        ring.assign({once[0][0], once[0][1]});
+        used.assign(k, 0);
         used[0] = 1;
         bool ok = true;
         while (ring.size() < k && ok) {
@@ -137117,7 +137404,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
                                                 tet_flip_point(rXyz, ring[1])) > 0.0
                                 ? 1.0
                                 : -1.0;
-        std::vector<TetFlipTet> made;
+        made.clear();
         double new_sum = 0.0;
         bool valid = true;
         for (std::size_t i = 0; i < k && valid; ++i) {
@@ -137136,7 +137423,7 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         double q_old = 180.0, old_sum = 0.0;
         for (const SFace& f : disc)
             for (const std::size_t t : {f.mTa, f.mTb}) {
-                q_old = std::min(q_old, tet_flip_worst_q(rXyz, rTets[t], eps_vol6));
+                q_old = std::min(q_old, tet_q[t]);
                 const TetFlipTet& o = rTets[t];
                 old_sum += std::fabs(
                     detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
@@ -137200,11 +137487,15 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
     std::sort(order.begin(), order.end());
 
     std::int64_t improved = 0;
+    std::vector<TetFlipTet> local;
+    std::vector<std::size_t> probe;
+    std::vector<double> base;
+    std::vector<std::array<double, 3>> act;
     for (const auto& [m0, v64] : order) {
         (void)m0;
         const auto v = static_cast<std::size_t>(v64);
         // The star's tets with v as corner 0, so a move of v moves corner 0.
-        std::vector<TetFlipTet> local;
+        local.clear();
         double shortest = std::numeric_limits<double>::infinity();
         for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k) {
             const TetFlipTet& t =
@@ -137228,7 +137519,7 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         // the tet that stopped the last one (`probe` is its own order: `local`
         // keeps its order, which the gradient's active set and the
         // Frank-Wolfe step depend on, bit for bit).
-        std::vector<std::size_t> probe(local.size());
+        probe.resize(local.size());
         for (std::size_t i = 0; i < probe.size(); ++i)
             probe[i] = i;
         const auto f_at = [&](const Vec3& x,
@@ -137270,18 +137561,26 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         if (fx < 0.0 || !std::isfinite(shortest) || !(shortest > 0.0))
             continue;
         const double h = 1e-6 * shortest;
-        std::vector<double> base;
+        base.clear();
         for (int iter = 0; iter < 8; ++iter) {
             angles_at(x, base);
             // The active set: angles within a band of the least; only their
             // tets are differentiated (central differences).
             const double band = 1e-3 + 1e-6 * fx;
-            std::vector<std::array<double, 3>> act;
-            for (std::size_t a = 0; a < base.size(); ++a) {
-                if (base[a] > fx + band)
+            act.clear();
+            // Per tet, the central differences of all six angles come from one
+            // pair of dihedral evaluations per direction, shared by every
+            // active angle of the tet (the values are the same pure function
+            // of the same inputs as before, and `act` keeps ascending angle
+            // order).
+            for (std::size_t ti = 0; ti < local.size(); ++ti) {
+                bool any_active = false;
+                for (std::size_t j = 0; j < 6 && !any_active; ++j)
+                    any_active = !(base[6 * ti + j] > fx + band);
+                if (!any_active)
                     continue;
-                const TetFlipTet& t = local[a / 6];
-                std::array<double, 3> g{};
+                const TetFlipTet& t = local[ti];
+                std::array<double, 6> ap[3], am[3];
                 for (int d = 0; d < 3; ++d) {
                     Vec3 xp = x, xm = x;
                     xp[static_cast<std::size_t>(d)] += h;
@@ -137292,11 +137591,17 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
                         pp[c] = w == v64 ? xp : tet_flip_point(rXyz, w);
                         pm[c] = w == v64 ? xm : tet_flip_point(rXyz, w);
                     }
-                    const auto ap = tet_flip_dihedrals(pp[0], pp[1], pp[2], pp[3]);
-                    const auto am = tet_flip_dihedrals(pm[0], pm[1], pm[2], pm[3]);
-                    g[static_cast<std::size_t>(d)] = (ap[a % 6] - am[a % 6]) / (2.0 * h);
+                    ap[d] = tet_flip_dihedrals(pp[0], pp[1], pp[2], pp[3]);
+                    am[d] = tet_flip_dihedrals(pm[0], pm[1], pm[2], pm[3]);
                 }
-                act.push_back(g);
+                for (std::size_t j = 0; j < 6; ++j) {
+                    if (base[6 * ti + j] > fx + band)
+                        continue;
+                    std::array<double, 3> g{};
+                    for (std::size_t d = 0; d < 3; ++d)
+                        g[d] = (ap[d][j] - am[d][j]) / (2.0 * h);
+                    act.push_back(g);
+                }
             }
             if (act.empty())
                 break;
@@ -267098,6 +267403,7 @@ ColorizeResult colorize(const Mesh& rMesh, const ColorizeOptions& rOptions) {
 // ===== end src/cpp/src/operations/colorize.cpp =====
 // ===== begin src/cpp/src/operations/conservative_interpolate.cpp =====
 #include <algorithm>
+#include <memory>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -267165,15 +267471,16 @@ ConsSimplices cons_extract_simplices(const Mesh& rOriginal, const Mesh& rSimplex
             const std::size_t n = cb.NumCells() * out.mNv;
             const std::size_t base = out.mConn.size();
             out.mConn.resize(base + n);
-            for (std::size_t j = 0; j < n; ++j)
-                out.mConn[base + j] = detail::read_int(conn, j);
+            const detail::Int64View conn_view(conn);
+            std::copy_n(conn_view.Data(), n, out.mConn.begin() + static_cast<std::ptrdiff_t>(base));
 
             const std::size_t pbase = out.mParent.size();
             out.mParent.resize(pbase + cb.NumCells());
             if (has_parent) {
                 const NDArray& pc = rSimplexMesh.CellData("convert:parent_cell", block_idx);
+                const detail::Int64View parent_view(pc);
                 for (std::size_t c = 0; c < cb.NumCells(); ++c)
-                    out.mParent[pbase + c] = bases[block_idx] + detail::read_int(pc, c);
+                    out.mParent[pbase + c] = bases[block_idx] + parent_view[c];
             } else {
                 // 1:1 pass-through block (no children were ever created for
                 // it) -- the local row index is already the parent's own.
@@ -267335,6 +267642,23 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     const double eps_abs = 1e-9 * scale;
     const double eps_abs2 = eps_abs * eps_abs;
 
+    // Separating-plane reject: when every source corner lies beyond one target
+    // face plane by a wide margin (twice the clip's own on-plane tolerance),
+    // that half-space clip removes the whole source (clipped points are convex
+    // combinations of its corners), so the overlap is exactly 0.
+    for (const auto& f : detail::kTetOutwardFaces) {
+        const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
+        const detail::Vec3 nrm =
+            detail::vec3_cross(detail::vec3_sub(tgt[static_cast<std::size_t>(f[1])], q0),
+                               detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
+        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        bool all_out = true;
+        for (const detail::Vec3& p : src)
+            all_out = all_out && detail::vec3_dot(detail::vec3_sub(p, q0), nrm) > margin;
+        if (all_out)
+            return 0.0;
+    }
+
     // Scratch reused across the calls of a thread (the clip runs once per
     // candidate pair): only the allocations go, every value is computed as
     // before.
@@ -267486,11 +267810,18 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const NDArray& tpts = rTargetSimp.Points();
     const std::size_t tdim = rTargetSimp.PointDim();
 
+    // Typed views hoisted once: no per-element dtype dispatch in the loops.
+    const detail::DoubleView sview(spts);
+    const detail::DoubleView tview(tpts);
+    auto point_at = [](const detail::DoubleView& rView, std::size_t dim, std::int64_t i) {
+        const std::size_t o = static_cast<std::size_t>(i) * dim;
+        return detail::Vec3{rView[o], dim > 1 ? rView[o + 1] : 0.0, dim > 2 ? rView[o + 2] : 0.0};
+    };
     auto scoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(spts, sdim, out.mSrc.mConn[simp * nv + corner]);
+        return point_at(sview, sdim, out.mSrc.mConn[simp * nv + corner]);
     };
     auto tcoord = [&](std::size_t simp, std::size_t corner) {
-        return detail::read_point(tpts, tdim, out.mTgt.mConn[simp * nv + corner]);
+        return point_at(tview, tdim, out.mTgt.mConn[simp * nv + corner]);
     };
 
     // Broad phase: quantize every source simplex's own bounding box into a
@@ -267522,6 +267853,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
 
     // The source boxes, grouped into a frozen grid whose buckets list their
     // simplices ascending, as serial inserts in source order did (roadmap 5.4.1).
+    std::vector<double> src_aabb(nsrc * 6);
     std::vector<detail::GridKey> box_lo(nsrc);
     std::vector<detail::GridKey> box_hi(nsrc);
     parallel_for(nsrc, [&](std::size_t s) {
@@ -267535,6 +267867,10 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                 if (p[static_cast<std::size_t>(d)] > bhi[static_cast<std::size_t>(d)])
                     bhi[static_cast<std::size_t>(d)] = p[static_cast<std::size_t>(d)];
             }
+        }
+        for (std::size_t d = 0; d < 3; ++d) {
+            src_aabb[6 * s + d] = blo[d];
+            src_aabb[6 * s + 3 + d] = bhi[d];
         }
         box_lo[s] = detail::bucket_key(blo.data(), cell);
         box_hi[s] = detail::bucket_key(bhi.data(), cell);
@@ -267556,7 +267892,9 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                     tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
             }
 
-        std::vector<std::int64_t> cand;
+        // Scratch reused across the targets a thread handles.
+        thread_local std::vector<std::int64_t> cand;
+        cand.clear();
         grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
                           [&](const detail::BucketView& rIds) {
                               cand.insert(cand.end(), rIds.begin(), rIds.end());
@@ -267567,6 +267905,11 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
         auto& result = out.mBySimplex[t];
         result.reserve(cand.size());
         for (std::int64_t s : cand) {
+            // Continuously disjoint boxes cannot overlap: measure is exactly 0.
+            const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
+            if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
+                sb[5] < tblo[2] || sb[2] > tbhi[2])
+                continue;
             detail::Vec3 s_corners[4];
             for (std::size_t k = 0; k < nv; ++k)
                 s_corners[k] = scoord(static_cast<std::size_t>(s), k);
@@ -267604,6 +267947,12 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
     // target-simplex index -- floating-point addition is not associative, so
     // this many-to-few fold must not be parallelised (data_average.cpp's
     // cell-to-point averaging documents the identical rule).
+    std::vector<const NDArray*> src_blocks(src_bases.size() > 0 ? src_bases.size() - 1 : 0);
+    std::vector<std::unique_ptr<detail::DoubleView>> src_views(src_blocks.size());
+    for (std::size_t b = 0; b < src_blocks.size(); ++b) {
+        src_blocks[b] = &rValueSource.CellData(rSourceName, b);
+        src_views[b] = std::make_unique<detail::DoubleView>(*src_blocks[b]);
+    }
     for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
@@ -267611,11 +267960,9 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
-            const NDArray& src_arr = rValueSource.CellData(rSourceName, br.first);
+            const detail::DoubleView& src_arr = *src_views[br.first];
             for (std::size_t c = 0; c < comps; ++c)
-                out_row[c] +=
-                    sm.second *
-                    detail::read_double(src_arr, static_cast<std::size_t>(br.second) * comps + c);
+                out_row[c] += sm.second * src_arr[static_cast<std::size_t>(br.second) * comps + c];
         }
     }
 
@@ -290693,93 +291040,6 @@ std::size_t interp_total_cells(const Mesh& rMesh) {
     return total;
 }
 
-// The grid cell size for `n` items spread over the bbox `[pLo, pHi]`: the
-// largest axis extent divided by the smallest integer R with R*R*R >= n.
-// Deliberately no cbrt/pow — the integer loop is exact in both C++ and Python,
-// and the single division is IEEE-identical, which is what keeps the numpy
-// fallback's grid byte-compatible.
-double interp_cell_size(const double* pLo, const double* pHi, std::size_t n) {
-    return detail::point_grid_cell_size(pLo, pHi, n);
-}
-
-// The point grid of `n` coordinates, id `i` for coordinate `i`: keys filled
-// in parallel, then grouped by `build_bucket_table` -- every bucket ascending,
-// as serial inserts in id order left the map this replaced (roadmap 5.4.1).
-template <class TCoord>
-detail::BucketTable interp_point_grid(double Cell, std::size_t n, TCoord&& coord) {
-    std::vector<detail::GridKey> keys(n);
-    parallel_for(n, [&](std::size_t i) {
-        const detail::Vec3 c = coord(i);
-        keys[i] =
-            detail::GridKey{detail::grid_quantize(c[0], Cell), detail::grid_quantize(c[1], Cell),
-                            detail::grid_quantize(c[2], Cell)};
-    });
-    return detail::build_bucket_table(Cell, keys, keys);
-}
-
-// Nearest id in `rGrid` to `rP` by expanding-shell search: any candidate in a
-// cell at Chebyshev key radius r >= 1 lies at least (r-1)*cell away, so once
-// ((r-1)*cell)^2 exceeds the best squared distance no farther shell can win;
-// the occupied-key bbox bounds the expansion (the grid is never empty here).
-// Tie-break: smallest squared distance, then lowest id — enforced by the
-// strict comparison plus the ascending id order within every bucket.
-template <class TCoord>
-std::int64_t interp_nearest(const detail::BucketTable& rGrid, TCoord&& coord,
-                            const detail::Vec3& rP) {
-    const detail::GridKey k = rGrid.KeyOf(rP.data());
-    const detail::GridKey& klo = rGrid.OccupiedLo();
-    const detail::GridKey& khi = rGrid.OccupiedHi();
-    auto axis_cap = [](std::int64_t v, std::int64_t lo, std::int64_t hi) {
-        const std::int64_t a = v > lo ? v - lo : lo - v;
-        const std::int64_t b = v > hi ? v - hi : hi - v;
-        return a > b ? a : b;
-    };
-    std::int64_t rcap = axis_cap(k.x, klo.x, khi.x);
-    rcap = std::max(rcap, axis_cap(k.y, klo.y, khi.y));
-    rcap = std::max(rcap, axis_cap(k.z, klo.z, khi.z));
-    // Shells below the Chebyshev distance to the occupied bbox are provably
-    // empty; starting there skips them without affecting any candidate.
-    auto axis_start = [](std::int64_t v, std::int64_t lo, std::int64_t hi) {
-        if (v < lo)
-            return lo - v;
-        if (v > hi)
-            return v - hi;
-        return std::int64_t{0};
-    };
-    std::int64_t r0 = axis_start(k.x, klo.x, khi.x);
-    r0 = std::max(r0, axis_start(k.y, klo.y, khi.y));
-    r0 = std::max(r0, axis_start(k.z, klo.z, khi.z));
-
-    const double cell = rGrid.CellSize();
-    double best_d2 = std::numeric_limits<double>::infinity();
-    std::int64_t best = -1;
-    for (std::int64_t r = r0;; ++r) {
-        if (best >= 0 && r >= 1) {
-            const double ring = static_cast<double>(r - 1) * cell;
-            if (ring * ring > best_d2)
-                break;
-        }
-        if (r > rcap)
-            break;
-        rGrid.ForEachInShell(k, r, [&](const detail::BucketView& rIds) {
-            for (std::int64_t id : rIds) {
-                const detail::Vec3 q = coord(id);
-                double d2 = 0.0;
-                for (int d = 0; d < 3; ++d) {
-                    const double delta =
-                        rP[static_cast<std::size_t>(d)] - q[static_cast<std::size_t>(d)];
-                    d2 += delta * delta;
-                }
-                if (d2 < best_d2 || (d2 == best_d2 && id < best)) {
-                    best_d2 = d2;
-                    best = id;
-                }
-            }
-        });
-    }
-    return best;
-}
-
 // The output shape for `nrows` sampled rows mirroring `rSrc`'s trailing
 // dimensions (a 1-D scalar array stays 1-D, the merge convention).
 std::vector<std::size_t> interp_out_shape(const NDArray& rSrc, std::size_t nrows) {
@@ -290899,17 +291159,13 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = rSource.PointDim();
             const std::size_t ns = rSource.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            double lo[3], hi[3];
-            detail::BoundingBoxUtils::FromCoords(
-                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); }, lo, hi);
-            const detail::BucketTable grid = interp_point_grid(
-                interp_cell_size(lo, hi, ns), ns,
-                [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+            const detail::PointKdTree tree(
+                ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest(nt);
             parallel_for(nt, [&](std::size_t t) {
                 const detail::Vec3 p = detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                nearest[t] = interp_nearest(grid, scoord, p);
+                nearest[t] = tree.Nearest(p);
             });
             for (std::size_t i = 0; i < point_names.size(); ++i)
                 out.AddPointData(point_out[i],
@@ -290937,8 +291193,6 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const std::size_t sdim = smesh.PointDim();
             const std::size_t ns = smesh.NumPoints();
             auto scoord = [&](std::int64_t i) { return detail::read_point(spts, sdim, i); };
-            const double* lo = locator.Lo();
-            const double* hi = locator.Hi();
 
             std::vector<std::int64_t> simplex_of(nt, -1);
             std::vector<std::array<double, 4>> wts(nt);
@@ -290960,16 +291214,15 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
 
             std::vector<std::int64_t> near_of;
             if (n_outside > 0 && rOptions.mExtrapolate) {
-                const detail::BucketTable pgrid = interp_point_grid(
-                    interp_cell_size(lo, hi, ns), ns,
-                    [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
+                const detail::PointKdTree ptree(
+                    ns, [&](std::size_t i) { return scoord(static_cast<std::int64_t>(i)); });
                 near_of.assign(nt, -1);
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] >= 0)
                         return;
                     const detail::Vec3 p =
                         detail::read_point(tpts, tdim, static_cast<std::int64_t>(t));
-                    near_of[t] = interp_nearest(pgrid, scoord, p);
+                    near_of[t] = ptree.Nearest(p);
                 });
             } else if (n_outside > 0) {
                 log::warn(
@@ -291032,18 +291285,13 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                 const std::size_t j = static_cast<std::size_t>(i);
                 return detail::Vec3{scent[3 * j], scent[3 * j + 1], scent[3 * j + 2]};
             };
-            double lo[3], hi[3];
-            detail::BoundingBoxUtils::FromCoords(
-                src_total, [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); }, lo,
-                hi);
-            const detail::BucketTable grid = interp_point_grid(
-                interp_cell_size(lo, hi, src_total), src_total,
-                [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); });
+            const detail::PointKdTree tree(
+                src_total, [&](std::size_t i) { return ccoord(static_cast<std::int64_t>(i)); });
 
             std::vector<std::int64_t> nearest_cell(tgt_total);
             parallel_for(tgt_total, [&](std::size_t t) {
                 const detail::Vec3 p{tcent[3 * t], tcent[3 * t + 1], tcent[3 * t + 2]};
-                nearest_cell[t] = interp_nearest(grid, ccoord, p);
+                nearest_cell[t] = tree.Nearest(p);
             });
 
             // Source block offsets in the global cell numbering.
@@ -291062,23 +291310,28 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                     if (rSource.CellData(name, b).Dtype() != dt)
                         dt = DType::Float64;  // mixed dtypes widen
 
+                // Source blocks resolved once: no string-map lookup per target cell.
+                std::vector<const NDArray*> src_blocks(nblocks);
+                for (std::size_t b = 0; b < nblocks; ++b)
+                    src_blocks[b] = &rSource.CellData(name, b);
+                const std::size_t row_bytes = comps * dtype_size(dt);
+
                 std::vector<NDArray> blocks_out;
                 blocks_out.reserve(rTarget.NumCellBlocks());
                 std::size_t tbase = 0;
                 for (const auto cb : rTarget.CellRange()) {
                     const std::size_t ncells = cb.NumCells();
-                    NDArray arr =
-                        NDArray::Uninit(dt, interp_out_shape(rSource.CellData(name, 0), ncells));
+                    NDArray arr = NDArray::Uninit(dt, interp_out_shape(*src_blocks[0], ncells));
                     parallel_for_bw(ncells, [&, tbase](std::size_t c) {
                         const std::size_t g = static_cast<std::size_t>(nearest_cell[tbase + c]);
-                        std::size_t sb = 0;
-                        while (g >= soff[sb + 1])
-                            ++sb;
+                        // First block whose end offset exceeds g (skips empty blocks).
+                        const std::size_t sb = static_cast<std::size_t>(
+                            std::upper_bound(soff.begin() + 1, soff.end(), g) - (soff.begin() + 1));
                         const std::size_t sl = g - soff[sb];
-                        const NDArray& src = rSource.CellData(name, sb);
+                        const NDArray& src = *src_blocks[sb];
                         if (src.Dtype() == dt) {
-                            const std::size_t rb = comps * dtype_size(dt);
-                            std::memcpy(arr.Data() + c * rb, src.Data() + sl * rb, rb);
+                            std::memcpy(arr.Data() + c * row_bytes, src.Data() + sl * row_bytes,
+                                        row_bytes);
                         } else {
                             for (std::size_t k = 0; k < comps; ++k)
                                 detail::store_double_truncating(
@@ -330271,12 +330524,15 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             add_point(i);
     }
 
-    const detail::RasterTarget target =
-        detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
-    detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
+                                       ss, frame.mRgba, frame.mCellIds)) {
+        const detail::RasterTarget target =
+            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
+        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    }
     if (rOpt.mTheme == RenderTheme::Synthwave)
         rnd_theme_background(frame, rOpt);
 
@@ -344824,30 +345080,51 @@ struct TpBoundaryTri {
     std::array<double, 3> mNormal{0.0, 0.0, 0.0};
 };
 
-/// One dual cell, as local face CSR.
-struct TpCell {
-    std::size_t mBlock = 0;
+/// The dual cells and boundary polygons of one chunk of vertices, flat: every
+/// array is cumulative (`*End` entries), so a record's range starts where the
+/// previous record's ended and nothing is allocated per cell or polygon.
+struct TpArena {
+    // Cells.
+    std::vector<std::size_t> mCellBlock;
+    std::vector<std::int64_t> mCellNumBoundaryFaces;
+    std::vector<std::int64_t> mCellFaceEnd;  // into mFaceNodeEnd
+    std::vector<std::int64_t> mCellTetEnd;   // into mTets
+    std::vector<std::int64_t> mFaceNodeEnd;  // into mNodes
     std::vector<std::int64_t> mNodes;
-    std::vector<std::int64_t> mFaceStart{0};
-    std::vector<std::int64_t> mTets;  // compact ids, ascending
-    std::int64_t mNumBoundaryFaces = 0;
-
-    void AddFace(const std::vector<std::int64_t>& rRing) {
-        mNodes.insert(mNodes.end(), rRing.begin(), rRing.end());
-        mFaceStart.push_back(static_cast<std::int64_t>(mNodes.size()));
-    }
-};
-
-/// One dual boundary polygon destined for an output polygon block.
-struct TpPolygon {
-    std::size_t mTag = 0;
+    std::vector<std::int64_t> mTets;  // compact ids, ascending per cell
+    // Boundary polygons.
+    std::vector<std::size_t> mPolyTag;
+    std::vector<std::int64_t> mPolyRingEnd;  // into mRing
+    std::vector<std::int64_t> mPolyFaceEnd;  // into mFaces
     std::vector<std::int64_t> mRing;
-    std::vector<std::int64_t> mFaces;  // the input triangles it covers
+    std::vector<std::int64_t> mFaces;  // the input triangles each polygon covers
+    // Per vertex of the chunk: cumulative cell and polygon counts.
+    std::vector<std::int64_t> mVertCellEnd;
+    std::vector<std::int64_t> mVertPolyEnd;
 };
 
-struct TpVertexOut {
-    std::vector<TpCell> mCells;
-    std::vector<TpPolygon> mPolygons;
+/// Per-chunk scratch of tp_build_vertex, cleared and reused across vertices.
+struct TpScratch {
+    struct Cand {
+        std::int64_t mTet;
+        std::int64_t mCcw;
+        std::int64_t mCw;
+        bool mSeen;
+    };
+    std::vector<std::size_t> mParent;
+    std::vector<std::int64_t> mCompOfRoot;
+    std::vector<std::size_t> mCompOf;
+    std::vector<std::size_t> mCompStart;
+    std::vector<std::size_t> mMembers;
+    std::vector<std::int64_t> mCellTets;
+    std::vector<TpBoundaryTri> mBts;
+    std::vector<std::int64_t> mOthers;
+    std::vector<Cand> mCands;
+    std::vector<std::int64_t> mRing;
+    std::vector<char> mVisited;
+    std::vector<char> mCut;
+    std::vector<std::size_t> mSeq;
+    std::vector<std::size_t> mRun;
 };
 
 std::array<double, 3> tp_unit_normal(const TpContext& rCtx, std::int64_t v, std::int64_t a,
@@ -344876,14 +345153,20 @@ double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
 
 /// Find-with-path-halving over a small local forest.
 /// Build every dual cell (and destined boundary polygon) around vertex @p v.
-TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
-    TpVertexOut out;
+void tp_build_vertex(const TpContext& rCtx, std::int64_t v, TpScratch& rS, TpArena& rOut) {
+    struct Finish {
+        TpArena& mOut;
+        ~Finish() {
+            mOut.mVertCellEnd.push_back(static_cast<std::int64_t>(mOut.mCellBlock.size()));
+            mOut.mVertPolyEnd.push_back(static_cast<std::int64_t>(mOut.mPolyTag.size()));
+        }
+    } finish{rOut};
     const auto uv = static_cast<std::size_t>(v);
     const std::int64_t* tets = rCtx.mVertTets.data() + rCtx.mVertTetStart[uv];
     const std::size_t ntets =
         static_cast<std::size_t>(rCtx.mVertTetStart[uv + 1] - rCtx.mVertTetStart[uv]);
     if (ntets == 0)
-        return out;
+        return;
     auto local_of = [&](std::int64_t t) -> std::size_t {
         const std::int64_t* it = std::lower_bound(tets, tets + ntets, t);
         if (it == tets + ntets || *it != t)
@@ -344891,8 +345174,12 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
         return static_cast<std::size_t>(it - tets);
     };
 
-    // Components: tets around v joined through faces at v interior to a block.
-    detail::UnionFind<std::size_t> sets(ntets);
+    // Components: tets around v joined through faces at v interior to a block;
+    // the smaller root wins, so a root is its component's smallest local index.
+    std::vector<std::size_t>& parent = rS.mParent;
+    parent.resize(ntets);
+    for (std::size_t i = 0; i < ntets; ++i)
+        parent[i] = i;
     for (std::size_t i = 0; i < ntets; ++i) {
         const std::int64_t t = tets[i];
         for (int k = 0; k < 4; ++k) {
@@ -344900,40 +345187,73 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             if (!tp_contains(rCtx.Ring(t, k), v) || !rCtx.Interior(f))
                 continue;
             const std::size_t j = local_of(rCtx.Across(f, t));
-            sets.Unite(i, j);
+            const std::size_t ra = detail::UnionFind<std::size_t>::FindIn(parent, i);
+            const std::size_t rb = detail::UnionFind<std::size_t>::FindIn(parent, j);
+            if (ra == rb)
+                continue;
+            if (ra < rb)
+                parent[rb] = ra;
+            else
+                parent[ra] = rb;
         }
     }
-    // Roots are each component's smallest local index, so walking i upward
-    // meets the components in ascending order of their smallest tet.
-    std::vector<std::vector<std::size_t>> comps;
-    std::vector<std::int64_t> comp_of_root(ntets, -1);
+    // Walking i upward meets the components in ascending order of their
+    // smallest tet; members are scattered flat in ascending i.
+    std::vector<std::int64_t>& comp_of_root = rS.mCompOfRoot;
+    std::vector<std::size_t>& comp_of = rS.mCompOf;
+    std::vector<std::size_t>& comp_start = rS.mCompStart;
+    comp_of_root.assign(ntets, -1);
+    comp_of.resize(ntets);
+    comp_start.assign(1, 0);
     for (std::size_t i = 0; i < ntets; ++i) {
-        const std::size_t r = sets.Find(i);
+        const std::size_t r = detail::UnionFind<std::size_t>::FindIn(parent, i);
         if (comp_of_root[r] < 0) {
-            comp_of_root[r] = static_cast<std::int64_t>(comps.size());
-            comps.emplace_back();
+            comp_of_root[r] = static_cast<std::int64_t>(comp_start.size() - 1);
+            comp_start.push_back(0);
         }
-        comps[static_cast<std::size_t>(comp_of_root[r])].push_back(i);
+        const auto c = static_cast<std::size_t>(comp_of_root[r]);
+        comp_of[i] = c;
+        ++comp_start[c + 1];
+    }
+    for (std::size_t c = 0; c + 1 < comp_start.size(); ++c)
+        comp_start[c + 1] += comp_start[c];
+    std::vector<std::size_t>& members_flat = rS.mMembers;
+    members_flat.resize(ntets);
+    {
+        std::vector<std::size_t>& fill = rS.mRun;  // borrowed as a cursor table
+        fill.assign(comp_start.begin(), comp_start.end() - 1);
+        for (std::size_t i = 0; i < ntets; ++i)
+            members_flat[fill[comp_of[i]]++] = i;
     }
 
-    std::vector<std::int64_t> ring;
-    for (const std::vector<std::size_t>& members : comps) {
-        TpCell cell;
-        const std::int64_t t0 = tets[members.front()];
-        cell.mBlock = rCtx.mBlockOf[static_cast<std::size_t>(t0)];
-        for (const std::size_t i : members)
-            cell.mTets.push_back(tets[i]);
+    std::vector<std::int64_t>& ring = rS.mRing;
+    for (std::size_t comp = 0; comp + 1 < comp_start.size(); ++comp) {
+        const std::size_t* members = members_flat.data() + comp_start[comp];
+        const std::size_t nmembers = comp_start[comp + 1] - comp_start[comp];
+        std::vector<std::int64_t>& cell_tets = rS.mCellTets;
+        cell_tets.clear();
+        const std::int64_t t0 = tets[members[0]];
+        const std::size_t cell_block = rCtx.mBlockOf[static_cast<std::size_t>(t0)];
+        std::int64_t num_boundary_faces = 0;
+        for (std::size_t m = 0; m < nmembers; ++m)
+            cell_tets.push_back(tets[members[m]]);
+        auto add_face = [&](const std::vector<std::int64_t>& rRing) {
+            rOut.mNodes.insert(rOut.mNodes.end(), rRing.begin(), rRing.end());
+            rOut.mFaceNodeEnd.push_back(static_cast<std::int64_t>(rOut.mNodes.size()));
+        };
 
         // The boundary triangles of this component at v.
-        std::vector<TpBoundaryTri> bts;
+        std::vector<TpBoundaryTri>& bts = rS.mBts;
+        bts.clear();
         auto bt_of_face = [&](std::int64_t f) -> std::int64_t {
             for (std::size_t k = 0; k < bts.size(); ++k)
                 if (bts[k].mFace == f)
                     return static_cast<std::int64_t>(k);
             return -1;
         };
-        std::vector<std::int64_t> others;  // the w of every edge (v, w)
-        for (const std::int64_t t : cell.mTets) {
+        std::vector<std::int64_t>& others = rS.mOthers;  // the w of every edge (v, w)
+        others.clear();
+        for (const std::int64_t t : cell_tets) {
             for (int k = 0; k < 4; ++k) {
                 const std::int64_t n =
                     rCtx.mTetNodes[4 * static_cast<std::size_t>(t) + static_cast<std::size_t>(k)];
@@ -344966,14 +345286,10 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             // Each candidate tet's two faces through (v, w): the one its outward
             // winding traverses v -> w (counter-clockwise about v -> w) and the
             // one traversing w -> v.
-            struct Cand {
-                std::int64_t mTet;
-                std::int64_t mCcw;
-                std::int64_t mCw;
-                bool mSeen;
-            };
-            std::vector<Cand> cands;
-            for (const std::int64_t t : cell.mTets) {
+            using Cand = TpScratch::Cand;
+            std::vector<Cand>& cands = rS.mCands;
+            cands.clear();
+            for (const std::int64_t t : cell_tets) {
                 const std::int64_t* tn = rCtx.mTetNodes.data() + 4 * static_cast<std::size_t>(t);
                 if (tn[0] != w && tn[1] != w && tn[2] != w && tn[3] != w)
                     continue;
@@ -345018,7 +345334,7 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     cur = &cand_of(rCtx.Across(cur->mCcw, cur->mTet));
                 }
                 ring.push_back(rCtx.MidPoint(v, w));
-                cell.AddFace(ring);
+                add_face(ring);
             }
             // Then the closed fans that remain.
             for (Cand& start : cands) {
@@ -345034,12 +345350,13 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     if (cur->mSeen)
                         break;
                 }
-                cell.AddFace(ring);
+                add_face(ring);
             }
         }
 
         // --- boundary faces: runs of boundary quads around v ---
-        std::vector<bool> visited(bts.size(), false);
+        std::vector<char>& visited = rS.mVisited;
+        visited.assign(bts.size(), 0);
         auto brk = [&](const TpBoundaryTri& rX, const TpBoundaryTri& rY) {
             if (rX.mKind != rY.mKind || rX.mTag != rY.mTag)
                 return true;
@@ -345057,22 +345374,23 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
             }
             if (!Closed)
                 ring.push_back(rCtx.MidPoint(v, bts[rRun.back()].mB));
-            cell.AddFace(ring);
-            ++cell.mNumBoundaryFaces;
+            add_face(ring);
+            ++num_boundary_faces;
             const TpBoundaryTri& first = bts[rRun.front()];
             if (first.mTag >= 0 &&
-                (first.mKind < 0 || static_cast<std::int64_t>(cell.mBlock) < first.mKind)) {
-                TpPolygon poly;
-                poly.mTag = static_cast<std::size_t>(first.mTag);
-                poly.mRing = ring;
+                (first.mKind < 0 || static_cast<std::int64_t>(cell_block) < first.mKind)) {
+                rOut.mPolyTag.push_back(static_cast<std::size_t>(first.mTag));
+                rOut.mRing.insert(rOut.mRing.end(), ring.begin(), ring.end());
+                rOut.mPolyRingEnd.push_back(static_cast<std::int64_t>(rOut.mRing.size()));
                 for (const std::size_t k : rRun)
-                    poly.mFaces.push_back(bts[k].mFace);
-                out.mPolygons.push_back(std::move(poly));
+                    rOut.mFaces.push_back(bts[k].mFace);
+                rOut.mPolyFaceEnd.push_back(static_cast<std::int64_t>(rOut.mFaces.size()));
             }
         };
         auto emit_sequence = [&](const std::vector<std::size_t>& rSeq, bool Cyclic) {
             const std::size_t n = rSeq.size();
-            std::vector<bool> cut(n, false);  // cut[k]: a break after rSeq[k]
+            std::vector<char>& cut = rS.mCut;  // cut[k]: a break after rSeq[k]
+            cut.assign(n, 0);
             bool any = !Cyclic;
             for (std::size_t k = 0; k + 1 < n || (Cyclic && k < n); ++k) {
                 cut[k] = brk(bts[rSeq[k]], bts[rSeq[(k + 1) % n]]);
@@ -345089,7 +345407,8 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                     ++start;
                 start = (start + 1) % n;
             }
-            std::vector<std::size_t> run;
+            std::vector<std::size_t>& run = rS.mRun;
+            run.clear();
             for (std::size_t s = 0; s < n; ++s) {
                 const std::size_t k = (start + s) % n;
                 run.push_back(rSeq[k]);
@@ -345099,7 +345418,7 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                 }
             }
         };
-        std::vector<std::size_t> seq;
+        std::vector<std::size_t>& seq = rS.mSeq;
         // Chains (a triangle with no predecessor) first, then the cycles.
         for (int pass = 0; pass < 2; ++pass) {
             for (std::size_t k0 = 0; k0 < bts.size(); ++k0) {
@@ -345116,9 +345435,12 @@ TpVertexOut tp_build_vertex(const TpContext& rCtx, std::int64_t v) {
                 emit_sequence(seq, cyclic);
             }
         }
-        out.mCells.push_back(std::move(cell));
+        rOut.mCellBlock.push_back(cell_block);
+        rOut.mCellNumBoundaryFaces.push_back(num_boundary_faces);
+        rOut.mCellFaceEnd.push_back(static_cast<std::int64_t>(rOut.mFaceNodeEnd.size()));
+        rOut.mTets.insert(rOut.mTets.end(), cell_tets.begin(), cell_tets.end());
+        rOut.mCellTetEnd.push_back(static_cast<std::int64_t>(rOut.mTets.size()));
     }
-    return out;
 }
 
 /// |volume| of compact tet @p t.
@@ -345467,10 +345789,31 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                         ctx.mMidEdges.end());
 
     // --- the dual cells, vertex by vertex ------------------------------------
-    std::vector<TpVertexOut> per_vertex(num_points);
-    parallel_for(num_points, [&](std::size_t p) {
-        per_vertex[p] = tp_build_vertex(ctx, static_cast<std::int64_t>(p));
+    // Fixed-size chunks of vertices, each built into its own flat arena: the
+    // chunking does not depend on the thread count, and the arenas are read
+    // back in vertex order below.
+    constexpr std::size_t chunk_size = 512;
+    const std::size_t num_chunks = (num_points + chunk_size - 1) / chunk_size;
+    std::vector<TpArena> arenas(num_chunks);
+    parallel_for(num_chunks, [&](std::size_t c) {
+        TpScratch scratch;
+        TpArena& arena = arenas[c];
+        const std::size_t lo = c * chunk_size;
+        const std::size_t hi = std::min(num_points, lo + chunk_size);
+        arena.mVertCellEnd.reserve(hi - lo);
+        arena.mVertPolyEnd.reserve(hi - lo);
+        for (std::size_t p = lo; p < hi; ++p)
+            tp_build_vertex(ctx, static_cast<std::int64_t>(p), scratch, arena);
     });
+    // Cell and polygon index ranges of vertex @p p inside its chunk's arena.
+    auto vertex_range = [&](const std::vector<std::int64_t>& rEnd, std::size_t p) {
+        const std::size_t l = p % chunk_size;
+        return std::pair<std::size_t, std::size_t>{
+            l == 0 ? 0 : static_cast<std::size_t>(rEnd[l - 1]), static_cast<std::size_t>(rEnd[l])};
+    };
+    auto end_before = [](const std::vector<std::int64_t>& rEnd, std::size_t i) {
+        return i == 0 ? std::size_t{0} : static_cast<std::size_t>(rEnd[i - 1]);
+    };
 
     std::vector<double> tet_volume(nc);
     parallel_for(nc, [&](std::size_t c) { tet_volume[c] = tp_tet_volume(ctx, c); });
@@ -345480,9 +345823,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     std::vector<std::int64_t> out_of_in(nblocks_in, -1);
     std::int64_t num_boundary_faces = 0;
     std::int64_t num_split = 0;
-    for (std::size_t p = 0; p < num_points; ++p)
-        if (per_vertex[p].mCells.size() > 1)
+    for (std::size_t p = 0; p < num_points; ++p) {
+        const auto cr = vertex_range(arenas[p / chunk_size].mVertCellEnd, p);
+        if (cr.second - cr.first > 1)
             ++num_split;
+    }
     {
         std::size_t bi = 0;
         for (const auto cb : rMesh.CellRange()) {
@@ -345498,33 +345843,50 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             ob.mInBlock = bi;
             ob.mIsPolygon = is_tri[bi];
             for (std::size_t p = 0; p < num_points; ++p) {
-                const TpVertexOut& vo = per_vertex[p];
+                const TpArena& ar = arenas[p / chunk_size];
                 if (!ob.mIsPolygon) {
-                    for (const TpCell& cell : vo.mCells) {
-                        if (cell.mBlock != bi)
+                    const auto cr = vertex_range(ar.mVertCellEnd, p);
+                    for (std::size_t c = cr.first; c < cr.second; ++c) {
+                        if (ar.mCellBlock[c] != bi)
                             continue;
+                        const std::size_t fb = end_before(ar.mCellFaceEnd, c);
+                        const std::size_t fe = static_cast<std::size_t>(ar.mCellFaceEnd[c]);
+                        const std::size_t ns = end_before(ar.mFaceNodeEnd, fb);
+                        const std::size_t ne = end_before(ar.mFaceNodeEnd, fe);
                         const auto face_base = static_cast<std::int64_t>(ob.mFlat.size());
-                        ob.mFlat.insert(ob.mFlat.end(), cell.mNodes.begin(), cell.mNodes.end());
-                        for (std::size_t k = 1; k < cell.mFaceStart.size(); ++k)
-                            ob.mFaceStart.push_back(face_base + cell.mFaceStart[k]);
+                        ob.mFlat.insert(ob.mFlat.end(),
+                                        ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ns),
+                                        ar.mNodes.begin() + static_cast<std::ptrdiff_t>(ne));
+                        for (std::size_t f = fb; f < fe; ++f)
+                            ob.mFaceStart.push_back(face_base + ar.mFaceNodeEnd[f] -
+                                                    static_cast<std::int64_t>(ns));
                         ob.mCellStart.push_back(static_cast<std::int64_t>(ob.mFaceStart.size()) -
                                                 1);
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));
-                        for (const std::int64_t t : cell.mTets) {
+                        for (std::size_t k = end_before(ar.mCellTetEnd, c);
+                             k < static_cast<std::size_t>(ar.mCellTetEnd[c]); ++k) {
+                            const std::int64_t t = ar.mTets[k];
                             ob.mMemberRow.push_back(tet_row[static_cast<std::size_t>(t)]);
                             ob.mMemberWeight.push_back(tet_volume[static_cast<std::size_t>(t)]);
                         }
                         ob.mMemberStart.push_back(static_cast<std::int64_t>(ob.mMemberRow.size()));
-                        num_boundary_faces += cell.mNumBoundaryFaces;
+                        num_boundary_faces += ar.mCellNumBoundaryFaces[c];
                     }
                 } else {
-                    for (const TpPolygon& poly : vo.mPolygons) {
-                        if (poly.mTag != bi)
+                    const auto pr = vertex_range(ar.mVertPolyEnd, p);
+                    for (std::size_t q = pr.first; q < pr.second; ++q) {
+                        if (ar.mPolyTag[q] != bi)
                             continue;
-                        ob.mFlat.insert(ob.mFlat.end(), poly.mRing.begin(), poly.mRing.end());
+                        ob.mFlat.insert(
+                            ob.mFlat.end(),
+                            ar.mRing.begin() +
+                                static_cast<std::ptrdiff_t>(end_before(ar.mPolyRingEnd, q)),
+                            ar.mRing.begin() + static_cast<std::ptrdiff_t>(ar.mPolyRingEnd[q]));
                         ob.mFaceStart.push_back(static_cast<std::int64_t>(ob.mFlat.size()));
                         ob.mVertex.push_back(static_cast<std::int64_t>(p));
-                        for (const std::int64_t f : poly.mFaces) {
+                        for (std::size_t k = end_before(ar.mPolyFaceEnd, q);
+                             k < static_cast<std::size_t>(ar.mPolyFaceEnd[q]); ++k) {
+                            const std::int64_t f = ar.mFaces[k];
                             ob.mMemberRow.push_back(face_tri_row[static_cast<std::size_t>(f)]);
                             ob.mMemberWeight.push_back(
                                 tp_face_area(ctx, static_cast<std::size_t>(f)));
@@ -345538,7 +345900,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
             ++bi;
         }
     }
-    std::vector<TpVertexOut>().swap(per_vertex);
+    std::vector<TpArena>().swap(arenas);
 
     // --- points: originals, then edge midpoints, face and tet centroids ------
     const std::size_t n_mid = ctx.mMidEdges.size();

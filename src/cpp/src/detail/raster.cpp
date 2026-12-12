@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -30,6 +31,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "always_inline.hpp"
 #include "raster.hpp"
 
 namespace meshioplusplus {
@@ -177,7 +179,22 @@ struct RstTile {
     std::int64_t mX0, mX1, mY0, mY1;  // inclusive pixel range
 };
 
-void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
+// The pixels a draw call writes: a window of the frame with its own origin, so
+// a tile can be drawn into a small buffer (pixel (px, py) of the frame is
+// element (py - mOy) * mW + (px - mOx)).
+struct RstSurface {
+    std::int64_t mOx = 0;
+    std::int64_t mOy = 0;
+    std::size_t mW = 0;
+    float* mDepth = nullptr;
+    std::uint8_t* mRgba = nullptr;
+    std::int64_t* mIds = nullptr;
+    std::size_t Index(std::int64_t Px, std::int64_t Py) const {
+        return static_cast<std::size_t>(Py - mOy) * mW + static_cast<std::size_t>(Px - mOx);
+    }
+};
+
+void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
     const std::int64_t px0 = std::max(rT.mPx0, rTile.mX0);
     const std::int64_t px1 = std::min(rT.mPx1, rTile.mX1);
     const std::int64_t py0 = std::max(rT.mPy0, rTile.mY0);
@@ -192,10 +209,12 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
         dy[k] = rT.mY[b] - rT.mY[a];
     }
     const double area = static_cast<double>(rT.mArea);
-    const std::size_t width = static_cast<std::size_t>(rOut.mWidth);
     const std::int64_t start_x = px0 * kRstOne + kRstHalf;
     for (std::int64_t py = py0; py <= py1; ++py) {
         const std::int64_t sy = py * kRstOne + kRstHalf;
+        // Row start minus the origin column: the index of pixel (px, py) is row_base + px.
+        const std::size_t row_base =
+            static_cast<std::size_t>(py - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
         std::int64_t e[3];
         for (int k = 0; k < 3; ++k) {
             const int a = (k + 1) % 3;
@@ -208,12 +227,11 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
                 const double w2 = static_cast<double>(e[2]);
                 const double z = (w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area;
                 const float zf = static_cast<float>(z);
-                const std::size_t idx =
-                    static_cast<std::size_t>(py) * width + static_cast<std::size_t>(px);
+                const std::size_t idx = row_base + static_cast<std::size_t>(px);
                 if (zf > rOut.mDepth[idx]) {
                     const double i = (w0 * rT.mI[0] + w1 * rT.mI[1] + w2 * rT.mI[2]) / area;
                     rOut.mDepth[idx] = zf;
-                    std::uint8_t* pc = rOut.mRgba.data() + idx * 4;
+                    std::uint8_t* pc = rOut.mRgba + idx * 4;
                     pc[0] = rst_scale(rT.mColor[0], i);
                     pc[1] = rst_scale(rT.mColor[1], i);
                     pc[2] = rst_scale(rT.mColor[2], i);
@@ -228,20 +246,19 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RasterTarget& rOut) {
 }
 
 void rst_plot(std::int64_t Px, std::int64_t Py, float Z, const RstColor& rColor, std::int64_t Id,
-              const RstTile& rTile, RasterTarget& rOut) {
+              const RstTile& rTile, RstSurface& rOut) {
     if (Px < rTile.mX0 || Px > rTile.mX1 || Py < rTile.mY0 || Py > rTile.mY1)
         return;
-    const std::size_t idx = static_cast<std::size_t>(Py) * static_cast<std::size_t>(rOut.mWidth) +
-                            static_cast<std::size_t>(Px);
+    const std::size_t idx = rOut.Index(Px, Py);
     if (Z > rOut.mDepth[idx]) {
         rOut.mDepth[idx] = Z;
-        std::copy(rColor.begin(), rColor.end(), rOut.mRgba.data() + idx * 4);
+        std::copy(rColor.begin(), rColor.end(), rOut.mRgba + idx * 4);
         rOut.mIds[idx] = Id;
     }
 }
 
 void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& rScene,
-                  const RstTile& rTile, RasterTarget& rOut) {
+                  const RstTile& rTile, RstSurface& rOut) {
     if (std::max(rS.mPx0, rTile.mX0) > std::min(rS.mPx1, rTile.mX1) ||
         std::max(rS.mPy0, rTile.mY0) > std::min(rS.mPy1, rTile.mY1))
         return;
@@ -293,7 +310,7 @@ void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& 
 }
 
 void rst_draw_point(const RasterPoint& rPoint, const RasterScene& rScene, const RstTile& rTile,
-                    RasterTarget& rOut) {
+                    RstSurface& rOut) {
     const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rPoint.mV)];
     if (std::isnan(v.mX) || std::isnan(v.mY))
         return;
@@ -326,41 +343,49 @@ void rst_bin(std::int64_t Px0, std::int64_t Px1, std::int64_t Py0, std::int64_t 
             rBins[static_cast<std::size_t>(ty * TilesX + tx)].push_back(Index);
 }
 
-}  // namespace
+// Fill @p N RGBA pixels with @p rColor (one 4-byte store per pixel).
+void rst_fill_rgba(std::uint8_t* pDst, std::size_t N, const RstColor& rColor) {
+    std::uint32_t word = 0;
+    std::memcpy(&word, rColor.data(), 4);
+    for (std::size_t i = 0; i < N; ++i)
+        std::memcpy(pDst + i * 4, &word, 4);
+}
 
-RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
-                       const std::array<std::uint8_t, 4>& rBackground) {
-    RasterTarget out;
-    out.mWidth = Width;
-    out.mHeight = Height;
-    const std::size_t num_px = static_cast<std::size_t>(Width) * static_cast<std::size_t>(Height);
-    out.mRgba.resize(num_px * 4);
-    for (std::size_t i = 0; i < num_px; ++i)
-        std::copy(rBackground.begin(), rBackground.end(), out.mRgba.data() + i * 4);
-    out.mDepth.assign(num_px, -std::numeric_limits<float>::infinity());
-    out.mIds.assign(num_px, -1);
-    if (num_px == 0)
-        return out;
+// The primitives of a scene prepared for a frame of the given size and binned
+// into tiles (each bin in primitive order).
+struct RstPrepared {
+    std::vector<RstTri> mTris;
+    std::vector<RstSeg> mSegs;
+    std::int64_t mTilesX = 0;
+    std::int64_t mTilesY = 0;
+    std::vector<std::vector<std::size_t>> mTriBins, mSegBins, mPtBins;
+};
 
-    std::vector<RstTri> tris(rScene.mTris.size());
+void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrepared& rOut) {
+    rOut.mTris.resize(rScene.mTris.size());
     parallel_for(rScene.mTris.size(), [&](std::size_t i) {
-        rst_prepare_tri(rScene, rScene.mTris[i], Width, Height, tris[i]);
+        rst_prepare_tri(rScene, rScene.mTris[i], Width, Height, rOut.mTris[i]);
     });
-    std::vector<RstSeg> segs(rScene.mLines.size());
+    rOut.mSegs.resize(rScene.mLines.size());
     parallel_for(rScene.mLines.size(), [&](std::size_t i) {
-        rst_prepare_seg(rScene, rScene.mLines[i], Width, Height, segs[i]);
+        rst_prepare_seg(rScene, rScene.mLines[i], Width, Height, rOut.mSegs[i]);
     });
 
-    const std::int64_t tiles_x = (Width + kRasterTile - 1) / kRasterTile;
-    const std::int64_t tiles_y = (Height + kRasterTile - 1) / kRasterTile;
-    const std::size_t num_tiles = static_cast<std::size_t>(tiles_x * tiles_y);
-    std::vector<std::vector<std::size_t>> tri_bins(num_tiles), seg_bins(num_tiles),
-        pt_bins(num_tiles);
-    for (std::size_t i = 0; i < tris.size(); ++i)
-        if (tris[i].mArea > 0)
-            rst_bin(tris[i].mPx0, tris[i].mPx1, tris[i].mPy0, tris[i].mPy1, i, tiles_x, tri_bins);
-    for (std::size_t i = 0; i < segs.size(); ++i)
-        rst_bin(segs[i].mPx0, segs[i].mPx1, segs[i].mPy0, segs[i].mPy1, i, tiles_x, seg_bins);
+    rOut.mTilesX = (Width + kRasterTile - 1) / kRasterTile;
+    rOut.mTilesY = (Height + kRasterTile - 1) / kRasterTile;
+    const std::size_t num_tiles = static_cast<std::size_t>(rOut.mTilesX * rOut.mTilesY);
+    rOut.mTriBins.assign(num_tiles, {});
+    rOut.mSegBins.assign(num_tiles, {});
+    rOut.mPtBins.assign(num_tiles, {});
+    for (std::size_t i = 0; i < rOut.mTris.size(); ++i) {
+        const RstTri& t = rOut.mTris[i];
+        if (t.mArea > 0)
+            rst_bin(t.mPx0, t.mPx1, t.mPy0, t.mPy1, i, rOut.mTilesX, rOut.mTriBins);
+    }
+    for (std::size_t i = 0; i < rOut.mSegs.size(); ++i) {
+        const RstSeg& g = rOut.mSegs[i];
+        rst_bin(g.mPx0, g.mPx1, g.mPy0, g.mPy1, i, rOut.mTilesX, rOut.mSegBins);
+    }
     const double r = rScene.mPointRadius;
     for (std::size_t i = 0; i < rScene.mPoints.size(); ++i) {
         const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
@@ -372,28 +397,140 @@ RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
                 std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1),
                 std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0),
                 std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1), i,
-                tiles_x, pt_bins);
+                rOut.mTilesX, rOut.mPtBins);
     }
+}
 
+RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
+    const std::int64_t tx = static_cast<std::int64_t>(T) % TilesX;
+    const std::int64_t ty = static_cast<std::int64_t>(T) / TilesX;
+    RstTile tile{};
+    tile.mX0 = tx * kRasterTile;
+    tile.mX1 = std::min<std::int64_t>(tile.mX0 + kRasterTile - 1, Width - 1);
+    tile.mY0 = ty * kRasterTile;
+    tile.mY1 = std::min<std::int64_t>(tile.mY0 + kRasterTile - 1, Height - 1);
+    return tile;
+}
+
+void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::size_t T,
+                   const RstTile& rTile, RstSurface& rSurf) {
+    for (std::size_t i : rPrep.mTriBins[T])
+        rst_draw_tri(rPrep.mTris[i], rTile, rSurf);
+    for (std::size_t i : rPrep.mSegBins[T])
+        rst_draw_seg(rPrep.mSegs[i], rScene.mLines[i], rScene, rTile, rSurf);
+    for (std::size_t i : rPrep.mPtBins[T])
+        rst_draw_point(rScene.mPoints[i], rScene, rTile, rSurf);
+}
+
+// One output pixel of the box filter: the Factor x Factor block whose top-left
+// supersampled pixel is at @p pRgba / @p pIds (rows @p InW pixels apart).
+MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64_t* pIds,
+                                     std::size_t InW, std::size_t F, std::uint8_t* pOut,
+                                     std::int64_t& rId) {
+    const std::uint64_t n = static_cast<std::uint64_t>(F * F);
+    std::uint64_t sum_a = 0;
+    std::uint64_t sum_c[3] = {0, 0, 0};
+    for (std::size_t sy = 0; sy < F; ++sy) {
+        const std::uint8_t* row = pRgba + sy * InW * 4;
+        for (std::size_t sx = 0; sx < F; ++sx) {
+            const std::uint64_t a = row[sx * 4 + 3];
+            sum_a += a;
+            for (int c = 0; c < 3; ++c)
+                sum_c[c] +=
+                    static_cast<std::uint64_t>(row[sx * 4 + static_cast<std::size_t>(c)]) * a;
+        }
+    }
+    if (sum_a > 0)
+        for (int c = 0; c < 3; ++c)
+            pOut[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
+    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
+    rId = pIds[(F / 2) * InW + F / 2];
+}
+
+}  // namespace
+
+RasterTarget rasterize(const RasterScene& rScene, int Width, int Height,
+                       const std::array<std::uint8_t, 4>& rBackground) {
+    RasterTarget out;
+    out.mWidth = Width;
+    out.mHeight = Height;
+    const std::size_t num_px = static_cast<std::size_t>(Width) * static_cast<std::size_t>(Height);
+    out.mRgba.resize(num_px * 4);
+    rst_fill_rgba(out.mRgba.data(), num_px, rBackground);
+    out.mDepth.assign(num_px, -std::numeric_limits<float>::infinity());
+    out.mIds.assign(num_px, -1);
+    if (num_px == 0)
+        return out;
+
+    RstPrepared prep;
+    rst_prepare_scene(rScene, Width, Height, prep);
+    const std::size_t num_tiles = static_cast<std::size_t>(prep.mTilesX * prep.mTilesY);
     parallel_for(
         num_tiles,
         [&](std::size_t t) {
-            const std::int64_t tx = static_cast<std::int64_t>(t) % tiles_x;
-            const std::int64_t ty = static_cast<std::int64_t>(t) / tiles_x;
-            RstTile tile;
-            tile.mX0 = tx * kRasterTile;
-            tile.mX1 = std::min<std::int64_t>(tile.mX0 + kRasterTile - 1, Width - 1);
-            tile.mY0 = ty * kRasterTile;
-            tile.mY1 = std::min<std::int64_t>(tile.mY0 + kRasterTile - 1, Height - 1);
-            for (std::size_t i : tri_bins[t])
-                rst_draw_tri(tris[i], tile, out);
-            for (std::size_t i : seg_bins[t])
-                rst_draw_seg(segs[i], rScene.mLines[i], rScene, tile, out);
-            for (std::size_t i : pt_bins[t])
-                rst_draw_point(rScene.mPoints[i], rScene, tile, out);
+            const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
+            RstSurface surf;
+            surf.mW = static_cast<std::size_t>(Width);
+            surf.mDepth = out.mDepth.data();
+            surf.mRgba = out.mRgba.data();
+            surf.mIds = out.mIds.data();
+            rst_draw_tile(rScene, prep, t, tile, surf);
         },
         1);
     return out;
+}
+
+bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
+                           const std::array<std::uint8_t, 4>& rBackground, int Factor,
+                           std::vector<std::uint8_t>& rRgba, std::vector<std::int64_t>& rIds) {
+    if (Factor < 2 || kRasterTile % Factor != 0 || Width % Factor != 0 || Height % Factor != 0)
+        return false;
+    const std::size_t f = static_cast<std::size_t>(Factor);
+    const std::size_t out_w = static_cast<std::size_t>(Width) / f;
+    const std::size_t out_h = static_cast<std::size_t>(Height) / f;
+    rRgba.assign(out_w * out_h * 4, 0);
+    rIds.assign(out_w * out_h, -1);
+    if (out_w == 0 || out_h == 0)
+        return true;
+
+    RstPrepared prep;
+    rst_prepare_scene(rScene, Width, Height, prep);
+    const std::size_t num_tiles = static_cast<std::size_t>(prep.mTilesX * prep.mTilesY);
+    parallel_for(
+        num_tiles,
+        [&](std::size_t t) {
+            const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
+            const std::size_t tw = static_cast<std::size_t>(tile.mX1 - tile.mX0 + 1);
+            const std::size_t th = static_cast<std::size_t>(tile.mY1 - tile.mY0 + 1);
+            // The tile's pixels, one tile wide: filled with the background,
+            // drawn exactly as a full frame draws them, then box-filtered.
+            thread_local std::vector<std::uint8_t> tile_rgba;
+            thread_local std::vector<float> tile_depth;
+            thread_local std::vector<std::int64_t> tile_ids;
+            tile_rgba.resize(tw * th * 4);
+            rst_fill_rgba(tile_rgba.data(), tw * th, rBackground);
+            tile_depth.assign(tw * th, -std::numeric_limits<float>::infinity());
+            tile_ids.assign(tw * th, -1);
+            RstSurface surf;
+            surf.mOx = tile.mX0;
+            surf.mOy = tile.mY0;
+            surf.mW = tw;
+            surf.mDepth = tile_depth.data();
+            surf.mRgba = tile_rgba.data();
+            surf.mIds = tile_ids.data();
+            rst_draw_tile(rScene, prep, t, tile, surf);
+            const std::size_t ox0 = static_cast<std::size_t>(tile.mX0) / f;
+            const std::size_t oy0 = static_cast<std::size_t>(tile.mY0) / f;
+            for (std::size_t oy = 0; oy < th / f; ++oy)
+                for (std::size_t ox = 0; ox < tw / f; ++ox) {
+                    const std::size_t in = (oy * f) * tw + ox * f;
+                    const std::size_t o = (oy0 + oy) * out_w + (ox0 + ox);
+                    rst_box_pixel(tile_rgba.data() + in * 4, tile_ids.data() + in, tw, f,
+                                  rRgba.data() + o * 4, rIds[o]);
+                }
+        },
+        1);
+    return true;
 }
 
 void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std::uint8_t>& rRgba,
@@ -409,31 +546,13 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
     const std::size_t in_w = static_cast<std::size_t>(rTarget.mWidth);
     rRgba.assign(out_w * out_h * 4, 0);
     rIds.assign(out_w * out_h, -1);
-    const std::uint64_t n = static_cast<std::uint64_t>(f * f);
     parallel_for(
         out_h,
         [&](std::size_t oy) {
             for (std::size_t ox = 0; ox < out_w; ++ox) {
-                std::uint64_t sum_a = 0;
-                std::uint64_t sum_c[3] = {0, 0, 0};
-                for (std::size_t sy = 0; sy < f; ++sy) {
-                    const std::uint8_t* row =
-                        rTarget.mRgba.data() + ((oy * f + sy) * in_w + ox * f) * 4;
-                    for (std::size_t sx = 0; sx < f; ++sx) {
-                        const std::uint64_t a = row[sx * 4 + 3];
-                        sum_a += a;
-                        for (int c = 0; c < 3; ++c)
-                            sum_c[c] += static_cast<std::uint64_t>(
-                                            row[sx * 4 + static_cast<std::size_t>(c)]) *
-                                        a;
-                    }
-                }
-                std::uint8_t* out = rRgba.data() + (oy * out_w + ox) * 4;
-                if (sum_a > 0)
-                    for (int c = 0; c < 3; ++c)
-                        out[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
-                out[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
-                rIds[oy * out_w + ox] = rTarget.mIds[(oy * f + f / 2) * in_w + ox * f + f / 2];
+                const std::size_t in = (oy * f) * in_w + ox * f;
+                rst_box_pixel(rTarget.mRgba.data() + in * 4, rTarget.mIds.data() + in, in_w, f,
+                              rRgba.data() + (oy * out_w + ox) * 4, rIds[oy * out_w + ox]);
             }
         },
         1);

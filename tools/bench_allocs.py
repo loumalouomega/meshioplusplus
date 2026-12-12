@@ -11,11 +11,14 @@ and peak live bytes of that run alone.
     tools/bench_allocs.py --record benchmark/allocs_S.csv
     tools/bench_allocs.py --check benchmark/allocs_S.csv
 
-``--check`` flags any row whose ``peak_live_bytes`` rises more than
-``--peak-tolerance`` (default 10%) or whose ``allocs`` rises more than
-``--alloc-tolerance`` (default 20%) above the committed baseline, or any
-missing baseline row. Pass ``--advisory`` to report without failing the
-process (used by the pull-request check in ``ci.yml``).
+``--check`` flags any row whose ``peak_live_bytes`` rises by more than
+``max(--peak-slack bytes, --peak-tolerance)`` (default 16 KiB or 3%) or whose
+``allocs`` rises by more than ``max(--alloc-slack calls, --alloc-tolerance)``
+(default 32 calls or 2%) above the committed baseline, or any missing
+baseline row or changed cell count. The counts are deterministic on SEQ, so
+the slacks only absorb standard-library initialisation jitter. The check is
+required in ``ci.yml``; pass ``--advisory`` to report without failing the
+process.
 
 Without ``--binary``, a SEQ Release tree with allocation counting enabled is
 configured and built in ``build/bench-allocs`` (CMake and Ninja). Standard
@@ -188,7 +191,18 @@ def _ratio(now_val, base_val):
     return now_val / base_val
 
 
-def compare(baseline, results, peak_tolerance, alloc_tolerance):
+def _over(now_val, base_val, tolerance, slack):
+    """True when now_val exceeds base_val by more than max(slack, tolerance)."""
+    return now_val - base_val > max(slack, base_val * tolerance)
+
+
+def _under(now_val, base_val, tolerance, slack):
+    return base_val - now_val > max(slack, base_val * tolerance)
+
+
+def compare(
+    baseline, results, peak_tolerance, alloc_tolerance, alloc_slack=0, peak_slack=0
+):
     """Compare measured rows against baseline; return (report, failed)."""
     report, failed = [], False
     for op in sorted(set(baseline) | set(results)):
@@ -208,14 +222,16 @@ def compare(baseline, results, peak_tolerance, alloc_tolerance):
         r_alloc = _ratio(now[1], base[1])
         r_peak = _ratio(now[3], base[3])
         flags = []
-        if r_peak > 1.0 + peak_tolerance:
+        if _over(now[3], base[3], peak_tolerance, peak_slack):
             flags.append(f"PEAK +{r_peak - 1.0:.1%}")
             failed = True
-        if r_alloc > 1.0 + alloc_tolerance:
+        if _over(now[1], base[1], alloc_tolerance, alloc_slack):
             flags.append(f"ALLOCS +{r_alloc - 1.0:.1%}")
             failed = True
         if not flags:
-            if r_peak < 1.0 - peak_tolerance or r_alloc < 1.0 - alloc_tolerance:
+            if _under(now[3], base[3], peak_tolerance, peak_slack) or _under(
+                now[1], base[1], alloc_tolerance, alloc_slack
+            ):
                 verdict = "smaller: re-record the baseline"
             else:
                 verdict = ""
@@ -225,13 +241,15 @@ def compare(baseline, results, peak_tolerance, alloc_tolerance):
     return report, failed
 
 
-def markdown(report, peak_tolerance, alloc_tolerance, note):
+def markdown(
+    report, peak_tolerance, alloc_tolerance, note, alloc_slack=0, peak_slack=0
+):
     out = ["### Heap allocations and peak live memory, tier S, one thread\n"]
     if note:
         out.append(note + "\n")
     out.append(
-        f"Tolerances: peak live bytes +{peak_tolerance:.0%}, "
-        f"allocation count +{alloc_tolerance:.0%}. "
+        f"Tolerances: peak live bytes +max({peak_slack:,} B, {peak_tolerance:.0%}), "
+        f"allocation count +max({alloc_slack:,} calls, {alloc_tolerance:.0%}). "
         "Rows within both tolerances are not listed.\n"
     )
     out.append(
@@ -275,8 +293,10 @@ def main(argv=None):
     parser.add_argument("--tier", default="S")
     parser.add_argument("--ops", help="comma-separated rows (default: every row)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    parser.add_argument("--peak-tolerance", type=float, default=0.10)
-    parser.add_argument("--alloc-tolerance", type=float, default=0.20)
+    parser.add_argument("--peak-tolerance", type=float, default=0.03)
+    parser.add_argument("--alloc-tolerance", type=float, default=0.02)
+    parser.add_argument("--peak-slack", type=int, default=16384, help="bytes")
+    parser.add_argument("--alloc-slack", type=int, default=32, help="calls")
     parser.add_argument(
         "--advisory",
         action="store_true",
@@ -302,7 +322,12 @@ def main(argv=None):
     if args.out:
         write_csv(args.out, args.tier, tools, results)
     report, failed = compare(
-        baseline, results, args.peak_tolerance, args.alloc_tolerance
+        baseline,
+        results,
+        args.peak_tolerance,
+        args.alloc_tolerance,
+        args.alloc_slack,
+        args.peak_slack,
     )
     note = ""
     same_tools = meta.get("compiler") == tools["compiler"]
@@ -311,7 +336,14 @@ def main(argv=None):
             f"The baseline was recorded with `{meta.get('compiler')}`, this run "
             f"with `{tools['compiler']}`: the counts are not directly comparable."
         )
-    text = markdown(report, args.peak_tolerance, args.alloc_tolerance, note)
+    text = markdown(
+        report,
+        args.peak_tolerance,
+        args.alloc_tolerance,
+        note,
+        args.alloc_slack,
+        args.peak_slack,
+    )
     print(text)
     if args.summary:
         with open(args.summary, "a") as fh:
