@@ -142,12 +142,13 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
             const auto lo = rTree.Lo(i);
             const std::int64_t s = rTree.Span(i);  // finest units
             const BccoPoint centre{2 * lo[0] + s, 2 * lo[1] + s, 2 * lo[2] + s};
+            std::vector<std::int64_t> nb;
             for (const auto& d : faces) {
                 const std::size_t k = d[0] ? 0 : (d[1] ? 1 : 2);
                 const int sg = d[0] + d[1] + d[2];
                 const std::size_t u = (k + 1) % 3, v = (k + 2) % 3;
                 const std::int64_t plane = 2 * lo[k] + (sg > 0 ? 2 * s : 0);
-                const auto nb = linear_octree_neighbours(rTree, i, d[0], d[1], d[2]);
+                linear_octree_neighbours_into(rTree, i, d[0], d[1], d[2], nb);
                 auto at = [&](std::int64_t A, std::int64_t B) {
                     BccoPoint p{};
                     p[k] = plane;

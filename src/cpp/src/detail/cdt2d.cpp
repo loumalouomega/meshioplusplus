@@ -348,11 +348,12 @@ Cdt2d::Location Cdt2d::Locate(const Vec2& rP) {
     return LocateBruteForce(rP);
 }
 
-std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& rRemoved,
-                                               const std::vector<Tri>& rNew, bool Inside) {
+void Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& rRemoved, const std::vector<Tri>& rNew,
+                          bool Inside, std::vector<std::int64_t>& rIds) {
     // The cavity's boundary: the removed triangles' edges whose neighbour
     // was not removed, with that neighbour and the edge's constraint.
-    std::vector<Boundary> boundary;
+    std::vector<Boundary>& boundary = mScratchBoundary;
+    boundary.clear();
     boundary.reserve(3 * rRemoved.size());
     for (const std::int64_t r : rRemoved) {
         const auto& r_t = mTris[static_cast<std::size_t>(r)];
@@ -367,7 +368,8 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
     }
     for (const std::int64_t r : rRemoved)
         mTris[static_cast<std::size_t>(r)].mAlive = false;
-    std::vector<std::int64_t> ids;
+    std::vector<std::int64_t>& ids = rIds;
+    ids.clear();
     ids.reserve(rNew.size());
     std::size_t reuse = 0;
     for (const Tri& r_v : rNew) {
@@ -443,7 +445,6 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
     }
     if (!ids.empty())
         mLast = ids.back();
-    return ids;
 }
 
 void Cdt2d::Flip(std::int64_t T, int E) {
@@ -528,11 +529,11 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
     mPoints.push_back(rP);
     mVertTri.push_back(rLoc.mTri);
     // Reserved for the common case: allocations dominated insertion.
-    std::vector<std::int64_t> removed;
-    removed.reserve(2);
+    std::vector<std::int64_t>& removed = mScratchRemoved;
+    removed.clear();
     removed.push_back(rLoc.mTri);
-    std::vector<Tri> fresh;
-    fresh.reserve(4);
+    std::vector<Tri>& fresh = mScratchFresh;
+    fresh.clear();
     std::int64_t split_a = -1;
     std::int64_t split_b = -1;
     bool split_constrained = false;
@@ -567,7 +568,8 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
             fresh.push_back({split_a, split_b, v});  // never: points stay inside the super triangle
         }
     }
-    const std::vector<std::int64_t> ids = ReplaceCavity(removed, fresh, Inside);
+    std::vector<std::int64_t>& ids = mScratchIds;
+    ReplaceCavity(removed, fresh, Inside, ids);
     if (mClassified && split_constrained)
         for (std::size_t k = 0; k < ids.size(); ++k)
             mTris[static_cast<std::size_t>(ids[k])].mInside = side_inside[k < 2 ? 0 : 1];
@@ -583,8 +585,8 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
             }
         }
     }
-    std::vector<std::pair<std::int64_t, int>> stack;
-    stack.reserve(16);
+    std::vector<std::pair<std::int64_t, int>>& stack = mScratchStack;
+    stack.clear();
     for (const std::int64_t id : ids)
         stack.emplace_back(id, 2);
     Legalize(stack);
@@ -769,7 +771,8 @@ Cdt2dStatus Cdt2d::InsertSegment(std::int64_t A, std::int64_t B) {
         std::vector<std::int64_t> right_rev(right.rbegin(), right.rend());
         TriangulatePseudoPolygon(end, A, right_rev, fresh);
         const bool inside = mClassified && mTris[static_cast<std::size_t>(t)].mInside;
-        const std::vector<std::int64_t> ids = ReplaceCavity(crossed, fresh, inside);
+        std::vector<std::int64_t> ids;
+        ReplaceCavity(crossed, fresh, inside, ids);
         bool marked = false;
         for (const std::int64_t id : ids) {
             for (int e = 0; e < 3 && !marked; ++e) {
@@ -862,6 +865,13 @@ std::int64_t Cdt2d::InsertSteiner(const Vec2& rP) {
 std::vector<std::int64_t> Cdt2d::TrianglesAround(std::int64_t V) const {
     std::vector<std::int64_t> out;
     out.reserve(8);
+    TrianglesAroundInto(V, out);
+    return out;
+}
+
+void Cdt2d::TrianglesAroundInto(std::int64_t V, std::vector<std::int64_t>& rOut) const {
+    std::vector<std::int64_t>& out = rOut;
+    out.clear();
     const std::int64_t t0 = mVertTri[static_cast<std::size_t>(V)];
     std::int64_t t = t0;
     for (std::size_t guard = 0; guard < mTris.size() + 3; ++guard) {
@@ -874,7 +884,7 @@ std::vector<std::int64_t> Cdt2d::TrianglesAround(std::int64_t V) const {
         if (t < 0)
             cdt2d_internal("a vertex's star is not closed");
         if (t == t0)
-            return out;
+            return;
     }
     cdt2d_internal("a vertex's star does not close");
 }
@@ -1241,7 +1251,9 @@ std::vector<std::int64_t> Cdt2dRefiner::ClustersOf(std::int64_t V) const {
 
 std::vector<std::int64_t> Cdt2dRefiner::ConstrainedNeighbours(std::int64_t V) const {
     std::vector<std::int64_t> out;
-    for (const std::int64_t t : mC.TrianglesAround(V)) {
+    static thread_local std::vector<std::int64_t> star;
+    mC.TrianglesAroundInto(V, star);
+    for (const std::int64_t t : star) {
         const auto& r_t = mC.mTris[static_cast<std::size_t>(t)];
         const int i = mC.IndexOf(t, V);
         // The edge (V, p) opens this triangle, p its next vertex.
@@ -1254,9 +1266,13 @@ std::vector<std::int64_t> Cdt2dRefiner::ConstrainedNeighbours(std::int64_t V) co
 std::vector<std::array<std::int64_t, 2>> Cdt2dRefiner::InsideWedges(std::int64_t V) const {
     // The constrained neighbours of V, counter-clockwise, and whether the
     // wedge after each (to the next) is inside the domain.
-    std::vector<std::int64_t> nbrs;
-    std::vector<bool> wedge_inside;
-    for (const std::int64_t t : mC.TrianglesAround(V)) {
+    static thread_local std::vector<std::int64_t> star;
+    static thread_local std::vector<std::int64_t> nbrs;
+    static thread_local std::vector<char> wedge_inside;
+    nbrs.clear();
+    wedge_inside.clear();
+    mC.TrianglesAroundInto(V, star);
+    for (const std::int64_t t : star) {
         const auto& r_t = mC.mTris[static_cast<std::size_t>(t)];
         const int i = mC.IndexOf(t, V);
         if (r_t.mC[static_cast<std::size_t>(cdt2d_prev(i))]) {

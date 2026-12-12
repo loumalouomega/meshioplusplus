@@ -105,6 +105,13 @@ public:
     }
 
     RstRecord Record(std::uint64_t Ptr) const {
+        RstRecord out;
+        Record(Ptr, out);
+        return out;
+    }
+
+    /// The same record read into @p out, whose value buffer is reused.
+    void Record(std::uint64_t Ptr, RstRecord& out) const {
         if (Ptr > mWords || mWords - Ptr < 2)
             rst_fail("record pointer " + std::to_string(Ptr) + " is outside the file");
         const std::int32_t n = Word(Ptr);
@@ -150,7 +157,6 @@ public:
         };
         const std::string where = " at word " + std::to_string(Ptr);
 
-        RstRecord out;
         out.mNext = Ptr + static_cast<std::uint64_t>(n) + 3;
         if (flags & kRstBsparse) {
             // A size, a bit mask, then the values of the set bits.
@@ -228,7 +234,6 @@ public:
             for (std::size_t k = 0; k < out.mValues.size(); ++k)
                 out.mValues[k] = value(k * item);
         }
-        return out;
     }
 
 private:
@@ -429,8 +434,15 @@ void RstPart::ReadModel() {
     }
 
     std::uint64_t ptr = ptr_loc;
+    if (nnod > 0 && nnod < (std::int64_t{1} << 28)) {
+        const auto reserve_n = static_cast<std::size_t>(nnod);
+        mModel.mNodeIds.reserve(reserve_n);
+        mModel.mCoords.reserve(3 * reserve_n);
+        mAngles.reserve(3 * reserve_n);
+    }
+    RstRecord node;  // reused across nodes
     for (std::int64_t k = 0; k < nnod; ++k) {
-        const RstRecord node = file.Record(ptr);
+        file.Record(ptr, node);
         ptr = node.mNext;
         const auto at = [&](std::size_t K) {
             return K < node.mValues.size() ? node.mValues[K] : 0.0;
@@ -445,13 +457,14 @@ void RstPart::ReadModel() {
     if (nelm > 0) {
         // The element index holds 64-bit offsets from ptrEID in 32-bit words.
         const RstRecord index = file.Record(ptr_eid);
+        RstRecord rec;  // reused across elements
         for (std::int64_t e = 0; e < nelm; ++e) {
             const auto k = static_cast<std::size_t>(e);
             const std::int64_t off = static_cast<std::int64_t>(
                 static_cast<std::uint64_t>(static_cast<std::uint32_t>(index.Int(2 * k))) |
                 (static_cast<std::uint64_t>(index.Int(2 * k + 1)) << 32));
             const std::uint64_t at = ptr_eid + static_cast<std::uint64_t>(off);
-            const RstRecord rec = file.Record(at);
+            file.Record(at, rec);
             if (rec.mValues.size() < 10)
                 rst_fail("the element record at word " + std::to_string(at) + " is truncated");
             detail::AnsysElement el;
@@ -1057,7 +1070,7 @@ void rst_reactions(RstModel& rModel, std::size_t Index, const ReadOptions& rOpti
 // no such record. A negative entry -n stands for a record of n zeros that is
 // not written.
 bool rst_element_record(const RstFile& rFile, std::uint64_t Table, const RstRecord& rPointers,
-                        std::size_t Entry, std::vector<double>& rOut) {
+                        std::size_t Entry, std::vector<double>& rOut, RstRecord& rScratch) {
     if (Entry >= rPointers.mValues.size())
         return false;
     const std::int64_t ptr = rPointers.Int(Entry);
@@ -1067,7 +1080,8 @@ bool rst_element_record(const RstFile& rFile, std::uint64_t Table, const RstReco
         rOut.assign(static_cast<std::size_t>(-ptr), 0.0);
         return true;
     }
-    rOut = rFile.Record(Table + static_cast<std::uint64_t>(ptr)).mValues;
+    rFile.Record(Table + static_cast<std::uint64_t>(ptr), rScratch);
+    rOut.swap(rScratch.mValues);  // both buffers keep their capacity
     return true;
 }
 
@@ -1133,7 +1147,8 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
         raw;
     std::vector<NDArray> enf;
     std::size_t enf_width = 0;
-    std::vector<double> values, rotation;
+    std::vector<double> values, rotation, nodes;
+    RstRecord scratch, pointers;  // reused across elements
     for (std::size_t p = 0; p < rModel.mParts.size(); ++p) {
         const RstPart& part = *rModel.mParts[p];
         const RstFile& file = part.mFile;
@@ -1161,10 +1176,11 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
             const auto b = static_cast<std::size_t>(loc.mBlock);
             const auto row = static_cast<std::size_t>(loc.mRow);
             const std::uint64_t table = base + ptr_esl + static_cast<std::uint64_t>(off);
-            const RstRecord pointers = file.Record(table);
+            file.Record(table, pointers);
             for (const RstRawRecord& r : kRstRawRecords) {
                 if (!rOptions.WantsArray(r.mName) ||
-                    !rst_element_record(file, table, pointers, r.mEntry, values) || values.empty())
+                    !rst_element_record(file, table, pointers, r.mEntry, values, scratch) ||
+                    values.empty())
                     continue;
                 for (double& v : values)
                     if (std::fabs(v) == kRstUndefined)
@@ -1189,7 +1205,8 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
                     continue;
                 const std::size_t items =
                     t.mEntry == kRstEns && !results.mSparseEns ? 11 : t.mItems;
-                if (!nodstr || !rst_element_record(file, table, pointers, t.mEntry, values))
+                if (!nodstr ||
+                    !rst_element_record(file, table, pointers, t.mEntry, values, scratch))
                     continue;
                 std::size_t n_layers = static_cast<std::size_t>(layout.mLayers);
                 if (values.size() < nodstr * n_layers * items) {
@@ -1198,7 +1215,7 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
                         continue;
                 }
                 // The first six items of each node: xx yy zz xy yz xz.
-                std::vector<double> nodes(nodstr * n_layers * 6);
+                nodes.assign(nodstr * n_layers * 6, 0.0);
                 for (std::size_t i = 0; i < nodstr * n_layers; ++i)
                     for (std::size_t c = 0; c < 6; ++c) {
                         const double v = values[i * items + c];
@@ -1207,7 +1224,7 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
                                                : v;
                     }
                 if (!have_rotation) {
-                    if (!rst_element_record(file, table, pointers, kRstEul, rotation))
+                    if (!rst_element_record(file, table, pointers, kRstEul, rotation, scratch))
                         rotation.clear();
                     have_rotation = true;
                 }
@@ -1248,7 +1265,7 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
             }
             const auto nodfor = static_cast<std::size_t>(std::max<std::int64_t>(layout.mNodfor, 0));
             if (want_enf && nodfor && !dofs.empty() &&
-                rst_element_record(file, table, pointers, kRstEnf, values) &&
+                rst_element_record(file, table, pointers, kRstEnf, values, scratch) &&
                 values.size() >= nodfor * dofs.size()) {
                 if (enf.empty()) {
                     enf_width = dofs.size();

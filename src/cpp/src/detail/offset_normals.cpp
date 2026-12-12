@@ -47,6 +47,18 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     std::vector<Vec3> fn(nf);
     std::vector<std::vector<std::pair<std::size_t, double>>> around(np);
     std::vector<std::vector<std::int64_t>> nbrs(np);
+    {
+        // One exact reservation per point instead of push_back growth.
+        std::vector<std::uint32_t> corner_count(np, 0);
+        for (std::size_t f = 0; f < nf; ++f)
+            for (int i = 0; i < corners(f); ++i)
+                ++corner_count[static_cast<std::size_t>(faces[f][static_cast<std::size_t>(i)])];
+        for (std::size_t p = 0; p < np; ++p)
+            if (corner_count[p] != 0) {
+                around[p].reserve(corner_count[p]);
+                nbrs[p].reserve(2 * static_cast<std::size_t>(corner_count[p]));
+            }
+    }
     for (std::size_t f = 0; f < nf; ++f) {
         const int k = corners(f);
         Vec3 n{0.0, 0.0, 0.0};

@@ -268,8 +268,10 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
                 }
                 if (rOpts.drop_degenerate && !degen) {
                     // Measure it through the shared kernel, on the WELDED nodes.
-                    detail::CellRings rings;
-                    std::vector<Vec3> coords;
+                    static thread_local detail::CellRings rings;
+                    static thread_local std::vector<Vec3> coords;
+                    rings.Clear();
+                    coords.clear();
                     rings.mFaceStart.push_back(0);
                     for (std::uint64_t f = f0; f < f1; ++f) {
                         for (auto it = face_begin(f); it != face_end(f); ++it) {

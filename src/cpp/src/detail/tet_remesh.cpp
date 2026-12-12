@@ -302,9 +302,25 @@ double TetRemeshStore::ChainParam(std::int64_t V, std::int32_t Chain, double Nea
 
 std::array<std::int64_t, 3> TetRemeshStore::OrientedFace(const TriKey& rKey) const {
     const TetBoundaryFace* face = FindFace(rKey[0], rKey[1], rKey[2]);
-    std::vector<std::int64_t> ab;
-    SharedTets(rKey[0], rKey[1], ab);
-    for (const std::int64_t t : ab) {
+    // The tets shared by the first two corners, walked in ascending order as
+    // `SharedTets` lists them (both rows are sorted) without materialising the
+    // intersection: this runs once per boundary face of a moved vertex.
+    const auto& la = mVertexTets[static_cast<std::size_t>(rKey[0])];
+    const auto& lb = mVertexTets[static_cast<std::size_t>(rKey[1])];
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < la.size() && j < lb.size()) {
+        if (la[i] < lb[j]) {
+            ++i;
+            continue;
+        }
+        if (lb[j] < la[i]) {
+            ++j;
+            continue;
+        }
+        const std::int64_t t = la[i];
+        ++i;
+        ++j;
         const TetCorners& c = mTets[static_cast<std::size_t>(t)];
         int opposite = -1;
         bool has_c = false;

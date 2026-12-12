@@ -29,6 +29,7 @@
 // Project includes
 #include "expansion.hpp"
 #include "predicates.hpp"
+#include "always_inline.hpp"
 
 // The error-free transforms below are exact only when every product is
 // rounded on its own: switch floating-point contraction (fused multiply-add)
@@ -322,15 +323,18 @@ int pred_fmul(const double* pE, int nE, const double* pF, int nF, double* pH, do
     double* p_merge = p_acc + cap;
     double* p_term = p_merge + cap;
     int nacc = 0;
+    // The running sum alternates between @p pH and p_acc (no copy per term);
+    // the same sums in the same order.
+    const double* p_cur = p_acc;
     for (int k = 0; k < nF; ++k) {
+        double* p_out = (p_cur == pH) ? p_acc : pH;
         const int nt = pred_fscale(pE, nE, pF[k], p_term);
-        const int n = pred_fsum(p_acc, nacc, p_term, nt, 1.0, pH, p_merge);
-        for (int c = 0; c < n; ++c)
-            p_acc[c] = pH[c];
-        nacc = n;
+        nacc = pred_fsum(p_cur, nacc, p_term, nt, 1.0, p_out, p_merge);
+        p_cur = p_out;
     }
-    for (int c = 0; c < nacc; ++c)
-        pH[c] = p_acc[c];
+    if (p_cur != pH)
+        for (int c = 0; c < nacc; ++c)
+            pH[c] = p_cur[c];
     return nacc;
 }
 
@@ -357,7 +361,7 @@ int pred_fminor2(const double* pA, int nA, const double* pD, int nD, const doubl
     return pred_fsum(ad, nad, bc, nbc, -1.0, pH, merge);
 }
 
-double pred_orient2d_exact(const double* pA, const double* pB, const double* pC) {
+MIO_NOINLINE double pred_orient2d_exact(const double* pA, const double* pB, const double* pC) {
     double acx[2], acy[2], bcx[2], bcy[2];
     const int nacx = pred_fdiff(pA[0], pC[0], acx);
     const int nacy = pred_fdiff(pA[1], pC[1], acy);
@@ -368,20 +372,49 @@ double pred_orient2d_exact(const double* pA, const double* pB, const double* pC)
     return pred_festimate(det, n);
 }
 
-double pred_incircle_exact(const double* pA, const double* pB, const double* pC, const double* pD) {
-    const PredExpansion adx = pred_diff(pA[0], pD[0]);
-    const PredExpansion ady = pred_diff(pA[1], pD[1]);
-    const PredExpansion bdx = pred_diff(pB[0], pD[0]);
-    const PredExpansion bdy = pred_diff(pB[1], pD[1]);
-    const PredExpansion cdx = pred_diff(pC[0], pD[0]);
-    const PredExpansion cdy = pred_diff(pC[1], pD[1]);
-    const PredExpansion alift = pred_sum(pred_mul(adx, adx), pred_mul(ady, ady));
-    const PredExpansion blift = pred_sum(pred_mul(bdx, bdx), pred_mul(bdy, bdy));
-    const PredExpansion clift = pred_sum(pred_mul(cdx, cdx), pred_mul(cdy, cdy));
-    PredExpansion det = pred_mul(alift, pred_minor(bdx, cdy, cdx, bdy));
-    det = pred_sum(det, pred_mul(blift, pred_minor(cdx, ady, adx, cdy)));
-    det = pred_sum(det, pred_mul(clift, pred_minor(adx, bdy, bdx, ady)));
-    return pred_estimate(det);
+MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, const double* pC,
+                                        const double* pD) {
+    // The same expansion arithmetic as the PredExpansion form (pred_mul,
+    // pred_sum), on stack arrays sized for the worst case: no allocation.
+    double d[6][2];
+    int nd[6];
+    const double* pts[3] = {pA, pB, pC};
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 2; ++k)
+            nd[2 * i + k] = pred_fdiff(pts[i][k], pD[k], d[2 * i + k]);
+    // adx = d[0], ady = d[1], bdx = d[2], bdy = d[3], cdx = d[4], cdy = d[5].
+    double sq[2][8];
+    double scratch[1100];
+    double merge[1536];
+    double lift[3][16];
+    int nlift[3];
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::size_t ix = 2 * i;
+        const int nx = pred_fmul(d[ix], nd[ix], d[ix], nd[ix], sq[0], scratch);
+        const int ny = pred_fmul(d[ix + 1], nd[ix + 1], d[ix + 1], nd[ix + 1], sq[1], scratch);
+        nlift[i] = pred_fsum(sq[0], nx, sq[1], ny, 1.0, lift[i], merge);
+    }
+    double m[16];
+    double term[512];
+    double det[1536];
+    double next[1536];
+    // alift (bdx cdy - cdx bdy) + blift (cdx ady - adx cdy) + clift (adx bdy - bdx ady).
+    const int k_ix[3][4] = {{2, 5, 4, 3}, {4, 1, 0, 5}, {0, 3, 2, 1}};
+    int n = 0;
+    for (int i = 0; i < 3; ++i) {
+        const int* r = k_ix[i];
+        const int nm = pred_fminor2(d[r[0]], nd[r[0]], d[r[1]], nd[r[1]], d[r[2]], nd[r[2]],
+                                    d[r[3]], nd[r[3]], m);
+        if (i == 0) {
+            n = pred_fmul(lift[0], nlift[0], m, nm, det, scratch);
+        } else {
+            const int nt = pred_fmul(lift[i], nlift[i], m, nm, term, scratch);
+            double* p_in = (i == 1) ? det : next;
+            double* p_out = (i == 1) ? next : det;
+            n = pred_fsum(p_in, n, term, nt, 1.0, p_out, merge);
+        }
+    }
+    return pred_festimate(det, n);
 }
 
 double pred_orient3d_exact(const double* pA, const double* pB, const double* pC, const double* pD) {

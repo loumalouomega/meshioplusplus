@@ -417,6 +417,12 @@ private:
     std::vector<Triangle> mTris;
     std::vector<std::int64_t> mVertTri;
     std::vector<std::int64_t> mFree;
+    // Scratch of one insertion, kept between calls (allocations dominated it).
+    std::vector<std::int64_t> mScratchRemoved;
+    std::vector<std::int64_t> mScratchIds;
+    std::vector<Tri> mScratchFresh;
+    std::vector<Boundary> mScratchBoundary;
+    std::vector<std::pair<std::int64_t, int>> mScratchStack;
     std::int64_t mLast = 0;
     std::uint64_t mWalkState = 0x9E3779B97F4A7C15ull;
     bool mClassified = false;
@@ -434,8 +440,9 @@ private:
     /// @p rD opposite the edge.
     bool FlipCandidate(std::int64_t T, int E, std::int64_t& rU, std::int64_t& rD) const;
     std::int64_t InsertAt(const Vec2& rP, const Location& rLoc, bool Inside);
-    std::vector<std::int64_t> ReplaceCavity(const std::vector<std::int64_t>& rRemoved,
-                                            const std::vector<Tri>& rNew, bool Inside);
+    /// Replaces the triangles @p rRemoved by @p rNew; their ids in @p rIds.
+    void ReplaceCavity(const std::vector<std::int64_t>& rRemoved, const std::vector<Tri>& rNew,
+                       bool Inside, std::vector<std::int64_t>& rIds);
     void Legalize(std::vector<std::pair<std::int64_t, int>>& rStack);
     void Flip(std::int64_t T, int E);
     int IndexOf(std::int64_t T, std::int64_t V) const;
@@ -456,6 +463,8 @@ private:
     /// `cdt2d_in_range`.
     bool MetricMapped(const Vec2& rAt, std::array<Vec2, 4>& rPoints, std::size_t N = 4) const;
     std::vector<std::int64_t> TrianglesAround(std::int64_t V) const;
+    /// `TrianglesAround` into @p rOut (cleared first), reusing its storage.
+    void TrianglesAroundInto(std::int64_t V, std::vector<std::int64_t>& rOut) const;
     bool FindEdge(std::int64_t A, std::int64_t B, std::int64_t& rT, int& rE) const;
     std::int64_t SplitConstrained(std::int64_t T, int E, const Vec2& rP);
 

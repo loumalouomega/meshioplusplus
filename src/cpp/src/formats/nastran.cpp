@@ -25,6 +25,7 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -190,8 +191,8 @@ bool nas_is_free(std::string_view rLine) {
 
 // A free-field line splits on commas; a fixed-field line into (at most ten)
 // 8-column fields, the tenth being the continuation marker.
-NasChunks nas_chunk_line(std::string_view rLine) {
-    NasChunks out;
+void nas_chunk_line(std::string_view rLine, NasChunks& out) {
+    out.clear();
     if (nas_is_free(rLine)) {
         std::size_t start = 0;
         while (true) {
@@ -203,17 +204,16 @@ NasChunks nas_chunk_line(std::string_view rLine) {
             out.push_back({rLine.substr(start, comma - start)});
             start = comma + 1;
         }
-        return out;
+        return;
     }
     for (std::size_t i = 0; i < rLine.size() && out.size() < 10; i += 8)
         out.push_back({rLine.substr(i, 8)});
-    return out;
 }
 
 // Large-field lines hold 8 + 4x16 + 8 columns: re-merge each pair of 8-column
 // chunks into one 16-column field.
-NasChunks nas_merge_large(const NasChunks& rC, std::deque<std::string>& rJoined) {
-    NasChunks d;
+void nas_merge_large(const NasChunks& rC, std::deque<std::string>& rJoined, NasChunks& d) {
+    d.clear();
     d.push_back(rC[0]);
     for (std::size_t k = 1; k <= 7 && k < rC.size(); k += 2) {
         NasChunk f = rC[k];
@@ -233,14 +233,20 @@ NasChunks nas_merge_large(const NasChunks& rC, std::deque<std::string>& rJoined)
     }
     if (rC.size() > 9)
         d.push_back(rC[9]);
-    return d;
 }
 
 // The logical cards of the bulk section: each is the flattened, stripped list
 // of its fields, continuation lines merged in.
 struct NasCards {
     std::deque<std::string> mJoined;
-    std::vector<std::vector<std::string_view>> mFields;
+    // All cards' fields in one slab; card i is mFieldSlab[mCardStart[i] ..
+    // mCardStart[i + 1]).
+    std::vector<std::string_view> mFieldSlab;
+    std::vector<std::size_t> mCardStart;
+    std::size_t NumCards() const { return mCardStart.empty() ? 0 : mCardStart.size() - 1; }
+    std::span<const std::string_view> Card(std::size_t I) const {
+        return {mFieldSlab.data() + mCardStart[I], mCardStart[I + 1] - mCardStart[I]};
+    }
     NasCards() = default;
     NasCards(const NasCards&) = delete;
     NasCards& operator=(const NasCards&) = delete;
@@ -253,68 +259,99 @@ struct NasCards {
 
 NasCards nas_cards(const std::vector<std::string_view>& rLines) {
     NasCards cards;
+    cards.mCardStart.reserve(rLines.size() + 1);
+    cards.mFieldSlab.reserve(6 * rLines.size());
+    cards.mCardStart.push_back(0);
     const std::string blank8(8, ' ');
     std::size_t i = 0;
+    // The physical lines of the current card live in a pool whose inner
+    // vectors keep their capacity from card to card: `live` of them are in use.
+    std::vector<NasChunks> pool;
+    std::size_t live = 0;
+    NasChunks merged;
+    const auto take = [&]() -> NasChunks& {
+        if (live == pool.size())
+            pool.emplace_back();
+        return pool[live++];
+    };
     while (i < rLines.size()) {
-        std::vector<NasChunks> chunks;
-        chunks.push_back(nas_chunk_line(rLines[i]));
+        live = 0;
+        nas_chunk_line(rLines[i], take());
         const bool free = nas_is_free(rLines[i]);
         ++i;
         while (i < rLines.size()) {
             const std::string_view next = rLines[i];
+            NasChunks& last = pool[live - 1];
             if (next[0] == '+' || next[0] == '*') {
-                if (chunks.back().size() == 10)
-                    chunks.back().back().mNone = true;
-                NasChunks c = nas_chunk_line(next);
+                if (last.size() == 10)
+                    last.back().mNone = true;
+                NasChunks& c = take();  // may reallocate the pool: `last` is dead
+                nas_chunk_line(next, c);
                 c[0].mNone = true;
-                chunks.push_back(std::move(c));
                 ++i;
-            } else if (chunks.back().size() == 10 && !chunks.back().back().mNone &&
-                       chunks.back().back().mText == blank8) {
+            } else if (last.size() == 10 && !last.back().mNone && last.back().mText == blank8) {
                 // Implicit continuation: a blank tenth field followed by a line
                 // whose first field is blank too.
-                NasChunks c = nas_chunk_line(next);
+                NasChunks& c = take();
+                nas_chunk_line(next, c);
                 if (!c.empty() && c[0].mText == blank8) {
-                    chunks.back()[9].mNone = true;
                     c[0].mNone = true;
-                    chunks.push_back(std::move(c));
+                    pool[live - 2][9].mNone = true;
                     ++i;
                 } else {
+                    --live;
                     break;
                 }
             } else {
                 break;
             }
         }
-        const auto head = nas_strip_view(chunks[0][0].mText);
+        const auto head = nas_strip_view(pool[0][0].mText);
         if (!free && !head.empty() && head.back() == '*')
-            for (NasChunks& c : chunks)
-                c = nas_merge_large(c, cards.mJoined);
-        std::vector<std::string_view> fields;
-        for (const NasChunks& c : chunks)
-            for (const NasChunk& f : c)
+            for (std::size_t k = 0; k < live; ++k) {
+                nas_merge_large(pool[k], cards.mJoined, merged);
+                pool[k].swap(merged);
+            }
+        for (std::size_t k = 0; k < live; ++k)
+            for (const NasChunk& f : pool[k])
                 if (!f.mNone)
-                    fields.push_back(nas_strip_view(f.mText));
-        cards.mFields.push_back(std::move(fields));
+                    cards.mFieldSlab.push_back(nas_strip_view(f.mText));
+        cards.mCardStart.push_back(cards.mFieldSlab.size());
     }
     return cards;
 }
 
-std::string_view nas_field(const std::vector<std::string_view>& rFields, std::size_t k) {
+std::string_view nas_field(std::span<const std::string_view> rFields, std::size_t k) {
     return k < rFields.size() ? rFields[k] : std::string_view();
 }
 
+// The error context (" in a GRID card") is only read when a field is invalid,
+// so it is built on that path alone: the success path of a deck's millions of
+// fields allocates nothing. An invalid field is parsed a second time with the
+// context, which throws the same message as before.
 std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
-    return detail::card_to_int_view(rText, " in a " + rCard + " card", "Nastran");
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
+    try {
+        return detail::card_to_int_view(rText, k_no_context, k_format);
+    } catch (const ReadError&) {
+        return detail::card_to_int_view(rText, " in a " + rCard + " card", k_format);
+    }
 }
 
 double nas_real(std::string_view rText, const std::string& rCard) {
-    return detail::card_to_real_view(rText, " in a " + rCard + " card", "Nastran");
+    static const std::string k_format = "Nastran";
+    static const std::string k_no_context;
+    try {
+        return detail::card_to_real_view(rText, k_no_context, k_format);
+    } catch (const ReadError&) {
+        return detail::card_to_real_view(rText, " in a " + rCard + " card", k_format);
+    }
 }
 
 // A list of ids with `a THRU b` ranges, as $HMMOVE lines and SET cards hold them.
 // Explicit ids land in `rIds`; each range in `rRanges`.
-void nas_parse_id_list(const std::vector<std::string_view>& rTokens, std::size_t First,
+void nas_parse_id_list(std::span<const std::string_view> rTokens, std::size_t First,
                        const std::string& rCard, std::vector<std::int64_t>& rIds,
                        std::vector<std::pair<std::int64_t, std::int64_t>>& rRanges) {
     std::vector<std::string_view> t;
@@ -760,7 +797,9 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     const auto& elements = nas_elements();
 
     const auto cards = nas_cards(lines);
-    for (const auto& f : cards.mFields) {
+    std::vector<std::int64_t> perm_scratch;  // reused by the node reordering
+    for (std::size_t card_i = 0; card_i < cards.NumCards(); ++card_i) {
+        const std::span<const std::string_view> f = cards.Card(card_i);
         std::string kw(f.empty() ? std::string_view() : f[0]);
         if (!kw.empty() && kw.back() == '*')
             kw.pop_back();
@@ -783,6 +822,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
             std::string type = el->second.mType;
             std::vector<std::int64_t> nodes;
             if (el->second.mNodes > 0) {
+                nodes.reserve(static_cast<std::size_t>(el->second.mNodes));
                 for (int j = 0; j < el->second.mNodes; ++j) {
                     const auto t = nas_field(f, 3 + static_cast<std::size_t>(j));
                     if (t.empty())
@@ -791,6 +831,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                     nodes.push_back(nas_int(t, kw));
                 }
             } else {
+                nodes.reserve(f.size() > 3 ? f.size() - 3 : 0);
                 for (std::size_t j = 3; j < f.size(); ++j)
                     if (!f[j].empty())
                         nodes.push_back(nas_int(f[j], kw));
@@ -805,10 +846,10 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                                     std::to_string(s->mQuadraticNodes));
             }
             if (const std::vector<int>* perm = nas_read_perm(kw, type)) {
-                std::vector<std::int64_t> p(nodes.size());
-                for (std::size_t j = 0; j < p.size(); ++j)
-                    p[j] = nodes[static_cast<std::size_t>((*perm)[j])];
-                nodes = std::move(p);
+                perm_scratch.resize(nodes.size());
+                for (std::size_t j = 0; j < perm_scratch.size(); ++j)
+                    perm_scratch[j] = nodes[static_cast<std::size_t>((*perm)[j])];
+                nodes.swap(perm_scratch);
             }
             if (blocks.empty() || blocks.back().mType != type) {
                 Blk b;
