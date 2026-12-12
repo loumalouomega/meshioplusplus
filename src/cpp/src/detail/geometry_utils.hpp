@@ -202,17 +202,17 @@ struct GeometryUtils {
     static double TetDihedralAngleDeg(const Vec3& rA, const Vec3& rB, const Vec3& rC,
                                       const Vec3& rD, std::size_t Edge, bool GuardZero = true) {
         const Vec3 p[4] = {rA, rB, rC, rD};
-        constexpr int kEdge[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
+        constexpr int edges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
                                      {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
-        constexpr double kRadToDeg = 180.0 / MathUtils::kPi;
-        const Vec3& a = p[kEdge[Edge][0]];
-        const Vec3 ab = vec3_sub(p[kEdge[Edge][1]], a);
-        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[kEdge[Edge][2]], a));
-        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[kEdge[Edge][3]], a));
+        constexpr double rad_to_deg = 180.0 / MathUtils::kPi;
+        const Vec3& a = p[edges[Edge][0]];
+        const Vec3 ab = vec3_sub(p[edges[Edge][1]], a);
+        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[edges[Edge][2]], a));
+        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[edges[Edge][3]], a));
         const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
         if (GuardZero && !(den > 0.0))
             return 0.0;
-        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kRadToDeg;
+        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * rad_to_deg;
     }
 
     /**

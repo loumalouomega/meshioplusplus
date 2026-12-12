@@ -376,10 +376,10 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
                                           tet_flip_point(rXyz, o[2]), tet_flip_point(rXyz, o[3])));
     }
     // best[i][l]: the best least angle over triangulations of r_i .. r_l.
-    const auto K = static_cast<std::size_t>(k);
-    constexpr double kNone = -std::numeric_limits<double>::infinity();
-    best.assign(K * K, std::numeric_limits<double>::infinity());
-    pick.assign(K * K, -1);
+    const auto kk = static_cast<std::size_t>(k);
+    constexpr double none = -std::numeric_limits<double>::infinity();
+    best.assign(kk * kk, std::numeric_limits<double>::infinity());
+    pick.assign(kk * kk, -1);
     const auto tri_q = [&](int i, int j, int l) {
         const TetFlipTet a{ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                            ring[static_cast<std::size_t>(l)], uu};
@@ -387,27 +387,27 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
                            ring[static_cast<std::size_t>(j)], vv};
         const double qa = tet_flip_worst_q(rXyz, a, eps_vol6);
         const double qb = tet_flip_worst_q(rXyz, b, eps_vol6);
-        return qa < 0.0 || qb < 0.0 ? kNone : std::min(qa, qb);
+        return qa < 0.0 || qb < 0.0 ? none : std::min(qa, qb);
     };
     for (int len = 2; len < k; ++len)
         for (int i = 0; i + len < k; ++i) {
             const int l = i + len;
-            double b = kNone;
+            double b = none;
             int arg = -1;
             for (int j = i + 1; j < l; ++j) {
                 const double q =
-                    std::min({best[static_cast<std::size_t>(i) * K + static_cast<std::size_t>(j)],
-                              best[static_cast<std::size_t>(j) * K + static_cast<std::size_t>(l)],
+                    std::min({best[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(j)],
+                              best[static_cast<std::size_t>(j) * kk + static_cast<std::size_t>(l)],
                               tri_q(i, j, l)});
                 if (q > b) {
                     b = q;
                     arg = j;
                 }
             }
-            best[static_cast<std::size_t>(i) * K + static_cast<std::size_t>(l)] = b;
-            pick[static_cast<std::size_t>(i) * K + static_cast<std::size_t>(l)] = arg;
+            best[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(l)] = b;
+            pick[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(l)] = arg;
         }
-    const double q_new = best[K - 1];
+    const double q_new = best[kk - 1];
     if (!(q_new > q_old + min_improve))
         return false;
     made.clear();
@@ -417,7 +417,7 @@ bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
         todo.pop_back();
         if (l - i < 2)
             continue;
-        const int j = pick[static_cast<std::size_t>(i) * K + static_cast<std::size_t>(l)];
+        const int j = pick[static_cast<std::size_t>(i) * kk + static_cast<std::size_t>(l)];
         made.push_back({ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(j)],
                         ring[static_cast<std::size_t>(l)], uu});
         made.push_back({ring[static_cast<std::size_t>(i)], ring[static_cast<std::size_t>(l)],

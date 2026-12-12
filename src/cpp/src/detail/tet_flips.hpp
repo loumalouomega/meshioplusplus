@@ -230,10 +230,10 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         rA = {f0, f1, e, d};
         rB = {f1, f2, e, d};
         rC = {f2, f0, e, d};
-        const double vA = detail::tet_volume6(g0, g1, pe, pd);
-        const double vB = detail::tet_volume6(g1, g2, pe, pd);
-        const double vC = detail::tet_volume6(g2, g0, pe, pd);
-        if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
+        const double v_a = detail::tet_volume6(g0, g1, pe, pd);
+        const double v_b = detail::tet_volume6(g1, g2, pe, pd);
+        const double v_c = detail::tet_volume6(g2, g0, pe, pd);
+        if (v_a <= eps_vol6 || v_b <= eps_vol6 || v_c <= eps_vol6)
             return false;  // non-convex union -> invalid flip
         const double q_old = std::min(tet_q[t], tet_q[u]);
         if (q_old >= SkipAbove)
@@ -259,15 +259,15 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
             if (!wins[t * 4 + static_cast<std::size_t>(lf)])
                 continue;
             std::size_t u = 0;
-            TetFlipTet A{}, B{}, C{};
-            judge(t, lf, u, A, B, C);
+            TetFlipTet ta{}, tb{}, tc{};
+            judge(t, lf, u, ta, tb, tc);
             if (!alive[u])
                 continue;
             alive[t] = 0;
             alive[u] = 0;
-            new_tets.push_back(A);
-            new_tets.push_back(B);
-            new_tets.push_back(C);
+            new_tets.push_back(ta);
+            new_tets.push_back(tb);
+            new_tets.push_back(tc);
             ++applied;
             break;  // t is now dead
         }
