@@ -137974,9 +137974,25 @@ double TetRemeshStore::ChainParam(std::int64_t V, std::int32_t Chain, double Nea
 
 std::array<std::int64_t, 3> TetRemeshStore::OrientedFace(const TriKey& rKey) const {
     const TetBoundaryFace* face = FindFace(rKey[0], rKey[1], rKey[2]);
-    std::vector<std::int64_t> ab;
-    SharedTets(rKey[0], rKey[1], ab);
-    for (const std::int64_t t : ab) {
+    // The tets shared by the first two corners, walked in ascending order as
+    // `SharedTets` lists them (both rows are sorted) without materialising the
+    // intersection: this runs once per boundary face of a moved vertex.
+    const auto& la = mVertexTets[static_cast<std::size_t>(rKey[0])];
+    const auto& lb = mVertexTets[static_cast<std::size_t>(rKey[1])];
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < la.size() && j < lb.size()) {
+        if (la[i] < lb[j]) {
+            ++i;
+            continue;
+        }
+        if (lb[j] < la[i]) {
+            ++j;
+            continue;
+        }
+        const std::int64_t t = la[i];
+        ++i;
+        ++j;
         const TetCorners& c = mTets[static_cast<std::size_t>(t)];
         int opposite = -1;
         bool has_c = false;
@@ -261099,6 +261115,11 @@ private:
 
     // scratch, reused across candidates
     std::vector<std::int64_t> mScratchShared, mScratchRingA, mScratchRingB, mScratchTetsA;
+    // Scratch of InEnvelope / ReverseCovered (serial callers), reused across calls.
+    mutable std::vector<Vec3> mEnvPoints;
+    mutable std::vector<std::int32_t> mEnvPatchOf;
+    std::vector<TriKey> mRcAround, mRcFaces;
+    std::vector<std::array<Vec3, 3>> mRcKeep;
     std::vector<std::int64_t> mScratchCommon, mScratchLinkV;
     std::vector<std::uint64_t> mScratchEdgesA, mScratchEdgesB, mScratchLinkE, mScratchEdgeCommon;
     std::vector<TriKey> mScratchTriA, mScratchTriB, mScratchFaces;
@@ -262276,7 +262297,9 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
     };
     // the unchanged faces around: boundary faces of the vertices around, minus
     // the ones the edit replaces
-    std::vector<TriKey> around, faces;
+    std::vector<TriKey>& around = mRcAround;
+    std::vector<TriKey>& faces = mRcFaces;
+    around.clear();
     for (const std::int64_t v : rAround) {
         mStore.BoundaryFacesOf(v, faces);
         for (const TriKey& k : faces)
@@ -262285,12 +262308,12 @@ bool AdvRemesher::ReverseCovered(const std::vector<std::array<Vec3, 3>>& rOld,
     }
     std::sort(around.begin(), around.end());
     around.erase(std::unique(around.begin(), around.end()), around.end());
-    std::vector<std::array<Vec3, 3>> keep = rNew;
+    std::vector<std::array<Vec3, 3>>& keep = mRcKeep;
+    keep.assign(rNew.begin(), rNew.end());
     const auto unchanged = FaceGeometry(around);
     keep.insert(keep.end(), unchanged.begin(), unchanged.end());
     const double h2 = mHausd * mHausd, margin2 = 0.81 * h2;
     bool ok = true;
-    std::vector<std::int64_t> seen;
     mRefGrid->ForEachInBox(mRefGrid->KeyOf(lo.data()), mRefGrid->KeyOf(hi.data()),
                            [&](const std::vector<std::int64_t>& rIds) {
                                for (const std::int64_t i : rIds) {
@@ -262334,8 +262357,10 @@ bool AdvRemesher::InEnvelope(const std::vector<std::array<Vec3, 3>>& rTris,
     // a barycentric grid per face, its spacing at most hausd (2 to 6
     // subdivisions), every sample within 0.9 hausd of the face's patch: the
     // margin covers the face between the samples
-    std::vector<Vec3> pts;
-    std::vector<std::int32_t> patch_of;
+    std::vector<Vec3>& pts = mEnvPoints;
+    std::vector<std::int32_t>& patch_of = mEnvPatchOf;
+    pts.clear();
+    patch_of.clear();
     for (std::size_t f = 0; f < rTris.size(); ++f) {
         const auto& t = rTris[f];
         double lmax = 0.0;
