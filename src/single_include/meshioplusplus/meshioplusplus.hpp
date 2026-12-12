@@ -208431,12 +208431,28 @@ std::string_view nas_field(std::span<const std::string_view> rFields, std::size_
     return k < rFields.size() ? rFields[k] : std::string_view();
 }
 
+// The error context (" in a GRID card") is only read when a field is invalid,
+// so it is built on that path alone: the success path of a deck's millions of
+// fields allocates nothing. An invalid field is parsed a second time with the
+// context, which throws the same message as before.
 std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
-    return detail::card_to_int_view(rText, " in a " + rCard + " card", "Nastran");
+    static const std::string kFormat = "Nastran";
+    static const std::string kNoContext;
+    try {
+        return detail::card_to_int_view(rText, kNoContext, kFormat);
+    } catch (const ReadError&) {
+        return detail::card_to_int_view(rText, " in a " + rCard + " card", kFormat);
+    }
 }
 
 double nas_real(std::string_view rText, const std::string& rCard) {
-    return detail::card_to_real_view(rText, " in a " + rCard + " card", "Nastran");
+    static const std::string kFormat = "Nastran";
+    static const std::string kNoContext;
+    try {
+        return detail::card_to_real_view(rText, kNoContext, kFormat);
+    } catch (const ReadError&) {
+        return detail::card_to_real_view(rText, " in a " + rCard + " card", kFormat);
+    }
 }
 
 // A list of ids with `a THRU b` ranges, as $HMMOVE lines and SET cards hold them.
@@ -208887,6 +208903,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     const auto& elements = nas_elements();
 
     const auto cards = nas_cards(lines);
+    std::vector<std::int64_t> perm_scratch;  // reused by the node reordering
     for (std::size_t card_i = 0; card_i < cards.NumCards(); ++card_i) {
         const std::span<const std::string_view> f = cards.Card(card_i);
         std::string kw(f.empty() ? std::string_view() : f[0]);
@@ -208911,6 +208928,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
             std::string type = el->second.mType;
             std::vector<std::int64_t> nodes;
             if (el->second.mNodes > 0) {
+                nodes.reserve(static_cast<std::size_t>(el->second.mNodes));
                 for (int j = 0; j < el->second.mNodes; ++j) {
                     const auto t = nas_field(f, 3 + static_cast<std::size_t>(j));
                     if (t.empty())
@@ -208919,6 +208937,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                     nodes.push_back(nas_int(t, kw));
                 }
             } else {
+                nodes.reserve(f.size() > 3 ? f.size() - 3 : 0);
                 for (std::size_t j = 3; j < f.size(); ++j)
                     if (!f[j].empty())
                         nodes.push_back(nas_int(f[j], kw));
@@ -208933,10 +208952,10 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                                     std::to_string(s->mQuadraticNodes));
             }
             if (const std::vector<int>* perm = nas_read_perm(kw, type)) {
-                std::vector<std::int64_t> p(nodes.size());
-                for (std::size_t j = 0; j < p.size(); ++j)
-                    p[j] = nodes[static_cast<std::size_t>((*perm)[j])];
-                nodes = std::move(p);
+                perm_scratch.resize(nodes.size());
+                for (std::size_t j = 0; j < perm_scratch.size(); ++j)
+                    perm_scratch[j] = nodes[static_cast<std::size_t>((*perm)[j])];
+                nodes.swap(perm_scratch);
             }
             if (blocks.empty() || blocks.back().mType != type) {
                 Blk b;
