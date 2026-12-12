@@ -231,9 +231,10 @@ TEST(GeometryUtils, TetDihedralAngleDegAndCosinesMatchTheSixAngleKernelsBitForBi
             EXPECT_EQ(std::bit_cast<std::uint64_t>(
                           GeometryUtils::TetDihedralAngleDeg(p[0], p[1], p[2], p[3], e)),
                       std::bit_cast<std::uint64_t>(all[e]));
-            const double from_cos = std::isnan(cs[e]) ? 0.0 : std::acos(cs[e]) * (180.0 / d::MathUtils::kPi);
+            const double from_cos =
+                cs[e] > 1.0 ? 0.0 : std::acos(cs[e]) * (180.0 / d::MathUtils::kPi);
             EXPECT_EQ(std::bit_cast<std::uint64_t>(from_cos), std::bit_cast<std::uint64_t>(all[e]));
-            if (!std::isnan(cs[e]))
+            if (!(cs[e] > 1.0))
                 least = std::min(least, std::acos(cs[e]) * d::kTetRadToDeg);
         }
         EXPECT_EQ(ok, trial % 50 != 0);

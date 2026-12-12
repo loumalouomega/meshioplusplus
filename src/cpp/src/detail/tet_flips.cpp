@@ -754,6 +754,7 @@ struct TetFlipSmoothScratch {
     std::vector<TetFlipTet> mLocal;
     std::vector<std::size_t> mProbe;
     std::vector<double> mBase;
+    std::vector<double> mTrial;
     std::vector<std::array<double, 3>> mAct;
 };
 
@@ -777,6 +778,7 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
     std::vector<TetFlipTet>& local = rS.mLocal;
     std::vector<std::size_t>& probe = rS.mProbe;
     std::vector<double>& base = rS.mBase;
+    std::vector<double>& trial = rS.mTrial;
     std::vector<std::array<double, 3>>& act = rS.mAct;
     // The star's tets with v as corner 0, so a move of v moves corner 0.
     local.clear();
@@ -809,10 +811,15 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
     // former per-tet `tet_min_dihedral` minimum was, and the walk stops at
     // the same tet. A cosine above `Floor`'s by `kTetFlipCosMargin` is an
     // angle below `Floor` with no acos taken.
+    //
+    // A walk that reaches the end has every cosine of the star at x, and
+    // writes them to `pCos` (by `local` index): an accepted probe's are the
+    // next iteration's active-set cosines, which are therefore never computed
+    // twice (the same pure function of the same coordinates).
     probe.resize(local.size());
     for (std::size_t i = 0; i < probe.size(); ++i)
         probe[i] = i;
-    const auto f_at = [&](const Vec3& x, double Floor = -std::numeric_limits<double>::infinity()) {
+    const auto f_at = [&](const Vec3& x, double Floor, double* pCos) {
         const bool floored = Floor >= 0.0 && Floor <= 180.0;
         const double c_floor = floored ? std::cos(Floor / kTetRadToDeg) + kTetFlipCosMargin
                                        : std::numeric_limits<double>::infinity();
@@ -827,15 +834,24 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
                            : tet_flip_point(rXyz, t[static_cast<std::size_t>(c)]);
             if (detail::tet_volume6(p[0], p[1], p[2], p[3]) <= eps_vol6)
                 return -1.0;
-            double cs[6];
-            if (!detail::tet_dihedral_cosines(p[0], p[1], p[2], p[3], cs)) {
-                m = std::min(m, 0.0);
+            double* cs = pCos + 6 * probe[k];
+            bool degenerate = false;
+            for (std::size_t e = 0; e < 6; ++e) {
+                const double c = detail::tet_dihedral_cosine(p, e);
+                cs[e] = c;
+                if (c > c_floor) {
+                    // An angle below Floor (or a degenerate face pair, a 0
+                    // angle): the probe is rejected here, as it was.
+                    std::swap(probe[0], probe[k]);
+                    return Floor;
+                }
+                degenerate = degenerate || c > 1.0;
+            }
+            if (degenerate) {
+                m = std::min(m, 0.0);  // tet_min_dihedral's 0
             } else {
-                for (const double c : cs) {
-                    if (c > c_floor) {
-                        std::swap(probe[0], probe[k]);
-                        return Floor;  // an angle below Floor: rejected
-                    }
+                for (std::size_t e = 0; e < 6; ++e) {
+                    const double c = cs[e];
                     if (!(c > c_most - kTetAcosSkip))
                         continue;
                     m = std::min(m, std::acos(c) * kTetRadToDeg);
@@ -849,31 +865,15 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         }
         return m;
     };
-    // The cosine of every angle of the star at x (NaN for a degenerate face
-    // pair, whose angle `TetDihedralAnglesDeg` reads as 0).
-    const auto cosines_at = [&](const Vec3& x, std::vector<double>& rOut) {
-        rOut.resize(6 * local.size());
-        for (std::size_t ti = 0; ti < local.size(); ++ti) {
-            const TetFlipTet& t = local[ti];
-            Vec3 p[4];
-            for (int c = 0; c < 4; ++c)
-                p[c] = t[static_cast<std::size_t>(c)] == v64
-                           ? x
-                           : tet_flip_point(rXyz, t[static_cast<std::size_t>(c)]);
-            double cs[6];
-            detail::tet_dihedral_cosines(p[0], p[1], p[2], p[3], cs);
-            for (std::size_t j = 0; j < 6; ++j)
-                rOut[6 * ti + j] = cs[j];
-        }
-    };
     Vec3 x = tet_flip_point(rXyz, v64);
     const Vec3 x0 = x;
-    double fx = f_at(x);
+    base.resize(6 * local.size());
+    trial.resize(6 * local.size());
+    double fx = f_at(x, -std::numeric_limits<double>::infinity(), base.data());
     if (fx < 0.0 || !std::isfinite(shortest) || !(shortest > 0.0))
         return false;
     const double h = 1e-6 * shortest;
     for (int iter = 0; iter < 8; ++iter) {
-        cosines_at(x, base);
         // The active set: angles within a band of the least; only they are
         // differentiated (central differences). An angle is inactive when it
         // is above `fx + band`, decided on its cosine unless the cosine is
@@ -885,8 +885,8 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
         const bool cos_ok = top >= 0.0 && top <= 180.0;
         const double c_top = cos_ok ? std::cos(top / kTetFlipGuRadToDeg) : 0.0;
         const auto inactive = [&](double c) {
-            if (std::isnan(c))
-                return false;
+            if (std::isnan(c) || c > 1.0)
+                return false;  // NaN, or a degenerate pair's 0 angle
             if (cos_ok) {
                 if (c < c_top - kTetFlipCosMargin)
                     return true;
@@ -965,10 +965,11 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
             const double alpha = 0.2 * shortest * std::ldexp(1.0, -k);
             const Vec3 y{x[0] + alpha * g[0] / gn, x[1] + alpha * g[1] / gn,
                          x[2] + alpha * g[2] / gn};
-            const double fy = f_at(y, fx + 1e-9);
+            const double fy = f_at(y, fx + 1e-9, trial.data());
             if (fy > fx + 1e-9) {
                 x = y;
                 fx = fy;
+                base.swap(trial);  // the walk reached the end: every cosine at y
                 stepped = true;
                 break;
             }

@@ -136,10 +136,15 @@ inline constexpr int kTetDihedralEdges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 
 /// The cosine gap below which `tet_min_dihedral` skips an `acos` (see there).
 inline constexpr double kTetAcosSkip = 1e-12;
 
+/// `tet_dihedral_cosine`'s mark of a degenerate face pair: above any cosine.
+inline constexpr double kTetDihedralDegenerate = 2.0;
+
 /**
- * @brief The clamped cosine of each dihedral angle of (A, B, C, D), in the
- * order of `kTetDihedralEdges`; NaN for an edge whose two face normals have no
- * length (a degenerate face pair). Returns false when any edge is degenerate.
+ * @brief The clamped cosine of the dihedral angle of the corners `rP` through
+ * edge `Edge` of `kTetDihedralEdges`, or `kTetDihedralDegenerate` (above 1,
+ * which no clamped cosine is) when the edge's two face normals have no length
+ * (a degenerate face pair; non-finite coordinates give NaN instead, as they
+ * always did).
  *
  * The arithmetic of `tet_min_dihedral` and of
  * `GeometryUtils::TetDihedralAnglesDeg`, edge for edge, so
@@ -147,23 +152,26 @@ inline constexpr double kTetAcosSkip = 1e-12;
  * report. A caller comparing angles can compare these cosines and take the
  * `acos` only of the ones that can decide (roadmap 5.29).
  */
+MIO_ALWAYS_INLINE double tet_dihedral_cosine(const Vec3 (&rP)[4], std::size_t Edge) {
+    const auto& e = kTetDihedralEdges[Edge];
+    const Vec3& a = rP[e[0]];
+    const Vec3 ab = vec3_sub(rP[e[1]], a);
+    const Vec3 n1 = vec3_cross(ab, vec3_sub(rP[e[2]], a));
+    const Vec3 n2 = vec3_cross(ab, vec3_sub(rP[e[3]], a));
+    const double den = std::sqrt(vec3_dot(n1, n1) * vec3_dot(n2, n2));
+    if (!(den > 0.0))
+        return kTetDihedralDegenerate;
+    return std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0);
+}
+
+/// All six of `tet_dihedral_cosine`; false when any edge is degenerate.
 inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD,
                                  double (&rCos)[6]) {
     const Vec3 p[4] = {rA, rB, rC, rD};
     bool ok = true;
     for (std::size_t k = 0; k < 6; ++k) {
-        const auto& e = kTetDihedralEdges[k];
-        const Vec3& a = p[e[0]];
-        const Vec3 ab = vec3_sub(p[e[1]], a);
-        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[e[2]], a));
-        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[e[3]], a));
-        const double den = std::sqrt(vec3_dot(n1, n1) * vec3_dot(n2, n2));
-        if (!(den > 0.0)) {
-            rCos[k] = std::numeric_limits<double>::quiet_NaN();
-            ok = false;
-            continue;
-        }
-        rCos[k] = std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0);
+        rCos[k] = tet_dihedral_cosine(p, k);
+        ok = ok && !(rCos[k] > 1.0);
     }
     return ok;
 }
