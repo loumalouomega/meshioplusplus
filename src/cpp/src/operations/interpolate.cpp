@@ -199,7 +199,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
             const detail::PointKdTree tree(ns, scoord);
 
             std::vector<std::int64_t> nearest(nt);
-            parallel_for(nt, [&](std::size_t t) { nearest[t] = tree.Nearest(interp_point(tv, tdim, t)); });
+            parallel_for(
+                nt, [&](std::size_t t) { nearest[t] = tree.Nearest(interp_point(tv, tdim, t)); });
             for (std::size_t i = 0; i < point_names.size(); ++i)
                 out.AddPointData(point_out[i],
                                  interp_gather_rows(rSource.PointData(point_names[i]), nearest));
@@ -248,7 +249,8 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                 parallel_for(nt, [&](std::size_t t) {
                     if (simplex_of[t] < 0)
                         return;
-                    const std::int64_t* nodes = &sconn[static_cast<std::size_t>(simplex_of[t]) * nv];
+                    const std::int64_t* nodes =
+                        &sconn[static_cast<std::size_t>(simplex_of[t]) * nv];
                     for (std::size_t k = 0; k < nv; ++k)
                         corner_of[t * nv + k] = nodes[k];
                 });
@@ -290,12 +292,14 @@ Mesh interpolate(const Mesh& rSource, const Mesh& rTarget, const InterpolateOpti
                             double acc =
                                 wts[t][0] * src[static_cast<std::size_t>(nodes[0]) * comps + c];
                             for (std::size_t k = 1; k < nv; ++k)
-                                acc += wts[t][k] * src[static_cast<std::size_t>(nodes[k]) * comps + c];
+                                acc +=
+                                    wts[t][k] * src[static_cast<std::size_t>(nodes[k]) * comps + c];
                             o[t * comps + c] = acc;
                         }
                     } else if (rOptions.mExtrapolate) {
                         for (std::size_t c = 0; c < comps; ++c)
-                            o[t * comps + c] = src[static_cast<std::size_t>(near_of[t]) * comps + c];
+                            o[t * comps + c] =
+                                src[static_cast<std::size_t>(near_of[t]) * comps + c];
                     } else {
                         for (std::size_t c = 0; c < comps; ++c)
                             o[t * comps + c] = rOptions.mDefaultValue;

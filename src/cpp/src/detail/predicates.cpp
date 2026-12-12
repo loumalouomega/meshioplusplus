@@ -372,7 +372,8 @@ MIO_NOINLINE double pred_orient2d_exact(const double* pA, const double* pB, cons
     return pred_festimate(det, n);
 }
 
-MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, const double* pC, const double* pD) {
+MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, const double* pC,
+                                        const double* pD) {
     // The same expansion arithmetic as the PredExpansion form (pred_mul,
     // pred_sum), on stack arrays sized for the worst case: no allocation.
     double d[6][2];

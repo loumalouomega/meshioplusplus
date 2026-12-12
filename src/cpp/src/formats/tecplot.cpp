@@ -1580,9 +1580,9 @@ bool tecplot_polygon_ring(const std::pair<std::int64_t, std::int64_t>* pEdges, s
     std::sort(rS.mDirected.begin(), rS.mDirected.end());
     std::size_t agree = 0;
     for (std::size_t i = 0; i < rRing.size(); ++i)
-        agree += std::binary_search(rS.mDirected.begin(), rS.mDirected.end(),
-                                    std::pair<std::int64_t, std::int64_t>{
-                                        rRing[i], rRing[(i + 1) % rRing.size()]})
+        agree += std::binary_search(
+                     rS.mDirected.begin(), rS.mDirected.end(),
+                     std::pair<std::int64_t, std::int64_t>{rRing[i], rRing[(i + 1) % rRing.size()]})
                      ? 1
                      : 0;
     if (2 * agree < rRing.size())
@@ -1628,8 +1628,8 @@ std::vector<TecplotPiece> tecplot_face_pieces(const TecplotZone& rZ, std::size_t
         TecplotRingScratch scratch;
         std::vector<std::int64_t> ring;
         for (std::size_t c = 0; c < ncells; ++c) {
-            if (!tecplot_polygon_ring(edges.data() + edge_start[c], edge_start[c + 1] - edge_start[c],
-                                      scratch, ring))
+            if (!tecplot_polygon_ring(edges.data() + edge_start[c],
+                                      edge_start[c + 1] - edge_start[c], scratch, ring))
                 throw ReadError(where + ": element " + std::to_string(c + 1) +
                                 " is not one closed polygon");
             piece.mFlat.insert(piece.mFlat.end(), ring.begin(), ring.end());

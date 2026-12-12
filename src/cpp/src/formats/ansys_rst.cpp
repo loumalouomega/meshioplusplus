@@ -1179,7 +1179,8 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
             file.Record(table, pointers);
             for (const RstRawRecord& r : kRstRawRecords) {
                 if (!rOptions.WantsArray(r.mName) ||
-                    !rst_element_record(file, table, pointers, r.mEntry, values, scratch) || values.empty())
+                    !rst_element_record(file, table, pointers, r.mEntry, values, scratch) ||
+                    values.empty())
                     continue;
                 for (double& v : values)
                     if (std::fabs(v) == kRstUndefined)
@@ -1204,7 +1205,8 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
                     continue;
                 const std::size_t items =
                     t.mEntry == kRstEns && !results.mSparseEns ? 11 : t.mItems;
-                if (!nodstr || !rst_element_record(file, table, pointers, t.mEntry, values, scratch))
+                if (!nodstr ||
+                    !rst_element_record(file, table, pointers, t.mEntry, values, scratch))
                     continue;
                 std::size_t n_layers = static_cast<std::size_t>(layout.mLayers);
                 if (values.size() < nodstr * n_layers * items) {
