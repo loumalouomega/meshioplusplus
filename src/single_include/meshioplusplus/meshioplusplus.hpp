@@ -106108,6 +106108,16 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     std::sort(bedges.begin(), bedges.end());
     bedges.erase(std::unique(bedges.begin(), bedges.end()), bedges.end());
     std::vector<std::vector<std::int64_t>> badj(np);
+    {
+        // Exact reservation per point: push_back growth was the allocator.
+        std::vector<std::uint32_t> deg(np, 0);
+        for (const auto& e : bedges) {
+            ++deg[static_cast<std::size_t>(e[0])];
+            ++deg[static_cast<std::size_t>(e[1])];
+        }
+        for (std::size_t v = 0; v < np; ++v)
+            badj[v].reserve(deg[v]);
+    }
     for (const auto& e : bedges) {
         badj[static_cast<std::size_t>(e[0])].push_back(e[1]);
         badj[static_cast<std::size_t>(e[1])].push_back(e[0]);
@@ -106116,6 +106126,14 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
         std::sort(a.begin(), a.end());
     // Every tetrahedron around each point.
     std::vector<std::vector<std::int64_t>> inc(np);
+    {
+        std::vector<std::uint32_t> deg(np, 0);
+        for (const auto& r_tet : rTets)
+            for (const std::int64_t v : r_tet)
+                ++deg[static_cast<std::size_t>(v)];
+        for (std::size_t v = 0; v < np; ++v)
+            inc[v].reserve(deg[v]);
+    }
     for (std::size_t t = 0; t < rTets.size(); ++t)
         for (std::int64_t v : rTets[t])
             inc[static_cast<std::size_t>(v)].push_back(static_cast<std::int64_t>(t));
