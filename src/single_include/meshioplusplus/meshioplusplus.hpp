@@ -51259,6 +51259,8 @@ private:
     /// `cdt2d_in_range`.
     bool MetricMapped(const Vec2& rAt, std::array<Vec2, 4>& rPoints, std::size_t N = 4) const;
     std::vector<std::int64_t> TrianglesAround(std::int64_t V) const;
+    /// `TrianglesAround` into @p rOut (cleared first), reusing its storage.
+    void TrianglesAroundInto(std::int64_t V, std::vector<std::int64_t>& rOut) const;
     bool FindEdge(std::int64_t A, std::int64_t B, std::int64_t& rT, int& rE) const;
     std::int64_t SplitConstrained(std::int64_t T, int E, const Vec2& rP);
 
@@ -94056,6 +94058,13 @@ std::int64_t Cdt2d::InsertSteiner(const Vec2& rP) {
 std::vector<std::int64_t> Cdt2d::TrianglesAround(std::int64_t V) const {
     std::vector<std::int64_t> out;
     out.reserve(8);
+    TrianglesAroundInto(V, out);
+    return out;
+}
+
+void Cdt2d::TrianglesAroundInto(std::int64_t V, std::vector<std::int64_t>& rOut) const {
+    std::vector<std::int64_t>& out = rOut;
+    out.clear();
     const std::int64_t t0 = mVertTri[static_cast<std::size_t>(V)];
     std::int64_t t = t0;
     for (std::size_t guard = 0; guard < mTris.size() + 3; ++guard) {
@@ -94068,7 +94077,7 @@ std::vector<std::int64_t> Cdt2d::TrianglesAround(std::int64_t V) const {
         if (t < 0)
             cdt2d_internal("a vertex's star is not closed");
         if (t == t0)
-            return out;
+            return;
     }
     cdt2d_internal("a vertex's star does not close");
 }
@@ -94435,7 +94444,9 @@ std::vector<std::int64_t> Cdt2dRefiner::ClustersOf(std::int64_t V) const {
 
 std::vector<std::int64_t> Cdt2dRefiner::ConstrainedNeighbours(std::int64_t V) const {
     std::vector<std::int64_t> out;
-    for (const std::int64_t t : mC.TrianglesAround(V)) {
+    static thread_local std::vector<std::int64_t> star;
+    mC.TrianglesAroundInto(V, star);
+    for (const std::int64_t t : star) {
         const auto& r_t = mC.mTris[static_cast<std::size_t>(t)];
         const int i = mC.IndexOf(t, V);
         // The edge (V, p) opens this triangle, p its next vertex.
@@ -94448,9 +94459,13 @@ std::vector<std::int64_t> Cdt2dRefiner::ConstrainedNeighbours(std::int64_t V) co
 std::vector<std::array<std::int64_t, 2>> Cdt2dRefiner::InsideWedges(std::int64_t V) const {
     // The constrained neighbours of V, counter-clockwise, and whether the
     // wedge after each (to the next) is inside the domain.
-    std::vector<std::int64_t> nbrs;
-    std::vector<bool> wedge_inside;
-    for (const std::int64_t t : mC.TrianglesAround(V)) {
+    static thread_local std::vector<std::int64_t> star;
+    static thread_local std::vector<std::int64_t> nbrs;
+    static thread_local std::vector<char> wedge_inside;
+    nbrs.clear();
+    wedge_inside.clear();
+    mC.TrianglesAroundInto(V, star);
+    for (const std::int64_t t : star) {
         const auto& r_t = mC.mTris[static_cast<std::size_t>(t)];
         const int i = mC.IndexOf(t, V);
         if (r_t.mC[static_cast<std::size_t>(cdt2d_prev(i))]) {

@@ -463,6 +463,8 @@ private:
     /// `cdt2d_in_range`.
     bool MetricMapped(const Vec2& rAt, std::array<Vec2, 4>& rPoints, std::size_t N = 4) const;
     std::vector<std::int64_t> TrianglesAround(std::int64_t V) const;
+    /// `TrianglesAround` into @p rOut (cleared first), reusing its storage.
+    void TrianglesAroundInto(std::int64_t V, std::vector<std::int64_t>& rOut) const;
     bool FindEdge(std::int64_t A, std::int64_t B, std::int64_t& rT, int& rE) const;
     std::int64_t SplitConstrained(std::int64_t T, int E, const Vec2& rP);
 
