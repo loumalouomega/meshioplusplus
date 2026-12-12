@@ -184,14 +184,71 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         i = j;
     }
 
-    // The quality of an original tet is a pure function of the (unchanged)
-    // coordinates: computed on first use, then reused by every face of it.
-    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
-    const auto q_of = [&](std::size_t x) {
-        if (std::isnan(tet_q[x]))
-            tet_q[x] = rQuality(rTets[x]);
-        return tet_q[x];
+    // The quality of every original tet: a pure function of the (unchanged)
+    // coordinates, computed once in `parallel_for` and reused by every face of
+    // it (`rQuality` must be safe to call concurrently).
+    std::vector<double> tet_q(nt);
+    parallel_for(nt, [&](std::size_t x) { tet_q[x] = rQuality(rTets[x]); });
+
+    // The flip across the face of slot (t, lf), judged as if every tet were
+    // alive: the other tet `rU`, and the three new tets when it wins. It reads
+    // the coordinates and the original tets only, so every slot is judged
+    // ahead of the sweep, in parallel (roadmap 5.35.2), and the sweep -- which
+    // skips a face whose other tet died, as it always did -- commits exactly
+    // what the serial one did.
+    const auto judge = [&](std::size_t t, int lf, std::size_t& rU, TetFlipTet& rA, TetFlipTet& rB,
+                           TetFlipTet& rC) {
+        const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
+        if (run.mCount != 2)
+            return false;  // boundary or non-manifold face
+        const auto& pair = run.mEntries;
+        const std::size_t u = pair[0].first == t ? pair[1].first : pair[0].first;
+        const std::int64_t e = pair[0].first == t ? pair[1].second : pair[0].second;
+        rU = u;
+        if (u == t || u < t)
+            return false;  // process each interior face once, from the lower-id tet
+        const auto fo = tet_flip_face_ordered(rTets[t], lf);
+        const std::int64_t d = rTets[t][static_cast<std::size_t>(lf)];
+
+        // Orient the face so (f0,f1,f2,d) is positive; then a valid flip
+        // needs e strictly on the far side (svol6 negative). The three new
+        // tets are (f0,f1,e,d), (f1,f2,e,d), (f2,f0,e,d) -- positively
+        // oriented in a convex union, and at least one non-positive in a
+        // non-convex one (the predicate-free convexity test). Winding pinned
+        // by OptimizeVolume.TwentyThreeFlipWindingIsPositiveOnAConvexUnion.
+        std::int64_t f0 = fo[0], f1 = fo[1], f2 = fo[2];
+        const Vec3 pf0 = tet_flip_point(rXyz, f0), pf1 = tet_flip_point(rXyz, f1),
+                   pf2 = tet_flip_point(rXyz, f2), pd = tet_flip_point(rXyz, d),
+                   pe = tet_flip_point(rXyz, e);
+        if (detail::tet_volume6(pf0, pf1, pf2, pd) < 0.0) {
+            std::swap(f1, f2);
+        }
+        const Vec3 g0 = tet_flip_point(rXyz, f0), g1 = tet_flip_point(rXyz, f1),
+                   g2 = tet_flip_point(rXyz, f2);
+        if (detail::tet_volume6(g0, g1, g2, pe) >= -eps_vol6)
+            return false;  // apex e not strictly on the opposite side
+        rA = {f0, f1, e, d};
+        rB = {f1, f2, e, d};
+        rC = {f2, f0, e, d};
+        const double vA = detail::tet_volume6(g0, g1, pe, pd);
+        const double vB = detail::tet_volume6(g1, g2, pe, pd);
+        const double vC = detail::tet_volume6(g2, g0, pe, pd);
+        if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
+            return false;  // non-convex union -> invalid flip
+        const double q_old = std::min(tet_q[t], tet_q[u]);
+        if (q_old >= SkipAbove)
+            return false;  // both tets already good enough: not a worst cell
+        const double q_new = std::min({rQuality(rA), rQuality(rB), rQuality(rC)});
+        return q_new > q_old + min_improve;
     };
+    std::vector<std::uint8_t> wins(nt * 4, 0);
+    parallel_for(nt, [&](std::size_t t) {
+        std::size_t u = 0;
+        TetFlipTet a{}, b{}, c{};
+        for (int lf = 0; lf < 4; ++lf)
+            wins[t * 4 + static_cast<std::size_t>(lf)] =
+                static_cast<std::uint8_t>(judge(t, lf, u, a, b, c));
+    });
 
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
@@ -199,45 +256,12 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         if (!alive[t])
             continue;
         for (int lf = 0; lf < 4; ++lf) {
-            const auto fo = tet_flip_face_ordered(rTets[t], lf);
-            const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
-            if (run.mCount != 2)
-                continue;  // boundary or non-manifold face
-            const auto& pair = run.mEntries;
-            std::size_t u = pair[0].first == t ? pair[1].first : pair[0].first;
-            std::int64_t e = pair[0].first == t ? pair[1].second : pair[0].second;
-            if (u == t || u < t || !alive[u])
-                continue;  // process each interior face once, from the lower-id tet
-            const std::int64_t d = rTets[t][static_cast<std::size_t>(lf)];
-
-            // Orient the face so (f0,f1,f2,d) is positive; then a valid flip
-            // needs e strictly on the far side (svol6 negative). The three new
-            // tets are (f0,f1,e,d), (f1,f2,e,d), (f2,f0,e,d) -- positively
-            // oriented in a convex union, and at least one non-positive in a
-            // non-convex one (the predicate-free convexity test). Winding pinned
-            // by OptimizeVolume.TwentyThreeFlipWindingIsPositiveOnAConvexUnion.
-            std::int64_t f0 = fo[0], f1 = fo[1], f2 = fo[2];
-            const Vec3 pf0 = tet_flip_point(rXyz, f0), pf1 = tet_flip_point(rXyz, f1),
-                       pf2 = tet_flip_point(rXyz, f2), pd = tet_flip_point(rXyz, d),
-                       pe = tet_flip_point(rXyz, e);
-            if (detail::tet_volume6(pf0, pf1, pf2, pd) < 0.0) {
-                std::swap(f1, f2);
-            }
-            const Vec3 g0 = tet_flip_point(rXyz, f0), g1 = tet_flip_point(rXyz, f1),
-                       g2 = tet_flip_point(rXyz, f2);
-            if (detail::tet_volume6(g0, g1, g2, pe) >= -eps_vol6)
-                continue;  // apex e not strictly on the opposite side
-            const TetFlipTet A{f0, f1, e, d}, B{f1, f2, e, d}, C{f2, f0, e, d};
-            const double vA = detail::tet_volume6(g0, g1, pe, pd);
-            const double vB = detail::tet_volume6(g1, g2, pe, pd);
-            const double vC = detail::tet_volume6(g2, g0, pe, pd);
-            if (vA <= eps_vol6 || vB <= eps_vol6 || vC <= eps_vol6)
-                continue;  // non-convex union -> invalid flip
-            const double q_old = std::min(q_of(t), q_of(u));
-            if (q_old >= SkipAbove)
-                continue;  // both tets already good enough: not a worst cell
-            const double q_new = std::min({rQuality(A), rQuality(B), rQuality(C)});
-            if (q_new <= q_old + min_improve)
+            if (!wins[t * 4 + static_cast<std::size_t>(lf)])
+                continue;
+            std::size_t u = 0;
+            TetFlipTet A{}, B{}, C{};
+            judge(t, lf, u, A, B, C);
+            if (!alive[u])
                 continue;
             alive[t] = 0;
             alive[u] = 0;
@@ -293,9 +317,6 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
 std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                                    const std::vector<std::uint8_t>& rFixed, double eps_vol6,
                                    double Threshold);
-
-std::array<double, 6> tet_flip_dihedrals(const Vec3& rA, const Vec3& rB, const Vec3& rC,
-                                         const Vec3& rD);
 
 std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
                                                  const std::vector<TetFlipTet>& rTets);

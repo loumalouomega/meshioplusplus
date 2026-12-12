@@ -194,6 +194,28 @@ struct GeometryUtils {
     }
 
     /**
+     * @brief The dihedral angle of a tetrahedron `(rA, rB, rC, rD)` through
+     * one edge, in degrees: entry `Edge` of `TetDihedralAnglesDeg`, bit for
+     * bit, without the other five (a caller differentiating a few active
+     * angles needs only those).
+     */
+    static double TetDihedralAngleDeg(const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                                      const Vec3& rD, std::size_t Edge, bool GuardZero = true) {
+        const Vec3 p[4] = {rA, rB, rC, rD};
+        constexpr int kEdge[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
+                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
+        constexpr double kRadToDeg = 180.0 / MathUtils::kPi;
+        const Vec3& a = p[kEdge[Edge][0]];
+        const Vec3 ab = vec3_sub(p[kEdge[Edge][1]], a);
+        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[kEdge[Edge][2]], a));
+        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[kEdge[Edge][3]], a));
+        const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
+        if (GuardZero && !(den > 0.0))
+            return 0.0;
+        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kRadToDeg;
+    }
+
+    /**
      * @brief The six dihedral angles of a tetrahedron `(rA, rB, rC, rD)` in
      * degrees, in the fixed edge order `(0,1), (0,2), (0,3), (1,2), (1,3),
      * (2,3)`. When `GuardZero` is true, a degenerate face pair (`den <= 0`)
@@ -202,23 +224,9 @@ struct GeometryUtils {
     static std::array<double, 6> TetDihedralAnglesDeg(const Vec3& rA, const Vec3& rB,
                                                       const Vec3& rC, const Vec3& rD,
                                                       bool GuardZero = true) {
-        const Vec3 p[4] = {rA, rB, rC, rD};
-        constexpr int kEdge[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
-                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
-        constexpr double kRadToDeg = 180.0 / MathUtils::kPi;
         std::array<double, 6> out{};
-        for (std::size_t e = 0; e < 6; ++e) {
-            const Vec3& a = p[kEdge[e][0]];
-            const Vec3 ab = vec3_sub(p[kEdge[e][1]], a);
-            const Vec3 n1 = vec3_cross(ab, vec3_sub(p[kEdge[e][2]], a));
-            const Vec3 n2 = vec3_cross(ab, vec3_sub(p[kEdge[e][3]], a));
-            const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
-            if (GuardZero && !(den > 0.0)) {
-                out[e] = 0.0;
-            } else {
-                out[e] = std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * kRadToDeg;
-            }
-        }
+        for (std::size_t e = 0; e < 6; ++e)
+            out[e] = TetDihedralAngleDeg(rA, rB, rC, rD, e, GuardZero);
         return out;
     }
 
