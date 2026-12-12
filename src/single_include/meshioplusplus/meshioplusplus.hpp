@@ -51213,6 +51213,12 @@ private:
     std::vector<Triangle> mTris;
     std::vector<std::int64_t> mVertTri;
     std::vector<std::int64_t> mFree;
+    // Scratch of one insertion, kept between calls (allocations dominated it).
+    std::vector<std::int64_t> mScratchRemoved;
+    std::vector<std::int64_t> mScratchIds;
+    std::vector<Tri> mScratchFresh;
+    std::vector<Boundary> mScratchBoundary;
+    std::vector<std::pair<std::int64_t, int>> mScratchStack;
     std::int64_t mLast = 0;
     std::uint64_t mWalkState = 0x9E3779B97F4A7C15ull;
     bool mClassified = false;
@@ -51230,8 +51236,9 @@ private:
     /// @p rD opposite the edge.
     bool FlipCandidate(std::int64_t T, int E, std::int64_t& rU, std::int64_t& rD) const;
     std::int64_t InsertAt(const Vec2& rP, const Location& rLoc, bool Inside);
-    std::vector<std::int64_t> ReplaceCavity(const std::vector<std::int64_t>& rRemoved,
-                                            const std::vector<Tri>& rNew, bool Inside);
+    /// Replaces the triangles @p rRemoved by @p rNew; their ids in @p rIds.
+    void ReplaceCavity(const std::vector<std::int64_t>& rRemoved, const std::vector<Tri>& rNew,
+                       bool Inside, std::vector<std::int64_t>& rIds);
     void Legalize(std::vector<std::pair<std::int64_t, int>>& rStack);
     void Flip(std::int64_t T, int E);
     int IndexOf(std::int64_t T, std::int64_t V) const;
@@ -93532,11 +93539,12 @@ Cdt2d::Location Cdt2d::Locate(const Vec2& rP) {
     return LocateBruteForce(rP);
 }
 
-std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& rRemoved,
-                                               const std::vector<Tri>& rNew, bool Inside) {
+void Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& rRemoved, const std::vector<Tri>& rNew,
+                          bool Inside, std::vector<std::int64_t>& rIds) {
     // The cavity's boundary: the removed triangles' edges whose neighbour
     // was not removed, with that neighbour and the edge's constraint.
-    std::vector<Boundary> boundary;
+    std::vector<Boundary>& boundary = mScratchBoundary;
+    boundary.clear();
     boundary.reserve(3 * rRemoved.size());
     for (const std::int64_t r : rRemoved) {
         const auto& r_t = mTris[static_cast<std::size_t>(r)];
@@ -93551,7 +93559,8 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
     }
     for (const std::int64_t r : rRemoved)
         mTris[static_cast<std::size_t>(r)].mAlive = false;
-    std::vector<std::int64_t> ids;
+    std::vector<std::int64_t>& ids = rIds;
+    ids.clear();
     ids.reserve(rNew.size());
     std::size_t reuse = 0;
     for (const Tri& r_v : rNew) {
@@ -93627,7 +93636,6 @@ std::vector<std::int64_t> Cdt2d::ReplaceCavity(const std::vector<std::int64_t>& 
     }
     if (!ids.empty())
         mLast = ids.back();
-    return ids;
 }
 
 void Cdt2d::Flip(std::int64_t T, int E) {
@@ -93712,11 +93720,11 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
     mPoints.push_back(rP);
     mVertTri.push_back(rLoc.mTri);
     // Reserved for the common case: allocations dominated insertion.
-    std::vector<std::int64_t> removed;
-    removed.reserve(2);
+    std::vector<std::int64_t>& removed = mScratchRemoved;
+    removed.clear();
     removed.push_back(rLoc.mTri);
-    std::vector<Tri> fresh;
-    fresh.reserve(4);
+    std::vector<Tri>& fresh = mScratchFresh;
+    fresh.clear();
     std::int64_t split_a = -1;
     std::int64_t split_b = -1;
     bool split_constrained = false;
@@ -93751,7 +93759,8 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
             fresh.push_back({split_a, split_b, v});  // never: points stay inside the super triangle
         }
     }
-    const std::vector<std::int64_t> ids = ReplaceCavity(removed, fresh, Inside);
+    std::vector<std::int64_t>& ids = mScratchIds;
+    ReplaceCavity(removed, fresh, Inside, ids);
     if (mClassified && split_constrained)
         for (std::size_t k = 0; k < ids.size(); ++k)
             mTris[static_cast<std::size_t>(ids[k])].mInside = side_inside[k < 2 ? 0 : 1];
@@ -93767,8 +93776,8 @@ std::int64_t Cdt2d::InsertAt(const Vec2& rP, const Location& rLoc, bool Inside) 
             }
         }
     }
-    std::vector<std::pair<std::int64_t, int>> stack;
-    stack.reserve(16);
+    std::vector<std::pair<std::int64_t, int>>& stack = mScratchStack;
+    stack.clear();
     for (const std::int64_t id : ids)
         stack.emplace_back(id, 2);
     Legalize(stack);
@@ -93953,7 +93962,8 @@ Cdt2dStatus Cdt2d::InsertSegment(std::int64_t A, std::int64_t B) {
         std::vector<std::int64_t> right_rev(right.rbegin(), right.rend());
         TriangulatePseudoPolygon(end, A, right_rev, fresh);
         const bool inside = mClassified && mTris[static_cast<std::size_t>(t)].mInside;
-        const std::vector<std::int64_t> ids = ReplaceCavity(crossed, fresh, inside);
+        std::vector<std::int64_t> ids;
+        ReplaceCavity(crossed, fresh, inside, ids);
         bool marked = false;
         for (const std::int64_t id : ids) {
             for (int e = 0; e < 3 && !marked; ++e) {
