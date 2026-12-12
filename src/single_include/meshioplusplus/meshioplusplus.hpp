@@ -219927,13 +219927,28 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
               boundary.size());
 
     // cell -> face ids
-    std::vector<std::vector<std::int64_t>> cell_faces(static_cast<std::size_t>(n_cells));
+    // Flat (two-pass) rows: count the incident faces per cell, prefix-sum,
+    // then scatter the face ids in the order the nested vectors held them
+    // (owner pass first, then neighbour pass, each in ascending face id).
+    std::vector<std::size_t> cell_face_start(static_cast<std::size_t>(n_cells) + 1, 0);
     for (std::size_t fid = 0; fid < owner.size(); ++fid)
-        cell_faces[static_cast<std::size_t>(owner[fid])].push_back(static_cast<std::int64_t>(fid));
+        ++cell_face_start[static_cast<std::size_t>(owner[fid]) + 1];
     for (std::size_t fid = 0; fid < neighbour.size(); ++fid)
         if (neighbour[fid] >= 0)
-            cell_faces[static_cast<std::size_t>(neighbour[fid])].push_back(
-                static_cast<std::int64_t>(fid));
+            ++cell_face_start[static_cast<std::size_t>(neighbour[fid]) + 1];
+    for (std::size_t c = 0; c < static_cast<std::size_t>(n_cells); ++c)
+        cell_face_start[c + 1] += cell_face_start[c];
+    std::vector<std::int64_t> cell_face_ids(cell_face_start.back());
+    {
+        std::vector<std::size_t> fill(cell_face_start.begin(), cell_face_start.end() - 1);
+        for (std::size_t fid = 0; fid < owner.size(); ++fid)
+            cell_face_ids[fill[static_cast<std::size_t>(owner[fid])]++] =
+                static_cast<std::int64_t>(fid);
+        for (std::size_t fid = 0; fid < neighbour.size(); ++fid)
+            if (neighbour[fid] >= 0)
+                cell_face_ids[fill[static_cast<std::size_t>(neighbour[fid])]++] =
+                    static_cast<std::int64_t>(fid);
+    }
 
     // reconstruct volume cells
     std::vector<std::string> vol_order;
@@ -219955,7 +219970,9 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     parallel_for(static_cast<std::size_t>(n_cells), [&](std::size_t cs) {
         const std::int64_t cid = static_cast<std::int64_t>(cs);
         std::vector<Face> oriented;
-        for (std::int64_t fid : cell_faces[cs]) {
+        oriented.reserve(cell_face_start[cs + 1] - cell_face_start[cs]);
+        for (std::size_t k = cell_face_start[cs]; k < cell_face_start[cs + 1]; ++k) {
+            const std::int64_t fid = cell_face_ids[k];
             Face f = faces[static_cast<std::size_t>(fid)];
             if (owner[static_cast<std::size_t>(fid)] != cid)
                 std::reverse(f.begin(), f.end());
@@ -220082,7 +220099,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
         // Local facet index of face `fid` within its owner cell `cid`,
         // matching the order `AddPolyhedronBlock`/`AddCellBlock` end up
         // storing: for a polyhedron, that is simply `fid`'s position in
-        // `cell_faces[cid]` (the same order the per-cell reconstruction loop
+        // the cell's row of `cell_face_ids` (the same order the per-cell reconstruction loop
         // above walked to build `oriented`, and that `AddPolyhedronBlock`
         // preserves verbatim); a named type's reconstruction instead rewinds
         // into `cell_faces.hpp`'s canonical per-type order, so the position
@@ -220093,9 +220110,10 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             if (row == npos)
                 return -1;
             if (is_poly) {
-                const auto& cf = cell_faces[cid];
-                for (std::size_t k = 0; k < cf.size(); ++k)
-                    if (cf[k] == fid)
+                const std::size_t first = cell_face_start[cid];
+                const std::size_t count = cell_face_start[cid + 1] - first;
+                for (std::size_t k = 0; k < count; ++k)
+                    if (cell_face_ids[first + k] == fid)
                         return static_cast<int>(k);
                 return -1;
             }
