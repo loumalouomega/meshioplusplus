@@ -944,13 +944,13 @@ In the 10.37M-tet XL study (`doc/spikes.md` lines 56, 57, and 64), the three hig
 At tier S (`benchmark/allocs_S.csv`), `tessellate` requests **69.3 MB** with **47.1 MB** peak live bytes (`26,207` allocations), and `tet_to_poly` makes **182,531** heap allocations (`45.5 MB` requested). **S–M**
 
 - **State today.**
-  - `src/cpp/src/operations/tet_poly.cpp`: done (chunked flat arenas and reused scratch; `tet_to_poly` tier S 182,531 -> 844 allocations, -20% instructions, digests unchanged at tiers S and M). The 844 left are mostly per-chunk arena and output growth; reserving the arenas from `mVertTetStart` counts would take it below 500.
+  - `src/cpp/src/operations/tet_poly.cpp`: done (chunked flat arenas and reused scratch; `tet_to_poly` tier S 182,531 -> 844 allocations, -20% instructions, digests unchanged at tiers S and M). Reserving each chunk's arena from its `mVertTetStart` count took it from 844 to 495 allocations (digests unchanged at tier S, SEQ and OpenMP at 1 and 4 threads).
   - `src/cpp/src/operations/tessellate.cpp` (lines 431–460, 585–645): stages subdivided sub-simplices and edge polylines through dynamically grown `std::vector` buffers before copying into output `NDArray`s.
 - **Steps.**
-  - **5.33.1 Reserve the `tet_to_poly` arenas.** Size each chunk's `TpArena` arrays from `mVertTetStart` and `mMidEdges` counts so the remaining allocations fall below `500`.
+  - **5.33.1 (done) Reserve the `tet_to_poly` arenas.** Size each chunk's `TpArena` arrays from `mVertTetStart` and `mMidEdges` counts so the remaining allocations fall below `500`.
   - **5.33.2 Direct output sizing in `tessellate.cpp`.** Because each `(CellType, mSubdivisions)` template `TsRef` (lines 132–135) has a fixed child count `K` and fixed stencil count `M`, compute exact output point/cell counts per block up front and write subdivided cells and interpolated `PointData` directly into `NDArray::Uninit` across `parallel_for`.
 - **ABI.** Core-private: ABI unchanged.
-- **Done when.** `tet_to_poly` tier-S allocations drop below `500`, `tessellate` tier-S peak live bytes and requested bytes drop by `> 40%`, and all digests match `before.csv`.
+- **Done when.** (`tet_to_poly` is met: 495.) `tessellate` tier-S peak live bytes and requested bytes drop by `> 40%`, and all digests match `before.csv`.
 
 ### 5.34 Two-pass CSR polyhedron assembly and slab arenas in high-allocation native readers (`openfoam`, `tecplot`, `nastran`, `ansys_rst`) {#perf-readers-csr}
 

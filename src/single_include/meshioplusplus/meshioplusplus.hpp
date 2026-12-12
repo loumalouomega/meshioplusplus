@@ -345815,8 +345815,21 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         TpArena& arena = arenas[c];
         const std::size_t lo = c * chunk_size;
         const std::size_t hi = std::min(num_points, lo + chunk_size);
-        arena.mVertCellEnd.reserve(hi - lo);
-        arena.mVertPolyEnd.reserve(hi - lo);
+        // Sized from the chunk's vertex-to-tet incidence count: estimates only
+        // (the vectors still grow past them), chosen to avoid regrowth on a
+        // typical tetrahedral mesh.
+        const auto chunk_tets =
+            static_cast<std::size_t>(ctx.mVertTetStart[hi] - ctx.mVertTetStart[lo]);
+        const std::size_t chunk_verts = hi - lo;
+        arena.mVertCellEnd.reserve(chunk_verts);
+        arena.mVertPolyEnd.reserve(chunk_verts);
+        arena.mCellBlock.reserve(chunk_verts);
+        arena.mCellNumBoundaryFaces.reserve(chunk_verts);
+        arena.mCellFaceEnd.reserve(chunk_verts);
+        arena.mCellTetEnd.reserve(chunk_verts);
+        arena.mTets.reserve(chunk_tets);
+        arena.mFaceNodeEnd.reserve(chunk_tets);
+        arena.mNodes.reserve(4 * chunk_tets);
         for (std::size_t p = lo; p < hi; ++p)
             tp_build_vertex(ctx, static_cast<std::int64_t>(p), scratch, arena);
     });
