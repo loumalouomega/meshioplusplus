@@ -29,6 +29,7 @@
 // Project includes
 #include "expansion.hpp"
 #include "predicates.hpp"
+#include "always_inline.hpp"
 
 // The error-free transforms below are exact only when every product is
 // rounded on its own: switch floating-point contraction (fused multiply-add)
@@ -322,15 +323,18 @@ int pred_fmul(const double* pE, int nE, const double* pF, int nF, double* pH, do
     double* p_merge = p_acc + cap;
     double* p_term = p_merge + cap;
     int nacc = 0;
+    // The running sum alternates between @p pH and p_acc (no copy per term);
+    // the same sums in the same order.
+    const double* p_cur = p_acc;
     for (int k = 0; k < nF; ++k) {
+        double* p_out = (p_cur == pH) ? p_acc : pH;
         const int nt = pred_fscale(pE, nE, pF[k], p_term);
-        const int n = pred_fsum(p_acc, nacc, p_term, nt, 1.0, pH, p_merge);
-        for (int c = 0; c < n; ++c)
-            p_acc[c] = pH[c];
-        nacc = n;
+        nacc = pred_fsum(p_cur, nacc, p_term, nt, 1.0, p_out, p_merge);
+        p_cur = p_out;
     }
-    for (int c = 0; c < nacc; ++c)
-        pH[c] = p_acc[c];
+    if (p_cur != pH)
+        for (int c = 0; c < nacc; ++c)
+            pH[c] = p_cur[c];
     return nacc;
 }
 
@@ -357,7 +361,7 @@ int pred_fminor2(const double* pA, int nA, const double* pD, int nD, const doubl
     return pred_fsum(ad, nad, bc, nbc, -1.0, pH, merge);
 }
 
-double pred_orient2d_exact(const double* pA, const double* pB, const double* pC) {
+MIO_NOINLINE double pred_orient2d_exact(const double* pA, const double* pB, const double* pC) {
     double acx[2], acy[2], bcx[2], bcy[2];
     const int nacx = pred_fdiff(pA[0], pC[0], acx);
     const int nacy = pred_fdiff(pA[1], pC[1], acy);
@@ -368,7 +372,7 @@ double pred_orient2d_exact(const double* pA, const double* pB, const double* pC)
     return pred_festimate(det, n);
 }
 
-double pred_incircle_exact(const double* pA, const double* pB, const double* pC, const double* pD) {
+MIO_NOINLINE double pred_incircle_exact(const double* pA, const double* pB, const double* pC, const double* pD) {
     // The same expansion arithmetic as the PredExpansion form (pred_mul,
     // pred_sum), on stack arrays sized for the worst case: no allocation.
     double d[6][2];
