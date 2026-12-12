@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/loumalouomega/meshioplusplus/discussions
+    about: Ask a question or get feedback on an idea before raising an issue.
