@@ -200,11 +200,11 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     // then scatter the face ids in the order the nested vectors held them
     // (owner pass first, then neighbour pass, each in ascending face id).
     std::vector<std::size_t> cell_face_start(static_cast<std::size_t>(n_cells) + 1, 0);
-    for (std::size_t fid = 0; fid < owner.size(); ++fid)
-        ++cell_face_start[static_cast<std::size_t>(owner[fid]) + 1];
-    for (std::size_t fid = 0; fid < neighbour.size(); ++fid)
-        if (neighbour[fid] >= 0)
-            ++cell_face_start[static_cast<std::size_t>(neighbour[fid]) + 1];
+    for (const auto o : owner)
+        ++cell_face_start[static_cast<std::size_t>(o) + 1];
+    for (const auto nb : neighbour)
+        if (nb >= 0)
+            ++cell_face_start[static_cast<std::size_t>(nb) + 1];
     for (std::size_t c = 0; c < static_cast<std::size_t>(n_cells); ++c)
         cell_face_start[c + 1] += cell_face_start[c];
     std::vector<std::int64_t> cell_face_ids(cell_face_start.back());

@@ -453,7 +453,7 @@ void tp_build_vertex(const TpContext& rCtx, std::int64_t v, TpScratch& rS, TpAre
             cut.assign(n, 0);
             bool any = !Cyclic;
             for (std::size_t k = 0; k + 1 < n || (Cyclic && k < n); ++k) {
-                cut[k] = brk(bts[rSeq[k]], bts[rSeq[(k + 1) % n]]);
+                cut[k] = brk(bts[rSeq[k]], bts[rSeq[(k + 1) % n]]) ? 1 : 0;
                 any = any || cut[k];
             }
             if (!any) {

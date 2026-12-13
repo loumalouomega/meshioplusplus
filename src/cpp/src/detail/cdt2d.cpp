@@ -1277,7 +1277,7 @@ std::vector<std::array<std::int64_t, 2>> Cdt2dRefiner::InsideWedges(std::int64_t
         const int i = mC.IndexOf(t, V);
         if (r_t.mC[static_cast<std::size_t>(cdt2d_prev(i))]) {
             nbrs.push_back(r_t.mV[static_cast<std::size_t>(cdt2d_next(i))]);
-            wedge_inside.push_back(r_t.mInside);
+            wedge_inside.push_back(r_t.mInside ? 1 : 0);
         }
     }
     std::vector<std::array<std::int64_t, 2>> out;
