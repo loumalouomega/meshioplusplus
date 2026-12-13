@@ -137270,9 +137270,9 @@ struct TetFlipEdgeScratch {
 // of the sweep is the one the sweep would compute.
 bool tet_flip_edge_removal_eval(const std::vector<double>& rXyz,
                                 const std::vector<TetFlipTet>& rTets,
-                                const std::vector<double>& rTetQ, std::int64_t uu,
-                                std::int64_t vv, double min_improve, double eps_vol6,
-                                int max_ring, double SkipAbove, TetFlipEdgeScratch& rS) {
+                                const std::vector<double>& rTetQ, std::int64_t uu, std::int64_t vv,
+                                double min_improve, double eps_vol6, int max_ring, double SkipAbove,
+                                TetFlipEdgeScratch& rS) {
     const std::vector<std::size_t>& ring_tets = rS.mRingTets;
     std::vector<std::int64_t>& ring = rS.mRing;
     std::vector<std::array<std::int64_t, 2>>& link = rS.mLink;
@@ -137745,7 +137745,8 @@ bool tet_flip_smooth_vertex(std::vector<double>& rXyz, const std::vector<TetFlip
     local.clear();
     double shortest = std::numeric_limits<double>::infinity();
     for (std::int64_t k = rStar.mStart[v]; k < rStar.mStart[v + 1]; ++k) {
-        const TetFlipTet& t = rTets[static_cast<std::size_t>(rStar.mTets[static_cast<std::size_t>(k)])];
+        const TetFlipTet& t =
+            rTets[static_cast<std::size_t>(rStar.mTets[static_cast<std::size_t>(k)])];
         local.push_back(t);
         for (std::int64_t w : t)
             if (w != v64) {
