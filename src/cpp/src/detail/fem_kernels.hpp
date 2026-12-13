@@ -126,6 +126,57 @@ inline constexpr int kTetEdgesLexicographic[6][2] = {{0, 1}, {0, 2}, {0, 3},
 inline constexpr double kTetRadToDeg = 57.295779513082320876798;
 
 /**
+ * @brief The edges of a tetrahedron in dihedral order with their opposite
+ * corners: the angle through the edge (i, j) is the one between the normals
+ * of the faces (i, j, k) and (i, j, l), for the row `{i, j, k, l}`.
+ */
+inline constexpr int kTetDihedralEdges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
+                                                {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
+
+/// The cosine gap below which `tet_min_dihedral` skips an `acos` (see there).
+inline constexpr double kTetAcosSkip = 1e-12;
+
+/// `tet_dihedral_cosine`'s mark of a degenerate face pair: above any cosine.
+inline constexpr double kTetDihedralDegenerate = 2.0;
+
+/**
+ * @brief The clamped cosine of the dihedral angle of the corners `rP` through
+ * edge `Edge` of `kTetDihedralEdges`, or `kTetDihedralDegenerate` (above 1,
+ * which no clamped cosine is) when the edge's two face normals have no length
+ * (a degenerate face pair; non-finite coordinates give NaN instead, as they
+ * always did).
+ *
+ * The arithmetic of `tet_min_dihedral` and of
+ * `GeometryUtils::TetDihedralAnglesDeg`, edge for edge, so
+ * `std::acos(c) * kTetRadToDeg` of an entry is bit for bit the angle they
+ * report. A caller comparing angles can compare these cosines and take the
+ * `acos` only of the ones that can decide (roadmap 5.29).
+ */
+MIO_ALWAYS_INLINE double tet_dihedral_cosine(const Vec3 (&rP)[4], std::size_t Edge) {
+    const auto& e = kTetDihedralEdges[Edge];
+    const Vec3& a = rP[e[0]];
+    const Vec3 ab = vec3_sub(rP[e[1]], a);
+    const Vec3 n1 = vec3_cross(ab, vec3_sub(rP[e[2]], a));
+    const Vec3 n2 = vec3_cross(ab, vec3_sub(rP[e[3]], a));
+    const double den = std::sqrt(vec3_dot(n1, n1) * vec3_dot(n2, n2));
+    if (!(den > 0.0))
+        return kTetDihedralDegenerate;
+    return std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0);
+}
+
+/// All six of `tet_dihedral_cosine`; false when any edge is degenerate.
+inline bool tet_dihedral_cosines(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD,
+                                 double (&rCos)[6]) {
+    const Vec3 p[4] = {rA, rB, rC, rD};
+    bool ok = true;
+    for (std::size_t k = 0; k < 6; ++k) {
+        rCos[k] = tet_dihedral_cosine(p, k);
+        ok = ok && !(rCos[k] > 1.0);
+    }
+    return ok;
+}
+
+/**
  * @brief The least dihedral angle of the tetrahedron (A, B, C, D), in degrees,
  * whatever its orientation; 0 for a degenerate one.
  *
@@ -134,27 +185,17 @@ inline constexpr double kTetRadToDeg = 57.295779513082320876798;
  * cannot give the least angle (acos is decreasing with slope at least 1 and
  * accurate to an ulp or so), so its acos is skipped: the result is bit for bit
  * what evaluating all six gives (roadmap 5.5.2). Moved verbatim from
- * `optimize_volume`, whose digests pin it.
+ * `optimize_volume`, whose digests pin it; the cosines are
+ * `tet_dihedral_cosines`'.
  */
 inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) {
-    const Vec3 p[4] = {rA, rB, rC, rD};
-    // The edge (i, j) has the opposite edge (k, l); its dihedral angle is the
-    // angle between the normals of faces (i, j, k) and (i, j, l).
-    constexpr int kEdge[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
-                                 {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
-    constexpr double kAcosSkip = 1e-12;
+    double cs[6];
+    if (!tet_dihedral_cosines(rA, rB, rC, rD, cs))
+        return 0.0;
     double least = 180.0;
     double c_most = -2.0;  // the largest cosine whose acos was evaluated
-    for (const auto& e : kEdge) {
-        const Vec3& a = p[e[0]];
-        const Vec3 ab = vec3_sub(p[e[1]], a);
-        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[e[2]], a));
-        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[e[3]], a));
-        const double den = std::sqrt(vec3_dot(n1, n1) * vec3_dot(n2, n2));
-        if (!(den > 0.0))
-            return 0.0;
-        const double c = std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0);
-        if (!(c > c_most - kAcosSkip))
+    for (const double c : cs) {
+        if (!(c > c_most - kTetAcosSkip))
             continue;
         least = std::min(least, std::acos(c) * kTetRadToDeg);
         c_most = std::max(c_most, c);

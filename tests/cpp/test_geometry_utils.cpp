@@ -31,6 +31,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/fem_kernels.hpp"
 #include "../../src/cpp/src/detail/geometry_utils.hpp"
 
 using meshioplusplus::detail::GeometryUtils;
@@ -208,4 +209,37 @@ TEST(GeometryUtils, TetDihedralAnglesDegDoNotDependOnTheTetrahedronsOrientation)
     std::sort(v.begin(), v.end());
     for (std::size_t e = 0; e < 6; ++e)
         EXPECT_NEAR(u[e], v[e], 1e-12);
+}
+
+// The single-angle form and the cosines are the six-angle kernels' own
+// arithmetic, bit for bit: worst-cell smoothing (roadmap 5.29) relies on it to
+// keep optimize_volume's digests.
+TEST(GeometryUtils, TetDihedralAngleDegAndCosinesMatchTheSixAngleKernelsBitForBit) {
+    namespace d = meshioplusplus::detail;
+    std::mt19937_64 rng(5290);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    const auto pt = [&] { return Vec3{u(rng), u(rng), u(rng)}; };
+    for (int trial = 0; trial < 2000; ++trial) {
+        Vec3 p[4] = {pt(), pt(), pt(), pt()};
+        if (trial % 50 == 0)
+            p[3] = p[2];  // a degenerate face pair
+        const auto all = GeometryUtils::TetDihedralAnglesDeg(p[0], p[1], p[2], p[3]);
+        double cs[6];
+        const bool ok = d::tet_dihedral_cosines(p[0], p[1], p[2], p[3], cs);
+        double least = 180.0;
+        for (std::size_t e = 0; e < 6; ++e) {
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(
+                          GeometryUtils::TetDihedralAngleDeg(p[0], p[1], p[2], p[3], e)),
+                      std::bit_cast<std::uint64_t>(all[e]));
+            const double from_cos =
+                cs[e] > 1.0 ? 0.0 : std::acos(cs[e]) * (180.0 / d::MathUtils::kPi);
+            EXPECT_EQ(std::bit_cast<std::uint64_t>(from_cos), std::bit_cast<std::uint64_t>(all[e]));
+            if (!(cs[e] > 1.0))
+                least = std::min(least, std::acos(cs[e]) * d::kTetRadToDeg);
+        }
+        EXPECT_EQ(ok, trial % 50 != 0);
+        const double expected = ok ? least : 0.0;
+        EXPECT_EQ(std::bit_cast<std::uint64_t>(d::tet_min_dihedral(p[0], p[1], p[2], p[3])),
+                  std::bit_cast<std::uint64_t>(expected));
+    }
 }
