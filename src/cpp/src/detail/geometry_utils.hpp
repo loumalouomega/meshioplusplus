@@ -41,6 +41,7 @@
 #include <vector>
 
 // Project includes
+#include "always_inline.hpp"
 #include "math_utils.hpp"
 
 namespace meshioplusplus::detail {
@@ -194,6 +195,26 @@ struct GeometryUtils {
     }
 
     /**
+     * @brief The dihedral angle through edge `Edge` of the corners `rP`, in
+     * degrees: the one per-edge body of `TetDihedralAngleDeg` and
+     * `TetDihedralAnglesDeg` (so the two agree bit for bit).
+     */
+    MIO_ALWAYS_INLINE static double TetDihedralEdgeDeg(const Vec3 (&rP)[4], std::size_t Edge,
+                                                       bool GuardZero) {
+        constexpr int edges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
+                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
+        constexpr double rad_to_deg = 180.0 / MathUtils::kPi;
+        const Vec3& a = rP[edges[Edge][0]];
+        const Vec3 ab = vec3_sub(rP[edges[Edge][1]], a);
+        const Vec3 n1 = vec3_cross(ab, vec3_sub(rP[edges[Edge][2]], a));
+        const Vec3 n2 = vec3_cross(ab, vec3_sub(rP[edges[Edge][3]], a));
+        const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
+        if (GuardZero && !(den > 0.0))
+            return 0.0;
+        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * rad_to_deg;
+    }
+
+    /**
      * @brief The dihedral angle of a tetrahedron `(rA, rB, rC, rD)` through
      * one edge, in degrees: entry `Edge` of `TetDihedralAnglesDeg`, bit for
      * bit, without the other five (a caller differentiating a few active
@@ -202,17 +223,7 @@ struct GeometryUtils {
     static double TetDihedralAngleDeg(const Vec3& rA, const Vec3& rB, const Vec3& rC,
                                       const Vec3& rD, std::size_t Edge, bool GuardZero = true) {
         const Vec3 p[4] = {rA, rB, rC, rD};
-        constexpr int edges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
-                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
-        constexpr double rad_to_deg = 180.0 / MathUtils::kPi;
-        const Vec3& a = p[edges[Edge][0]];
-        const Vec3 ab = vec3_sub(p[edges[Edge][1]], a);
-        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[edges[Edge][2]], a));
-        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[edges[Edge][3]], a));
-        const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
-        if (GuardZero && !(den > 0.0))
-            return 0.0;
-        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * rad_to_deg;
+        return TetDihedralEdgeDeg(p, Edge, GuardZero);
     }
 
     /**
@@ -224,9 +235,10 @@ struct GeometryUtils {
     static std::array<double, 6> TetDihedralAnglesDeg(const Vec3& rA, const Vec3& rB,
                                                       const Vec3& rC, const Vec3& rD,
                                                       bool GuardZero = true) {
+        const Vec3 p[4] = {rA, rB, rC, rD};
         std::array<double, 6> out{};
         for (std::size_t e = 0; e < 6; ++e)
-            out[e] = TetDihedralAngleDeg(rA, rB, rC, rD, e, GuardZero);
+            out[e] = TetDihedralEdgeDeg(p, e, GuardZero);
         return out;
     }
 

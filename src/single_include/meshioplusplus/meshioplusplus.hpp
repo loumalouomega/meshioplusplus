@@ -59101,6 +59101,26 @@ struct GeometryUtils {
     }
 
     /**
+     * @brief The dihedral angle through edge `Edge` of the corners `rP`, in
+     * degrees: the one per-edge body of `TetDihedralAngleDeg` and
+     * `TetDihedralAnglesDeg` (so the two agree bit for bit).
+     */
+    MIO_ALWAYS_INLINE static double TetDihedralEdgeDeg(const Vec3 (&rP)[4], std::size_t Edge,
+                                                       bool GuardZero) {
+        constexpr int edges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
+                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
+        constexpr double rad_to_deg = 180.0 / MathUtils::kPi;
+        const Vec3& a = rP[edges[Edge][0]];
+        const Vec3 ab = vec3_sub(rP[edges[Edge][1]], a);
+        const Vec3 n1 = vec3_cross(ab, vec3_sub(rP[edges[Edge][2]], a));
+        const Vec3 n2 = vec3_cross(ab, vec3_sub(rP[edges[Edge][3]], a));
+        const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
+        if (GuardZero && !(den > 0.0))
+            return 0.0;
+        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * rad_to_deg;
+    }
+
+    /**
      * @brief The dihedral angle of a tetrahedron `(rA, rB, rC, rD)` through
      * one edge, in degrees: entry `Edge` of `TetDihedralAnglesDeg`, bit for
      * bit, without the other five (a caller differentiating a few active
@@ -59109,17 +59129,7 @@ struct GeometryUtils {
     static double TetDihedralAngleDeg(const Vec3& rA, const Vec3& rB, const Vec3& rC,
                                       const Vec3& rD, std::size_t Edge, bool GuardZero = true) {
         const Vec3 p[4] = {rA, rB, rC, rD};
-        constexpr int edges[6][4] = {{0, 1, 2, 3}, {0, 2, 1, 3}, {0, 3, 1, 2},
-                                     {1, 2, 0, 3}, {1, 3, 0, 2}, {2, 3, 0, 1}};
-        constexpr double rad_to_deg = 180.0 / MathUtils::kPi;
-        const Vec3& a = p[edges[Edge][0]];
-        const Vec3 ab = vec3_sub(p[edges[Edge][1]], a);
-        const Vec3 n1 = vec3_cross(ab, vec3_sub(p[edges[Edge][2]], a));
-        const Vec3 n2 = vec3_cross(ab, vec3_sub(p[edges[Edge][3]], a));
-        const double den = std::sqrt(vec3_norm_sq(n1) * vec3_norm_sq(n2));
-        if (GuardZero && !(den > 0.0))
-            return 0.0;
-        return std::acos(std::clamp(vec3_dot(n1, n2) / den, -1.0, 1.0)) * rad_to_deg;
+        return TetDihedralEdgeDeg(p, Edge, GuardZero);
     }
 
     /**
@@ -59131,9 +59141,10 @@ struct GeometryUtils {
     static std::array<double, 6> TetDihedralAnglesDeg(const Vec3& rA, const Vec3& rB,
                                                       const Vec3& rC, const Vec3& rD,
                                                       bool GuardZero = true) {
+        const Vec3 p[4] = {rA, rB, rC, rD};
         std::array<double, 6> out{};
         for (std::size_t e = 0; e < 6; ++e)
-            out[e] = TetDihedralAngleDeg(rA, rB, rC, rD, e, GuardZero);
+            out[e] = TetDihedralEdgeDeg(p, e, GuardZero);
         return out;
     }
 
@@ -68369,6 +68380,18 @@ inline void tet_fem_assemble(const TetFem& rFem, std::vector<double>& rMass,
 namespace meshioplusplus {
 namespace detail {
 
+// True when no parallel backend is compiled in (`parallel_for` is a plain
+// loop). The flip passes then skip their speculative parallel phase, which
+// only costs there, and run the lazy serial loop (the same commits).
+inline constexpr bool kTetFlipSerialBackend =
+#if defined(MESHIOPLUSPLUS_PARALLEL_STL) || defined(MESHIOPLUSPLUS_PARALLEL_THREADS) || \
+    defined(MESHIOPLUSPLUS_PARALLEL_OPENMP) || defined(MESHIOPLUSPLUS_PARALLEL_TBB) ||  \
+    defined(MESHIOPLUSPLUS_PARALLEL_KOKKOS)
+    false;
+#else
+    true;
+#endif
+
 // --- tiny geometry over a flat xyz buffer ------------------------------------
 
 inline Vec3 tet_flip_point(const std::vector<double>& rXyz, std::int64_t v) {
@@ -68498,11 +68521,12 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         i = j;
     }
 
-    // The quality of every original tet: a pure function of the (unchanged)
-    // coordinates, computed once in `parallel_for` and reused by every face of
-    // it (`rQuality` must be safe to call concurrently).
-    std::vector<double> tet_q(nt);
-    parallel_for(nt, [&](std::size_t x) { tet_q[x] = rQuality(rTets[x]); });
+    // The quality of an original tet is a pure function of the (unchanged)
+    // coordinates; it is computed (in `parallel_for`, `rQuality` must be safe
+    // to call concurrently) only for the tets of a face that passes the
+    // geometric tests below, as the serial pass always did -- most faces
+    // fail them, and a quality is the expensive part.
+    std::vector<double> tet_q(nt, std::numeric_limits<double>::quiet_NaN());
 
     // The flip across the face of slot (t, lf), judged as if every tet were
     // alive: the other tet `rU`, and the three new tets when it wins. It reads
@@ -68510,7 +68534,7 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // ahead of the sweep, in parallel (roadmap 5.35.2), and the sweep -- which
     // skips a face whose other tet died, as it always did -- commits exactly
     // what the serial one did.
-    const auto judge = [&](std::size_t t, int lf, std::size_t& rU, TetFlipTet& rA, TetFlipTet& rB,
+    const auto shape = [&](std::size_t t, int lf, std::size_t& rU, TetFlipTet& rA, TetFlipTet& rB,
                            TetFlipTet& rC) {
         const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
         if (run.mCount != 2)
@@ -68549,20 +68573,60 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         const double v_c = detail::tet_volume6(g2, g0, pe, pd);
         if (v_a <= eps_vol6 || v_b <= eps_vol6 || v_c <= eps_vol6)
             return false;  // non-convex union -> invalid flip
+        return true;       // a valid flip geometrically; its quality decides
+    };
+    // The quality test of a face `shape` accepted (needs `tet_q` of t and u).
+    const auto better = [&](std::size_t t, std::size_t u, const TetFlipTet& rA,
+                            const TetFlipTet& rB, const TetFlipTet& rC) {
         const double q_old = std::min(tet_q[t], tet_q[u]);
         if (q_old >= SkipAbove)
             return false;  // both tets already good enough: not a worst cell
         const double q_new = std::min({rQuality(rA), rQuality(rB), rQuality(rC)});
         return q_new > q_old + min_improve;
     };
-    std::vector<std::uint8_t> wins(nt * 4, 0);
-    parallel_for(nt, [&](std::size_t t) {
-        std::size_t u = 0;
-        TetFlipTet a{}, b{}, c{};
-        for (int lf = 0; lf < 4; ++lf)
-            wins[t * 4 + static_cast<std::size_t>(lf)] =
-                static_cast<std::uint8_t>(judge(t, lf, u, a, b, c));
-    });
+    // On a threaded backend: pass 1 finds the faces that pass the geometric
+    // tests, pass 2 computes the quality of their tets, pass 3 keeps the faces
+    // whose flip wins. On the serial backend all of it happens lazily in the
+    // sweep below, as it always did.
+    std::vector<std::uint8_t> wins;
+    if constexpr (!kTetFlipSerialBackend) {
+        wins.assign(nt * 4, 0);
+        parallel_for(nt, [&](std::size_t t) {
+            std::size_t u = 0;
+            TetFlipTet a{}, b{}, c{};
+            for (int lf = 0; lf < 4; ++lf)
+                wins[t * 4 + static_cast<std::size_t>(lf)] =
+                    static_cast<std::uint8_t>(shape(t, lf, u, a, b, c));
+        });
+        std::vector<std::uint8_t> need(nt, 0);
+        for (std::size_t t = 0; t < nt; ++t)
+            for (int lf = 0; lf < 4; ++lf)
+                if (wins[t * 4 + static_cast<std::size_t>(lf)]) {
+                    need[t] = 1;
+                    const FaceRun& run = runs[run_of[t * 4 + static_cast<std::size_t>(lf)]];
+                    need[run.mEntries[0].first == t ? run.mEntries[1].first
+                                                    : run.mEntries[0].first] = 1;
+                }
+        parallel_for(nt, [&](std::size_t x) {
+            if (need[x])
+                tet_q[x] = rQuality(rTets[x]);
+        });
+        parallel_for(nt, [&](std::size_t t) {
+            std::size_t u = 0;
+            TetFlipTet a{}, b{}, c{};
+            for (int lf = 0; lf < 4; ++lf) {
+                std::uint8_t& w = wins[t * 4 + static_cast<std::size_t>(lf)];
+                if (w) {
+                    shape(t, lf, u, a, b, c);
+                    w = static_cast<std::uint8_t>(better(t, u, a, b, c));
+                }
+            }
+        });
+    }
+    [[maybe_unused]] const auto q_of = [&](std::size_t x) {
+        if (std::isnan(tet_q[x]))
+            tet_q[x] = rQuality(rTets[x]);
+    };
 
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
@@ -68570,13 +68634,22 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
         if (!alive[t])
             continue;
         for (int lf = 0; lf < 4; ++lf) {
-            if (!wins[t * 4 + static_cast<std::size_t>(lf)])
-                continue;
             std::size_t u = 0;
             TetFlipTet ta{}, tb{}, tc{};
-            judge(t, lf, u, ta, tb, tc);
-            if (!alive[u])
-                continue;
+            if constexpr (kTetFlipSerialBackend) {
+                if (!shape(t, lf, u, ta, tb, tc) || !alive[u])
+                    continue;
+                q_of(t);
+                q_of(u);
+                if (!better(t, u, ta, tb, tc))
+                    continue;
+            } else {
+                if (!wins[t * 4 + static_cast<std::size_t>(lf)])
+                    continue;
+                shape(t, lf, u, ta, tb, tc);
+                if (!alive[u])
+                    continue;
+            }
             alive[t] = 0;
             alive[u] = 0;
             new_tets.push_back(ta);
