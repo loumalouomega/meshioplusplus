@@ -63780,6 +63780,9 @@ struct TriSegmentHit {
 /// Every crossing of the segment `rA` to `rB` with the skin, ascending in `t`;
 /// crossings of several triangles at one point (a shared edge or vertex) count
 /// once, with the side their triangles agree on.
+void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
+                               std::vector<TriSegmentHit>& rOut);
+
 std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
                                                 const Vec3& rB);
 
@@ -72121,6 +72124,7 @@ inline std::string abaqus_face_name(const std::string& rCellType, std::int64_t F
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -72137,57 +72141,116 @@ inline std::array<double, 3> sub(const std::array<double, 3>& rA, const std::arr
     return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
 }
 
-inline std::size_t unique_node_count(const std::vector<Face>& rFaces) {
-    std::unordered_set<std::int64_t> s;
-    for (const auto& f : rFaces)
-        for (std::int64_t v : f)
-            s.insert(v);
-    return s.size();
+inline std::size_t unique_node_count_spans(const std::span<const std::int64_t>* pFaces,
+                                           std::size_t NumFaces) {
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        total += pFaces[i].size();
+    std::array<std::int64_t, 64> stack_buf{};
+    std::vector<std::int64_t> heap_buf;
+    std::int64_t* buf = stack_buf.data();
+    if (total > stack_buf.size()) {
+        heap_buf.resize(total);
+        buf = heap_buf.data();
+    }
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        for (std::int64_t v : pFaces[i])
+            buf[k++] = v;
+    std::sort(buf, buf + total);
+    return static_cast<std::size_t>(std::unique(buf, buf + total) - buf);
 }
 
-inline std::unordered_map<std::int64_t, std::unordered_set<std::int64_t>> node_adjacency(
-    const std::vector<Face>& rFaces) {
-    std::unordered_map<std::int64_t, std::unordered_set<std::int64_t>> adj;
-    for (const auto& f : rFaces) {
-        std::size_t m = f.size();
-        for (std::size_t i = 0; i < m; ++i) {
-            std::int64_t a = f[i], b = f[(i + 1) % m];
-            adj[a].insert(b);
-            adj[b].insert(a);
-        }
+inline std::size_t unique_node_count(const std::vector<Face>& rFaces) {
+    std::size_t total = 0;
+    for (const auto& f : rFaces)
+        total += f.size();
+    std::array<std::int64_t, 64> stack_buf{};
+    std::vector<std::int64_t> heap_buf;
+    std::int64_t* buf = stack_buf.data();
+    if (total > stack_buf.size()) {
+        heap_buf.resize(total);
+        buf = heap_buf.data();
     }
-    return adj;
+    std::size_t k = 0;
+    for (const auto& f : rFaces)
+        for (std::int64_t v : f)
+            buf[k++] = v;
+    std::sort(buf, buf + total);
+    return static_cast<std::size_t>(std::unique(buf, buf + total) - buf);
 }
 
 // Returns the ordered top ring, or empty if ambiguous.
-inline std::vector<std::int64_t> match_top(const Face& rBottom,
-                                           const std::vector<Face>& rOriented) {
-    auto adj = node_adjacency(rOriented);
-    std::unordered_set<std::int64_t> base(rBottom.begin(), rBottom.end());
+inline std::vector<std::int64_t> match_top_spans(std::span<const std::int64_t> rBottom,
+                                                 const std::span<const std::int64_t>* pOriented,
+                                                 std::size_t NumFaces) {
+    auto in_bottom = [&](std::int64_t v) {
+        for (std::int64_t b : rBottom)
+            if (b == v)
+                return true;
+        return false;
+    };
     std::vector<std::int64_t> top;
+    top.reserve(rBottom.size());
     for (std::int64_t b : rBottom) {
-        std::vector<std::int64_t> cand;
-        for (std::int64_t x : adj[b])
-            if (!base.count(x))
-                cand.push_back(x);
-        if (cand.size() != 1)
+        std::int64_t match = -1;
+        bool has_match = false;
+        for (std::size_t fi = 0; fi < NumFaces; ++fi) {
+            const auto f = pOriented[fi];
+            const std::size_t m = f.size();
+            for (std::size_t i = 0; i < m; ++i) {
+                if (f[i] != b)
+                    continue;
+                const std::int64_t nbrs[2] = {f[(i + m - 1) % m], f[(i + 1) % m]};
+                for (std::int64_t x : nbrs) {
+                    if (in_bottom(x))
+                        continue;
+                    if (!has_match) {
+                        match = x;
+                        has_match = true;
+                    } else if (match != x) {
+                        return {};
+                    }
+                }
+            }
+        }
+        if (!has_match)
             return {};
-        top.push_back(cand[0]);
+        top.push_back(match);
     }
     return top;
 }
 
-inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
-    const Face& base = rOriented[0];
-    std::unordered_set<std::int64_t> all;
-    for (const auto& f : rOriented)
-        for (std::int64_t v : f)
-            all.insert(v);
-    for (std::int64_t v : base)
-        all.erase(v);
-    if (all.empty())
+inline std::vector<std::int64_t> match_top(const Face& rBottom,
+                                           const std::vector<Face>& rOriented) {
+    std::array<std::span<const std::int64_t>, 8> spans{};
+    std::vector<std::span<const std::int64_t>> heap_spans;
+    std::span<const std::int64_t>* sp = spans.data();
+    if (rOriented.size() > spans.size()) {
+        heap_spans.resize(rOriented.size());
+        sp = heap_spans.data();
+    }
+    for (std::size_t i = 0; i < rOriented.size(); ++i)
+        sp[i] = rOriented[i];
+    return match_top_spans(rBottom, sp, rOriented.size());
+}
+
+inline Face build_tetra_spans(const std::span<const std::int64_t>* pOriented, std::size_t NumFaces,
+                              const P3& rP) {
+    const auto base = pOriented[0];
+    std::int64_t apex = -1;
+    bool found = false;
+    for (std::size_t fi = 1; fi < NumFaces && !found; ++fi) {
+        for (std::int64_t v : pOriented[fi]) {
+            if (v != base[0] && v != base[1] && v != base[2]) {
+                apex = v;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
         return {};
-    std::int64_t apex = *all.begin();
     Face n = {base[0], base[1], base[2], apex};
     if (detail::triple_product(
             sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
@@ -72197,28 +72260,36 @@ inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
-    Face quad;
-    for (const auto& f : rOriented)
-        if (f.size() == 4) {
-            quad = f;
+inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 4> spans{};
+    for (std::size_t i = 0; i < 4; ++i)
+        spans[i] = rOriented[i];
+    return build_tetra_spans(spans.data(), 4, rP);
+}
+
+inline Face build_pyramid_spans(const std::span<const std::int64_t>* pOriented,
+                                std::size_t NumFaces, const P3& rP) {
+    std::span<const std::int64_t> quad;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 4) {
+            quad = pOriented[fi];
             break;
         }
-    std::unordered_set<std::int64_t> all;
-    for (const auto& f : rOriented)
-        for (std::int64_t v : f)
-            all.insert(v);
-    // Five faces over five nodes are a pyramid only when one of them is the
-    // quadrilateral base and a fifth node is left over for the apex; a face list
-    // that is not (no quad, or every node on the quad) is skipped by the caller
-    // as an empty connectivity, never indexed.
     if (quad.size() != 4)
         return {};
-    for (std::int64_t v : quad)
-        all.erase(v);
-    if (all.empty())
+    std::int64_t apex = -1;
+    bool found = false;
+    for (std::size_t fi = 0; fi < NumFaces && !found; ++fi) {
+        for (std::int64_t v : pOriented[fi]) {
+            if (v != quad[0] && v != quad[1] && v != quad[2] && v != quad[3]) {
+                apex = v;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
         return {};
-    std::int64_t apex = *all.begin();
     Face n = {quad[0], quad[1], quad[2], quad[3], apex};
     if (detail::triple_product(
             sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
@@ -72228,14 +72299,24 @@ inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
-    Face bottom;
-    for (const auto& f : rOriented)
-        if (f.size() == 3) {
-            bottom = f;
+inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 5> spans{};
+    for (std::size_t i = 0; i < 5; ++i)
+        spans[i] = rOriented[i];
+    return build_pyramid_spans(spans.data(), 5, rP);
+}
+
+inline Face build_wedge_spans(const std::span<const std::int64_t>* pOriented, std::size_t NumFaces,
+                              const P3& rP) {
+    std::span<const std::int64_t> bottom;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 3) {
+            bottom = pOriented[fi];
             break;
         }
-    std::vector<std::int64_t> top = match_top(bottom, rOriented);
+    if (bottom.size() != 3)
+        return {};
+    std::vector<std::int64_t> top = match_top_spans(bottom, pOriented, NumFaces);
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], top[0], top[1], top[2]};
@@ -72247,14 +72328,24 @@ inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
-    Face bottom;
-    for (const auto& f : rOriented)
-        if (f.size() == 4) {
-            bottom = f;
+inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 5> spans{};
+    for (std::size_t i = 0; i < 5; ++i)
+        spans[i] = rOriented[i];
+    return build_wedge_spans(spans.data(), 5, rP);
+}
+
+inline Face build_hexahedron_spans(const std::span<const std::int64_t>* pOriented,
+                                   std::size_t NumFaces, const P3& rP) {
+    std::span<const std::int64_t> bottom;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 4) {
+            bottom = pOriented[fi];
             break;
         }
-    std::vector<std::int64_t> top = match_top(bottom, rOriented);
+    if (bottom.size() != 4)
+        return {};
+    std::vector<std::int64_t> top = match_top_spans(bottom, pOriented, NumFaces);
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], bottom[3], top[0], top[1], top[2], top[3]};
@@ -72266,26 +72357,99 @@ inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
+inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 6> spans{};
+    for (std::size_t i = 0; i < 6; ++i)
+        spans[i] = rOriented[i];
+    return build_hexahedron_spans(spans.data(), 6, rP);
+}
+
+inline std::pair<std::string, Face> reconstruct_cell_spans(
+    const std::span<const std::int64_t>* pOriented, std::size_t NumFaces, const P3& rP);
+
+// Classify a cell from spans (zero-copy, zero-alloc for standard cells).
+inline void reconstruct_cell_inline(const std::span<const std::int64_t>* pOriented,
+                                    std::size_t NumFaces, const P3& rP,
+                                    std::array<std::int64_t, 8>& rConn, std::uint8_t& rLen,
+                                    std::string& rType) {
+    rLen = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i) {
+        if (pOriented[i].size() < 3) {
+            rType = "invalid";
+            return;
+        }
+    }
+    const std::size_t np = unique_node_count_spans(pOriented, NumFaces);
+    if (NumFaces == 4 && np == 4) {
+        rType = "tetra";
+        const auto base = pOriented[0];
+        std::int64_t apex = -1;
+        bool found = false;
+        for (std::size_t fi = 1; fi < NumFaces && !found; ++fi) {
+            for (std::int64_t v : pOriented[fi]) {
+                if (v != base[0] && v != base[1] && v != base[2]) {
+                    apex = v;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found)
+            return;
+        rConn[0] = base[0];
+        rConn[1] = base[1];
+        rConn[2] = base[2];
+        rConn[3] = apex;
+        if (detail::triple_product(
+                sub(rP[static_cast<std::size_t>(rConn[1])], rP[static_cast<std::size_t>(rConn[0])]),
+                sub(rP[static_cast<std::size_t>(rConn[2])], rP[static_cast<std::size_t>(rConn[0])]),
+                sub(rP[static_cast<std::size_t>(rConn[3])],
+                    rP[static_cast<std::size_t>(rConn[0])])) < 0) {
+            std::swap(rConn[1], rConn[2]);
+        }
+        rLen = 4;
+        return;
+    }
+    auto [t, c] = reconstruct_cell_spans(pOriented, NumFaces, rP);
+    rType = std::move(t);
+    if (!c.empty() && c.size() <= 8) {
+        rLen = static_cast<std::uint8_t>(c.size());
+        std::copy_n(c.data(), rLen, rConn.data());
+    }
+}
+
+// Classify a cell from spans (zero-copy). Returns {meshio type, connectivity}.
+inline std::pair<std::string, Face> reconstruct_cell_spans(
+    const std::span<const std::int64_t>* pOriented, std::size_t NumFaces, const P3& rP) {
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        if (pOriented[i].size() < 3)
+            return {"invalid", {}};
+    const std::size_t np = unique_node_count_spans(pOriented, NumFaces);
+    if (NumFaces == 4 && np == 4)
+        return {"tetra", build_tetra_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 5 && np == 5)
+        return {"pyramid", build_pyramid_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 5 && np == 6)
+        return {"wedge", build_wedge_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 6 && np == 8)
+        return {"hexahedron", build_hexahedron_spans(pOriented, NumFaces, rP)};
+    return {"polyhedron", {}};
+}
+
 // Classify a cell. Returns {meshio type, connectivity}. For "polyhedron" the
 // connectivity is empty (the caller keeps the oriented faces).
 inline std::pair<std::string, Face> reconstruct_cell(const std::vector<Face>& rOriented,
                                                      const P3& rP) {
-    // A face needs three corners; a malformed list is skipped by the caller
-    // (an empty connectivity), never indexed.
-    for (const auto& f : rOriented)
-        if (f.size() < 3)
-            return {"invalid", {}};
-    std::size_t nf = rOriented.size();
-    std::size_t np = unique_node_count(rOriented);
-    if (nf == 4 && np == 4)
-        return {"tetra", build_tetra(rOriented, rP)};
-    if (nf == 5 && np == 5)
-        return {"pyramid", build_pyramid(rOriented, rP)};
-    if (nf == 5 && np == 6)
-        return {"wedge", build_wedge(rOriented, rP)};
-    if (nf == 6 && np == 8)
-        return {"hexahedron", build_hexahedron(rOriented, rP)};
-    return {"polyhedron", {}};
+    std::array<std::span<const std::int64_t>, 16> spans{};
+    std::vector<std::span<const std::int64_t>> heap_spans;
+    std::span<const std::int64_t>* sp = spans.data();
+    if (rOriented.size() > spans.size()) {
+        heap_spans.resize(rOriented.size());
+        sp = heap_spans.data();
+    }
+    for (std::size_t i = 0; i < rOriented.size(); ++i)
+        sp[i] = rOriented[i];
+    return reconstruct_cell_spans(sp, rOriented.size(), rP);
 }
 
 // Chain a 2-D cell's boundary edges into one ring of point ids, counter-
@@ -73830,6 +73994,7 @@ void op2w_vector_to_local(const Op2wCord& rC, const double* pPoint, const double
 #include <cstring>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -73873,9 +74038,26 @@ struct Zone {
     std::vector<std::int64_t> mIds;
 };
 
+struct FlatFaces {
+    std::vector<std::size_t> mOffsets{0};
+    std::vector<std::int64_t> mNodes;
+    std::size_t NumFaces() const { return mOffsets.size() - 1; }
+    std::span<const std::int64_t> Face(std::size_t i) const {
+        return {mNodes.data() + mOffsets[i], mOffsets[i + 1] - mOffsets[i]};
+    }
+    void Push(std::span<const std::int64_t> rIds) {
+        mNodes.insert(mNodes.end(), rIds.begin(), rIds.end());
+        mOffsets.push_back(mNodes.size());
+    }
+    void Reserve(std::size_t NumFacesHint, std::size_t AvgNodes = 4) {
+        mOffsets.reserve(NumFacesHint + 1);
+        mNodes.reserve(NumFacesHint * AvgNodes);
+    }
+};
+
 struct RawPolyMesh {
     P3 mPoints;
-    std::vector<Face> mFaces;
+    FlatFaces mFaces;
     std::vector<std::int64_t> mOwner;
     std::vector<std::int64_t> mNeighbour;
     std::vector<Patch> mBoundary;
@@ -89240,10 +89422,11 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
 // ===== end src/cpp/src/detail/abaqus_types.cpp =====
 // ===== begin src/cpp/src/detail/ansys_model.cpp =====
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -89312,76 +89495,85 @@ namespace {
 
 struct AmodShape {
     const char* mType = nullptr;
-    std::vector<int> mSlots;
+    std::span<const int> mSlots;
 };
 
 // Slot maps of the degenerate forms, from the ANSYS brick numbering (corners
 // I..P = 0..7; mid-edges Q R S T = 8..11 on IJ JK KL LI, U V W X = 12..15 on MN
 // NO OP PM, Y Z A B = 16..19 on IM JN KO LP) into meshio++'s (VTK) orders.
 AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& rNodes) {
+    static constexpr std::array<int, 1> kS0{0};
+    static constexpr std::array<int, 2> kS01{0, 1};
+    static constexpr std::array<int, 3> kS012{0, 1, 2};
+    static constexpr std::array<int, 4> kS0123{0, 1, 2, 3};
+    static constexpr std::array<int, 4> kS0124{0, 1, 2, 4};
+    static constexpr std::array<int, 5> kS01234{0, 1, 2, 3, 4};
+    static constexpr std::array<int, 6> kS012345{0, 1, 2, 3, 4, 5};
+    static constexpr std::array<int, 6> kSTri6Degen{0, 1, 2, 4, 5, 7};
+    static constexpr std::array<int, 6> kSWedge{0, 1, 2, 4, 5, 6};
+    static constexpr std::array<int, 8> kS0to7{0, 1, 2, 3, 4, 5, 6, 7};
+    static constexpr std::array<int, 10> kS0to9{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    static constexpr std::array<int, 10> kSTet10Degen{0, 1, 2, 4, 8, 9, 11, 16, 17, 18};
+    static constexpr std::array<int, 13> kSPyr13{0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19};
+    static constexpr std::array<int, 15> kSWedge15{0,  1,  2,  4,  5,  6,  8, 9,
+                                                   11, 12, 13, 15, 16, 17, 18};
+    static constexpr std::array<int, 20> kSHex20{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+
     const std::size_t n = rNodes.size();
     const auto at = [&](std::size_t k) { return k < n ? rNodes[k] : 0; };
-    const auto slots = [](std::initializer_list<int> l) { return std::vector<int>(l); };
     switch (Category) {
         case AnsysCategory::Point:
             if (n >= 1)
-                return {"vertex", slots({0})};
+                return {"vertex", kS0};
             break;
         case AnsysCategory::Line:
             if (n >= 3 && at(2) > 0)
-                return {"line3", slots({0, 1, 2})};
+                return {"line3", kS012};
             if (n >= 2)
-                return {"line", slots({0, 1})};
+                return {"line", kS01};
             break;
         case AnsysCategory::LinearLine:
             if (n >= 2)
-                return {"line", slots({0, 1})};
+                return {"line", kS01};
             break;
         case AnsysCategory::Shell:
             if (n == 3)
-                return {"triangle", slots({0, 1, 2})};
+                return {"triangle", kS012};
             if (n == 6)
-                return {"triangle6", slots({0, 1, 2, 3, 4, 5})};
+                return {"triangle6", kS012345};
             if (n > 5) {  // 8-node (5 is a quad plus an orientation node); absent
                           // trailing midsides are missing ones
                 if (at(2) == at(3))
-                    return {"triangle6", slots({0, 1, 2, 4, 5, 7})};
+                    return {"triangle6", kSTri6Degen};
                 if (at(6) == at(7))  // e.g. a linear contact face with no midsides
-                    return {"quad", slots({0, 1, 2, 3})};
-                return {"quad8", slots({0, 1, 2, 3, 4, 5, 6, 7})};
+                    return {"quad", kS0123};
+                return {"quad8", kS0to7};
             }
             if (n >= 4) {
                 if (at(2) == at(3))
-                    return {"triangle", slots({0, 1, 2})};
-                return {"quad", slots({0, 1, 2, 3})};
+                    return {"triangle", kS012};
+                return {"quad", kS0123};
             }
             break;
         case AnsysCategory::Tet:
             if (n > 4)
-                return {"tetra10", slots({0, 1, 2, 3, 4, 5, 6, 7, 8, 9})};
+                return {"tetra10", kS0to9};
             if (n >= 4)
-                return {"tetra", slots({0, 1, 2, 3})};
+                return {"tetra", kS0123};
             break;
         case AnsysCategory::Brick: {
             if (n < 8)
                 break;
             const bool quad = n > 8;
             if (at(6) != at(7))  // hexahedron
-                return quad ? AmodShape{"hexahedron20",
-                                        slots({0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
-                                               10, 11, 12, 13, 14, 15, 16, 17, 18, 19})}
-                            : AmodShape{"hexahedron", slots({0, 1, 2, 3, 4, 5, 6, 7})};
+                return quad ? AmodShape{"hexahedron20", kSHex20} : AmodShape{"hexahedron", kS0to7};
             if (at(5) != at(6))  // wedge: K == L, O == P
-                return quad ? AmodShape{"wedge15",
-                                        slots({0, 1, 2, 4, 5, 6, 8, 9, 11, 12, 13, 15, 16, 17, 18})}
-                            : AmodShape{"wedge", slots({0, 1, 2, 4, 5, 6})};
+                return quad ? AmodShape{"wedge15", kSWedge15} : AmodShape{"wedge", kSWedge};
             if (at(2) != at(3))  // pyramid: M == N == O == P
-                return quad ? AmodShape{"pyramid13",
-                                        slots({0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19})}
-                            : AmodShape{"pyramid", slots({0, 1, 2, 3, 4})};
+                return quad ? AmodShape{"pyramid13", kSPyr13} : AmodShape{"pyramid", kS01234};
             // tetrahedron: K == L, M == N == O == P
-            return quad ? AmodShape{"tetra10", slots({0, 1, 2, 4, 8, 9, 11, 16, 17, 18})}
-                        : AmodShape{"tetra", slots({0, 1, 2, 4})};
+            return quad ? AmodShape{"tetra10", kSTet10Degen} : AmodShape{"tetra", kS0124};
         }
         case AnsysCategory::Skip:
             break;
@@ -89391,22 +89583,42 @@ AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& 
 
 // Corner pairs of each mid-edge slot of a meshio++ type (for missing midside
 // nodes, written as node 0), indexed by position in the type's node list.
-std::vector<std::pair<int, int>> amod_midside_edges(std::string_view Type) {
+std::span<const std::pair<int, int>> amod_midside_edges(std::string_view Type) {
+    static constexpr std::array<std::pair<int, int>, 1> kLine3{{{0, 1}}};
+    static constexpr std::array<std::pair<int, int>, 3> kTri6{{{0, 1}, {1, 2}, {2, 0}}};
+    static constexpr std::array<std::pair<int, int>, 4> kQuad8{{{0, 1}, {1, 2}, {2, 3}, {3, 0}}};
+    static constexpr std::array<std::pair<int, int>, 6> kTet10{
+        {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}};
+    static constexpr std::array<std::pair<int, int>, 8> kPyr13{
+        {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}}};
+    static constexpr std::array<std::pair<int, int>, 9> kWedge15{
+        {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}}};
+    static constexpr std::array<std::pair<int, int>, 12> kHex20{{{0, 1},
+                                                                 {1, 2},
+                                                                 {2, 3},
+                                                                 {3, 0},
+                                                                 {4, 5},
+                                                                 {5, 6},
+                                                                 {6, 7},
+                                                                 {7, 4},
+                                                                 {0, 4},
+                                                                 {1, 5},
+                                                                 {2, 6},
+                                                                 {3, 7}}};
     if (Type == "line3")
-        return {{0, 1}};
+        return kLine3;
     if (Type == "triangle6")
-        return {{0, 1}, {1, 2}, {2, 0}};
+        return kTri6;
     if (Type == "quad8")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+        return kQuad8;
     if (Type == "tetra10")
-        return {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
+        return kTet10;
     if (Type == "pyramid13")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
+        return kPyr13;
     if (Type == "wedge15")
-        return {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}};
+        return kWedge15;
     if (Type == "hexahedron20")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        return kHex20;
     return {};
 }
 
@@ -89452,8 +89664,23 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     };
     std::vector<Block> blocks;
     std::map<std::string, std::size_t> block_of;
-    std::unordered_map<std::int64_t, std::pair<std::size_t, std::size_t>> element_loc;
+    bool has_cell_components = false;
+    for (const AnsysComponent& c : rModel.mComponents) {
+        if (!c.mNodes) {
+            has_cell_components = true;
+            break;
+        }
+    }
+    struct ElLoc {
+        std::int64_t mId;
+        std::size_t mBlock;
+        std::size_t mRow;
+    };
+    std::vector<ElLoc> element_loc;
+    if (has_cell_components)
+        element_loc.reserve(rModel.mElements.size());
     std::map<int, std::size_t> skipped;  // routine -> count
+    std::vector<std::int64_t> row;
 
     for (std::size_t pos = 0; pos < rModel.mElements.size(); ++pos) {
         const AnsysElement& e = rModel.mElements[pos];
@@ -89495,7 +89722,7 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         Block& b = blocks[it->second];
         const std::size_t corners = amod_num_corners(shape.mType);
         const auto edges = amod_midside_edges(shape.mType);
-        std::vector<std::int64_t> row;
+        row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
             const auto k = static_cast<std::size_t>(slot);
@@ -89525,15 +89752,21 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             }
             row[k] = mit->second;
         }
-        element_loc[e.mId] = {it->second, b.Rows()};
+        if (has_cell_components)
+            element_loc.push_back({e.mId, it->second, b.Rows()});
         rCells[pos] = AnsysCellLocation{static_cast<std::int64_t>(it->second),
-                                        static_cast<std::int64_t>(b.Rows()), shape.mSlots};
+                                        static_cast<std::int64_t>(b.Rows()),
+                                        std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
         b.mConn.insert(b.mConn.end(), row.begin(), row.end());
         b.mRoutine.push_back(routine);
         b.mSlot.push_back(e.mSlot);
         b.mMat.push_back(e.mMat);
         b.mReal.push_back(e.mReal);
         b.mSecnum.push_back(e.mSecnum);
+    }
+    if (has_cell_components) {
+        std::stable_sort(element_loc.begin(), element_loc.end(),
+                         [](const ElLoc& rA, const ElLoc& rB) { return rA.mId < rB.mId; });
     }
     for (const auto& [routine, count] : skipped)
         log::warn("{}: {} element(s) of type {} skipped (no meshio++ cell type)", Label, count,
@@ -89585,12 +89818,18 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             rInfo.mPointSets[c.mName] = entries;
         } else {
             std::vector<std::vector<std::int64_t>> per(blocks.size());
-            for (std::int64_t id : c.mIds)
-                if (const auto it = element_loc.find(id); it != element_loc.end()) {
-                    per[it->second.first].push_back(static_cast<std::int64_t>(it->second.second));
-                    entries.push_back(bases[it->second.first] +
-                                      static_cast<std::int64_t>(it->second.second));
+            for (std::int64_t id : c.mIds) {
+                auto it = std::lower_bound(
+                    element_loc.begin(), element_loc.end(), id,
+                    [](const ElLoc& rE, std::int64_t Key) { return rE.mId < Key; });
+                if (it != element_loc.end() && it->mId == id) {
+                    // Keep the last entry if duplicate element id (matching unordered_map).
+                    while (it + 1 != element_loc.end() && (it + 1)->mId == id)
+                        ++it;
+                    per[it->mBlock].push_back(static_cast<std::int64_t>(it->mRow));
+                    entries.push_back(bases[it->mBlock] + static_cast<std::int64_t>(it->mRow));
                 }
+            }
             rInfo.mCellSets[c.mName] = per;
         }
         mesh.AddRegion(Region(c.mName, c.mNodes ? RegionKind::Point : RegionKind::Cell, -1, -1,
@@ -89752,6 +89991,7 @@ struct BccoTet {
     BccoPoint mV[4];
     BccVertexType mType[4];
     std::uint8_t mShape = 0;
+    std::int64_t mLeaf = 0;
 };
 
 // The exact orientation of four integer points: the sign of
@@ -89832,16 +90072,25 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
     };
     const auto faces = linear_octree_directions(OctreeAdjacency::Face);
 
-    // Every leaf's tetrahedra, in a fixed order.
-    std::vector<std::vector<BccoTet>> per_leaf(n);
-    parallel_for(
-        n,
-        [&](std::size_t i) {
-            std::vector<BccoTet>& out = per_leaf[i];
+    // Every leaf's tetrahedra, in a fixed order (chunked to avoid per-leaf vectors).
+    const std::size_t nchunks = std::min<std::size_t>(n, 64);
+    const std::size_t chunk_sz = nchunks ? (n + nchunks - 1) / nchunks : 0;
+    std::vector<std::vector<BccoTet>> per_chunk(nchunks);
+    parallel_for(nchunks, [&](std::size_t chunk_i) {
+        const std::size_t b_idx = chunk_i * chunk_sz;
+        if (b_idx >= n)
+            return;
+        const std::size_t e_idx = std::min(n, b_idx + chunk_sz);
+        std::vector<BccoTet>& out = per_chunk[chunk_i];
+        out.reserve((e_idx - b_idx) * 12);
+        std::vector<std::int64_t> nb;
+        std::vector<std::pair<BccoPoint, BccoPoint>> seg;
+        std::vector<std::uint8_t> cut;
+        for (std::size_t i = b_idx; i < e_idx; ++i) {
+            const std::size_t leaf_start = out.size();
             const auto lo = rTree.Lo(i);
             const std::int64_t s = rTree.Span(i);  // finest units
             const BccoPoint centre{2 * lo[0] + s, 2 * lo[1] + s, 2 * lo[2] + s};
-            std::vector<std::int64_t> nb;
             for (const auto& d : faces) {
                 const std::size_t k = d[0] ? 0 : (d[1] ? 1 : 2);
                 const int sg = d[0] + d[1] + d[2];
@@ -89858,9 +90107,9 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                 // The boundary of a square [u0, u0 + w] x [v0, v0 + w] on the
                 // face, as segments, each cut at its midpoint when a corner
                 // lies there; `Cut` receives whether it was.
-                auto loop = [&](std::int64_t U0, std::int64_t V0, std::int64_t W,
-                                std::vector<std::pair<BccoPoint, BccoPoint>>& rSeg,
-                                std::vector<std::uint8_t>& rCut) {
+                auto loop = [&](std::int64_t U0, std::int64_t V0, std::int64_t W) {
+                    seg.clear();
+                    cut.clear();
                     const BccoPoint q[4] = {at(U0, V0), at(U0 + W, V0), at(U0 + W, V0 + W),
                                             at(U0, V0 + W)};
                     for (std::size_t e = 0; e < 4; ++e) {
@@ -89880,13 +90129,13 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                                 throw std::logic_error(
                                     "meshio++: bcc_octree_lattice: the tree is not 2:1-balanced "
                                     "across edges");
-                            rSeg.emplace_back(a, m);
-                            rSeg.emplace_back(m, b);
-                            rCut.push_back(1);
-                            rCut.push_back(1);
+                            seg.emplace_back(a, m);
+                            seg.emplace_back(m, b);
+                            cut.push_back(1);
+                            cut.push_back(1);
                         } else {
-                            rSeg.emplace_back(a, b);
-                            rCut.push_back(0);
+                            seg.emplace_back(a, b);
+                            cut.push_back(0);
                         }
                     }
                 };
@@ -89899,9 +90148,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                         continue;
                     BccoPoint other = centre;
                     other[k] += 2 * s;
-                    std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                    std::vector<std::uint8_t> cut;
-                    loop(u0, v0, w, seg, cut);
+                    loop(u0, v0, w);
                     for (std::size_t e = 0; e < seg.size(); ++e)
                         bcco_emit(out, centre, BccVertexType::Centre, other, BccVertexType::Centre,
                                   seg[e].first, seg[e].second, cut[e] ? 2 : 1);
@@ -89910,9 +90157,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                 if (nb.size() <= 1) {
                     // The domain boundary, or a coarser leaf across: one portion.
                     BccoPoint q = at(u0 + s, v0 + s);
-                    std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                    std::vector<std::uint8_t> cut;
-                    loop(u0, v0, w, seg, cut);
+                    loop(u0, v0, w);
                     for (std::size_t e = 0; e < seg.size(); ++e)
                         bcco_emit(out, centre, BccVertexType::Centre, q, BccVertexType::FaceCentre,
                                   seg[e].first, seg[e].second, cut[e] ? 4 : 3);
@@ -89927,9 +90172,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                     for (std::int64_t qu = 0; qu < 2; ++qu) {
                         const std::int64_t a0 = u0 + qu * h, b0 = v0 + qv * h;
                         const BccoPoint q = at(a0 + h / 2, b0 + h / 2);
-                        std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                        std::vector<std::uint8_t> cut;
-                        loop(a0, b0, h, seg, cut);
+                        loop(a0, b0, h);
                         for (std::size_t e = 0; e < seg.size(); ++e) {
                             if (cut[e])
                                 throw std::logic_error(
@@ -89945,26 +90188,29 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                         }
                     }
             }
-        },
-        16);
+            for (std::size_t ti = leaf_start; ti < out.size(); ++ti)
+                out[ti].mLeaf = static_cast<std::int64_t>(i);
+        }
+    });
 
     // Count, check the budget, then number the vertices by key.
-    std::vector<std::int64_t> count(n), offset(n);
-    for (std::size_t i = 0; i < n; ++i)
-        count[i] = static_cast<std::int64_t>(per_leaf[i].size());
+    std::vector<std::int64_t> count(nchunks), offset(nchunks);
+    for (std::size_t c = 0; c < nchunks; ++c)
+        count[c] = static_cast<std::int64_t>(per_chunk[c].size());
     const std::int64_t total =
-        parallel_exclusive_scan(count.data(), n, offset.data(), std::int64_t{0});
+        parallel_exclusive_scan(count.data(), nchunks, offset.data(), std::int64_t{0});
     if (MaxTets > 0 && total > MaxTets)
         throw std::invalid_argument("meshio++: octree_mesh: the lattice would have " +
                                     std::to_string(total) + " tetrahedra, more than max_tets (" +
                                     std::to_string(MaxTets) + ")");
     std::vector<std::pair<std::uint64_t, std::uint8_t>> keys(static_cast<std::size_t>(total) * 4);
-    parallel_for(n, [&](std::size_t i) {
-        const auto at = static_cast<std::size_t>(offset[i]) * 4;
-        for (std::size_t t = 0; t < per_leaf[i].size(); ++t)
-            for (std::size_t c = 0; c < 4; ++c)
-                keys[at + t * 4 + c] = {bcco_key(per_leaf[i][t].mV[c]),
-                                        static_cast<std::uint8_t>(per_leaf[i][t].mType[c])};
+    parallel_for(nchunks, [&](std::size_t c) {
+        const auto at = static_cast<std::size_t>(offset[c]) * 4;
+        const auto& chunk = per_chunk[c];
+        for (std::size_t t = 0; t < chunk.size(); ++t)
+            for (std::size_t k = 0; k < 4; ++k)
+                keys[at + t * 4 + k] = {bcco_key(chunk[t].mV[k]),
+                                        static_cast<std::uint8_t>(chunk[t].mType[k])};
     });
     std::vector<std::pair<std::uint64_t, std::uint8_t>> unique_keys = keys;
     parallel_sort(unique_keys.begin(), unique_keys.end());
@@ -89982,20 +90228,23 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
         out.mType[p] = static_cast<BccVertexType>(unique_keys[p].second);
         out.mIjk2[p] = linoct_decode(unique_keys[p].first);
     }
+    std::vector<std::pair<std::uint64_t, std::uint8_t>>().swap(unique_keys);
     out.mTets.resize(static_cast<std::size_t>(total));
     out.mShape.resize(static_cast<std::size_t>(total));
     out.mLeaf.resize(static_cast<std::size_t>(total));
-    parallel_for(n, [&](std::size_t i) {
-        const auto at = static_cast<std::size_t>(offset[i]);
-        for (std::size_t t = 0; t < per_leaf[i].size(); ++t) {
+    parallel_for(nchunks, [&](std::size_t ch) {
+        const auto at = static_cast<std::size_t>(offset[ch]);
+        auto& chunk = per_chunk[ch];
+        for (std::size_t t = 0; t < chunk.size(); ++t) {
             for (std::size_t c = 0; c < 4; ++c)
                 out.mTets[at + t][c] =
                     static_cast<std::int64_t>(std::lower_bound(out.mKey.begin(), out.mKey.end(),
                                                                keys[(at + t) * 4 + c].first) -
                                               out.mKey.begin());
-            out.mShape[at + t] = per_leaf[i][t].mShape;
-            out.mLeaf[at + t] = static_cast<std::int64_t>(i);
+            out.mShape[at + t] = chunk[t].mShape;
+            out.mLeaf[at + t] = chunk[t].mLeaf;
         }
+        std::vector<BccoTet>().swap(chunk);
     });
     return out;
 }
@@ -128396,21 +128645,21 @@ bool rst_top_left(std::int64_t Dx, std::int64_t Dy) {
 }
 
 struct RstTri {
-    std::int64_t mX[3];
-    std::int64_t mY[3];
+    std::int32_t mX[3];
+    std::int32_t mY[3];
     double mZ[3];
     double mI[3];
     std::int64_t mArea = 0;
-    std::int64_t mBias[3];  // 0 on a top-left edge, -1 otherwise
-    std::int64_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
-    RstColor mColor;
     std::int64_t mId = -1;
+    std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
+    RstColor mColor;
+    std::int8_t mBias[3]{};  // 0 on a top-left edge, -1 otherwise
 };
 
 struct RstSeg {
     double mAx, mAy, mAz, mBx, mBy, mBz;
     std::int64_t mSteps = 1;
-    std::int64_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
+    std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
 };
 
 // Edge k of a triangle runs from corner k+1 to corner k+2; its function is
@@ -128421,13 +128670,14 @@ void rst_prepare_tri(const RasterScene& rScene, const RasterTri& rTri, int Width
     double intensity[3] = {rTri.mIntensity[0], rTri.mIntensity[1], rTri.mIntensity[2]};
     for (int k = 0; k < 3; ++k) {
         const RasterVertex& p = rScene.mVertices[static_cast<std::size_t>(v[k])];
-        rOut.mX[k] = rst_fixed(p.mX);
-        rOut.mY[k] = rst_fixed(p.mY);
+        rOut.mX[k] = static_cast<std::int32_t>(rst_fixed(p.mX));
+        rOut.mY[k] = static_cast<std::int32_t>(rst_fixed(p.mY));
         rOut.mZ[k] = p.mDepth;
         rOut.mI[k] = intensity[k];
     }
-    std::int64_t area = (rOut.mX[1] - rOut.mX[0]) * (rOut.mY[2] - rOut.mY[0]) -
-                        (rOut.mY[1] - rOut.mY[0]) * (rOut.mX[2] - rOut.mX[0]);
+    std::int64_t area =
+        static_cast<std::int64_t>(rOut.mX[1] - rOut.mX[0]) * (rOut.mY[2] - rOut.mY[0]) -
+        static_cast<std::int64_t>(rOut.mY[1] - rOut.mY[0]) * (rOut.mX[2] - rOut.mX[0]);
     if (area == 0)
         return;  // degenerate: covers nothing
     if (area < 0) {
@@ -128441,16 +128691,17 @@ void rst_prepare_tri(const RasterScene& rScene, const RasterTri& rTri, int Width
     for (int k = 0; k < 3; ++k) {
         const int a = (k + 1) % 3;
         const int b = (k + 2) % 3;
-        rOut.mBias[k] = rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : -1;
+        rOut.mBias[k] = static_cast<std::int8_t>(
+            rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : -1);
     }
     const std::int64_t min_x = std::min({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
     const std::int64_t max_x = std::max({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
     const std::int64_t min_y = std::min({rOut.mY[0], rOut.mY[1], rOut.mY[2]});
     const std::int64_t max_y = std::max({rOut.mY[0], rOut.mY[1], rOut.mY[2]});
-    rOut.mPx0 = std::max<std::int64_t>(rst_first_px(min_x), 0);
-    rOut.mPx1 = std::min<std::int64_t>(rst_last_px(max_x), Width - 1);
-    rOut.mPy0 = std::max<std::int64_t>(rst_first_px(min_y), 0);
-    rOut.mPy1 = std::min<std::int64_t>(rst_last_px(max_y), Height - 1);
+    rOut.mPx0 = static_cast<std::int32_t>(std::max<std::int64_t>(rst_first_px(min_x), 0));
+    rOut.mPx1 = static_cast<std::int32_t>(std::min<std::int64_t>(rst_last_px(max_x), Width - 1));
+    rOut.mPy0 = static_cast<std::int32_t>(std::max<std::int64_t>(rst_first_px(min_y), 0));
+    rOut.mPy1 = static_cast<std::int32_t>(std::min<std::int64_t>(rst_last_px(max_y), Height - 1));
     rOut.mColor = rTri.mColor;
     rOut.mId = rTri.mId;
 }
@@ -128474,14 +128725,14 @@ void rst_prepare_seg(const RasterScene& rScene, const RasterLine& rLine, int Wid
     const double span = std::max(std::fabs(rOut.mBx - rOut.mAx), std::fabs(rOut.mBy - rOut.mAy));
     rOut.mSteps = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(span)));
     const std::int64_t w = rScene.mLineWidth;
-    rOut.mPx0 = std::max<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::min(rOut.mAx, rOut.mBx))) - w, 0);
-    rOut.mPx1 = std::min<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::max(rOut.mAx, rOut.mBx))) + w, Width - 1);
-    rOut.mPy0 = std::max<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::min(rOut.mAy, rOut.mBy))) - w, 0);
-    rOut.mPy1 = std::min<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::max(rOut.mAy, rOut.mBy))) + w, Height - 1);
+    rOut.mPx0 = static_cast<std::int32_t>(std::max<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::min(rOut.mAx, rOut.mBx))) - w, 0));
+    rOut.mPx1 = static_cast<std::int32_t>(std::min<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::max(rOut.mAx, rOut.mBx))) + w, Width - 1));
+    rOut.mPy0 = static_cast<std::int32_t>(std::max<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::min(rOut.mAy, rOut.mBy))) - w, 0));
+    rOut.mPy1 = static_cast<std::int32_t>(std::min<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::max(rOut.mAy, rOut.mBy))) + w, Height - 1));
 }
 
 struct RstTile {
@@ -128504,38 +128755,48 @@ struct RstSurface {
 };
 
 void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
-    const std::int64_t px0 = std::max(rT.mPx0, rTile.mX0);
-    const std::int64_t px1 = std::min(rT.mPx1, rTile.mX1);
-    const std::int64_t py0 = std::max(rT.mPy0, rTile.mY0);
-    const std::int64_t py1 = std::min(rT.mPy1, rTile.mY1);
+    const std::int64_t px0 = std::max<std::int64_t>(rT.mPx0, rTile.mX0);
+    const std::int64_t px1 = std::min<std::int64_t>(rT.mPx1, rTile.mX1);
+    const std::int64_t py0 = std::max<std::int64_t>(rT.mPy0, rTile.mY0);
+    const std::int64_t py1 = std::min<std::int64_t>(rT.mPy1, rTile.mY1);
     if (px0 > px1 || py0 > py1)
         return;
-    std::int64_t dx[3], dy[3];
-    for (int k = 0; k < 3; ++k) {
-        const int a = (k + 1) % 3;
-        const int b = (k + 2) % 3;
-        dx[k] = rT.mX[b] - rT.mX[a];
-        dy[k] = rT.mY[b] - rT.mY[a];
-    }
+    const std::int64_t dx0 = rT.mX[2] - rT.mX[1];
+    const std::int64_t dy0 = rT.mY[2] - rT.mY[1];
+    const std::int64_t dx1 = rT.mX[0] - rT.mX[2];
+    const std::int64_t dy1 = rT.mY[0] - rT.mY[2];
+    const std::int64_t dx2 = rT.mX[1] - rT.mX[0];
+    const std::int64_t dy2 = rT.mY[1] - rT.mY[0];
+    const std::int64_t step_x0 = dy0 * kRstOne;
+    const std::int64_t step_x1 = dy1 * kRstOne;
+    const std::int64_t step_x2 = dy2 * kRstOne;
+    const std::int64_t step_y0 = dx0 * kRstOne;
+    const std::int64_t step_y1 = dx1 * kRstOne;
+    const std::int64_t step_y2 = dx2 * kRstOne;
+    const std::int64_t b0 = rT.mBias[0];
+    const std::int64_t b1 = rT.mBias[1];
+    const std::int64_t b2 = rT.mBias[2];
     const double area = static_cast<double>(rT.mArea);
     const std::int64_t start_x = px0 * kRstOne + kRstHalf;
+    const std::int64_t start_y = py0 * kRstOne + kRstHalf;
+    std::int64_t row_e0 = dx0 * (start_y - rT.mY[1]) - dy0 * (start_x - rT.mX[1]);
+    std::int64_t row_e1 = dx1 * (start_y - rT.mY[2]) - dy1 * (start_x - rT.mX[2]);
+    std::int64_t row_e2 = dx2 * (start_y - rT.mY[0]) - dy2 * (start_x - rT.mX[0]);
+    std::size_t row_base =
+        static_cast<std::size_t>(py0 - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
     for (std::int64_t py = py0; py <= py1; ++py) {
-        const std::int64_t sy = py * kRstOne + kRstHalf;
-        // Row start minus the origin column: the index of pixel (px, py) is row_base + px.
-        const std::size_t row_base =
-            static_cast<std::size_t>(py - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
-        std::int64_t e[3];
-        for (int k = 0; k < 3; ++k) {
-            const int a = (k + 1) % 3;
-            e[k] = dx[k] * (sy - rT.mY[a]) - dy[k] * (start_x - rT.mX[a]);
-        }
+        std::int64_t e0 = row_e0;
+        std::int64_t e1 = row_e1;
+        std::int64_t e2 = row_e2;
+        bool entered = false;
         for (std::int64_t px = px0; px <= px1; ++px) {
-            if (e[0] + rT.mBias[0] >= 0 && e[1] + rT.mBias[1] >= 0 && e[2] + rT.mBias[2] >= 0) {
-                const double w0 = static_cast<double>(e[0]);
-                const double w1 = static_cast<double>(e[1]);
-                const double w2 = static_cast<double>(e[2]);
-                const double z = (w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area;
-                const float zf = static_cast<float>(z);
+            if (((e0 + b0) | (e1 + b1) | (e2 + b2)) >= 0) {
+                entered = true;
+                const double w0 = static_cast<double>(e0);
+                const double w1 = static_cast<double>(e1);
+                const double w2 = static_cast<double>(e2);
+                const float zf =
+                    static_cast<float>((w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area);
                 const std::size_t idx = row_base + static_cast<std::size_t>(px);
                 if (zf > rOut.mDepth[idx]) {
                     const double i = (w0 * rT.mI[0] + w1 * rT.mI[1] + w2 * rT.mI[2]) / area;
@@ -128547,10 +128808,17 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
                     pc[3] = rT.mColor[3];
                     rOut.mIds[idx] = rT.mId;
                 }
+            } else if (entered) {
+                break;
             }
-            for (int k = 0; k < 3; ++k)
-                e[k] -= dy[k] * kRstOne;
+            e0 -= step_x0;
+            e1 -= step_x1;
+            e2 -= step_x2;
         }
+        row_e0 += step_y0;
+        row_e1 += step_y1;
+        row_e2 += step_y2;
+        row_base += rOut.mW;
     }
 }
 
@@ -128568,8 +128836,8 @@ void rst_plot(std::int64_t Px, std::int64_t Py, float Z, const RstColor& rColor,
 
 void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& rScene,
                   const RstTile& rTile, RstSurface& rOut) {
-    if (std::max(rS.mPx0, rTile.mX0) > std::min(rS.mPx1, rTile.mX1) ||
-        std::max(rS.mPy0, rTile.mY0) > std::min(rS.mPy1, rTile.mY1))
+    if (std::max<std::int64_t>(rS.mPx0, rTile.mX0) > std::min<std::int64_t>(rS.mPx1, rTile.mX1) ||
+        std::max<std::int64_t>(rS.mPy0, rTile.mY0) > std::min<std::int64_t>(rS.mPy1, rTile.mY1))
         return;
     const std::int64_t w = rScene.mLineWidth;
     // Restrict the steps to the part of the segment near this tile (Liang-Barsky
@@ -128641,15 +128909,38 @@ void rst_draw_point(const RasterPoint& rPoint, const RasterScene& rScene, const 
     }
 }
 
-// Append every primitive whose pixel range overlaps a tile to that tile's list,
-// in primitive order.
-void rst_bin(std::int64_t Px0, std::int64_t Px1, std::int64_t Py0, std::int64_t Py1,
-             std::size_t Index, std::int64_t TilesX, std::vector<std::vector<std::size_t>>& rBins) {
-    if (Px0 > Px1 || Py0 > Py1)
-        return;
-    for (std::int64_t ty = Py0 / kRasterTile; ty <= Py1 / kRasterTile; ++ty)
-        for (std::int64_t tx = Px0 / kRasterTile; tx <= Px1 / kRasterTile; ++tx)
-            rBins[static_cast<std::size_t>(ty * TilesX + tx)].push_back(Index);
+struct RstCsrBins {
+    std::vector<std::uint32_t> mOffsets;
+    std::vector<std::uint32_t> mItems;
+};
+
+template <class TFn>
+void rst_build_csr_bins(std::size_t NumTiles, std::size_t NumPrims, std::int64_t TilesX,
+                        TFn&& rRange, RstCsrBins& rOut) {
+    rOut.mOffsets.assign(NumTiles + 1, 0);
+    for (std::size_t i = 0; i < NumPrims; ++i) {
+        std::int64_t px0 = 0, px1 = -1, py0 = 0, py1 = -1;
+        if (!rRange(i, px0, px1, py0, py1) || px0 > px1 || py0 > py1)
+            continue;
+        for (std::int64_t ty = py0 / kRasterTile; ty <= py1 / kRasterTile; ++ty)
+            for (std::int64_t tx = px0 / kRasterTile; tx <= px1 / kRasterTile; ++tx)
+                ++rOut.mOffsets[static_cast<std::size_t>(ty * TilesX + tx) + 1];
+    }
+    for (std::size_t t = 0; t < NumTiles; ++t)
+        rOut.mOffsets[t + 1] += rOut.mOffsets[t];
+    rOut.mItems.resize(rOut.mOffsets[NumTiles]);
+    std::vector<std::uint32_t> cursor(rOut.mOffsets.begin(), rOut.mOffsets.begin() + NumTiles);
+    for (std::size_t i = 0; i < NumPrims; ++i) {
+        std::int64_t px0 = 0, px1 = -1, py0 = 0, py1 = -1;
+        if (!rRange(i, px0, px1, py0, py1) || px0 > px1 || py0 > py1)
+            continue;
+        const auto u = static_cast<std::uint32_t>(i);
+        for (std::int64_t ty = py0 / kRasterTile; ty <= py1 / kRasterTile; ++ty)
+            for (std::int64_t tx = px0 / kRasterTile; tx <= px1 / kRasterTile; ++tx) {
+                const std::size_t tile = static_cast<std::size_t>(ty * TilesX + tx);
+                rOut.mItems[cursor[tile]++] = u;
+            }
+    }
 }
 
 // Fill @p N RGBA pixels with @p rColor (one 4-byte store per pixel).
@@ -128667,7 +128958,7 @@ struct RstPrepared {
     std::vector<RstSeg> mSegs;
     std::int64_t mTilesX = 0;
     std::int64_t mTilesY = 0;
-    std::vector<std::vector<std::size_t>> mTriBins, mSegBins, mPtBins;
+    RstCsrBins mTriBins, mSegBins, mPtBins;
 };
 
 void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrepared& rOut) {
@@ -128683,31 +128974,50 @@ void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrep
     rOut.mTilesX = (Width + kRasterTile - 1) / kRasterTile;
     rOut.mTilesY = (Height + kRasterTile - 1) / kRasterTile;
     const std::size_t num_tiles = static_cast<std::size_t>(rOut.mTilesX * rOut.mTilesY);
-    rOut.mTriBins.assign(num_tiles, {});
-    rOut.mSegBins.assign(num_tiles, {});
-    rOut.mPtBins.assign(num_tiles, {});
-    for (std::size_t i = 0; i < rOut.mTris.size(); ++i) {
-        const RstTri& t = rOut.mTris[i];
-        if (t.mArea > 0)
-            rst_bin(t.mPx0, t.mPx1, t.mPy0, t.mPy1, i, rOut.mTilesX, rOut.mTriBins);
-    }
-    for (std::size_t i = 0; i < rOut.mSegs.size(); ++i) {
-        const RstSeg& g = rOut.mSegs[i];
-        rst_bin(g.mPx0, g.mPx1, g.mPy0, g.mPy1, i, rOut.mTilesX, rOut.mSegBins);
-    }
+    rst_build_csr_bins(
+        num_tiles, rOut.mTris.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RstTri& t = rOut.mTris[i];
+            if (t.mArea <= 0)
+                return false;
+            px0 = t.mPx0;
+            px1 = t.mPx1;
+            py0 = t.mPy0;
+            py1 = t.mPy1;
+            return true;
+        },
+        rOut.mTriBins);
+    rst_build_csr_bins(
+        num_tiles, rOut.mSegs.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RstSeg& g = rOut.mSegs[i];
+            px0 = g.mPx0;
+            px1 = g.mPx1;
+            py0 = g.mPy0;
+            py1 = g.mPy1;
+            return true;
+        },
+        rOut.mSegBins);
     const double r = rScene.mPointRadius;
-    for (std::size_t i = 0; i < rScene.mPoints.size(); ++i) {
-        const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
-        if (std::isnan(v.mX) || std::isnan(v.mY))
-            continue;
-        const double x = std::min(std::max(v.mX, -kRasterLimitPx), kRasterLimitPx);
-        const double y = std::min(std::max(v.mY, -kRasterLimitPx), kRasterLimitPx);
-        rst_bin(std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(x - r)), 0),
-                std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1),
-                std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0),
-                std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1), i,
-                rOut.mTilesX, rOut.mPtBins);
-    }
+    rst_build_csr_bins(
+        num_tiles, rScene.mPoints.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RasterVertex& v =
+                rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
+            if (std::isnan(v.mX) || std::isnan(v.mY))
+                return false;
+            const double x = std::min(std::max(v.mX, -kRasterLimitPx), kRasterLimitPx);
+            const double y = std::min(std::max(v.mY, -kRasterLimitPx), kRasterLimitPx);
+            px0 = std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(x - r)), 0);
+            px1 = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1);
+            py0 = std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0);
+            py1 = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1);
+            return true;
+        },
+        rOut.mPtBins);
 }
 
 RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
@@ -128723,12 +129033,14 @@ RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
 
 void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::size_t T,
                    const RstTile& rTile, RstSurface& rSurf) {
-    for (std::size_t i : rPrep.mTriBins[T])
-        rst_draw_tri(rPrep.mTris[i], rTile, rSurf);
-    for (std::size_t i : rPrep.mSegBins[T])
+    for (std::uint32_t k = rPrep.mTriBins.mOffsets[T]; k < rPrep.mTriBins.mOffsets[T + 1]; ++k)
+        rst_draw_tri(rPrep.mTris[rPrep.mTriBins.mItems[k]], rTile, rSurf);
+    for (std::uint32_t k = rPrep.mSegBins.mOffsets[T]; k < rPrep.mSegBins.mOffsets[T + 1]; ++k) {
+        const std::uint32_t i = rPrep.mSegBins.mItems[k];
         rst_draw_seg(rPrep.mSegs[i], rScene.mLines[i], rScene, rTile, rSurf);
-    for (std::size_t i : rPrep.mPtBins[T])
-        rst_draw_point(rScene.mPoints[i], rScene, rTile, rSurf);
+    }
+    for (std::uint32_t k = rPrep.mPtBins.mOffsets[T]; k < rPrep.mPtBins.mOffsets[T + 1]; ++k)
+        rst_draw_point(rScene.mPoints[rPrep.mPtBins.mItems[k]], rScene, rTile, rSurf);
 }
 
 // One output pixel of the box filter: the Factor x Factor block whose top-left
@@ -128797,7 +129109,9 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
     const std::size_t f = static_cast<std::size_t>(Factor);
     const std::size_t out_w = static_cast<std::size_t>(Width) / f;
     const std::size_t out_h = static_cast<std::size_t>(Height) / f;
-    rRgba.assign(out_w * out_h * 4, 0);
+    const RstColor empty_px = rBackground[3] > 0 ? rBackground : RstColor{0, 0, 0, 0};
+    rRgba.resize(out_w * out_h * 4);
+    rst_fill_rgba(rRgba.data(), out_w * out_h, empty_px);
     rIds.assign(out_w * out_h, -1);
     if (out_w == 0 || out_h == 0)
         return true;
@@ -128808,6 +129122,10 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
     parallel_for(
         num_tiles,
         [&](std::size_t t) {
+            if (prep.mTriBins.mOffsets[t] == prep.mTriBins.mOffsets[t + 1] &&
+                prep.mSegBins.mOffsets[t] == prep.mSegBins.mOffsets[t + 1] &&
+                prep.mPtBins.mOffsets[t] == prep.mPtBins.mOffsets[t + 1])
+                return;
             const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
             const std::size_t tw = static_cast<std::size_t>(tile.mX1 - tile.mX0 + 1);
             const std::size_t th = static_cast<std::size_t>(tile.mY1 - tile.mY0 + 1);
@@ -137581,12 +137899,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         std::int64_t mApex;
     };
     std::vector<FaceRec> recs(nt * 4);
-    for (std::size_t t = 0; t < nt; ++t)
+    parallel_for(nt, [&](std::size_t t) {
         for (int lf = 0; lf < 4; ++lf) {
             const auto fo = tet_flip_face_ordered(rTets[t], lf);
             recs[t * 4 + static_cast<std::size_t>(lf)] = {tet_flip_face_key(fo[0], fo[1], fo[2]), t,
                                                           rTets[t][static_cast<std::size_t>(lf)]};
         }
+    });
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -137633,16 +137952,225 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     // four faces here, and again by the disc's old-quality minimum).
     std::vector<double> tet_q(nt);
     parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
+
+    struct MultiScratch {
+        std::vector<SFace> mDisc;
+        std::vector<std::array<std::int64_t, 3>> mSeen;
+        std::vector<std::array<std::int64_t, 2>> mBnd;
+        std::vector<std::array<std::int64_t, 2>> mOnce;
+        std::vector<std::int64_t> mRing;
+        std::vector<std::uint8_t> mUsed;
+        std::vector<TetFlipTet> mMade;
+        std::vector<std::size_t> mConsulted;
+    };
+
+    const auto eval_cand = [&](std::size_t r, const std::vector<std::uint8_t>* pAlive,
+                               MultiScratch& rS) -> bool {
+        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
+        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
+        rS.mDisc.clear();
+        rS.mDisc.push_back({recs[r].mKey, ta, tb});
+        rS.mSeen.clear();
+        rS.mSeen.push_back(recs[r].mKey);
+        if (pAlive == nullptr) {
+            rS.mConsulted.clear();
+            rS.mConsulted.push_back(ta);
+            rS.mConsulted.push_back(tb);
+        }
+        bool too_big = false;
+        for (std::size_t q = 0; q < rS.mDisc.size() && !too_big; ++q) {
+            const SFace f = rS.mDisc[q];
+            for (int e = 0; e < 3 && !too_big; ++e) {
+                const std::int64_t x = f.mV[static_cast<std::size_t>(e)];
+                const std::int64_t y = f.mV[static_cast<std::size_t>((e + 1) % 3)];
+                const auto [wa, na] = across(x, y, a, f.mTa);
+                const auto [wb, nb] = across(x, y, b, f.mTb);
+                if (wa < 0 || wa != wb || wa == a || wa == b)
+                    continue;
+                if (pAlive == nullptr) {
+                    rS.mConsulted.push_back(na);
+                    rS.mConsulted.push_back(nb);
+                } else if (!(*pAlive)[na] || !(*pAlive)[nb]) {
+                    continue;
+                }
+                const auto key = tet_flip_face_key(x, y, wa);
+                if (std::find(rS.mSeen.begin(), rS.mSeen.end(), key) != rS.mSeen.end())
+                    continue;
+                rS.mSeen.push_back(key);
+                rS.mDisc.push_back({key, na, nb});
+                if (static_cast<int>(rS.mDisc.size()) + 2 > max_ring)
+                    too_big = true;
+            }
+        }
+        if (too_big || rS.mDisc.size() < 2)
+            return false;
+        // The disc's boundary: the edges one face of it uses, chained into a ring.
+        rS.mBnd.clear();
+        for (const SFace& f : rS.mDisc)
+            for (int e = 0; e < 3; ++e)
+                rS.mBnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
+                                                    f.mV[static_cast<std::size_t>((e + 1) % 3)]));
+        std::sort(rS.mBnd.begin(), rS.mBnd.end());
+        rS.mOnce.clear();
+        for (std::size_t i = 0; i < rS.mBnd.size();) {
+            std::size_t j = i + 1;
+            while (j < rS.mBnd.size() && rS.mBnd[j] == rS.mBnd[i])
+                ++j;
+            if (j - i == 1)
+                rS.mOnce.push_back(rS.mBnd[i]);
+            i = j;
+        }
+        const std::size_t k = rS.mOnce.size();
+        if (k != rS.mDisc.size() + 2)
+            return false;  // not a disc
+        rS.mRing.assign({rS.mOnce[0][0], rS.mOnce[0][1]});
+        rS.mUsed.assign(k, 0);
+        rS.mUsed[0] = 1;
+        bool ok = true;
+        while (rS.mRing.size() < k && ok) {
+            ok = false;
+            for (std::size_t i = 0; i < k; ++i)
+                if (!rS.mUsed[i] &&
+                    (rS.mOnce[i][0] == rS.mRing.back() || rS.mOnce[i][1] == rS.mRing.back())) {
+                    const std::int64_t nxt =
+                        rS.mOnce[i][0] == rS.mRing.back() ? rS.mOnce[i][1] : rS.mOnce[i][0];
+                    if (std::find(rS.mRing.begin(), rS.mRing.end(), nxt) != rS.mRing.end())
+                        break;
+                    rS.mUsed[i] = 1;
+                    rS.mRing.push_back(nxt);
+                    ok = true;
+                    break;
+                }
+        }
+        if (rS.mRing.size() != k)
+            return false;
+        const Vec3 pa = tet_flip_point(rXyz, a), pb = tet_flip_point(rXyz, b);
+        const double sign = detail::tet_volume6(pa, pb, tet_flip_point(rXyz, rS.mRing[0]),
+                                                tet_flip_point(rXyz, rS.mRing[1])) > 0.0
+                                ? 1.0
+                                : -1.0;
+        rS.mMade.clear();
+        double new_sum = 0.0;
+        bool valid = true;
+        for (std::size_t i = 0; i < k && valid; ++i) {
+            TetFlipTet t{a, b, rS.mRing[i], rS.mRing[(i + 1) % k]};
+            const double s6 =
+                detail::tet_volume6(pa, pb, tet_flip_point(rXyz, t[2]), tet_flip_point(rXyz, t[3]));
+            if (s6 * sign <= eps_vol6)
+                valid = false;
+            if (sign < 0.0)
+                std::swap(t[2], t[3]);
+            new_sum += std::fabs(s6);
+            rS.mMade.push_back(t);
+        }
+        if (!valid)
+            return false;
+        double q_old = 180.0, old_sum = 0.0;
+        for (const SFace& f : rS.mDisc)
+            for (const std::size_t t : {f.mTa, f.mTb}) {
+                q_old = std::min(q_old, tet_q[t]);
+                const TetFlipTet& o = rTets[t];
+                old_sum += std::fabs(
+                    detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
+                                        tet_flip_point(rXyz, o[2]), tet_flip_point(rXyz, o[3])));
+            }
+        if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
+            return false;
+        double q_new = 180.0;
+        for (const TetFlipTet& t : rS.mMade)
+            q_new = std::min(q_new, tet_flip_worst_q(rXyz, t, eps_vol6));
+        return q_new > q_old + min_improve;
+    };
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
-    // Per-face scratch, cleared per candidate.
-    std::vector<SFace> disc;
-    std::vector<std::array<std::int64_t, 3>> seen;
-    std::vector<std::array<std::int64_t, 2>> bnd;
-    std::vector<std::array<std::int64_t, 2>> once;
-    std::vector<std::int64_t> ring;
-    std::vector<std::uint8_t> used;
-    std::vector<TetFlipTet> made;
+#ifndef MESHIOPLUSPLUS_PARALLEL_SEQ
+    // Collect candidates past the alive-independent filters.
+    std::vector<std::size_t> cands;
+    for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
+        if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
+            continue;  // the first record of an interior face only
+        if (r + 2 < recs.size() && recs[r + 2].mKey == recs[r].mKey)
+            continue;
+        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
+        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
+        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
+            continue;
+        cands.push_back(r);
+    }
+    if (cands.size() >= 64) {
+        // Speculatively evaluate all candidates in parallel, recording consulted tets.
+        struct SpecVerdict {
+            bool mAccepted = false;
+            std::vector<std::size_t> mConsulted;
+            std::vector<std::size_t> mKillTets;
+            std::vector<TetFlipTet> mMade;
+        };
+        std::vector<SpecVerdict> verdicts(cands.size());
+        parallel_for(cands.size(), [&](std::size_t ci) {
+            thread_local MultiScratch s;
+            SpecVerdict& v = verdicts[ci];
+            v.mAccepted = eval_cand(cands[ci], nullptr, s);
+            v.mConsulted = s.mConsulted;
+            if (v.mAccepted) {
+                v.mKillTets.reserve(s.mDisc.size() * 2);
+                for (const SFace& f : s.mDisc) {
+                    v.mKillTets.push_back(f.mTa);
+                    v.mKillTets.push_back(f.mTb);
+                }
+                v.mMade = s.mMade;
+            }
+        });
+
+        MultiScratch serial_scratch;
+        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+            const std::size_t r = cands[ci];
+            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
+                continue;
+            const SpecVerdict& v = verdicts[ci];
+            bool all_alive = true;
+            for (std::size_t t : v.mConsulted) {
+                if (!alive[t]) {
+                    all_alive = false;
+                    break;
+                }
+            }
+            if (all_alive) {
+                if (!v.mAccepted)
+                    continue;
+                for (std::size_t t : v.mKillTets)
+                    alive[t] = 0;
+                new_tets.insert(new_tets.end(), v.mMade.begin(), v.mMade.end());
+                ++applied;
+            } else if (eval_cand(r, &alive, serial_scratch)) {
+                for (const SFace& f : serial_scratch.mDisc) {
+                    alive[f.mTa] = 0;
+                    alive[f.mTb] = 0;
+                }
+                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                                serial_scratch.mMade.end());
+                ++applied;
+            }
+        }
+    } else {
+        MultiScratch serial_scratch;
+        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+            const std::size_t r = cands[ci];
+            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
+                continue;
+            if (eval_cand(r, &alive, serial_scratch)) {
+                for (const SFace& f : serial_scratch.mDisc) {
+                    alive[f.mTa] = 0;
+                    alive[f.mTb] = 0;
+                }
+                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                                serial_scratch.mMade.end());
+                ++applied;
+            }
+        }
+    }
+#else
+    MultiScratch serial_scratch;
     for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
         if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
             continue;  // the first record of an interior face only
@@ -137654,114 +138182,17 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
         if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
             continue;
-        // Grow the sandwiched disc.
-        disc.clear();
-        disc.push_back({recs[r].mKey, ta, tb});
-        seen.clear();
-        seen.push_back(recs[r].mKey);
-        bool too_big = false;
-        for (std::size_t q = 0; q < disc.size() && !too_big; ++q) {
-            const SFace f = disc[q];
-            for (int e = 0; e < 3 && !too_big; ++e) {
-                const std::int64_t x = f.mV[static_cast<std::size_t>(e)];
-                const std::int64_t y = f.mV[static_cast<std::size_t>((e + 1) % 3)];
-                const auto [wa, na] = across(x, y, a, f.mTa);
-                const auto [wb, nb] = across(x, y, b, f.mTb);
-                if (wa < 0 || wa != wb || wa == a || wa == b || !alive[na] || !alive[nb])
-                    continue;
-                const auto key = tet_flip_face_key(x, y, wa);
-                if (std::find(seen.begin(), seen.end(), key) != seen.end())
-                    continue;
-                seen.push_back(key);
-                disc.push_back({key, na, nb});
-                if (static_cast<int>(disc.size()) + 2 > max_ring)
-                    too_big = true;
+        if (eval_cand(r, &alive, serial_scratch)) {
+            for (const SFace& f : serial_scratch.mDisc) {
+                alive[f.mTa] = 0;
+                alive[f.mTb] = 0;
             }
+            new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                            serial_scratch.mMade.end());
+            ++applied;
         }
-        if (too_big || disc.size() < 2)
-            continue;
-        // The disc's boundary: the edges one face of it uses, chained into a ring.
-        bnd.clear();
-        for (const SFace& f : disc)
-            for (int e = 0; e < 3; ++e)
-                bnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
-                                                f.mV[static_cast<std::size_t>((e + 1) % 3)]));
-        std::sort(bnd.begin(), bnd.end());
-        once.clear();
-        for (std::size_t i = 0; i < bnd.size();) {
-            std::size_t j = i + 1;
-            while (j < bnd.size() && bnd[j] == bnd[i])
-                ++j;
-            if (j - i == 1)
-                once.push_back(bnd[i]);
-            i = j;
-        }
-        const std::size_t k = once.size();
-        if (k != disc.size() + 2)
-            continue;  // not a disc
-        ring.assign({once[0][0], once[0][1]});
-        used.assign(k, 0);
-        used[0] = 1;
-        bool ok = true;
-        while (ring.size() < k && ok) {
-            ok = false;
-            for (std::size_t i = 0; i < k; ++i)
-                if (!used[i] && (once[i][0] == ring.back() || once[i][1] == ring.back())) {
-                    const std::int64_t nxt = once[i][0] == ring.back() ? once[i][1] : once[i][0];
-                    if (std::find(ring.begin(), ring.end(), nxt) != ring.end())
-                        break;
-                    used[i] = 1;
-                    ring.push_back(nxt);
-                    ok = true;
-                    break;
-                }
-        }
-        if (ring.size() != k)
-            continue;
-        const Vec3 pa = tet_flip_point(rXyz, a), pb = tet_flip_point(rXyz, b);
-        const double sign = detail::tet_volume6(pa, pb, tet_flip_point(rXyz, ring[0]),
-                                                tet_flip_point(rXyz, ring[1])) > 0.0
-                                ? 1.0
-                                : -1.0;
-        made.clear();
-        double new_sum = 0.0;
-        bool valid = true;
-        for (std::size_t i = 0; i < k && valid; ++i) {
-            TetFlipTet t{a, b, ring[i], ring[(i + 1) % k]};
-            const double s6 =
-                detail::tet_volume6(pa, pb, tet_flip_point(rXyz, t[2]), tet_flip_point(rXyz, t[3]));
-            if (s6 * sign <= eps_vol6)
-                valid = false;
-            if (sign < 0.0)
-                std::swap(t[2], t[3]);
-            new_sum += std::fabs(s6);
-            made.push_back(t);
-        }
-        if (!valid)
-            continue;
-        double q_old = 180.0, old_sum = 0.0;
-        for (const SFace& f : disc)
-            for (const std::size_t t : {f.mTa, f.mTb}) {
-                q_old = std::min(q_old, tet_q[t]);
-                const TetFlipTet& o = rTets[t];
-                old_sum += std::fabs(
-                    detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
-                                        tet_flip_point(rXyz, o[2]), tet_flip_point(rXyz, o[3])));
-            }
-        if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
-            continue;
-        double q_new = 180.0;
-        for (const TetFlipTet& t : made)
-            q_new = std::min(q_new, tet_flip_worst_q(rXyz, t, eps_vol6));
-        if (!(q_new > q_old + min_improve))
-            continue;
-        for (const SFace& f : disc) {
-            alive[f.mTa] = 0;
-            alive[f.mTb] = 0;
-        }
-        new_tets.insert(new_tets.end(), made.begin(), made.end());
-        ++applied;
     }
+#endif
 
     std::vector<TetFlipTet> out;
     out.reserve(nt + new_tets.size());
@@ -139816,11 +140247,13 @@ std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOr
     return out;
 }
 
-std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
-                                                const Vec3& rB) {
-    std::vector<std::pair<double, double>> raw;  // (t, side)
+void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
+                               std::vector<TriSegmentHit>& rOut) {
+    rOut.clear();
     if (rTree.mNodes.empty())
-        return {};
+        return;
+    thread_local std::vector<std::pair<double, double>> raw;  // (t, side)
+    raw.clear();
     const TriangleSoup& soup = *rTree.mpSoup;
     const Vec3 dir = vec3_sub(rB, rA);
     std::int32_t stack[128];
@@ -139862,7 +140295,6 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
         }
     }
     std::sort(raw.begin(), raw.end());
-    std::vector<TriSegmentHit> out;
     for (std::size_t i = 0; i < raw.size();) {
         std::size_t j = i;
         double side = 0.0;
@@ -139871,9 +140303,15 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
             ++j;
         }
         if (side != 0.0)
-            out.push_back({raw[i].first, side > 0.0 ? 1.0 : -1.0});
+            rOut.push_back({raw[i].first, side > 0.0 ? 1.0 : -1.0});
         i = j;
     }
+}
+
+std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
+                                                const Vec3& rB) {
+    std::vector<TriSegmentHit> out;
+    tri_bvh_segment_hits_into(rTree, rA, rB, out);
     return out;
 }
 
@@ -208897,23 +209335,23 @@ std::string_view nas_field(std::span<const std::string_view> rFields, std::size_
 // so it is built on that path alone: the success path of a deck's millions of
 // fields allocates nothing. An invalid field is parsed a second time with the
 // context, which throws the same message as before.
-std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
+std::int64_t nas_int(std::string_view rText, std::string_view rCard) {
     static const std::string k_format = "Nastran";
     static const std::string k_no_context;
     try {
         return detail::card_to_int_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_int_view(rText, " in a " + rCard + " card", k_format);
+        return detail::card_to_int_view(rText, " in a " + std::string(rCard) + " card", k_format);
     }
 }
 
-double nas_real(std::string_view rText, const std::string& rCard) {
+double nas_real(std::string_view rText, std::string_view rCard) {
     static const std::string k_format = "Nastran";
     static const std::string k_no_context;
     try {
         return detail::card_to_real_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_real_view(rText, " in a " + rCard + " card", k_format);
+        return detail::card_to_real_view(rText, " in a " + std::string(rCard) + " card", k_format);
     }
 }
 
@@ -209043,24 +209481,50 @@ struct NasHyperMesh {
     }
 };
 
+using NasIndex = std::vector<std::pair<std::int64_t, std::int64_t>>;
+
+void nas_build_sorted_index(NasIndex& rEntries) {
+    std::sort(rEntries.begin(), rEntries.end(), [](const auto& rA, const auto& rB) {
+        if (rA.first != rB.first)
+            return rA.first < rB.first;
+        return rA.second < rB.second;
+    });
+    // Keep the last entry per duplicate id (matching unordered_map::operator[]).
+    std::size_t out = 0;
+    for (std::size_t i = 0; i < rEntries.size(); ++i) {
+        if (i + 1 < rEntries.size() && rEntries[i + 1].first == rEntries[i].first)
+            continue;
+        rEntries[out++] = rEntries[i];
+    }
+    rEntries.resize(out);
+}
+
+std::int64_t nas_find_index(const NasIndex& rSorted, std::int64_t Id) {
+    auto it =
+        std::lower_bound(rSorted.begin(), rSorted.end(), Id,
+                         [](const auto& rEntry, std::int64_t Key) { return rEntry.first < Key; });
+    return (it != rSorted.end() && it->first == Id) ? it->second : -1;
+}
+
 // The global indices a group names. Ids no entity has are counted in
 // `rMissing` when listed explicitly; a range only picks the ids that exist.
-std::vector<std::int64_t> nas_resolve(const NasGroup& rGroup,
-                                      const std::unordered_map<std::int64_t, std::int64_t>& rIndex,
-                                      const std::map<std::int64_t, std::int64_t>& rSorted,
+std::vector<std::int64_t> nas_resolve(const NasGroup& rGroup, const NasIndex& rSorted,
                                       std::size_t& rMissing) {
     std::vector<std::int64_t> out;
     for (std::int64_t id : rGroup.mIds) {
-        auto it = rIndex.find(id);
-        if (it == rIndex.end())
+        const std::int64_t idx = nas_find_index(rSorted, id);
+        if (idx < 0)
             ++rMissing;
         else
+            out.push_back(idx);
+    }
+    for (const auto& r : rGroup.mRanges) {
+        auto it = std::lower_bound(
+            rSorted.begin(), rSorted.end(), r.first,
+            [](const auto& rEntry, std::int64_t Key) { return rEntry.first < Key; });
+        for (; it != rSorted.end() && it->first <= r.second; ++it)
             out.push_back(it->second);
     }
-    for (const auto& r : rGroup.mRanges)
-        for (auto it = rSorted.lower_bound(r.first); it != rSorted.end() && it->first <= r.second;
-             ++it)
-            out.push_back(it->second);
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -209357,7 +209821,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     std::vector<double> pts;
     std::vector<std::int64_t> point_refs;
     bool any_point_ref = false, any_cell_ref = false;
-    std::unordered_map<std::int64_t, std::int64_t> point_index, cell_index;
+    NasIndex point_index, cell_index;
     std::vector<std::int64_t> cell_dims;
     std::vector<std::int64_t> cell_pids;
     std::map<std::int64_t, std::pair<std::string, NasGroup>> sets;
@@ -209365,32 +209829,33 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     const auto& elements = nas_elements();
 
     const auto cards = nas_cards(lines);
+    std::vector<std::int64_t> nodes;         // reused per element card
     std::vector<std::int64_t> perm_scratch;  // reused by the node reordering
     for (std::size_t card_i = 0; card_i < cards.NumCards(); ++card_i) {
         const std::span<const std::string_view> f = cards.Card(card_i);
-        std::string kw(f.empty() ? std::string_view() : f[0]);
-        if (!kw.empty() && kw.back() == '*')
-            kw.pop_back();
-        if (kw == "GRID") {
-            const std::int64_t id = nas_int(nas_field(f, 1), kw);
+        std::string_view kw_sv = f.empty() ? std::string_view() : f[0];
+        if (!kw_sv.empty() && kw_sv.back() == '*')
+            kw_sv.remove_suffix(1);
+        if (kw_sv == "GRID") {
+            const std::int64_t id = nas_int(nas_field(f, 1), kw_sv);
             const auto ref = nas_field(f, 2);
             any_point_ref = any_point_ref || !ref.empty();
-            point_refs.push_back(nas_int(ref, kw));
-            point_index[id] = static_cast<std::int64_t>(point_refs.size() - 1);
+            point_refs.push_back(nas_int(ref, kw_sv));
+            point_index.emplace_back(id, static_cast<std::int64_t>(point_refs.size() - 1));
             if (pGridIds)
                 pGridIds->push_back(id);
             for (std::size_t c = 3; c < 6; ++c)
-                pts.push_back(nas_real(nas_field(f, c), kw));
+                pts.push_back(nas_real(nas_field(f, c), kw_sv));
             continue;
         }
+        const std::string kw(kw_sv);
         auto el = elements.find(kw);
         if (el != elements.end()) {
             const std::int64_t id = nas_int(nas_field(f, 1), kw);
             const auto ref = nas_field(f, 2);
             std::string type = el->second.mType;
-            std::vector<std::int64_t> nodes;
+            nodes.clear();
             if (el->second.mNodes > 0) {
-                nodes.reserve(static_cast<std::size_t>(el->second.mNodes));
                 for (int j = 0; j < el->second.mNodes; ++j) {
                     const auto t = nas_field(f, 3 + static_cast<std::size_t>(j));
                     if (t.empty())
@@ -209399,7 +209864,6 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                     nodes.push_back(nas_int(t, kw));
                 }
             } else {
-                nodes.reserve(f.size() > 3 ? f.size() - 3 : 0);
                 for (std::size_t j = 3; j < f.size(); ++j)
                     if (!f[j].empty())
                         nodes.push_back(nas_int(f[j], kw));
@@ -209431,7 +209895,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
             blk.mRefs.push_back(nas_int(ref, kw));
             blk.mIds.push_back(id);
             cell_pids.push_back(blk.mRefs.back());
-            cell_index[id] = static_cast<std::int64_t>(cell_dims.size());
+            cell_index.emplace_back(id, static_cast<std::int64_t>(cell_dims.size()));
             cell_dims.push_back(cell_type_dimension(cell_type_from_name(type)));
             continue;
         }
@@ -209463,6 +209927,9 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         log::warn("Nastran: skipped {} card(s) meshio++ does not read: {}", total, list);
     }
 
+    nas_build_sorted_index(point_index);
+    nas_build_sorted_index(cell_index);
+
     Mesh mesh;
     const std::size_t np = point_refs.size();
     NDArray points(DType::Float64, {np, 3});
@@ -209475,11 +209942,11 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         NDArray data(DType::Int64, {count, static_cast<std::size_t>(blk.mN)});
         std::int64_t* dp = data.As<std::int64_t>();
         for (std::size_t idx = 0; idx < blk.mConn.size(); ++idx) {
-            auto it = point_index.find(blk.mConn[idx]);
-            if (it == point_index.end())
+            const std::int64_t p = nas_find_index(point_index, blk.mConn[idx]);
+            if (p < 0)
                 throw ReadError("Nastran: an element references grid " +
                                 std::to_string(blk.mConn[idx]) + ", which is not defined");
-            dp[idx] = it->second;
+            dp[idx] = p;
         }
         mesh.AddCellBlock(blk.mType, std::move(data));
         NDArray refs(DType::Int64, {count});
@@ -209496,9 +209963,6 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
 
     // Regions: HyperMesh components (tag = component id), then SET cards
     // (tag = set id). Names resolve last: $HMNAME may follow the elements.
-    const std::map<std::int64_t, std::int64_t> sorted_cells(cell_index.begin(), cell_index.end());
-    const std::map<std::int64_t, std::int64_t> sorted_points(point_index.begin(),
-                                                             point_index.end());
     std::size_t missing = 0;
     auto cell_dim = [&](const std::vector<std::int64_t>& rIds) -> int {
         int dim = -1;
@@ -209522,7 +209986,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     std::map<std::int64_t, std::vector<std::int64_t>> members;
     std::vector<char> moved(cell_dims.size(), 0);
     for (const auto& [comp, group] : hm.mComponents) {
-        members[comp] = nas_resolve(group, cell_index, sorted_cells, missing);
+        members[comp] = nas_resolve(group, cell_index, missing);
         for (std::int64_t c : members[comp])
             moved[static_cast<std::size_t>(c)] = 1;
     }
@@ -209558,12 +210022,10 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         const std::string name =
             name_it != hm.mSetNames.end() ? name_it->second : "set_" + std::to_string(id);
         if (entry.first == "GRID") {
-            const std::vector<std::int64_t> ids =
-                nas_resolve(entry.second, point_index, sorted_points, missing);
+            const std::vector<std::int64_t> ids = nas_resolve(entry.second, point_index, missing);
             add(name, RegionKind::Point, -1, id, ids);
         } else {
-            const std::vector<std::int64_t> ids =
-                nas_resolve(entry.second, cell_index, sorted_cells, missing);
+            const std::vector<std::int64_t> ids = nas_resolve(entry.second, cell_index, missing);
             add(name, RegionKind::Cell, cell_dim(ids), id, ids);
         }
     }
@@ -220392,7 +220854,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
         raw = read_raw_polymesh(poly);
     }
     P3 points = std::move(raw.mPoints);
-    std::vector<Face> faces = std::move(raw.mFaces);
+    FlatFaces faces = std::move(raw.mFaces);
     std::vector<std::int64_t> owner = std::move(raw.mOwner);
     std::vector<std::int64_t> neighbour = std::move(raw.mNeighbour);
     std::vector<Patch> boundary = std::move(raw.mBoundary);
@@ -220404,7 +220866,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     for (std::int64_t v : neighbour)
         neigh_max = std::max(neigh_max, v);
     std::int64_t n_cells = owner.empty() ? 0 : std::max(owner_max, neigh_max) + 1;
-    log::info("{} points, {} faces, {} cells, {} patches", points.size(), faces.size(), n_cells,
+    log::info("{} points, {} faces, {} cells, {} patches", points.size(), faces.NumFaces(), n_cells,
               boundary.size());
 
     // cell -> face ids
@@ -220433,7 +220895,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // reconstruct volume cells
     std::vector<std::string> vol_order;
-    std::map<std::string, std::vector<Face>> vol_buckets;
+    std::map<std::string, std::pair<std::size_t, std::vector<std::int64_t>>> vol_buckets;
     // polyhedra grouped by unique node count -> "polyhedron<N>"
     std::vector<std::string> poly_order;
     std::map<std::string, std::vector<std::vector<Face>>> poly_buckets;
@@ -220443,29 +220905,46 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     // pre-sized result array, then do the (ordered) bucket grouping
     // sequentially.
     struct CellResult {
-        std::string mType;         // "" = degenerate (skipped)
-        Face mConn;                // named types
+        std::string mType;  // "" = degenerate (skipped)
+        std::array<std::int64_t, 8> mConn{};
+        std::uint8_t mConnLen = 0;
         std::vector<Face> mFaces;  // oriented faces, polyhedra only
     };
     std::vector<CellResult> results(static_cast<std::size_t>(n_cells));
     parallel_for(static_cast<std::size_t>(n_cells), [&](std::size_t cs) {
         const std::int64_t cid = static_cast<std::int64_t>(cs);
-        std::vector<Face> oriented;
-        oriented.reserve(cell_face_start[cs + 1] - cell_face_start[cs]);
-        for (std::size_t k = cell_face_start[cs]; k < cell_face_start[cs + 1]; ++k) {
+        const std::size_t f_begin = cell_face_start[cs];
+        const std::size_t f_end = cell_face_start[cs + 1];
+        const std::size_t nf = f_end - f_begin;
+        thread_local std::vector<std::int64_t> scratch_nodes;
+        thread_local std::vector<std::size_t> scratch_off;
+        thread_local std::vector<std::span<const std::int64_t>> scratch_spans;
+        scratch_nodes.clear();
+        scratch_off.clear();
+        scratch_off.push_back(0);
+        for (std::size_t k = f_begin; k < f_end; ++k) {
             const std::int64_t fid = cell_face_ids[k];
-            Face f = faces[static_cast<std::size_t>(fid)];
-            if (owner[static_cast<std::size_t>(fid)] != cid)
-                std::reverse(f.begin(), f.end());
-            oriented.push_back(std::move(f));
+            const auto src = faces.Face(static_cast<std::size_t>(fid));
+            if (owner[static_cast<std::size_t>(fid)] != cid) {
+                scratch_nodes.insert(scratch_nodes.end(), src.rbegin(), src.rend());
+            } else {
+                scratch_nodes.insert(scratch_nodes.end(), src.begin(), src.end());
+            }
+            scratch_off.push_back(scratch_nodes.size());
         }
-        auto [mtype, conn] = reconstruct_cell(oriented, points);
-        if (mtype == "polyhedron") {
-            results[cs] = {"polyhedron", {}, std::move(oriented)};
-        } else if (conn.empty()) {
-            results[cs] = {};  // degenerate topology
-        } else {
-            results[cs] = {std::move(mtype), std::move(conn), {}};
+        scratch_spans.resize(nf);
+        for (std::size_t i = 0; i < nf; ++i)
+            scratch_spans[i] = std::span<const std::int64_t>(scratch_nodes.data() + scratch_off[i],
+                                                             scratch_off[i + 1] - scratch_off[i]);
+        CellResult& cr = results[cs];
+        face_cells::reconstruct_cell_inline(scratch_spans.data(), nf, points, cr.mConn, cr.mConnLen,
+                                            cr.mType);
+        if (cr.mType == "polyhedron") {
+            cr.mFaces.resize(nf);
+            for (std::size_t i = 0; i < nf; ++i)
+                cr.mFaces[i].assign(scratch_spans[i].begin(), scratch_spans[i].end());
+        } else if (cr.mConnLen == 0) {
+            cr.mType.clear();  // degenerate topology
         }
     });
 
@@ -220493,10 +220972,15 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
         } else if (res.mType.empty()) {
             ++n_skipped;
         } else {
-            if (!vol_buckets.count(res.mType))
+            auto& bucket = vol_buckets[res.mType];
+            if (bucket.first == 0) {
                 vol_order.push_back(res.mType);
-            placement[cid] = {false, res.mType, vol_buckets[res.mType].size()};
-            vol_buckets[res.mType].push_back(std::move(res.mConn));
+                bucket.first = res.mConnLen;
+            }
+            const std::size_t row_idx = bucket.second.size() / bucket.first;
+            placement[cid] = {false, res.mType, row_idx};
+            bucket.second.insert(bucket.second.end(), res.mConn.begin(),
+                                 res.mConn.begin() + res.mConnLen);
         }
     }
     if (n_skipped > 0)
@@ -220531,15 +221015,11 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // rectangular volume blocks
     for (const std::string& t : vol_order) {
-        const auto& rows = vol_buckets[t];
-        std::size_t nc = rows.size();
-        std::size_t k = nc ? rows[0].size() : 0;
+        const auto& [k, flat] = vol_buckets[t];
+        const std::size_t nc = k ? flat.size() / k : 0;
         NDArray data(DType::Int64, {nc, k});
-        std::int64_t* dp = data.As<std::int64_t>();
-        parallel_for(nc, [&](std::size_t r) {
-            for (std::size_t c = 0; c < k; ++c)
-                dp[r * k + c] = rows[r][c];
-        });
+        if (!flat.empty())
+            std::memcpy(data.Data(), flat.data(), flat.size() * sizeof(std::int64_t));
         mesh.AddCellBlock(t, std::move(data));
         cell_tags.emplace_back(DType::Int64, std::vector<std::size_t>{nc});  // zeros
     }
@@ -220598,15 +221078,33 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
                         return static_cast<int>(k);
                 return -1;
             }
-            const Face& conn = vol_buckets.at(key)[row];
+            const auto& [npc, flat] = vol_buckets.at(key);
+            const std::int64_t* conn = flat.data() + row * npc;
             const auto& facedefs = detail::cell_faces(cell_type_from_name(key));
-            const Face& fnodes = faces[static_cast<std::size_t>(fid)];
-            const std::unordered_set<std::int64_t> target(fnodes.begin(), fnodes.end());
+            const auto fnodes = faces.Face(static_cast<std::size_t>(fid));
+            std::array<std::int64_t, 8> target_buf{};
+            std::vector<std::int64_t> target_heap;
+            std::int64_t* target = target_buf.data();
+            if (fnodes.size() > target_buf.size()) {
+                target_heap.resize(fnodes.size());
+                target = target_heap.data();
+            }
+            std::copy(fnodes.begin(), fnodes.end(), target);
+            std::sort(target, target + fnodes.size());
+            const std::size_t nt =
+                static_cast<std::size_t>(std::unique(target, target + fnodes.size()) - target);
             for (std::size_t k = 0; k < facedefs.size(); ++k) {
-                std::unordered_set<std::int64_t> cand;
-                for (int c = 0; c < facedefs[k].mNumCorners; ++c)
-                    cand.insert(conn[facedefs[k].mNodes[static_cast<std::size_t>(c)]]);
-                if (cand == target)
+                const std::size_t nc = static_cast<std::size_t>(facedefs[k].mNumCorners);
+                std::array<std::int64_t, 8> cand{};
+                for (std::size_t c = 0; c < nc; ++c)
+                    cand[c] = conn[facedefs[k].mNodes[c]];
+                std::sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(nc));
+                const std::size_t ncand = static_cast<std::size_t>(
+                    std::unique(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(nc)) -
+                    cand.begin());
+                if (ncand == nt &&
+                    std::equal(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(ncand),
+                               target))
                     return static_cast<int>(k);
             }
             return -1;
@@ -220707,7 +221205,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             std::vector<std::int64_t> pairs;
             pairs.reserve(z.mIds.size() * 2);
             for (std::int64_t fid : z.mIds) {
-                if (fid < 0 || static_cast<std::size_t>(fid) >= faces.size()) {
+                if (fid < 0 || static_cast<std::size_t>(fid) >= faces.NumFaces()) {
                     ++n_dropped;
                     continue;
                 }
@@ -220752,23 +221250,23 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             rInfo.mPatchTypes[fam] = boundary[pidx].mType;
         if (boundary[pidx].mNFaces > 0)
             patch_dest[pidx].resize(
-                std::min(static_cast<std::size_t>(boundary[pidx].mNFaces), faces.size()));
+                std::min(static_cast<std::size_t>(boundary[pidx].mNFaces), faces.NumFaces()));
         for (std::int64_t fid = boundary[pidx].mStartFace;
              fid < boundary[pidx].mStartFace + boundary[pidx].mNFaces; ++fid) {
-            if (fid < 0 || static_cast<std::size_t>(fid) >= faces.size())
+            if (fid < 0 || static_cast<std::size_t>(fid) >= faces.NumFaces())
                 continue;
-            const Face& f = faces[static_cast<std::size_t>(fid)];
+            const auto f = faces.Face(static_cast<std::size_t>(fid));
             const auto offset = static_cast<std::size_t>(fid - boundary[pidx].mStartFace);
             if (offset < patch_dest[pidx].size())
                 patch_dest[pidx][offset] = {f.size(), dest_rows[f.size()]++};
             if (f.size() == 3) {
-                bysize[3].push_back(f);
+                bysize[3].emplace_back(f.begin(), f.end());
                 tagsize[3].push_back(fam);
             } else if (f.size() == 4) {
-                bysize[4].push_back(f);
+                bysize[4].emplace_back(f.begin(), f.end());
                 tagsize[4].push_back(fam);
             } else {
-                poly_faces.push_back(f);
+                poly_faces.emplace_back(f.begin(), f.end());
                 poly_tags.push_back(fam);
             }
         }
@@ -221029,7 +221527,7 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
 namespace {
 
 std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rRaw) {
-    const std::size_t nfaces = rRaw.mFaces.size();
+    const std::size_t nfaces = rRaw.mFaces.NumFaces();
     std::int64_t max_cell = -1;
     for (std::int64_t c : rRaw.mOwner)
         max_cell = std::max(max_cell, c);
@@ -221042,7 +221540,7 @@ std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rR
     std::vector<std::array<double, 3>> fc(nfaces, {0.0, 0.0, 0.0});
     std::vector<std::array<double, 3>> sf(nfaces, {0.0, 0.0, 0.0});
     for (std::size_t f = 0; f < nfaces; ++f) {
-        const Face& face = rRaw.mFaces[f];
+        const auto face = rRaw.mFaces.Face(f);
         const std::size_t nf = face.size();
         if (nf < 3)
             continue;
@@ -221165,9 +221663,9 @@ std::vector<std::array<double, 3>> foam_cloud_barycentric_to_cartesian(
         const std::int64_t pi = rTetPti[i];
         if (ci < 0 || static_cast<std::size_t>(ci) >= cc.size())
             throw ReadError("OpenFOAM: cloud particle celli out of range");
-        if (fi < 0 || static_cast<std::size_t>(fi) >= raw.mFaces.size())
+        if (fi < 0 || static_cast<std::size_t>(fi) >= raw.mFaces.NumFaces())
             throw ReadError("OpenFOAM: cloud particle tetFacei out of range");
-        const Face& face = raw.mFaces[static_cast<std::size_t>(fi)];
+        const auto face = raw.mFaces.Face(static_cast<std::size_t>(fi));
         const std::size_t nf = face.size();
         if (nf < 3 || pi < 1 || static_cast<std::size_t>(pi) >= nf - 1)
             throw ReadError("OpenFOAM: cloud particle tetPti out of range");
@@ -221731,8 +222229,8 @@ std::vector<std::array<double, 3>> parse_points_ascii(std::string_view rBody) {
     return pts;
 }
 
-std::vector<Face> parse_faces_ascii(std::string_view rBody) {
-    std::vector<Face> faces;
+FlatFaces parse_faces_ascii(std::string_view rBody) {
+    FlatFaces faces;
     detail::TextCursor lines(rBody);
     bool in_block = false, have_n = false;
     while (!lines.AtEnd()) {
@@ -221741,7 +222239,7 @@ std::vector<Face> parse_faces_ascii(std::string_view rBody) {
             continue;
         if (!have_n && s.find_first_not_of("0123456789") == std::string_view::npos) {
             have_n = true;
-            faces.reserve(openfoam_count_hint(s, rBody.size(), 8));
+            faces.Reserve(openfoam_count_hint(s, rBody.size(), 8), 4);
             continue;
         }
         if (s == "(" && have_n) {
@@ -221757,11 +222255,10 @@ std::vector<Face> parse_faces_ascii(std::string_view rBody) {
             if (lp == std::string_view::npos || rp == std::string_view::npos)
                 continue;
             detail::TextStream ns(s.substr(lp + 1, rp - lp - 1));
-            Face f;
             std::int64_t v = 0;
             while (ns >> v)
-                f.push_back(v);
-            faces.push_back(std::move(f));
+                faces.mNodes.push_back(v);
+            faces.mOffsets.push_back(faces.mNodes.size());
         }
     }
     return faces;
@@ -222028,10 +222525,11 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     return out;
 }
 
-std::vector<Face> read_binary_faces(std::string_view rRaw, int label_bytes) {
+FlatFaces read_binary_faces(std::string_view rRaw, int label_bytes) {
     auto [nfaces, pos] = data_start(rRaw);
     foam_check_binary_extent(rRaw, pos, nfaces, 1, "faces");
-    std::vector<Face> faces(static_cast<std::size_t>(nfaces));
+    FlatFaces faces;
+    faces.Reserve(static_cast<std::size_t>(nfaces), 4);
     std::size_t p = pos;
     for (std::int64_t i = 0; i < nfaces; ++i) {
         std::size_t lp = rRaw.find('(', p);
@@ -222040,16 +222538,14 @@ std::vector<Face> read_binary_faces(std::string_view rRaw, int label_bytes) {
         std::int64_t count = std::strtoll(std::string(rRaw.substr(p, lp - p)).c_str(), nullptr, 10);
         std::size_t blob = lp + 1;
         foam_check_binary_extent(rRaw, blob, count, static_cast<std::size_t>(label_bytes), "face");
-        Face f(static_cast<std::size_t>(count));
         for (std::int64_t j = 0; j < count; ++j) {
             std::size_t off =
                 blob + static_cast<std::size_t>(j) * static_cast<std::size_t>(label_bytes);
-            f[static_cast<std::size_t>(j)] =
-                label_bytes == 4
-                    ? static_cast<std::int64_t>(read_le<std::int32_t>(rRaw.data() + off))
-                    : read_le<std::int64_t>(rRaw.data() + off);
+            faces.mNodes.push_back(label_bytes == 4 ? static_cast<std::int64_t>(
+                                                          read_le<std::int32_t>(rRaw.data() + off))
+                                                    : read_le<std::int64_t>(rRaw.data() + off));
         }
-        faces[static_cast<std::size_t>(i)] = std::move(f);
+        faces.mOffsets.push_back(faces.mNodes.size());
         p = blob + static_cast<std::size_t>(count) * static_cast<std::size_t>(label_bytes) + 1;
     }
     return faces;
@@ -222143,7 +222639,7 @@ std::vector<std::array<double, 3>> read_points(const fs::path& rPath) {
     return parse_points_ascii(strip_comments_and_header(raw));
 }
 
-std::vector<Face> read_faces(const fs::path& rPath) {
+FlatFaces read_faces(const fs::path& rPath) {
     const FoamText source = read_whole(rPath.string());
     const std::string_view raw = source.View();
     const FoamFormat fmt = detect_format(raw);
@@ -222182,9 +222678,9 @@ using face_cells::P3;
 /// the points.
 void foam_check_polymesh(const RawPolyMesh& rRaw) {
     const std::size_t n_points = rRaw.mPoints.size();
-    const std::size_t n_faces = rRaw.mFaces.size();
+    const std::size_t n_faces = rRaw.mFaces.NumFaces();
     for (std::size_t f = 0; f < n_faces; ++f)
-        for (const std::int64_t id : rRaw.mFaces[f])
+        for (const std::int64_t id : rRaw.mFaces.Face(f))
             if (id < 0 || static_cast<std::uint64_t>(id) >= n_points)
                 throw ReadError(detail::format_compat(
                     "OpenFOAM: face {} names point {}, but the mesh has {} points", f, id,
@@ -222557,7 +223053,7 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
             owner_claim = &claims[g][0];  // defensive: both flipped should not happen
 
         const ProcMesh& op = procs[static_cast<std::size_t>(owner_claim->mProc)];
-        const Face& lf = op.mRaw.mFaces[static_cast<std::size_t>(owner_claim->mLocalFace)];
+        const auto lf = op.mRaw.mFaces.Face(static_cast<std::size_t>(owner_claim->mLocalFace));
         Face gf(lf.size());
         for (std::size_t k = 0; k < lf.size(); ++k)
             gf[k] = op.mPointAddr[static_cast<std::size_t>(lf[k])];
@@ -222625,7 +223121,8 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
 
     RawPolyMesh out;
     out.mPoints = std::move(points);
-    out.mFaces = std::move(internal_faces);
+    for (const Face& f : internal_faces)
+        out.mFaces.Push(f);
     out.mOwner = internal_owner;
     out.mNeighbour = std::move(internal_neighbour);
     out.mFaceOfGlobal.assign(n_faces, -1);
@@ -222633,15 +223130,15 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
         out.mFaceOfGlobal[static_cast<std::size_t>(internal_gids[i])] =
             static_cast<std::int64_t>(i);
     for (auto& kv : patch_table) {
-        kv.second.mStartFace = static_cast<std::int64_t>(out.mFaces.size());
+        kv.second.mStartFace = static_cast<std::int64_t>(out.mFaces.NumFaces());
         for (std::size_t j = 0; j < patch_gids[kv.first].size(); ++j)
             out.mFaceOfGlobal[static_cast<std::size_t>(patch_gids[kv.first][j])] =
                 kv.second.mStartFace + static_cast<std::int64_t>(j);
-        for (Face& f : patch_faces[kv.first])
-            out.mFaces.push_back(std::move(f));
+        for (const Face& f : patch_faces[kv.first])
+            out.mFaces.Push(f);
         for (std::int64_t c : patch_owners[kv.first])
             out.mOwner.push_back(c);
-        kv.second.mNFaces = static_cast<std::int64_t>(out.mFaces.size()) - kv.second.mStartFace;
+        kv.second.mNFaces = static_cast<std::int64_t>(out.mFaces.NumFaces()) - kv.second.mStartFace;
         out.mBoundary.push_back(kv.second);
         out.mBoundarySource.push_back(std::move(patch_sources[kv.first]));
     }
@@ -264306,7 +264803,10 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     constexpr std::uint8_t kRefused = 2;
     std::vector<std::uint8_t> is_pending(n_compact, 0);
     std::vector<std::int64_t> touched;
-    std::set<FrontierKey> frontier;
+    std::vector<FrontierKey> frontier;
+    auto frontier_cmp = [](const FrontierKey& rA, const FrontierKey& rB) {
+        return rB < rA;  // min-heap: smallest mNegArea (largest area), then smallest mId
+    };
 
     for (std::size_t seed = 0; seed < n_compact; ++seed) {
         if (group_of[seed] != -1)
@@ -264337,14 +264837,14 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 const double a = face_area[f];
                 double& acc = pending[static_cast<std::size_t>(other)];
                 if (is_pending[static_cast<std::size_t>(other)]) {
-                    frontier.erase(FrontierKey{-acc, other});
                     acc += a;
                 } else {
                     acc = a;
                     is_pending[static_cast<std::size_t>(other)] = 1;
                     touched.push_back(other);
                 }
-                frontier.insert(FrontierKey{-acc, other});
+                frontier.push_back(FrontierKey{-acc, other});
+                std::push_heap(frontier.begin(), frontier.end(), frontier_cmp);
             }
         };
 
@@ -264353,16 +264853,19 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         double group_area = gate ? cell_area[seed] : 0.0;
 
         while (members.size() < rOptions.mTargetGroupSize && !frontier.empty()) {
-            const auto fit = frontier.begin();
-            const std::int64_t c = fit->mId;
-            frontier.erase(fit);
-            is_pending[static_cast<std::size_t>(c)] = 0;
-            if (group_of[static_cast<std::size_t>(c)] != -1)
+            std::pop_heap(frontier.begin(), frontier.end(), frontier_cmp);
+            const FrontierKey top = frontier.back();
+            frontier.pop_back();
+            const std::int64_t c = top.mId;
+            const auto ci = static_cast<std::size_t>(c);
+            if (is_pending[ci] != 1 || top.mNegArea != -pending[ci])
+                continue;  // stale heap entry from an earlier pending[c] update
+            is_pending[ci] = 0;
+            if (group_of[ci] != -1)
                 continue;  // defensive; unreachable given the push-time check above
             if (gate) {
                 // The union's volume and external area: the shared faces leave
                 // the surface from both sides.
-                const auto ci = static_cast<std::size_t>(c);
                 const double v = group_volume + cell_volume[ci];
                 const double a = group_area + cell_area[ci] - 2.0 * pending[ci];
                 if (agg_sphericity(v, a) < rOptions.mMinSphericity) {
@@ -264373,7 +264876,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 group_volume = v;
                 group_area = a;
             }
-            group_of[static_cast<std::size_t>(c)] = gid;
+            group_of[ci] = gid;
             members.push_back(c);
             push_neighbours(c);
         }
@@ -268247,19 +268750,20 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
 
     // Dedup tolerance for chord endpoints, scaled to the source tet's own
     // size (recentring only shifted the origin, not the physical scale).
-    double scale = 0.0;
+    double scale_sq = 0.0;
     for (int i = 0; i < 4; ++i)
         for (int j = i + 1; j < 4; ++j)
-            scale = std::max(scale,
-                             detail::vec3_norm(detail::vec3_sub(src[static_cast<std::size_t>(i)],
+            scale_sq = std::max(
+                scale_sq, detail::vec3_norm_sq(detail::vec3_sub(src[static_cast<std::size_t>(i)],
                                                                 src[static_cast<std::size_t>(j)])));
+    const double scale = std::sqrt(scale_sq);
     const double eps_abs = 1e-9 * scale;
     const double eps_abs2 = eps_abs * eps_abs;
 
     // Separating-plane reject: when every source corner lies beyond one target
-    // face plane by a wide margin (twice the clip's own on-plane tolerance),
-    // that half-space clip removes the whole source (clipped points are convex
-    // combinations of its corners), so the overlap is exactly 0.
+    // face plane (or every target corner beyond one source face plane) by a
+    // wide margin (twice the clip's own on-plane tolerance), that half-space
+    // removes the whole polytope, so the overlap is exactly 0.
     for (const auto& f : detail::kTetOutwardFaces) {
         const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
         const detail::Vec3 nrm =
@@ -268267,8 +268771,28 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
                                detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
         const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
         bool all_out = true;
-        for (const detail::Vec3& p : src)
-            all_out = all_out && detail::vec3_dot(detail::vec3_sub(p, q0), nrm) > margin;
+        for (const detail::Vec3& p : src) {
+            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+                all_out = false;
+                break;
+            }
+        }
+        if (all_out)
+            return 0.0;
+    }
+    for (const auto& f : detail::kTetOutwardFaces) {
+        const detail::Vec3& q0 = src[static_cast<std::size_t>(f[0])];
+        const detail::Vec3 nrm =
+            detail::vec3_cross(detail::vec3_sub(src[static_cast<std::size_t>(f[1])], q0),
+                               detail::vec3_sub(src[static_cast<std::size_t>(f[2])], q0));
+        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        bool all_out = true;
+        for (const detail::Vec3& p : tgt) {
+            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+                all_out = false;
+                break;
+            }
+        }
         if (all_out)
             return 0.0;
     }
@@ -268392,8 +268916,10 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
 // -------------------------------------------------------------------------
 struct ConsOverlap {
     // Per target simplex: (source simplex id, overlap measure), deduplicated
-    // and sorted ascending by source simplex id (broad-phase determinism).
-    std::vector<std::vector<std::pair<std::int64_t, double>>> mBySimplex;
+    // and sorted ascending by source simplex id (broad-phase determinism), stored
+    // as CSR (mOffsets[t]..mOffsets[t+1]).
+    std::vector<std::size_t> mOffsets;
+    std::vector<std::pair<std::int64_t, double>> mEntries;
     ConsSimplices mSrc;
     ConsSimplices mTgt;
 };
@@ -268415,7 +268941,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const std::size_t nv = out.mSrc.mNv;
     const std::size_t nsrc = out.mSrc.mParent.size();
     const std::size_t ntgt = out.mTgt.mParent.size();
-    out.mBySimplex.resize(ntgt);
+    out.mOffsets.assign(ntgt + 1, 0);
     if (nsrc == 0 || ntgt == 0)
         return out;
 
@@ -268491,48 +269017,73 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     });
     const detail::BucketTable grid = detail::build_bucket_table(cell, box_lo, box_hi);
 
-    // Narrow phase, independent per target simplex -> parallel-safe.
-    parallel_for(ntgt, [&](std::size_t t) {
-        detail::Vec3 t_corners[4] = {};
-        for (std::size_t k = 0; k < nv; ++k)
-            t_corners[k] = tcoord(t, k);
-        detail::Vec3 tblo = t_corners[0];
-        detail::Vec3 tbhi = t_corners[0];
-        for (std::size_t k = 1; k < nv; ++k)
-            for (int d = 0; d < 3; ++d) {
-                if (t_corners[k][static_cast<std::size_t>(d)] < tblo[static_cast<std::size_t>(d)])
-                    tblo[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
-                if (t_corners[k][static_cast<std::size_t>(d)] > tbhi[static_cast<std::size_t>(d)])
-                    tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
-            }
-
-        // Scratch reused across the targets a thread handles.
-        thread_local std::vector<std::int64_t> cand;
-        cand.clear();
-        grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
-                          [&](const detail::BucketView& rIds) {
-                              cand.insert(cand.end(), rIds.begin(), rIds.end());
-                          });
-        std::sort(cand.begin(), cand.end());
-        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
-
-        auto& result = out.mBySimplex[t];
-        result.reserve(cand.size());
-        for (std::int64_t s : cand) {
-            // Continuously disjoint boxes cannot overlap: measure is exactly 0.
-            const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
-            if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
-                sb[5] < tblo[2] || sb[2] > tbhi[2])
-                continue;
-            detail::Vec3 s_corners[4];
+    // Narrow phase in chunked flat buffers -> parallel-safe with O(chunks) allocations.
+    const std::size_t nchunks = std::min<std::size_t>(ntgt, 64);
+    const std::size_t chunk_sz = (ntgt + nchunks - 1) / nchunks;
+    std::vector<std::vector<std::pair<std::int64_t, double>>> chunk_entries(nchunks);
+    parallel_for(nchunks, [&](std::size_t c) {
+        const std::size_t b = c * chunk_sz;
+        if (b >= ntgt)
+            return;
+        const std::size_t e = std::min(ntgt, b + chunk_sz);
+        auto& out_buf = chunk_entries[c];
+        out_buf.reserve((e - b) * 2);
+        std::vector<std::int64_t> cand;
+        for (std::size_t t = b; t < e; ++t) {
+            detail::Vec3 t_corners[4] = {};
             for (std::size_t k = 0; k < nv; ++k)
-                s_corners[k] = scoord(static_cast<std::size_t>(s), k);
-            const double measure = nv == 3 ? cons_clip_triangle_triangle_area(t_corners, s_corners)
+                t_corners[k] = tcoord(t, k);
+            detail::Vec3 tblo = t_corners[0];
+            detail::Vec3 tbhi = t_corners[0];
+            for (std::size_t k = 1; k < nv; ++k)
+                for (int d = 0; d < 3; ++d) {
+                    if (t_corners[k][static_cast<std::size_t>(d)] <
+                        tblo[static_cast<std::size_t>(d)])
+                        tblo[static_cast<std::size_t>(d)] =
+                            t_corners[k][static_cast<std::size_t>(d)];
+                    if (t_corners[k][static_cast<std::size_t>(d)] >
+                        tbhi[static_cast<std::size_t>(d)])
+                        tbhi[static_cast<std::size_t>(d)] =
+                            t_corners[k][static_cast<std::size_t>(d)];
+                }
+
+            cand.clear();
+            grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
+                              [&](const detail::BucketView& rIds) {
+                                  cand.insert(cand.end(), rIds.begin(), rIds.end());
+                              });
+            std::sort(cand.begin(), cand.end());
+            cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+
+            const std::size_t start_sz = out_buf.size();
+            for (std::int64_t s : cand) {
+                // Continuously disjoint boxes cannot overlap: measure is exactly 0.
+                const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
+                if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
+                    sb[5] < tblo[2] || sb[2] > tbhi[2])
+                    continue;
+                detail::Vec3 s_corners[4];
+                for (std::size_t k = 0; k < nv; ++k)
+                    s_corners[k] = scoord(static_cast<std::size_t>(s), k);
+                const double measure = nv == 3
+                                           ? cons_clip_triangle_triangle_area(t_corners, s_corners)
                                            : cons_clip_tetra_tetra_volume(t_corners, s_corners);
-            if (measure > 0.0)
-                result.push_back({s, measure});
+                if (measure > 0.0)
+                    out_buf.push_back({s, measure});
+            }
+            out.mOffsets[t + 1] = out_buf.size() - start_sz;
         }
     });
+
+    for (std::size_t t = 0; t < ntgt; ++t)
+        out.mOffsets[t + 1] += out.mOffsets[t];
+    out.mEntries.resize(out.mOffsets[ntgt]);
+    for (std::size_t c = 0; c < nchunks; ++c) {
+        const std::size_t b = c * chunk_sz;
+        if (b < ntgt && !chunk_entries[c].empty())
+            std::copy(chunk_entries[c].begin(), chunk_entries[c].end(),
+                      out.mEntries.begin() + static_cast<std::ptrdiff_t>(out.mOffsets[b]));
+    }
 
     return out;
 }
@@ -268567,10 +269118,12 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
         src_blocks[b] = &rValueSource.CellData(rSourceName, b);
         src_views[b] = std::make_unique<detail::DoubleView>(*src_blocks[b]);
     }
-    for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
+    const std::size_t ntgt = rOverlap.mTgt.mParent.size();
+    for (std::size_t t = 0; t < ntgt; ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
-        for (const auto& sm : rOverlap.mBySimplex[t]) {
+        for (std::size_t ei = rOverlap.mOffsets[t]; ei < rOverlap.mOffsets[t + 1]; ++ei) {
+            const auto& sm = rOverlap.mEntries[ei];
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
@@ -268707,17 +269260,22 @@ Mesh conservative_interpolate(const Mesh& rSource, const Mesh& rTarget,
     std::vector<double> own_measure(total_tgt, 0.0);
     {
         const NDArray& tpts = tgt_simp.mMesh.Points();
+        const detail::DoubleView tview(tpts);
         const std::size_t tdim = tgt_simp.mMesh.PointDim();
         const std::size_t nv = overlap.mTgt.mNv;
         for (std::size_t t = 0; t < overlap.mTgt.mParent.size(); ++t) {
             const std::int64_t parent = overlap.mTgt.mParent[t];
             detail::Vec3 corners[4];
-            for (std::size_t k = 0; k < nv; ++k)
-                corners[k] = detail::read_point(tpts, tdim, overlap.mTgt.mConn[t * nv + k]);
+            for (std::size_t k = 0; k < nv; ++k) {
+                const std::size_t o =
+                    static_cast<std::size_t>(overlap.mTgt.mConn[t * nv + k]) * tdim;
+                corners[k] = detail::Vec3{tview[o], tdim > 1 ? tview[o + 1] : 0.0,
+                                          tdim > 2 ? tview[o + 2] : 0.0};
+            }
             own_measure[static_cast<std::size_t>(parent)] += cons_own_measure(corners, nv);
             double m = 0.0;
-            for (const auto& sm : overlap.mBySimplex[t])
-                m += sm.second;
+            for (std::size_t ei = overlap.mOffsets[t]; ei < overlap.mOffsets[t + 1]; ++ei)
+                m += overlap.mEntries[ei].second;
             covered_measure[static_cast<std::size_t>(parent)] += m;
         }
     }
@@ -280792,10 +281350,29 @@ void fe_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
     // A face is on the skin of the selection when exactly one side of it is
     // selected; it is wound out of that side. Only the skin is built, not the
     // whole face table (roadmap 5.4.4).
-    const detail::SelectionSkin skin = detail::build_selection_skin(rMesh, rSelected);
+    detail::SelectionSkin skin = detail::build_selection_skin(rMesh, rSelected);
     if (skin.mNumCells > 0) {
-        // The rings reserve once, at an upper bound (push drops a face naming
-        // a missing point).
+        bool all_valid = true;
+        for (const std::int64_t id : skin.mFaceNodes) {
+            if (id < 0 || static_cast<std::size_t>(id) >= n) {
+                all_valid = false;
+                break;
+            }
+        }
+        if (all_valid) {
+            rStart = std::move(skin.mFaceStart);
+            rNodes = std::move(skin.mFaceNodes);
+            const std::size_t nf = rStart.size() - 1;
+            parallel_for(nf, [&](std::size_t f) {
+                if (skin.mReversed[f] != 0) {
+                    std::int64_t* p = rNodes.data() + rStart[f];
+                    const std::size_t sz = static_cast<std::size_t>(rStart[f + 1] - rStart[f]);
+                    std::reverse(p, p + sz);
+                }
+            });
+            return;
+        }
+        // Fallback if any face names a missing point: filter those out.
         rStart.reserve(skin.NumFaces() + 1);
         rNodes.reserve(skin.mFaceNodes.size());
         for (std::size_t f = 0; f < skin.NumFaces(); ++f)
@@ -280864,15 +281441,24 @@ FeatureEdgeResult feature_edges(const Mesh& rMesh, const FeatureEdgeOptions& rOp
     std::vector<std::int64_t> nodes;
     fe_rings(rMesh, selected, start, nodes);
 
-    // Flat coordinates, padded to 3-D.
-    const std::vector<double> xyz = detail::surface_xyz(rMesh);
+    // Flat coordinates, padded to 3-D (borrow directly when already Float64 (N, 3)).
+    const NDArray& pts_arr = rMesh.Points();
+    std::vector<double> xyz_owned;
+    const double* p_xyz = nullptr;
+    if (pts_arr.Dtype() == DType::Float64 && rMesh.PointDim() == 3 && rMesh.NumPoints() > 0) {
+        p_xyz = pts_arr.As<double>();
+    } else {
+        xyz_owned = detail::surface_xyz(rMesh);
+        p_xyz = xyz_owned.data();
+    }
     const std::size_t nf = start.size() - 1;
     std::vector<double> normals(nf * 3);
     parallel_for(nf, [&](std::size_t f) {
-        detail::ring_unit_normal(xyz.data(), nodes.data() + start[f],
+        detail::ring_unit_normal(p_xyz, nodes.data() + start[f],
                                  static_cast<std::size_t>(start[f + 1] - start[f]),
                                  &normals[f * 3]);
     });
+    std::vector<double>().swap(xyz_owned);
     const std::vector<detail::CreaseEdge> edges =
         detail::crease_edges(start, nodes, normals, rOptions.mFeatureAngleDeg);
 
@@ -300968,19 +301554,79 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         surface_x(rX, x.data(), su.data(), sv.data());
         return mcad_stretched(su, sv, pl);
     };
-    std::map<std::array<std::int64_t, 3>, bool> stretched_cache;
+    struct McadTriBoolCache {
+        struct Slot {
+            std::array<std::int64_t, 3> mKey{};
+            std::int8_t mVal = -1;
+        };
+        std::vector<Slot> mSlots;
+        std::size_t mUsed = 0;
+
+        static std::size_t Hash(const std::array<std::int64_t, 3>& rK) {
+            std::uint64_t h = 1469598103934665603ULL;
+            for (std::int64_t v : rK) {
+                h ^= static_cast<std::uint64_t>(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+                h *= 1099511628211ULL;
+            }
+            return static_cast<std::size_t>(h);
+        }
+
+        void Rehash(std::size_t Cap) {
+            std::vector<Slot> next(Cap);
+            const std::size_t mask = Cap - 1;
+            for (const Slot& s : mSlots) {
+                if (s.mVal < 0)
+                    continue;
+                std::size_t idx = Hash(s.mKey) & mask;
+                while (next[idx].mVal >= 0)
+                    idx = (idx + 1) & mask;
+                next[idx] = s;
+            }
+            mSlots.swap(next);
+        }
+
+        std::int8_t Find(const std::array<std::int64_t, 3>& rKey) const {
+            if (mSlots.empty())
+                return -1;
+            const std::size_t mask = mSlots.size() - 1;
+            std::size_t idx = Hash(rKey) & mask;
+            while (mSlots[idx].mVal >= 0) {
+                if (mSlots[idx].mKey == rKey)
+                    return mSlots[idx].mVal;
+                idx = (idx + 1) & mask;
+            }
+            return -1;
+        }
+
+        void Insert(const std::array<std::int64_t, 3>& rKey, bool Val) {
+            if ((mUsed + 1) * 2 > mSlots.size())
+                Rehash(std::max<std::size_t>(16, mSlots.size() * 2));
+            const std::size_t mask = mSlots.size() - 1;
+            std::size_t idx = Hash(rKey) & mask;
+            while (mSlots[idx].mVal >= 0) {
+                if (mSlots[idx].mKey == rKey) {
+                    mSlots[idx].mVal = Val ? 1 : 0;
+                    return;
+                }
+                idx = (idx + 1) & mask;
+            }
+            mSlots[idx] = {rKey, static_cast<std::int8_t>(Val ? 1 : 0)};
+            ++mUsed;
+        }
+    };
+    McadTriBoolCache stretched_cache;
     const auto stretched = [&](const detail::Cdt2d::Tri& rT) {
         std::array<std::int64_t, 3> key = rT;
         std::sort(key.begin(), key.end());
-        const auto it = stretched_cache.find(key);
-        if (it != stretched_cache.end())
-            return it->second;
+        const std::int8_t cached = stretched_cache.Find(key);
+        if (cached >= 0)
+            return cached != 0;
         const auto& xa = cdt.Point(rT[0]);
         const auto& xb = cdt.Point(rT[1]);
         const auto& xc = cdt.Point(rT[2]);
         const bool out =
             stretched_at({(xa[0] + xb[0] + xc[0]) / 3.0, (xa[1] + xb[1] + xc[1]) / 3.0});
-        stretched_cache.emplace(key, out);
+        stretched_cache.Insert(key, out);
         return out;
     };
     const auto left_stretched = [&](const detail::Cdt2d::Tri& rT,
@@ -301158,7 +301804,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     // surface normal at a vertex on that vertex alone, so both are kept for
     // this meshing: refinement judges a triangle several times (its first
     // pass, its last, the fold check) and a corner is shared by its star.
-    std::map<std::array<std::int64_t, 3>, bool> folded_cache;
+    McadTriBoolCache folded_cache;
     std::vector<std::optional<Vec3>> corner_normal;
     const auto folded = [&](const detail::Cdt2d::Tri& rT) {
         std::array<std::int64_t, 3> ids{};
@@ -301168,9 +301814,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             return false;
         std::array<std::int64_t, 3> key = rT;
         std::sort(key.begin(), key.end());
-        const auto hit = folded_cache.find(key);
-        if (hit != folded_cache.end())
-            return hit->second;
+        const std::int8_t hit = folded_cache.Find(key);
+        if (hit >= 0)
+            return hit != 0;
         const Vec3& pa = pos(ids[0]);
         const Vec3& pb = pos(ids[1]);
         const Vec3& pc = pos(ids[2]);
@@ -301205,7 +301851,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         const Vec3 cns = detail::vec3_cross(csu, csv);
         const bool out = against(cns) || (against(normal_at(rT[0])) && against(normal_at(rT[1])) &&
                                           against(normal_at(rT[2])));
-        folded_cache.emplace(key, out);
+        folded_cache.Insert(key, out);
         return out;
     };
     // A face that folds is refined even with no angle or size sought: a
@@ -308190,28 +308836,45 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     }
     // Write back: tetrahedra that kept their vertices and did not move keep
     // their lattice shape; the rest are optimised shapes.
-    std::map<std::array<std::int64_t, 4>, std::size_t> old;
+    using TetKeyPair = std::pair<std::array<std::int64_t, 4>, std::size_t>;
+    std::vector<TetKeyPair> old;
+    old.reserve(kept.size());
     for (std::size_t n = 0; n < kept.size(); ++n) {
         auto k = rTets.mTets[kept[n]];
         std::sort(k.begin(), k.end());
-        old.emplace(k, kept[n]);
+        old.emplace_back(k, kept[n]);
     }
+    std::stable_sort(old.begin(), old.end(), [](const TetKeyPair& rA, const TetKeyPair& rB) {
+        return rA.first < rB.first;
+    });
+    old.erase(std::unique(
+                  old.begin(), old.end(),
+                  [](const TetKeyPair& rA, const TetKeyPair& rB) { return rA.first == rB.first; }),
+              old.end());
     OctreeMeshTets out;
     out.mPoints = rTets.mPoints;
     out.mOnSkin = rTets.mOnSkin;
     out.mFeature = rTets.mFeature;
     out.mChainGaps = rTets.mChainGaps;
     out.mNumMaterials = rTets.mNumMaterials;
+    out.mTets.reserve(tets.size());
+    out.mMaterial.reserve(tets.size());
+    out.mLevel.reserve(tets.size());
     const LinearOctree& tree = rS.mOctree.mTree;
     for (const auto& t : tets) {
         auto k = t;
         std::sort(k.begin(), k.end());
-        const auto it = old.find(k);
-        bool still = it != old.end();
+        const auto it =
+            std::lower_bound(old.begin(), old.end(), k,
+                             [](const TetKeyPair& rE, const std::array<std::int64_t, 4>& rKey) {
+                                 return rE.first < rKey;
+                             });
+        const bool found = it != old.end() && it->first == k;
+        bool still = found;
         for (std::int64_t v : t)
             still = still && !moved[static_cast<std::size_t>(v)];
         out.mTets.push_back(t);
-        if (it != old.end()) {
+        if (found) {
             out.mMaterial.push_back(rTets.mMaterial[it->second]);
             out.mLevel.push_back(rTets.mLevel[it->second]);
         } else {
@@ -308354,7 +309017,8 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             double wa = static_cast<std::size_t>(A) < pW->size()
                             ? (*pW)[static_cast<std::size_t>(A)]
                             : thr + 0.5;
-            const auto hits = tri_bvh_segment_hits(rS.mBvh, a, b);
+            thread_local std::vector<TriSegmentHit> hits;
+            tri_bvh_segment_hits_into(rS.mBvh, a, b, hits);
             for (const TriSegmentHit& h : hits) {
                 wa -= h.mSide * rS.mWindingSign;
                 if (wa <= thr)
@@ -344932,21 +345596,54 @@ std::int64_t ts_quantize(double V) {
 // The shared point table, in creation order.
 struct TsPoints {
     int mDim = 3;
-    std::unordered_map<TsKey, std::int64_t, TsKeyHash> mIndex;
+    std::vector<std::int64_t> mBuckets;  // open-addressing index into mKeys, -1 = empty
     std::vector<TsKey> mKeys;
     std::vector<double> mXyz;            // (P, dim)
     std::vector<std::int64_t> mStencil;  // (P, 27)
     std::vector<double> mWeights;        // (P, 27)
 
+    void Rehash(std::size_t MinBuckets) {
+        std::size_t cap = 64;
+        while (cap < MinBuckets)
+            cap <<= 1;
+        mBuckets.assign(cap, -1);
+        const std::size_t mask = cap - 1;
+        const TsKeyHash hasher;
+        for (std::size_t i = 0; i < mKeys.size(); ++i) {
+            std::size_t slot = hasher(mKeys[i]) & mask;
+            while (mBuckets[slot] >= 0)
+                slot = (slot + 1) & mask;
+            mBuckets[slot] = static_cast<std::int64_t>(i);
+        }
+    }
+
+    void Reserve(std::size_t N) {
+        if (N == 0)
+            return;
+        mKeys.reserve(N);
+        mXyz.reserve(N * static_cast<std::size_t>(mDim));
+        mStencil.reserve(N * kTsWidth);
+        mWeights.reserve(N * kTsWidth);
+        if (mBuckets.size() < N * 2)
+            Rehash(N * 2);
+    }
+
     // Returns the point's index, creating it (by calling `rMake`, which writes
     // its coordinates, stencil and weights) the first time the key is seen.
     template <class TMake>
     std::int64_t Resolve(const TsKey& rKey, TMake&& rMake) {
-        auto it = mIndex.find(rKey);
-        if (it != mIndex.end())
-            return it->second;
+        if ((mKeys.size() + 1) * 2 > mBuckets.size())
+            Rehash(std::max<std::size_t>(64, mBuckets.size() * 2));
+        const std::size_t mask = mBuckets.size() - 1;
+        std::size_t slot = TsKeyHash{}(rKey)&mask;
+        while (mBuckets[slot] >= 0) {
+            const std::int64_t existing = mBuckets[slot];
+            if (mKeys[static_cast<std::size_t>(existing)] == rKey)
+                return existing;
+            slot = (slot + 1) & mask;
+        }
         const std::int64_t idx = static_cast<std::int64_t>(mKeys.size());
-        mIndex.emplace(rKey, idx);
+        mBuckets[slot] = idx;
         mKeys.push_back(rKey);
         mXyz.resize(mXyz.size() + static_cast<std::size_t>(mDim), 0.0);
         mStencil.resize(mStencil.size() + kTsWidth, -1);
@@ -345087,7 +345784,7 @@ TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell
 
 // Split a quad (point indices in creation order) along the diagonal from its
 // smallest index to the corner two steps away.
-void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::vector<std::int64_t>& rOut,
+void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::int64_t*& rpOut,
                    std::int64_t Apex) {
     int p = 0;
     for (int i = 1; i < 4; ++i)
@@ -345097,23 +345794,41 @@ void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::vector<std::int
                        b = rIds[static_cast<std::size_t>((p + 1) % 4)],
                        c = rIds[static_cast<std::size_t>((p + 2) % 4)],
                        d = rIds[static_cast<std::size_t>((p + 3) % 4)];
-    for (std::int64_t v : {a, b, c})
-        rOut.push_back(v);
+    *rpOut++ = a;
+    *rpOut++ = b;
+    *rpOut++ = c;
     if (Apex >= 0)
-        rOut.push_back(Apex);
-    for (std::int64_t v : {a, c, d})
-        rOut.push_back(v);
+        *rpOut++ = Apex;
+    *rpOut++ = a;
+    *rpOut++ = c;
+    *rpOut++ = d;
     if (Apex >= 0)
-        rOut.push_back(Apex);
+        *rpOut++ = Apex;
 }
 
-// Tessellate one curved cell; append its children to `rOut` (3 or 4 ids each).
+struct TsCellScratch {
+    std::vector<std::int64_t> mResolved;
+    std::vector<double> mApexW;
+};
+
+std::size_t ts_children_per_cell(const TsLattice& rLat) {
+    const std::size_t ncells =
+        rLat.mCells.size() / static_cast<std::size_t>(rLat.mType.mNumCorners);
+    if (ts_is_simplex(rLat.mType.mBase))
+        return ncells;
+    if (rLat.mType.mBase == TsBase::Quad)
+        return 2 * ncells;
+    return 12 * ncells;
+}
+
+// Tessellate one curved cell; write its children directly to `pOut` (3 or 4 ids each).
 void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rPoints,
-                        std::vector<std::int64_t>& rOut, std::int64_t& rNumChildren) {
+                        TsCellScratch& rScratch, std::int64_t* pOut, std::int64_t& rNumChildren) {
     const int dim = rPoints.mDim;
     const int nn = rLat.mType.mNumNodes;
     const std::size_t m = rLat.NumPoints();
-    std::vector<std::int64_t> resolved(m);
+    rScratch.mResolved.resize(m);
+    std::int64_t* resolved = rScratch.mResolved.data();
     for (std::size_t i = 0; i < m; ++i) {
         const TsKey key = ts_point_key(rLat, i, rCell);
         resolved[i] = rPoints.Resolve(key, [&](double* pXyz, std::int64_t* pS, double* pW) {
@@ -345128,8 +345843,8 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
     if (ts_is_simplex(base)) {
         for (std::size_t c = 0; c < ncells; ++c)
             for (int i = 0; i < nc; ++i)
-                rOut.push_back(resolved[static_cast<std::size_t>(
-                    rLat.mCells[c * static_cast<std::size_t>(nc) + static_cast<std::size_t>(i)])]);
+                *pOut++ = resolved[static_cast<std::size_t>(
+                    rLat.mCells[c * static_cast<std::size_t>(nc) + static_cast<std::size_t>(i)])];
         rNumChildren = static_cast<std::int64_t>(ncells);
         return;
     }
@@ -345139,13 +345854,14 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
             for (int i = 0; i < 4; ++i)
                 ids[static_cast<std::size_t>(i)] = resolved[static_cast<std::size_t>(
                     rLat.mCells[c * 4 + static_cast<std::size_t>(i)])];
-            ts_quad_split(ids, rOut, -1);
+            ts_quad_split(ids, pOut, -1);
         }
         rNumChildren = static_cast<std::int64_t>(2 * ncells);
         return;
     }
     // Hexahedron: 12 tetrahedra per sub-hexahedron around a centroid apex.
-    std::vector<double> apex_w(static_cast<std::size_t>(nn));
+    rScratch.mApexW.resize(static_cast<std::size_t>(nn));
+    double* apex_w = rScratch.mApexW.data();
     for (std::size_t c = 0; c < ncells; ++c) {
         const int* local = rLat.mCells.data() + c * 8;
         TsKey apex_key;
@@ -345164,18 +345880,18 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
             for (int i = 0; i < 8; ++i)
                 s += rLat.mNodeW[static_cast<std::size_t>(local[i]) * static_cast<std::size_t>(nn) +
                                  static_cast<std::size_t>(k)];
-            apex_w[static_cast<std::size_t>(k)] = s / 8.0;
+            apex_w[k] = s / 8.0;
         }
         const std::int64_t apex =
             rPoints.Resolve(apex_key, [&](double* pXyz, std::int64_t* pS, double* pW) {
-                ts_fill_point(rLat, rCell, apex_w.data(), dim, pXyz, pS, pW);
+                ts_fill_point(rLat, rCell, apex_w, dim, pXyz, pS, pW);
             });
         for (const auto& f : kTsHexFaces) {
             std::array<std::int64_t, 4> ids{};
             for (int i = 0; i < 4; ++i)
                 ids[static_cast<std::size_t>(i)] =
                     resolved[static_cast<std::size_t>(local[f[static_cast<std::size_t>(i)]])];
-            ts_quad_split(ids, rOut, apex);
+            ts_quad_split(ids, pOut, apex);
         }
     }
     rNumChildren = static_cast<std::int64_t>(12 * ncells);
@@ -345277,7 +345993,12 @@ bool ts_reserved_name(const std::string& rName) {
 
 // Facet-use counts over every tetra block of the output.
 void ts_watertight(const Mesh& rOut, TessellateResult& rRes) {
+    std::size_t total_tets = 0;
+    for (const auto cb : rOut.CellRange())
+        if (!cb.IsRagged() && std::string_view(cb.Type()) == "tetra")
+            total_tets += cb.NumCells();
     std::vector<std::array<std::int64_t, 3>> facets;
+    facets.reserve(total_tets * 4);
     for (const auto cb : rOut.CellRange()) {
         if (cb.IsRagged() || std::string_view(cb.Type()) != "tetra")
             continue;
@@ -345341,14 +346062,47 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
 
     TsPoints table;
     table.mDim = dim;
+    table.Reserve(num_points);
     std::unordered_map<std::string, TsLattice> lattices;
+
+    // Pre-compute total output triangle and tetra counts so their NDArray
+    // connectivity buffers can be allocated once at exact size.
+    std::size_t total_tri = 0;
+    std::size_t total_tet = 0;
+    for (std::size_t b = 0; b < nblocks; ++b) {
+        const auto cb = rMesh.Cells(b);
+        TsType type;
+        if (!(rOptions.mCurved && !cb.IsRagged() &&
+              ts_curved_type(std::string_view(cb.Type()), type) &&
+              cb.NodesPerCell() == static_cast<std::size_t>(type.mNumNodes)))
+            continue;
+        const std::string key(cb.Type());
+        auto it = lattices.find(key);
+        if (it == lattices.end())
+            it = lattices.emplace(key, ts_build_lattice(type, rOptions.mLevels)).first;
+        const std::size_t per_cell = ts_children_per_cell(it->second);
+        if (type.mDim == 3)
+            total_tet += cb.NumCells() * per_cell;
+        else
+            total_tri += cb.NumCells() * per_cell;
+    }
 
     // Block slots in output order: pass-through blocks keep their input order;
     // curved children go to the trailing triangle and tetra blocks.
     std::vector<TsBlock> passthrough;
-    std::vector<std::int64_t> tri_conn, tet_conn;
+    NDArray tri_conn_arr =
+        total_tri ? NDArray::Uninit(DType::Int64, {total_tri, std::size_t{3}}) : NDArray();
+    NDArray tet_conn_arr =
+        total_tet ? NDArray::Uninit(DType::Int64, {total_tet, std::size_t{4}}) : NDArray();
+    std::int64_t* tri_ptr = total_tri ? tri_conn_arr.As<std::int64_t>() : nullptr;
+    std::int64_t* tet_ptr = total_tet ? tet_conn_arr.As<std::int64_t>() : nullptr;
     std::vector<std::int64_t> tri_src, tri_sub, tet_src, tet_sub;
+    tri_src.reserve(total_tri);
+    tri_sub.reserve(total_tri);
+    tet_src.reserve(total_tet);
+    tet_sub.reserve(total_tet);
 
+    TsCellScratch cell_scratch;
     TessellateResult res;
     for (std::size_t b = 0; b < nblocks; ++b) {
         const auto cb = rMesh.Cells(b);
@@ -345362,15 +346116,12 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
             continue;
         }
         res.mNumCurvedSourceCells += static_cast<std::int64_t>(cb.NumCells());
-        auto it = lattices.find(std::string(cb.Type()));
-        if (it == lattices.end())
-            it = lattices.emplace(std::string(cb.Type()), ts_build_lattice(type, rOptions.mLevels))
-                     .first;
-        const TsLattice& lat = it->second;
+        const TsLattice& lat = lattices.at(std::string(cb.Type()));
         const detail::Int64View conn(cb.Conn());
         const int nn = type.mNumNodes;
         const bool to_tet = type.mDim == 3;
-        std::vector<std::int64_t>& dest = to_tet ? tet_conn : tri_conn;
+        const std::size_t arity = to_tet ? 4 : 3;
+        std::int64_t*& dest_ptr = to_tet ? tet_ptr : tri_ptr;
         std::vector<std::int64_t>& dest_src = to_tet ? tet_src : tri_src;
         std::vector<std::int64_t>& dest_sub = to_tet ? tet_sub : tri_sub;
         TsCell cell;
@@ -345390,13 +346141,15 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
                                static_cast<std::size_t>(a)];
             }
             std::int64_t nchildren = 0;
-            ts_tessellate_cell(lat, cell, table, dest, nchildren);
+            ts_tessellate_cell(lat, cell, table, cell_scratch, dest_ptr, nchildren);
+            dest_ptr += static_cast<std::size_t>(nchildren) * arity;
             for (std::int64_t k = 0; k < nchildren; ++k) {
                 dest_src.push_back(cell.mGlobal);
                 dest_sub.push_back(k);
             }
         }
     }
+    std::vector<std::int64_t>().swap(table.mBuckets);
 
     // The output point table, sorted by key.
     const std::size_t np = table.mKeys.size();
@@ -345415,21 +346168,33 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
     {
         NDArray pts = NDArray::Uninit(DType::Float64, {np, static_cast<std::size_t>(dim)});
         double* dst = pts.As<double>();
-        res.mStencil.assign(np * kTsWidth, -1);
-        res.mWeights.assign(np * kTsWidth, 0.0);
         for (std::size_t i = 0; i < np; ++i) {
             const std::size_t old = static_cast<std::size_t>(order[i]);
             std::memcpy(dst + i * static_cast<std::size_t>(dim),
                         table.mXyz.data() + old * static_cast<std::size_t>(dim),
                         sizeof(double) * static_cast<std::size_t>(dim));
-            std::memcpy(res.mStencil.data() + i * kTsWidth, table.mStencil.data() + old * kTsWidth,
-                        sizeof(std::int64_t) * kTsWidth);
-            std::memcpy(res.mWeights.data() + i * kTsWidth, table.mWeights.data() + old * kTsWidth,
-                        sizeof(double) * kTsWidth);
             if (table.mKeys[old].mV[0] == 0)
                 source_point[i] = table.mKeys[old].mV[1];
         }
+        std::vector<double>().swap(table.mXyz);
+        std::vector<TsKey>().swap(table.mKeys);
         out.AssignPoints(std::move(pts));
+
+        res.mStencil.assign(np * kTsWidth, -1);
+        for (std::size_t i = 0; i < np; ++i) {
+            const std::size_t old = static_cast<std::size_t>(order[i]);
+            std::memcpy(res.mStencil.data() + i * kTsWidth, table.mStencil.data() + old * kTsWidth,
+                        sizeof(std::int64_t) * kTsWidth);
+        }
+        std::vector<std::int64_t>().swap(table.mStencil);
+
+        res.mWeights.assign(np * kTsWidth, 0.0);
+        for (std::size_t i = 0; i < np; ++i) {
+            const std::size_t old = static_cast<std::size_t>(order[i]);
+            std::memcpy(res.mWeights.data() + i * kTsWidth, table.mWeights.data() + old * kTsWidth,
+                        sizeof(double) * kTsWidth);
+        }
+        std::vector<double>().swap(table.mWeights);
     }
 
     // Cells: pass-through blocks, then the triangles, then the tetrahedra.
@@ -345439,21 +346204,20 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
         block_sub.push_back(blk.mSubIndex);
         ts_emit_block(out, blk, remap);
     }
-    auto emit_simplices = [&](const char* pType, std::size_t Arity,
-                              std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rSrc,
-                              std::vector<std::int64_t>& rSub) {
+    auto emit_simplices = [&](const char* pType, std::size_t Arity, NDArray& rConn,
+                              std::vector<std::int64_t>& rSrc, std::vector<std::int64_t>& rSub) {
         if (rSrc.empty())
             return;
-        NDArray conn = NDArray::Uninit(DType::Int64, {rSrc.size(), Arity});
-        std::int64_t* dst = conn.As<std::int64_t>();
-        for (std::size_t i = 0; i < rConn.size(); ++i)
-            dst[i] = remap[static_cast<std::size_t>(rConn[i])];
-        out.AddCellBlock(pType, std::move(conn));
+        std::int64_t* dst = rConn.As<std::int64_t>();
+        const std::size_t n_ids = rSrc.size() * Arity;
+        for (std::size_t i = 0; i < n_ids; ++i)
+            dst[i] = remap[static_cast<std::size_t>(dst[i])];
+        out.AddCellBlock(pType, std::move(rConn));
         block_src.push_back(std::move(rSrc));
         block_sub.push_back(std::move(rSub));
     };
-    emit_simplices("triangle", 3, tri_conn, tri_src, tri_sub);
-    emit_simplices("tetra", 4, tet_conn, tet_src, tet_sub);
+    emit_simplices("triangle", 3, tri_conn_arr, tri_src, tri_sub);
+    emit_simplices("tetra", 4, tet_conn_arr, tet_src, tet_sub);
 
     // Point data.
     out.AddPointData(kTessellateSourcePointName, detail::NDArrayUtils::Int64Vector(source_point));

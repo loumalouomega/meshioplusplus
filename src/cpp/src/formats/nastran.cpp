@@ -329,23 +329,23 @@ std::string_view nas_field(std::span<const std::string_view> rFields, std::size_
 // so it is built on that path alone: the success path of a deck's millions of
 // fields allocates nothing. An invalid field is parsed a second time with the
 // context, which throws the same message as before.
-std::int64_t nas_int(std::string_view rText, const std::string& rCard) {
+std::int64_t nas_int(std::string_view rText, std::string_view rCard) {
     static const std::string k_format = "Nastran";
     static const std::string k_no_context;
     try {
         return detail::card_to_int_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_int_view(rText, " in a " + rCard + " card", k_format);
+        return detail::card_to_int_view(rText, " in a " + std::string(rCard) + " card", k_format);
     }
 }
 
-double nas_real(std::string_view rText, const std::string& rCard) {
+double nas_real(std::string_view rText, std::string_view rCard) {
     static const std::string k_format = "Nastran";
     static const std::string k_no_context;
     try {
         return detail::card_to_real_view(rText, k_no_context, k_format);
     } catch (const ReadError&) {
-        return detail::card_to_real_view(rText, " in a " + rCard + " card", k_format);
+        return detail::card_to_real_view(rText, " in a " + std::string(rCard) + " card", k_format);
     }
 }
 
@@ -475,24 +475,50 @@ struct NasHyperMesh {
     }
 };
 
+using NasIndex = std::vector<std::pair<std::int64_t, std::int64_t>>;
+
+void nas_build_sorted_index(NasIndex& rEntries) {
+    std::sort(rEntries.begin(), rEntries.end(), [](const auto& rA, const auto& rB) {
+        if (rA.first != rB.first)
+            return rA.first < rB.first;
+        return rA.second < rB.second;
+    });
+    // Keep the last entry per duplicate id (matching unordered_map::operator[]).
+    std::size_t out = 0;
+    for (std::size_t i = 0; i < rEntries.size(); ++i) {
+        if (i + 1 < rEntries.size() && rEntries[i + 1].first == rEntries[i].first)
+            continue;
+        rEntries[out++] = rEntries[i];
+    }
+    rEntries.resize(out);
+}
+
+std::int64_t nas_find_index(const NasIndex& rSorted, std::int64_t Id) {
+    auto it =
+        std::lower_bound(rSorted.begin(), rSorted.end(), Id,
+                         [](const auto& rEntry, std::int64_t Key) { return rEntry.first < Key; });
+    return (it != rSorted.end() && it->first == Id) ? it->second : -1;
+}
+
 // The global indices a group names. Ids no entity has are counted in
 // `rMissing` when listed explicitly; a range only picks the ids that exist.
-std::vector<std::int64_t> nas_resolve(const NasGroup& rGroup,
-                                      const std::unordered_map<std::int64_t, std::int64_t>& rIndex,
-                                      const std::map<std::int64_t, std::int64_t>& rSorted,
+std::vector<std::int64_t> nas_resolve(const NasGroup& rGroup, const NasIndex& rSorted,
                                       std::size_t& rMissing) {
     std::vector<std::int64_t> out;
     for (std::int64_t id : rGroup.mIds) {
-        auto it = rIndex.find(id);
-        if (it == rIndex.end())
+        const std::int64_t idx = nas_find_index(rSorted, id);
+        if (idx < 0)
             ++rMissing;
         else
+            out.push_back(idx);
+    }
+    for (const auto& r : rGroup.mRanges) {
+        auto it = std::lower_bound(
+            rSorted.begin(), rSorted.end(), r.first,
+            [](const auto& rEntry, std::int64_t Key) { return rEntry.first < Key; });
+        for (; it != rSorted.end() && it->first <= r.second; ++it)
             out.push_back(it->second);
     }
-    for (const auto& r : rGroup.mRanges)
-        for (auto it = rSorted.lower_bound(r.first); it != rSorted.end() && it->first <= r.second;
-             ++it)
-            out.push_back(it->second);
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -789,7 +815,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     std::vector<double> pts;
     std::vector<std::int64_t> point_refs;
     bool any_point_ref = false, any_cell_ref = false;
-    std::unordered_map<std::int64_t, std::int64_t> point_index, cell_index;
+    NasIndex point_index, cell_index;
     std::vector<std::int64_t> cell_dims;
     std::vector<std::int64_t> cell_pids;
     std::map<std::int64_t, std::pair<std::string, NasGroup>> sets;
@@ -797,32 +823,33 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     const auto& elements = nas_elements();
 
     const auto cards = nas_cards(lines);
+    std::vector<std::int64_t> nodes;         // reused per element card
     std::vector<std::int64_t> perm_scratch;  // reused by the node reordering
     for (std::size_t card_i = 0; card_i < cards.NumCards(); ++card_i) {
         const std::span<const std::string_view> f = cards.Card(card_i);
-        std::string kw(f.empty() ? std::string_view() : f[0]);
-        if (!kw.empty() && kw.back() == '*')
-            kw.pop_back();
-        if (kw == "GRID") {
-            const std::int64_t id = nas_int(nas_field(f, 1), kw);
+        std::string_view kw_sv = f.empty() ? std::string_view() : f[0];
+        if (!kw_sv.empty() && kw_sv.back() == '*')
+            kw_sv.remove_suffix(1);
+        if (kw_sv == "GRID") {
+            const std::int64_t id = nas_int(nas_field(f, 1), kw_sv);
             const auto ref = nas_field(f, 2);
             any_point_ref = any_point_ref || !ref.empty();
-            point_refs.push_back(nas_int(ref, kw));
-            point_index[id] = static_cast<std::int64_t>(point_refs.size() - 1);
+            point_refs.push_back(nas_int(ref, kw_sv));
+            point_index.emplace_back(id, static_cast<std::int64_t>(point_refs.size() - 1));
             if (pGridIds)
                 pGridIds->push_back(id);
             for (std::size_t c = 3; c < 6; ++c)
-                pts.push_back(nas_real(nas_field(f, c), kw));
+                pts.push_back(nas_real(nas_field(f, c), kw_sv));
             continue;
         }
+        const std::string kw(kw_sv);
         auto el = elements.find(kw);
         if (el != elements.end()) {
             const std::int64_t id = nas_int(nas_field(f, 1), kw);
             const auto ref = nas_field(f, 2);
             std::string type = el->second.mType;
-            std::vector<std::int64_t> nodes;
+            nodes.clear();
             if (el->second.mNodes > 0) {
-                nodes.reserve(static_cast<std::size_t>(el->second.mNodes));
                 for (int j = 0; j < el->second.mNodes; ++j) {
                     const auto t = nas_field(f, 3 + static_cast<std::size_t>(j));
                     if (t.empty())
@@ -831,7 +858,6 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
                     nodes.push_back(nas_int(t, kw));
                 }
             } else {
-                nodes.reserve(f.size() > 3 ? f.size() - 3 : 0);
                 for (std::size_t j = 3; j < f.size(); ++j)
                     if (!f[j].empty())
                         nodes.push_back(nas_int(f[j], kw));
@@ -863,7 +889,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
             blk.mRefs.push_back(nas_int(ref, kw));
             blk.mIds.push_back(id);
             cell_pids.push_back(blk.mRefs.back());
-            cell_index[id] = static_cast<std::int64_t>(cell_dims.size());
+            cell_index.emplace_back(id, static_cast<std::int64_t>(cell_dims.size()));
             cell_dims.push_back(cell_type_dimension(cell_type_from_name(type)));
             continue;
         }
@@ -895,6 +921,9 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         log::warn("Nastran: skipped {} card(s) meshio++ does not read: {}", total, list);
     }
 
+    nas_build_sorted_index(point_index);
+    nas_build_sorted_index(cell_index);
+
     Mesh mesh;
     const std::size_t np = point_refs.size();
     NDArray points(DType::Float64, {np, 3});
@@ -907,11 +936,11 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         NDArray data(DType::Int64, {count, static_cast<std::size_t>(blk.mN)});
         std::int64_t* dp = data.As<std::int64_t>();
         for (std::size_t idx = 0; idx < blk.mConn.size(); ++idx) {
-            auto it = point_index.find(blk.mConn[idx]);
-            if (it == point_index.end())
+            const std::int64_t p = nas_find_index(point_index, blk.mConn[idx]);
+            if (p < 0)
                 throw ReadError("Nastran: an element references grid " +
                                 std::to_string(blk.mConn[idx]) + ", which is not defined");
-            dp[idx] = it->second;
+            dp[idx] = p;
         }
         mesh.AddCellBlock(blk.mType, std::move(data));
         NDArray refs(DType::Int64, {count});
@@ -928,9 +957,6 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
 
     // Regions: HyperMesh components (tag = component id), then SET cards
     // (tag = set id). Names resolve last: $HMNAME may follow the elements.
-    const std::map<std::int64_t, std::int64_t> sorted_cells(cell_index.begin(), cell_index.end());
-    const std::map<std::int64_t, std::int64_t> sorted_points(point_index.begin(),
-                                                             point_index.end());
     std::size_t missing = 0;
     auto cell_dim = [&](const std::vector<std::int64_t>& rIds) -> int {
         int dim = -1;
@@ -954,7 +980,7 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     std::map<std::int64_t, std::vector<std::int64_t>> members;
     std::vector<char> moved(cell_dims.size(), 0);
     for (const auto& [comp, group] : hm.mComponents) {
-        members[comp] = nas_resolve(group, cell_index, sorted_cells, missing);
+        members[comp] = nas_resolve(group, cell_index, missing);
         for (std::int64_t c : members[comp])
             moved[static_cast<std::size_t>(c)] = 1;
     }
@@ -990,12 +1016,10 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         const std::string name =
             name_it != hm.mSetNames.end() ? name_it->second : "set_" + std::to_string(id);
         if (entry.first == "GRID") {
-            const std::vector<std::int64_t> ids =
-                nas_resolve(entry.second, point_index, sorted_points, missing);
+            const std::vector<std::int64_t> ids = nas_resolve(entry.second, point_index, missing);
             add(name, RegionKind::Point, -1, id, ids);
         } else {
-            const std::vector<std::int64_t> ids =
-                nas_resolve(entry.second, cell_index, sorted_cells, missing);
+            const std::vector<std::int64_t> ids = nas_resolve(entry.second, cell_index, missing);
             add(name, RegionKind::Cell, cell_dim(ids), id, ids);
         }
     }

@@ -53,6 +53,7 @@ struct BccoTet {
     BccoPoint mV[4];
     BccVertexType mType[4];
     std::uint8_t mShape = 0;
+    std::int64_t mLeaf = 0;
 };
 
 // The exact orientation of four integer points: the sign of
@@ -133,16 +134,25 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
     };
     const auto faces = linear_octree_directions(OctreeAdjacency::Face);
 
-    // Every leaf's tetrahedra, in a fixed order.
-    std::vector<std::vector<BccoTet>> per_leaf(n);
-    parallel_for(
-        n,
-        [&](std::size_t i) {
-            std::vector<BccoTet>& out = per_leaf[i];
+    // Every leaf's tetrahedra, in a fixed order (chunked to avoid per-leaf vectors).
+    const std::size_t nchunks = std::min<std::size_t>(n, 64);
+    const std::size_t chunk_sz = nchunks ? (n + nchunks - 1) / nchunks : 0;
+    std::vector<std::vector<BccoTet>> per_chunk(nchunks);
+    parallel_for(nchunks, [&](std::size_t chunk_i) {
+        const std::size_t b_idx = chunk_i * chunk_sz;
+        if (b_idx >= n)
+            return;
+        const std::size_t e_idx = std::min(n, b_idx + chunk_sz);
+        std::vector<BccoTet>& out = per_chunk[chunk_i];
+        out.reserve((e_idx - b_idx) * 12);
+        std::vector<std::int64_t> nb;
+        std::vector<std::pair<BccoPoint, BccoPoint>> seg;
+        std::vector<std::uint8_t> cut;
+        for (std::size_t i = b_idx; i < e_idx; ++i) {
+            const std::size_t leaf_start = out.size();
             const auto lo = rTree.Lo(i);
             const std::int64_t s = rTree.Span(i);  // finest units
             const BccoPoint centre{2 * lo[0] + s, 2 * lo[1] + s, 2 * lo[2] + s};
-            std::vector<std::int64_t> nb;
             for (const auto& d : faces) {
                 const std::size_t k = d[0] ? 0 : (d[1] ? 1 : 2);
                 const int sg = d[0] + d[1] + d[2];
@@ -159,9 +169,9 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                 // The boundary of a square [u0, u0 + w] x [v0, v0 + w] on the
                 // face, as segments, each cut at its midpoint when a corner
                 // lies there; `Cut` receives whether it was.
-                auto loop = [&](std::int64_t U0, std::int64_t V0, std::int64_t W,
-                                std::vector<std::pair<BccoPoint, BccoPoint>>& rSeg,
-                                std::vector<std::uint8_t>& rCut) {
+                auto loop = [&](std::int64_t U0, std::int64_t V0, std::int64_t W) {
+                    seg.clear();
+                    cut.clear();
                     const BccoPoint q[4] = {at(U0, V0), at(U0 + W, V0), at(U0 + W, V0 + W),
                                             at(U0, V0 + W)};
                     for (std::size_t e = 0; e < 4; ++e) {
@@ -181,13 +191,13 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                                 throw std::logic_error(
                                     "meshio++: bcc_octree_lattice: the tree is not 2:1-balanced "
                                     "across edges");
-                            rSeg.emplace_back(a, m);
-                            rSeg.emplace_back(m, b);
-                            rCut.push_back(1);
-                            rCut.push_back(1);
+                            seg.emplace_back(a, m);
+                            seg.emplace_back(m, b);
+                            cut.push_back(1);
+                            cut.push_back(1);
                         } else {
-                            rSeg.emplace_back(a, b);
-                            rCut.push_back(0);
+                            seg.emplace_back(a, b);
+                            cut.push_back(0);
                         }
                     }
                 };
@@ -200,9 +210,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                         continue;
                     BccoPoint other = centre;
                     other[k] += 2 * s;
-                    std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                    std::vector<std::uint8_t> cut;
-                    loop(u0, v0, w, seg, cut);
+                    loop(u0, v0, w);
                     for (std::size_t e = 0; e < seg.size(); ++e)
                         bcco_emit(out, centre, BccVertexType::Centre, other, BccVertexType::Centre,
                                   seg[e].first, seg[e].second, cut[e] ? 2 : 1);
@@ -211,9 +219,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                 if (nb.size() <= 1) {
                     // The domain boundary, or a coarser leaf across: one portion.
                     BccoPoint q = at(u0 + s, v0 + s);
-                    std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                    std::vector<std::uint8_t> cut;
-                    loop(u0, v0, w, seg, cut);
+                    loop(u0, v0, w);
                     for (std::size_t e = 0; e < seg.size(); ++e)
                         bcco_emit(out, centre, BccVertexType::Centre, q, BccVertexType::FaceCentre,
                                   seg[e].first, seg[e].second, cut[e] ? 4 : 3);
@@ -228,9 +234,7 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                     for (std::int64_t qu = 0; qu < 2; ++qu) {
                         const std::int64_t a0 = u0 + qu * h, b0 = v0 + qv * h;
                         const BccoPoint q = at(a0 + h / 2, b0 + h / 2);
-                        std::vector<std::pair<BccoPoint, BccoPoint>> seg;
-                        std::vector<std::uint8_t> cut;
-                        loop(a0, b0, h, seg, cut);
+                        loop(a0, b0, h);
                         for (std::size_t e = 0; e < seg.size(); ++e) {
                             if (cut[e])
                                 throw std::logic_error(
@@ -246,26 +250,29 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
                         }
                     }
             }
-        },
-        16);
+            for (std::size_t ti = leaf_start; ti < out.size(); ++ti)
+                out[ti].mLeaf = static_cast<std::int64_t>(i);
+        }
+    });
 
     // Count, check the budget, then number the vertices by key.
-    std::vector<std::int64_t> count(n), offset(n);
-    for (std::size_t i = 0; i < n; ++i)
-        count[i] = static_cast<std::int64_t>(per_leaf[i].size());
+    std::vector<std::int64_t> count(nchunks), offset(nchunks);
+    for (std::size_t c = 0; c < nchunks; ++c)
+        count[c] = static_cast<std::int64_t>(per_chunk[c].size());
     const std::int64_t total =
-        parallel_exclusive_scan(count.data(), n, offset.data(), std::int64_t{0});
+        parallel_exclusive_scan(count.data(), nchunks, offset.data(), std::int64_t{0});
     if (MaxTets > 0 && total > MaxTets)
         throw std::invalid_argument("meshio++: octree_mesh: the lattice would have " +
                                     std::to_string(total) + " tetrahedra, more than max_tets (" +
                                     std::to_string(MaxTets) + ")");
     std::vector<std::pair<std::uint64_t, std::uint8_t>> keys(static_cast<std::size_t>(total) * 4);
-    parallel_for(n, [&](std::size_t i) {
-        const auto at = static_cast<std::size_t>(offset[i]) * 4;
-        for (std::size_t t = 0; t < per_leaf[i].size(); ++t)
-            for (std::size_t c = 0; c < 4; ++c)
-                keys[at + t * 4 + c] = {bcco_key(per_leaf[i][t].mV[c]),
-                                        static_cast<std::uint8_t>(per_leaf[i][t].mType[c])};
+    parallel_for(nchunks, [&](std::size_t c) {
+        const auto at = static_cast<std::size_t>(offset[c]) * 4;
+        const auto& chunk = per_chunk[c];
+        for (std::size_t t = 0; t < chunk.size(); ++t)
+            for (std::size_t k = 0; k < 4; ++k)
+                keys[at + t * 4 + k] = {bcco_key(chunk[t].mV[k]),
+                                        static_cast<std::uint8_t>(chunk[t].mType[k])};
     });
     std::vector<std::pair<std::uint64_t, std::uint8_t>> unique_keys = keys;
     parallel_sort(unique_keys.begin(), unique_keys.end());
@@ -283,20 +290,23 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets) {
         out.mType[p] = static_cast<BccVertexType>(unique_keys[p].second);
         out.mIjk2[p] = linoct_decode(unique_keys[p].first);
     }
+    std::vector<std::pair<std::uint64_t, std::uint8_t>>().swap(unique_keys);
     out.mTets.resize(static_cast<std::size_t>(total));
     out.mShape.resize(static_cast<std::size_t>(total));
     out.mLeaf.resize(static_cast<std::size_t>(total));
-    parallel_for(n, [&](std::size_t i) {
-        const auto at = static_cast<std::size_t>(offset[i]);
-        for (std::size_t t = 0; t < per_leaf[i].size(); ++t) {
+    parallel_for(nchunks, [&](std::size_t ch) {
+        const auto at = static_cast<std::size_t>(offset[ch]);
+        auto& chunk = per_chunk[ch];
+        for (std::size_t t = 0; t < chunk.size(); ++t) {
             for (std::size_t c = 0; c < 4; ++c)
                 out.mTets[at + t][c] =
                     static_cast<std::int64_t>(std::lower_bound(out.mKey.begin(), out.mKey.end(),
                                                                keys[(at + t) * 4 + c].first) -
                                               out.mKey.begin());
-            out.mShape[at + t] = per_leaf[i][t].mShape;
-            out.mLeaf[at + t] = static_cast<std::int64_t>(i);
+            out.mShape[at + t] = chunk[t].mShape;
+            out.mLeaf[at + t] = chunk[t].mLeaf;
         }
+        std::vector<BccoTet>().swap(chunk);
     });
     return out;
 }

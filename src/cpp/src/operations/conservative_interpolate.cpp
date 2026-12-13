@@ -272,19 +272,20 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
 
     // Dedup tolerance for chord endpoints, scaled to the source tet's own
     // size (recentring only shifted the origin, not the physical scale).
-    double scale = 0.0;
+    double scale_sq = 0.0;
     for (int i = 0; i < 4; ++i)
         for (int j = i + 1; j < 4; ++j)
-            scale = std::max(scale,
-                             detail::vec3_norm(detail::vec3_sub(src[static_cast<std::size_t>(i)],
+            scale_sq = std::max(
+                scale_sq, detail::vec3_norm_sq(detail::vec3_sub(src[static_cast<std::size_t>(i)],
                                                                 src[static_cast<std::size_t>(j)])));
+    const double scale = std::sqrt(scale_sq);
     const double eps_abs = 1e-9 * scale;
     const double eps_abs2 = eps_abs * eps_abs;
 
     // Separating-plane reject: when every source corner lies beyond one target
-    // face plane by a wide margin (twice the clip's own on-plane tolerance),
-    // that half-space clip removes the whole source (clipped points are convex
-    // combinations of its corners), so the overlap is exactly 0.
+    // face plane (or every target corner beyond one source face plane) by a
+    // wide margin (twice the clip's own on-plane tolerance), that half-space
+    // removes the whole polytope, so the overlap is exactly 0.
     for (const auto& f : detail::kTetOutwardFaces) {
         const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
         const detail::Vec3 nrm =
@@ -292,8 +293,28 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
                                detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
         const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
         bool all_out = true;
-        for (const detail::Vec3& p : src)
-            all_out = all_out && detail::vec3_dot(detail::vec3_sub(p, q0), nrm) > margin;
+        for (const detail::Vec3& p : src) {
+            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+                all_out = false;
+                break;
+            }
+        }
+        if (all_out)
+            return 0.0;
+    }
+    for (const auto& f : detail::kTetOutwardFaces) {
+        const detail::Vec3& q0 = src[static_cast<std::size_t>(f[0])];
+        const detail::Vec3 nrm =
+            detail::vec3_cross(detail::vec3_sub(src[static_cast<std::size_t>(f[1])], q0),
+                               detail::vec3_sub(src[static_cast<std::size_t>(f[2])], q0));
+        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        bool all_out = true;
+        for (const detail::Vec3& p : tgt) {
+            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+                all_out = false;
+                break;
+            }
+        }
         if (all_out)
             return 0.0;
     }
@@ -417,8 +438,10 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
 // -------------------------------------------------------------------------
 struct ConsOverlap {
     // Per target simplex: (source simplex id, overlap measure), deduplicated
-    // and sorted ascending by source simplex id (broad-phase determinism).
-    std::vector<std::vector<std::pair<std::int64_t, double>>> mBySimplex;
+    // and sorted ascending by source simplex id (broad-phase determinism), stored
+    // as CSR (mOffsets[t]..mOffsets[t+1]).
+    std::vector<std::size_t> mOffsets;
+    std::vector<std::pair<std::int64_t, double>> mEntries;
     ConsSimplices mSrc;
     ConsSimplices mTgt;
 };
@@ -440,7 +463,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const std::size_t nv = out.mSrc.mNv;
     const std::size_t nsrc = out.mSrc.mParent.size();
     const std::size_t ntgt = out.mTgt.mParent.size();
-    out.mBySimplex.resize(ntgt);
+    out.mOffsets.assign(ntgt + 1, 0);
     if (nsrc == 0 || ntgt == 0)
         return out;
 
@@ -516,48 +539,73 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     });
     const detail::BucketTable grid = detail::build_bucket_table(cell, box_lo, box_hi);
 
-    // Narrow phase, independent per target simplex -> parallel-safe.
-    parallel_for(ntgt, [&](std::size_t t) {
-        detail::Vec3 t_corners[4] = {};
-        for (std::size_t k = 0; k < nv; ++k)
-            t_corners[k] = tcoord(t, k);
-        detail::Vec3 tblo = t_corners[0];
-        detail::Vec3 tbhi = t_corners[0];
-        for (std::size_t k = 1; k < nv; ++k)
-            for (int d = 0; d < 3; ++d) {
-                if (t_corners[k][static_cast<std::size_t>(d)] < tblo[static_cast<std::size_t>(d)])
-                    tblo[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
-                if (t_corners[k][static_cast<std::size_t>(d)] > tbhi[static_cast<std::size_t>(d)])
-                    tbhi[static_cast<std::size_t>(d)] = t_corners[k][static_cast<std::size_t>(d)];
-            }
-
-        // Scratch reused across the targets a thread handles.
-        thread_local std::vector<std::int64_t> cand;
-        cand.clear();
-        grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
-                          [&](const detail::BucketView& rIds) {
-                              cand.insert(cand.end(), rIds.begin(), rIds.end());
-                          });
-        std::sort(cand.begin(), cand.end());
-        cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
-
-        auto& result = out.mBySimplex[t];
-        result.reserve(cand.size());
-        for (std::int64_t s : cand) {
-            // Continuously disjoint boxes cannot overlap: measure is exactly 0.
-            const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
-            if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
-                sb[5] < tblo[2] || sb[2] > tbhi[2])
-                continue;
-            detail::Vec3 s_corners[4];
+    // Narrow phase in chunked flat buffers -> parallel-safe with O(chunks) allocations.
+    const std::size_t nchunks = std::min<std::size_t>(ntgt, 64);
+    const std::size_t chunk_sz = (ntgt + nchunks - 1) / nchunks;
+    std::vector<std::vector<std::pair<std::int64_t, double>>> chunk_entries(nchunks);
+    parallel_for(nchunks, [&](std::size_t c) {
+        const std::size_t b = c * chunk_sz;
+        if (b >= ntgt)
+            return;
+        const std::size_t e = std::min(ntgt, b + chunk_sz);
+        auto& out_buf = chunk_entries[c];
+        out_buf.reserve((e - b) * 2);
+        std::vector<std::int64_t> cand;
+        for (std::size_t t = b; t < e; ++t) {
+            detail::Vec3 t_corners[4] = {};
             for (std::size_t k = 0; k < nv; ++k)
-                s_corners[k] = scoord(static_cast<std::size_t>(s), k);
-            const double measure = nv == 3 ? cons_clip_triangle_triangle_area(t_corners, s_corners)
+                t_corners[k] = tcoord(t, k);
+            detail::Vec3 tblo = t_corners[0];
+            detail::Vec3 tbhi = t_corners[0];
+            for (std::size_t k = 1; k < nv; ++k)
+                for (int d = 0; d < 3; ++d) {
+                    if (t_corners[k][static_cast<std::size_t>(d)] <
+                        tblo[static_cast<std::size_t>(d)])
+                        tblo[static_cast<std::size_t>(d)] =
+                            t_corners[k][static_cast<std::size_t>(d)];
+                    if (t_corners[k][static_cast<std::size_t>(d)] >
+                        tbhi[static_cast<std::size_t>(d)])
+                        tbhi[static_cast<std::size_t>(d)] =
+                            t_corners[k][static_cast<std::size_t>(d)];
+                }
+
+            cand.clear();
+            grid.ForEachInBox(grid.KeyOf(tblo.data()), grid.KeyOf(tbhi.data()),
+                              [&](const detail::BucketView& rIds) {
+                                  cand.insert(cand.end(), rIds.begin(), rIds.end());
+                              });
+            std::sort(cand.begin(), cand.end());
+            cand.erase(std::unique(cand.begin(), cand.end()), cand.end());
+
+            const std::size_t start_sz = out_buf.size();
+            for (std::int64_t s : cand) {
+                // Continuously disjoint boxes cannot overlap: measure is exactly 0.
+                const double* sb = &src_aabb[6 * static_cast<std::size_t>(s)];
+                if (sb[3] < tblo[0] || sb[0] > tbhi[0] || sb[4] < tblo[1] || sb[1] > tbhi[1] ||
+                    sb[5] < tblo[2] || sb[2] > tbhi[2])
+                    continue;
+                detail::Vec3 s_corners[4];
+                for (std::size_t k = 0; k < nv; ++k)
+                    s_corners[k] = scoord(static_cast<std::size_t>(s), k);
+                const double measure = nv == 3
+                                           ? cons_clip_triangle_triangle_area(t_corners, s_corners)
                                            : cons_clip_tetra_tetra_volume(t_corners, s_corners);
-            if (measure > 0.0)
-                result.push_back({s, measure});
+                if (measure > 0.0)
+                    out_buf.push_back({s, measure});
+            }
+            out.mOffsets[t + 1] = out_buf.size() - start_sz;
         }
     });
+
+    for (std::size_t t = 0; t < ntgt; ++t)
+        out.mOffsets[t + 1] += out.mOffsets[t];
+    out.mEntries.resize(out.mOffsets[ntgt]);
+    for (std::size_t c = 0; c < nchunks; ++c) {
+        const std::size_t b = c * chunk_sz;
+        if (b < ntgt && !chunk_entries[c].empty())
+            std::copy(chunk_entries[c].begin(), chunk_entries[c].end(),
+                      out.mEntries.begin() + static_cast<std::ptrdiff_t>(out.mOffsets[b]));
+    }
 
     return out;
 }
@@ -592,10 +640,12 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
         src_blocks[b] = &rValueSource.CellData(rSourceName, b);
         src_views[b] = std::make_unique<detail::DoubleView>(*src_blocks[b]);
     }
-    for (std::size_t t = 0; t < rOverlap.mBySimplex.size(); ++t) {
+    const std::size_t ntgt = rOverlap.mTgt.mParent.size();
+    for (std::size_t t = 0; t < ntgt; ++t) {
         const std::int64_t parent = rOverlap.mTgt.mParent[t];
         double* out_row = numerator.data() + static_cast<std::size_t>(parent) * comps;
-        for (const auto& sm : rOverlap.mBySimplex[t]) {
+        for (std::size_t ei = rOverlap.mOffsets[t]; ei < rOverlap.mOffsets[t + 1]; ++ei) {
+            const auto& sm = rOverlap.mEntries[ei];
             const std::int64_t src_parent =
                 rOverlap.mSrc.mParent[static_cast<std::size_t>(sm.first)];
             const auto br = detail::global_to_block_row(src_bases, src_parent);
@@ -732,17 +782,22 @@ Mesh conservative_interpolate(const Mesh& rSource, const Mesh& rTarget,
     std::vector<double> own_measure(total_tgt, 0.0);
     {
         const NDArray& tpts = tgt_simp.mMesh.Points();
+        const detail::DoubleView tview(tpts);
         const std::size_t tdim = tgt_simp.mMesh.PointDim();
         const std::size_t nv = overlap.mTgt.mNv;
         for (std::size_t t = 0; t < overlap.mTgt.mParent.size(); ++t) {
             const std::int64_t parent = overlap.mTgt.mParent[t];
             detail::Vec3 corners[4];
-            for (std::size_t k = 0; k < nv; ++k)
-                corners[k] = detail::read_point(tpts, tdim, overlap.mTgt.mConn[t * nv + k]);
+            for (std::size_t k = 0; k < nv; ++k) {
+                const std::size_t o =
+                    static_cast<std::size_t>(overlap.mTgt.mConn[t * nv + k]) * tdim;
+                corners[k] = detail::Vec3{tview[o], tdim > 1 ? tview[o + 1] : 0.0,
+                                          tdim > 2 ? tview[o + 2] : 0.0};
+            }
             own_measure[static_cast<std::size_t>(parent)] += cons_own_measure(corners, nv);
             double m = 0.0;
-            for (const auto& sm : overlap.mBySimplex[t])
-                m += sm.second;
+            for (std::size_t ei = overlap.mOffsets[t]; ei < overlap.mOffsets[t + 1]; ++ei)
+                m += overlap.mEntries[ei].second;
             covered_measure[static_cast<std::size_t>(parent)] += m;
         }
     }

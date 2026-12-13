@@ -70,10 +70,29 @@ void fe_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
     // A face is on the skin of the selection when exactly one side of it is
     // selected; it is wound out of that side. Only the skin is built, not the
     // whole face table (roadmap 5.4.4).
-    const detail::SelectionSkin skin = detail::build_selection_skin(rMesh, rSelected);
+    detail::SelectionSkin skin = detail::build_selection_skin(rMesh, rSelected);
     if (skin.mNumCells > 0) {
-        // The rings reserve once, at an upper bound (push drops a face naming
-        // a missing point).
+        bool all_valid = true;
+        for (const std::int64_t id : skin.mFaceNodes) {
+            if (id < 0 || static_cast<std::size_t>(id) >= n) {
+                all_valid = false;
+                break;
+            }
+        }
+        if (all_valid) {
+            rStart = std::move(skin.mFaceStart);
+            rNodes = std::move(skin.mFaceNodes);
+            const std::size_t nf = rStart.size() - 1;
+            parallel_for(nf, [&](std::size_t f) {
+                if (skin.mReversed[f] != 0) {
+                    std::int64_t* p = rNodes.data() + rStart[f];
+                    const std::size_t sz = static_cast<std::size_t>(rStart[f + 1] - rStart[f]);
+                    std::reverse(p, p + sz);
+                }
+            });
+            return;
+        }
+        // Fallback if any face names a missing point: filter those out.
         rStart.reserve(skin.NumFaces() + 1);
         rNodes.reserve(skin.mFaceNodes.size());
         for (std::size_t f = 0; f < skin.NumFaces(); ++f)
@@ -142,15 +161,24 @@ FeatureEdgeResult feature_edges(const Mesh& rMesh, const FeatureEdgeOptions& rOp
     std::vector<std::int64_t> nodes;
     fe_rings(rMesh, selected, start, nodes);
 
-    // Flat coordinates, padded to 3-D.
-    const std::vector<double> xyz = detail::surface_xyz(rMesh);
+    // Flat coordinates, padded to 3-D (borrow directly when already Float64 (N, 3)).
+    const NDArray& pts_arr = rMesh.Points();
+    std::vector<double> xyz_owned;
+    const double* p_xyz = nullptr;
+    if (pts_arr.Dtype() == DType::Float64 && rMesh.PointDim() == 3 && rMesh.NumPoints() > 0) {
+        p_xyz = pts_arr.As<double>();
+    } else {
+        xyz_owned = detail::surface_xyz(rMesh);
+        p_xyz = xyz_owned.data();
+    }
     const std::size_t nf = start.size() - 1;
     std::vector<double> normals(nf * 3);
     parallel_for(nf, [&](std::size_t f) {
-        detail::ring_unit_normal(xyz.data(), nodes.data() + start[f],
+        detail::ring_unit_normal(p_xyz, nodes.data() + start[f],
                                  static_cast<std::size_t>(start[f + 1] - start[f]),
                                  &normals[f * 3]);
     });
+    std::vector<double>().swap(xyz_owned);
     const std::vector<detail::CreaseEdge> edges =
         detail::crease_edges(start, nodes, normals, rOptions.mFeatureAngleDeg);
 

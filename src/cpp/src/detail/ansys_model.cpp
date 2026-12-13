@@ -22,10 +22,11 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <initializer_list>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -100,76 +101,85 @@ namespace {
 
 struct AmodShape {
     const char* mType = nullptr;
-    std::vector<int> mSlots;
+    std::span<const int> mSlots;
 };
 
 // Slot maps of the degenerate forms, from the ANSYS brick numbering (corners
 // I..P = 0..7; mid-edges Q R S T = 8..11 on IJ JK KL LI, U V W X = 12..15 on MN
 // NO OP PM, Y Z A B = 16..19 on IM JN KO LP) into meshio++'s (VTK) orders.
 AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& rNodes) {
+    static constexpr std::array<int, 1> kS0{0};
+    static constexpr std::array<int, 2> kS01{0, 1};
+    static constexpr std::array<int, 3> kS012{0, 1, 2};
+    static constexpr std::array<int, 4> kS0123{0, 1, 2, 3};
+    static constexpr std::array<int, 4> kS0124{0, 1, 2, 4};
+    static constexpr std::array<int, 5> kS01234{0, 1, 2, 3, 4};
+    static constexpr std::array<int, 6> kS012345{0, 1, 2, 3, 4, 5};
+    static constexpr std::array<int, 6> kSTri6Degen{0, 1, 2, 4, 5, 7};
+    static constexpr std::array<int, 6> kSWedge{0, 1, 2, 4, 5, 6};
+    static constexpr std::array<int, 8> kS0to7{0, 1, 2, 3, 4, 5, 6, 7};
+    static constexpr std::array<int, 10> kS0to9{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    static constexpr std::array<int, 10> kSTet10Degen{0, 1, 2, 4, 8, 9, 11, 16, 17, 18};
+    static constexpr std::array<int, 13> kSPyr13{0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19};
+    static constexpr std::array<int, 15> kSWedge15{0,  1,  2,  4,  5,  6,  8, 9,
+                                                   11, 12, 13, 15, 16, 17, 18};
+    static constexpr std::array<int, 20> kSHex20{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
+
     const std::size_t n = rNodes.size();
     const auto at = [&](std::size_t k) { return k < n ? rNodes[k] : 0; };
-    const auto slots = [](std::initializer_list<int> l) { return std::vector<int>(l); };
     switch (Category) {
         case AnsysCategory::Point:
             if (n >= 1)
-                return {"vertex", slots({0})};
+                return {"vertex", kS0};
             break;
         case AnsysCategory::Line:
             if (n >= 3 && at(2) > 0)
-                return {"line3", slots({0, 1, 2})};
+                return {"line3", kS012};
             if (n >= 2)
-                return {"line", slots({0, 1})};
+                return {"line", kS01};
             break;
         case AnsysCategory::LinearLine:
             if (n >= 2)
-                return {"line", slots({0, 1})};
+                return {"line", kS01};
             break;
         case AnsysCategory::Shell:
             if (n == 3)
-                return {"triangle", slots({0, 1, 2})};
+                return {"triangle", kS012};
             if (n == 6)
-                return {"triangle6", slots({0, 1, 2, 3, 4, 5})};
+                return {"triangle6", kS012345};
             if (n > 5) {  // 8-node (5 is a quad plus an orientation node); absent
                           // trailing midsides are missing ones
                 if (at(2) == at(3))
-                    return {"triangle6", slots({0, 1, 2, 4, 5, 7})};
+                    return {"triangle6", kSTri6Degen};
                 if (at(6) == at(7))  // e.g. a linear contact face with no midsides
-                    return {"quad", slots({0, 1, 2, 3})};
-                return {"quad8", slots({0, 1, 2, 3, 4, 5, 6, 7})};
+                    return {"quad", kS0123};
+                return {"quad8", kS0to7};
             }
             if (n >= 4) {
                 if (at(2) == at(3))
-                    return {"triangle", slots({0, 1, 2})};
-                return {"quad", slots({0, 1, 2, 3})};
+                    return {"triangle", kS012};
+                return {"quad", kS0123};
             }
             break;
         case AnsysCategory::Tet:
             if (n > 4)
-                return {"tetra10", slots({0, 1, 2, 3, 4, 5, 6, 7, 8, 9})};
+                return {"tetra10", kS0to9};
             if (n >= 4)
-                return {"tetra", slots({0, 1, 2, 3})};
+                return {"tetra", kS0123};
             break;
         case AnsysCategory::Brick: {
             if (n < 8)
                 break;
             const bool quad = n > 8;
             if (at(6) != at(7))  // hexahedron
-                return quad ? AmodShape{"hexahedron20",
-                                        slots({0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
-                                               10, 11, 12, 13, 14, 15, 16, 17, 18, 19})}
-                            : AmodShape{"hexahedron", slots({0, 1, 2, 3, 4, 5, 6, 7})};
+                return quad ? AmodShape{"hexahedron20", kSHex20} : AmodShape{"hexahedron", kS0to7};
             if (at(5) != at(6))  // wedge: K == L, O == P
-                return quad ? AmodShape{"wedge15",
-                                        slots({0, 1, 2, 4, 5, 6, 8, 9, 11, 12, 13, 15, 16, 17, 18})}
-                            : AmodShape{"wedge", slots({0, 1, 2, 4, 5, 6})};
+                return quad ? AmodShape{"wedge15", kSWedge15} : AmodShape{"wedge", kSWedge};
             if (at(2) != at(3))  // pyramid: M == N == O == P
-                return quad ? AmodShape{"pyramid13",
-                                        slots({0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19})}
-                            : AmodShape{"pyramid", slots({0, 1, 2, 3, 4})};
+                return quad ? AmodShape{"pyramid13", kSPyr13} : AmodShape{"pyramid", kS01234};
             // tetrahedron: K == L, M == N == O == P
-            return quad ? AmodShape{"tetra10", slots({0, 1, 2, 4, 8, 9, 11, 16, 17, 18})}
-                        : AmodShape{"tetra", slots({0, 1, 2, 4})};
+            return quad ? AmodShape{"tetra10", kSTet10Degen} : AmodShape{"tetra", kS0124};
         }
         case AnsysCategory::Skip:
             break;
@@ -179,22 +189,42 @@ AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& 
 
 // Corner pairs of each mid-edge slot of a meshio++ type (for missing midside
 // nodes, written as node 0), indexed by position in the type's node list.
-std::vector<std::pair<int, int>> amod_midside_edges(std::string_view Type) {
+std::span<const std::pair<int, int>> amod_midside_edges(std::string_view Type) {
+    static constexpr std::array<std::pair<int, int>, 1> kLine3{{{0, 1}}};
+    static constexpr std::array<std::pair<int, int>, 3> kTri6{{{0, 1}, {1, 2}, {2, 0}}};
+    static constexpr std::array<std::pair<int, int>, 4> kQuad8{{{0, 1}, {1, 2}, {2, 3}, {3, 0}}};
+    static constexpr std::array<std::pair<int, int>, 6> kTet10{
+        {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}};
+    static constexpr std::array<std::pair<int, int>, 8> kPyr13{
+        {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}}};
+    static constexpr std::array<std::pair<int, int>, 9> kWedge15{
+        {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}}};
+    static constexpr std::array<std::pair<int, int>, 12> kHex20{{{0, 1},
+                                                                 {1, 2},
+                                                                 {2, 3},
+                                                                 {3, 0},
+                                                                 {4, 5},
+                                                                 {5, 6},
+                                                                 {6, 7},
+                                                                 {7, 4},
+                                                                 {0, 4},
+                                                                 {1, 5},
+                                                                 {2, 6},
+                                                                 {3, 7}}};
     if (Type == "line3")
-        return {{0, 1}};
+        return kLine3;
     if (Type == "triangle6")
-        return {{0, 1}, {1, 2}, {2, 0}};
+        return kTri6;
     if (Type == "quad8")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+        return kQuad8;
     if (Type == "tetra10")
-        return {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
+        return kTet10;
     if (Type == "pyramid13")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
+        return kPyr13;
     if (Type == "wedge15")
-        return {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}};
+        return kWedge15;
     if (Type == "hexahedron20")
-        return {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
-                {6, 7}, {7, 4}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        return kHex20;
     return {};
 }
 
@@ -240,8 +270,23 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     };
     std::vector<Block> blocks;
     std::map<std::string, std::size_t> block_of;
-    std::unordered_map<std::int64_t, std::pair<std::size_t, std::size_t>> element_loc;
+    bool has_cell_components = false;
+    for (const AnsysComponent& c : rModel.mComponents) {
+        if (!c.mNodes) {
+            has_cell_components = true;
+            break;
+        }
+    }
+    struct ElLoc {
+        std::int64_t mId;
+        std::size_t mBlock;
+        std::size_t mRow;
+    };
+    std::vector<ElLoc> element_loc;
+    if (has_cell_components)
+        element_loc.reserve(rModel.mElements.size());
     std::map<int, std::size_t> skipped;  // routine -> count
+    std::vector<std::int64_t> row;
 
     for (std::size_t pos = 0; pos < rModel.mElements.size(); ++pos) {
         const AnsysElement& e = rModel.mElements[pos];
@@ -283,7 +328,7 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         Block& b = blocks[it->second];
         const std::size_t corners = amod_num_corners(shape.mType);
         const auto edges = amod_midside_edges(shape.mType);
-        std::vector<std::int64_t> row;
+        row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
             const auto k = static_cast<std::size_t>(slot);
@@ -313,15 +358,21 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             }
             row[k] = mit->second;
         }
-        element_loc[e.mId] = {it->second, b.Rows()};
+        if (has_cell_components)
+            element_loc.push_back({e.mId, it->second, b.Rows()});
         rCells[pos] = AnsysCellLocation{static_cast<std::int64_t>(it->second),
-                                        static_cast<std::int64_t>(b.Rows()), shape.mSlots};
+                                        static_cast<std::int64_t>(b.Rows()),
+                                        std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
         b.mConn.insert(b.mConn.end(), row.begin(), row.end());
         b.mRoutine.push_back(routine);
         b.mSlot.push_back(e.mSlot);
         b.mMat.push_back(e.mMat);
         b.mReal.push_back(e.mReal);
         b.mSecnum.push_back(e.mSecnum);
+    }
+    if (has_cell_components) {
+        std::stable_sort(element_loc.begin(), element_loc.end(),
+                         [](const ElLoc& rA, const ElLoc& rB) { return rA.mId < rB.mId; });
     }
     for (const auto& [routine, count] : skipped)
         log::warn("{}: {} element(s) of type {} skipped (no meshio++ cell type)", Label, count,
@@ -373,12 +424,18 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             rInfo.mPointSets[c.mName] = entries;
         } else {
             std::vector<std::vector<std::int64_t>> per(blocks.size());
-            for (std::int64_t id : c.mIds)
-                if (const auto it = element_loc.find(id); it != element_loc.end()) {
-                    per[it->second.first].push_back(static_cast<std::int64_t>(it->second.second));
-                    entries.push_back(bases[it->second.first] +
-                                      static_cast<std::int64_t>(it->second.second));
+            for (std::int64_t id : c.mIds) {
+                auto it = std::lower_bound(
+                    element_loc.begin(), element_loc.end(), id,
+                    [](const ElLoc& rE, std::int64_t Key) { return rE.mId < Key; });
+                if (it != element_loc.end() && it->mId == id) {
+                    // Keep the last entry if duplicate element id (matching unordered_map).
+                    while (it + 1 != element_loc.end() && (it + 1)->mId == id)
+                        ++it;
+                    per[it->mBlock].push_back(static_cast<std::int64_t>(it->mRow));
+                    entries.push_back(bases[it->mBlock] + static_cast<std::int64_t>(it->mRow));
                 }
+            }
             rInfo.mCellSets[c.mName] = per;
         }
         mesh.AddRegion(Region(c.mName, c.mNodes ? RegionKind::Point : RegionKind::Cell, -1, -1,

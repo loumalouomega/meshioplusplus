@@ -547,12 +547,13 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         std::int64_t mApex;
     };
     std::vector<FaceRec> recs(nt * 4);
-    for (std::size_t t = 0; t < nt; ++t)
+    parallel_for(nt, [&](std::size_t t) {
         for (int lf = 0; lf < 4; ++lf) {
             const auto fo = tet_flip_face_ordered(rTets[t], lf);
             recs[t * 4 + static_cast<std::size_t>(lf)] = {tet_flip_face_key(fo[0], fo[1], fo[2]), t,
                                                           rTets[t][static_cast<std::size_t>(lf)]};
         }
+    });
     parallel_sort(recs.begin(), recs.end(), [](const FaceRec& a, const FaceRec& b) {
         return a.mKey != b.mKey ? a.mKey < b.mKey : a.mTet < b.mTet;
     });
@@ -599,16 +600,225 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     // four faces here, and again by the disc's old-quality minimum).
     std::vector<double> tet_q(nt);
     parallel_for(nt, [&](std::size_t t) { tet_q[t] = tet_flip_worst_q(rXyz, rTets[t], eps_vol6); });
+
+    struct MultiScratch {
+        std::vector<SFace> mDisc;
+        std::vector<std::array<std::int64_t, 3>> mSeen;
+        std::vector<std::array<std::int64_t, 2>> mBnd;
+        std::vector<std::array<std::int64_t, 2>> mOnce;
+        std::vector<std::int64_t> mRing;
+        std::vector<std::uint8_t> mUsed;
+        std::vector<TetFlipTet> mMade;
+        std::vector<std::size_t> mConsulted;
+    };
+
+    const auto eval_cand = [&](std::size_t r, const std::vector<std::uint8_t>* pAlive,
+                               MultiScratch& rS) -> bool {
+        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
+        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
+        rS.mDisc.clear();
+        rS.mDisc.push_back({recs[r].mKey, ta, tb});
+        rS.mSeen.clear();
+        rS.mSeen.push_back(recs[r].mKey);
+        if (pAlive == nullptr) {
+            rS.mConsulted.clear();
+            rS.mConsulted.push_back(ta);
+            rS.mConsulted.push_back(tb);
+        }
+        bool too_big = false;
+        for (std::size_t q = 0; q < rS.mDisc.size() && !too_big; ++q) {
+            const SFace f = rS.mDisc[q];
+            for (int e = 0; e < 3 && !too_big; ++e) {
+                const std::int64_t x = f.mV[static_cast<std::size_t>(e)];
+                const std::int64_t y = f.mV[static_cast<std::size_t>((e + 1) % 3)];
+                const auto [wa, na] = across(x, y, a, f.mTa);
+                const auto [wb, nb] = across(x, y, b, f.mTb);
+                if (wa < 0 || wa != wb || wa == a || wa == b)
+                    continue;
+                if (pAlive == nullptr) {
+                    rS.mConsulted.push_back(na);
+                    rS.mConsulted.push_back(nb);
+                } else if (!(*pAlive)[na] || !(*pAlive)[nb]) {
+                    continue;
+                }
+                const auto key = tet_flip_face_key(x, y, wa);
+                if (std::find(rS.mSeen.begin(), rS.mSeen.end(), key) != rS.mSeen.end())
+                    continue;
+                rS.mSeen.push_back(key);
+                rS.mDisc.push_back({key, na, nb});
+                if (static_cast<int>(rS.mDisc.size()) + 2 > max_ring)
+                    too_big = true;
+            }
+        }
+        if (too_big || rS.mDisc.size() < 2)
+            return false;
+        // The disc's boundary: the edges one face of it uses, chained into a ring.
+        rS.mBnd.clear();
+        for (const SFace& f : rS.mDisc)
+            for (int e = 0; e < 3; ++e)
+                rS.mBnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
+                                                    f.mV[static_cast<std::size_t>((e + 1) % 3)]));
+        std::sort(rS.mBnd.begin(), rS.mBnd.end());
+        rS.mOnce.clear();
+        for (std::size_t i = 0; i < rS.mBnd.size();) {
+            std::size_t j = i + 1;
+            while (j < rS.mBnd.size() && rS.mBnd[j] == rS.mBnd[i])
+                ++j;
+            if (j - i == 1)
+                rS.mOnce.push_back(rS.mBnd[i]);
+            i = j;
+        }
+        const std::size_t k = rS.mOnce.size();
+        if (k != rS.mDisc.size() + 2)
+            return false;  // not a disc
+        rS.mRing.assign({rS.mOnce[0][0], rS.mOnce[0][1]});
+        rS.mUsed.assign(k, 0);
+        rS.mUsed[0] = 1;
+        bool ok = true;
+        while (rS.mRing.size() < k && ok) {
+            ok = false;
+            for (std::size_t i = 0; i < k; ++i)
+                if (!rS.mUsed[i] &&
+                    (rS.mOnce[i][0] == rS.mRing.back() || rS.mOnce[i][1] == rS.mRing.back())) {
+                    const std::int64_t nxt =
+                        rS.mOnce[i][0] == rS.mRing.back() ? rS.mOnce[i][1] : rS.mOnce[i][0];
+                    if (std::find(rS.mRing.begin(), rS.mRing.end(), nxt) != rS.mRing.end())
+                        break;
+                    rS.mUsed[i] = 1;
+                    rS.mRing.push_back(nxt);
+                    ok = true;
+                    break;
+                }
+        }
+        if (rS.mRing.size() != k)
+            return false;
+        const Vec3 pa = tet_flip_point(rXyz, a), pb = tet_flip_point(rXyz, b);
+        const double sign = detail::tet_volume6(pa, pb, tet_flip_point(rXyz, rS.mRing[0]),
+                                                tet_flip_point(rXyz, rS.mRing[1])) > 0.0
+                                ? 1.0
+                                : -1.0;
+        rS.mMade.clear();
+        double new_sum = 0.0;
+        bool valid = true;
+        for (std::size_t i = 0; i < k && valid; ++i) {
+            TetFlipTet t{a, b, rS.mRing[i], rS.mRing[(i + 1) % k]};
+            const double s6 =
+                detail::tet_volume6(pa, pb, tet_flip_point(rXyz, t[2]), tet_flip_point(rXyz, t[3]));
+            if (s6 * sign <= eps_vol6)
+                valid = false;
+            if (sign < 0.0)
+                std::swap(t[2], t[3]);
+            new_sum += std::fabs(s6);
+            rS.mMade.push_back(t);
+        }
+        if (!valid)
+            return false;
+        double q_old = 180.0, old_sum = 0.0;
+        for (const SFace& f : rS.mDisc)
+            for (const std::size_t t : {f.mTa, f.mTb}) {
+                q_old = std::min(q_old, tet_q[t]);
+                const TetFlipTet& o = rTets[t];
+                old_sum += std::fabs(
+                    detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
+                                        tet_flip_point(rXyz, o[2]), tet_flip_point(rXyz, o[3])));
+            }
+        if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
+            return false;
+        double q_new = 180.0;
+        for (const TetFlipTet& t : rS.mMade)
+            q_new = std::min(q_new, tet_flip_worst_q(rXyz, t, eps_vol6));
+        return q_new > q_old + min_improve;
+    };
+
     std::vector<TetFlipTet> new_tets;
     std::int64_t applied = 0;
-    // Per-face scratch, cleared per candidate.
-    std::vector<SFace> disc;
-    std::vector<std::array<std::int64_t, 3>> seen;
-    std::vector<std::array<std::int64_t, 2>> bnd;
-    std::vector<std::array<std::int64_t, 2>> once;
-    std::vector<std::int64_t> ring;
-    std::vector<std::uint8_t> used;
-    std::vector<TetFlipTet> made;
+#ifndef MESHIOPLUSPLUS_PARALLEL_SEQ
+    // Collect candidates past the alive-independent filters.
+    std::vector<std::size_t> cands;
+    for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
+        if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
+            continue;  // the first record of an interior face only
+        if (r + 2 < recs.size() && recs[r + 2].mKey == recs[r].mKey)
+            continue;
+        const std::size_t ta = recs[r].mTet, tb = recs[r + 1].mTet;
+        const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
+        if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
+            continue;
+        cands.push_back(r);
+    }
+    if (cands.size() >= 64) {
+        // Speculatively evaluate all candidates in parallel, recording consulted tets.
+        struct SpecVerdict {
+            bool mAccepted = false;
+            std::vector<std::size_t> mConsulted;
+            std::vector<std::size_t> mKillTets;
+            std::vector<TetFlipTet> mMade;
+        };
+        std::vector<SpecVerdict> verdicts(cands.size());
+        parallel_for(cands.size(), [&](std::size_t ci) {
+            thread_local MultiScratch s;
+            SpecVerdict& v = verdicts[ci];
+            v.mAccepted = eval_cand(cands[ci], nullptr, s);
+            v.mConsulted = s.mConsulted;
+            if (v.mAccepted) {
+                v.mKillTets.reserve(s.mDisc.size() * 2);
+                for (const SFace& f : s.mDisc) {
+                    v.mKillTets.push_back(f.mTa);
+                    v.mKillTets.push_back(f.mTb);
+                }
+                v.mMade = s.mMade;
+            }
+        });
+
+        MultiScratch serial_scratch;
+        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+            const std::size_t r = cands[ci];
+            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
+                continue;
+            const SpecVerdict& v = verdicts[ci];
+            bool all_alive = true;
+            for (std::size_t t : v.mConsulted) {
+                if (!alive[t]) {
+                    all_alive = false;
+                    break;
+                }
+            }
+            if (all_alive) {
+                if (!v.mAccepted)
+                    continue;
+                for (std::size_t t : v.mKillTets)
+                    alive[t] = 0;
+                new_tets.insert(new_tets.end(), v.mMade.begin(), v.mMade.end());
+                ++applied;
+            } else if (eval_cand(r, &alive, serial_scratch)) {
+                for (const SFace& f : serial_scratch.mDisc) {
+                    alive[f.mTa] = 0;
+                    alive[f.mTb] = 0;
+                }
+                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                                serial_scratch.mMade.end());
+                ++applied;
+            }
+        }
+    } else {
+        MultiScratch serial_scratch;
+        for (std::size_t ci = 0; ci < cands.size(); ++ci) {
+            const std::size_t r = cands[ci];
+            if (!alive[recs[r].mTet] || !alive[recs[r + 1].mTet])
+                continue;
+            if (eval_cand(r, &alive, serial_scratch)) {
+                for (const SFace& f : serial_scratch.mDisc) {
+                    alive[f.mTa] = 0;
+                    alive[f.mTb] = 0;
+                }
+                new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                                serial_scratch.mMade.end());
+                ++applied;
+            }
+        }
+    }
+#else
+    MultiScratch serial_scratch;
     for (std::size_t r = 0; r + 1 < recs.size(); ++r) {
         if (recs[r].mKey != recs[r + 1].mKey || (r > 0 && recs[r - 1].mKey == recs[r].mKey))
             continue;  // the first record of an interior face only
@@ -620,114 +830,17 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
         const std::int64_t a = recs[r].mApex, b = recs[r + 1].mApex;
         if (a == b || std::min(tet_q[ta], tet_q[tb]) >= SkipAbove || has_edge(a, b))
             continue;
-        // Grow the sandwiched disc.
-        disc.clear();
-        disc.push_back({recs[r].mKey, ta, tb});
-        seen.clear();
-        seen.push_back(recs[r].mKey);
-        bool too_big = false;
-        for (std::size_t q = 0; q < disc.size() && !too_big; ++q) {
-            const SFace f = disc[q];
-            for (int e = 0; e < 3 && !too_big; ++e) {
-                const std::int64_t x = f.mV[static_cast<std::size_t>(e)];
-                const std::int64_t y = f.mV[static_cast<std::size_t>((e + 1) % 3)];
-                const auto [wa, na] = across(x, y, a, f.mTa);
-                const auto [wb, nb] = across(x, y, b, f.mTb);
-                if (wa < 0 || wa != wb || wa == a || wa == b || !alive[na] || !alive[nb])
-                    continue;
-                const auto key = tet_flip_face_key(x, y, wa);
-                if (std::find(seen.begin(), seen.end(), key) != seen.end())
-                    continue;
-                seen.push_back(key);
-                disc.push_back({key, na, nb});
-                if (static_cast<int>(disc.size()) + 2 > max_ring)
-                    too_big = true;
+        if (eval_cand(r, &alive, serial_scratch)) {
+            for (const SFace& f : serial_scratch.mDisc) {
+                alive[f.mTa] = 0;
+                alive[f.mTb] = 0;
             }
+            new_tets.insert(new_tets.end(), serial_scratch.mMade.begin(),
+                            serial_scratch.mMade.end());
+            ++applied;
         }
-        if (too_big || disc.size() < 2)
-            continue;
-        // The disc's boundary: the edges one face of it uses, chained into a ring.
-        bnd.clear();
-        for (const SFace& f : disc)
-            for (int e = 0; e < 3; ++e)
-                bnd.push_back(tet_flip_edge_key(f.mV[static_cast<std::size_t>(e)],
-                                                f.mV[static_cast<std::size_t>((e + 1) % 3)]));
-        std::sort(bnd.begin(), bnd.end());
-        once.clear();
-        for (std::size_t i = 0; i < bnd.size();) {
-            std::size_t j = i + 1;
-            while (j < bnd.size() && bnd[j] == bnd[i])
-                ++j;
-            if (j - i == 1)
-                once.push_back(bnd[i]);
-            i = j;
-        }
-        const std::size_t k = once.size();
-        if (k != disc.size() + 2)
-            continue;  // not a disc
-        ring.assign({once[0][0], once[0][1]});
-        used.assign(k, 0);
-        used[0] = 1;
-        bool ok = true;
-        while (ring.size() < k && ok) {
-            ok = false;
-            for (std::size_t i = 0; i < k; ++i)
-                if (!used[i] && (once[i][0] == ring.back() || once[i][1] == ring.back())) {
-                    const std::int64_t nxt = once[i][0] == ring.back() ? once[i][1] : once[i][0];
-                    if (std::find(ring.begin(), ring.end(), nxt) != ring.end())
-                        break;
-                    used[i] = 1;
-                    ring.push_back(nxt);
-                    ok = true;
-                    break;
-                }
-        }
-        if (ring.size() != k)
-            continue;
-        const Vec3 pa = tet_flip_point(rXyz, a), pb = tet_flip_point(rXyz, b);
-        const double sign = detail::tet_volume6(pa, pb, tet_flip_point(rXyz, ring[0]),
-                                                tet_flip_point(rXyz, ring[1])) > 0.0
-                                ? 1.0
-                                : -1.0;
-        made.clear();
-        double new_sum = 0.0;
-        bool valid = true;
-        for (std::size_t i = 0; i < k && valid; ++i) {
-            TetFlipTet t{a, b, ring[i], ring[(i + 1) % k]};
-            const double s6 =
-                detail::tet_volume6(pa, pb, tet_flip_point(rXyz, t[2]), tet_flip_point(rXyz, t[3]));
-            if (s6 * sign <= eps_vol6)
-                valid = false;
-            if (sign < 0.0)
-                std::swap(t[2], t[3]);
-            new_sum += std::fabs(s6);
-            made.push_back(t);
-        }
-        if (!valid)
-            continue;
-        double q_old = 180.0, old_sum = 0.0;
-        for (const SFace& f : disc)
-            for (const std::size_t t : {f.mTa, f.mTb}) {
-                q_old = std::min(q_old, tet_q[t]);
-                const TetFlipTet& o = rTets[t];
-                old_sum += std::fabs(
-                    detail::tet_volume6(tet_flip_point(rXyz, o[0]), tet_flip_point(rXyz, o[1]),
-                                        tet_flip_point(rXyz, o[2]), tet_flip_point(rXyz, o[3])));
-            }
-        if (std::fabs(new_sum - old_sum) > 1e-9 * old_sum + eps_vol6)
-            continue;
-        double q_new = 180.0;
-        for (const TetFlipTet& t : made)
-            q_new = std::min(q_new, tet_flip_worst_q(rXyz, t, eps_vol6));
-        if (!(q_new > q_old + min_improve))
-            continue;
-        for (const SFace& f : disc) {
-            alive[f.mTa] = 0;
-            alive[f.mTb] = 0;
-        }
-        new_tets.insert(new_tets.end(), made.begin(), made.end());
-        ++applied;
     }
+#endif
 
     std::vector<TetFlipTet> out;
     out.reserve(nt + new_tets.size());

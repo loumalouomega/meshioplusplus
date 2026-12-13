@@ -413,7 +413,10 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     constexpr std::uint8_t kRefused = 2;
     std::vector<std::uint8_t> is_pending(n_compact, 0);
     std::vector<std::int64_t> touched;
-    std::set<FrontierKey> frontier;
+    std::vector<FrontierKey> frontier;
+    auto frontier_cmp = [](const FrontierKey& rA, const FrontierKey& rB) {
+        return rB < rA;  // min-heap: smallest mNegArea (largest area), then smallest mId
+    };
 
     for (std::size_t seed = 0; seed < n_compact; ++seed) {
         if (group_of[seed] != -1)
@@ -444,14 +447,14 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 const double a = face_area[f];
                 double& acc = pending[static_cast<std::size_t>(other)];
                 if (is_pending[static_cast<std::size_t>(other)]) {
-                    frontier.erase(FrontierKey{-acc, other});
                     acc += a;
                 } else {
                     acc = a;
                     is_pending[static_cast<std::size_t>(other)] = 1;
                     touched.push_back(other);
                 }
-                frontier.insert(FrontierKey{-acc, other});
+                frontier.push_back(FrontierKey{-acc, other});
+                std::push_heap(frontier.begin(), frontier.end(), frontier_cmp);
             }
         };
 
@@ -460,16 +463,19 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
         double group_area = gate ? cell_area[seed] : 0.0;
 
         while (members.size() < rOptions.mTargetGroupSize && !frontier.empty()) {
-            const auto fit = frontier.begin();
-            const std::int64_t c = fit->mId;
-            frontier.erase(fit);
-            is_pending[static_cast<std::size_t>(c)] = 0;
-            if (group_of[static_cast<std::size_t>(c)] != -1)
+            std::pop_heap(frontier.begin(), frontier.end(), frontier_cmp);
+            const FrontierKey top = frontier.back();
+            frontier.pop_back();
+            const std::int64_t c = top.mId;
+            const auto ci = static_cast<std::size_t>(c);
+            if (is_pending[ci] != 1 || top.mNegArea != -pending[ci])
+                continue;  // stale heap entry from an earlier pending[c] update
+            is_pending[ci] = 0;
+            if (group_of[ci] != -1)
                 continue;  // defensive; unreachable given the push-time check above
             if (gate) {
                 // The union's volume and external area: the shared faces leave
                 // the surface from both sides.
-                const auto ci = static_cast<std::size_t>(c);
                 const double v = group_volume + cell_volume[ci];
                 const double a = group_area + cell_area[ci] - 2.0 * pending[ci];
                 if (agg_sphericity(v, a) < rOptions.mMinSphericity) {
@@ -480,7 +486,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
                 group_volume = v;
                 group_area = a;
             }
-            group_of[static_cast<std::size_t>(c)] = gid;
+            group_of[ci] = gid;
             members.push_back(c);
             push_neighbours(c);
         }
