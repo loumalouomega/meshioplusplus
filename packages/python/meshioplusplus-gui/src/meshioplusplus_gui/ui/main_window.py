@@ -142,6 +142,12 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.model_tree_dock)
         self.model_tree_dock.hide()
 
+        from .problem_dock import ProblemTreeDock
+
+        self.problem_dock = ProblemTreeDock(self.session, self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
+        self.problem_dock.hide()
+
         self._build_toolbars()
         self._build_status()
         self._build_panel()
@@ -852,6 +858,7 @@ class MainWindow(QMainWindow):
             doc = self.session.document()
             self._sync_commands(doc)
             self.model_tree_dock.refresh()
+            self.problem_dock.refresh()
             if doc and not self._busy:
                 self.statusBar().clearMessage()
             self.field_box.clear()

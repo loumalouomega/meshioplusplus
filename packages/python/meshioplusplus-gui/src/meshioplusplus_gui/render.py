@@ -122,6 +122,12 @@ class Scene:
         self.scalar_bar.VisibilityOff()
         self.renderer.AddViewProp(self.scalar_bar)
         self._entries: dict[str, _Entry] = {}
+        self._hover_actor = _Entry._highlight_actor()
+        self._hover_actor.GetProperty().SetColor(0.2, 0.9, 1.0)
+        self.renderer.AddActor(self._hover_actor)
+        self._grid_actor: Optional[vtkActor] = None
+        self._bc_actors: list[vtkActor] = []
+        self._bc_glyphs_visible: bool = True
         self.sync()
 
     # -- updates --------------------------------------------------------------
@@ -369,6 +375,231 @@ class Scene:
     def fit_visible(self) -> None:
         """Frame all currently visible actors without changing view direction."""
         self.renderer.ResetCamera()
+
+    def fit_selection(self, name: Optional[str] = None) -> bool:
+        """Frame the selected CAD entities or active document bounds."""
+        doc = self.session.document(name)
+        if doc is None:
+            return False
+        entry = self._entries.get(doc.name)
+        if entry is None:
+            return False
+        if entry.highlight.GetVisibility():
+            bounds = entry.highlight.GetBounds()
+            self.renderer.ResetCamera(bounds)
+            return True
+        if entry.actor.GetVisibility():
+            self.renderer.ResetCamera(entry.actor.GetBounds())
+            return True
+        return False
+
+    def set_hover_cell(self, name: Optional[str], cell_id: Optional[int]) -> None:
+        """Highlight a single hovered cell without modifying any selection."""
+        if name is None or cell_id is None or name not in self._entries:
+            self._hover_actor.VisibilityOff()
+            return
+        entry = self._entries[name]
+        if entry.grid is None or not (
+            0 <= int(cell_id) < entry.grid.GetNumberOfCells()
+        ):
+            self._hover_actor.VisibilityOff()
+            return
+        surface = vtkDataSetSurfaceFilter()
+        surface.SetInputData(self._extract_into(entry.grid, [int(cell_id)]))
+        surface.Update()
+        self._hover_actor.GetMapper().SetInputData(surface.GetOutput())
+        self._hover_actor.VisibilityOn()
+
+    def pick_box(
+        self, x0: float, y0: float, x1: float, y1: float, *, through: bool = False
+    ) -> list[tuple[str, int]]:
+        """Rectangle marquee pick in display coordinates."""
+        lo_x, hi_x = min(x0, x1), max(x0, x1)
+        lo_y, hi_y = min(y0, y1), max(y0, y1)
+        poly = [(lo_x, lo_y), (hi_x, lo_y), (hi_x, hi_y), (lo_x, hi_y)]
+        return self.pick_lasso(poly, through=through)
+
+    def pick_lasso(
+        self, polygon_xy: list[tuple[float, float]], *, through: bool = False
+    ) -> list[tuple[str, int]]:
+        """Polygon lasso pick in display coordinates (visible-only or through-selection)."""
+        import numpy as np
+        from matplotlib.path import Path as MplPath
+
+        if len(polygon_xy) < 3:
+            return []
+        path = MplPath(np.asarray(polygon_xy, dtype=float))
+        cam_pos = np.asarray(self.renderer.GetActiveCamera().GetPosition(), dtype=float)
+        candidates: list[tuple[float, str, int]] = []
+        for name, entry in self._entries.items():
+            if not entry.actor.GetVisibility() or entry.mesh is None:
+                continue
+            pts = np.asarray(entry.mesh.points, dtype=float)
+            if pts.shape[1] < 3:
+                pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+            offset = 0
+            for block in entry.mesh.cells:
+                data = np.asarray(block.data)
+                if data.ndim != 2 or len(data) == 0:
+                    offset += len(block)
+                    continue
+                centers = pts[data].mean(axis=1)
+                disp = np.empty((len(centers), 2), dtype=float)
+                for i, c in enumerate(centers):
+                    self.renderer.SetWorldPoint(
+                        float(c[0]), float(c[1]), float(c[2]), 1.0
+                    )
+                    self.renderer.WorldToDisplay()
+                    dp = self.renderer.GetDisplayPoint()
+                    disp[i, 0], disp[i, 1] = dp[0], dp[1]
+                inside = path.contains_points(disp)
+                for local_i in np.flatnonzero(inside):
+                    dist = float(np.linalg.norm(centers[local_i] - cam_pos))
+                    candidates.append((dist, name, int(offset + local_i)))
+                offset += len(block)
+        if not candidates:
+            return []
+        if through:
+            return [(name, cid) for _, name, cid in candidates]
+        # Visible-only: keep only hits on the front-most document(s) along the view ray
+        candidates.sort(key=lambda t: t[0])
+        front_doc = candidates[0][1]
+        return [(name, cid) for _, name, cid in candidates if name == front_doc]
+
+    def set_grid(
+        self, visible: bool, *, spacing: float = 1.0, extent: float = 5.0
+    ) -> None:
+        """Toggle a reference XY grid in the viewport (18.1.5)."""
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkLine, vtkPolyData
+
+        if self._grid_actor is not None:
+            self.renderer.RemoveActor(self._grid_actor)
+            self._grid_actor = None
+        if not visible:
+            return
+        pts = vtkPoints()
+        lines = vtkCellArray()
+        n = max(1, int(round(extent / max(spacing, 1e-6))))
+        pid = 0
+        for i in range(-n, n + 1):
+            coord = i * spacing
+            # Line parallel to X
+            pts.InsertNextPoint(-n * spacing, coord, 0.0)
+            pts.InsertNextPoint(n * spacing, coord, 0.0)
+            l1 = vtkLine()
+            l1.GetPointIds().SetId(0, pid)
+            l1.GetPointIds().SetId(1, pid + 1)
+            lines.InsertNextCell(l1)
+            pid += 2
+            # Line parallel to Y
+            pts.InsertNextPoint(coord, -n * spacing, 0.0)
+            pts.InsertNextPoint(coord, n * spacing, 0.0)
+            l2 = vtkLine()
+            l2.GetPointIds().SetId(0, pid)
+            l2.GetPointIds().SetId(1, pid + 1)
+            lines.InsertNextCell(l2)
+            pid += 2
+        poly = vtkPolyData()
+        poly.SetPoints(pts)
+        poly.SetLines(lines)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(0.35, 0.38, 0.42)
+        actor.GetProperty().SetOpacity(0.45)
+        self.renderer.AddActor(actor)
+        self._grid_actor = actor
+
+    def sync_bc_glyphs(self, problem, document: Optional[str] = None) -> int:
+        """Render oriented load/constraint glyphs for ``problem`` without mutating mesh data (18.4.3.2)."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkFloatArray, vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkPolyData
+        from vtkmodules.vtkFiltersCore import vtkGlyph3D
+        from vtkmodules.vtkFiltersSources import vtkArrowSource
+
+        from .layers import _region_cell_indices
+
+        for actor in self._bc_actors:
+            self.renderer.RemoveActor(actor)
+        self._bc_actors.clear()
+
+        doc = self.session.document(document)
+        if problem is None or doc is None:
+            return 0
+        mesh = doc.mesh
+        pts = np.asarray(mesh.points, dtype=float)
+        if pts.shape[1] < 3:
+            pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+        diag = float(np.linalg.norm(pts.max(0) - pts.min(0))) if len(pts) else 1.0
+        scale = max(diag * 0.12, 1e-3)
+
+        for bc in problem.conditions:
+            cells = _region_cell_indices(mesh, bc.region)
+            if len(cells) == 0:
+                continue
+            centers = []
+            offset = 0
+            cset = set(int(c) for c in cells)
+            for b in mesh.cells:
+                data = np.asarray(b.data)
+                for li, row in enumerate(data):
+                    if (offset + li) in cset:
+                        centers.append(
+                            pts[np.asarray(row, dtype=np.int64)].mean(axis=0)
+                        )
+                offset += len(b)
+            if not centers:
+                continue
+            vec = (
+                np.asarray(bc.value, dtype=float).reshape(-1)
+                if isinstance(bc.value, (list, tuple))
+                else np.array([0.0, 0.0, float(bc.value or 1.0)])
+            )
+            if len(vec) < 3 or np.linalg.norm(vec) == 0.0:
+                vec = np.array([0.0, 0.0, 1.0])
+            else:
+                vec = vec[:3] / np.linalg.norm(vec[:3])
+
+            vtk_pts = vtkPoints()
+            vtk_vecs = vtkFloatArray()
+            vtk_vecs.SetNumberOfComponents(3)
+            for c in centers[:200]:
+                vtk_pts.InsertNextPoint(float(c[0]), float(c[1]), float(c[2]))
+                vtk_vecs.InsertNextTuple3(float(vec[0]), float(vec[1]), float(vec[2]))
+            poly = vtkPolyData()
+            poly.SetPoints(vtk_pts)
+            poly.GetPointData().SetVectors(vtk_vecs)
+            arrow = vtkArrowSource()
+            glyph = vtkGlyph3D()
+            glyph.SetSourceConnection(arrow.GetOutputPort())
+            glyph.SetInputData(poly)
+            glyph.SetVectorModeToUseVector()
+            glyph.SetScaleFactor(scale)
+            glyph.Update()
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputConnection(glyph.GetOutputPort())
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.PickableOff()
+            color = (
+                (0.95, 0.3, 0.25)
+                if bc.kind in ("force", "pressure")
+                else (0.2, 0.85, 0.4)
+            )
+            actor.GetProperty().SetColor(*color)
+            actor.SetVisibility(self._bc_glyphs_visible)
+            self.renderer.AddActor(actor)
+            self._bc_actors.append(actor)
+        return len(self._bc_actors)
+
+    def set_bc_glyphs_visible(self, visible: bool) -> None:
+        self._bc_glyphs_visible = bool(visible)
+        for actor in self._bc_actors:
+            actor.SetVisibility(self._bc_glyphs_visible)
 
     def grid(self, name: Optional[str] = None):
         """The ``vtkUnstructuredGrid`` currently drawn for a document."""

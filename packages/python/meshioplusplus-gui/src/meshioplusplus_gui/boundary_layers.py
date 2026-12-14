@@ -1,0 +1,195 @@
+"""Boundary layer design calculator, fluid region roles and collision checks (18.3.3).
+
+Nothing here imports Qt or VTK. Computes consistent geometric-progression layer
+parameters, estimates optional y+ first-cell height with explicit fluid
+assumptions, and detects boundary-layer collisions in narrowing channels while
+retaining all boundary region names.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+import numpy as np
+
+from .layers import _region_cell_indices
+
+
+@dataclass
+class LayerStackSpec:
+    """Consistent geometric boundary-layer stack parameters."""
+
+    first_height: float
+    growth_ratio: float
+    num_layers: int
+    total_thickness: float
+    layer_heights: list[float] = field(default_factory=list)
+
+
+def compute_layer_stack(
+    *,
+    first_height: Optional[float] = None,
+    growth_ratio: Optional[float] = None,
+    num_layers: Optional[int] = None,
+    total_thickness: Optional[float] = None,
+) -> LayerStackSpec:
+    """Solve for the missing parameter from any 3 consistent boundary-layer inputs."""
+    provided = sum(
+        x is not None for x in (first_height, growth_ratio, num_layers, total_thickness)
+    )
+    if provided < 3:
+        raise ValueError(
+            "provide at least 3 of first_height, growth_ratio, num_layers, total_thickness"
+        )
+    if growth_ratio is not None and growth_ratio <= 0.0:
+        raise ValueError("growth_ratio must be positive")
+    if num_layers is not None and num_layers < 1:
+        raise ValueError("num_layers must be >= 1")
+
+    if total_thickness is None:
+        assert (
+            first_height is not None
+            and growth_ratio is not None
+            and num_layers is not None
+        )
+        h0, r, n = float(first_height), float(growth_ratio), int(num_layers)
+        total = h0 * n if abs(r - 1.0) < 1e-12 else h0 * (r**n - 1.0) / (r - 1.0)
+    elif first_height is None:
+        assert (
+            total_thickness is not None
+            and growth_ratio is not None
+            and num_layers is not None
+        )
+        total, r, n = float(total_thickness), float(growth_ratio), int(num_layers)
+        h0 = total / n if abs(r - 1.0) < 1e-12 else total * (r - 1.0) / (r**n - 1.0)
+    elif num_layers is None:
+        assert (
+            first_height is not None
+            and growth_ratio is not None
+            and total_thickness is not None
+        )
+        h0, r, total = float(first_height), float(growth_ratio), float(total_thickness)
+        if abs(r - 1.0) < 1e-12:
+            n = max(1, int(round(total / h0)))
+        else:
+            val = 1.0 + total * (r - 1.0) / h0
+            if val <= 0.0:
+                raise ValueError("inconsistent total_thickness and growth_ratio")
+            n = max(1, int(round(math.log(val) / math.log(r))))
+        total = h0 * n if abs(r - 1.0) < 1e-12 else h0 * (r**n - 1.0) / (r - 1.0)
+    else:
+        h0 = float(first_height)
+        r = float(growth_ratio) if growth_ratio is not None else 1.2
+        n = int(num_layers)
+        total = float(total_thickness)
+
+    heights = [h0 * (r**k) for k in range(n)]
+    return LayerStackSpec(
+        first_height=h0,
+        growth_ratio=r,
+        num_layers=n,
+        total_thickness=float(sum(heights)),
+        layer_heights=heights,
+    )
+
+
+def estimate_yplus_first_height(
+    *,
+    target_yplus: float,
+    velocity: float,
+    density: float,
+    dynamic_viscosity: float,
+    characteristic_length: float,
+) -> dict[str, Any]:
+    """Estimate first-layer height from flat-plate Schlichting skin-friction correlation."""
+    re = density * velocity * characteristic_length / dynamic_viscosity
+    if re <= 0.0:
+        raise ValueError("Reynolds number must be positive")
+    cf = (2.0 * math.log10(re) - 0.65) ** (-2.3)
+    tau_w = 0.5 * cf * density * velocity**2
+    u_tau = math.sqrt(tau_w / density)
+    y1 = target_yplus * dynamic_viscosity / (density * u_tau)
+    return {
+        "first_height": y1,
+        "reynolds": re,
+        "u_tau": u_tau,
+        "assumptions": "flat-plate turbulent boundary layer (Schlichting Cf correlation)",
+    }
+
+
+def detect_layer_collisions(
+    mesh,
+    wall_region: str,
+    stack: LayerStackSpec,
+    *,
+    boundary_roles: Optional[dict[str, str]] = None,
+) -> dict[str, Any]:
+    """Detect where opposing boundary-layer fronts collide (e.g. a narrowing throat).
+
+    For each wall facet, compares ``2 * stack.total_thickness`` against the
+    local channel gap to opposing wall facets, identifying colliding facet IDs
+    while reporting straight-section thickness and preserved boundary names.
+    """
+    pts = np.asarray(mesh.points, dtype=float)
+    if pts.shape[1] < 3:
+        pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+    wall_cells = _region_cell_indices(mesh, wall_region)
+    if len(wall_cells) == 0:
+        raise ValueError(f"wall region {wall_region!r} has no cells")
+
+    centers = []
+    normals = []
+    cell_ids = []
+    cset = set(int(c) for c in wall_cells)
+    offset = 0
+    for b in mesh.cells:
+        if b.dim == 2:
+            data = np.asarray(b.data, dtype=np.int64)
+            for li, row in enumerate(data):
+                gid = offset + li
+                if gid not in cset:
+                    continue
+                p = pts[row]
+                c = p.mean(axis=0)
+                nrm = np.cross(p[1] - p[0], p[2] - p[0])
+                ln = float(np.linalg.norm(nrm))
+                if ln > 0.0:
+                    centers.append(c)
+                    normals.append(nrm / ln)
+                    cell_ids.append(gid)
+        offset += len(b)
+
+    centers_arr = np.asarray(centers, dtype=float)
+    normals_arr = np.asarray(normals, dtype=float)
+    colliding: list[int] = []
+    min_gap = float("inf")
+    req_gap = 2.0 * stack.total_thickness
+
+    for i in range(len(centers_arr)):
+        # Find nearest opposing facet (dot(n_i, n_j) < -0.5)
+        dots = normals_arr @ normals_arr[i]
+        opp = np.flatnonzero(dots < -0.5)
+        if len(opp) == 0:
+            continue
+        dists = np.linalg.norm(centers_arr[opp] - centers_arr[i], axis=1)
+        d_min = float(dists.min())
+        min_gap = min(min_gap, d_min)
+        if d_min < req_gap:
+            colliding.append(int(cell_ids[i]))
+
+    preserved = sorted(
+        {r.name for r in (getattr(mesh, "regions", None) or [])}
+        | set((getattr(mesh, "cell_sets", None) or {}).keys())
+    )
+    return {
+        "wall_region": wall_region,
+        "stack_total_thickness": stack.total_thickness,
+        "required_gap": req_gap,
+        "min_detected_gap": min_gap if math.isfinite(min_gap) else None,
+        "colliding_cells": colliding,
+        "has_collisions": bool(colliding),
+        "preserved_boundaries": preserved,
+        "boundary_roles": dict(boundary_roles or {}),
+    }
