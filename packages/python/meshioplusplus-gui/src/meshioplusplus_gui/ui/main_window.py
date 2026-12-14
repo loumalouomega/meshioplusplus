@@ -41,8 +41,9 @@ from meshioplusplus._colormap import NAMES as COLORMAPS
 from ..operations import command_spec
 from ..render import Scene
 from ..session import Session, call_text, find_macros
-from .appearance import style_window
+from .appearance import THEMES, style_window
 from .console import Console
+from .model_tree import ModelTreeDock
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
 from .ribbon import Ribbon
@@ -80,9 +81,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("meshio++")
         self.resize(1400, 900)
-        style_window(self)
+        self.theme = "dark"
+        style_window(self, self.theme)
         self.commands = {}
         self.bookmark = None
+        self._presentation_saved: Optional[dict] = None
         self._pending_paths = deque()
         self.session = session or Session()
         self._busy = False
@@ -93,6 +96,7 @@ class MainWindow(QMainWindow):
         self.session.subscribe(lambda event, name: self._bridge.event.emit(event, name))
 
         self.vtk_widget = QVTKRenderWindowInteractor(self)
+        self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.setCentralWidget(self.vtk_widget)
         self.scene = Scene(self.session)
         self.scene.renderer.GradientBackgroundOff()
@@ -127,6 +131,16 @@ class MainWindow(QMainWindow):
         self.console_dock.hide()
         # The viewport keeps most of the height.
         self.resizeDocks([dock], [155], Qt.Vertical)
+
+        self.model_tree_dock = ModelTreeDock(self.session, self)
+        self.model_tree_dock.document_selected.connect(self._on_doc_selected)
+        self.model_tree_dock.field_selected.connect(
+            lambda doc, field: self.run_command(
+                call_text("session", "set_view", document=doc, color_by=field)
+            )
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.model_tree_dock)
+        self.model_tree_dock.hide()
 
         self._build_toolbars()
         self._build_status()
@@ -196,7 +210,9 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         action(file_menu, "open", "&Open...", self._open_dialog, QKeySequence.Open)
         action(file_menu, "series", "Open &series...", self._open_series_dialog)
+        action(file_menu, "open_project", "Open &project...", self._open_project_dialog)
         action(file_menu, "save", "Save &as...", self._save_dialog, QKeySequence.SaveAs)
+        action(file_menu, "save_project", "Save pro&ject...", self._save_project_dialog)
         action(file_menu, "capture", "Save &screenshot...", self._screenshot_dialog)
         file_menu.addSeparator()
         action(
@@ -214,6 +230,13 @@ class MainWindow(QMainWindow):
             "&Undo",
             lambda: self.run_command("session.undo()"),
             QKeySequence.Undo,
+        )
+        action(
+            edit_menu,
+            "redo",
+            "&Redo",
+            lambda: self.run_command("session.redo()"),
+            QKeySequence.Redo,
         )
 
         ops_menu = self.menuBar().addMenu("&Operations")
@@ -351,8 +374,11 @@ class MainWindow(QMainWindow):
 
         for key, direction in (
             ("front", (0, 0, 1)),
+            ("back", (0, 0, -1)),
+            ("left", (-1, 0, 0)),
             ("right", (1, 0, 0)),
             ("top", (0, 1, 0)),
+            ("bottom", (0, -1, 0)),
         ):
             add(
                 key,
@@ -365,6 +391,8 @@ class MainWindow(QMainWindow):
         add("ortho", "Orthographic projection", self._projection, True)
         add("bookmark", "Store camera", self._store_camera)
         add("restore", "Restore camera", self._restore_camera)
+        add("theme", "Cycle theme (dark/light/high-contrast)", self.cycle_theme)
+        add("presentation", "Presentation mode", self.set_presentation_mode, True)
         add("edges", "Show mesh edges", lambda on: self._set_view(show_edges=on), True)
         for key, mode in (("wire", "wireframe"), ("points", "points")):
             add(
@@ -389,12 +417,15 @@ class MainWindow(QMainWindow):
         for key, dock in (
             ("console", self.console_dock),
             ("documents", self.documents_dock),
+            ("tree", self.model_tree_dock),
             ("plots", self.plot_dock),
         ):
             actions[key] = dock.toggleViewAction()
         for key, label in {
             "open": "Open",
             "series": "Series",
+            "open_project": "Open proj",
+            "save_project": "Save proj",
             "save": "Save as",
             "capture": "Snapshot",
             "close": "Close",
@@ -402,6 +433,8 @@ class MainWindow(QMainWindow):
             "ortho": "Ortho",
             "bookmark": "Store",
             "restore": "Recall",
+            "theme": "Theme",
+            "presentation": "Present",
             "edges": "Edges",
             "translucent": "X-ray",
             "solid": "Solid",
@@ -416,6 +449,9 @@ class MainWindow(QMainWindow):
             "auto": "Auto",
             "probe": "Probe",
             "plots": "Plots",
+            "tree": "Tree",
+            "undo": "Undo",
+            "redo": "Redo",
             "surface": "Surface",
             "skin": "Skin",
             "flip": "Flip normals",
@@ -429,8 +465,11 @@ class MainWindow(QMainWindow):
             "clean": "Clean",
             "quality": "Quality",
             "front": "Front",
+            "back": "Back",
+            "left": "Left",
             "right": "Right",
             "top": "Top",
+            "bottom": "Bottom",
         }.items():
             actions[key].setIconText(label)
         self.view_menu.addSeparator()
@@ -441,7 +480,10 @@ class MainWindow(QMainWindow):
             "wire",
             "points",
             "translucent",
+            "theme",
+            "presentation",
             "documents",
+            "tree",
             "console",
             "plots",
         ):
@@ -459,19 +501,33 @@ class MainWindow(QMainWindow):
         always = {
             "open",
             "series",
+            "open_project",
             "quit",
             "run",
             "macro",
             "pipeline",
             "console",
             "documents",
+            "tree",
             "plots",
+            "theme",
+            "presentation",
         }
         for key, action in actions.items():
             if key not in always:
-                action.setEnabled(doc is not None)
+                enabled = doc is not None
+                action.setEnabled(enabled)
+                if not enabled:
+                    action.setToolTip("Open a document to use this command")
         actions["restore"].setEnabled(doc is not None and self.bookmark is not None)
+        if not actions["restore"].isEnabled():
+            actions["restore"].setToolTip("Store a camera first to restore it")
         actions["undo"].setEnabled(bool(doc and doc.undo))
+        if not actions["undo"].isEnabled():
+            actions["undo"].setToolTip("No edits to undo")
+        actions["redo"].setEnabled(bool(doc and doc.redo))
+        if not actions["redo"].isEnabled():
+            actions["redo"].setToolTip("No undone edits to redo")
         actions["edges"].setChecked(bool(doc and doc.view.show_edges))
         actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
         actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
@@ -513,6 +569,72 @@ class MainWindow(QMainWindow):
     def _show_layers(self, isolate):
         self.run_command(call_text("session", "show_layers", isolate=isolate))
 
+    def set_theme(self, theme: str) -> None:
+        """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
+        style_window(self, theme)
+        self.theme = theme
+        bg = (
+            (0.94, 0.95, 0.97)
+            if theme == "light"
+            else (0.0, 0.0, 0.0) if theme == "high_contrast" else (0.112, 0.12, 0.137)
+        )
+        self.scene.renderer.SetBackground(*bg)
+        self._render()
+
+    def cycle_theme(self) -> None:
+        nxt = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
+        self.set_theme(nxt)
+
+    def set_presentation_mode(self, on: bool) -> None:
+        """Hide docks and ribbon for uncluttered presentation viewing, or restore them."""
+        if on:
+            self._presentation_saved = {
+                "documents": self.documents_dock.isVisible(),
+                "tree": self.model_tree_dock.isVisible(),
+                "console": self.console_dock.isVisible(),
+                "plots": self.plot_dock.isVisible(),
+            }
+            for dock in (
+                self.documents_dock,
+                self.model_tree_dock,
+                self.console_dock,
+                self.plot_dock,
+            ):
+                dock.hide()
+            self.ribbon._collapse(True)
+        elif self._presentation_saved is not None:
+            for key, dock in (
+                ("documents", self.documents_dock),
+                ("tree", self.model_tree_dock),
+                ("console", self.console_dock),
+                ("plots", self.plot_dock),
+            ):
+                dock.setVisible(self._presentation_saved.get(key, False))
+            self.ribbon._collapse(False)
+            self._presentation_saved = None
+
+    def store_named_camera(self, name: str) -> None:
+        """Persist the active camera under ``name`` in the session."""
+        state = self.scene.camera_state()
+        self.session.store_camera(name, state)
+
+    def recall_named_camera(self, name: str) -> None:
+        """Restore a camera previously saved under ``name``."""
+        state = self.session.recall_camera(name)
+        self.scene.apply_camera_state(state)
+        self.commands["ortho"].setChecked(bool(state.get("parallel_projection", False)))
+        self._render()
+
+    def _save_project_dialog(self):
+        path = QFileDialog.getExistingDirectory(self, "Save project folder")
+        if path:
+            self.run_command(call_text("session", "save_project", path), True)
+
+    def _open_project_dialog(self):
+        path = QFileDialog.getExistingDirectory(self, "Open project folder")
+        if path:
+            self.run_command(call_text("session", "open_project", path), True)
+
     def _orient(self, direction):
         renderer = self.scene.renderer
         camera = renderer.GetActiveCamera()
@@ -538,6 +660,7 @@ class MainWindow(QMainWindow):
         camera = self.scene.renderer.GetActiveCamera()
         self.bookmark = camera.NewInstance()
         self.bookmark.DeepCopy(camera)
+        self.store_named_camera("bookmark")
         self.commands["restore"].setEnabled(True)
         self.statusBar().showMessage("Camera stored for this window", 2500)
 
@@ -728,6 +851,7 @@ class MainWindow(QMainWindow):
 
             doc = self.session.document()
             self._sync_commands(doc)
+            self.model_tree_dock.refresh()
             if doc and not self._busy:
                 self.statusBar().clearMessage()
             self.field_box.clear()

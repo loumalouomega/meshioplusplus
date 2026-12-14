@@ -236,6 +236,12 @@ _VIEW_ONLY = {
     "select",
     "clear_selection",
     "probe",
+    "store_camera",
+    "recall_camera",
+    "save_view_preset",
+    "apply_view_preset",
+    "set_group_visibility",
+    "solo_group",
 }
 
 

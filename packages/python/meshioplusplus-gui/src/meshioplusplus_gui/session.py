@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import threading
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -50,6 +51,11 @@ class ViewState:
     range: Optional[tuple] = None  # fixed colour range (lo, hi); None fits the data
     representation: str = "surface"
     opacity: float = 1.0
+    color: Optional[tuple] = None  # RGB override (0..1); None uses default blue
+    edge_color: Optional[tuple] = (
+        None  # RGB override (0..1); None uses default charcoal
+    )
+    locked: bool = False
 
 
 @dataclass
@@ -61,6 +67,10 @@ class Document:
     source: Optional[str] = None
     view: ViewState = field(default_factory=ViewState)
     undo: list = field(default_factory=list)
+    redo: list = field(default_factory=list)
+    doc_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    #: Revision DAG with checkpoints, branching and disk spillover (18.1.4).
+    history: Any = None
     #: B-rep faces and edges picked on this document (CAD ids, not cells).
     selection: dict = field(default_factory=lambda: {"faces": set(), "edges": set()})
     #: A transient dataset (``meshioplusplus.TimeSeries``) and its current step.
@@ -68,6 +78,12 @@ class Document:
     step: int = 0
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.history is None and self.mesh is not None:
+            from .history import DocumentHistory
+
+            self.history = DocumentHistory(self.mesh, max_memory=UNDO_DEPTH)
 
     @property
     def time(self):
@@ -136,6 +152,20 @@ class Session:
         self.progress = (-1.0, "")
         #: The last non-mesh result of :meth:`apply` (a report, a number).
         self.last_result = None
+        #: Study metadata and Tier 18 state (all Qt/VTK-free).
+        self.project_id: Optional[str] = None
+        self.project_path: Optional[str] = None
+        self.companions: list = []
+        self.embedded_scripts: dict[str, str] = {}
+        self.view_presets: dict[str, dict[str, Any]] = {}
+        self.display_groups: dict[str, Any] = {}
+        self.selection_sets: dict[str, Any] = {}
+        self.dimensions: list = []
+        self.cameras: dict[str, dict[str, Any]] = {}
+        self.problem: Any = None
+        self.runs: list = []
+        self._preview: Any = None
+        self._tx_stack: list[dict[str, Any]] = []
         self.namespace = namespace if namespace is not None else {}
         self.namespace.update({"session": self, "mio": mio, "np": np, "mesh": None})
 
@@ -255,12 +285,38 @@ class Session:
         """Replace a document's mesh, keeping the old one for :meth:`undo`."""
         self._replace(self._require(document), mesh)
 
-    def _replace(self, doc: Document, mesh) -> None:
-        doc.undo.append(doc.mesh)
-        del doc.undo[:-UNDO_DEPTH]
+    def _mark_dependents_stale(
+        self, doc: Document, reason: str = "mesh modified"
+    ) -> None:
+        if self.problem is not None:
+            self.problem.stale = True
+            self.problem.stale_reason = reason
+        doc_dims = [d for d in self.dimensions if d.document in (None, doc.name)]
+        if doc_dims:
+            from .measurements import validate_dimensions
+
+            validate_dimensions(doc.mesh, doc_dims)
+
+    def _replace(
+        self,
+        doc: Document,
+        mesh,
+        *,
+        label: str = "edit",
+        operation: str = "",
+        params: Optional[dict] = None,
+    ) -> None:
+        in_tx = bool(self._tx_stack and self._tx_stack[-1]["document"] == doc.name)
+        if not in_tx:
+            doc.undo.append(doc.mesh)
+            del doc.undo[:-UNDO_DEPTH]
+            doc.redo.clear()
+            if doc.history is not None:
+                doc.history.push(mesh, label=label, operation=operation, params=params)
         doc.mesh = mesh
         if doc.view.color_by and doc.view.color_by not in doc.field_names():
             doc.view.color_by = None
+        self._mark_dependents_stale(doc, reason=label or operation or "mesh modified")
         self._emit("changed", doc.name)
 
     def apply(
@@ -285,7 +341,7 @@ class Session:
         if func is None or not callable(func):
             raise AttributeError(f"meshioplusplus has no operation {operation!r}")
         result = self._run(func, doc.mesh, *args, **kwargs)
-        return self._take(doc, result, as_new)
+        return self._take(doc, result, as_new, operation=operation, params=dict(kwargs))
 
     def _run(self, func, *args, **kwargs):
         """Call ``func`` with progress reporting and cancellation installed.
@@ -314,10 +370,10 @@ class Session:
         """Ask the running operation to stop (safe from any thread)."""
         self._cancel.cancel()
 
-    def _take(self, doc: Document, result, as_new):
+    def _take(self, doc: Document, result, as_new, operation: str = "", params=None):
         if isinstance(result, tuple) and result and isinstance(result[0], mio.Mesh):
             mesh, rest = result[0], result[1:]  # (mesh, report) with return_report
-            self._take(doc, mesh, as_new)
+            self._take(doc, mesh, as_new, operation=operation, params=params)
             self.last_result = rest[0] if len(rest) == 1 else rest
             self._emit("result", doc.name)
             return result
@@ -328,7 +384,13 @@ class Session:
                 self._emit("view", doc.name)
                 self.add(result, as_new)
             else:
-                self.set_mesh(result, doc.name)
+                self._replace(
+                    doc,
+                    result,
+                    label=operation or "edit",
+                    operation=operation,
+                    params=params,
+                )
         else:
             self.last_result = result
             self._emit("result", doc.name)
@@ -338,7 +400,21 @@ class Session:
         doc = self._require(document)
         if not doc.undo:
             raise RuntimeError(f"nothing to undo in {doc.name!r}")
+        doc.redo.append(doc.mesh)
         doc.mesh = doc.undo.pop()
+        if doc.history is not None and doc.history.can_undo():
+            doc.history.undo()
+        self._emit("changed", doc.name)
+
+    def redo(self, document: Optional[str] = None) -> None:
+        """Reapply the last undone edit on ``document``."""
+        doc = self._require(document)
+        if not doc.redo:
+            raise RuntimeError(f"nothing to redo in {doc.name!r}")
+        doc.undo.append(doc.mesh)
+        doc.mesh = doc.redo.pop()
+        if doc.history is not None and doc.history.can_redo():
+            doc.history.redo()
         self._emit("changed", doc.name)
 
     # -- view -----------------------------------------------------------------
@@ -572,3 +648,422 @@ class Session:
         Path(path).write_text(
             _MACRO_HEADER + "\n" + body + ("\n" if body else ""), encoding="utf-8"
         )
+
+    # -- 18.1.1 portable projects & recovery ----------------------------------
+    def save_project(self, path: str, **kwargs) -> dict:
+        """Save the current study as a versioned project directory or ``.zip``."""
+        from .project import save_project
+
+        return save_project(self, path, **kwargs)
+
+    def autosave_project(self, path: str, **kwargs) -> dict:
+        """Write an atomic recovery autosave beside the project manifest."""
+        from .project import save_project
+
+        return save_project(self, path, autosave=True, **kwargs)
+
+    def open_project(self, path: str, **kwargs):
+        """Load a study without executing embedded scripts; returns inspection."""
+        from .project import load_project
+
+        return load_project(self, path, **kwargs)
+
+    def inspect_project(self, path: str):
+        """Read-only inspection of a project manifest and its asset checksums."""
+        from .project import inspect_project
+
+        return inspect_project(path)
+
+    # -- 18.1.2 model tree, display groups & visibility presets ---------------
+    def model_tree(self, search: str = ""):
+        """Return the hierarchical model tree for all open documents."""
+        from .layers import build_model_tree
+
+        return build_model_tree(self, search=search)
+
+    def add_display_group(
+        self,
+        name: str,
+        *,
+        document: Optional[str] = None,
+        regions=(),
+        blocks=(),
+        cell_ids=(),
+        color=None,
+        opacity=None,
+        show_edges=None,
+        locked: bool = False,
+    ):
+        """Create or update an overlapping display group without modifying solver data."""
+        from .layers import DisplayGroup
+
+        doc = self._require(document)
+        grp = DisplayGroup(
+            name=name,
+            document=doc.name,
+            regions=list(regions),
+            blocks=[int(b) for b in blocks],
+            cell_ids=[int(c) for c in cell_ids],
+            color=tuple(float(v) for v in color) if color is not None else None,
+            opacity=float(opacity) if opacity is not None else None,
+            show_edges=bool(show_edges) if show_edges is not None else None,
+            locked=bool(locked),
+        )
+        self.display_groups[name] = grp
+        self._emit("view", doc.name)
+        return grp
+
+    def set_group_visibility(self, name: str, visible: bool) -> None:
+        if name not in self.display_groups:
+            raise KeyError(f"no display group {name!r}")
+        grp = self.display_groups[name]
+        grp.visible = bool(visible)
+        self._emit("view", grp.document)
+
+    def solo_group(self, name: str) -> None:
+        """Show only display group ``name`` on its document without touching regions."""
+        if name not in self.display_groups:
+            raise KeyError(f"no display group {name!r}")
+        target = self.display_groups[name]
+        for grp in self.display_groups.values():
+            if grp.document == target.document:
+                grp.visible = grp is target
+        self._emit("view", target.document)
+
+    def save_view_preset(self, name: str) -> dict:
+        """Save current document and display-group visibility/style as a named preset."""
+        preset = {
+            "documents": {
+                dname: {
+                    "visible": d.view.visible,
+                    "opacity": d.view.opacity,
+                    "representation": d.view.representation,
+                    "show_edges": d.view.show_edges,
+                    "color": list(d.view.color) if d.view.color is not None else None,
+                }
+                for dname, d in self.documents.items()
+            },
+            "groups": {
+                gname: grp.visible for gname, grp in self.display_groups.items()
+            },
+        }
+        self.view_presets[name] = preset
+        return preset
+
+    def apply_view_preset(self, name: str) -> None:
+        """Restore a named visibility preset."""
+        if name not in self.view_presets:
+            raise KeyError(f"no view preset {name!r}")
+        preset = self.view_presets[name]
+        for dname, state in preset.get("documents", {}).items():
+            if dname in self.documents:
+                view = self.documents[dname].view
+                view.visible = bool(state.get("visible", True))
+                view.opacity = float(state.get("opacity", 1.0))
+                view.representation = str(state.get("representation", "surface"))
+                view.show_edges = bool(state.get("show_edges", False))
+                if state.get("color") is not None:
+                    view.color = tuple(float(v) for v in state["color"])
+        for gname, vis in preset.get("groups", {}).items():
+            if gname in self.display_groups:
+                self.display_groups[gname].visible = bool(vis)
+        self._emit("view", self.active)
+
+    def preview_visible_subset(self, document: Optional[str] = None) -> dict:
+        from .layers import preview_visible_subset
+
+        return preview_visible_subset(self, document)
+
+    def promote_group_to_region(
+        self, group_name: str, region_name: Optional[str] = None
+    ) -> dict:
+        from .layers import promote_group_to_region
+
+        return promote_group_to_region(self, group_name, region_name)
+
+    def export_visible_subset(
+        self, path: str, document: Optional[str] = None, **write_kwargs
+    ) -> dict:
+        from .layers import export_visible_subset
+
+        return export_visible_subset(self, path, document, **write_kwargs)
+
+    # -- 18.1.3 reusable selection sets ---------------------------------------
+    def define_selection(
+        self,
+        name: str,
+        *,
+        target: str = "element",
+        mode: str = "fixed",
+        ids=(),
+        source_ids=(),
+        query: Optional[dict] = None,
+        document: Optional[str] = None,
+    ):
+        """Store a named fixed-ID or parametric-query :class:`SelectionSet`."""
+        from .selections import SelectionSet
+
+        doc = self._require(document)
+        sel = SelectionSet(
+            name=name,
+            target=target,
+            mode=mode,
+            ids=set(ids),
+            source_ids=set(source_ids),
+            query=dict(query or {}),
+            document=doc.name,
+        )
+        self.selection_sets[name] = sel
+        self._emit("selection", doc.name)
+        return sel
+
+    def evaluate_selection(self, name: str, document: Optional[str] = None):
+        from .selections import evaluate_selection
+
+        if name not in self.selection_sets:
+            raise KeyError(f"no selection set {name!r}")
+        sel = self.selection_sets[name]
+        doc = self._require(document or sel.document)
+        return evaluate_selection(doc.mesh, sel)
+
+    def combine_selections(
+        self,
+        name: str,
+        sel_a: str,
+        sel_b: Optional[str] = None,
+        op: str = "union",
+        *,
+        document: Optional[str] = None,
+    ):
+        from .selections import combine_selections
+
+        doc = self._require(document or self.selection_sets[sel_a].document)
+        ids_a = self.evaluate_selection(sel_a, doc.name)
+        ids_b = self.evaluate_selection(sel_b, doc.name) if sel_b is not None else ()
+        target = self.selection_sets[sel_a].target
+        univ = (
+            len(doc.mesh.points)
+            if target == "node"
+            else sum(len(b) for b in doc.mesh.cells)
+        )
+        combined = combine_selections(
+            name,
+            ids_a,
+            ids_b,
+            op=op,
+            universe_size=univ,
+            target=target,
+            document=doc.name,
+        )
+        self.selection_sets[name] = combined
+        self._emit("selection", doc.name)
+        return combined
+
+    # -- 18.1.4 preview, checkpoints, branching & transactions ----------------
+    def checkpoint(self, name: str, document: Optional[str] = None):
+        """Name the current revision of ``document`` so it can be branched or diffed."""
+        doc = self._require(document)
+        return doc.history.checkpoint(name)
+
+    def branch_from(self, rev_or_checkpoint: str, document: Optional[str] = None):
+        """Switch ``document`` to a prior revision or checkpoint, preserving prior branches."""
+        doc = self._require(document)
+        mesh = doc.history.checkout(rev_or_checkpoint)
+        doc.undo.append(doc.mesh)
+        doc.redo.clear()
+        doc.mesh = mesh
+        self._emit("changed", doc.name)
+        return doc.history.current
+
+    def history_entries(self, document: Optional[str] = None) -> list[dict]:
+        return self._require(document).history.entries()
+
+    def diff_revisions(self, rev_a: str, rev_b: str, document: Optional[str] = None):
+        return self._require(document).history.diff(rev_a, rev_b)
+
+    def preview_operation(
+        self,
+        operation: str,
+        /,
+        *args,
+        document: Optional[str] = None,
+        **kwargs,
+    ):
+        """Run ``operation`` on a disposable copy without altering the document."""
+        from .history import PreviewResult, _mesh_bytes, diff_meshes
+
+        doc = self._require(document)
+        func = getattr(mio, operation, None)
+        if func is None or not callable(func):
+            raise AttributeError(f"meshioplusplus has no operation {operation!r}")
+        result = self._run(func, doc.mesh, *args, **kwargs)
+        mesh = result[0] if isinstance(result, tuple) else result
+        if not isinstance(mesh, mio.Mesh):
+            raise TypeError(f"{operation!r} did not return a Mesh to preview")
+        diff = diff_meshes(doc.mesh, mesh)
+        warnings = []
+        if diff.removed_regions:
+            warnings.append(f"regions removed: {diff.removed_regions}")
+        if diff.removed_fields:
+            warnings.append(f"fields removed: {diff.removed_fields}")
+        preview = PreviewResult(
+            document=doc.name,
+            operation=operation,
+            params=dict(kwargs),
+            mesh=mesh,
+            diff=diff,
+            estimated_bytes=_mesh_bytes(mesh),
+            warnings=warnings,
+        )
+        self._preview = preview
+        return preview
+
+    def apply_preview(self) -> None:
+        """Commit the active disposable preview to its document."""
+        if self._preview is None:
+            raise RuntimeError("no active preview to apply")
+        prev = self._preview
+        self._preview = None
+        doc = self._require(prev.document)
+        self._replace(
+            doc,
+            prev.mesh,
+            label=prev.operation,
+            operation=prev.operation,
+            params=prev.params,
+        )
+
+    def cancel_preview(self) -> None:
+        """Discard the active disposable preview without changing the document."""
+        self._preview = None
+
+    def begin_transaction(
+        self, label: str = "transaction", document: Optional[str] = None
+    ) -> None:
+        """Group subsequent edits on ``document`` into a single undo/redo step."""
+        doc = self._require(document)
+        self._tx_stack.append(
+            {"document": doc.name, "label": label, "before_mesh": doc.mesh}
+        )
+
+    def commit_transaction(self) -> None:
+        if not self._tx_stack:
+            raise RuntimeError("no open transaction")
+        tx = self._tx_stack.pop()
+        doc = self._require(tx["document"])
+        if doc.mesh is not tx["before_mesh"]:
+            doc.undo.append(tx["before_mesh"])
+            del doc.undo[:-UNDO_DEPTH]
+            doc.redo.clear()
+            if doc.history is not None:
+                doc.history.push(doc.mesh, label=tx["label"], operation="transaction")
+            self._emit("changed", doc.name)
+
+    def rollback_transaction(self) -> None:
+        if not self._tx_stack:
+            raise RuntimeError("no open transaction")
+        tx = self._tx_stack.pop()
+        doc = self._require(tx["document"])
+        doc.mesh = tx["before_mesh"]
+        self._emit("changed", doc.name)
+
+    # -- 18.1.5 named cameras -------------------------------------------------
+    def store_camera(self, name: str, state: dict) -> None:
+        self.cameras[name] = dict(state)
+
+    def recall_camera(self, name: str) -> dict:
+        if name not in self.cameras:
+            raise KeyError(f"no saved camera named {name!r}")
+        return dict(self.cameras[name])
+
+    # -- 18.2.4 measurements --------------------------------------------------
+    def add_dimension(self, dim):
+        self.dimensions.append(dim)
+        return dim
+
+    def validate_dimensions(self, document: Optional[str] = None):
+        from .measurements import validate_dimensions
+
+        doc = self._require(document)
+        doc_dims = [d for d in self.dimensions if d.document in (None, doc.name)]
+        return validate_dimensions(doc.mesh, doc_dims)
+
+    # -- 18.3.4 quality review ------------------------------------------------
+    def review_quality(
+        self, profile="structural", document: Optional[str] = None, **kwargs
+    ):
+        from .quality import review_quality
+
+        doc = self._require(document)
+        return review_quality(doc.mesh, profile=profile, **kwargs)
+
+    # -- 18.4 problem & Kratos export -----------------------------------------
+    def set_problem(self, problem) -> None:
+        self.problem = problem
+        if self.problem is not None:
+            self.problem.stale = False
+
+    def preflight(self, document: Optional[str] = None, **kwargs):
+        from .solver_export import preflight_case
+
+        if self.problem is None:
+            raise RuntimeError("no problem definition attached to session")
+        doc = self._require(document)
+        return preflight_case(doc.mesh, self.problem, **kwargs)
+
+    def export_kratos(self, output_dir: str, document: Optional[str] = None, **kwargs):
+        from .solver_export import export_kratos_case
+
+        if self.problem is None:
+            raise RuntimeError("no problem definition attached to session")
+        doc = self._require(document)
+        return export_kratos_case(doc.mesh, self.problem, output_dir, **kwargs)
+
+    # -- 18.6.3 & 18.6.6 calculator & comparison ------------------------------
+    def calculate_field(
+        self,
+        expression: str,
+        output_name: str,
+        *,
+        document: Optional[str] = None,
+        attach: bool = True,
+        units: Optional[dict] = None,
+    ):
+        from .calculator import attach_field, evaluate_formula
+
+        doc = self._require(document)
+        res = evaluate_formula(
+            doc.mesh, expression, output_name=output_name, units=units
+        )
+        if attach:
+            updated = attach_field(doc.mesh, output_name, res.values, res.association)
+            self._replace(
+                doc,
+                updated,
+                label=f"calculate:{output_name}",
+                operation="calculate_field",
+                params={"expression": expression, "output_name": output_name},
+            )
+        return res
+
+    def reduce_field(
+        self,
+        field_name: str,
+        *,
+        region: Optional[str] = None,
+        document: Optional[str] = None,
+        origin=(0.0, 0.0, 0.0),
+    ) -> dict:
+        from .calculator import reduce_field
+
+        doc = self._require(document)
+        return reduce_field(doc.mesh, field_name, region=region, origin=origin)
+
+    def compare_documents(
+        self, baseline: str, candidate: str, field_name: str, **kwargs
+    ):
+        from .reports import compare_results
+
+        base_doc = self._require(baseline)
+        cand_doc = self._require(candidate)
+        return compare_results(base_doc.mesh, cand_doc.mesh, field_name, **kwargs)

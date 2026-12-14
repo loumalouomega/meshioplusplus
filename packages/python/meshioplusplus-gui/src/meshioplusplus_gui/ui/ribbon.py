@@ -25,8 +25,8 @@ from .appearance import icon
 PAGES = {
     "View": {
         "File": "open save",
-        "Camera": "reset front top right ortho bookmark restore",
-        "Display": "edges wire points translucent axes",
+        "Camera": "reset front back left right top bottom ortho bookmark restore",
+        "Display": "edges wire points translucent axes theme presentation",
         "Layers": "isolate show_all",
         "Capture": "capture",
     },
@@ -39,18 +39,18 @@ PAGES = {
     "Inspect": {
         "Picking": "off faces pick_edges clear_selection",
         "Analysis": "quality probe plots",
-        "Layers": "documents isolate show_all",
+        "Layers": "documents tree isolate show_all",
     },
     "Mesh": {
-        "History": "undo",
+        "History": "undo redo",
         "Edit": "clean surface skin flip operation",
         "CAD meshing": "mesh_surface volume layers",
         "Selection": "off faces pick_edges clear_selection",
     },
     "Tools": {
-        "Documents": "open series save close",
+        "Documents": "open series save save_project open_project close",
         "Automation": "run macro pipeline",
-        "Workspace": "documents console plots",
+        "Workspace": "documents tree console plots",
     },
 }
 
@@ -66,6 +66,8 @@ _SYMBOLS = {
     "documents": "layers",
     "mesh_surface": "surface",
     "macro": "save",
+    "save_project": "project",
+    "open_project": "open",
 }
 
 

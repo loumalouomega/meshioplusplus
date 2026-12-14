@@ -302,6 +302,74 @@ class Scene:
         self.scalar_bar.SetTitle(doc.view.color_by.split(":", 1)[1])
         self.scalar_bar.VisibilityOn()
 
+    def pick_elements(
+        self, x: float, y: float, *, through: bool = False
+    ) -> list[tuple[str, int]]:
+        """Pick ``(document, cell_index)`` at display ``(x, y)``.
+
+        When ``through=False`` (visible-only), returns at most the front-most hit.
+        When ``through=True``, temporarily hides each hit actor in turn to collect
+        every visible document intersected along the ray (18.1.3).
+        """
+        hits: list[tuple[str, int]] = []
+        hidden: list = []
+        try:
+            while True:
+                picker = vtkCellPicker()
+                picker.SetTolerance(0.005)
+                if not picker.Pick(x, y, 0.0, self.renderer):
+                    break
+                actor, cell = picker.GetActor(), int(picker.GetCellId())
+                self.last_pick_position = picker.GetPickPosition()
+                matched = None
+                for name, entry in self._entries.items():
+                    if actor is entry.actor and entry.mesh is not None:
+                        matched = (name, cell)
+                        break
+                if matched is None:
+                    break
+                hits.append(matched)
+                if not through:
+                    break
+                actor.PickableOff()
+                hidden.append(actor)
+        finally:
+            for actor in hidden:
+                actor.PickableOn()
+        return hits
+
+    def camera_state(self) -> dict:
+        """Serializable snapshot of the active camera (position, focal, up, projection)."""
+        cam = self.renderer.GetActiveCamera()
+        return {
+            "position": list(cam.GetPosition()),
+            "focal_point": list(cam.GetFocalPoint()),
+            "view_up": list(cam.GetViewUp()),
+            "parallel_projection": bool(cam.GetParallelProjection()),
+            "parallel_scale": float(cam.GetParallelScale()),
+            "view_angle": float(cam.GetViewAngle()),
+        }
+
+    def apply_camera_state(self, state: dict) -> None:
+        cam = self.renderer.GetActiveCamera()
+        if "position" in state:
+            cam.SetPosition(*state["position"])
+        if "focal_point" in state:
+            cam.SetFocalPoint(*state["focal_point"])
+        if "view_up" in state:
+            cam.SetViewUp(*state["view_up"])
+        if "parallel_projection" in state:
+            cam.SetParallelProjection(bool(state["parallel_projection"]))
+        if "parallel_scale" in state:
+            cam.SetParallelScale(float(state["parallel_scale"]))
+        if "view_angle" in state:
+            cam.SetViewAngle(float(state["view_angle"]))
+        self.renderer.ResetCameraClippingRange()
+
+    def fit_visible(self) -> None:
+        """Frame all currently visible actors without changing view direction."""
+        self.renderer.ResetCamera()
+
     def grid(self, name: Optional[str] = None):
         """The ``vtkUnstructuredGrid`` currently drawn for a document."""
         doc = self.session.document(name)
