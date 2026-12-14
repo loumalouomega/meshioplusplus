@@ -95,7 +95,7 @@ struct RstTri {
     std::int64_t mId = -1;
     std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
     RstColor mColor;
-    std::int8_t mBias[3]{};  // 0 on a top-left edge, -1 otherwise
+    std::uint8_t mBias[3]{};  // 0 on a top-left edge, 1 (representing -1) otherwise
 };
 
 struct RstSeg {
@@ -133,8 +133,8 @@ void rst_prepare_tri(const RasterScene& rScene, const RasterTri& rTri, int Width
     for (int k = 0; k < 3; ++k) {
         const int a = (k + 1) % 3;
         const int b = (k + 2) % 3;
-        rOut.mBias[k] = static_cast<std::int8_t>(
-            rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : -1);
+        rOut.mBias[k] = static_cast<std::uint8_t>(
+            rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : 1);
     }
     const std::int64_t min_x = std::min({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
     const std::int64_t max_x = std::max({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
@@ -215,9 +215,9 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
     const std::int64_t step_y0 = dx0 * kRstOne;
     const std::int64_t step_y1 = dx1 * kRstOne;
     const std::int64_t step_y2 = dx2 * kRstOne;
-    const std::int64_t b0 = rT.mBias[0];
-    const std::int64_t b1 = rT.mBias[1];
-    const std::int64_t b2 = rT.mBias[2];
+    const std::int64_t b0 = -static_cast<std::int64_t>(rT.mBias[0]);
+    const std::int64_t b1 = -static_cast<std::int64_t>(rT.mBias[1]);
+    const std::int64_t b2 = -static_cast<std::int64_t>(rT.mBias[2]);
     const double area = static_cast<double>(rT.mArea);
     const std::int64_t start_x = px0 * kRstOne + kRstHalf;
     const std::int64_t start_y = py0 * kRstOne + kRstHalf;
@@ -371,7 +371,8 @@ void rst_build_csr_bins(std::size_t NumTiles, std::size_t NumPrims, std::int64_t
     for (std::size_t t = 0; t < NumTiles; ++t)
         rOut.mOffsets[t + 1] += rOut.mOffsets[t];
     rOut.mItems.resize(rOut.mOffsets[NumTiles]);
-    std::vector<std::uint32_t> cursor(rOut.mOffsets.begin(), rOut.mOffsets.begin() + NumTiles);
+    std::vector<std::uint32_t> cursor(
+        rOut.mOffsets.begin(), rOut.mOffsets.begin() + static_cast<std::ptrdiff_t>(NumTiles));
     for (std::size_t i = 0; i < NumPrims; ++i) {
         std::int64_t px0 = 0, px1 = -1, py0 = 0, py1 = -1;
         if (!rRange(i, px0, px1, py0, py1) || px0 > px1 || py0 > py1)

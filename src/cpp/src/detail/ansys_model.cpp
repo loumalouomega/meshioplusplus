@@ -108,22 +108,22 @@ struct AmodShape {
 // I..P = 0..7; mid-edges Q R S T = 8..11 on IJ JK KL LI, U V W X = 12..15 on MN
 // NO OP PM, Y Z A B = 16..19 on IM JN KO LP) into meshio++'s (VTK) orders.
 AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& rNodes) {
-    static constexpr std::array<int, 1> kS0{0};
-    static constexpr std::array<int, 2> kS01{0, 1};
-    static constexpr std::array<int, 3> kS012{0, 1, 2};
-    static constexpr std::array<int, 4> kS0123{0, 1, 2, 3};
-    static constexpr std::array<int, 4> kS0124{0, 1, 2, 4};
-    static constexpr std::array<int, 5> kS01234{0, 1, 2, 3, 4};
-    static constexpr std::array<int, 6> kS012345{0, 1, 2, 3, 4, 5};
-    static constexpr std::array<int, 6> kSTri6Degen{0, 1, 2, 4, 5, 7};
-    static constexpr std::array<int, 6> kSWedge{0, 1, 2, 4, 5, 6};
-    static constexpr std::array<int, 8> kS0to7{0, 1, 2, 3, 4, 5, 6, 7};
-    static constexpr std::array<int, 10> kS0to9{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-    static constexpr std::array<int, 10> kSTet10Degen{0, 1, 2, 4, 8, 9, 11, 16, 17, 18};
-    static constexpr std::array<int, 13> kSPyr13{0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19};
-    static constexpr std::array<int, 15> kSWedge15{0,  1,  2,  4,  5,  6,  8, 9,
+    static constexpr std::array<int, 1> s0{0};
+    static constexpr std::array<int, 2> s01{0, 1};
+    static constexpr std::array<int, 3> s012{0, 1, 2};
+    static constexpr std::array<int, 4> s0123{0, 1, 2, 3};
+    static constexpr std::array<int, 4> s0124{0, 1, 2, 4};
+    static constexpr std::array<int, 5> s01234{0, 1, 2, 3, 4};
+    static constexpr std::array<int, 6> s012345{0, 1, 2, 3, 4, 5};
+    static constexpr std::array<int, 6> s_tri6_degen{0, 1, 2, 4, 5, 7};
+    static constexpr std::array<int, 6> s_wedge{0, 1, 2, 4, 5, 6};
+    static constexpr std::array<int, 8> s0_to_7{0, 1, 2, 3, 4, 5, 6, 7};
+    static constexpr std::array<int, 10> s0_to_9{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    static constexpr std::array<int, 10> s_tet10_degen{0, 1, 2, 4, 8, 9, 11, 16, 17, 18};
+    static constexpr std::array<int, 13> s_pyr13{0, 1, 2, 3, 4, 8, 9, 10, 11, 16, 17, 18, 19};
+    static constexpr std::array<int, 15> s_wedge15{0,  1,  2,  4,  5,  6,  8, 9,
                                                    11, 12, 13, 15, 16, 17, 18};
-    static constexpr std::array<int, 20> kSHex20{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+    static constexpr std::array<int, 20> s_hex20{0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
                                                  10, 11, 12, 13, 14, 15, 16, 17, 18, 19};
 
     const std::size_t n = rNodes.size();
@@ -131,55 +131,55 @@ AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& 
     switch (Category) {
         case AnsysCategory::Point:
             if (n >= 1)
-                return {"vertex", kS0};
+                return {"vertex", s0};
             break;
         case AnsysCategory::Line:
             if (n >= 3 && at(2) > 0)
-                return {"line3", kS012};
+                return {"line3", s012};
             if (n >= 2)
-                return {"line", kS01};
+                return {"line", s01};
             break;
         case AnsysCategory::LinearLine:
             if (n >= 2)
-                return {"line", kS01};
+                return {"line", s01};
             break;
         case AnsysCategory::Shell:
             if (n == 3)
-                return {"triangle", kS012};
+                return {"triangle", s012};
             if (n == 6)
-                return {"triangle6", kS012345};
+                return {"triangle6", s012345};
             if (n > 5) {  // 8-node (5 is a quad plus an orientation node); absent
                           // trailing midsides are missing ones
                 if (at(2) == at(3))
-                    return {"triangle6", kSTri6Degen};
+                    return {"triangle6", s_tri6_degen};
                 if (at(6) == at(7))  // e.g. a linear contact face with no midsides
-                    return {"quad", kS0123};
-                return {"quad8", kS0to7};
+                    return {"quad", s0123};
+                return {"quad8", s0_to_7};
             }
             if (n >= 4) {
                 if (at(2) == at(3))
-                    return {"triangle", kS012};
-                return {"quad", kS0123};
+                    return {"triangle", s012};
+                return {"quad", s0123};
             }
             break;
         case AnsysCategory::Tet:
             if (n > 4)
-                return {"tetra10", kS0to9};
+                return {"tetra10", s0_to_9};
             if (n >= 4)
-                return {"tetra", kS0123};
+                return {"tetra", s0123};
             break;
         case AnsysCategory::Brick: {
             if (n < 8)
                 break;
             const bool quad = n > 8;
             if (at(6) != at(7))  // hexahedron
-                return quad ? AmodShape{"hexahedron20", kSHex20} : AmodShape{"hexahedron", kS0to7};
+                return quad ? AmodShape{"hexahedron20", s_hex20} : AmodShape{"hexahedron", s0_to_7};
             if (at(5) != at(6))  // wedge: K == L, O == P
-                return quad ? AmodShape{"wedge15", kSWedge15} : AmodShape{"wedge", kSWedge};
+                return quad ? AmodShape{"wedge15", s_wedge15} : AmodShape{"wedge", s_wedge};
             if (at(2) != at(3))  // pyramid: M == N == O == P
-                return quad ? AmodShape{"pyramid13", kSPyr13} : AmodShape{"pyramid", kS01234};
+                return quad ? AmodShape{"pyramid13", s_pyr13} : AmodShape{"pyramid", s01234};
             // tetrahedron: K == L, M == N == O == P
-            return quad ? AmodShape{"tetra10", kSTet10Degen} : AmodShape{"tetra", kS0124};
+            return quad ? AmodShape{"tetra10", s_tet10_degen} : AmodShape{"tetra", s0124};
         }
         case AnsysCategory::Skip:
             break;
@@ -190,41 +190,41 @@ AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& 
 // Corner pairs of each mid-edge slot of a meshio++ type (for missing midside
 // nodes, written as node 0), indexed by position in the type's node list.
 std::span<const std::pair<int, int>> amod_midside_edges(std::string_view Type) {
-    static constexpr std::array<std::pair<int, int>, 1> kLine3{{{0, 1}}};
-    static constexpr std::array<std::pair<int, int>, 3> kTri6{{{0, 1}, {1, 2}, {2, 0}}};
-    static constexpr std::array<std::pair<int, int>, 4> kQuad8{{{0, 1}, {1, 2}, {2, 3}, {3, 0}}};
-    static constexpr std::array<std::pair<int, int>, 6> kTet10{
+    static constexpr std::array<std::pair<int, int>, 1> line3{{{0, 1}}};
+    static constexpr std::array<std::pair<int, int>, 3> tri6{{{0, 1}, {1, 2}, {2, 0}}};
+    static constexpr std::array<std::pair<int, int>, 4> quad8{{{0, 1}, {1, 2}, {2, 3}, {3, 0}}};
+    static constexpr std::array<std::pair<int, int>, 6> tet10{
         {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}}};
-    static constexpr std::array<std::pair<int, int>, 8> kPyr13{
+    static constexpr std::array<std::pair<int, int>, 8> pyr13{
         {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}}};
-    static constexpr std::array<std::pair<int, int>, 9> kWedge15{
+    static constexpr std::array<std::pair<int, int>, 9> wedge15{
         {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}}};
-    static constexpr std::array<std::pair<int, int>, 12> kHex20{{{0, 1},
-                                                                 {1, 2},
-                                                                 {2, 3},
-                                                                 {3, 0},
-                                                                 {4, 5},
-                                                                 {5, 6},
-                                                                 {6, 7},
-                                                                 {7, 4},
-                                                                 {0, 4},
-                                                                 {1, 5},
-                                                                 {2, 6},
-                                                                 {3, 7}}};
+    static constexpr std::array<std::pair<int, int>, 12> hex20{{{0, 1},
+                                                                {1, 2},
+                                                                {2, 3},
+                                                                {3, 0},
+                                                                {4, 5},
+                                                                {5, 6},
+                                                                {6, 7},
+                                                                {7, 4},
+                                                                {0, 4},
+                                                                {1, 5},
+                                                                {2, 6},
+                                                                {3, 7}}};
     if (Type == "line3")
-        return kLine3;
+        return line3;
     if (Type == "triangle6")
-        return kTri6;
+        return tri6;
     if (Type == "quad8")
-        return kQuad8;
+        return quad8;
     if (Type == "tetra10")
-        return kTet10;
+        return tet10;
     if (Type == "pyramid13")
-        return kPyr13;
+        return pyr13;
     if (Type == "wedge15")
-        return kWedge15;
+        return wedge15;
     if (Type == "hexahedron20")
-        return kHex20;
+        return hex20;
     return {};
 }
 

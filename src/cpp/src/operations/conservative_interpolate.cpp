@@ -591,7 +591,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
                                            ? cons_clip_triangle_triangle_area(t_corners, s_corners)
                                            : cons_clip_tetra_tetra_volume(t_corners, s_corners);
                 if (measure > 0.0)
-                    out_buf.push_back({s, measure});
+                    out_buf.emplace_back(s, measure);
             }
             out.mOffsets[t + 1] = out_buf.size() - start_sz;
         }

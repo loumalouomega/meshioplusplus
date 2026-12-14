@@ -907,7 +907,7 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
               ts_curved_type(std::string_view(cb.Type()), type) &&
               cb.NodesPerCell() == static_cast<std::size_t>(type.mNumNodes)))
             continue;
-        const std::string key(cb.Type());
+        const std::string& key = cb.Type();
         auto it = lattices.find(key);
         if (it == lattices.end())
             it = lattices.emplace(key, ts_build_lattice(type, rOptions.mLevels)).first;
