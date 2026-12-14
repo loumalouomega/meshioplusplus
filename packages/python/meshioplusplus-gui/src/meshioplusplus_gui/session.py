@@ -48,6 +48,8 @@ class ViewState:
     cmap: str = "viridis"
     visible: bool = True
     range: Optional[tuple] = None  # fixed colour range (lo, hi); None fits the data
+    representation: str = "surface"
+    opacity: float = 1.0
 
 
 @dataclass
@@ -340,9 +342,16 @@ class Session:
         self._emit("changed", doc.name)
 
     # -- view -----------------------------------------------------------------
+    def show_layers(self, *, isolate: bool = False) -> None:
+        """Show the active document alone or all documents in one redraw."""
+        active = self._require(None)
+        for doc in self.documents.values():
+            doc.view.visible = not isolate or doc is active
+        self._emit("view", active.name)
+
     def set_view(self, document: Optional[str] = None, **changes) -> None:
         """Change how a document is drawn (``color_by``, ``kind``, ``show_edges``,
-        ``cmap``, ``visible``, ``range``)."""
+        ``cmap``, ``visible``, ``range``, ``representation``, ``opacity``)."""
         doc = self._require(document)
         for key, value in changes.items():
             if not hasattr(doc.view, key):
@@ -355,6 +364,16 @@ class Session:
                 raise ValueError(
                     f"{doc.name!r} has no field {value!r} (have {doc.field_names()})"
                 )
+            if key == "representation" and value not in (
+                "surface",
+                "wireframe",
+                "points",
+            ):
+                raise ValueError("representation must be surface, wireframe or points")
+            if key == "opacity":
+                value = float(value)
+                if not 0 <= value <= 1:
+                    raise ValueError("opacity must be between 0 and 1")
             if key == "kind" and value not in ("volume", "surface"):
                 raise ValueError("kind must be 'volume' or 'surface'")
             if key == "range" and value is not None:

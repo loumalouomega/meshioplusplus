@@ -180,7 +180,15 @@ class Scene:
         prop = entry.actor.GetProperty()
         prop.SetEdgeVisibility(view.show_edges)
         prop.SetEdgeColor(0.1, 0.1, 0.1)
-        prop.SetColor(0.85, 0.85, 0.82)
+        prop.SetColor(0.28, 0.61, 0.95)
+        prop.SetOpacity(view.opacity)
+        prop.SetPointSize(4)
+        if view.representation == "wireframe":
+            prop.SetRepresentationToWireframe()
+        elif view.representation == "points":
+            prop.SetRepresentationToPoints()
+        else:
+            prop.SetRepresentationToSurface()
         prop.SetLineWidth(2.0)
         entry.actor.SetVisibility(view.visible)
         entry.edges_actor.SetVisibility(view.visible and entry.edges_grid is not None)
@@ -284,6 +292,7 @@ class Scene:
         entry = self._entries.get(doc.name) if doc is not None else None
         if (
             entry is None
+            or not doc.view.visible
             or not doc.view.color_by
             or not entry.mapper.GetScalarVisibility()
         ):

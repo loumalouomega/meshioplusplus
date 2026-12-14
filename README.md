@@ -1189,7 +1189,7 @@ meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
 ```
 
-For a full desktop application, with a VTK viewport, operations on the open meshes, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) (`pip install "meshioplusplus[gui]"`, then `meshioplusplus-gui part.vtu`).
+For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) (`pip install "meshioplusplus[gui]"`, then `meshioplusplus-gui part.vtu`).
 
 The **desktop** backend is [Polyscope](https://polyscope.run), an optional Python-only extra (`pip install meshioplusplus[viewer]`). It draws solids you can slice into, colours by any point or cell array, and renders headless screenshots for CI and docs:
 

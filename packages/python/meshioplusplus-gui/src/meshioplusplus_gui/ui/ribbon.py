@@ -1,0 +1,242 @@
+"""Task tabs backed by the same QActions as the menus and keyboard."""
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QTabBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..operations import catalogue
+from .appearance import icon
+
+# Each group lists action keys. Repeated commands share state across pages.
+PAGES = {
+    "View": {
+        "File": "open save",
+        "Camera": "reset front top right ortho bookmark restore",
+        "Display": "edges wire points translucent axes",
+        "Layers": "isolate show_all",
+        "Capture": "capture",
+    },
+    "Results": {
+        "Time series": "series",
+        "Colour": "solid range auto",
+        "Line samples": "probe clear_probes plots",
+        "Output": "capture save",
+    },
+    "Inspect": {
+        "Picking": "off faces pick_edges clear_selection",
+        "Analysis": "quality probe plots",
+        "Layers": "documents isolate show_all",
+    },
+    "Mesh": {
+        "History": "undo",
+        "Edit": "clean surface skin flip operation",
+        "CAD meshing": "mesh_surface volume layers",
+        "Selection": "off faces pick_edges clear_selection",
+    },
+    "Tools": {
+        "Documents": "open series save close",
+        "Automation": "run macro pipeline",
+        "Workspace": "documents console plots",
+    },
+}
+
+_SYMBOLS = {
+    "restore": "bookmark",
+    "translucent": "layers",
+    "show_all": "layers",
+    "solid": "volume",
+    "clear_probes": "close",
+    "pick_edges": "edges",
+    "clear_selection": "close",
+    "quality": "plots",
+    "documents": "layers",
+    "mesh_surface": "surface",
+    "macro": "save",
+}
+
+
+class Ribbon(QWidget):
+    operation_requested = Signal(str)
+
+    def __init__(self, actions, parent):
+        super().__init__(parent)
+        self.setObjectName("ribbon")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.actions_by_key = actions
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        header = QHBoxLayout()
+        layout.addLayout(header)
+        self.tabs = QTabBar()
+        self.tabs.setExpanding(False)
+        self.tabs.setDrawBase(False)
+        header.addWidget(self.tabs)
+        header.addStretch()
+        console = QToolButton()
+        console.setDefaultAction(actions["console"])
+        console.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        header.addWidget(console)
+        search = QAction(icon("search"), "Find command", self)
+        search.setShortcut("Ctrl+Shift+P")
+        search.triggered.connect(self.find_command)
+        self.addAction(search)
+        button = QToolButton()
+        button.setDefaultAction(search)
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        header.addWidget(button)
+        self.compact = QAction(icon("points"), "Icons only", self)
+        self.compact.setCheckable(True)
+        self.compact.toggled.connect(self._compact)
+        button = QToolButton()
+        button.setDefaultAction(self.compact)
+        header.addWidget(button)
+        self.fold = QAction(self)
+        self.fold.setShortcut("Ctrl+F1")
+        self.fold.triggered.connect(self.toggle)
+        self.addAction(self.fold)
+        button = QToolButton()
+        button.setDefaultAction(self.fold)
+        header.addWidget(button)
+        self.stack = QStackedWidget()
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(self.stack)
+        layout.addWidget(self.scroll)
+        for title, groups in PAGES.items():
+            self.tabs.addTab(title)
+            page = QWidget()
+            row = QHBoxLayout(page)
+            row.setContentsMargins(4, 3, 4, 4)
+            self.stack.addWidget(page)
+            for name, keys in groups.items():
+                group = QWidget()
+                group.setObjectName("group")
+                column = QVBoxLayout(group)
+                column.setContentsMargins(2, 0, 6, 0)
+                column.setSpacing(1)
+                buttons = QHBoxLayout()
+                buttons.setSpacing(2)
+                column.addLayout(buttons)
+                for key in keys.split():
+                    action = actions[key]
+                    action.setIcon(icon(_SYMBOLS.get(key, key)))
+                    button = QToolButton()
+                    button.setDefaultAction(action)
+                    button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+                    button.setIconSize(QSize(23, 23))
+                    button.setMinimumWidth(54)
+                    buttons.addWidget(button)
+                caption = QLabel(name)
+                caption.setAlignment(Qt.AlignCenter)
+                caption.setObjectName("caption")
+                column.addWidget(caption)
+                row.addWidget(group)
+            row.addStretch()
+        self.tabs.currentChanged.connect(self.stack.setCurrentIndex)
+        self.tabs.currentChanged.connect(self._fit)
+        self.tabs.tabBarClicked.connect(self._select)
+        self.tabs.tabBarDoubleClicked.connect(self.toggle)
+        self._collapse(False)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+    def _compact(self, on):
+        for button in self.stack.findChildren(QToolButton):
+            button.setToolButtonStyle(
+                Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextUnderIcon
+            )
+            button.setMinimumWidth(36 if on else 54)
+        for label in self.stack.findChildren(QLabel, "caption"):
+            label.setVisible(not on)
+        self._fit()
+
+    def _fit(self):
+        # Size to the active page, even if a hidden page has stale layout hints.
+        page = self.stack.currentWidget()
+        for group in page.findChildren(QWidget, "group"):
+            group.layout().activate()
+        page.layout().activate()
+        size = page.sizeHint()
+        self.stack.setFixedSize(size)
+        extra = (
+            self.scroll.horizontalScrollBar().sizeHint().height()
+            if self.width() < size.width()
+            else 0
+        )
+        self.scroll.setFixedHeight(size.height() + extra)
+
+    def _select(self, index):
+        self._collapse(False)
+        self.scroll.horizontalScrollBar().setValue(0)
+
+    def toggle(self):
+        self._collapse(not self.scroll.isHidden())
+
+    def _collapse(self, collapsed):
+        self.scroll.setVisible(not collapsed)
+        self.fold.setIcon(icon("expand" if collapsed else "collapse"))
+        self.fold.setText("Expand ribbon" if collapsed else "Collapse ribbon")
+
+    def find_command(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Find command")
+        dialog.resize(430, 390)
+        layout = QVBoxLayout(dialog)
+        edit = QLineEdit()
+        edit.setPlaceholderText("Search commands…")
+        results = QListWidget()
+        layout.addWidget(edit)
+        layout.addWidget(results)
+
+        operations = catalogue() if self.actions_by_key["operation"].isEnabled() else ()
+
+        def filter_commands(query):
+            query = query.casefold().replace("_", " ").strip()
+            results.clear()
+            for key, action in self.actions_by_key.items():
+                label = action.text().replace("&", "").replace("_", " ")
+                terms = f"{label} {action.iconText()}".casefold()
+                if not action.isEnabled() or query not in terms:
+                    continue
+                if not action.shortcut().isEmpty():
+                    label += "    " + action.shortcut().toString()
+                item = QListWidgetItem(action.icon(), label)
+                item.setData(Qt.UserRole, key)
+                results.addItem(item)
+            for name in operations:
+                if query in name.replace("_", " "):
+                    item = QListWidgetItem("Operation  ·  " + name)
+                    item.setData(Qt.UserRole, "op:" + name)
+                    results.addItem(item)
+            results.setCurrentRow(0)
+
+        filter_commands("")
+        edit.textChanged.connect(filter_commands)
+        edit.returnPressed.connect(dialog.accept)
+        results.itemActivated.connect(dialog.accept)
+        if dialog.exec() and results.currentItem():
+            key = results.currentItem().data(Qt.UserRole)
+            if key.startswith("op:"):
+                self.operation_requested.emit(key[3:])
+            else:
+                self.actions_by_key[key].trigger()
+        dialog.deleteLater()

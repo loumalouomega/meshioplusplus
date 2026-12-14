@@ -9,6 +9,7 @@ it in the console and leaves it in the session log.
 
 from __future__ import annotations
 
+from collections import Counter, deque
 from typing import Optional
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
@@ -32,15 +33,19 @@ from PySide6.QtWidgets import (
 )
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
+from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
+from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 
 from meshioplusplus._colormap import NAMES as COLORMAPS
 
 from ..operations import command_spec
 from ..render import Scene
 from ..session import Session, call_text, find_macros
+from .appearance import style_window
 from .console import Console
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
+from .ribbon import Ribbon
 
 #: How a click picks in the viewport.
 PICK_MODES = ("off", "faces", "edges")
@@ -75,6 +80,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("meshio++")
         self.resize(1400, 900)
+        style_window(self)
+        self.commands = {}
+        self.bookmark = None
+        self._pending_paths = deque()
         self.session = session or Session()
         self._busy = False
         self._pool = QThreadPool.globalInstance()
@@ -86,6 +95,8 @@ class MainWindow(QMainWindow):
         self.vtk_widget = QVTKRenderWindowInteractor(self)
         self.setCentralWidget(self.vtk_widget)
         self.scene = Scene(self.session)
+        self.scene.renderer.GradientBackgroundOff()
+        self.scene.renderer.SetBackground(0.112, 0.12, 0.137)
         window = self.vtk_widget.GetRenderWindow()
         window.AddRenderer(self.scene.renderer)
         self.style = vtkInteractorStyleTrackballCamera()
@@ -94,9 +105,16 @@ class MainWindow(QMainWindow):
         self.style.AddObserver("LeftButtonPressEvent", self._on_left_press)
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
+        self.axes = vtkOrientationMarkerWidget()
+        self.axes.SetOrientationMarker(vtkAxesActor())
+        self.axes.SetInteractor(window.GetInteractor())
+        self.axes.SetViewport(0, 0, 0.16, 0.16)
+        self.axes.EnabledOn()
+        self.axes.InteractiveOff()
 
         self.console = Console(self.session, self)
-        dock = QDockWidget("Console", self)
+        self.console.set_default_style("linux")
+        dock = self.console_dock = QDockWidget("Console", self)
         dock.setWidget(self.console)
         self.addDockWidget(Qt.BottomDockWidgetArea, dock)
 
@@ -106,23 +124,38 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.plot_dock)
         self.splitDockWidget(dock, self.plot_dock, Qt.Horizontal)
         self.plot_dock.hide()
+        self.console_dock.hide()
         # The viewport keeps most of the height.
-        self.resizeDocks([dock], [240], Qt.Vertical)
+        self.resizeDocks([dock], [155], Qt.Vertical)
 
         self._build_toolbars()
         self._build_status()
         self._build_panel()
         self._build_menus()
+        self._build_ribbon()
+        self._refresh_panel()
         self.vtk_widget.Initialize()
-        self.statusBar().showMessage("Ready")
+        self.statusBar().showMessage(
+            "Open or drop a mesh to begin" if not self.session.documents else "Ready"
+        )
 
     # -- widgets --------------------------------------------------------------
     def _build_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.doc_list = QListWidget()
+        self.doc_list.itemChanged.connect(self._visibility_changed)
+        self.doc_list.setMinimumWidth(210)
         self.doc_list.currentTextChanged.connect(self._on_doc_selected)
         layout.addWidget(self.doc_list)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        self.summary.setObjectName("summary")
+        layout.addWidget(self.summary)
+        title = QLabel("DISPLAY")
+        title.setObjectName("section")
+        layout.addWidget(title)
         form = QFormLayout()
         self.field_box = QComboBox()
         self.field_box.currentTextChanged.connect(
@@ -146,66 +179,90 @@ class MainWindow(QMainWindow):
         self.selection_label = QLabel()
         self.selection_label.setWordWrap(True)
         layout.addWidget(self.selection_label)
-        dock = QDockWidget("Documents", self)
+        dock = self.documents_dock = QDockWidget("Documents", self)
         dock.setWidget(panel)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
-        self._refresh_panel()
 
     def _build_menus(self):
-        def action(menu, text, slot, shortcut=None):
+        def action(menu, key, text, slot, shortcut=None):
             act = QAction(text, self)
             act.triggered.connect(slot)
             if shortcut:
                 act.setShortcut(QKeySequence(shortcut))
+            self.commands[key] = act
             menu.addAction(act)
             return act
 
         file_menu = self.menuBar().addMenu("&File")
-        action(file_menu, "&Open...", self._open_dialog, QKeySequence.Open)
-        action(file_menu, "Open &series...", self._open_series_dialog)
-        action(file_menu, "Save &as...", self._save_dialog, QKeySequence.SaveAs)
-        action(file_menu, "Save &screenshot...", self._screenshot_dialog)
+        action(file_menu, "open", "&Open...", self._open_dialog, QKeySequence.Open)
+        action(file_menu, "series", "Open &series...", self._open_series_dialog)
+        action(file_menu, "save", "Save &as...", self._save_dialog, QKeySequence.SaveAs)
+        action(file_menu, "capture", "Save &screenshot...", self._screenshot_dialog)
         file_menu.addSeparator()
         action(
-            file_menu, "&Close document", lambda: self.run_command("session.close()")
+            file_menu,
+            "close",
+            "&Close document",
+            lambda: self.run_command("session.close()"),
         )
-        action(file_menu, "&Quit", self.close, QKeySequence.Quit)
+        action(file_menu, "quit", "&Quit", self.close, QKeySequence.Quit)
 
         edit_menu = self.menuBar().addMenu("&Edit")
         action(
             edit_menu,
+            "undo",
             "&Undo",
             lambda: self.run_command("session.undo()"),
             QKeySequence.Undo,
         )
 
         ops_menu = self.menuBar().addMenu("&Operations")
-        for op in ("clean", "extract_surface", "extract_skin", "flip_normals"):
+        for op in (
+            "clean",
+            "extract_surface",
+            "extract_skin",
+            "flip_normals",
+            "compute_quality",
+        ):
             action(
                 ops_menu,
+                op,
                 op,
                 lambda _=False, op=op: self.run_command(
                     call_text("session", "apply", op), True
                 ),
             )
         ops_menu.addSeparator()
-        action(ops_menu, "Operation...", self._operation_dialog, "Ctrl+R")
-        action(ops_menu, "Export session as pipeline...", self._export_pipeline_dialog)
+        action(
+            ops_menu,
+            "operation",
+            "Operation...",
+            lambda: self._operation_dialog(),
+            "Ctrl+R",
+        )
+        action(
+            ops_menu,
+            "pipeline",
+            "Export session as pipeline...",
+            self._export_pipeline_dialog,
+        )
 
         cad_menu = self.menuBar().addMenu("&CAD")
         action(
             cad_menu,
+            "mesh_surface",
             "Mesh surface...",
             lambda: self._command_dialog(
                 "Mesh surface",
                 "mesh_surface",
                 "Triangulates the active CAD document. <i>face_size</i> and "
                 "<i>edge_size</i> apply to the selected faces and edges "
-                "(pick them with the Pick toolbar).",
+                "(pick them on the Inspect tab).",
             ),
         )
         action(
             cad_menu,
+            "volume",
             "Mesh volume...",
             lambda: self._command_dialog(
                 "Mesh volume",
@@ -215,6 +272,7 @@ class MainWindow(QMainWindow):
         )
         action(
             cad_menu,
+            "layers",
             "Boundary layer...",
             lambda: self._command_dialog(
                 "Boundary layer",
@@ -226,29 +284,34 @@ class MainWindow(QMainWindow):
         cad_menu.addSeparator()
         action(
             cad_menu,
+            "clear_selection",
             "Clear selection",
             lambda: self.run_command("session.clear_selection()"),
         )
 
         post_menu = self.menuBar().addMenu("&Post")
-        action(post_menu, "Probe line...", self._probe_dialog, "Ctrl+L")
+        action(post_menu, "probe", "Probe line...", self._probe_dialog, "Ctrl+L")
         action(
             post_menu,
+            "clear_probes",
             "Clear probes",
             lambda: self.run_command("session.clear_probes()"),
         )
-        action(post_menu, "Fixed colour range...", self._range_dialog)
-        action(post_menu, "Automatic colour range", lambda: self._set_view(range=None))
+        action(post_menu, "range", "Fixed colour range...", self._range_dialog)
+        action(
+            post_menu,
+            "auto",
+            "Automatic colour range",
+            lambda: self._set_view(range=None),
+        )
 
         self.macro_menu = self.menuBar().addMenu("&Macros")
         self.macro_menu.aboutToShow.connect(self._fill_macro_menu)
 
-        view_menu = self.menuBar().addMenu("&View")
-        action(view_menu, "&Reset camera", self._reset_camera, "R")
+        view_menu = self.view_menu = self.menuBar().addMenu("&View")
+        action(view_menu, "reset", "&Reset camera", self._reset_camera, "R")
 
     def _build_toolbars(self):
-        bar = QToolBar("Pick", self)
-        bar.addWidget(QLabel(" Pick: "))
         group = QActionGroup(self)
         group.setExclusive(True)
         self.pick_actions = {}
@@ -263,14 +326,231 @@ class MainWindow(QMainWindow):
             )
             act.triggered.connect(lambda _=False, m=mode: self.set_pick_mode(m))
             group.addAction(act)
-            bar.addAction(act)
+            self.commands["pick_edges" if mode == "edges" else mode] = act
             self.pick_actions[mode] = act
-        self.addToolBar(bar)
+
         self.time_bar = TimeBar(self)
         self.time_bar.step_requested.connect(self._on_step_requested)
-        self.addToolBar(self.time_bar)
+        self.addToolBar(Qt.BottomToolBarArea, self.time_bar)
+
+    def _build_ribbon(self):
+        actions = self.commands
+        for key, original in (
+            ("surface", "extract_surface"),
+            ("skin", "extract_skin"),
+            ("flip", "flip_normals"),
+            ("quality", "compute_quality"),
+        ):
+            actions[key] = actions.pop(original)
+
+        def add(key, title, slot, toggle=False):
+            act = QAction(title, self)
+            act.setCheckable(toggle)
+            act.triggered.connect(slot)
+            actions[key] = act
+
+        for key, direction in (
+            ("front", (0, 0, 1)),
+            ("right", (1, 0, 0)),
+            ("top", (0, 1, 0)),
+        ):
+            add(
+                key,
+                key.title() + " view",
+                lambda checked=False, d=direction: self._orient(d),
+            )
+        add("axes", "Orientation axes", self._toggle_axes, True)
+        actions["axes"].setChecked(True)
+        actions["axes"].setIconText("Axes")
+        add("ortho", "Orthographic projection", self._projection, True)
+        add("bookmark", "Store camera", self._store_camera)
+        add("restore", "Restore camera", self._restore_camera)
+        add("edges", "Show mesh edges", lambda on: self._set_view(show_edges=on), True)
+        for key, mode in (("wire", "wireframe"), ("points", "points")):
+            add(
+                key,
+                mode.title(),
+                lambda on, m=mode: self._set_view(
+                    representation=m if on else "surface"
+                ),
+                True,
+            )
+        add(
+            "translucent",
+            "Translucent",
+            lambda on: self._set_view(opacity=0.35 if on else 1.0),
+            True,
+        )
+        add("solid", "Solid colour", lambda: self._set_view(color_by=None))
+        add("isolate", "Isolate active document", lambda: self._show_layers(True))
+        add("show_all", "Show all documents", lambda: self._show_layers(False))
+        add("run", "Run macro file...", self._run_macro_dialog)
+        add("macro", "Save session as macro...", self._save_macro_dialog)
+        for key, dock in (
+            ("console", self.console_dock),
+            ("documents", self.documents_dock),
+            ("plots", self.plot_dock),
+        ):
+            actions[key] = dock.toggleViewAction()
+        for key, label in {
+            "open": "Open",
+            "series": "Series",
+            "save": "Save as",
+            "capture": "Snapshot",
+            "close": "Close",
+            "reset": "Reset",
+            "ortho": "Ortho",
+            "bookmark": "Store",
+            "restore": "Recall",
+            "edges": "Edges",
+            "translucent": "X-ray",
+            "solid": "Solid",
+            "isolate": "Isolate",
+            "show_all": "Show all",
+            "off": "Rotate",
+            "faces": "Faces",
+            "pick_edges": "Edges",
+            "clear_selection": "Clear",
+            "clear_probes": "Clear",
+            "range": "Set range",
+            "auto": "Auto",
+            "probe": "Probe",
+            "plots": "Plots",
+            "surface": "Surface",
+            "skin": "Skin",
+            "flip": "Flip normals",
+            "operation": "All tools",
+            "mesh_surface": "Surface",
+            "volume": "Volume",
+            "layers": "Layers",
+            "run": "Run file",
+            "macro": "Save macro",
+            "pipeline": "Pipeline",
+            "clean": "Clean",
+            "quality": "Quality",
+            "front": "Front",
+            "right": "Right",
+            "top": "Top",
+        }.items():
+            actions[key].setIconText(label)
+        self.view_menu.addSeparator()
+        for key in (
+            "ortho",
+            "axes",
+            "edges",
+            "wire",
+            "points",
+            "translucent",
+            "documents",
+            "console",
+            "plots",
+        ):
+            self.view_menu.addAction(actions[key])
+        self.ribbon = Ribbon(actions, self)
+        self.ribbon.operation_requested.connect(self._operation_dialog)
+        self.setAcceptDrops(True)
+        bar = QToolBar("Ribbon", self)
+        bar.setMovable(False)
+        bar.addWidget(self.ribbon)
+        self.addToolBar(bar)
+
+    def _sync_commands(self, doc):
+        actions = self.commands
+        always = {
+            "open",
+            "series",
+            "quit",
+            "run",
+            "macro",
+            "pipeline",
+            "console",
+            "documents",
+            "plots",
+        }
+        for key, action in actions.items():
+            if key not in always:
+                action.setEnabled(doc is not None)
+        actions["restore"].setEnabled(doc is not None and self.bookmark is not None)
+        actions["undo"].setEnabled(bool(doc and doc.undo))
+        actions["edges"].setChecked(bool(doc and doc.view.show_edges))
+        actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
+        actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
+        actions["translucent"].setChecked(bool(doc and doc.view.opacity < 1))
+        actions["clear_probes"].setEnabled(bool(doc and doc.probes))
+        actions["clear_selection"].setEnabled(bool(doc and any(doc.selection.values())))
+        self.summary.setToolTip("")
+        self.summary.setText("Drop mesh files here or use File → Open.")
+        self.stats.setText("")
+        self.setWindowTitle("meshio++")
+        for control in (self.field_box, self.kind_box, self.cmap_box, self.edges_box):
+            control.setEnabled(doc is not None)
+        if doc:
+            self.setWindowTitle(f"{doc.name} — meshio++")
+            counts = Counter()
+            for block in doc.mesh.cells:
+                counts[block.type] += len(block)
+            cells = sum(counts.values())
+            rows = [f"{kind}   {count:,}" for kind, count in counts.most_common()]
+            self.summary.setToolTip("\n".join(rows))
+            if len(rows) > 4:
+                rows = rows[:3] + [f"+ {len(rows) - 3} more cell types"]
+            self.summary.setText("\n".join(rows) or "Point cloud")
+            self.stats.setText(
+                f"Points  {len(doc.mesh.points):,}    •    Cells  {cells:,}    •    Fields  {len(doc.field_names())}    "
+            )
+
+    def _visibility_changed(self, item):
+        if not self._refreshing:
+            self.run_command(
+                call_text(
+                    "session",
+                    "set_view",
+                    document=item.text(),
+                    visible=item.checkState() == Qt.Checked,
+                )
+            )
+
+    def _show_layers(self, isolate):
+        self.run_command(call_text("session", "show_layers", isolate=isolate))
+
+    def _orient(self, direction):
+        renderer = self.scene.renderer
+        camera = renderer.GetActiveCamera()
+        camera.SetFocalPoint(0, 0, 0)
+        camera.SetPosition(*direction)
+        camera.SetViewUp(*((0, 0, -1) if direction[1] else (0, 1, 0)))
+        renderer.ResetCamera()
+        self._render()
+
+    def _toggle_axes(self, on):
+        self.axes.SetEnabled(on)
+        if on:
+            self.axes.InteractiveOff()
+        self._render()
+
+    def _projection(self, on):
+        camera = self.scene.renderer.GetActiveCamera()
+        camera.SetParallelProjection(on)
+        self.scene.renderer.ResetCamera()
+        self._render()
+
+    def _store_camera(self):
+        camera = self.scene.renderer.GetActiveCamera()
+        self.bookmark = camera.NewInstance()
+        self.bookmark.DeepCopy(camera)
+        self.commands["restore"].setEnabled(True)
+        self.statusBar().showMessage("Camera stored for this window", 2500)
+
+    def _restore_camera(self):
+        camera = self.scene.renderer.GetActiveCamera()
+        camera.DeepCopy(self.bookmark)
+        self.commands["ortho"].setChecked(bool(camera.GetParallelProjection()))
+        self.scene.renderer.ResetCameraClippingRange()
+        self._render()
 
     def _build_status(self):
+        self.stats = QLabel()
+        self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
         self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setRange(0, 1000)
@@ -324,12 +604,8 @@ class MainWindow(QMainWindow):
                 )
             )
         self.macro_menu.addSeparator()
-        self.macro_menu.addAction("Run file...").triggered.connect(
-            self._run_macro_dialog
-        )
-        self.macro_menu.addAction("Save session as macro...").triggered.connect(
-            self._save_macro_dialog
-        )
+        self.macro_menu.addAction(self.commands["run"])
+        self.macro_menu.addAction(self.commands["macro"])
 
     # -- commands -----------------------------------------------------------------
     def run_command(
@@ -352,7 +628,10 @@ class MainWindow(QMainWindow):
                 self._report(code, exc)
             return
         self._busy = True
+        self.menuBar().setEnabled(False)
         self.console.setEnabled(False)
+        self.ribbon.setEnabled(False)
+        self.documents_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
         self.cancel_button.show()
@@ -361,12 +640,16 @@ class MainWindow(QMainWindow):
 
     def _on_finished(self, code, exc):
         self._busy = False
+        self.menuBar().setEnabled(True)
         self.console.setEnabled(True)
+        self.ribbon.setEnabled(True)
+        self.documents_dock.setEnabled(True)
         self.progress_bar.hide()
         self.cancel_button.hide()
         self.statusBar().showMessage("Ready" if exc is None else "Failed", 3000)
         if exc is not None:
             self._report(code, exc)
+        self._open_next()
 
     def _report(self, code, exc):
         QMessageBox.critical(
@@ -393,6 +676,7 @@ class MainWindow(QMainWindow):
             text = repr(self.session.last_result)
             if len(text) > _RESULT_ECHO:
                 text = text[:_RESULT_ECHO] + " ..."
+            self.console_dock.show()
             self.console.echo(f"-> {text}")
             return
         self.scene.on_event(event, name)
@@ -431,9 +715,21 @@ class MainWindow(QMainWindow):
     def _refresh_panel(self):
         self._refreshing = True
         try:
-            self.doc_list.clear()
-            self.doc_list.addItems(list(self.session.documents))
+            names = list(self.session.documents)
+            if names != [
+                self.doc_list.item(i).text() for i in range(self.doc_list.count())
+            ]:
+                self.doc_list.clear()
+                self.doc_list.addItems(names)
+            for i, layer in enumerate(self.session.documents.values()):
+                item = self.doc_list.item(i)
+                item.setCheckState(Qt.Checked if layer.view.visible else Qt.Unchecked)
+                item.setToolTip(layer.source or layer.name)
+
             doc = self.session.document()
+            self._sync_commands(doc)
+            if doc and not self._busy:
+                self.statusBar().clearMessage()
             self.field_box.clear()
             self.field_box.addItem("(solid)")
             self.time_bar.refresh(doc)
@@ -462,8 +758,38 @@ class MainWindow(QMainWindow):
     # -- dialogs --------------------------------------------------------------------
     def _open_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Open mesh")
-        for path in paths:
-            self.run_command(call_text("session", "open", path), True)
+        self._open_paths(paths)
+
+    def dragEnterEvent(self, event):
+        if (
+            not self._busy
+            and event.mimeData().hasUrls()
+            and all(url.isLocalFile() for url in event.mimeData().urls())
+        ):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        if not self._busy:
+            self._open_paths(
+                [
+                    url.toLocalFile()
+                    for url in event.mimeData().urls()
+                    if url.isLocalFile()
+                ]
+            )
+            event.acceptProposedAction()
+
+    def _open_paths(self, paths):
+        if not self._busy:
+            self._pending_paths.extend(paths)
+            self._open_next()
+
+    def _open_next(self):
+        # Each read owns the worker until its completion signal is delivered.
+        if self._pending_paths:
+            self.run_command(
+                call_text("session", "open", self._pending_paths.popleft()), True
+            )
 
     def _save_dialog(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save mesh")
@@ -486,8 +812,8 @@ class MainWindow(QMainWindow):
             writer.SetInputConnection(grab.GetOutputPort())
             writer.Write()
 
-    def _operation_dialog(self):
-        dialog = OperationDialog(self)
+    def _operation_dialog(self, initial=None):
+        dialog = OperationDialog(self, initial=initial)
         if dialog.exec() and dialog.command:
             self.run_command(dialog.command, True)
 
@@ -565,5 +891,6 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.console.shutdown()
+        self.axes.EnabledOff()
         self.vtk_widget.Finalize()
         super().closeEvent(event)

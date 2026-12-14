@@ -228,7 +228,15 @@ def pipeline_steps() -> dict:
 
 
 #: Session commands that only change how things look; a pipeline skips them.
-_VIEW_ONLY = {"set_view", "color_by", "activate", "select", "clear_selection", "probe"}
+_VIEW_ONLY = {
+    "set_view",
+    "show_layers",
+    "color_by",
+    "activate",
+    "select",
+    "clear_selection",
+    "probe",
+}
 
 
 def _call_of(line: str):

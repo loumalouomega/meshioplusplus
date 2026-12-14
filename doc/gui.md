@@ -9,9 +9,36 @@ meshioplusplus-gui part.vtu result.vtu
 
 It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
 
+![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
+
+## Desktop workspace
+
+Open one or more files with **Ctrl+O** or drop them into the window. The application reads them in order. Click a document name to make it active. Its checkbox controls visibility independently. The panel lists the most common cell types, with the full breakdown in the tooltip. The status bar counts points, cells and fields in the active document.
+
+| Ribbon tab | Tasks |
+| --- | --- |
+| **View** | Fit an isometric view with **Reset** (`R`), align to Front, Right or Top, switch projection with **Ortho**, toggle axes and edges, isolate the active document, show all layers or save a PNG. **Store** remembers one camera for the window and **Recall** restores it, including projection. |
+| **Results** | Open a series, restore solid colour, set or reset the field range, create line probes and show plots. Choose a field and colour map in Documents. |
+| **Inspect** | Switch between rotation, face picks and edge picks. **Quality** runs `compute_quality` and shows its report in the console. |
+| **Mesh** | Clean, extract a surface or skin, flip normals, mesh CAD selections or open **All tools** for parameter forms. Use Undo to restore the previous mesh. |
+| **Tools** | Open, save or close documents, run or record macros, export a pipeline and reopen hidden panels. |
+
+**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. The grid button switches to icons only. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
+
+**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches opacity between 35% and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
+
+```python
+session.set_view(representation="wireframe", opacity=0.35)
+session.show_layers(isolate=True)
+session.show_layers()
+session.set_view(representation="surface", opacity=1.0)
+```
+
+See the [desktop display notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/80_desktop_display.ipynb) for a comparison of the three representations.
+
 ## A shell over commands
 
-The window never changes a mesh itself. Each action is one line of Python, run in the console's namespace and appended to the session log:
+The window never changes a mesh itself. Each document command runs in the console namespace and is appended to the session log.
 
 | You do | The window runs |
 | --- | --- |
@@ -27,7 +54,7 @@ The console sees the same objects: `session`, `mio` (the `meshioplusplus` module
 mesh = mio.clean(mesh)                       # the viewport updates
 session.apply("remesh", target_edge_length=0.02)
 session.apply("extract_skin", as_new="skin")  # a new document instead
-mio.quality(mesh)                             # anything that is not a Mesh is just returned
+mio.compute_quality(mesh)                             # anything that is not a Mesh is just returned
 ```
 
 `session.apply(op, ...)` calls `mio.<op>(mesh, ...)` on the active document (or `document=`): every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=` (and the source document is hidden, since both draw in the same place); any other result is returned and the document is left alone.
@@ -111,7 +138,7 @@ Operations run inside `mio.progress_context`, so the status bar shows the core's
 
 ## CAD pre-processing
 
-A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The pick toolbar switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
+A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The Picking group on the Inspect tab switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
 
 | Command | What it runs |
 | --- | --- |

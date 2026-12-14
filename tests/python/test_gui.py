@@ -559,3 +559,113 @@ def test_window_forms_pick_time_and_plot(qtbot, tmp_path):
     assert hits and window.session.document("cad").selection["faces"]
     assert window.session.log[-1].startswith("session.select(faces=[")
     window.close()
+
+
+def test_display_modes_and_layer_visibility():
+    session = Session()
+    first = session.add(_two_tets(), "first")
+    second = session.add(_two_tets(), "second")
+    session.execute("session.show_layers(isolate=True)")
+    assert not first.view.visible and second.view.visible
+    session.execute("session.show_layers()")
+    assert first.view.visible and second.view.visible
+    session.execute("session.set_view(representation='wireframe', opacity=0.35)")
+    assert second.view.representation == "wireframe" and second.view.opacity == 0.35
+    for changes in (
+        {"representation": "invalid"},
+        {"opacity": 1.1},
+        {"opacity": float("nan")},
+    ):
+        with pytest.raises(ValueError):
+            session.set_view(**changes)
+    from meshioplusplus_gui.operations import pipeline_document
+
+    assert pipeline_document(session.log, "a.vtu", "b.vtu")
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_ribbon_and_view_sync(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ribbon = window.ribbon
+    actions = window.commands
+    assert ribbon.tabs.count() == 5 and not actions["edges"].isEnabled()
+    buttons = ribbon.stack.findChildren(QToolButton)
+    assert buttons and all(not b.icon().isNull() for b in buttons)
+    ribbon.compact.trigger()
+    assert all(b.toolButtonStyle() == Qt.ToolButtonIconOnly for b in buttons)
+    ribbon.fold.trigger()
+    assert ribbon.scroll.isHidden()
+    ribbon.fold.trigger()
+    window.session.add(_two_tets(), "a")
+    doc = window.session.add(_two_tets(), "b")
+    actions["edges"].trigger()
+    assert window.edges_box.isChecked()
+    actions["wire"].trigger()
+    prop = window.scene._entries["b"].actor.GetProperty()
+    assert prop.GetRepresentationAsString() == "Wireframe"
+    actions["points"].trigger()
+    assert (
+        not actions["wire"].isChecked() and prop.GetRepresentationAsString() == "Points"
+    )
+    window.run_command("session.set_view(representation='surface', opacity=0.4)")
+    assert not actions["points"].isChecked() and prop.GetOpacity() == 0.4
+    actions["isolate"].trigger()
+    assert window.doc_list.item(0).checkState() == Qt.Unchecked
+    window.doc_list.item(0).setCheckState(Qt.Checked)
+    assert window.session.document("a").view.visible
+    assert window.session.document() is doc
+    actions["front"].trigger()
+    actions["bookmark"].trigger()
+    actions["top"].trigger()
+    actions["ortho"].trigger()
+    actions["restore"].trigger()
+    camera = window.scene.renderer.GetActiveCamera()
+    assert not camera.GetParallelProjection()
+    assert camera.GetDirectionOfProjection() == pytest.approx((0, 0, -1))
+    actions["faces"].trigger()
+    assert window.pick_mode == "faces"
+    window.close()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_ribbon_open_multiple(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    monkeypatch.setattr(mio, "read", lambda path: _two_tets())
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._open_paths(["left.vtu", "right.vtu"])
+    qtbot.waitUntil(lambda: not window._busy, timeout=10000)
+    assert list(window.session.documents) == ["left", "right"]
+    assert window.session.log == [
+        "session.open('left.vtu')",
+        "session.open('right.vtu')",
+    ]
+    window.close()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_command_search(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.session.add(_two_tets(), "m")
+
+    def search():
+        dialog = QApplication.activeModalWidget()
+        dialog.findChild(QLineEdit).setText("wireframe")
+        dialog.accept()
+
+    QTimer.singleShot(0, search)
+    window.ribbon.find_command()
+    assert window.session.document().view.representation == "wireframe"
+    assert window.session.log == ["session.set_view(representation='wireframe')"]
+    window.close()
