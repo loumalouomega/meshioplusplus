@@ -1,6 +1,7 @@
 """The meshioplusplus-gui package: session/macros (no Qt, no VTK), the zero-copy
 VTK adapter (VTK only) and the window (PySide6 + pytest-qt, offscreen)."""
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -192,6 +193,17 @@ def test_headless_screenshot(tmp_path):
     scene = Scene(s)
     assert scene.scalar_bar.GetVisibility()
     out = tmp_path / "shot.png"
+    # Offscreen OpenGL can segfault natively (no GL on a headless runner),
+    # which no ``except`` catches: probe it in a child process first.
+    probe = (
+        "import vtkmodules.vtkRenderingOpenGL2;"
+        "from vtkmodules.vtkRenderingCore import vtkRenderWindow;"
+        "w = vtkRenderWindow(); w.SetOffScreenRendering(1); w.SetSize(8, 8);"
+        "w.Render()"
+    )
+    res = subprocess.run([sys.executable, "-c", probe], capture_output=True)
+    if res.returncode != 0:
+        pytest.skip(f"no offscreen OpenGL (probe exit {res.returncode})")
     try:
         screenshot(s, out, size=(160, 120))
     except Exception as exc:  # no offscreen OpenGL in this environment
