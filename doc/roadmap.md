@@ -1417,25 +1417,6 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ---
 
-## 19. Desktop GUI interactive studio, multi-solver setup, and visual workflows {#gui-interactive-studio}
-
-Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`, Phase 2 (`19.2`, retired) added `PresentationDock`, scalar bar editing, vector/tensor/streamline VTK actors, modal/turntable/flythrough animation export (`animation.py`), and rendering polish, and Phase 3 (`19.3`, retired) added multi-solver case exporters (`multi_solver_export.py` for CalculiX/Abaqus, OpenFOAM, Elmer, SU2, and FEBio) plus Kratos/CalculiX round-trip importers (`solver_import.py`). The remaining item covers visual pipeline/AI authoring, study/report studio, and local mesh editing without adding Qt or VTK dependencies to the core `meshioplusplus` package.
-
-### 19.4 Visual workflow automation, AI assistant, and local mesh editing {#gui-visual-workflows}
-
-Add visual DAG authoring, MCP-backed AI assistance, interactive study/report composition, and undoable direct-viewport local mesh editing. **L**
-
-- **State today.** `pipeline_steps.json`, `automation.py`, `studies.py`, `reports.py`, `history.py`, and `meshioplusplus.mcp` exist headlessly without dedicated visual authoring canvases.
-- **Reuse.** `pipeline_steps.json`, `OperationQueue` (`automation.py`), `ParameterStudy` (`studies.py`), `reports.py`, `history.py`, and `meshioplusplus.mcp`.
-- **Steps.**
-  - **19.4.1 Visual pipeline and node graph editor.** Build an interactive DAG canvas over `pipeline_steps.json` and `OperationQueue` with per-node intermediate mesh preview, live parameter editing, and one-click export to JSON pipeline or Python macro. **M**
-  - **19.4.2 Embedded AI / MCP assistant dock.** Add an optional chat dock backed by `meshioplusplus.mcp` and the live `Session` that proposes previewable Python/pipeline commands, explains quality/preflight diagnostics, and logs accepted actions into the session history. **M**
-  - **19.4.3 Interactive report and parameter study studio.** Add a Qt dock over `studies.py` (sweep matrix, failed-row retry, GCI convergence plot) and `reports.py` (snapshot picker, table builder, live HTML preview). **S**
-  - **19.4.4 Interactive local mesh editing tools.** Add direct viewport tools backed by undoable `history.py` transactions for vertex dragging (with optional surface projection), edge swap/split, bad-cell removal/hole capping, and 3D brush painting of sizing fields or regions. **M**
-- **Done when.** Each workflow operates exclusively through replayable `Session` commands, keeps Qt/VTK isolated to `meshioplusplus-gui`, and is covered by headless and `pytest-qt` tests.
-
----
-
 ## Non-goals and decisions taken
 
 Recorded so they are not re-proposed as gaps. A decision is reopened when what it rested on has changed, and then it is narrowed here, with the date and the number of the item that took it up; the November 2026 review read each against what has shipped since. It reopened five (surface booleans through a backend, 9.1; decomposed files read without MPI, 2.3.8; the `zarr` and `pmsh` stores in the core, 4.15; an in-place `transform`, 5.14, measured and closed again; vector kernels behind runtime dispatch, 5.15, measured and closed again) and four formats of *Considered, not queued* (2.4.5 to 2.4.8), and left the rest as they stand: the reasons recorded for the native constrained tetrahedralisation, NURBS as an entity kind in `Mesh`, Kokkos device execution, link-time optimisation by default (and, measured later, a profile-guided build), solver-coupled learning, contact mechanics, the copyleft codes and the CAD modeller have not moved.

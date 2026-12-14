@@ -115,12 +115,16 @@ class MainWindow(QMainWindow):
         self.axes.EnabledOn()
         self.axes.InteractiveOff()
 
+        from .assistant_dock import AssistantDock
         from .calculator_dock import CalculatorTableDock
         from .measurement_dock import MeasurementDock
+        from .mesh_edit_dock import MeshEditDock
+        from .pipeline_graph_dock import PipelineGraphDock
         from .presentation_dock import PresentationDock
         from .problem_dock import ProblemTreeDock
         from .quality_dock import QualityDiagnosticsDock
         from .run_monitor_dock import RunMonitorDock
+        from .study_report_dock import StudyReportDock
         from .viewport_grid import ClipPlaneDock, ViewportGrid
 
         self.viewport_grid = ViewportGrid(
@@ -182,6 +186,12 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_dock)
         self.presentation_dock.hide()
 
+        self.mesh_edit_dock = MeshEditDock(
+            self.session, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.mesh_edit_dock)
+        self.mesh_edit_dock.hide()
+
         self.calculator_dock = CalculatorTableDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
         )
@@ -191,6 +201,22 @@ class MainWindow(QMainWindow):
         self.run_monitor_dock = RunMonitorDock(self.session, parent=self)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.run_monitor_dock)
         self.run_monitor_dock.hide()
+
+        self.pipeline_graph_dock = PipelineGraphDock(
+            self.session, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.pipeline_graph_dock)
+        self.pipeline_graph_dock.hide()
+
+        self.assistant_dock = AssistantDock(
+            self.session, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.assistant_dock)
+        self.assistant_dock.hide()
+
+        self.study_report_dock = StudyReportDock(self.session, parent=self)
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.study_report_dock)
+        self.study_report_dock.hide()
 
         self._build_toolbars()
         self._build_status()
@@ -480,6 +506,10 @@ class MainWindow(QMainWindow):
             ("calculator", self.calculator_dock),
             ("style", self.presentation_dock),
             ("runs", self.run_monitor_dock),
+            ("graph", self.pipeline_graph_dock),
+            ("assistant", self.assistant_dock),
+            ("studies", self.study_report_dock),
+            ("local_edit", self.mesh_edit_dock),
         ):
             actions[key] = dock.toggleViewAction()
         for key, label in {
@@ -518,6 +548,10 @@ class MainWindow(QMainWindow):
             "calculator": "Calc",
             "style": "Style",
             "runs": "Runs",
+            "graph": "Graph",
+            "assistant": "Assistant",
+            "studies": "Studies",
+            "local_edit": "Local edit",
             "undo": "Undo",
             "redo": "Redo",
             "surface": "Surface",
@@ -559,6 +593,10 @@ class MainWindow(QMainWindow):
             "calculator",
             "style",
             "runs",
+            "graph",
+            "assistant",
+            "studies",
+            "local_edit",
             "console",
             "plots",
         ):

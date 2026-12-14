@@ -44,14 +44,14 @@ PAGES = {
     },
     "Mesh": {
         "History": "undo redo",
-        "Edit": "clean surface skin flip operation",
+        "Edit": "clean surface skin flip local_edit operation",
         "CAD meshing": "mesh_surface volume layers",
         "Selection": "off faces pick_edges clear_selection",
     },
     "Tools": {
         "Documents": "open series save save_project open_project close",
-        "Automation": "run macro pipeline",
-        "Workspace": "documents tree console plots clip quality_dock measure calculator style runs",
+        "Automation": "run macro pipeline graph assistant studies",
+        "Workspace": "documents tree console plots clip quality_dock measure calculator style runs local_edit",
     },
 }
 
@@ -71,6 +71,10 @@ _SYMBOLS = {
     "calculator": "operation",
     "style": "plots",
     "runs": "run",
+    "graph": "pipeline",
+    "assistant": "search",
+    "studies": "plots",
+    "local_edit": "operation",
     "documents": "layers",
     "mesh_surface": "surface",
     "macro": "save",
