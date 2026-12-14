@@ -64,6 +64,9 @@ kahip = ["kahip<3.31"]
 # core, and the browser backend of `view()` needs nothing from this extra.
 # It is also part of `[all]`.
 viewer = ["polyscope>=2.4"]
+# The desktop GUI (PySide6 + VTK + qtconsole), a separate pure-Python package
+# pinned to the same release; not part of `all`, like the add-ons.
+gui = ["meshioplusplus-gui==21.1.0"]
 # In-memory interoperability (src/python/meshioplusplus/_interop.py). Python-only
 # and strictly optional: none of these reaches the C++/WASM/C/Fortran core, and
 # every import is lazy, so the package works exactly as before without them.
