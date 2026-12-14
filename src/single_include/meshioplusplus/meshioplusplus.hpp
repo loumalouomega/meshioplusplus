@@ -128645,14 +128645,14 @@ bool rst_top_left(std::int64_t Dx, std::int64_t Dy) {
 }
 
 struct RstTri {
-    std::int32_t mX[3];
-    std::int32_t mY[3];
-    double mZ[3];
-    double mI[3];
+    std::int32_t mX[3]{};
+    std::int32_t mY[3]{};
+    double mZ[3]{};
+    double mI[3]{};
     std::int64_t mArea = 0;
     std::int64_t mId = -1;
     std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
-    RstColor mColor;
+    RstColor mColor{};
     std::uint8_t mBias[3]{};  // 0 on a top-left edge, 1 (representing -1) otherwise
 };
 
@@ -220748,7 +220748,6 @@ namespace fs = std::filesystem;
 namespace meshioplusplus {
 
 using namespace detail::openfoam_detail;
-using face_cells::reconstruct_cell;
 using face_cells::unique_node_count;
 
 Mesh read_openfoam(const std::string& rPathIn, OpenFoamInfo& rInfo) {
