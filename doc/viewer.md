@@ -38,6 +38,8 @@ The terminal rule is a change of behaviour: before v16.35.0 a display-less termi
 
 ## Desktop viewer (Polyscope)
 
+Polyscope is the legacy desktop backend: it stays supported, but new desktop work (editing, operations, a console, macros, CAD pre-processing) goes into the [desktop GUI](./gui.md).
+
 [Polyscope](https://polyscope.run) is an **optional, Python-only** dependency. It is never imported unless you ask for it, and it is not part of the C++/WASM/C/Fortran core.
 
 ```sh

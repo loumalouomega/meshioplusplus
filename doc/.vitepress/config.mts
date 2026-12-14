@@ -246,6 +246,7 @@ export default defineConfig({
           { text: "Mesh operators", link: "/mesh_operator" },
           { text: "CLI reference", link: "/cli" },
           { text: "MCP server", link: "/mcp" },
+          { text: "Desktop GUI", link: "/gui" },
           { text: "Interactive viewer", link: "/viewer" },
           { text: "Terminal rendering", link: "/tui" },
         ],

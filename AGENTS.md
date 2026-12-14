@@ -68,6 +68,7 @@ Run from the repository root unless specified otherwise.
 | Language bindings | `bindings/{c,fortran,julia,r,octave,rust,wasm}/`; the Octave/MATLAB binding ports the R binding entry point for entry point (`tests/python/test_octave_binding_parity.py`), and `tests/python/test_binding_parity.py` guards C-header coverage across Julia, R, and Rust |
 | CLIs | `src/python/meshioplusplus/_cli/`, `src/cpp/cli/` |
 | Browser viewer / npm library | `src/viewer/` / `src/wasm/`; separate packages and dependencies |
+| Desktop GUI | `packages/python/meshioplusplus-gui/` (PySide6 + VTK + IPython; pure Python over the public API, its `session` layer imports no Qt or VTK); see [doc/gui.md](doc/gui.md) |
 | Tests | `tests/python/`, `tests/cpp/`; per-format round trips use `tests/python/helpers.py` |
 | CI | `.github/workflows/`; consult the affected workflow for its dependency/backend matrix |
 
@@ -115,6 +116,7 @@ Update all of these files to the same release version:
 | --- | --- |
 | `pyproject.toml` | `version`, and the `meshioplusplus-{occt,netgen,mmg,manifold,openvdb}==` pins of the `occt`, `netgen`, `mmg`, `manifold`, `openvdb` and `addons` extras |
 | `packages/python/meshioplusplus-{occt,netgen,mmg,manifold,openvdb}/pyproject.toml` | `version`, and the `meshioplusplus==` pins of `build-system.requires` and `dependencies` (five files) |
+| `packages/python/meshioplusplus-gui/pyproject.toml` | `version` and the `meshioplusplus==` pin of `dependencies`; the root `gui` extra pins it |
 | `CMakeLists.txt` | `project(... VERSION ...)` |
 | `conanfile.py` | `version` |
 | `packages/vcpkg/meshioplusplus/vcpkg.json` | `version` |

@@ -1,0 +1,128 @@
+# Desktop GUI
+
+`meshioplusplus-gui` is a desktop application over the meshio++ Python API: a [VTK](https://vtk.org) viewport, a document panel and an embedded [IPython](https://ipython.org) console in one Qt ([PySide6](https://doc.qt.io/qtforpython-6/)) window. It is a separate package, so Qt and VTK never become dependencies of `meshioplusplus` itself.
+
+```sh
+pip install "meshioplusplus[gui]"                 # or: pip install meshioplusplus-gui
+meshioplusplus-gui part.vtu result.vtu
+```
+
+It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
+
+## A shell over commands
+
+The window never changes a mesh itself. Each action is one line of Python, run in the console's namespace and appended to the session log:
+
+| You do | The window runs |
+| --- | --- |
+| File → Open | `session.open('part.vtu')` |
+| pick a field in *Colour by* | `session.set_view(color_by='point:T')` |
+| Operations → extract_surface | `session.apply('extract_surface')` |
+| Operations → Run operation… → `remesh, target_edge_length=0.05` | `session.apply('remesh', target_edge_length=0.05)` |
+| Edit → Undo | `session.undo()` |
+
+The console sees the same objects: `session`, `mio` (the `meshioplusplus` module), `np`, and `mesh`, the active document's mesh. Typing works like clicking, and rebinding `mesh` replaces the active document's mesh (undoably):
+
+```python
+mesh = mio.clean(mesh)                       # the viewport updates
+session.apply("remesh", target_edge_length=0.02)
+session.apply("extract_skin", as_new="skin")  # a new document instead
+mio.quality(mesh)                             # anything that is not a Mesh is just returned
+```
+
+`session.apply(op, ...)` calls `mio.<op>(mesh, ...)` on the active document (or `document=`): every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=` (and the source document is hidden, since both draw in the same place); any other result is returned and the document is left alone.
+
+Operations, reads, writes and macros run on a worker thread. The core releases the GIL while it works ([threads and the GIL](./architecture.md#threads-and-the-gil)), so the window keeps drawing; the console is disabled until the command finishes. Every command that takes a document names it `document=` (the active one when omitted).
+
+## Macros
+
+A macro is a plain Python script run in the session namespace, so it can use `session`, `mio`, `np` and `mesh` like the console. Commands inside a macro are not logged one by one: the log records the `session.run_macro(...)` call, so a saved session replays to the same state.
+
+```python
+# macros/clean_and_skin.py
+mesh = mio.clean(mesh)
+session.apply("extract_skin", as_new="skin")
+session.set_view(color_by=None, show_edges=True)
+```
+
+| | |
+| --- | --- |
+| `%macro list` | the macros found, by name |
+| `%macro run clean_and_skin` | run a named macro, or a file path |
+| `%macro save session.py` | write the session log as a macro |
+| `%mio info part.vtu` | a [`meshioplusplus` CLI](./cli.md) verb, on files (`session.cli([...])`) |
+| Macros menu | the same list, *Run file…* and *Save session as macro…* |
+
+Named macros are the `*.py` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order; the first folder wins on a name clash. Magics are logged as the Python call they stand for, never as `%...`, so a saved macro is always plain Python.
+
+### Without a window
+
+Macros also run without Qt, for batch work and CI:
+
+```sh
+meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless
+meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless --screenshot part.png --save-log replay.py
+```
+
+`--headless` imports neither Qt nor VTK unless `--screenshot` asks for an off-screen render, which needs an OpenGL-capable VTK build (EGL or OSMesa where there is no display). From Python, the same session object works without the window:
+
+```python
+from meshioplusplus_gui import Session
+
+session = Session()
+session.open("part.vtu")
+session.run_macro("clean_and_skin")
+session.save("out.vtu")
+```
+
+## Performance
+
+Python only carries control flow; the mesh data never passes through a Python loop.
+
+- The core reads and computes in C++ with the GIL released and returns numpy arrays without copying.
+- The VTK adapter (`meshioplusplus_gui.vtk_adapter.mesh_to_vtk`) hands points, point data and the connectivity of a single-block `int64` mesh to VTK **without a copy**. `numpy_to_vtk(deep=False)` keeps the numpy owner alive on the VTK array.
+- Copies are made only where the layouts differ: 2-D points padded to 3-D, several blocks concatenated into one connectivity array, higher-order Lagrange cells permuted into VTK's order (with the VTU writer's table), cell data concatenated block-major.
+- *Draw: surface* renders the boundary from `extract_surface`, with cell data carried through `surface:parent_cell`. A mesh holding polyhedra is always drawn that way.
+
+The colour maps are meshio++'s own tables, the ones [terminal rendering](./tui.md) and the SVG writer use, so a field reads the same in every viewer.
+
+## Relation to the other viewers
+
+| | GUI (this page) | [`view()`](./viewer.md) Polyscope (legacy) | [browser](./viewer.md) | [terminal](./tui.md) |
+| --- | --- | --- | --- | --- |
+| install | `meshioplusplus[gui]` | `meshioplusplus[viewer]` | nothing extra | nothing extra |
+| editing and operations | yes, logged and replayable | no | no | no |
+| console and macros | IPython | no | no | no |
+| needs a display | yes (`--headless` does not) | yes | no | no |
+
+Polyscope stays as the legacy desktop backend of `view()`; nothing about it changes.
+
+## Operation forms
+
+*Operations → Operation…* (Ctrl+R) lists every public function whose first parameter is a mesh, with a search box. The form is generated from the function's signature and docstring: booleans become check boxes, numbers spin boxes, values the help quotes as alternatives (``"laplacian"`` or ``"taubin"``) a drop-down, and anything else a text field read as a Python literal. Only the fields that differ from the defaults are written, so the logged line stays short: `session.apply('smooth', method='taubin', iterations=5)`. *Result as new document* adds `as_new=`.
+
+## Progress and cancellation
+
+Operations run inside `mio.progress_context`, so the status bar shows the core's progress and stage, and *Cancel* (or `session.cancel()`) stops the command. Cancellation lands at the operation's next checkpoint: the long kernels check it (tetrahedralization, octree meshing, `fit_cad`, volume adaptation and optimization, sequence reads), short operations finish first. A cancelled command leaves the document as it was and is not logged.
+
+## Export as a pipeline
+
+*Operations → Export session as pipeline…* (or `session.export_pipeline("steps.json", input_path="part.vtu", output_path="out.vtu")`) writes the logged `session.apply(...)` lines as a [pipeline](./pipeline.md) settings file, mapping each operation and keyword to the pipeline's step and key names. `mio.run_pipeline` and the CLI then replay the session without the GUI. View changes are skipped; a line with no pipeline step (a CAD command, an operation the pipeline does not offer) raises an error that names it.
+
+## CAD pre-processing
+
+A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The pick toolbar switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
+
+| Command | What it runs |
+| --- | --- |
+| CAD → Mesh surface… | `session.mesh_surface(0.1, face_size=0.02)`: `mesh_cad_surface`, the selected faces and edges sized by `face_size` / `edge_size` |
+| CAD → Mesh volume… | `session.mesh_volume()`: `tetrahedralize` on the surface mesh |
+| CAD → Boundary layer… | `session.boundary_layer(0.01, num_layers=3)`: `boundary_layer` on the selected faces, or the whole surface |
+
+A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable after meshing. Each command makes a new document (`as_new=`) and hides its source. STEP and IGES need a meshio++ built with OpenCASCADE; CAD JSON models need no kernel.
+
+## Transient results
+
+*File → Open series…* (or `--series 'run/*.vtu'`, or `session.open_series(...)`) opens a [time series](./sequences.md) as one document; steps are read on demand. The time toolbar steps through it with a slider and *Play*; a step change is logged once (`session.set_step(12)`), not every frame of playback. The colour field is kept across steps, and *Post → Fixed colour range* (`session.set_view(range=(0.0, 1.0))`) holds the colour bar still while the field changes.
+
+*Post → Probe line…* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.

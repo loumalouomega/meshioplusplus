@@ -169,10 +169,11 @@ extern "C" int LLVMFuzzerInitialize(int* pArgc, char*** pArgv) {
  * entry's top-level directory (the `.bp` directory the reader opens).
  */
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* pData, std::size_t size) {
-    // Without OpenCASCADE the STEP and IGES readers refuse every input before
-    // reading it (Unsupported, naming the flag; CadRead.AbsentBackendIsNamed), so
-    // there is no input-dependent behaviour to fuzz.
-    if ((gFormat == "step" || gFormat == "iges") && !meshioplusplus::cad_read_has_occt())
+    // Without OpenCASCADE the STEP, IGES and OpenSCAD readers refuse every input
+    // before reading it (Unsupported, naming the flag; CadRead.AbsentBackendIsNamed),
+    // so there is no input-dependent behaviour to fuzz.
+    if ((gFormat == "step" || gFormat == "iges" || gFormat == "openscad") &&
+        !meshioplusplus::cad_read_has_occt())
         return 0;
     std::string main_path;
     const bool is_bundle_format = fuzz_is_bundle_format(gFormat);
@@ -299,7 +300,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* pData, std::size_t siz
         // compression bits, which the mutator sets), naming the flag, the way
         // STEP and IGES decline without OpenCASCADE; its Python twin takes it.
         // OpenVDB declines every input when no provider is built in or loaded.
-        if (gFormat != "las" && gFormat != "openvdb" && !gCrashOnly) {
+        // A .scad input needs an external openscad process, which the fuzz
+        // machine lacks, so OpenSCAD declines it by name; the .csg parser stays
+        // fuzzed whenever a kernel is present.
+        if (gFormat != "las" && gFormat != "openvdb" && gFormat != "openscad" && !gCrashOnly) {
             std::fprintf(stderr, "meshioplusplus_fuzz_read: %s reader declined an input\n",
                          gFormat.c_str());
             std::abort();
