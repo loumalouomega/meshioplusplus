@@ -9,6 +9,10 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
+## Unreleased
+
+- **[Desktop GUI](doc/gui.md).** The native PySide6 window gains a five-tab ribbon, command search, camera presets and a bookmark, layer visibility, mesh statistics, wireframe, points and transparency. The console starts hidden and can be reopened from the ribbon. Opening or dropping several files queues each read separately.
+
 ## v21.2.0 (2026-12-14)
 
 A minor release: the [`meshioplusplus-gui`](doc/gui.md) desktop application (a new separate package, `pip install "meshioplusplus[gui]"`), and a round of speed and memory work on the volume and interpolation kernels with unchanged results. No change to the C++ ABI (still 49) or the public Python API.

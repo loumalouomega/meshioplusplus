@@ -1417,6 +1417,327 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ---
 
+## 18. Native desktop pre- and post-processing {#desktop-pre-post}
+
+The target is a GiD-style workflow in the [PySide6 application](./gui.md). An engineer should be able to open a drawing or mesh, prepare a model, define a problem, run an external solver, inspect results and repeat the study after a design change. A second engineer should be able to open the project and trace a plotted value back to a field, time, mesh revision and solver input.
+
+The [CAD-Preview feature guide](https://github.com/loumalouomega/CAD-Preview#features) informs parts, inspection, meshing presets and preparation reports. The [VSCode-MDPA-Preview guide](https://github.com/loumalouomega/VSCode-MDPA-Preview#features) informs selection sets, problem types, run tracking, split views and time histories. These are behavioural references only. Respect the [existing scope decisions](#non-goals-and-decisions-taken) on parametric CAD, meshing providers and contact mechanics. Keep general CAD authoring and equation solving in external applications.
+
+**Implementation boundary.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Keep document changes replayable through `Session`, which must remain importable without Qt or VTK. Share actions between ribbon, menus, search and shortcuts. Keep display filters separate from changes to solver data. Prefer existing public operations and optional providers. Follow [checklists F and O](#landing-checklists) for genuine format or numerical gaps. Test state and replay headlessly, actions with pytest-qt and rendering with small off-screen scenes beside `tests/python/test_gui.py`.
+
+**First usable study.** Start with a two-material cantilever. Name the clamp and loaded end, refine the mesh, validate constraints and units, export a case, run a small external linear analysis and plot tip displacement against load. Repeat after refining the clamp. Preserve both result sets and compare reaction balance and tip displacement. Exercise the same path in CI with a deterministic test adapter and recorded results, and label real solver checks separately.
+
+| Workstream | First deliverable | Later coverage |
+| --- | --- | --- |
+| [18.1 Workspace](#desktop-workspace) | Reopen a project and inspect a selection | Recovery, revisions and accessible layouts |
+| [18.2 Geometry](#desktop-geometry) | Prepare and measure a part | Assemblies, repair and geometry revision review |
+| [18.3 Meshing](#desktop-meshing) | Generate and validate a tagged mesh | Structured controls, layers, adaptation and partitions |
+| [18.4 Problem definition](#desktop-problems) | Export a checked structural case | Multiphysics, interfaces and reusable problem types |
+| [18.5 Execution](#desktop-execution) | Track one local solver and its outputs | Remote jobs, sweeps and reproducible automation |
+| [18.6 Results](#desktop-results) | Inspect a field and verify a reaction | Linked views, derived quantities, histories and reports |
+
+### 18.1 Workspace, projects and interaction {#desktop-workspace}
+
+#### 18.1.1 Portable studies and recovery **L**
+
+- **State today.** `Session.save_macro` records executable commands and `Session.save` writes a mesh. Neither restores a study with its dependencies.
+- **Steps.**
+  - **18.1.1.1** Define a versioned, declarative project manifest with stable IDs for geometry, mesh revisions, cases, runs, result companions and view state. Offer linked files or a portable archive with relative paths and checksums.
+  - **18.1.1.2** Add a start page with recent projects, thumbnails, tutorials and a missing-file resolver. Opening a project must leave embedded scripts inert.
+  - **18.1.1.3** Write changes atomically, autosave a recovery copy and support Save As, migration, read-only inspection and explicit relinking.
+- **Done when.** Move a project containing two identically named meshes, interrupt a save and remove one result companion. Reopen the last intact revision, identify the missing file and recover it without rerunning a macro.
+
+#### 18.1.2 Model tree and independent view layers **M**
+
+- **State today.** `MainWindow._refresh_panel` lists whole documents and block counts. `Session.show_layers` changes document visibility.
+- **Steps.**
+  - **18.1.2.1** Build a lazy tree of assemblies, instances, CAD entities, element blocks, nested regions, conditions, fields and time steps. Add search, counts, breadcrumbs and selection synchronisation.
+  - **18.1.2.2** Support per-layer colour, opacity, edge style, lock, solo, hide others, fit visible and named visibility presets. Allow overlapping display groups.
+  - **18.1.2.3** Expose explicit commands to promote a view group to a model region or export the visible subset, with a membership preview.
+- **Done when.** In an MDPA model with overlapping SubModelParts, solo one branch and reopen the project. Original memberships and exported solver IDs stay unchanged until an explicit edit.
+
+#### 18.1.3 Mesh picking and reusable selection sets **L**
+
+- **State today.** `Scene.pick` and `Session.select` resolve CAD faces and edges. `cad.entity_of` already maps cells to CAD IDs.
+- **Steps.**
+  - **18.1.3.1** Add node, element, side, condition and part filters with hover feedback, find by original ID, rectangle, lasso, through-selection and visible-only selection.
+  - **18.1.3.2** Offer connected, feature-angle, adjacent ring, coordinate box, material and field-range queries. Combine selections by union, intersection, subtraction and inversion.
+  - **18.1.3.3** Store either a fixed set of source IDs or an editable query. Preview membership changes after remeshing and flag unresolved references.
+- **Done when.** On two overlapping blocks with sparse IDs, a visible lasso hits only the front block. A through-selection hits both. Renumbering preserves mapped sets and invalidates ambiguous ones.
+
+#### 18.1.4 Preview, history and revision comparison **L**
+
+- **State today.** `Session._replace` and `undo` keep prior meshes. `OperationDialog` submits one operation at a time.
+- **Steps.**
+  - **18.1.4.1** Preview edits on a disposable revision with affected entities, estimated size, changed fields and warnings. Let users cancel or apply a group as one transaction.
+  - **18.1.4.2** Add redo, named checkpoints, branching and a history inspector showing parameters, inputs and outputs. Bound memory with disk snapshots.
+  - **18.1.4.3** Diff geometry, topology, groups and attributes between revisions. Mark dependent assignments and results stale when inputs change.
+- **Done when.** Preview a merge, cancel it, then apply and undo a clean-and-smooth group. Redo restores the same connectivity and IDs. A new edit preserves the saved branch.
+
+#### 18.1.5 Navigation, layout and accessibility **M**
+
+- **State today.** `ui/ribbon.py` offers task tabs, search and compact mode. `MainWindow._store_camera` remembers one camera per window.
+- **Steps.**
+  - **18.1.5.1** Add an interactive orientation cube, fit selection, pivot under cursor, projection-preserving zoom, standard rear and underside views, grids and adjustable snapping.
+  - **18.1.5.2** Persist named cameras, dock layouts, shortcuts, favourites and recent commands. Offer reset, presentation mode, light, dark and high-contrast palettes.
+  - **18.1.5.3** Add keyboard traversal, screen-reader names, scalable icons, colour-blind-safe palettes, translated labels and contextual help that explains disabled actions.
+- **Done when.** With keyboard alone, open a mesh, locate an entity and restore a named view. At 200% scale on a narrow screen, every command remains reachable and state is evident without colour.
+
+### 18.2 Geometry and model preparation {#desktop-geometry}
+
+#### 18.2.1 Import review, units and assembly structure **L**
+
+- **State today.** `Session.open` reads a mesh and `cad.is_cad` identifies B-rep data. The open dialog offers no assembly or unit review.
+- **Steps.**
+  - **18.2.1.1** Read available metadata before loading heavy data. Show format choices, companion files, precision, bounds, counts, coordinate system and unsupported attributes.
+  - **18.2.1.2** Use [units and CRS](./units.md) for a scale preview, explicit unit overrides and local Cartesian frames. Distinguish relabelling from converting coordinates and fields.
+  - **18.2.1.3** Show instance transforms, suppressed parts, an exploded view and a parts list with quantities and source paths. Keep repeated instances distinct.
+- **Done when.** Import a millimetre bracket twice into a metre study. The bounding box, placement, area and parts list agree with hand calculations after save and reopen.
+
+#### 18.2.2 Construction geometry for analysis **L**
+
+- **State today.** `cad.edge_overlay` displays existing curves. `Session.mesh_surface` starts from an existing document.
+- **Steps.**
+  - **18.2.2.1** Create an empty preparation document with construction planes, datum points, axes and coordinate entry. Snap to endpoints, intersections, centres and grid increments.
+  - **18.2.2.2** Offer analysis primitives, polylines, arcs, planar loops with holes, extrusion, revolution, mirror and linear or circular copies through available providers. Show a temporary preview.
+  - **18.2.2.3** Create beam centrelines, shell reference surfaces and enclosing fluid domains. Hand detailed design edits back to the source CAD application.
+- **Done when.** Create a perforated plate from two loops, mesh it and verify its area against the analytic value within the selected chord tolerance. Reject an open loop with its endpoints highlighted.
+
+#### 18.2.3 Diagnostics, repair and idealisation **L**
+
+- **State today.** `Session.apply` can run `clean`, `feature_edges` and `find_intersections`. A user must interpret the returned data and choose the next operation.
+- **Steps.**
+  - **18.2.3.1** Group free edges, gaps, non-manifold junctions, duplicated faces, slivers, self-intersections and inconsistent normals by part and severity. Distinguish exact CAD tests from tessellation estimates.
+  - **18.2.3.2** Preview tolerance-based stitching, hole filling, normal repair and small-feature suppression. Offer virtual topology to ignore short edges for meshing while retaining source geometry.
+  - **18.2.3.3** Compare volume, area, boundary loops, deviation and named entities before accepting repairs. Allow intentional openings to be marked and preserved.
+- **Done when.** On a duct with one accidental crack and two named ports, close the crack only. A tolerance that would seal a port requires review and undo restores the input.
+
+#### 18.2.4 Measurements, sections and drawings **M**
+
+- **State today.** `Scene.pick` returns hits and `Session._take` retains operation reports. No persistent dimension objects bind measurements to their source.
+- **Steps.**
+  - **18.2.4.1** Add point distance, projected distance, angle, radius, arc length, path length, clearance and wall thickness with units, precision and tolerance bands.
+  - **18.2.4.2** Use `sections`, `geodesic_distance` and existing geometry operations for section curves, area, centroid, volume and inertia. State density assumptions and refuse solid mass for open shells.
+  - **18.2.4.3** Save anchored dimensions, annotations, section views and orthographic drawing sheets. Export scaled SVG, DXF and a parts or hole table with source revision.
+- **Done when.** Measure a hollow cylinder and compare radii, section area and volume with formulae. Moving the camera leaves measurements fixed and deleting a referenced face flags its dimension.
+
+#### 18.2.5 Design changes and simulation handoff **L**
+
+- **State today.** `cad.entity_ids` supplies IDs for one model and `Session.open` treats a replacement as a new document.
+- **Steps.**
+  - **18.2.5.1** Compare imported revisions by part, bounds, topology and sampled deviation. Display added, removed and modified geometry side by side or as a signed-distance overlay.
+  - **18.2.5.2** Carry forward assignments with an explicit correspondence table. Prefer source IDs, propose geometric matches for review and require a decision on splits, merges and ties.
+  - **18.2.5.3** Export a preparation manifest linking source checksum, transforms, units, parts, named faces, meshing settings, tolerances and unresolved warnings to the generated mesh.
+- **Done when.** Replace a flange with a revision containing a split loaded face and two identical holes. Highlight ambiguous targets, block stale export and preserve the original case.
+
+### 18.3 Mesh generation, editing and verification {#desktop-meshing}
+
+#### 18.3.1 Meshing recipes and provider selection **L**
+
+- **State today.** `Session.mesh_surface`, `mesh_volume` and `boundary_layer` expose separate commands. `ui/op_dialog.py` renders individual parameter forms.
+- **Steps.**
+  - **18.3.1.1** Guide the user from a line, planar region, skin or solid to compatible element families, order and providers. Show installation status, supported inputs and disabled choices.
+  - **18.3.1.2** Preview global size, curvature and proximity controls, edge division counts, progression, local face and volume sizes, distance bands and expected cell count.
+  - **18.3.1.3** Store named recipes with units, selected regions, provider version and seed. Compare alternatives on copies and retain CAD-to-mesh correspondence.
+- **Done when.** Mesh a bracket at two sizes. The fillet receives finer elements, the loaded face retains its tag and a missing backend produces a usable alternative or a precise explanation.
+
+#### 18.3.2 Structured, swept and high-order meshes **XL**
+
+- **State today.** `Session.mesh_volume` targets a tetrahedral fill. The GUI has no editor for matching discretisations on opposing edges or faces.
+- **Steps.**
+  - **18.3.2.1** Add mapped quadrilateral patches with corner ordering, edge divisions, transfinite grading and compatibility checks across neighbours.
+  - **18.3.2.2** Preview source and target faces, sweep direction, intermediate sections, shared node maps and periodic pairing. Gate new sweep methods on [§16](#curved-hex-swept).
+  - **18.3.2.3** Offer order elevation, midside projection, curvature tolerance, element ordering previews and sampled Jacobian checks before accepting a curved mesh.
+- **Done when.** A mapped rectangular block has the requested subdivisions and shared interface nodes. Conflicting edge counts identify the offending pair before generation.
+
+#### 18.3.3 Boundary layers and fluid regions **L**
+
+- **State today.** `Session.boundary_layer` grows prisms from selected faces. It does not guide users through wall design, collision repair or core fill.
+- **Steps.**
+  - **18.3.3.1** Identify inlet, outlet, wall, symmetry and internal surfaces. Preview outward normals and connected fluid volumes with seed points and leak paths.
+  - **18.3.3.2** Compute first height, growth, total thickness and layer count from consistent inputs. Show assumptions for optional target wall-distance estimates.
+  - **18.3.3.3** Display layer fronts, pinched corners, collisions, termination and transitions to the core mesh. Check port caps, region closure and signed cell volumes after fill.
+- **Done when.** On a narrowing channel, reproduce the geometric sum of layer heights in the straight portion, identify collisions at the throat and retain all boundary names.
+
+#### 18.3.4 Local mesh editing and quality review **L**
+
+- **State today.** The Inspect action calls `compute_quality` and prints a report. `Session.apply` can run editing operations on the active mesh.
+- **Steps.**
+  - **18.3.4.1** Build histograms and spatial overlays for size, aspect, skew, angles, warpage, scaled Jacobian and finite-volume metrics via `attach_quality`, `check_quality` and `compute_fvm_quality`. Mark inapplicable values explicitly.
+  - **18.3.4.2** Link threshold bins to a sortable failure list, zoom, neighbours and a repair selection. Save discipline-specific acceptance profiles.
+  - **18.3.4.3** Preview node motion, insert or delete, merge by tolerance, split, flip, collapse, smooth and local refinement with protected boundaries. Compare quality and field changes before applying.
+- **Done when.** A mixed fixture with one inverted tet and a valid shell locates the offending source ID. The repair removes the failure without moving locked nodes or losing a region.
+
+#### 18.3.5 Adaptation, transfer and decomposition **L**
+
+- **State today.** `Session.apply` accepts general operations. Pairing source and target revisions and auditing transferred values currently requires manual scripting.
+- **Steps.**
+  - **18.3.5.1** Construct size fields from error, curvature or solution gradients using `error_size` and available remeshers. Preview anisotropy, bounds, frozen groups and stopping criteria.
+  - **18.3.5.2** Map point, cell and side data with explicit interpolation choices. Use `conservative_interpolate` where applicable and report coverage, extrapolation and integral drift.
+  - **18.3.5.3** Visualise partition weights, imbalance, cut faces, ghosts and ownership. Export partitions and reconstruct a result with `merge_partitions`.
+- **Done when.** Adapt a tagged plate with a linear field and a conserved density. Verify interpolation on covered points, total density within tolerance and a partition round trip by global ID.
+
+### 18.4 Problem types, assignments and solver input {#desktop-problems}
+
+#### 18.4.1 Problem type packages and analysis stages **XL**
+
+- **State today.** `operations.catalogue` derives forms from mesh functions. A simulation needs a separate description of physics, unknowns, conditions and output requests.
+- **Steps.**
+  - **18.4.1.1** Define a versioned problem type schema for supported dimensions, degrees of freedom, element families, units, defaults, dependencies and validation rules. Separate descriptive data from installed executable adapters.
+  - **18.4.1.2** Generate a problem tree and forms using the widgets in `ui/op_dialog.py`. Start with linear elasticity and steady heat conduction, then add transient, modal, flow and coupled stages.
+  - **18.4.1.3** Specify initial conditions, time increments, convergence settings, restart sources, field exchanges and output frequencies per stage. Include templates and context help.
+- **Done when.** Load a two-stage thermal expansion study, inspect the temperature handoff and reject mismatched time units or an unsupported element before writing files.
+
+#### 18.4.2 Materials, sections and coordinate frames **L**
+
+- **State today.** `Document.mesh` exposes cell blocks, regions and data arrays. The panel shows block counts and has no assignment editor.
+- **Steps.**
+  - **18.4.2.1** Create searchable, versioned material libraries with dimensional checks, provenance, orthotropic axes, temperature-dependent tables and curve plots. Copy the chosen values into each case.
+  - **18.4.2.2** Assign solids, beam profiles, shell thickness, offsets, laminate stacks and local frames to parts or regions. Preview section orientation and thickness on the mesh.
+  - **18.4.2.3** Audit uncovered elements, conflicting assignments, duplicate property IDs and changes to shared definitions. Offer bulk edit and an explicit override order.
+- **Done when.** Rotate a rectangular beam section through 90 degrees. Its displayed strong axis and exported frame rotate together. Changing the library leaves an archived study intact.
+
+#### 18.4.3 Boundary conditions, loads and time functions **L**
+
+- **State today.** `Session.select` stores geometry picks and `edit_regions` can edit sets. Neither supplies a typed condition attached to a selection across stages.
+- **Steps.**
+  - **18.4.3.1** Bind named geometry or mesh regions to prescribed displacements, forces, pressure, gravity, temperature, flux, convection, velocity and outlet conditions as supported by each problem type.
+  - **18.4.3.2** Show arrows, constrained axes, local frames and sign conventions. Distinguish total force from traction and integrate the resultant on selected facets.
+  - **18.4.3.3** Provide ramp, piecewise table, periodic and imported history editors with interpolation, extrapolation and unit rules. Preview activation and deactivation on a stage timeline.
+- **Done when.** Apply uniform pressure to a known area, reverse the normals and refine the mesh. The resultant changes sign on reversal and retains magnitude on refinement. A conflicting prescribed value identifies both assignments.
+
+#### 18.4.4 Interfaces, constraints and region ownership **L**
+
+- **State today.** `cad.faces_submesh` extracts selected faces. The [interface operations](./region_adjacency.md) detect candidate pairs and adjacency on one snapshot.
+- **Steps.**
+  - **18.4.4.1** Author shared topology, ties, periodic pairs, rigid links and multipoint constraints. For contact, prepare master and secondary surfaces and solver settings only.
+  - **18.4.4.2** Preview gap, overlap, opposing normals, unmatched area, pairing tolerance, transform and interpolation weights. Gate nonconforming mortar transfer on [§15.11](#mortar-interface).
+  - **18.4.4.3** Check for circular dependencies, duplicate dependent degrees of freedom, orphan references and lost region membership after a topology edit.
+- **Done when.** Pair two translated square faces with permuted node ordering. A missing corner is highlighted and prevents a one-to-one export. Removing a dependency cycle clears the corresponding diagnostic.
+
+#### 18.4.5 Case validation and solver-specific writers **XL**
+
+- **State today.** `Session.save` writes a mesh. `export_pipeline` describes mesh operations. A complete case can also require materials, controls, boundary records and several companion files.
+- **Steps.**
+  - **18.4.5.1** Create a preflight panel with blocking errors, warnings, affected IDs and links to the responsible form. Check units, element compatibility, group coverage, disconnected bodies, quality and missing supports.
+  - **18.4.5.2** Start with one Kratos structural adapter using [MDPA](./formats/mdpa.md) and companion settings. Define mappings for IDs, order, local axes and result names. Evaluate CalculiX and [OpenFOAM](./formats/openfoam.md) as independent follow-ups.
+  - **18.4.5.3** Preview a staged directory and diff against the previous export. Emit an input manifest and loss report, preserve user files and require explicit resolution of unsupported semantics.
+- **Done when.** Export the cantilever twice with stable IDs and compare parsed decks. An independent input reader verifies loads and properties. A missing required set prevents publication of a partial case.
+
+### 18.5 Solver execution, studies and automation {#desktop-execution}
+
+#### 18.5.1 Local run manager **L**
+
+- **State today.** `MainWindow.run_command` and `Session.cancel` coordinate a single background command. Solver processes need independent lifetimes and outputs.
+- **Steps.**
+  - **18.5.1.1** Define named executable profiles with version checks, working directory, environment choices, thread and process limits. Preview the argument list and require an explicit Run action.
+  - **18.5.1.2** Give each run an immutable input snapshot and a fresh output directory. Queue jobs, stream stdout and stderr separately, report progress and cancel the selected job.
+  - **18.5.1.3** Track queued, running, failed, cancelled and complete states across restarts. Validate expected outputs before offering Open results, even on a zero exit code.
+- **Done when.** A test executable emits progress then exits successfully without its final file. Mark the run incomplete. Cancelling a second job leaves the first log and other projects intact.
+
+#### 18.5.2 Convergence and live results **M**
+
+- **State today.** `TimeBar` navigates a loaded series. `PlotDock` draws probes. Neither associates solver steps with residuals or files still being written.
+- **Steps.**
+  - **18.5.2.1** Parse adapter-specific iterations, residuals, nonlinear tolerances, time steps, cutbacks, warnings and resource usage. Retain the source log line for each point.
+  - **18.5.2.2** Watch completed output frames, detect truncation or restart and offer follow-latest or a pinned frame. Keep the last complete frame visible during writes.
+  - **18.5.2.3** Distinguish process completion, solver-reported convergence and engineering acceptance. Show unknown status when a solver supplies no evidence.
+- **Done when.** Replay a log with repeated iteration numbers, a restart and a half-written frame. Histories remain segmented and navigation never exposes a partial time step.
+
+#### 18.5.3 Remote and scheduled jobs **XL**
+
+- **State today.** `Session.open` accepts a path and the worker pool is local. Dataset access alone does not provide submission, cancellation or retrieval.
+- **Steps.**
+  - **18.5.3.1** Add opt-in profiles for remote working directories, scheduler queues, wall time, memory, MPI ranks and staging rules. Use platform-managed authentication outside project files.
+  - **18.5.3.2** Implement one scheduler adapter with an explicit submission preview, checksum-based transfers, stored scheduler ID, reconnect, cancellation and selective result retrieval.
+  - **18.5.3.3** Reconcile remote and local state after disconnects. Fetch small histories first and defer full fields until requested. Treat an unreachable scheduler as unknown.
+- **Done when.** A simulated scheduler accepts a job just before disconnect. Reopening the study recovers the same job without resubmission, resumes a partial download and verifies its checksum.
+
+#### 18.5.4 Parameter studies and mesh convergence **L**
+
+- **State today.** `Session.run_macro` replays Python. It provides no study matrix or persistent comparison of linked runs.
+- **Steps.**
+  - **18.5.4.1** Promote geometry dimensions, mesh sizes, material data, loads and solver tolerances to typed parameters with bounds, units and dependencies. Preview combinations and cost before dispatch.
+  - **18.5.4.2** Generate a design table, cap parallelism, reuse matching preparation outputs and retry failed rows independently. Keep solver and mesh changes distinguishable.
+  - **18.5.4.3** Compare response curves, envelopes and sensitivity. Offer observed order and Richardson or grid convergence estimates only when refinement ratios, monotonicity and comparable quantities support them.
+- **Done when.** Run three refinements of a synthetic response with known second-order error. Recover order two, withhold an estimate on oscillatory data and rerun only the failed row.
+
+#### 18.5.5 Automation and extensibility **L**
+
+- **State today.** `Session.save_macro`, `operations.pipeline_document` and the IPython console cover replay and linear pipelines. They do not expose a reviewed multi-document workflow.
+- **Steps.**
+  - **18.5.5.1** Create an operation queue with editable inputs, branching, dry-run checks and a visible diff of generated Python. Export only compatible single-mesh steps to pipeline JSON and identify the first incompatible step.
+  - **18.5.5.2** Publish a versioned desktop extension contract for panels, commands, problem definitions, solver adapters and report templates. Allow users to disable extensions and start in safe mode.
+  - **18.5.5.3** Expose headless project validation, preparation and reporting with machine-readable diagnostics. Record versions and inputs and require explicit opt-in for executable macros and solver launches.
+- **Done when.** A two-document transfer produces matching results from the UI and headless replay. Pipeline export explains the unsupported dependency. Opening with an absent plugin preserves its settings without executing code.
+
+### 18.6 Results, visualisation and engineering reports {#desktop-results}
+
+#### 18.6.1 Result catalogues and time navigation **L**
+
+- **State today.** `Session.open_series` and `set_step` drive a single series. A case may contain multiple meshes, load cases, frequencies, modes, integration points and restart segments.
+- **Steps.**
+  - **18.6.1.1** Index available result sets, associations, component names, units, extrema, physical times, mesh revisions and missing frames. Group [GiD postprocess files](./formats/gid.md) with their companions and support the same browser for VTK and XDMF.
+  - **18.6.1.2** Add first, last, step, loop, ping-pong, physical-time playback, frame skipping and event markers. Treat mode number, phase and frequency as distinct axes.
+  - **18.6.1.3** Offer explicit integration-point inspection, section layers, extrapolation and averaging choices. Preserve discontinuities at material boundaries and label derived nodal values.
+- **Done when.** On an irregular series with a restart and coincident times, select frames unambiguously. Two different stresses on either side of an interface stay distinct with averaging off.
+
+#### 18.6.2 Linked viewports, sections and field rendering **L**
+
+- **State today.** `Scene` draws one renderer and one scalar legend. `ViewState` stores one field and representation per document.
+- **Steps.**
+  - **18.6.2.1** Add two- and four-pane layouts with independent fields, visibility, camera, scale and time. Link each property separately and align by physical time with a displayed mismatch tolerance.
+  - **18.6.2.2** Compose contours, isolines, isosurfaces, vector arrows, principal directions, displaced shape and an undeformed outline. Add beam profiles, shell thickness, particles and optional volume rendering.
+  - **18.6.2.3** Provide interactive planes, slabs, boxes, section caps, thresholds and exploded views. Support categorical, symmetric, logarithmic and shared ranges with defined colours for missing or invalid values.
+- **Done when.** Compare undeformed and exaggerated shapes at the same time. A section through a unit cube gives the expected square, linked cameras stay aligned and display clipping leaves the original field integral unchanged.
+
+#### 18.6.3 Field calculator and engineering quantities **L**
+
+- **State today.** `Document.field_names` lists point and cell fields and `probe.magnitude` handles vector magnitudes. Derived results today require operations or console expressions.
+- **Steps.**
+  - **18.6.3.1** Offer a typed calculator for components, invariants, principal values, von Mises stress, coordinate transforms, gradients, differences and time envelopes. Show units, association and missing-data rules before evaluation.
+  - **18.6.3.2** Add reductions by region, extrema with jump-to-entity, weighted averages, reaction sums, moments, mass flow and heat balance using [field integration](./field_integration.md). Record the integration domain and normal orientation.
+  - **18.6.3.3** Store formulas and dependency revisions. Require an explicit transfer policy for unlike meshes, distinguish actual from displayed deformation and flag division by zero.
+- **Done when.** A uniaxial tensor yields the expected equivalent stress. Opposite faces in a uniform flow cancel. Mixing incompatible units fails with a diagnostic at the offending term.
+
+#### 18.6.4 Inspection tables, probes and scientific plots **L**
+
+- **State today.** `probe_line` samples a straight segment and `PlotDock.refresh` draws current probes. There is no linked table of entities or plot collection.
+- **Steps.**
+  - **18.6.4.1** Add a virtualised table with ID, coordinates, connectivity, material, fields and time. Filter, sort, copy, export CSV and synchronise selections both ways with the viewport.
+  - **18.6.4.2** Sample fixed spatial points, tracked node IDs, paths, circular sections and named regions. Distinguish a missing sample from zero and show interpolation support.
+  - **18.6.4.3** Plot histories, profiles, load-displacement curves, scatter plots, histograms and spectra with unit-aware axes, cursors, annotations and saved recipes. Preserve full resolution in exports.
+- **Done when.** Sample a linear field on a bent path and a moving mesh. Check values against the analytic solution, distinguish material from spatial probes and match exported rows to picked IDs after sorting.
+
+#### 18.6.5 Flow visualisation and transient diagnostics **L**
+
+- **State today.** `Scene._update` colours mapped arrays. It has no persistent vector seed sets, trajectories or transient diagnostic layers.
+- **Steps.**
+  - **18.6.5.1** Seed streamlines from picks, lines, grids, inlet patches or saved selections. Expose vector association, integration direction, step control and stopping reasons.
+  - **18.6.5.2** Integrate pathlines across physical time with explicit temporal interpolation. Stop on missing data, changed topology without a map or exit from the domain.
+  - **18.6.5.3** Combine velocity glyphs, vorticity, available vortex criteria, pressure sections and flow or flux budgets. Track the additional criteria in [§15](#math-on-meshes).
+- **Done when.** Constant velocity gives straight trajectories and solid-body rotation gives circles within the requested tolerance. A gap in time ends a path with a visible reason.
+
+#### 18.6.6 Comparison, animation and deliverables **M**
+
+- **State today.** `MainWindow._screenshot_dialog` saves one PNG. A review needs the scene settings, data selection and numerical evidence behind the picture.
+- **Steps.**
+  - **18.6.6.1** Align baseline and candidate by IDs or an approved transfer. Display side-by-side, overlay, signed or relative difference, coverage and pass bands with explicit zero-reference handling.
+  - **18.6.6.2** Save scenes with cameras, cuts, annotations, legends and time. Export fixed-resolution PNG sequences, optional encoded video, vector plots and a turntable or mode animation with consistent ranges.
+  - **18.6.6.3** Compose HTML and PDF reports from preparation checks, input manifests, convergence evidence, plots, tables and annotated views. Bundle source hashes, units, exceptions and replay settings.
+- **Done when.** Rebuild a report headlessly after moving the study. Frame count, legend limits, extrema, tolerances and source IDs match, and a missing encoder still permits a PNG sequence.
+
+#### 18.6.7 Large models and desktop reliability **L**
+
+- **State today.** `Scene.sync` holds actors for loaded documents, `vtk_adapter.mesh_to_vtk` converts a mesh and `TimeBar` requests steps. No shared memory budget governs all three.
+- **Steps.**
+  - **18.6.7.1** Provide a header-only preview, array selection, on-demand parts, decimated interaction geometry and full-resolution pick mapping. Preserve original IDs through every display proxy.
+  - **18.6.7.2** Bound frame caches and prefetch, cancel superseded reads and reject late results by revision. Instrument load latency, interaction frame time and peak resident memory with reproducible fixtures.
+  - **18.6.7.3** Add diagnostics for Qt, GPU, drivers, optional providers and software rendering. Test installers, high-DPI displays, empty inputs, recovery and headless captures on supported platforms.
+- **Done when.** Scrub a generated 100-frame series under a three-frame cache budget. The last requested step wins, picks match full-resolution IDs and closing the project releases cached grids. Record timing and memory baselines before setting regression limits.
+
+---
+
 ## Non-goals and decisions taken
 
 Recorded so they are not re-proposed as gaps. A decision is reopened when what it rested on has changed, and then it is narrowed here, with the date and the number of the item that took it up; the November 2026 review read each against what has shipped since. It reopened five (surface booleans through a backend, 9.1; decomposed files read without MPI, 2.3.8; the `zarr` and `pmsh` stores in the core, 4.15; an in-place `transform`, 5.14, measured and closed again; vector kernels behind runtime dispatch, 5.15, measured and closed again) and four formats of *Considered, not queued* (2.4.5 to 2.4.8), and left the rest as they stand: the reasons recorded for the native constrained tetrahedralisation, NURBS as an entity kind in `Mesh`, Kokkos device execution, link-time optimisation by default (and, measured later, a profile-guided build), solver-coupled learning, contact mechanics, the copyleft codes and the CAD modeller have not moved.
@@ -1518,11 +1839,15 @@ Open work only; what shipped is in `CHANGELOG.md`.
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
+15. **Native desktop pre- and post-processing ([§18](#desktop-pre-post))** — start with project identity, selection and the cantilever acceptance study. Develop field inspection against recorded results in parallel. Add one validated case writer and local run adapter before expanding the solver catalogue, remote execution or sweeps.
+
 ### Dependency overview
 
 An arrow means the item on the right needs the one on the left. Numbers are this file's.
 
 ```
+18.1 revisions and selections ──► 18.2 geometry ──► 18.3 tagged mesh ──► 18.4 case ──► 18.5 run ──► 18.6 report
+18.1 project and recorded results ──► 18.6 field inspection and plots (independent of a solver installation)
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
@@ -1553,6 +1878,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Math and reduced-order analysis | 15.7 to 15.11 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr` and `mortar_interface` match analytical/VTK references |
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.1 to 17.4 | `intrinsic_delaunay` yields non-negative cotangent Laplacians on degenerate CAD skins; Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates |
+| Desktop engineering study | 18.1 to 18.6 | Reopen the cantilever project, refine one end, rerun externally and trace both tip displacement curves and reaction balances to the correct inputs. |
 | Reach and outreach | 4.1, 4.16, 4.23, 4.24, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index

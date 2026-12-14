@@ -1176,6 +1176,18 @@ def roadmap_map():
             ],
             [],
         ),
+        (
+            "§18 desktop pre/post",
+            [
+                ("projects and selections", "L"),
+                ("geometry preparation", "L"),
+                ("meshing and adaptation", "XL"),
+                ("problem types and decks", "XL"),
+                ("solver runs and studies", "XL"),
+                ("results and reports", "XL"),
+            ],
+            [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)],
+        ),
     ]
     per_row = 4
     col_w = 176
