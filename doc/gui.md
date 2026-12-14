@@ -30,7 +30,7 @@ session.apply("extract_skin", as_new="skin")  # a new document instead
 mio.quality(mesh)                             # anything that is not a Mesh is just returned
 ```
 
-`session.apply(op, ...)` calls `mio.<op>(mesh, ...)`: every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=`; any other result is returned and the document is left alone.
+`session.apply(op, ...)` calls `mio.<op>(mesh, ...)` on the active document (or `document=`): every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=` (and the source document is hidden, since both draw in the same place); any other result is returned and the document is left alone.
 
 Operations, reads, writes and macros run on a worker thread. The core releases the GIL while it works ([threads and the GIL](./architecture.md#threads-and-the-gil)), so the window keeps drawing. A running command cannot be cancelled yet, and the console is disabled until it finishes.
 

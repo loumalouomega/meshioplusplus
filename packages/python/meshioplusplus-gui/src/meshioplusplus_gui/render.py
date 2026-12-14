@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import vtkmodules.vtkInteractionStyle  # noqa: F401
+import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
 from vtkmodules.vtkCommonCore import vtkLookupTable
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
@@ -20,9 +22,6 @@ from vtkmodules.vtkRenderingCore import (
     vtkRenderWindow,
     vtkWindowToImageFilter,
 )
-
-import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
-import vtkmodules.vtkInteractionStyle  # noqa: F401
 
 from meshioplusplus._colormap import COLORMAP_SIZE, colormap_table
 
@@ -63,8 +62,17 @@ class Scene:
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetNumberOfLabels(5)
         self.scalar_bar.SetMaximumWidthInPixels(90)
+        self.scalar_bar.UnconstrainedFontSizeOn()
+        for text in (
+            self.scalar_bar.GetTitleTextProperty(),
+            self.scalar_bar.GetLabelTextProperty(),
+        ):
+            text.SetFontSize(14)
+            text.BoldOff()
+            text.ItalicOff()
+            text.ShadowOff()
         self.scalar_bar.VisibilityOff()
-        self.renderer.AddActor2D(self.scalar_bar)
+        self.renderer.AddViewProp(self.scalar_bar)
         self._entries: dict[str, _Entry] = {}
         self.sync()
 
@@ -79,7 +87,9 @@ class Scene:
             if entry is None:
                 entry = self._entries[name] = _Entry()
                 self.renderer.AddActor(entry.actor)
-            self._update(entry, doc, rebuild=entry.grid is None or entry.kind != doc.view.kind)
+            self._update(
+                entry, doc, rebuild=entry.grid is None or entry.kind != doc.view.kind
+            )
         self._update_scalar_bar()
 
     def on_event(self, event: str, name: Optional[str]) -> None:
@@ -89,7 +99,18 @@ class Scene:
         first = not self._entries
         self.sync()
         if first and self._entries:
-            self.renderer.ResetCamera()
+            self.reset_camera()
+
+    def reset_camera(self) -> None:
+        """Fit everything in view from an isometric direction."""
+        camera = self.renderer.GetActiveCamera()
+        camera.SetPosition(0.0, 0.0, 1.0)
+        camera.SetFocalPoint(0.0, 0.0, 0.0)
+        camera.SetViewUp(0.0, 1.0, 0.0)
+        camera.Azimuth(35.0)
+        camera.Elevation(25.0)
+        camera.OrthogonalizeViewUp()
+        self.renderer.ResetCamera()
 
     def _update(self, entry: _Entry, doc: Document, rebuild: bool) -> None:
         if rebuild:
@@ -105,7 +126,11 @@ class Scene:
         mapper = entry.mapper
         if view.color_by:
             where, field = view.color_by.split(":", 1)
-            data = entry.grid.GetPointData() if where == "point" else entry.grid.GetCellData()
+            data = (
+                entry.grid.GetPointData()
+                if where == "point"
+                else entry.grid.GetCellData()
+            )
             array = data.GetArray(field)
         else:
             array = None
@@ -130,7 +155,11 @@ class Scene:
     def _update_scalar_bar(self) -> None:
         doc = self.session.document()
         entry = self._entries.get(doc.name) if doc is not None else None
-        if entry is None or not doc.view.color_by or not entry.mapper.GetScalarVisibility():
+        if (
+            entry is None
+            or not doc.view.color_by
+            or not entry.mapper.GetScalarVisibility()
+        ):
             self.scalar_bar.VisibilityOff()
             return
         self.scalar_bar.SetLookupTable(entry.mapper.GetLookupTable())
@@ -153,7 +182,7 @@ def screenshot(session: Session, path: str, size=(1200, 900)) -> None:
     window.SetOffScreenRendering(1)
     window.AddRenderer(scene.renderer)
     window.SetSize(*size)
-    scene.renderer.ResetCamera()
+    scene.reset_camera()
     window.Render()
     grab = vtkWindowToImageFilter()
     grab.SetInput(window)

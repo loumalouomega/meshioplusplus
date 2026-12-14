@@ -10,6 +10,6 @@ Qt or VTK:
 * :mod:`.ui` -- the Qt window, the VTK viewport and the IPython console.
 """
 
-from .session import Document, Session, ViewState, macro_dirs, find_macros
+from .session import Document, Session, ViewState, find_macros, macro_dirs
 
 __all__ = ["Document", "Session", "ViewState", "macro_dirs", "find_macros"]

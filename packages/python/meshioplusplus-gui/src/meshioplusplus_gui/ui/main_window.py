@@ -98,7 +98,9 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         self.field_box = QComboBox()
         self.field_box.currentTextChanged.connect(
-            lambda text: self._set_view(color_by=None if text in ("", "(solid)") else text)
+            lambda text: self._set_view(
+                color_by=None if text in ("", "(solid)") else text
+            )
         )
         self.kind_box = QComboBox()
         self.kind_box.addItems(["volume", "surface"])
@@ -132,15 +134,28 @@ class MainWindow(QMainWindow):
         action(file_menu, "Save &as...", self._save_dialog, QKeySequence.SaveAs)
         action(file_menu, "Save &screenshot...", self._screenshot_dialog)
         file_menu.addSeparator()
-        action(file_menu, "&Close document", lambda: self.run_command("session.close()"))
+        action(
+            file_menu, "&Close document", lambda: self.run_command("session.close()")
+        )
         action(file_menu, "&Quit", self.close, QKeySequence.Quit)
 
         edit_menu = self.menuBar().addMenu("&Edit")
-        action(edit_menu, "&Undo", lambda: self.run_command("session.undo()"), QKeySequence.Undo)
+        action(
+            edit_menu,
+            "&Undo",
+            lambda: self.run_command("session.undo()"),
+            QKeySequence.Undo,
+        )
 
         ops_menu = self.menuBar().addMenu("&Operations")
         for op in ("clean", "extract_surface", "extract_skin", "flip_normals"):
-            action(ops_menu, op, lambda _=False, op=op: self.run_command(call_text("session", "apply", op), True))
+            action(
+                ops_menu,
+                op,
+                lambda _=False, op=op: self.run_command(
+                    call_text("session", "apply", op), True
+                ),
+            )
         ops_menu.addSeparator()
         action(ops_menu, "Run operation...", self._operation_dialog, "Ctrl+R")
 
@@ -155,10 +170,18 @@ class MainWindow(QMainWindow):
         for name, path in find_macros().items():
             act = self.macro_menu.addAction(name)
             act.setToolTip(str(path))
-            act.triggered.connect(lambda _=False, n=name: self.run_command(call_text("session", "run_macro", n), True))
+            act.triggered.connect(
+                lambda _=False, n=name: self.run_command(
+                    call_text("session", "run_macro", n), True
+                )
+            )
         self.macro_menu.addSeparator()
-        self.macro_menu.addAction("Run file...").triggered.connect(self._run_macro_dialog)
-        self.macro_menu.addAction("Save session as macro...").triggered.connect(self._save_macro_dialog)
+        self.macro_menu.addAction("Run file...").triggered.connect(
+            self._run_macro_dialog
+        )
+        self.macro_menu.addAction("Save session as macro...").triggered.connect(
+            self._save_macro_dialog
+        )
 
     # -- commands -----------------------------------------------------------------
     def run_command(self, code: str, background: bool = False) -> None:
@@ -190,7 +213,9 @@ class MainWindow(QMainWindow):
             self._report(code, exc)
 
     def _report(self, code, exc):
-        QMessageBox.critical(self, "Command failed", f"{code}\n\n{type(exc).__name__}: {exc}")
+        QMessageBox.critical(
+            self, "Command failed", f"{code}\n\n{type(exc).__name__}: {exc}"
+        )
 
     def _set_view(self, **changes):
         if getattr(self, "_refreshing", False) or self.session.document() is None:
@@ -201,10 +226,20 @@ class MainWindow(QMainWindow):
     def _on_event(self, event, name):
         self.scene.on_event(event, name)
         self._refresh_panel()
-        self.vtk_widget.GetRenderWindow().Render()
+        self._render()
+
+    def _render(self):
+        # Rendering a QVTK widget that was never shown has no native window to
+        # draw into (a crash on X11); its paint event draws it once it is shown.
+        if self.vtk_widget.isVisible():
+            self.vtk_widget.GetRenderWindow().Render()
 
     def _on_doc_selected(self, name):
-        if name and not getattr(self, "_refreshing", False) and name != self.session.active:
+        if (
+            name
+            and not getattr(self, "_refreshing", False)
+            and name != self.session.active
+        ):
             self.run_command(call_text("session", "activate", name))
 
     def _refresh_panel(self):
@@ -227,8 +262,8 @@ class MainWindow(QMainWindow):
             self._refreshing = False
 
     def _reset_camera(self):
-        self.scene.renderer.ResetCamera()
-        self.vtk_widget.GetRenderWindow().Render()
+        self.scene.reset_camera()
+        self._render()
 
     # -- dialogs --------------------------------------------------------------------
     def _open_dialog(self):
@@ -242,7 +277,9 @@ class MainWindow(QMainWindow):
             self.run_command(call_text("session", "save", path), True)
 
     def _screenshot_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save screenshot", filter="PNG (*.png)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save screenshot", filter="PNG (*.png)"
+        )
         if path:
             from vtkmodules.vtkIOImage import vtkPNGWriter
             from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
@@ -269,9 +306,13 @@ class MainWindow(QMainWindow):
             args = [ast.literal_eval(a) for a in call.args]
             kwargs = {k.arg: ast.literal_eval(k.value) for k in call.keywords}
         except (SyntaxError, ValueError) as exc:
-            QMessageBox.warning(self, "Run operation", f"Arguments must be Python literals: {exc}")
+            QMessageBox.warning(
+                self, "Run operation", f"Arguments must be Python literals: {exc}"
+            )
             return
-        self.run_command(call_text("session", "apply", name.strip(), *args, **kwargs), True)
+        self.run_command(
+            call_text("session", "apply", name.strip(), *args, **kwargs), True
+        )
 
     def _run_macro_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Run macro", filter="Python (*.py)")
@@ -279,7 +320,9 @@ class MainWindow(QMainWindow):
             self.run_command(call_text("session", "run_macro", path), True)
 
     def _save_macro_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save session as macro", filter="Python (*.py)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save session as macro", filter="Python (*.py)"
+        )
         if path:
             self.session.save_macro(path)
 

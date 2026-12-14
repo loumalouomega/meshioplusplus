@@ -89,7 +89,7 @@ def find_macros() -> dict[str, Path]:
     return found
 
 
-def call_text(target: str, method: str, *args, **kwargs) -> str:
+def call_text(target: str, method: str, /, *args, **kwargs) -> str:
     """The Python text of ``target.method(*args, **kwargs)``, from ``repr``s."""
     parts = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()]
     return f"{target}.{method}({', '.join(parts)})"
@@ -113,7 +113,7 @@ class Session:
         self._depth = 0
         self._lock = threading.RLock()
         self.namespace = namespace if namespace is not None else {}
-        self.namespace.update({"session": self, "mio": mio, "np": np})
+        self.namespace.update({"session": self, "mio": mio, "np": np, "mesh": None})
 
     def bind_namespace(self, namespace: dict) -> None:
         """Run commands in ``namespace`` from now on (the console's ``user_ns``),
@@ -157,12 +157,13 @@ class Session:
         """If code rebound ``mesh`` to another ``Mesh``, make it the active
         document's mesh (undoable), so ``mesh = mio.clean(mesh)`` just works."""
         current = self.namespace.get("mesh")
-        doc = self.document()
-        if isinstance(current, mio.Mesh) and (doc is None or current is not doc.mesh):
-            if doc is None:
-                self.add(current)
-            else:
-                self.set_mesh(current)
+        if not isinstance(current, mio.Mesh):
+            return
+        doc = self.documents.get(self.active) if self.active is not None else None
+        if doc is None:
+            self.add(current)
+        elif current is not doc.mesh:
+            self._replace(doc, current)
 
     def record(self, code: str) -> None:
         """Append already-executed code to the log (the console's hook uses it)."""
@@ -218,6 +219,8 @@ class Session:
         self._emit("active", name)
 
     def _require(self, name: Optional[str]) -> Document:
+        # A macro line may have rebound ``mesh`` before calling a command.
+        self.adopt_namespace_mesh()
         doc = self.document(name)
         if doc is None:
             raise RuntimeError("no document is open")
@@ -226,7 +229,9 @@ class Session:
     # -- operations -----------------------------------------------------------
     def set_mesh(self, mesh, name: Optional[str] = None) -> None:
         """Replace a document's mesh, keeping the old one for :meth:`undo`."""
-        doc = self._require(name)
+        self._replace(self._require(name), mesh)
+
+    def _replace(self, doc: Document, mesh) -> None:
         doc.undo.append(doc.mesh)
         del doc.undo[:-UNDO_DEPTH]
         doc.mesh = mesh
@@ -234,20 +239,33 @@ class Session:
             doc.view.color_by = None
         self._emit("changed", doc.name)
 
-    def apply(self, operation: str, *args, name: Optional[str] = None, as_new=None, **kwargs):
-        """Run ``mio.<operation>(mesh, *args, **kwargs)`` on a document.
+    def apply(
+        self,
+        operation: str,
+        /,
+        *args,
+        document: Optional[str] = None,
+        as_new: Optional[str] = None,
+        **kwargs,
+    ):
+        """Run ``mio.<operation>(mesh, *args, **kwargs)`` on a document (the
+        active one, or ``document``).
 
         A returned mesh replaces the document's (undoable), or becomes a new
-        document named ``as_new``. Anything else (a report, a number) is
+        document named ``as_new`` (and the source is hidden). ``document`` and ``as_new`` are the only
+        keywords not passed to the operation. Anything else (a report, a number) is
         returned unchanged and the document is untouched.
         """
-        doc = self._require(name)
+        doc = self._require(document)
         func = getattr(mio, operation, None)
         if func is None or not callable(func):
             raise AttributeError(f"meshioplusplus has no operation {operation!r}")
         result = func(doc.mesh, *args, **kwargs)
         if isinstance(result, mio.Mesh):
             if as_new:
+                # The new document is drawn where its source is: hide the source.
+                doc.view.visible = False
+                self._emit("view", doc.name)
                 self.add(result, as_new)
             else:
                 self.set_mesh(result, doc.name)
@@ -268,8 +286,14 @@ class Session:
         for key, value in changes.items():
             if not hasattr(doc.view, key):
                 raise TypeError(f"unknown view setting {key!r}")
-            if key == "color_by" and value is not None and value not in doc.field_names():
-                raise ValueError(f"{doc.name!r} has no field {value!r} (have {doc.field_names()})")
+            if (
+                key == "color_by"
+                and value is not None
+                and value not in doc.field_names()
+            ):
+                raise ValueError(
+                    f"{doc.name!r} has no field {value!r} (have {doc.field_names()})"
+                )
             if key == "kind" and value not in ("volume", "surface"):
                 raise ValueError("kind must be 'volume' or 'surface'")
             setattr(doc.view, key, value)
@@ -285,7 +309,9 @@ class Session:
         if not path.is_file():
             macros = find_macros()
             if path_or_name not in macros:
-                raise FileNotFoundError(f"no macro file or named macro {path_or_name!r}")
+                raise FileNotFoundError(
+                    f"no macro file or named macro {path_or_name!r}"
+                )
             path = macros[path_or_name]
         self.execute(path.read_text(encoding="utf-8"), record=False)
 
@@ -297,10 +323,16 @@ class Session:
         try:
             status = main([str(a) for a in argv])
         except SystemExit as exc:
-            status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+            status = (
+                exc.code
+                if isinstance(exc.code, int)
+                else (0 if exc.code is None else 1)
+            )
         return int(status or 0)
 
     def save_macro(self, path: str) -> None:
         """Write the command log as a macro that replays this session."""
         body = "\n".join(self.log)
-        Path(path).write_text(_MACRO_HEADER + "\n" + body + ("\n" if body else ""), encoding="utf-8")
+        Path(path).write_text(
+            _MACRO_HEADER + "\n" + body + ("\n" if body else ""), encoding="utf-8"
+        )

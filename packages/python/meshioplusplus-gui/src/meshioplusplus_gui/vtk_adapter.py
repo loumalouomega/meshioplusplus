@@ -21,15 +21,18 @@ from __future__ import annotations
 
 import numpy as np
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
-from vtkmodules.vtkCommonCore import vtkIdTypeArray
+from vtkmodules.vtkCommonCore import vtkIdTypeArray, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkUnstructuredGrid
-from vtkmodules.vtkCommonCore import vtkPoints
 
 import meshioplusplus as mio
 from meshioplusplus._ragged import csr_of
 from meshioplusplus._vtk_common import meshio_to_vtk_order, meshio_to_vtk_type
 
-_ID = np.dtype(np.int64) if vtkIdTypeArray().GetDataTypeSize() == 8 else np.dtype(np.int32)
+_ID = (
+    np.dtype(np.int64)
+    if vtkIdTypeArray().GetDataTypeSize() == 8
+    else np.dtype(np.int32)
+)
 
 #: Data name used for the global (block-major) index of the source cell.
 PARENT_CELL = "surface:parent_cell"
@@ -77,7 +80,9 @@ def _block_rows(block):
     data = np.asarray(block.data)
     if data.ndim != 2:
         rows = [np.asarray(r) for r in block.data]
-        return np.concatenate(rows) if rows else np.zeros(0, _ID), np.array([len(r) for r in rows])
+        return np.concatenate(rows) if rows else np.zeros(0, _ID), np.array(
+            [len(r) for r in rows]
+        )
     perm = meshio_to_vtk_order(block.type)
     if perm is not None:
         data = data[:, perm]
@@ -101,9 +106,14 @@ def _cells(mesh, grid):
     offsets = np.zeros(sum(len(s) for s in sizes) + 1, dtype=_ID)
     np.cumsum(np.concatenate(sizes), out=offsets[1:])
     cell_array = vtkCellArray()
-    cell_array.SetData(numpy_to_vtkIdTypeArray(offsets, deep=False), numpy_to_vtkIdTypeArray(conn, deep=False))
+    cell_array.SetData(
+        numpy_to_vtkIdTypeArray(offsets, deep=False),
+        numpy_to_vtkIdTypeArray(conn, deep=False),
+    )
     cell_types = np.concatenate(types)
-    grid.SetCells(numpy_to_vtk(cell_types, deep=False, array_type=3), cell_array)  # 3 == VTK_UNSIGNED_CHAR
+    grid.SetCells(
+        numpy_to_vtk(cell_types, deep=False, array_type=3), cell_array
+    )  # 3 == VTK_UNSIGNED_CHAR
 
 
 def _data_array(name, values):
@@ -142,7 +152,9 @@ def mesh_to_vtk(mesh, kind: str = "volume") -> vtkUnstructuredGrid:
         if len(blocks) != len(mesh.cells):
             continue
         parts = [np.asarray(b) for b in blocks]
-        array = _data_array(name, parts[0] if len(parts) == 1 else np.concatenate(parts))
+        array = _data_array(
+            name, parts[0] if len(parts) == 1 else np.concatenate(parts)
+        )
         if array is not None:
             grid.GetCellData().AddArray(array)
     return grid

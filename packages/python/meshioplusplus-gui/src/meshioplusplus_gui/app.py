@@ -14,10 +14,27 @@ def build_parser() -> argparse.ArgumentParser:
         description="meshio++ desktop GUI: a VTK viewport and an IPython console over the meshio++ Python API.",
     )
     parser.add_argument("files", nargs="*", help="meshes to open")
-    parser.add_argument("--macro", action="append", default=[], help="run a macro file or name after opening (repeatable)")
-    parser.add_argument("--headless", action="store_true", help="run the files and macros without a window, then exit")
-    parser.add_argument("--screenshot", metavar="PNG", help="with --headless: render the result off screen to a PNG")
-    parser.add_argument("--save-log", metavar="PY", help="with --headless: write the session log as a macro")
+    parser.add_argument(
+        "--macro",
+        action="append",
+        default=[],
+        help="run a macro file or name after opening (repeatable)",
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="run the files and macros without a window, then exit",
+    )
+    parser.add_argument(
+        "--screenshot",
+        metavar="PNG",
+        help="with --headless: render the result off screen to a PNG",
+    )
+    parser.add_argument(
+        "--save-log",
+        metavar="PY",
+        help="with --headless: write the session log as a macro",
+    )
     return parser
 
 
