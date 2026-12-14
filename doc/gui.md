@@ -182,6 +182,8 @@ The main window exposes the headless Tier 18 engines through five additional tog
 - **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
 - **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and provides a filterable/sortable node and element spreadsheet with viewport cell highlighting and CSV export.
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
+- **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).
+
 
 
 

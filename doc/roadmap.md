@@ -1419,20 +1419,7 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ## 19. Desktop GUI interactive studio, multi-solver setup, and visual workflows {#gui-interactive-studio}
 
-Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, and Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`. The remaining items cover richer post-processing presentation, multi-solver export/import, and visual pipeline/AI authoring without adding Qt or VTK dependencies to the core `meshioplusplus` package.
-
-### 19.2 Richer post-processing and presentation {#gui-post-presentation}
-
-Upgrade viewport rendering and post-processing presentation for publication figures, modal dynamics, and CFD/structural field inspection. **M**
-
-- **State today.** `Scene` renders surface/wireframe/points/x-ray with scalar colormaps, edges, axes, grid, and BC glyphs; `flow_vis.py` computes RK4 streamlines and pathlines headlessly.
-- **Reuse.** `Scene` (`render.py`), `flow_vis.py`, `reports.py`, and `vtk_adapter.py`.
-- **Steps.**
-  - **19.2.1 Interactive scalar bar and legend editor.** Add dockable/configurable scalar bar controls with custom titles, units, log-scale toggle, discrete contour bands, out-of-range clamping colours, and tick formatting. **S**
-  - **19.2.2 Vector, tensor, and flow visualization actors.** Add VTK arrow glyphs, symmetric tensor / principal-stress crosses or ellipsoids, and interactive seed-rake placement wired to `flow_vis.py` streamlines and transient pathlines. **M**
-  - **19.2.3 Modal and deformed-shape animation with video export.** Add harmonic phase animation (`cos(ωt)`) for eigenmodes, transient playback with camera-keyframe flythroughs, and MP4/GIF/WebM/PNG-sequence plus turntable export. **M**
-  - **19.2.4 Viewport rendering polish (SSAO, matcaps, high-order tessellation).** Add optional VTK `vtkSSAOPass` ambient occlusion, CAD-style crease/matcap shading, and adjustable subdivision level for quadratic/cubic Lagrange elements (`tetra10`, `hexa20`, `triangle6`). **S**
-- **Done when.** Scalar bars, vector/streamline overlays, harmonic/turntable frame exports, and high-order subdivision toggles are scriptable from `Session` and verified by offscreen render tests.
+Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`, and Phase 2 (`19.2`, retired) added `PresentationDock`, scalar bar editing, vector/tensor/streamline VTK actors, modal/turntable/flythrough GIF/MP4 animation export (`animation.py`), and rendering polish (SSAO, shading presets, high-order subdivision). The remaining items cover multi-solver export/import and visual pipeline/AI authoring without adding Qt or VTK dependencies to the core `meshioplusplus` package.
 
 ### 19.3 Multi-solver pre-processing beyond Kratos {#gui-multi-solver}
 

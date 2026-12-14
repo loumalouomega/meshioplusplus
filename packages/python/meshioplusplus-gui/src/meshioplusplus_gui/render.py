@@ -34,14 +34,45 @@ from .session import Document, Session
 from .vtk_adapter import mesh_to_vtk
 
 
-def lookup_table(name: str) -> vtkLookupTable:
+def lookup_table(
+    name: str,
+    *,
+    n_bands: int = 0,
+    log_scale: bool = False,
+    below_color: Optional[tuple[float, float, float]] = None,
+    above_color: Optional[tuple[float, float, float]] = None,
+) -> vtkLookupTable:
     """A VTK lookup table from meshio++'s named colour map."""
     table = colormap_table(name)
     lut = vtkLookupTable()
-    lut.SetNumberOfTableValues(COLORMAP_SIZE)
-    for i in range(COLORMAP_SIZE):
-        r, g, b = table[3 * i : 3 * i + 3]
+    count = int(n_bands) if int(n_bands) >= 2 else COLORMAP_SIZE
+    lut.SetNumberOfTableValues(count)
+    for i in range(count):
+        src = (
+            i
+            if count == COLORMAP_SIZE
+            else int(round(i * (COLORMAP_SIZE - 1) / max(count - 1, 1)))
+        )
+        r, g, b = table[3 * src : 3 * src + 3]
         lut.SetTableValue(i, r / 255.0, g / 255.0, b / 255.0, 1.0)
+    if log_scale:
+        lut.SetScaleToLog10()
+    if below_color is not None:
+        lut.UseBelowRangeColorOn()
+        lut.SetBelowRangeColor(
+            float(below_color[0]),
+            float(below_color[1]),
+            float(below_color[2]),
+            1.0,
+        )
+    if above_color is not None:
+        lut.UseAboveRangeColorOn()
+        lut.SetAboveRangeColor(
+            float(above_color[0]),
+            float(above_color[1]),
+            float(above_color[2]),
+            1.0,
+        )
     lut.Build()
     return lut
 
@@ -135,6 +166,24 @@ class Scene:
         self._cell_highlight_actor = _Entry._highlight_actor()
         self._cell_highlight_actor.GetProperty().SetColor(1.0, 0.25, 0.2)
         self.renderer.AddActor(self._cell_highlight_actor)
+        self._scalar_bar_cfg: dict = {
+            "title": None,
+            "unit": "",
+            "log_scale": False,
+            "n_bands": 0,
+            "below_color": None,
+            "above_color": None,
+            "label_format": "%-#6.3g",
+            "n_labels": 5,
+            "orientation": "vertical",
+            "visible": None,
+        }
+        self._ssao_enabled: bool = False
+        self._shading_preset: str = "default"
+        self._subdivision_level: int = 0
+        self._vector_actor: Optional[vtkActor] = None
+        self._tensor_actors: list[vtkActor] = []
+        self._streamline_actor: Optional[vtkActor] = None
         self.sync()
 
     # -- updates --------------------------------------------------------------
@@ -182,7 +231,7 @@ class Scene:
             entry.grid = mesh_to_vtk(doc.mesh, kind=doc.view.kind)
             entry.kind = doc.view.kind
             entry.mesh = doc.mesh
-            entry.mapper.SetInputData(entry.grid)
+            self._bind_entry_grid(entry)
             entry.edges_mesh = cad.edge_overlay(doc.mesh)
             entry.edges_grid = (
                 None if entry.edges_mesh is None else mesh_to_vtk(entry.edges_mesh)
@@ -196,6 +245,7 @@ class Scene:
         prop.SetColor(0.28, 0.61, 0.95)
         prop.SetOpacity(view.opacity)
         prop.SetPointSize(4)
+        self._apply_shading_to_property(prop)
         if view.representation == "wireframe":
             prop.SetRepresentationToWireframe()
         elif view.representation == "points":
@@ -225,14 +275,25 @@ class Scene:
         else:
             mapper.SetScalarModeToUseCellFieldData()
         mapper.SelectColorArray(field)
-        lut = lookup_table(view.cmap)
+        cfg = self._scalar_bar_cfg
+        rng_raw = (
+            array.GetRange(-1)
+            if array.GetNumberOfComponents() > 1
+            else array.GetRange(0)
+        )
+        rng = view.range if view.range is not None else rng_raw
+        use_log = bool(cfg["log_scale"]) and rng[0] > 0.0 and rng[1] > 0.0
+        lut = lookup_table(
+            view.cmap,
+            n_bands=int(cfg["n_bands"]),
+            log_scale=use_log,
+            below_color=cfg["below_color"],
+            above_color=cfg["above_color"],
+        )
         if array.GetNumberOfComponents() > 1:
             lut.SetVectorModeToMagnitude()
-            rng = array.GetRange(-1)
-        else:
-            rng = array.GetRange(0)
         mapper.SetLookupTable(lut)
-        mapper.SetScalarRange(view.range if view.range is not None else rng)
+        mapper.SetScalarRange(rng)
         mapper.ScalarVisibilityOn()
 
     def _update_highlight(self, entry: _Entry, doc: Document) -> None:
@@ -303,16 +364,30 @@ class Scene:
     def _update_scalar_bar(self) -> None:
         doc = self.session.document()
         entry = self._entries.get(doc.name) if doc is not None else None
+        cfg = self._scalar_bar_cfg
         if (
             entry is None
             or not doc.view.visible
             or not doc.view.color_by
             or not entry.mapper.GetScalarVisibility()
+            or cfg["visible"] is False
         ):
             self.scalar_bar.VisibilityOff()
             return
         self.scalar_bar.SetLookupTable(entry.mapper.GetLookupTable())
-        self.scalar_bar.SetTitle(doc.view.color_by.split(":", 1)[1])
+        base_title = (
+            cfg["title"]
+            if cfg["title"] is not None
+            else doc.view.color_by.split(":", 1)[1]
+        )
+        unit = (cfg["unit"] or "").strip()
+        self.scalar_bar.SetTitle(f"{base_title} [{unit}]" if unit else base_title)
+        self.scalar_bar.SetNumberOfLabels(max(2, int(cfg["n_labels"])))
+        self.scalar_bar.SetLabelFormat(str(cfg["label_format"]))
+        if cfg["orientation"] == "horizontal":
+            self.scalar_bar.SetOrientationToHorizontal()
+        else:
+            self.scalar_bar.SetOrientationToVertical()
         self.scalar_bar.VisibilityOn()
 
     def pick_elements(
@@ -911,6 +986,431 @@ class Scene:
             self.renderer.AddViewProp(caption)
             self._measurement_actors.append(caption)
         return len(self._measurement_actors)
+
+    # -- scalar bar editor & rendering polish (19.2.1 / 19.2.4) ---------------
+    def _bind_entry_grid(self, entry: _Entry) -> None:
+        if entry.grid is None:
+            return
+        if self._subdivision_level > 0:
+            surf = vtkDataSetSurfaceFilter()
+            surf.SetInputData(entry.grid)
+            surf.SetNonlinearSubdivisionLevel(self._subdivision_level)
+            surf.Update()
+            entry.mapper.SetInputData(surf.GetOutput())
+        else:
+            entry.mapper.SetInputData(entry.grid)
+
+    def _apply_shading_to_property(self, prop) -> None:
+        preset = self._shading_preset
+        if preset == "clay":
+            prop.SetAmbient(0.25)
+            prop.SetDiffuse(0.85)
+            prop.SetSpecular(0.05)
+            prop.SetSpecularPower(10.0)
+            prop.SetColor(0.82, 0.72, 0.62)
+        elif preset == "cad_crease":
+            prop.SetAmbient(0.18)
+            prop.SetDiffuse(0.75)
+            prop.SetSpecular(0.28)
+            prop.SetSpecularPower(35.0)
+        elif preset == "metallic":
+            prop.SetAmbient(0.12)
+            prop.SetDiffuse(0.55)
+            prop.SetSpecular(0.75)
+            prop.SetSpecularPower(60.0)
+        else:
+            prop.SetAmbient(0.1)
+            prop.SetDiffuse(0.8)
+            prop.SetSpecular(0.15)
+            prop.SetSpecularPower(20.0)
+
+    def scalar_bar_config(self) -> dict:
+        """Return a copy of the current scalar bar / legend configuration."""
+        return dict(self._scalar_bar_cfg)
+
+    def configure_scalar_bar(
+        self,
+        *,
+        title: Optional[str] = None,
+        unit: Optional[str] = None,
+        log_scale: Optional[bool] = None,
+        n_bands: Optional[int] = None,
+        below_color: Optional[tuple[float, float, float]] = None,
+        above_color: Optional[tuple[float, float, float]] = None,
+        label_format: Optional[str] = None,
+        n_labels: Optional[int] = None,
+        orientation: Optional[str] = None,
+        visible: Optional[bool] = None,
+        clear_clamp_colors: bool = False,
+    ) -> dict:
+        """Update scalar bar title, units, log scale, discrete bands, and clamping (19.2.1)."""
+        cfg = self._scalar_bar_cfg
+        if title is not None:
+            cfg["title"] = title if title != "" else None
+        if unit is not None:
+            cfg["unit"] = str(unit)
+        if log_scale is not None:
+            cfg["log_scale"] = bool(log_scale)
+        if n_bands is not None:
+            cfg["n_bands"] = max(0, int(n_bands))
+        if clear_clamp_colors:
+            cfg["below_color"] = None
+            cfg["above_color"] = None
+        if below_color is not None:
+            cfg["below_color"] = tuple(float(v) for v in below_color[:3])
+        if above_color is not None:
+            cfg["above_color"] = tuple(float(v) for v in above_color[:3])
+        if label_format is not None:
+            cfg["label_format"] = str(label_format)
+        if n_labels is not None:
+            cfg["n_labels"] = max(2, int(n_labels))
+        if orientation is not None:
+            if orientation not in ("vertical", "horizontal"):
+                raise ValueError("orientation must be 'vertical' or 'horizontal'")
+            cfg["orientation"] = orientation
+        if visible is not None:
+            cfg["visible"] = bool(visible)
+        self.sync()
+        return dict(cfg)
+
+    def set_ssao(
+        self,
+        enabled: bool,
+        *,
+        radius: float = 0.5,
+        bias: float = 0.01,
+        kernel_size: int = 64,
+    ) -> bool:
+        """Toggle screen-space ambient occlusion (``vtkSSAOPass``) on the renderer (19.2.4)."""
+        self._ssao_enabled = bool(enabled)
+        if not self._ssao_enabled:
+            self.renderer.SetPass(None)
+            return False
+        try:
+            from vtkmodules.vtkRenderingOpenGL2 import (
+                vtkRenderStepsPass,
+                vtkSSAOPass,
+            )
+
+            basic = vtkRenderStepsPass()
+            ssao = vtkSSAOPass()
+            ssao.SetRadius(float(radius))
+            ssao.SetBias(float(bias))
+            ssao.SetKernelSize(max(8, int(kernel_size)))
+            ssao.BlurOn()
+            ssao.SetDelegatePass(basic)
+            self.renderer.SetPass(ssao)
+            return True
+        except Exception:
+            self._ssao_enabled = False
+            self.renderer.SetPass(None)
+            return False
+
+    def set_shading_preset(self, preset: str) -> str:
+        """Select a shading preset: ``default``, ``cad_crease``, ``clay``, or ``metallic`` (19.2.4)."""
+        if preset not in ("default", "cad_crease", "clay", "metallic"):
+            raise ValueError(
+                "preset must be 'default', 'cad_crease', 'clay', or 'metallic'"
+            )
+        self._shading_preset = preset
+        self.sync()
+        return preset
+
+    def set_nonlinear_subdivision(self, level: int) -> int:
+        """Set high-order Lagrange subdivision level (0–4) for smooth curved rendering (19.2.4)."""
+        self._subdivision_level = max(0, min(4, int(level)))
+        for entry in self._entries.values():
+            self._bind_entry_grid(entry)
+        return self._subdivision_level
+
+    # -- vector, tensor & streamline visualization actors (19.2.2) ------------
+    def clear_vector_glyphs(self) -> None:
+        if self._vector_actor is not None:
+            self.renderer.RemoveActor(self._vector_actor)
+            self._vector_actor = None
+
+    def set_vector_glyphs(
+        self,
+        field_name: str,
+        *,
+        scale: float = 1.0,
+        max_points: int = 500,
+        color_by_magnitude: bool = True,
+        document: Optional[str] = None,
+    ) -> int:
+        """Render 3D arrow glyphs for a point or cell vector field (19.2.2)."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkFloatArray, vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkPolyData
+        from vtkmodules.vtkFiltersCore import vtkGlyph3D
+        from vtkmodules.vtkFiltersSources import vtkArrowSource
+
+        self.clear_vector_glyphs()
+        doc = self.session.document(document)
+        if doc is None:
+            return 0
+        mesh = doc.mesh
+        pts = np.asarray(mesh.points, dtype=float)
+        if pts.shape[1] < 3:
+            pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+
+        if field_name in mesh.point_data:
+            vecs = np.asarray(mesh.point_data[field_name], dtype=float)
+            coords = pts
+        elif field_name in mesh.cell_data:
+            vecs = np.concatenate(
+                [np.asarray(b, dtype=float) for b in mesh.cell_data[field_name]]
+            )
+            centers = []
+            for blk in mesh.cells:
+                data = np.asarray(blk.data, dtype=np.int64)
+                centers.append(pts[data].mean(axis=1))
+            coords = np.vstack(centers) if centers else np.zeros((0, 3))
+        else:
+            raise KeyError(f"vector field {field_name!r} not found")
+
+        if vecs.ndim != 2 or vecs.shape[1] < 2:
+            raise ValueError(f"field {field_name!r} is not a vector array")
+        if vecs.shape[1] == 2:
+            vecs = np.hstack([vecs, np.zeros((len(vecs), 1))])
+        vecs = vecs[:, :3]
+
+        n = len(coords)
+        if n == 0:
+            return 0
+        stride = max(1, n // max(1, int(max_points)))
+        idx = np.arange(0, n, stride)
+        coords_s = coords[idx]
+        vecs_s = vecs[idx]
+        mags = np.linalg.norm(vecs_s, axis=1)
+        max_mag = float(mags.max()) if len(mags) else 1.0
+        diag = float(np.linalg.norm(pts.max(0) - pts.min(0))) if len(pts) else 1.0
+        eff_scale = float(scale) * max(diag * 0.12, 1e-3) / max(max_mag, 1e-12)
+
+        vtk_pts = vtkPoints()
+        vtk_vecs = vtkFloatArray()
+        vtk_vecs.SetNumberOfComponents(3)
+        vtk_mags = vtkFloatArray()
+        vtk_mags.SetName("magnitude")
+        for c, v, m in zip(coords_s, vecs_s, mags):
+            vtk_pts.InsertNextPoint(float(c[0]), float(c[1]), float(c[2]))
+            vtk_vecs.InsertNextTuple3(float(v[0]), float(v[1]), float(v[2]))
+            vtk_mags.InsertNextValue(float(m))
+
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.GetPointData().SetVectors(vtk_vecs)
+        poly.GetPointData().SetScalars(vtk_mags)
+
+        arrow = vtkArrowSource()
+        glyph = vtkGlyph3D()
+        glyph.SetSourceConnection(arrow.GetOutputPort())
+        glyph.SetInputData(poly)
+        glyph.SetVectorModeToUseVector()
+        glyph.SetScaleModeToScaleByVector()
+        glyph.SetScaleFactor(eff_scale)
+        glyph.Update()
+
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(glyph.GetOutputPort())
+        if color_by_magnitude:
+            mapper.SetLookupTable(lookup_table(doc.view.cmap))
+            mapper.SetScalarRange(float(mags.min()), max(float(mags.max()), 1e-12))
+            mapper.ScalarVisibilityOn()
+        else:
+            mapper.ScalarVisibilityOff()
+
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        self.renderer.AddActor(actor)
+        self._vector_actor = actor
+        return len(idx)
+
+    def clear_tensor_glyphs(self) -> None:
+        for actor in self._tensor_actors:
+            self.renderer.RemoveActor(actor)
+        self._tensor_actors.clear()
+
+    def set_tensor_glyphs(
+        self,
+        field_name: str,
+        *,
+        scale: float = 1.0,
+        max_points: int = 250,
+        mode: str = "crosses",
+        document: Optional[str] = None,
+    ) -> int:
+        """Render principal-stress crosses or scaled ellipsoids for a symmetric tensor field (19.2.2)."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkLine, vtkPolyData
+
+        if mode not in ("crosses", "ellipsoids"):
+            raise ValueError("mode must be 'crosses' or 'ellipsoids'")
+        self.clear_tensor_glyphs()
+        doc = self.session.document(document)
+        if doc is None:
+            return 0
+        mesh = doc.mesh
+        pts = np.asarray(mesh.points, dtype=float)
+        if pts.shape[1] < 3:
+            pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+
+        if field_name in mesh.point_data:
+            raw = np.asarray(mesh.point_data[field_name], dtype=float)
+            coords = pts
+        elif field_name in mesh.cell_data:
+            raw = np.concatenate(
+                [np.asarray(b, dtype=float) for b in mesh.cell_data[field_name]]
+            )
+            centers = [
+                pts[np.asarray(blk.data, dtype=np.int64)].mean(axis=1)
+                for blk in mesh.cells
+            ]
+            coords = np.vstack(centers) if centers else np.zeros((0, 3))
+        else:
+            raise KeyError(f"tensor field {field_name!r} not found")
+
+        n = len(coords)
+        if n == 0:
+            return 0
+        if raw.ndim == 3 and raw.shape[1:] == (3, 3):
+            mats = raw
+        elif raw.ndim == 2 and raw.shape[1] == 9:
+            mats = raw.reshape(n, 3, 3)
+        elif raw.ndim == 2 and raw.shape[1] == 6:
+            mats = np.zeros((n, 3, 3), dtype=float)
+            mats[:, 0, 0] = raw[:, 0]
+            mats[:, 1, 1] = raw[:, 1]
+            mats[:, 2, 2] = raw[:, 2]
+            mats[:, 0, 1] = mats[:, 1, 0] = raw[:, 3]
+            mats[:, 1, 2] = mats[:, 2, 1] = raw[:, 4]
+            mats[:, 0, 2] = mats[:, 2, 0] = raw[:, 5]
+        else:
+            raise ValueError(
+                f"tensor field {field_name!r} must have shape (N,6), (N,9), or (N,3,3)"
+            )
+
+        stride = max(1, n // max(1, int(max_points)))
+        idx = np.arange(0, n, stride)
+        diag = float(np.linalg.norm(pts.max(0) - pts.min(0))) if len(pts) else 1.0
+        evals_all, evecs_all = np.linalg.eigh(
+            0.5 * (mats[idx] + np.swapaxes(mats[idx], 1, 2))
+        )
+        max_ev = float(np.abs(evals_all).max()) if len(evals_all) else 1.0
+        arm_scale = float(scale) * max(diag * 0.08, 1e-3) / max(max_ev, 1e-12)
+
+        # Separate tension (>= 0, red) and compression (< 0, blue) principal arms.
+        for sign, color in ((1, (0.95, 0.28, 0.22)), (-1, (0.22, 0.55, 0.98))):
+            vpts = vtkPoints()
+            lines = vtkCellArray()
+            pid = 0
+            for c, evs, vecs in zip(coords[idx], evals_all, evecs_all):
+                for k in range(3):
+                    ev = float(evs[k])
+                    if (sign > 0 and ev < 0.0) or (sign < 0 and ev >= 0.0):
+                        continue
+                    half = abs(ev) * arm_scale
+                    if half <= 1e-12:
+                        continue
+                    d = vecs[:, k] * half
+                    vpts.InsertNextPoint(*(c - d))
+                    vpts.InsertNextPoint(*(c + d))
+                    ln = vtkLine()
+                    ln.GetPointIds().SetId(0, pid)
+                    ln.GetPointIds().SetId(1, pid + 1)
+                    lines.InsertNextCell(ln)
+                    pid += 2
+            if pid == 0:
+                continue
+            poly = vtkPolyData()
+            poly.SetPoints(vpts)
+            poly.SetLines(lines)
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputData(poly)
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.PickableOff()
+            actor.GetProperty().SetColor(*color)
+            actor.GetProperty().SetLineWidth(2.5 if mode == "crosses" else 4.0)
+            self.renderer.AddActor(actor)
+            self._tensor_actors.append(actor)
+        return len(idx)
+
+    def clear_streamlines(self) -> None:
+        if self._streamline_actor is not None:
+            self.renderer.RemoveActor(self._streamline_actor)
+            self._streamline_actor = None
+
+    def set_streamlines(
+        self,
+        trajectories,
+        *,
+        radius: float = 0.0,
+        color: tuple[float, float, float] = (0.15, 0.85, 0.95),
+    ) -> int:
+        """Render ``flow_vis.Trajectory`` polylines (or tubes when ``radius > 0``) (19.2.2)."""
+        from vtkmodules.vtkCommonCore import vtkFloatArray, vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData, vtkPolyLine
+        from vtkmodules.vtkFiltersCore import vtkTubeFilter
+
+        self.clear_streamlines()
+        vpts = vtkPoints()
+        cells = vtkCellArray()
+        t_arr = vtkFloatArray()
+        t_arr.SetName("time")
+        pid = 0
+        count = 0
+        for traj in trajectories:
+            pts = getattr(traj, "points", None)
+            if pts is None or len(pts) < 2:
+                continue
+            times = getattr(traj, "times", None)
+            pl = vtkPolyLine()
+            pl.GetPointIds().SetNumberOfIds(len(pts))
+            for k, p in enumerate(pts):
+                vpts.InsertNextPoint(
+                    float(p[0]),
+                    float(p[1]) if len(p) > 1 else 0.0,
+                    float(p[2]) if len(p) > 2 else 0.0,
+                )
+                t_arr.InsertNextValue(
+                    float(times[k])
+                    if times is not None and k < len(times)
+                    else float(k)
+                )
+                pl.GetPointIds().SetId(k, pid)
+                pid += 1
+            cells.InsertNextCell(pl)
+            count += 1
+        if count == 0:
+            return 0
+        poly = vtkPolyData()
+        poly.SetPoints(vpts)
+        poly.SetLines(cells)
+        poly.GetPointData().SetScalars(t_arr)
+
+        mapper = vtkPolyDataMapper()
+        if float(radius) > 0.0:
+            tube = vtkTubeFilter()
+            tube.SetInputData(poly)
+            tube.SetRadius(float(radius))
+            tube.SetNumberOfSides(10)
+            tube.Update()
+            mapper.SetInputConnection(tube.GetOutputPort())
+        else:
+            mapper.SetInputData(poly)
+        mapper.ScalarVisibilityOff()
+
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(*color)
+        actor.GetProperty().SetLineWidth(2.5)
+        self.renderer.AddActor(actor)
+        self._streamline_actor = actor
+        return count
 
     def grid(self, name: Optional[str] = None):
         """The ``vtkUnstructuredGrid`` currently drawn for a document."""

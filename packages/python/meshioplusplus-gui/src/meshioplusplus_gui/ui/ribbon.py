@@ -32,7 +32,7 @@ PAGES = {
     },
     "Results": {
         "Time series": "series",
-        "Colour": "solid range auto",
+        "Colour": "solid range auto style",
         "Line samples": "probe clear_probes plots calculator",
         "Solver": "runs",
         "Output": "capture save",
@@ -51,7 +51,7 @@ PAGES = {
     "Tools": {
         "Documents": "open series save save_project open_project close",
         "Automation": "run macro pipeline",
-        "Workspace": "documents tree console plots clip quality_dock measure calculator runs",
+        "Workspace": "documents tree console plots clip quality_dock measure calculator style runs",
     },
 }
 
@@ -69,6 +69,7 @@ _SYMBOLS = {
     "clip": "surface",
     "split_view": "layers",
     "calculator": "operation",
+    "style": "plots",
     "runs": "run",
     "documents": "layers",
     "mesh_surface": "surface",

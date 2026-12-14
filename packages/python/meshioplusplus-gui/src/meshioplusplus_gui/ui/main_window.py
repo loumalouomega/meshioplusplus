@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
 
         from .calculator_dock import CalculatorTableDock
         from .measurement_dock import MeasurementDock
+        from .presentation_dock import PresentationDock
         from .problem_dock import ProblemTreeDock
         from .quality_dock import QualityDiagnosticsDock
         from .run_monitor_dock import RunMonitorDock
@@ -174,6 +175,12 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.measurement_dock)
         self.measurement_dock.hide()
+
+        self.presentation_dock = PresentationDock(
+            self.session, self.scene, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_dock)
+        self.presentation_dock.hide()
 
         self.calculator_dock = CalculatorTableDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
@@ -471,6 +478,7 @@ class MainWindow(QMainWindow):
             ("quality_dock", self.quality_dock),
             ("measure", self.measurement_dock),
             ("calculator", self.calculator_dock),
+            ("style", self.presentation_dock),
             ("runs", self.run_monitor_dock),
         ):
             actions[key] = dock.toggleViewAction()
@@ -508,6 +516,7 @@ class MainWindow(QMainWindow):
             "quality_dock": "Inspector",
             "measure": "Measure",
             "calculator": "Calc",
+            "style": "Style",
             "runs": "Runs",
             "undo": "Undo",
             "redo": "Redo",
@@ -548,6 +557,7 @@ class MainWindow(QMainWindow):
             "quality_dock",
             "measure",
             "calculator",
+            "style",
             "runs",
             "console",
             "plots",
@@ -872,6 +882,7 @@ class MainWindow(QMainWindow):
         if event in ("probe", "changed", "active", "added", "removed"):
             self._refresh_plot()
             self.viewport_grid.refresh()
+            self.presentation_dock.refresh_fields()
         self._render()
 
     def _refresh_plot(self):
