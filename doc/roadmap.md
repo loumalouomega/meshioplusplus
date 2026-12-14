@@ -1417,6 +1417,49 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ---
 
+## 19. Desktop GUI interactive studio, multi-solver setup, and visual workflows {#gui-interactive-studio}
+
+Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, and Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`. The remaining items cover richer post-processing presentation, multi-solver export/import, and visual pipeline/AI authoring without adding Qt or VTK dependencies to the core `meshioplusplus` package.
+
+### 19.2 Richer post-processing and presentation {#gui-post-presentation}
+
+Upgrade viewport rendering and post-processing presentation for publication figures, modal dynamics, and CFD/structural field inspection. **M**
+
+- **State today.** `Scene` renders surface/wireframe/points/x-ray with scalar colormaps, edges, axes, grid, and BC glyphs; `flow_vis.py` computes RK4 streamlines and pathlines headlessly.
+- **Reuse.** `Scene` (`render.py`), `flow_vis.py`, `reports.py`, and `vtk_adapter.py`.
+- **Steps.**
+  - **19.2.1 Interactive scalar bar and legend editor.** Add dockable/configurable scalar bar controls with custom titles, units, log-scale toggle, discrete contour bands, out-of-range clamping colours, and tick formatting. **S**
+  - **19.2.2 Vector, tensor, and flow visualization actors.** Add VTK arrow glyphs, symmetric tensor / principal-stress crosses or ellipsoids, and interactive seed-rake placement wired to `flow_vis.py` streamlines and transient pathlines. **M**
+  - **19.2.3 Modal and deformed-shape animation with video export.** Add harmonic phase animation (`cos(ωt)`) for eigenmodes, transient playback with camera-keyframe flythroughs, and MP4/GIF/WebM/PNG-sequence plus turntable export. **M**
+  - **19.2.4 Viewport rendering polish (SSAO, matcaps, high-order tessellation).** Add optional VTK `vtkSSAOPass` ambient occlusion, CAD-style crease/matcap shading, and adjustable subdivision level for quadratic/cubic Lagrange elements (`tetra10`, `hexa20`, `triangle6`). **S**
+- **Done when.** Scalar bars, vector/streamline overlays, harmonic/turntable frame exports, and high-order subdivision toggles are scriptable from `Session` and verified by offscreen render tests.
+
+### 19.3 Multi-solver pre-processing beyond Kratos {#gui-multi-solver}
+
+Extend the solver-agnostic `ProblemSetup`, `MaterialLibrary`, `BoundaryCondition`, and `InterfaceManager` model beyond Kratos Multiphysics to additional open-source and industry solvers, including case import for round-trip editing. **L**
+
+- **State today.** `solver_export.py` exports Kratos Multiphysics cases (`MDPA`, `ProjectParameters.json`, `StructuralMaterials.json`, `case_manifest.json`).
+- **Reuse.** `problem.py`, `interfaces.py`, `solver_export.py`, and `meshioplusplus` native format writers/readers.
+- **Steps.**
+  - **19.3.1 Additional solver case exporters.** Add deterministic, preflight-checked case exporters for CalculiX/Abaqus (`.inp`), OpenFOAM (`constant/polyMesh` + `0/` + `system/`), Elmer FEM (`.sif`), SU2 (`.su2` + `.cfg`), and FEBio (`.feb`). **M**
+  - **19.3.2 Solver case importer (round-trip problem setup).** Parse existing Kratos `ProjectParameters.json` + MDPA and CalculiX `.inp` decks back into `ProblemSetup` so users can inspect, edit materials/BCs, and re-export without losing unrelated solver sections. **M**
+- **Done when.** Two-material structural/thermal benchmark cases export cleanly for each added solver with passing preflight checks, and Kratos/CalculiX cases round-trip into `ProblemSetup` preserving materials, regions, and BCs.
+
+### 19.4 Visual workflow automation, AI assistant, and local mesh editing {#gui-visual-workflows}
+
+Add visual DAG authoring, MCP-backed AI assistance, interactive study/report composition, and undoable direct-viewport local mesh editing. **L**
+
+- **State today.** `pipeline_steps.json`, `automation.py`, `studies.py`, `reports.py`, `history.py`, and `meshioplusplus.mcp` exist headlessly without dedicated visual authoring canvases.
+- **Reuse.** `pipeline_steps.json`, `OperationQueue` (`automation.py`), `ParameterStudy` (`studies.py`), `reports.py`, `history.py`, and `meshioplusplus.mcp`.
+- **Steps.**
+  - **19.4.1 Visual pipeline and node graph editor.** Build an interactive DAG canvas over `pipeline_steps.json` and `OperationQueue` with per-node intermediate mesh preview, live parameter editing, and one-click export to JSON pipeline or Python macro. **M**
+  - **19.4.2 Embedded AI / MCP assistant dock.** Add an optional chat dock backed by `meshioplusplus.mcp` and the live `Session` that proposes previewable Python/pipeline commands, explains quality/preflight diagnostics, and logs accepted actions into the session history. **M**
+  - **19.4.3 Interactive report and parameter study studio.** Add a Qt dock over `studies.py` (sweep matrix, failed-row retry, GCI convergence plot) and `reports.py` (snapshot picker, table builder, live HTML preview). **S**
+  - **19.4.4 Interactive local mesh editing tools.** Add direct viewport tools backed by undoable `history.py` transactions for vertex dragging (with optional surface projection), edge swap/split, bad-cell removal/hole capping, and 3D brush painting of sizing fields or regions. **M**
+- **Done when.** Each workflow operates exclusively through replayable `Session` commands, keeps Qt/VTK isolated to `meshioplusplus-gui`, and is covered by headless and `pytest-qt` tests.
+
+---
+
 ## Non-goals and decisions taken
 
 Recorded so they are not re-proposed as gaps. A decision is reopened when what it rested on has changed, and then it is narrowed here, with the date and the number of the item that took it up; the November 2026 review read each against what has shipped since. It reopened five (surface booleans through a backend, 9.1; decomposed files read without MPI, 2.3.8; the `zarr` and `pmsh` stores in the core, 4.15; an in-place `transform`, 5.14, measured and closed again; vector kernels behind runtime dispatch, 5.15, measured and closed again) and four formats of *Considered, not queued* (2.4.5 to 2.4.8), and left the rest as they stand: the reasons recorded for the native constrained tetrahedralisation, NURBS as an entity kind in `Mesh`, Kokkos device execution, link-time optimisation by default (and, measured later, a profile-guided build), solver-coupled learning, contact mechanics, the copyleft codes and the CAD modeller have not moved.

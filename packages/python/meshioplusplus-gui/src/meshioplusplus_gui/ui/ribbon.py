@@ -26,19 +26,20 @@ PAGES = {
     "View": {
         "File": "open save",
         "Camera": "reset front back left right top bottom ortho bookmark restore",
-        "Display": "edges wire points translucent axes theme presentation",
+        "Display": "edges wire points translucent clip split_view axes theme presentation",
         "Layers": "isolate show_all",
         "Capture": "capture",
     },
     "Results": {
         "Time series": "series",
         "Colour": "solid range auto",
-        "Line samples": "probe clear_probes plots",
+        "Line samples": "probe clear_probes plots calculator",
+        "Solver": "runs",
         "Output": "capture save",
     },
     "Inspect": {
         "Picking": "off faces pick_edges clear_selection",
-        "Analysis": "quality probe plots",
+        "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree isolate show_all",
     },
     "Mesh": {
@@ -50,7 +51,7 @@ PAGES = {
     "Tools": {
         "Documents": "open series save save_project open_project close",
         "Automation": "run macro pipeline",
-        "Workspace": "documents tree console plots",
+        "Workspace": "documents tree console plots clip quality_dock measure calculator runs",
     },
 }
 
@@ -63,6 +64,12 @@ _SYMBOLS = {
     "pick_edges": "edges",
     "clear_selection": "close",
     "quality": "plots",
+    "quality_dock": "plots",
+    "measure": "probe",
+    "clip": "surface",
+    "split_view": "layers",
+    "calculator": "operation",
+    "runs": "run",
     "documents": "layers",
     "mesh_surface": "surface",
     "macro": "save",

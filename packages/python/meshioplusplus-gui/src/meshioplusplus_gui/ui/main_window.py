@@ -97,7 +97,6 @@ class MainWindow(QMainWindow):
 
         self.vtk_widget = QVTKRenderWindowInteractor(self)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
-        self.setCentralWidget(self.vtk_widget)
         self.scene = Scene(self.session)
         self.scene.renderer.GradientBackgroundOff()
         self.scene.renderer.SetBackground(0.112, 0.12, 0.137)
@@ -115,6 +114,18 @@ class MainWindow(QMainWindow):
         self.axes.SetViewport(0, 0, 0.16, 0.16)
         self.axes.EnabledOn()
         self.axes.InteractiveOff()
+
+        from .calculator_dock import CalculatorTableDock
+        from .measurement_dock import MeasurementDock
+        from .problem_dock import ProblemTreeDock
+        from .quality_dock import QualityDiagnosticsDock
+        from .run_monitor_dock import RunMonitorDock
+        from .viewport_grid import ClipPlaneDock, ViewportGrid
+
+        self.viewport_grid = ViewportGrid(
+            self.session, self.scene, self.vtk_widget, self
+        )
+        self.setCentralWidget(self.viewport_grid)
 
         self.console = Console(self.session, self)
         self.console.set_default_style("linux")
@@ -142,11 +153,37 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.model_tree_dock)
         self.model_tree_dock.hide()
 
-        from .problem_dock import ProblemTreeDock
-
         self.problem_dock = ProblemTreeDock(self.session, self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
         self.problem_dock.hide()
+
+        self.clip_dock = ClipPlaneDock(
+            self.session, self.scene, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.clip_dock)
+        self.clip_dock.hide()
+
+        self.quality_dock = QualityDiagnosticsDock(
+            self.session, self.scene, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
+        self.quality_dock.hide()
+
+        self.measurement_dock = MeasurementDock(
+            self.session, self.scene, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.measurement_dock)
+        self.measurement_dock.hide()
+
+        self.calculator_dock = CalculatorTableDock(
+            self.session, self.scene, on_render=self._render_canvas, parent=self
+        )
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.calculator_dock)
+        self.calculator_dock.hide()
+
+        self.run_monitor_dock = RunMonitorDock(self.session, parent=self)
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.run_monitor_dock)
+        self.run_monitor_dock.hide()
 
         self._build_toolbars()
         self._build_status()
@@ -420,11 +457,21 @@ class MainWindow(QMainWindow):
         add("show_all", "Show all documents", lambda: self._show_layers(False))
         add("run", "Run macro file...", self._run_macro_dialog)
         add("macro", "Save session as macro...", self._save_macro_dialog)
+        add(
+            "split_view",
+            "Cycle viewport layout (1/2/4 panes)",
+            self.cycle_viewport_layout,
+        )
         for key, dock in (
             ("console", self.console_dock),
             ("documents", self.documents_dock),
             ("tree", self.model_tree_dock),
             ("plots", self.plot_dock),
+            ("clip", self.clip_dock),
+            ("quality_dock", self.quality_dock),
+            ("measure", self.measurement_dock),
+            ("calculator", self.calculator_dock),
+            ("runs", self.run_monitor_dock),
         ):
             actions[key] = dock.toggleViewAction()
         for key, label in {
@@ -443,6 +490,8 @@ class MainWindow(QMainWindow):
             "presentation": "Present",
             "edges": "Edges",
             "translucent": "X-ray",
+            "clip": "Clip",
+            "split_view": "Split",
             "solid": "Solid",
             "isolate": "Isolate",
             "show_all": "Show all",
@@ -456,6 +505,10 @@ class MainWindow(QMainWindow):
             "probe": "Probe",
             "plots": "Plots",
             "tree": "Tree",
+            "quality_dock": "Inspector",
+            "measure": "Measure",
+            "calculator": "Calc",
+            "runs": "Runs",
             "undo": "Undo",
             "redo": "Redo",
             "surface": "Surface",
@@ -486,10 +539,16 @@ class MainWindow(QMainWindow):
             "wire",
             "points",
             "translucent",
+            "clip",
+            "split_view",
             "theme",
             "presentation",
             "documents",
             "tree",
+            "quality_dock",
+            "measure",
+            "calculator",
+            "runs",
             "console",
             "plots",
         ):
@@ -812,6 +871,7 @@ class MainWindow(QMainWindow):
         self._refresh_panel()
         if event in ("probe", "changed", "active", "added", "removed"):
             self._refresh_plot()
+            self.viewport_grid.refresh()
         self._render()
 
     def _refresh_plot(self):
@@ -1019,6 +1079,16 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.session.save_macro(path)
+
+    def _render_canvas(self):
+        self._render()
+
+    def cycle_viewport_layout(self):
+        order = ("1_pane", "2_pane", "4_pane")
+        cur = self.viewport_grid.layout_model.mode
+        nxt = order[(order.index(cur) + 1) % len(order)]
+        self.viewport_grid.set_mode(nxt)
+        self.statusBar().showMessage(f"Viewport layout: {nxt.replace('_', ' ')}", 3000)
 
     def closeEvent(self, event):
         self.console.shutdown()

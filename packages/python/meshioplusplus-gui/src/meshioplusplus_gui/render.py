@@ -128,6 +128,13 @@ class Scene:
         self._grid_actor: Optional[vtkActor] = None
         self._bc_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
+        self._clip_state: Optional[dict] = None
+        self._clip_plane_actor: Optional[vtkActor] = None
+        self._clip_widget = None
+        self._measurement_actors: list = []
+        self._cell_highlight_actor = _Entry._highlight_actor()
+        self._cell_highlight_actor.GetProperty().SetColor(1.0, 0.25, 0.2)
+        self.renderer.AddActor(self._cell_highlight_actor)
         self.sync()
 
     # -- updates --------------------------------------------------------------
@@ -600,6 +607,310 @@ class Scene:
         self._bc_glyphs_visible = bool(visible)
         for actor in self._bc_actors:
             actor.SetVisibility(self._bc_glyphs_visible)
+
+    # -- interactive clip/slice plane gizmo (19.1.1) --------------------------
+    def clip_plane_state(self) -> Optional[dict]:
+        """Return the current display-only clip plane state, or ``None``."""
+        return None if self._clip_state is None else dict(self._clip_state)
+
+    def set_clip_plane(
+        self,
+        origin: tuple[float, float, float],
+        normal: tuple[float, float, float],
+        *,
+        invert: bool = False,
+        crinkle: bool = False,
+        show_plane: bool = True,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Apply a non-mutating display clip plane to the scene or one document."""
+        import numpy as np
+        from vtkmodules.vtkCommonDataModel import vtkPlane
+        from vtkmodules.vtkFiltersExtraction import vtkExtractGeometry
+        from vtkmodules.vtkFiltersSources import vtkPlaneSource
+
+        orig = tuple(float(v) for v in origin)
+        nvec = np.asarray(normal, dtype=float)
+        nlen = float(np.linalg.norm(nvec))
+        if nlen <= 0.0:
+            nvec = np.array([1.0, 0.0, 0.0])
+        else:
+            nvec = nvec / nlen
+        eff_normal = tuple(float(v) for v in (-nvec if invert else nvec))
+
+        plane = vtkPlane()
+        plane.SetOrigin(*orig)
+        plane.SetNormal(*eff_normal)
+
+        targets = (
+            [self._entries[document]]
+            if document is not None and document in self._entries
+            else list(self._entries.values())
+        )
+        for entry in targets:
+            if entry.grid is None:
+                continue
+            entry.mapper.RemoveAllClippingPlanes()
+            if crinkle:
+                ext = vtkExtractGeometry()
+                ext.SetInputData(entry.grid)
+                ext.SetImplicitFunction(plane)
+                ext.ExtractInsideOn()
+                ext.ExtractBoundaryCellsOn()
+                ext.Update()
+                entry.mapper.SetInputData(ext.GetOutput())
+            else:
+                entry.mapper.SetInputData(entry.grid)
+                entry.mapper.AddClippingPlane(plane)
+
+        if self._clip_plane_actor is not None:
+            self.renderer.RemoveActor(self._clip_plane_actor)
+            self._clip_plane_actor = None
+
+        if show_plane:
+            bounds = self.renderer.ComputeVisiblePropBounds()
+            if bounds[0] <= bounds[1]:
+                diag = float(
+                    np.linalg.norm(
+                        [
+                            bounds[1] - bounds[0],
+                            bounds[3] - bounds[2],
+                            bounds[5] - bounds[4],
+                        ]
+                    )
+                )
+            else:
+                diag = 1.0
+            half = max(diag * 0.6, 0.25)
+            # Construct two orthogonal axes in the plane
+            ref = (
+                np.array([0.0, 0.0, 1.0])
+                if abs(nvec[2]) < 0.9
+                else np.array([1.0, 0.0, 0.0])
+            )
+            u = np.cross(nvec, ref)
+            u /= max(float(np.linalg.norm(u)), 1e-12)
+            v = np.cross(nvec, u)
+            o_arr = np.asarray(orig, dtype=float)
+            ps = vtkPlaneSource()
+            ps.SetOrigin(*(o_arr - half * u - half * v))
+            ps.SetPoint1(*(o_arr + half * u - half * v))
+            ps.SetPoint2(*(o_arr - half * u + half * v))
+            ps.Update()
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputConnection(ps.GetOutputPort())
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.PickableOff()
+            prop = actor.GetProperty()
+            prop.SetColor(0.25, 0.72, 1.0)
+            prop.SetOpacity(0.18)
+            prop.SetEdgeVisibility(True)
+            prop.SetEdgeColor(0.25, 0.72, 1.0)
+            self.renderer.AddActor(actor)
+            self._clip_plane_actor = actor
+
+        self._clip_state = {
+            "origin": orig,
+            "normal": tuple(float(v) for v in nvec),
+            "invert": bool(invert),
+            "crinkle": bool(crinkle),
+            "show_plane": bool(show_plane),
+            "document": document,
+        }
+        return dict(self._clip_state)
+
+    def clear_clip_plane(self, document: Optional[str] = None) -> None:
+        """Remove any display clip plane and restore unclipped geometry."""
+        targets = (
+            [self._entries[document]]
+            if document is not None and document in self._entries
+            else list(self._entries.values())
+        )
+        for entry in targets:
+            entry.mapper.RemoveAllClippingPlanes()
+            if entry.grid is not None:
+                entry.mapper.SetInputData(entry.grid)
+        if self._clip_plane_actor is not None:
+            self.renderer.RemoveActor(self._clip_plane_actor)
+            self._clip_plane_actor = None
+        if self._clip_widget is not None:
+            try:
+                self._clip_widget.Off()
+            except Exception:
+                pass
+        self._clip_state = None
+
+    def attach_clip_widget(self, interactor, on_change=None):
+        """Attach an interactive ``vtkImplicitPlaneWidget2`` when an interactor is live."""
+        from vtkmodules.vtkInteractionWidgets import (
+            vtkImplicitPlaneRepresentation,
+            vtkImplicitPlaneWidget2,
+        )
+
+        if interactor is None:
+            return None
+        rep = vtkImplicitPlaneRepresentation()
+        rep.SetPlaceFactor(1.15)
+        bounds = self.renderer.ComputeVisiblePropBounds()
+        if bounds[0] <= bounds[1]:
+            rep.PlaceWidget(bounds)
+        else:
+            rep.PlaceWidget(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0)
+        if self._clip_state is not None:
+            rep.SetOrigin(*self._clip_state["origin"])
+            rep.SetNormal(*self._clip_state["normal"])
+        widget = vtkImplicitPlaneWidget2()
+        widget.SetInteractor(interactor)
+        widget.SetRepresentation(rep)
+
+        def _on_interact(_obj, _evt):
+            orig = tuple(float(v) for v in rep.GetOrigin())
+            norm = tuple(float(v) for v in rep.GetNormal())
+            inv = (
+                bool(self._clip_state.get("invert", False))
+                if self._clip_state
+                else False
+            )
+            crk = (
+                bool(self._clip_state.get("crinkle", False))
+                if self._clip_state
+                else False
+            )
+            state = self.set_clip_plane(
+                orig, norm, invert=inv, crinkle=crk, show_plane=False
+            )
+            if on_change is not None:
+                on_change(state)
+
+        widget.AddObserver("InteractionEvent", _on_interact)
+        widget.On()
+        self._clip_widget = widget
+        return widget
+
+    # -- cell highlight & focus (19.1.2 / 19.1.6) -----------------------------
+    def highlight_cells(
+        self,
+        cell_indices,
+        *,
+        color: tuple[float, float, float] = (1.0, 0.25, 0.2),
+        document: Optional[str] = None,
+    ) -> int:
+        """Highlight arbitrary global cell IDs without mutating the document mesh."""
+        doc = self.session.document(document)
+        if doc is None or doc.name not in self._entries:
+            self._cell_highlight_actor.VisibilityOff()
+            return 0
+        entry = self._entries[doc.name]
+        ids = [int(i) for i in cell_indices if int(i) >= 0]
+        if entry.grid is None or not ids:
+            self._cell_highlight_actor.VisibilityOff()
+            return 0
+        max_cells = entry.grid.GetNumberOfCells()
+        valid = [i for i in ids if i < max_cells]
+        if not valid:
+            self._cell_highlight_actor.VisibilityOff()
+            return 0
+        id_list = vtkIdList()
+        for cid in valid:
+            id_list.InsertNextId(cid)
+        extract = vtkExtractCells()
+        extract.SetInputData(entry.grid)
+        extract.SetCellList(id_list)
+        surface = vtkDataSetSurfaceFilter()
+        surface.SetInputConnection(extract.GetOutputPort())
+        surface.Update()
+        self._cell_highlight_actor.GetMapper().SetInputData(surface.GetOutput())
+        self._cell_highlight_actor.GetProperty().SetColor(*color)
+        self._cell_highlight_actor.VisibilityOn()
+        return len(valid)
+
+    def clear_cell_highlight(self) -> None:
+        self._cell_highlight_actor.VisibilityOff()
+
+    def focus_cells(self, cell_indices, document: Optional[str] = None) -> bool:
+        """Frame the camera around the bounding box of ``cell_indices``."""
+        import numpy as np
+
+        doc = self.session.document(document)
+        if doc is None:
+            return False
+        wanted = set(int(i) for i in cell_indices)
+        if not wanted:
+            return False
+        pts = np.asarray(doc.mesh.points, dtype=float)
+        if pts.shape[1] < 3:
+            pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+        picked_pts = []
+        offset = 0
+        for b in doc.mesh.cells:
+            data = np.asarray(b.data)
+            for li, row in enumerate(data):
+                if (offset + li) in wanted:
+                    picked_pts.append(pts[np.asarray(row, dtype=np.int64)])
+            offset += len(b)
+        if not picked_pts:
+            return False
+        arr = np.vstack(picked_pts)
+        lo, hi = arr.min(axis=0), arr.max(axis=0)
+        pad = max(float(np.linalg.norm(hi - lo)) * 0.25, 1e-3)
+        self.renderer.ResetCamera(
+            float(lo[0] - pad),
+            float(hi[0] + pad),
+            float(lo[1] - pad),
+            float(hi[1] + pad),
+            float(lo[2] - pad),
+            float(hi[2] + pad),
+        )
+        return True
+
+    # -- measurement leader-line overlays (19.1.3) ----------------------------
+    def clear_measurements(self) -> None:
+        for actor in self._measurement_actors:
+            self.renderer.RemoveViewProp(actor)
+        self._measurement_actors.clear()
+
+    def sync_measurements(self, measurements) -> int:
+        """Render leader lines and caption labels for ``measurements``."""
+        from vtkmodules.vtkFiltersSources import vtkLineSource
+        from vtkmodules.vtkRenderingAnnotation import vtkCaptionActor2D
+
+        self.clear_measurements()
+        for m in measurements:
+            pts = getattr(m, "points", None) or []
+            if len(pts) < 2:
+                continue
+            p0 = tuple(float(v) for v in pts[0][:3])
+            p1 = tuple(float(v) for v in pts[-1][:3])
+            line = vtkLineSource()
+            line.SetPoint1(*p0)
+            line.SetPoint2(*p1)
+            line.Update()
+            mapper = vtkPolyDataMapper()
+            mapper.SetInputConnection(line.GetOutputPort())
+            actor = vtkActor()
+            actor.SetMapper(mapper)
+            actor.PickableOff()
+            actor.GetProperty().SetColor(1.0, 0.85, 0.2)
+            actor.GetProperty().SetLineWidth(2.5)
+            self.renderer.AddActor(actor)
+            self._measurement_actors.append(actor)
+
+            mid = tuple(0.5 * (a + b) for a, b in zip(p0, p1))
+            caption = vtkCaptionActor2D()
+            unit = getattr(m, "unit", "")
+            val = getattr(m, "value", 0.0)
+            label = getattr(m, "label", "") or getattr(m, "kind", "dist")
+            text = f"{label}: {val:.4g}{(' ' + unit) if unit else ''}"
+            caption.SetCaption(text)
+            caption.SetAttachmentPoint(*mid)
+            caption.BorderOff()
+            caption.LeaderOn()
+            caption.GetCaptionTextProperty().SetFontSize(13)
+            caption.GetCaptionTextProperty().SetColor(1.0, 0.92, 0.4)
+            self.renderer.AddViewProp(caption)
+            self._measurement_actors.append(caption)
+        return len(self._measurement_actors)
 
     def grid(self, name: Optional[str] = None):
         """The ``vtkUnstructuredGrid`` currently drawn for a document."""
