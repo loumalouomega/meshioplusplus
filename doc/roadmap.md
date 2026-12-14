@@ -1419,18 +1419,7 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ## 19. Desktop GUI interactive studio, multi-solver setup, and visual workflows {#gui-interactive-studio}
 
-Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`, and Phase 2 (`19.2`, retired) added `PresentationDock`, scalar bar editing, vector/tensor/streamline VTK actors, modal/turntable/flythrough GIF/MP4 animation export (`animation.py`), and rendering polish (SSAO, shading presets, high-order subdivision). The remaining items cover multi-solver export/import and visual pipeline/AI authoring without adding Qt or VTK dependencies to the core `meshioplusplus` package.
-
-### 19.3 Multi-solver pre-processing beyond Kratos {#gui-multi-solver}
-
-Extend the solver-agnostic `ProblemSetup`, `MaterialLibrary`, `BoundaryCondition`, and `InterfaceManager` model beyond Kratos Multiphysics to additional open-source and industry solvers, including case import for round-trip editing. **L**
-
-- **State today.** `solver_export.py` exports Kratos Multiphysics cases (`MDPA`, `ProjectParameters.json`, `StructuralMaterials.json`, `case_manifest.json`).
-- **Reuse.** `problem.py`, `interfaces.py`, `solver_export.py`, and `meshioplusplus` native format writers/readers.
-- **Steps.**
-  - **19.3.1 Additional solver case exporters.** Add deterministic, preflight-checked case exporters for CalculiX/Abaqus (`.inp`), OpenFOAM (`constant/polyMesh` + `0/` + `system/`), Elmer FEM (`.sif`), SU2 (`.su2` + `.cfg`), and FEBio (`.feb`). **M**
-  - **19.3.2 Solver case importer (round-trip problem setup).** Parse existing Kratos `ProjectParameters.json` + MDPA and CalculiX `.inp` decks back into `ProblemSetup` so users can inspect, edit materials/BCs, and re-export without losing unrelated solver sections. **M**
-- **Done when.** Two-material structural/thermal benchmark cases export cleanly for each added solver with passing preflight checks, and Kratos/CalculiX cases round-trip into `ProblemSetup` preserving materials, regions, and BCs.
+Tier 18 shipped the headless pre- and post-processing engines under `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`, Phase 1 (`19.1`, retired) wired them into interactive Qt docks (`ClipPlaneDock`, `QualityDiagnosticsDock`, `MeasurementDock`, `CalculatorTableDock`, `RunMonitorDock`) and the linked 1/2/4-pane `ViewportGrid`, Phase 2 (`19.2`, retired) added `PresentationDock`, scalar bar editing, vector/tensor/streamline VTK actors, modal/turntable/flythrough animation export (`animation.py`), and rendering polish, and Phase 3 (`19.3`, retired) added multi-solver case exporters (`multi_solver_export.py` for CalculiX/Abaqus, OpenFOAM, Elmer, SU2, and FEBio) plus Kratos/CalculiX round-trip importers (`solver_import.py`). The remaining item covers visual pipeline/AI authoring, study/report studio, and local mesh editing without adding Qt or VTK dependencies to the core `meshioplusplus` package.
 
 ### 19.4 Visual workflow automation, AI assistant, and local mesh editing {#gui-visual-workflows}
 
