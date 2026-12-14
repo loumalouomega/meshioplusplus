@@ -180,7 +180,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
         raw = read_raw_polymesh(poly);
     }
     P3 points = std::move(raw.mPoints);
-    std::vector<Face> faces = std::move(raw.mFaces);
+    FlatFaces faces = std::move(raw.mFaces);
     std::vector<std::int64_t> owner = std::move(raw.mOwner);
     std::vector<std::int64_t> neighbour = std::move(raw.mNeighbour);
     std::vector<Patch> boundary = std::move(raw.mBoundary);
@@ -192,7 +192,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     for (std::int64_t v : neighbour)
         neigh_max = std::max(neigh_max, v);
     std::int64_t n_cells = owner.empty() ? 0 : std::max(owner_max, neigh_max) + 1;
-    log::info("{} points, {} faces, {} cells, {} patches", points.size(), faces.size(), n_cells,
+    log::info("{} points, {} faces, {} cells, {} patches", points.size(), faces.NumFaces(), n_cells,
               boundary.size());
 
     // cell -> face ids
@@ -221,7 +221,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // reconstruct volume cells
     std::vector<std::string> vol_order;
-    std::map<std::string, std::vector<Face>> vol_buckets;
+    std::map<std::string, std::pair<std::size_t, std::vector<std::int64_t>>> vol_buckets;
     // polyhedra grouped by unique node count -> "polyhedron<N>"
     std::vector<std::string> poly_order;
     std::map<std::string, std::vector<std::vector<Face>>> poly_buckets;
@@ -231,29 +231,46 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
     // pre-sized result array, then do the (ordered) bucket grouping
     // sequentially.
     struct CellResult {
-        std::string mType;         // "" = degenerate (skipped)
-        Face mConn;                // named types
+        std::string mType;  // "" = degenerate (skipped)
+        std::array<std::int64_t, 8> mConn{};
+        std::uint8_t mConnLen = 0;
         std::vector<Face> mFaces;  // oriented faces, polyhedra only
     };
     std::vector<CellResult> results(static_cast<std::size_t>(n_cells));
     parallel_for(static_cast<std::size_t>(n_cells), [&](std::size_t cs) {
         const std::int64_t cid = static_cast<std::int64_t>(cs);
-        std::vector<Face> oriented;
-        oriented.reserve(cell_face_start[cs + 1] - cell_face_start[cs]);
-        for (std::size_t k = cell_face_start[cs]; k < cell_face_start[cs + 1]; ++k) {
+        const std::size_t f_begin = cell_face_start[cs];
+        const std::size_t f_end = cell_face_start[cs + 1];
+        const std::size_t nf = f_end - f_begin;
+        thread_local std::vector<std::int64_t> scratch_nodes;
+        thread_local std::vector<std::size_t> scratch_off;
+        thread_local std::vector<std::span<const std::int64_t>> scratch_spans;
+        scratch_nodes.clear();
+        scratch_off.clear();
+        scratch_off.push_back(0);
+        for (std::size_t k = f_begin; k < f_end; ++k) {
             const std::int64_t fid = cell_face_ids[k];
-            Face f = faces[static_cast<std::size_t>(fid)];
-            if (owner[static_cast<std::size_t>(fid)] != cid)
-                std::reverse(f.begin(), f.end());
-            oriented.push_back(std::move(f));
+            const auto src = faces.Face(static_cast<std::size_t>(fid));
+            if (owner[static_cast<std::size_t>(fid)] != cid) {
+                scratch_nodes.insert(scratch_nodes.end(), src.rbegin(), src.rend());
+            } else {
+                scratch_nodes.insert(scratch_nodes.end(), src.begin(), src.end());
+            }
+            scratch_off.push_back(scratch_nodes.size());
         }
-        auto [mtype, conn] = reconstruct_cell(oriented, points);
-        if (mtype == "polyhedron") {
-            results[cs] = {"polyhedron", {}, std::move(oriented)};
-        } else if (conn.empty()) {
-            results[cs] = {};  // degenerate topology
-        } else {
-            results[cs] = {std::move(mtype), std::move(conn), {}};
+        scratch_spans.resize(nf);
+        for (std::size_t i = 0; i < nf; ++i)
+            scratch_spans[i] = std::span<const std::int64_t>(scratch_nodes.data() + scratch_off[i],
+                                                             scratch_off[i + 1] - scratch_off[i]);
+        CellResult& cr = results[cs];
+        face_cells::reconstruct_cell_inline(scratch_spans.data(), nf, points, cr.mConn, cr.mConnLen,
+                                            cr.mType);
+        if (cr.mType == "polyhedron") {
+            cr.mFaces.resize(nf);
+            for (std::size_t i = 0; i < nf; ++i)
+                cr.mFaces[i].assign(scratch_spans[i].begin(), scratch_spans[i].end());
+        } else if (cr.mConnLen == 0) {
+            cr.mType.clear();  // degenerate topology
         }
     });
 
@@ -281,10 +298,15 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
         } else if (res.mType.empty()) {
             ++n_skipped;
         } else {
-            if (!vol_buckets.count(res.mType))
+            auto& bucket = vol_buckets[res.mType];
+            if (bucket.first == 0) {
                 vol_order.push_back(res.mType);
-            placement[cid] = {false, res.mType, vol_buckets[res.mType].size()};
-            vol_buckets[res.mType].push_back(std::move(res.mConn));
+                bucket.first = res.mConnLen;
+            }
+            const std::size_t row_idx = bucket.second.size() / bucket.first;
+            placement[cid] = {false, res.mType, row_idx};
+            bucket.second.insert(bucket.second.end(), res.mConn.begin(),
+                                 res.mConn.begin() + res.mConnLen);
         }
     }
     if (n_skipped > 0)
@@ -319,15 +341,11 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
 
     // rectangular volume blocks
     for (const std::string& t : vol_order) {
-        const auto& rows = vol_buckets[t];
-        std::size_t nc = rows.size();
-        std::size_t k = nc ? rows[0].size() : 0;
+        const auto& [k, flat] = vol_buckets[t];
+        const std::size_t nc = k ? flat.size() / k : 0;
         NDArray data(DType::Int64, {nc, k});
-        std::int64_t* dp = data.As<std::int64_t>();
-        parallel_for(nc, [&](std::size_t r) {
-            for (std::size_t c = 0; c < k; ++c)
-                dp[r * k + c] = rows[r][c];
-        });
+        if (!flat.empty())
+            std::memcpy(data.Data(), flat.data(), flat.size() * sizeof(std::int64_t));
         mesh.AddCellBlock(t, std::move(data));
         cell_tags.emplace_back(DType::Int64, std::vector<std::size_t>{nc});  // zeros
     }
@@ -386,15 +404,33 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
                         return static_cast<int>(k);
                 return -1;
             }
-            const Face& conn = vol_buckets.at(key)[row];
+            const auto& [npc, flat] = vol_buckets.at(key);
+            const std::int64_t* conn = flat.data() + row * npc;
             const auto& facedefs = detail::cell_faces(cell_type_from_name(key));
-            const Face& fnodes = faces[static_cast<std::size_t>(fid)];
-            const std::unordered_set<std::int64_t> target(fnodes.begin(), fnodes.end());
+            const auto fnodes = faces.Face(static_cast<std::size_t>(fid));
+            std::array<std::int64_t, 8> target_buf{};
+            std::vector<std::int64_t> target_heap;
+            std::int64_t* target = target_buf.data();
+            if (fnodes.size() > target_buf.size()) {
+                target_heap.resize(fnodes.size());
+                target = target_heap.data();
+            }
+            std::copy(fnodes.begin(), fnodes.end(), target);
+            std::sort(target, target + fnodes.size());
+            const std::size_t nt =
+                static_cast<std::size_t>(std::unique(target, target + fnodes.size()) - target);
             for (std::size_t k = 0; k < facedefs.size(); ++k) {
-                std::unordered_set<std::int64_t> cand;
-                for (int c = 0; c < facedefs[k].mNumCorners; ++c)
-                    cand.insert(conn[facedefs[k].mNodes[static_cast<std::size_t>(c)]]);
-                if (cand == target)
+                const std::size_t nc = static_cast<std::size_t>(facedefs[k].mNumCorners);
+                std::array<std::int64_t, 8> cand{};
+                for (std::size_t c = 0; c < nc; ++c)
+                    cand[c] = conn[facedefs[k].mNodes[c]];
+                std::sort(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(nc));
+                const std::size_t ncand = static_cast<std::size_t>(
+                    std::unique(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(nc)) -
+                    cand.begin());
+                if (ncand == nt &&
+                    std::equal(cand.begin(), cand.begin() + static_cast<std::ptrdiff_t>(ncand),
+                               target))
                     return static_cast<int>(k);
             }
             return -1;
@@ -495,7 +531,7 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             std::vector<std::int64_t> pairs;
             pairs.reserve(z.mIds.size() * 2);
             for (std::int64_t fid : z.mIds) {
-                if (fid < 0 || static_cast<std::size_t>(fid) >= faces.size()) {
+                if (fid < 0 || static_cast<std::size_t>(fid) >= faces.NumFaces()) {
                     ++n_dropped;
                     continue;
                 }
@@ -540,23 +576,23 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             rInfo.mPatchTypes[fam] = boundary[pidx].mType;
         if (boundary[pidx].mNFaces > 0)
             patch_dest[pidx].resize(
-                std::min(static_cast<std::size_t>(boundary[pidx].mNFaces), faces.size()));
+                std::min(static_cast<std::size_t>(boundary[pidx].mNFaces), faces.NumFaces()));
         for (std::int64_t fid = boundary[pidx].mStartFace;
              fid < boundary[pidx].mStartFace + boundary[pidx].mNFaces; ++fid) {
-            if (fid < 0 || static_cast<std::size_t>(fid) >= faces.size())
+            if (fid < 0 || static_cast<std::size_t>(fid) >= faces.NumFaces())
                 continue;
-            const Face& f = faces[static_cast<std::size_t>(fid)];
+            const auto f = faces.Face(static_cast<std::size_t>(fid));
             const auto offset = static_cast<std::size_t>(fid - boundary[pidx].mStartFace);
             if (offset < patch_dest[pidx].size())
                 patch_dest[pidx][offset] = {f.size(), dest_rows[f.size()]++};
             if (f.size() == 3) {
-                bysize[3].push_back(f);
+                bysize[3].emplace_back(f.begin(), f.end());
                 tagsize[3].push_back(fam);
             } else if (f.size() == 4) {
-                bysize[4].push_back(f);
+                bysize[4].emplace_back(f.begin(), f.end());
                 tagsize[4].push_back(fam);
             } else {
-                poly_faces.push_back(f);
+                poly_faces.emplace_back(f.begin(), f.end());
                 poly_tags.push_back(fam);
             }
         }
@@ -817,7 +853,7 @@ MeshMetadata read_openfoam_metadata(const std::string& rPathIn, const ReadOption
 namespace {
 
 std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rRaw) {
-    const std::size_t nfaces = rRaw.mFaces.size();
+    const std::size_t nfaces = rRaw.mFaces.NumFaces();
     std::int64_t max_cell = -1;
     for (std::int64_t c : rRaw.mOwner)
         max_cell = std::max(max_cell, c);
@@ -830,7 +866,7 @@ std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rR
     std::vector<std::array<double, 3>> fc(nfaces, {0.0, 0.0, 0.0});
     std::vector<std::array<double, 3>> sf(nfaces, {0.0, 0.0, 0.0});
     for (std::size_t f = 0; f < nfaces; ++f) {
-        const Face& face = rRaw.mFaces[f];
+        const auto face = rRaw.mFaces.Face(f);
         const std::size_t nf = face.size();
         if (nf < 3)
             continue;
@@ -953,9 +989,9 @@ std::vector<std::array<double, 3>> foam_cloud_barycentric_to_cartesian(
         const std::int64_t pi = rTetPti[i];
         if (ci < 0 || static_cast<std::size_t>(ci) >= cc.size())
             throw ReadError("OpenFOAM: cloud particle celli out of range");
-        if (fi < 0 || static_cast<std::size_t>(fi) >= raw.mFaces.size())
+        if (fi < 0 || static_cast<std::size_t>(fi) >= raw.mFaces.NumFaces())
             throw ReadError("OpenFOAM: cloud particle tetFacei out of range");
-        const Face& face = raw.mFaces[static_cast<std::size_t>(fi)];
+        const auto face = raw.mFaces.Face(static_cast<std::size_t>(fi));
         const std::size_t nf = face.size();
         if (nf < 3 || pi < 1 || static_cast<std::size_t>(pi) >= nf - 1)
             throw ReadError("OpenFOAM: cloud particle tetPti out of range");

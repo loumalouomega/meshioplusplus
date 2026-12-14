@@ -143,7 +143,8 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
             double wa = static_cast<std::size_t>(A) < pW->size()
                             ? (*pW)[static_cast<std::size_t>(A)]
                             : thr + 0.5;
-            const auto hits = tri_bvh_segment_hits(rS.mBvh, a, b);
+            thread_local std::vector<TriSegmentHit> hits;
+            tri_bvh_segment_hits_into(rS.mBvh, a, b, hits);
             for (const TriSegmentHit& h : hits) {
                 wa -= h.mSide * rS.mWindingSign;
                 if (wa <= thr)

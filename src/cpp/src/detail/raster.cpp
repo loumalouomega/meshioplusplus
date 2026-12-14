@@ -87,21 +87,21 @@ bool rst_top_left(std::int64_t Dx, std::int64_t Dy) {
 }
 
 struct RstTri {
-    std::int64_t mX[3];
-    std::int64_t mY[3];
+    std::int32_t mX[3];
+    std::int32_t mY[3];
     double mZ[3];
     double mI[3];
     std::int64_t mArea = 0;
-    std::int64_t mBias[3];  // 0 on a top-left edge, -1 otherwise
-    std::int64_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
-    RstColor mColor;
     std::int64_t mId = -1;
+    std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
+    RstColor mColor;
+    std::uint8_t mBias[3]{};  // 0 on a top-left edge, 1 (representing -1) otherwise
 };
 
 struct RstSeg {
     double mAx, mAy, mAz, mBx, mBy, mBz;
     std::int64_t mSteps = 1;
-    std::int64_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
+    std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
 };
 
 // Edge k of a triangle runs from corner k+1 to corner k+2; its function is
@@ -112,13 +112,14 @@ void rst_prepare_tri(const RasterScene& rScene, const RasterTri& rTri, int Width
     double intensity[3] = {rTri.mIntensity[0], rTri.mIntensity[1], rTri.mIntensity[2]};
     for (int k = 0; k < 3; ++k) {
         const RasterVertex& p = rScene.mVertices[static_cast<std::size_t>(v[k])];
-        rOut.mX[k] = rst_fixed(p.mX);
-        rOut.mY[k] = rst_fixed(p.mY);
+        rOut.mX[k] = static_cast<std::int32_t>(rst_fixed(p.mX));
+        rOut.mY[k] = static_cast<std::int32_t>(rst_fixed(p.mY));
         rOut.mZ[k] = p.mDepth;
         rOut.mI[k] = intensity[k];
     }
-    std::int64_t area = (rOut.mX[1] - rOut.mX[0]) * (rOut.mY[2] - rOut.mY[0]) -
-                        (rOut.mY[1] - rOut.mY[0]) * (rOut.mX[2] - rOut.mX[0]);
+    std::int64_t area =
+        static_cast<std::int64_t>(rOut.mX[1] - rOut.mX[0]) * (rOut.mY[2] - rOut.mY[0]) -
+        static_cast<std::int64_t>(rOut.mY[1] - rOut.mY[0]) * (rOut.mX[2] - rOut.mX[0]);
     if (area == 0)
         return;  // degenerate: covers nothing
     if (area < 0) {
@@ -132,16 +133,17 @@ void rst_prepare_tri(const RasterScene& rScene, const RasterTri& rTri, int Width
     for (int k = 0; k < 3; ++k) {
         const int a = (k + 1) % 3;
         const int b = (k + 2) % 3;
-        rOut.mBias[k] = rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : -1;
+        rOut.mBias[k] = static_cast<std::uint8_t>(
+            rst_top_left(rOut.mX[b] - rOut.mX[a], rOut.mY[b] - rOut.mY[a]) ? 0 : 1);
     }
     const std::int64_t min_x = std::min({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
     const std::int64_t max_x = std::max({rOut.mX[0], rOut.mX[1], rOut.mX[2]});
     const std::int64_t min_y = std::min({rOut.mY[0], rOut.mY[1], rOut.mY[2]});
     const std::int64_t max_y = std::max({rOut.mY[0], rOut.mY[1], rOut.mY[2]});
-    rOut.mPx0 = std::max<std::int64_t>(rst_first_px(min_x), 0);
-    rOut.mPx1 = std::min<std::int64_t>(rst_last_px(max_x), Width - 1);
-    rOut.mPy0 = std::max<std::int64_t>(rst_first_px(min_y), 0);
-    rOut.mPy1 = std::min<std::int64_t>(rst_last_px(max_y), Height - 1);
+    rOut.mPx0 = static_cast<std::int32_t>(std::max<std::int64_t>(rst_first_px(min_x), 0));
+    rOut.mPx1 = static_cast<std::int32_t>(std::min<std::int64_t>(rst_last_px(max_x), Width - 1));
+    rOut.mPy0 = static_cast<std::int32_t>(std::max<std::int64_t>(rst_first_px(min_y), 0));
+    rOut.mPy1 = static_cast<std::int32_t>(std::min<std::int64_t>(rst_last_px(max_y), Height - 1));
     rOut.mColor = rTri.mColor;
     rOut.mId = rTri.mId;
 }
@@ -165,14 +167,14 @@ void rst_prepare_seg(const RasterScene& rScene, const RasterLine& rLine, int Wid
     const double span = std::max(std::fabs(rOut.mBx - rOut.mAx), std::fabs(rOut.mBy - rOut.mAy));
     rOut.mSteps = std::max<std::int64_t>(1, static_cast<std::int64_t>(std::ceil(span)));
     const std::int64_t w = rScene.mLineWidth;
-    rOut.mPx0 = std::max<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::min(rOut.mAx, rOut.mBx))) - w, 0);
-    rOut.mPx1 = std::min<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::max(rOut.mAx, rOut.mBx))) + w, Width - 1);
-    rOut.mPy0 = std::max<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::min(rOut.mAy, rOut.mBy))) - w, 0);
-    rOut.mPy1 = std::min<std::int64_t>(
-        static_cast<std::int64_t>(std::floor(std::max(rOut.mAy, rOut.mBy))) + w, Height - 1);
+    rOut.mPx0 = static_cast<std::int32_t>(std::max<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::min(rOut.mAx, rOut.mBx))) - w, 0));
+    rOut.mPx1 = static_cast<std::int32_t>(std::min<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::max(rOut.mAx, rOut.mBx))) + w, Width - 1));
+    rOut.mPy0 = static_cast<std::int32_t>(std::max<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::min(rOut.mAy, rOut.mBy))) - w, 0));
+    rOut.mPy1 = static_cast<std::int32_t>(std::min<std::int64_t>(
+        static_cast<std::int64_t>(std::floor(std::max(rOut.mAy, rOut.mBy))) + w, Height - 1));
 }
 
 struct RstTile {
@@ -195,38 +197,48 @@ struct RstSurface {
 };
 
 void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
-    const std::int64_t px0 = std::max(rT.mPx0, rTile.mX0);
-    const std::int64_t px1 = std::min(rT.mPx1, rTile.mX1);
-    const std::int64_t py0 = std::max(rT.mPy0, rTile.mY0);
-    const std::int64_t py1 = std::min(rT.mPy1, rTile.mY1);
+    const std::int64_t px0 = std::max<std::int64_t>(rT.mPx0, rTile.mX0);
+    const std::int64_t px1 = std::min<std::int64_t>(rT.mPx1, rTile.mX1);
+    const std::int64_t py0 = std::max<std::int64_t>(rT.mPy0, rTile.mY0);
+    const std::int64_t py1 = std::min<std::int64_t>(rT.mPy1, rTile.mY1);
     if (px0 > px1 || py0 > py1)
         return;
-    std::int64_t dx[3], dy[3];
-    for (int k = 0; k < 3; ++k) {
-        const int a = (k + 1) % 3;
-        const int b = (k + 2) % 3;
-        dx[k] = rT.mX[b] - rT.mX[a];
-        dy[k] = rT.mY[b] - rT.mY[a];
-    }
+    const std::int64_t dx0 = rT.mX[2] - rT.mX[1];
+    const std::int64_t dy0 = rT.mY[2] - rT.mY[1];
+    const std::int64_t dx1 = rT.mX[0] - rT.mX[2];
+    const std::int64_t dy1 = rT.mY[0] - rT.mY[2];
+    const std::int64_t dx2 = rT.mX[1] - rT.mX[0];
+    const std::int64_t dy2 = rT.mY[1] - rT.mY[0];
+    const std::int64_t step_x0 = dy0 * kRstOne;
+    const std::int64_t step_x1 = dy1 * kRstOne;
+    const std::int64_t step_x2 = dy2 * kRstOne;
+    const std::int64_t step_y0 = dx0 * kRstOne;
+    const std::int64_t step_y1 = dx1 * kRstOne;
+    const std::int64_t step_y2 = dx2 * kRstOne;
+    const std::int64_t b0 = -static_cast<std::int64_t>(rT.mBias[0]);
+    const std::int64_t b1 = -static_cast<std::int64_t>(rT.mBias[1]);
+    const std::int64_t b2 = -static_cast<std::int64_t>(rT.mBias[2]);
     const double area = static_cast<double>(rT.mArea);
     const std::int64_t start_x = px0 * kRstOne + kRstHalf;
+    const std::int64_t start_y = py0 * kRstOne + kRstHalf;
+    std::int64_t row_e0 = dx0 * (start_y - rT.mY[1]) - dy0 * (start_x - rT.mX[1]);
+    std::int64_t row_e1 = dx1 * (start_y - rT.mY[2]) - dy1 * (start_x - rT.mX[2]);
+    std::int64_t row_e2 = dx2 * (start_y - rT.mY[0]) - dy2 * (start_x - rT.mX[0]);
+    std::size_t row_base =
+        static_cast<std::size_t>(py0 - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
     for (std::int64_t py = py0; py <= py1; ++py) {
-        const std::int64_t sy = py * kRstOne + kRstHalf;
-        // Row start minus the origin column: the index of pixel (px, py) is row_base + px.
-        const std::size_t row_base =
-            static_cast<std::size_t>(py - rOut.mOy) * rOut.mW - static_cast<std::size_t>(rOut.mOx);
-        std::int64_t e[3];
-        for (int k = 0; k < 3; ++k) {
-            const int a = (k + 1) % 3;
-            e[k] = dx[k] * (sy - rT.mY[a]) - dy[k] * (start_x - rT.mX[a]);
-        }
+        std::int64_t e0 = row_e0;
+        std::int64_t e1 = row_e1;
+        std::int64_t e2 = row_e2;
+        bool entered = false;
         for (std::int64_t px = px0; px <= px1; ++px) {
-            if (e[0] + rT.mBias[0] >= 0 && e[1] + rT.mBias[1] >= 0 && e[2] + rT.mBias[2] >= 0) {
-                const double w0 = static_cast<double>(e[0]);
-                const double w1 = static_cast<double>(e[1]);
-                const double w2 = static_cast<double>(e[2]);
-                const double z = (w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area;
-                const float zf = static_cast<float>(z);
+            if (((e0 + b0) | (e1 + b1) | (e2 + b2)) >= 0) {
+                entered = true;
+                const double w0 = static_cast<double>(e0);
+                const double w1 = static_cast<double>(e1);
+                const double w2 = static_cast<double>(e2);
+                const float zf =
+                    static_cast<float>((w0 * rT.mZ[0] + w1 * rT.mZ[1] + w2 * rT.mZ[2]) / area);
                 const std::size_t idx = row_base + static_cast<std::size_t>(px);
                 if (zf > rOut.mDepth[idx]) {
                     const double i = (w0 * rT.mI[0] + w1 * rT.mI[1] + w2 * rT.mI[2]) / area;
@@ -238,10 +250,17 @@ void rst_draw_tri(const RstTri& rT, const RstTile& rTile, RstSurface& rOut) {
                     pc[3] = rT.mColor[3];
                     rOut.mIds[idx] = rT.mId;
                 }
+            } else if (entered) {
+                break;
             }
-            for (int k = 0; k < 3; ++k)
-                e[k] -= dy[k] * kRstOne;
+            e0 -= step_x0;
+            e1 -= step_x1;
+            e2 -= step_x2;
         }
+        row_e0 += step_y0;
+        row_e1 += step_y1;
+        row_e2 += step_y2;
+        row_base += rOut.mW;
     }
 }
 
@@ -259,8 +278,8 @@ void rst_plot(std::int64_t Px, std::int64_t Py, float Z, const RstColor& rColor,
 
 void rst_draw_seg(const RstSeg& rS, const RasterLine& rLine, const RasterScene& rScene,
                   const RstTile& rTile, RstSurface& rOut) {
-    if (std::max(rS.mPx0, rTile.mX0) > std::min(rS.mPx1, rTile.mX1) ||
-        std::max(rS.mPy0, rTile.mY0) > std::min(rS.mPy1, rTile.mY1))
+    if (std::max<std::int64_t>(rS.mPx0, rTile.mX0) > std::min<std::int64_t>(rS.mPx1, rTile.mX1) ||
+        std::max<std::int64_t>(rS.mPy0, rTile.mY0) > std::min<std::int64_t>(rS.mPy1, rTile.mY1))
         return;
     const std::int64_t w = rScene.mLineWidth;
     // Restrict the steps to the part of the segment near this tile (Liang-Barsky
@@ -332,15 +351,39 @@ void rst_draw_point(const RasterPoint& rPoint, const RasterScene& rScene, const 
     }
 }
 
-// Append every primitive whose pixel range overlaps a tile to that tile's list,
-// in primitive order.
-void rst_bin(std::int64_t Px0, std::int64_t Px1, std::int64_t Py0, std::int64_t Py1,
-             std::size_t Index, std::int64_t TilesX, std::vector<std::vector<std::size_t>>& rBins) {
-    if (Px0 > Px1 || Py0 > Py1)
-        return;
-    for (std::int64_t ty = Py0 / kRasterTile; ty <= Py1 / kRasterTile; ++ty)
-        for (std::int64_t tx = Px0 / kRasterTile; tx <= Px1 / kRasterTile; ++tx)
-            rBins[static_cast<std::size_t>(ty * TilesX + tx)].push_back(Index);
+struct RstCsrBins {
+    std::vector<std::uint32_t> mOffsets;
+    std::vector<std::uint32_t> mItems;
+};
+
+template <class TFn>
+void rst_build_csr_bins(std::size_t NumTiles, std::size_t NumPrims, std::int64_t TilesX,
+                        TFn&& rRange, RstCsrBins& rOut) {
+    rOut.mOffsets.assign(NumTiles + 1, 0);
+    for (std::size_t i = 0; i < NumPrims; ++i) {
+        std::int64_t px0 = 0, px1 = -1, py0 = 0, py1 = -1;
+        if (!rRange(i, px0, px1, py0, py1) || px0 > px1 || py0 > py1)
+            continue;
+        for (std::int64_t ty = py0 / kRasterTile; ty <= py1 / kRasterTile; ++ty)
+            for (std::int64_t tx = px0 / kRasterTile; tx <= px1 / kRasterTile; ++tx)
+                ++rOut.mOffsets[static_cast<std::size_t>(ty * TilesX + tx) + 1];
+    }
+    for (std::size_t t = 0; t < NumTiles; ++t)
+        rOut.mOffsets[t + 1] += rOut.mOffsets[t];
+    rOut.mItems.resize(rOut.mOffsets[NumTiles]);
+    std::vector<std::uint32_t> cursor(
+        rOut.mOffsets.begin(), rOut.mOffsets.begin() + static_cast<std::ptrdiff_t>(NumTiles));
+    for (std::size_t i = 0; i < NumPrims; ++i) {
+        std::int64_t px0 = 0, px1 = -1, py0 = 0, py1 = -1;
+        if (!rRange(i, px0, px1, py0, py1) || px0 > px1 || py0 > py1)
+            continue;
+        const auto u = static_cast<std::uint32_t>(i);
+        for (std::int64_t ty = py0 / kRasterTile; ty <= py1 / kRasterTile; ++ty)
+            for (std::int64_t tx = px0 / kRasterTile; tx <= px1 / kRasterTile; ++tx) {
+                const std::size_t tile = static_cast<std::size_t>(ty * TilesX + tx);
+                rOut.mItems[cursor[tile]++] = u;
+            }
+    }
 }
 
 // Fill @p N RGBA pixels with @p rColor (one 4-byte store per pixel).
@@ -358,7 +401,7 @@ struct RstPrepared {
     std::vector<RstSeg> mSegs;
     std::int64_t mTilesX = 0;
     std::int64_t mTilesY = 0;
-    std::vector<std::vector<std::size_t>> mTriBins, mSegBins, mPtBins;
+    RstCsrBins mTriBins, mSegBins, mPtBins;
 };
 
 void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrepared& rOut) {
@@ -374,31 +417,50 @@ void rst_prepare_scene(const RasterScene& rScene, int Width, int Height, RstPrep
     rOut.mTilesX = (Width + kRasterTile - 1) / kRasterTile;
     rOut.mTilesY = (Height + kRasterTile - 1) / kRasterTile;
     const std::size_t num_tiles = static_cast<std::size_t>(rOut.mTilesX * rOut.mTilesY);
-    rOut.mTriBins.assign(num_tiles, {});
-    rOut.mSegBins.assign(num_tiles, {});
-    rOut.mPtBins.assign(num_tiles, {});
-    for (std::size_t i = 0; i < rOut.mTris.size(); ++i) {
-        const RstTri& t = rOut.mTris[i];
-        if (t.mArea > 0)
-            rst_bin(t.mPx0, t.mPx1, t.mPy0, t.mPy1, i, rOut.mTilesX, rOut.mTriBins);
-    }
-    for (std::size_t i = 0; i < rOut.mSegs.size(); ++i) {
-        const RstSeg& g = rOut.mSegs[i];
-        rst_bin(g.mPx0, g.mPx1, g.mPy0, g.mPy1, i, rOut.mTilesX, rOut.mSegBins);
-    }
+    rst_build_csr_bins(
+        num_tiles, rOut.mTris.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RstTri& t = rOut.mTris[i];
+            if (t.mArea <= 0)
+                return false;
+            px0 = t.mPx0;
+            px1 = t.mPx1;
+            py0 = t.mPy0;
+            py1 = t.mPy1;
+            return true;
+        },
+        rOut.mTriBins);
+    rst_build_csr_bins(
+        num_tiles, rOut.mSegs.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RstSeg& g = rOut.mSegs[i];
+            px0 = g.mPx0;
+            px1 = g.mPx1;
+            py0 = g.mPy0;
+            py1 = g.mPy1;
+            return true;
+        },
+        rOut.mSegBins);
     const double r = rScene.mPointRadius;
-    for (std::size_t i = 0; i < rScene.mPoints.size(); ++i) {
-        const RasterVertex& v = rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
-        if (std::isnan(v.mX) || std::isnan(v.mY))
-            continue;
-        const double x = std::min(std::max(v.mX, -kRasterLimitPx), kRasterLimitPx);
-        const double y = std::min(std::max(v.mY, -kRasterLimitPx), kRasterLimitPx);
-        rst_bin(std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(x - r)), 0),
-                std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1),
-                std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0),
-                std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1), i,
-                rOut.mTilesX, rOut.mPtBins);
-    }
+    rst_build_csr_bins(
+        num_tiles, rScene.mPoints.size(), rOut.mTilesX,
+        [&](std::size_t i, std::int64_t& px0, std::int64_t& px1, std::int64_t& py0,
+            std::int64_t& py1) {
+            const RasterVertex& v =
+                rScene.mVertices[static_cast<std::size_t>(rScene.mPoints[i].mV)];
+            if (std::isnan(v.mX) || std::isnan(v.mY))
+                return false;
+            const double x = std::min(std::max(v.mX, -kRasterLimitPx), kRasterLimitPx);
+            const double y = std::min(std::max(v.mY, -kRasterLimitPx), kRasterLimitPx);
+            px0 = std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(x - r)), 0);
+            px1 = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(x + r)), Width - 1);
+            py0 = std::max<std::int64_t>(static_cast<std::int64_t>(std::floor(y - r)), 0);
+            py1 = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor(y + r)), Height - 1);
+            return true;
+        },
+        rOut.mPtBins);
 }
 
 RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
@@ -414,12 +476,14 @@ RstTile rst_tile_of(std::size_t T, std::int64_t TilesX, int Width, int Height) {
 
 void rst_draw_tile(const RasterScene& rScene, const RstPrepared& rPrep, std::size_t T,
                    const RstTile& rTile, RstSurface& rSurf) {
-    for (std::size_t i : rPrep.mTriBins[T])
-        rst_draw_tri(rPrep.mTris[i], rTile, rSurf);
-    for (std::size_t i : rPrep.mSegBins[T])
+    for (std::uint32_t k = rPrep.mTriBins.mOffsets[T]; k < rPrep.mTriBins.mOffsets[T + 1]; ++k)
+        rst_draw_tri(rPrep.mTris[rPrep.mTriBins.mItems[k]], rTile, rSurf);
+    for (std::uint32_t k = rPrep.mSegBins.mOffsets[T]; k < rPrep.mSegBins.mOffsets[T + 1]; ++k) {
+        const std::uint32_t i = rPrep.mSegBins.mItems[k];
         rst_draw_seg(rPrep.mSegs[i], rScene.mLines[i], rScene, rTile, rSurf);
-    for (std::size_t i : rPrep.mPtBins[T])
-        rst_draw_point(rScene.mPoints[i], rScene, rTile, rSurf);
+    }
+    for (std::uint32_t k = rPrep.mPtBins.mOffsets[T]; k < rPrep.mPtBins.mOffsets[T + 1]; ++k)
+        rst_draw_point(rScene.mPoints[rPrep.mPtBins.mItems[k]], rScene, rTile, rSurf);
 }
 
 // One output pixel of the box filter: the Factor x Factor block whose top-left
@@ -488,7 +552,9 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
     const std::size_t f = static_cast<std::size_t>(Factor);
     const std::size_t out_w = static_cast<std::size_t>(Width) / f;
     const std::size_t out_h = static_cast<std::size_t>(Height) / f;
-    rRgba.assign(out_w * out_h * 4, 0);
+    const RstColor empty_px = rBackground[3] > 0 ? rBackground : RstColor{0, 0, 0, 0};
+    rRgba.resize(out_w * out_h * 4);
+    rst_fill_rgba(rRgba.data(), out_w * out_h, empty_px);
     rIds.assign(out_w * out_h, -1);
     if (out_w == 0 || out_h == 0)
         return true;
@@ -499,6 +565,10 @@ bool rasterize_downsampled(const RasterScene& rScene, int Width, int Height,
     parallel_for(
         num_tiles,
         [&](std::size_t t) {
+            if (prep.mTriBins.mOffsets[t] == prep.mTriBins.mOffsets[t + 1] &&
+                prep.mSegBins.mOffsets[t] == prep.mSegBins.mOffsets[t + 1] &&
+                prep.mPtBins.mOffsets[t] == prep.mPtBins.mOffsets[t + 1])
+                return;
             const RstTile tile = rst_tile_of(t, prep.mTilesX, Width, Height);
             const std::size_t tw = static_cast<std::size_t>(tile.mX1 - tile.mX0 + 1);
             const std::size_t th = static_cast<std::size_t>(tile.mY1 - tile.mY0 + 1);

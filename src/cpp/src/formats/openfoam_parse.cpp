@@ -298,8 +298,8 @@ std::vector<std::array<double, 3>> parse_points_ascii(std::string_view rBody) {
     return pts;
 }
 
-std::vector<Face> parse_faces_ascii(std::string_view rBody) {
-    std::vector<Face> faces;
+FlatFaces parse_faces_ascii(std::string_view rBody) {
+    FlatFaces faces;
     detail::TextCursor lines(rBody);
     bool in_block = false, have_n = false;
     while (!lines.AtEnd()) {
@@ -308,7 +308,7 @@ std::vector<Face> parse_faces_ascii(std::string_view rBody) {
             continue;
         if (!have_n && s.find_first_not_of("0123456789") == std::string_view::npos) {
             have_n = true;
-            faces.reserve(openfoam_count_hint(s, rBody.size(), 8));
+            faces.Reserve(openfoam_count_hint(s, rBody.size(), 8), 4);
             continue;
         }
         if (s == "(" && have_n) {
@@ -324,11 +324,10 @@ std::vector<Face> parse_faces_ascii(std::string_view rBody) {
             if (lp == std::string_view::npos || rp == std::string_view::npos)
                 continue;
             detail::TextStream ns(s.substr(lp + 1, rp - lp - 1));
-            Face f;
             std::int64_t v = 0;
             while (ns >> v)
-                f.push_back(v);
-            faces.push_back(std::move(f));
+                faces.mNodes.push_back(v);
+            faces.mOffsets.push_back(faces.mNodes.size());
         }
     }
     return faces;
@@ -595,10 +594,11 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     return out;
 }
 
-std::vector<Face> read_binary_faces(std::string_view rRaw, int label_bytes) {
+FlatFaces read_binary_faces(std::string_view rRaw, int label_bytes) {
     auto [nfaces, pos] = data_start(rRaw);
     foam_check_binary_extent(rRaw, pos, nfaces, 1, "faces");
-    std::vector<Face> faces(static_cast<std::size_t>(nfaces));
+    FlatFaces faces;
+    faces.Reserve(static_cast<std::size_t>(nfaces), 4);
     std::size_t p = pos;
     for (std::int64_t i = 0; i < nfaces; ++i) {
         std::size_t lp = rRaw.find('(', p);
@@ -607,16 +607,14 @@ std::vector<Face> read_binary_faces(std::string_view rRaw, int label_bytes) {
         std::int64_t count = std::strtoll(std::string(rRaw.substr(p, lp - p)).c_str(), nullptr, 10);
         std::size_t blob = lp + 1;
         foam_check_binary_extent(rRaw, blob, count, static_cast<std::size_t>(label_bytes), "face");
-        Face f(static_cast<std::size_t>(count));
         for (std::int64_t j = 0; j < count; ++j) {
             std::size_t off =
                 blob + static_cast<std::size_t>(j) * static_cast<std::size_t>(label_bytes);
-            f[static_cast<std::size_t>(j)] =
-                label_bytes == 4
-                    ? static_cast<std::int64_t>(read_le<std::int32_t>(rRaw.data() + off))
-                    : read_le<std::int64_t>(rRaw.data() + off);
+            faces.mNodes.push_back(label_bytes == 4 ? static_cast<std::int64_t>(
+                                                          read_le<std::int32_t>(rRaw.data() + off))
+                                                    : read_le<std::int64_t>(rRaw.data() + off));
         }
-        faces[static_cast<std::size_t>(i)] = std::move(f);
+        faces.mOffsets.push_back(faces.mNodes.size());
         p = blob + static_cast<std::size_t>(count) * static_cast<std::size_t>(label_bytes) + 1;
     }
     return faces;
@@ -710,7 +708,7 @@ std::vector<std::array<double, 3>> read_points(const fs::path& rPath) {
     return parse_points_ascii(strip_comments_and_header(raw));
 }
 
-std::vector<Face> read_faces(const fs::path& rPath) {
+FlatFaces read_faces(const fs::path& rPath) {
     const FoamText source = read_whole(rPath.string());
     const std::string_view raw = source.View();
     const FoamFormat fmt = detect_format(raw);
@@ -749,9 +747,9 @@ using face_cells::P3;
 /// the points.
 void foam_check_polymesh(const RawPolyMesh& rRaw) {
     const std::size_t n_points = rRaw.mPoints.size();
-    const std::size_t n_faces = rRaw.mFaces.size();
+    const std::size_t n_faces = rRaw.mFaces.NumFaces();
     for (std::size_t f = 0; f < n_faces; ++f)
-        for (const std::int64_t id : rRaw.mFaces[f])
+        for (const std::int64_t id : rRaw.mFaces.Face(f))
             if (id < 0 || static_cast<std::uint64_t>(id) >= n_points)
                 throw ReadError(detail::format_compat(
                     "OpenFOAM: face {} names point {}, but the mesh has {} points", f, id,
@@ -1124,7 +1122,7 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
             owner_claim = &claims[g][0];  // defensive: both flipped should not happen
 
         const ProcMesh& op = procs[static_cast<std::size_t>(owner_claim->mProc)];
-        const Face& lf = op.mRaw.mFaces[static_cast<std::size_t>(owner_claim->mLocalFace)];
+        const auto lf = op.mRaw.mFaces.Face(static_cast<std::size_t>(owner_claim->mLocalFace));
         Face gf(lf.size());
         for (std::size_t k = 0; k < lf.size(); ++k)
             gf[k] = op.mPointAddr[static_cast<std::size_t>(lf[k])];
@@ -1192,7 +1190,8 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
 
     RawPolyMesh out;
     out.mPoints = std::move(points);
-    out.mFaces = std::move(internal_faces);
+    for (const Face& f : internal_faces)
+        out.mFaces.Push(f);
     out.mOwner = internal_owner;
     out.mNeighbour = std::move(internal_neighbour);
     out.mFaceOfGlobal.assign(n_faces, -1);
@@ -1200,15 +1199,15 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
         out.mFaceOfGlobal[static_cast<std::size_t>(internal_gids[i])] =
             static_cast<std::int64_t>(i);
     for (auto& kv : patch_table) {
-        kv.second.mStartFace = static_cast<std::int64_t>(out.mFaces.size());
+        kv.second.mStartFace = static_cast<std::int64_t>(out.mFaces.NumFaces());
         for (std::size_t j = 0; j < patch_gids[kv.first].size(); ++j)
             out.mFaceOfGlobal[static_cast<std::size_t>(patch_gids[kv.first][j])] =
                 kv.second.mStartFace + static_cast<std::int64_t>(j);
-        for (Face& f : patch_faces[kv.first])
-            out.mFaces.push_back(std::move(f));
+        for (const Face& f : patch_faces[kv.first])
+            out.mFaces.Push(f);
         for (std::int64_t c : patch_owners[kv.first])
             out.mOwner.push_back(c);
-        kv.second.mNFaces = static_cast<std::int64_t>(out.mFaces.size()) - kv.second.mStartFace;
+        kv.second.mNFaces = static_cast<std::int64_t>(out.mFaces.NumFaces()) - kv.second.mStartFace;
         out.mBoundary.push_back(kv.second);
         out.mBoundarySource.push_back(std::move(patch_sources[kv.first]));
     }

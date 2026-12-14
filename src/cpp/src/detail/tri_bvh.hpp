@@ -162,6 +162,9 @@ struct TriSegmentHit {
 /// Every crossing of the segment `rA` to `rB` with the skin, ascending in `t`;
 /// crossings of several triangles at one point (a shared edge or vertex) count
 /// once, with the side their triangles agree on.
+void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
+                               std::vector<TriSegmentHit>& rOut);
+
 std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
                                                 const Vec3& rB);
 

@@ -40,6 +40,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -57,57 +58,116 @@ inline std::array<double, 3> sub(const std::array<double, 3>& rA, const std::arr
     return {rA[0] - rB[0], rA[1] - rB[1], rA[2] - rB[2]};
 }
 
-inline std::size_t unique_node_count(const std::vector<Face>& rFaces) {
-    std::unordered_set<std::int64_t> s;
-    for (const auto& f : rFaces)
-        for (std::int64_t v : f)
-            s.insert(v);
-    return s.size();
+inline std::size_t unique_node_count_spans(const std::span<const std::int64_t>* pFaces,
+                                           std::size_t NumFaces) {
+    std::size_t total = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        total += pFaces[i].size();
+    std::array<std::int64_t, 64> stack_buf{};
+    std::vector<std::int64_t> heap_buf;
+    std::int64_t* buf = stack_buf.data();
+    if (total > stack_buf.size()) {
+        heap_buf.resize(total);
+        buf = heap_buf.data();
+    }
+    std::size_t k = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        for (std::int64_t v : pFaces[i])
+            buf[k++] = v;
+    std::sort(buf, buf + total);
+    return static_cast<std::size_t>(std::unique(buf, buf + total) - buf);
 }
 
-inline std::unordered_map<std::int64_t, std::unordered_set<std::int64_t>> node_adjacency(
-    const std::vector<Face>& rFaces) {
-    std::unordered_map<std::int64_t, std::unordered_set<std::int64_t>> adj;
-    for (const auto& f : rFaces) {
-        std::size_t m = f.size();
-        for (std::size_t i = 0; i < m; ++i) {
-            std::int64_t a = f[i], b = f[(i + 1) % m];
-            adj[a].insert(b);
-            adj[b].insert(a);
-        }
+inline std::size_t unique_node_count(const std::vector<Face>& rFaces) {
+    std::size_t total = 0;
+    for (const auto& f : rFaces)
+        total += f.size();
+    std::array<std::int64_t, 64> stack_buf{};
+    std::vector<std::int64_t> heap_buf;
+    std::int64_t* buf = stack_buf.data();
+    if (total > stack_buf.size()) {
+        heap_buf.resize(total);
+        buf = heap_buf.data();
     }
-    return adj;
+    std::size_t k = 0;
+    for (const auto& f : rFaces)
+        for (std::int64_t v : f)
+            buf[k++] = v;
+    std::sort(buf, buf + total);
+    return static_cast<std::size_t>(std::unique(buf, buf + total) - buf);
 }
 
 // Returns the ordered top ring, or empty if ambiguous.
-inline std::vector<std::int64_t> match_top(const Face& rBottom,
-                                           const std::vector<Face>& rOriented) {
-    auto adj = node_adjacency(rOriented);
-    std::unordered_set<std::int64_t> base(rBottom.begin(), rBottom.end());
+inline std::vector<std::int64_t> match_top_spans(std::span<const std::int64_t> rBottom,
+                                                 const std::span<const std::int64_t>* pOriented,
+                                                 std::size_t NumFaces) {
+    auto in_bottom = [&](std::int64_t v) {
+        for (std::int64_t b : rBottom)
+            if (b == v)
+                return true;
+        return false;
+    };
     std::vector<std::int64_t> top;
+    top.reserve(rBottom.size());
     for (std::int64_t b : rBottom) {
-        std::vector<std::int64_t> cand;
-        for (std::int64_t x : adj[b])
-            if (!base.count(x))
-                cand.push_back(x);
-        if (cand.size() != 1)
+        std::int64_t match = -1;
+        bool has_match = false;
+        for (std::size_t fi = 0; fi < NumFaces; ++fi) {
+            const auto f = pOriented[fi];
+            const std::size_t m = f.size();
+            for (std::size_t i = 0; i < m; ++i) {
+                if (f[i] != b)
+                    continue;
+                const std::int64_t nbrs[2] = {f[(i + m - 1) % m], f[(i + 1) % m]};
+                for (std::int64_t x : nbrs) {
+                    if (in_bottom(x))
+                        continue;
+                    if (!has_match) {
+                        match = x;
+                        has_match = true;
+                    } else if (match != x) {
+                        return {};
+                    }
+                }
+            }
+        }
+        if (!has_match)
             return {};
-        top.push_back(cand[0]);
+        top.push_back(match);
     }
     return top;
 }
 
-inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
-    const Face& base = rOriented[0];
-    std::unordered_set<std::int64_t> all;
-    for (const auto& f : rOriented)
-        for (std::int64_t v : f)
-            all.insert(v);
-    for (std::int64_t v : base)
-        all.erase(v);
-    if (all.empty())
+inline std::vector<std::int64_t> match_top(const Face& rBottom,
+                                           const std::vector<Face>& rOriented) {
+    std::array<std::span<const std::int64_t>, 8> spans{};
+    std::vector<std::span<const std::int64_t>> heap_spans;
+    std::span<const std::int64_t>* sp = spans.data();
+    if (rOriented.size() > spans.size()) {
+        heap_spans.resize(rOriented.size());
+        sp = heap_spans.data();
+    }
+    for (std::size_t i = 0; i < rOriented.size(); ++i)
+        sp[i] = rOriented[i];
+    return match_top_spans(rBottom, sp, rOriented.size());
+}
+
+inline Face build_tetra_spans(const std::span<const std::int64_t>* pOriented, std::size_t NumFaces,
+                              const P3& rP) {
+    const auto base = pOriented[0];
+    std::int64_t apex = -1;
+    bool found = false;
+    for (std::size_t fi = 1; fi < NumFaces && !found; ++fi) {
+        for (std::int64_t v : pOriented[fi]) {
+            if (v != base[0] && v != base[1] && v != base[2]) {
+                apex = v;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
         return {};
-    std::int64_t apex = *all.begin();
     Face n = {base[0], base[1], base[2], apex};
     if (detail::triple_product(
             sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
@@ -117,28 +177,36 @@ inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
-    Face quad;
-    for (const auto& f : rOriented)
-        if (f.size() == 4) {
-            quad = f;
+inline Face build_tetra(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 4> spans{};
+    for (std::size_t i = 0; i < 4; ++i)
+        spans[i] = rOriented[i];
+    return build_tetra_spans(spans.data(), 4, rP);
+}
+
+inline Face build_pyramid_spans(const std::span<const std::int64_t>* pOriented,
+                                std::size_t NumFaces, const P3& rP) {
+    std::span<const std::int64_t> quad;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 4) {
+            quad = pOriented[fi];
             break;
         }
-    std::unordered_set<std::int64_t> all;
-    for (const auto& f : rOriented)
-        for (std::int64_t v : f)
-            all.insert(v);
-    // Five faces over five nodes are a pyramid only when one of them is the
-    // quadrilateral base and a fifth node is left over for the apex; a face list
-    // that is not (no quad, or every node on the quad) is skipped by the caller
-    // as an empty connectivity, never indexed.
     if (quad.size() != 4)
         return {};
-    for (std::int64_t v : quad)
-        all.erase(v);
-    if (all.empty())
+    std::int64_t apex = -1;
+    bool found = false;
+    for (std::size_t fi = 0; fi < NumFaces && !found; ++fi) {
+        for (std::int64_t v : pOriented[fi]) {
+            if (v != quad[0] && v != quad[1] && v != quad[2] && v != quad[3]) {
+                apex = v;
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found)
         return {};
-    std::int64_t apex = *all.begin();
     Face n = {quad[0], quad[1], quad[2], quad[3], apex};
     if (detail::triple_product(
             sub(rP[static_cast<std::size_t>(n[1])], rP[static_cast<std::size_t>(n[0])]),
@@ -148,14 +216,24 @@ inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
-    Face bottom;
-    for (const auto& f : rOriented)
-        if (f.size() == 3) {
-            bottom = f;
+inline Face build_pyramid(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 5> spans{};
+    for (std::size_t i = 0; i < 5; ++i)
+        spans[i] = rOriented[i];
+    return build_pyramid_spans(spans.data(), 5, rP);
+}
+
+inline Face build_wedge_spans(const std::span<const std::int64_t>* pOriented, std::size_t NumFaces,
+                              const P3& rP) {
+    std::span<const std::int64_t> bottom;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 3) {
+            bottom = pOriented[fi];
             break;
         }
-    std::vector<std::int64_t> top = match_top(bottom, rOriented);
+    if (bottom.size() != 3)
+        return {};
+    std::vector<std::int64_t> top = match_top_spans(bottom, pOriented, NumFaces);
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], top[0], top[1], top[2]};
@@ -167,14 +245,24 @@ inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
-inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
-    Face bottom;
-    for (const auto& f : rOriented)
-        if (f.size() == 4) {
-            bottom = f;
+inline Face build_wedge(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 5> spans{};
+    for (std::size_t i = 0; i < 5; ++i)
+        spans[i] = rOriented[i];
+    return build_wedge_spans(spans.data(), 5, rP);
+}
+
+inline Face build_hexahedron_spans(const std::span<const std::int64_t>* pOriented,
+                                   std::size_t NumFaces, const P3& rP) {
+    std::span<const std::int64_t> bottom;
+    for (std::size_t fi = 0; fi < NumFaces; ++fi)
+        if (pOriented[fi].size() == 4) {
+            bottom = pOriented[fi];
             break;
         }
-    std::vector<std::int64_t> top = match_top(bottom, rOriented);
+    if (bottom.size() != 4)
+        return {};
+    std::vector<std::int64_t> top = match_top_spans(bottom, pOriented, NumFaces);
     if (top.empty())
         return {};
     Face n = {bottom[0], bottom[1], bottom[2], bottom[3], top[0], top[1], top[2], top[3]};
@@ -186,26 +274,99 @@ inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
     return n;
 }
 
+inline Face build_hexahedron(const std::vector<Face>& rOriented, const P3& rP) {
+    std::array<std::span<const std::int64_t>, 6> spans{};
+    for (std::size_t i = 0; i < 6; ++i)
+        spans[i] = rOriented[i];
+    return build_hexahedron_spans(spans.data(), 6, rP);
+}
+
+inline std::pair<std::string, Face> reconstruct_cell_spans(
+    const std::span<const std::int64_t>* pOriented, std::size_t NumFaces, const P3& rP);
+
+// Classify a cell from spans (zero-copy, zero-alloc for standard cells).
+inline void reconstruct_cell_inline(const std::span<const std::int64_t>* pOriented,
+                                    std::size_t NumFaces, const P3& rP,
+                                    std::array<std::int64_t, 8>& rConn, std::uint8_t& rLen,
+                                    std::string& rType) {
+    rLen = 0;
+    for (std::size_t i = 0; i < NumFaces; ++i) {
+        if (pOriented[i].size() < 3) {
+            rType = "invalid";
+            return;
+        }
+    }
+    const std::size_t np = unique_node_count_spans(pOriented, NumFaces);
+    if (NumFaces == 4 && np == 4) {
+        rType = "tetra";
+        const auto base = pOriented[0];
+        std::int64_t apex = -1;
+        bool found = false;
+        for (std::size_t fi = 1; fi < NumFaces && !found; ++fi) {
+            for (std::int64_t v : pOriented[fi]) {
+                if (v != base[0] && v != base[1] && v != base[2]) {
+                    apex = v;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found)
+            return;
+        rConn[0] = base[0];
+        rConn[1] = base[1];
+        rConn[2] = base[2];
+        rConn[3] = apex;
+        if (detail::triple_product(
+                sub(rP[static_cast<std::size_t>(rConn[1])], rP[static_cast<std::size_t>(rConn[0])]),
+                sub(rP[static_cast<std::size_t>(rConn[2])], rP[static_cast<std::size_t>(rConn[0])]),
+                sub(rP[static_cast<std::size_t>(rConn[3])],
+                    rP[static_cast<std::size_t>(rConn[0])])) < 0) {
+            std::swap(rConn[1], rConn[2]);
+        }
+        rLen = 4;
+        return;
+    }
+    auto [t, c] = reconstruct_cell_spans(pOriented, NumFaces, rP);
+    rType = std::move(t);
+    if (!c.empty() && c.size() <= 8) {
+        rLen = static_cast<std::uint8_t>(c.size());
+        std::copy_n(c.data(), rLen, rConn.data());
+    }
+}
+
+// Classify a cell from spans (zero-copy). Returns {meshio type, connectivity}.
+inline std::pair<std::string, Face> reconstruct_cell_spans(
+    const std::span<const std::int64_t>* pOriented, std::size_t NumFaces, const P3& rP) {
+    for (std::size_t i = 0; i < NumFaces; ++i)
+        if (pOriented[i].size() < 3)
+            return {"invalid", {}};
+    const std::size_t np = unique_node_count_spans(pOriented, NumFaces);
+    if (NumFaces == 4 && np == 4)
+        return {"tetra", build_tetra_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 5 && np == 5)
+        return {"pyramid", build_pyramid_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 5 && np == 6)
+        return {"wedge", build_wedge_spans(pOriented, NumFaces, rP)};
+    if (NumFaces == 6 && np == 8)
+        return {"hexahedron", build_hexahedron_spans(pOriented, NumFaces, rP)};
+    return {"polyhedron", {}};
+}
+
 // Classify a cell. Returns {meshio type, connectivity}. For "polyhedron" the
 // connectivity is empty (the caller keeps the oriented faces).
 inline std::pair<std::string, Face> reconstruct_cell(const std::vector<Face>& rOriented,
                                                      const P3& rP) {
-    // A face needs three corners; a malformed list is skipped by the caller
-    // (an empty connectivity), never indexed.
-    for (const auto& f : rOriented)
-        if (f.size() < 3)
-            return {"invalid", {}};
-    std::size_t nf = rOriented.size();
-    std::size_t np = unique_node_count(rOriented);
-    if (nf == 4 && np == 4)
-        return {"tetra", build_tetra(rOriented, rP)};
-    if (nf == 5 && np == 5)
-        return {"pyramid", build_pyramid(rOriented, rP)};
-    if (nf == 5 && np == 6)
-        return {"wedge", build_wedge(rOriented, rP)};
-    if (nf == 6 && np == 8)
-        return {"hexahedron", build_hexahedron(rOriented, rP)};
-    return {"polyhedron", {}};
+    std::array<std::span<const std::int64_t>, 16> spans{};
+    std::vector<std::span<const std::int64_t>> heap_spans;
+    std::span<const std::int64_t>* sp = spans.data();
+    if (rOriented.size() > spans.size()) {
+        heap_spans.resize(rOriented.size());
+        sp = heap_spans.data();
+    }
+    for (std::size_t i = 0; i < rOriented.size(); ++i)
+        sp[i] = rOriented[i];
+    return reconstruct_cell_spans(sp, rOriented.size(), rP);
 }
 
 // Chain a 2-D cell's boundary edges into one ring of point ids, counter-

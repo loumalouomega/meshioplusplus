@@ -324,28 +324,45 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     }
     // Write back: tetrahedra that kept their vertices and did not move keep
     // their lattice shape; the rest are optimised shapes.
-    std::map<std::array<std::int64_t, 4>, std::size_t> old;
+    using TetKeyPair = std::pair<std::array<std::int64_t, 4>, std::size_t>;
+    std::vector<TetKeyPair> old;
+    old.reserve(kept.size());
     for (std::size_t n = 0; n < kept.size(); ++n) {
         auto k = rTets.mTets[kept[n]];
         std::sort(k.begin(), k.end());
-        old.emplace(k, kept[n]);
+        old.emplace_back(k, kept[n]);
     }
+    std::stable_sort(old.begin(), old.end(), [](const TetKeyPair& rA, const TetKeyPair& rB) {
+        return rA.first < rB.first;
+    });
+    old.erase(std::unique(
+                  old.begin(), old.end(),
+                  [](const TetKeyPair& rA, const TetKeyPair& rB) { return rA.first == rB.first; }),
+              old.end());
     OctreeMeshTets out;
     out.mPoints = rTets.mPoints;
     out.mOnSkin = rTets.mOnSkin;
     out.mFeature = rTets.mFeature;
     out.mChainGaps = rTets.mChainGaps;
     out.mNumMaterials = rTets.mNumMaterials;
+    out.mTets.reserve(tets.size());
+    out.mMaterial.reserve(tets.size());
+    out.mLevel.reserve(tets.size());
     const LinearOctree& tree = rS.mOctree.mTree;
     for (const auto& t : tets) {
         auto k = t;
         std::sort(k.begin(), k.end());
-        const auto it = old.find(k);
-        bool still = it != old.end();
+        const auto it =
+            std::lower_bound(old.begin(), old.end(), k,
+                             [](const TetKeyPair& rE, const std::array<std::int64_t, 4>& rKey) {
+                                 return rE.first < rKey;
+                             });
+        const bool found = it != old.end() && it->first == k;
+        bool still = found;
         for (std::int64_t v : t)
             still = still && !moved[static_cast<std::size_t>(v)];
         out.mTets.push_back(t);
-        if (it != old.end()) {
+        if (found) {
             out.mMaterial.push_back(rTets.mMaterial[it->second]);
             out.mLevel.push_back(rTets.mLevel[it->second]);
         } else {

@@ -822,19 +822,79 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         surface_x(rX, x.data(), su.data(), sv.data());
         return mcad_stretched(su, sv, pl);
     };
-    std::map<std::array<std::int64_t, 3>, bool> stretched_cache;
+    struct McadTriBoolCache {
+        struct Slot {
+            std::array<std::int64_t, 3> mKey{};
+            std::int8_t mVal = -1;
+        };
+        std::vector<Slot> mSlots;
+        std::size_t mUsed = 0;
+
+        static std::size_t Hash(const std::array<std::int64_t, 3>& rK) {
+            std::uint64_t h = 1469598103934665603ULL;
+            for (std::int64_t v : rK) {
+                h ^= static_cast<std::uint64_t>(v) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+                h *= 1099511628211ULL;
+            }
+            return static_cast<std::size_t>(h);
+        }
+
+        void Rehash(std::size_t Cap) {
+            std::vector<Slot> next(Cap);
+            const std::size_t mask = Cap - 1;
+            for (const Slot& s : mSlots) {
+                if (s.mVal < 0)
+                    continue;
+                std::size_t idx = Hash(s.mKey) & mask;
+                while (next[idx].mVal >= 0)
+                    idx = (idx + 1) & mask;
+                next[idx] = s;
+            }
+            mSlots.swap(next);
+        }
+
+        std::int8_t Find(const std::array<std::int64_t, 3>& rKey) const {
+            if (mSlots.empty())
+                return -1;
+            const std::size_t mask = mSlots.size() - 1;
+            std::size_t idx = Hash(rKey) & mask;
+            while (mSlots[idx].mVal >= 0) {
+                if (mSlots[idx].mKey == rKey)
+                    return mSlots[idx].mVal;
+                idx = (idx + 1) & mask;
+            }
+            return -1;
+        }
+
+        void Insert(const std::array<std::int64_t, 3>& rKey, bool Val) {
+            if ((mUsed + 1) * 2 > mSlots.size())
+                Rehash(std::max<std::size_t>(16, mSlots.size() * 2));
+            const std::size_t mask = mSlots.size() - 1;
+            std::size_t idx = Hash(rKey) & mask;
+            while (mSlots[idx].mVal >= 0) {
+                if (mSlots[idx].mKey == rKey) {
+                    mSlots[idx].mVal = Val ? 1 : 0;
+                    return;
+                }
+                idx = (idx + 1) & mask;
+            }
+            mSlots[idx] = {rKey, static_cast<std::int8_t>(Val ? 1 : 0)};
+            ++mUsed;
+        }
+    };
+    McadTriBoolCache stretched_cache;
     const auto stretched = [&](const detail::Cdt2d::Tri& rT) {
         std::array<std::int64_t, 3> key = rT;
         std::sort(key.begin(), key.end());
-        const auto it = stretched_cache.find(key);
-        if (it != stretched_cache.end())
-            return it->second;
+        const std::int8_t cached = stretched_cache.Find(key);
+        if (cached >= 0)
+            return cached != 0;
         const auto& xa = cdt.Point(rT[0]);
         const auto& xb = cdt.Point(rT[1]);
         const auto& xc = cdt.Point(rT[2]);
         const bool out =
             stretched_at({(xa[0] + xb[0] + xc[0]) / 3.0, (xa[1] + xb[1] + xc[1]) / 3.0});
-        stretched_cache.emplace(key, out);
+        stretched_cache.Insert(key, out);
         return out;
     };
     const auto left_stretched = [&](const detail::Cdt2d::Tri& rT,
@@ -1012,7 +1072,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
     // surface normal at a vertex on that vertex alone, so both are kept for
     // this meshing: refinement judges a triangle several times (its first
     // pass, its last, the fold check) and a corner is shared by its star.
-    std::map<std::array<std::int64_t, 3>, bool> folded_cache;
+    McadTriBoolCache folded_cache;
     std::vector<std::optional<Vec3>> corner_normal;
     const auto folded = [&](const detail::Cdt2d::Tri& rT) {
         std::array<std::int64_t, 3> ids{};
@@ -1022,9 +1082,9 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
             return false;
         std::array<std::int64_t, 3> key = rT;
         std::sort(key.begin(), key.end());
-        const auto hit = folded_cache.find(key);
-        if (hit != folded_cache.end())
-            return hit->second;
+        const std::int8_t hit = folded_cache.Find(key);
+        if (hit >= 0)
+            return hit != 0;
         const Vec3& pa = pos(ids[0]);
         const Vec3& pb = pos(ids[1]);
         const Vec3& pc = pos(ids[2]);
@@ -1059,7 +1119,7 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
         const Vec3 cns = detail::vec3_cross(csu, csv);
         const bool out = against(cns) || (against(normal_at(rT[0])) && against(normal_at(rT[1])) &&
                                           against(normal_at(rT[2])));
-        folded_cache.emplace(key, out);
+        folded_cache.Insert(key, out);
         return out;
     };
     // A face that folds is refined even with no angle or size sought: a

@@ -427,21 +427,54 @@ std::int64_t ts_quantize(double V) {
 // The shared point table, in creation order.
 struct TsPoints {
     int mDim = 3;
-    std::unordered_map<TsKey, std::int64_t, TsKeyHash> mIndex;
+    std::vector<std::int64_t> mBuckets;  // open-addressing index into mKeys, -1 = empty
     std::vector<TsKey> mKeys;
     std::vector<double> mXyz;            // (P, dim)
     std::vector<std::int64_t> mStencil;  // (P, 27)
     std::vector<double> mWeights;        // (P, 27)
 
+    void Rehash(std::size_t MinBuckets) {
+        std::size_t cap = 64;
+        while (cap < MinBuckets)
+            cap <<= 1;
+        mBuckets.assign(cap, -1);
+        const std::size_t mask = cap - 1;
+        const TsKeyHash hasher;
+        for (std::size_t i = 0; i < mKeys.size(); ++i) {
+            std::size_t slot = hasher(mKeys[i]) & mask;
+            while (mBuckets[slot] >= 0)
+                slot = (slot + 1) & mask;
+            mBuckets[slot] = static_cast<std::int64_t>(i);
+        }
+    }
+
+    void Reserve(std::size_t N) {
+        if (N == 0)
+            return;
+        mKeys.reserve(N);
+        mXyz.reserve(N * static_cast<std::size_t>(mDim));
+        mStencil.reserve(N * kTsWidth);
+        mWeights.reserve(N * kTsWidth);
+        if (mBuckets.size() < N * 2)
+            Rehash(N * 2);
+    }
+
     // Returns the point's index, creating it (by calling `rMake`, which writes
     // its coordinates, stencil and weights) the first time the key is seen.
     template <class TMake>
     std::int64_t Resolve(const TsKey& rKey, TMake&& rMake) {
-        auto it = mIndex.find(rKey);
-        if (it != mIndex.end())
-            return it->second;
+        if ((mKeys.size() + 1) * 2 > mBuckets.size())
+            Rehash(std::max<std::size_t>(64, mBuckets.size() * 2));
+        const std::size_t mask = mBuckets.size() - 1;
+        std::size_t slot = TsKeyHash{}(rKey)&mask;
+        while (mBuckets[slot] >= 0) {
+            const std::int64_t existing = mBuckets[slot];
+            if (mKeys[static_cast<std::size_t>(existing)] == rKey)
+                return existing;
+            slot = (slot + 1) & mask;
+        }
         const std::int64_t idx = static_cast<std::int64_t>(mKeys.size());
-        mIndex.emplace(rKey, idx);
+        mBuckets[slot] = idx;
         mKeys.push_back(rKey);
         mXyz.resize(mXyz.size() + static_cast<std::size_t>(mDim), 0.0);
         mStencil.resize(mStencil.size() + kTsWidth, -1);
@@ -582,7 +615,7 @@ TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell
 
 // Split a quad (point indices in creation order) along the diagonal from its
 // smallest index to the corner two steps away.
-void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::vector<std::int64_t>& rOut,
+void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::int64_t*& rpOut,
                    std::int64_t Apex) {
     int p = 0;
     for (int i = 1; i < 4; ++i)
@@ -592,23 +625,41 @@ void ts_quad_split(const std::array<std::int64_t, 4>& rIds, std::vector<std::int
                        b = rIds[static_cast<std::size_t>((p + 1) % 4)],
                        c = rIds[static_cast<std::size_t>((p + 2) % 4)],
                        d = rIds[static_cast<std::size_t>((p + 3) % 4)];
-    for (std::int64_t v : {a, b, c})
-        rOut.push_back(v);
+    *rpOut++ = a;
+    *rpOut++ = b;
+    *rpOut++ = c;
     if (Apex >= 0)
-        rOut.push_back(Apex);
-    for (std::int64_t v : {a, c, d})
-        rOut.push_back(v);
+        *rpOut++ = Apex;
+    *rpOut++ = a;
+    *rpOut++ = c;
+    *rpOut++ = d;
     if (Apex >= 0)
-        rOut.push_back(Apex);
+        *rpOut++ = Apex;
 }
 
-// Tessellate one curved cell; append its children to `rOut` (3 or 4 ids each).
+struct TsCellScratch {
+    std::vector<std::int64_t> mResolved;
+    std::vector<double> mApexW;
+};
+
+std::size_t ts_children_per_cell(const TsLattice& rLat) {
+    const std::size_t ncells =
+        rLat.mCells.size() / static_cast<std::size_t>(rLat.mType.mNumCorners);
+    if (ts_is_simplex(rLat.mType.mBase))
+        return ncells;
+    if (rLat.mType.mBase == TsBase::Quad)
+        return 2 * ncells;
+    return 12 * ncells;
+}
+
+// Tessellate one curved cell; write its children directly to `pOut` (3 or 4 ids each).
 void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rPoints,
-                        std::vector<std::int64_t>& rOut, std::int64_t& rNumChildren) {
+                        TsCellScratch& rScratch, std::int64_t* pOut, std::int64_t& rNumChildren) {
     const int dim = rPoints.mDim;
     const int nn = rLat.mType.mNumNodes;
     const std::size_t m = rLat.NumPoints();
-    std::vector<std::int64_t> resolved(m);
+    rScratch.mResolved.resize(m);
+    std::int64_t* resolved = rScratch.mResolved.data();
     for (std::size_t i = 0; i < m; ++i) {
         const TsKey key = ts_point_key(rLat, i, rCell);
         resolved[i] = rPoints.Resolve(key, [&](double* pXyz, std::int64_t* pS, double* pW) {
@@ -623,8 +674,8 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
     if (ts_is_simplex(base)) {
         for (std::size_t c = 0; c < ncells; ++c)
             for (int i = 0; i < nc; ++i)
-                rOut.push_back(resolved[static_cast<std::size_t>(
-                    rLat.mCells[c * static_cast<std::size_t>(nc) + static_cast<std::size_t>(i)])]);
+                *pOut++ = resolved[static_cast<std::size_t>(
+                    rLat.mCells[c * static_cast<std::size_t>(nc) + static_cast<std::size_t>(i)])];
         rNumChildren = static_cast<std::int64_t>(ncells);
         return;
     }
@@ -634,13 +685,14 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
             for (int i = 0; i < 4; ++i)
                 ids[static_cast<std::size_t>(i)] = resolved[static_cast<std::size_t>(
                     rLat.mCells[c * 4 + static_cast<std::size_t>(i)])];
-            ts_quad_split(ids, rOut, -1);
+            ts_quad_split(ids, pOut, -1);
         }
         rNumChildren = static_cast<std::int64_t>(2 * ncells);
         return;
     }
     // Hexahedron: 12 tetrahedra per sub-hexahedron around a centroid apex.
-    std::vector<double> apex_w(static_cast<std::size_t>(nn));
+    rScratch.mApexW.resize(static_cast<std::size_t>(nn));
+    double* apex_w = rScratch.mApexW.data();
     for (std::size_t c = 0; c < ncells; ++c) {
         const int* local = rLat.mCells.data() + c * 8;
         TsKey apex_key;
@@ -659,18 +711,18 @@ void ts_tessellate_cell(const TsLattice& rLat, const TsCell& rCell, TsPoints& rP
             for (int i = 0; i < 8; ++i)
                 s += rLat.mNodeW[static_cast<std::size_t>(local[i]) * static_cast<std::size_t>(nn) +
                                  static_cast<std::size_t>(k)];
-            apex_w[static_cast<std::size_t>(k)] = s / 8.0;
+            apex_w[k] = s / 8.0;
         }
         const std::int64_t apex =
             rPoints.Resolve(apex_key, [&](double* pXyz, std::int64_t* pS, double* pW) {
-                ts_fill_point(rLat, rCell, apex_w.data(), dim, pXyz, pS, pW);
+                ts_fill_point(rLat, rCell, apex_w, dim, pXyz, pS, pW);
             });
         for (const auto& f : kTsHexFaces) {
             std::array<std::int64_t, 4> ids{};
             for (int i = 0; i < 4; ++i)
                 ids[static_cast<std::size_t>(i)] =
                     resolved[static_cast<std::size_t>(local[f[static_cast<std::size_t>(i)]])];
-            ts_quad_split(ids, rOut, apex);
+            ts_quad_split(ids, pOut, apex);
         }
     }
     rNumChildren = static_cast<std::int64_t>(12 * ncells);
@@ -772,7 +824,12 @@ bool ts_reserved_name(const std::string& rName) {
 
 // Facet-use counts over every tetra block of the output.
 void ts_watertight(const Mesh& rOut, TessellateResult& rRes) {
+    std::size_t total_tets = 0;
+    for (const auto cb : rOut.CellRange())
+        if (!cb.IsRagged() && std::string_view(cb.Type()) == "tetra")
+            total_tets += cb.NumCells();
     std::vector<std::array<std::int64_t, 3>> facets;
+    facets.reserve(total_tets * 4);
     for (const auto cb : rOut.CellRange()) {
         if (cb.IsRagged() || std::string_view(cb.Type()) != "tetra")
             continue;
@@ -836,14 +893,47 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
 
     TsPoints table;
     table.mDim = dim;
+    table.Reserve(num_points);
     std::unordered_map<std::string, TsLattice> lattices;
+
+    // Pre-compute total output triangle and tetra counts so their NDArray
+    // connectivity buffers can be allocated once at exact size.
+    std::size_t total_tri = 0;
+    std::size_t total_tet = 0;
+    for (std::size_t b = 0; b < nblocks; ++b) {
+        const auto cb = rMesh.Cells(b);
+        TsType type;
+        if (!(rOptions.mCurved && !cb.IsRagged() &&
+              ts_curved_type(std::string_view(cb.Type()), type) &&
+              cb.NodesPerCell() == static_cast<std::size_t>(type.mNumNodes)))
+            continue;
+        const std::string& key = cb.Type();
+        auto it = lattices.find(key);
+        if (it == lattices.end())
+            it = lattices.emplace(key, ts_build_lattice(type, rOptions.mLevels)).first;
+        const std::size_t per_cell = ts_children_per_cell(it->second);
+        if (type.mDim == 3)
+            total_tet += cb.NumCells() * per_cell;
+        else
+            total_tri += cb.NumCells() * per_cell;
+    }
 
     // Block slots in output order: pass-through blocks keep their input order;
     // curved children go to the trailing triangle and tetra blocks.
     std::vector<TsBlock> passthrough;
-    std::vector<std::int64_t> tri_conn, tet_conn;
+    NDArray tri_conn_arr =
+        total_tri ? NDArray::Uninit(DType::Int64, {total_tri, std::size_t{3}}) : NDArray();
+    NDArray tet_conn_arr =
+        total_tet ? NDArray::Uninit(DType::Int64, {total_tet, std::size_t{4}}) : NDArray();
+    std::int64_t* tri_ptr = total_tri ? tri_conn_arr.As<std::int64_t>() : nullptr;
+    std::int64_t* tet_ptr = total_tet ? tet_conn_arr.As<std::int64_t>() : nullptr;
     std::vector<std::int64_t> tri_src, tri_sub, tet_src, tet_sub;
+    tri_src.reserve(total_tri);
+    tri_sub.reserve(total_tri);
+    tet_src.reserve(total_tet);
+    tet_sub.reserve(total_tet);
 
+    TsCellScratch cell_scratch;
     TessellateResult res;
     for (std::size_t b = 0; b < nblocks; ++b) {
         const auto cb = rMesh.Cells(b);
@@ -857,15 +947,12 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
             continue;
         }
         res.mNumCurvedSourceCells += static_cast<std::int64_t>(cb.NumCells());
-        auto it = lattices.find(std::string(cb.Type()));
-        if (it == lattices.end())
-            it = lattices.emplace(std::string(cb.Type()), ts_build_lattice(type, rOptions.mLevels))
-                     .first;
-        const TsLattice& lat = it->second;
+        const TsLattice& lat = lattices.at(std::string(cb.Type()));
         const detail::Int64View conn(cb.Conn());
         const int nn = type.mNumNodes;
         const bool to_tet = type.mDim == 3;
-        std::vector<std::int64_t>& dest = to_tet ? tet_conn : tri_conn;
+        const std::size_t arity = to_tet ? 4 : 3;
+        std::int64_t*& dest_ptr = to_tet ? tet_ptr : tri_ptr;
         std::vector<std::int64_t>& dest_src = to_tet ? tet_src : tri_src;
         std::vector<std::int64_t>& dest_sub = to_tet ? tet_sub : tri_sub;
         TsCell cell;
@@ -885,13 +972,15 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
                                static_cast<std::size_t>(a)];
             }
             std::int64_t nchildren = 0;
-            ts_tessellate_cell(lat, cell, table, dest, nchildren);
+            ts_tessellate_cell(lat, cell, table, cell_scratch, dest_ptr, nchildren);
+            dest_ptr += static_cast<std::size_t>(nchildren) * arity;
             for (std::int64_t k = 0; k < nchildren; ++k) {
                 dest_src.push_back(cell.mGlobal);
                 dest_sub.push_back(k);
             }
         }
     }
+    std::vector<std::int64_t>().swap(table.mBuckets);
 
     // The output point table, sorted by key.
     const std::size_t np = table.mKeys.size();
@@ -910,21 +999,33 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
     {
         NDArray pts = NDArray::Uninit(DType::Float64, {np, static_cast<std::size_t>(dim)});
         double* dst = pts.As<double>();
-        res.mStencil.assign(np * kTsWidth, -1);
-        res.mWeights.assign(np * kTsWidth, 0.0);
         for (std::size_t i = 0; i < np; ++i) {
             const std::size_t old = static_cast<std::size_t>(order[i]);
             std::memcpy(dst + i * static_cast<std::size_t>(dim),
                         table.mXyz.data() + old * static_cast<std::size_t>(dim),
                         sizeof(double) * static_cast<std::size_t>(dim));
-            std::memcpy(res.mStencil.data() + i * kTsWidth, table.mStencil.data() + old * kTsWidth,
-                        sizeof(std::int64_t) * kTsWidth);
-            std::memcpy(res.mWeights.data() + i * kTsWidth, table.mWeights.data() + old * kTsWidth,
-                        sizeof(double) * kTsWidth);
             if (table.mKeys[old].mV[0] == 0)
                 source_point[i] = table.mKeys[old].mV[1];
         }
+        std::vector<double>().swap(table.mXyz);
+        std::vector<TsKey>().swap(table.mKeys);
         out.AssignPoints(std::move(pts));
+
+        res.mStencil.assign(np * kTsWidth, -1);
+        for (std::size_t i = 0; i < np; ++i) {
+            const std::size_t old = static_cast<std::size_t>(order[i]);
+            std::memcpy(res.mStencil.data() + i * kTsWidth, table.mStencil.data() + old * kTsWidth,
+                        sizeof(std::int64_t) * kTsWidth);
+        }
+        std::vector<std::int64_t>().swap(table.mStencil);
+
+        res.mWeights.assign(np * kTsWidth, 0.0);
+        for (std::size_t i = 0; i < np; ++i) {
+            const std::size_t old = static_cast<std::size_t>(order[i]);
+            std::memcpy(res.mWeights.data() + i * kTsWidth, table.mWeights.data() + old * kTsWidth,
+                        sizeof(double) * kTsWidth);
+        }
+        std::vector<double>().swap(table.mWeights);
     }
 
     // Cells: pass-through blocks, then the triangles, then the tetrahedra.
@@ -934,21 +1035,20 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
         block_sub.push_back(blk.mSubIndex);
         ts_emit_block(out, blk, remap);
     }
-    auto emit_simplices = [&](const char* pType, std::size_t Arity,
-                              std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rSrc,
-                              std::vector<std::int64_t>& rSub) {
+    auto emit_simplices = [&](const char* pType, std::size_t Arity, NDArray& rConn,
+                              std::vector<std::int64_t>& rSrc, std::vector<std::int64_t>& rSub) {
         if (rSrc.empty())
             return;
-        NDArray conn = NDArray::Uninit(DType::Int64, {rSrc.size(), Arity});
-        std::int64_t* dst = conn.As<std::int64_t>();
-        for (std::size_t i = 0; i < rConn.size(); ++i)
-            dst[i] = remap[static_cast<std::size_t>(rConn[i])];
-        out.AddCellBlock(pType, std::move(conn));
+        std::int64_t* dst = rConn.As<std::int64_t>();
+        const std::size_t n_ids = rSrc.size() * Arity;
+        for (std::size_t i = 0; i < n_ids; ++i)
+            dst[i] = remap[static_cast<std::size_t>(dst[i])];
+        out.AddCellBlock(pType, std::move(rConn));
         block_src.push_back(std::move(rSrc));
         block_sub.push_back(std::move(rSub));
     };
-    emit_simplices("triangle", 3, tri_conn, tri_src, tri_sub);
-    emit_simplices("tetra", 4, tet_conn, tet_src, tet_sub);
+    emit_simplices("triangle", 3, tri_conn_arr, tri_src, tri_sub);
+    emit_simplices("tetra", 4, tet_conn_arr, tet_src, tet_sub);
 
     // Point data.
     out.AddPointData(kTessellateSourcePointName, detail::NDArrayUtils::Int64Vector(source_point));

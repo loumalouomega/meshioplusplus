@@ -449,11 +449,13 @@ std::vector<TriRayHit> tri_bvh_ray_all_hits(const TriBvh& rTree, const Vec3& rOr
     return out;
 }
 
-std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
-                                                const Vec3& rB) {
-    std::vector<std::pair<double, double>> raw;  // (t, side)
+void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& rB,
+                               std::vector<TriSegmentHit>& rOut) {
+    rOut.clear();
     if (rTree.mNodes.empty())
-        return {};
+        return;
+    thread_local std::vector<std::pair<double, double>> raw;  // (t, side)
+    raw.clear();
     const TriangleSoup& soup = *rTree.mpSoup;
     const Vec3 dir = vec3_sub(rB, rA);
     std::int32_t stack[128];
@@ -495,7 +497,6 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
         }
     }
     std::sort(raw.begin(), raw.end());
-    std::vector<TriSegmentHit> out;
     for (std::size_t i = 0; i < raw.size();) {
         std::size_t j = i;
         double side = 0.0;
@@ -504,9 +505,15 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
             ++j;
         }
         if (side != 0.0)
-            out.push_back({raw[i].first, side > 0.0 ? 1.0 : -1.0});
+            rOut.push_back({raw[i].first, side > 0.0 ? 1.0 : -1.0});
         i = j;
     }
+}
+
+std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
+                                                const Vec3& rB) {
+    std::vector<TriSegmentHit> out;
+    tri_bvh_segment_hits_into(rTree, rA, rB, out);
     return out;
 }
 

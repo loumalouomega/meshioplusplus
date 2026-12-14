@@ -32,6 +32,7 @@
 #include <cstring>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,9 +78,26 @@ struct Zone {
     std::vector<std::int64_t> mIds;
 };
 
+struct FlatFaces {
+    std::vector<std::size_t> mOffsets{0};
+    std::vector<std::int64_t> mNodes;
+    std::size_t NumFaces() const { return mOffsets.size() - 1; }
+    std::span<const std::int64_t> Face(std::size_t i) const {
+        return {mNodes.data() + mOffsets[i], mOffsets[i + 1] - mOffsets[i]};
+    }
+    void Push(std::span<const std::int64_t> rIds) {
+        mNodes.insert(mNodes.end(), rIds.begin(), rIds.end());
+        mOffsets.push_back(mNodes.size());
+    }
+    void Reserve(std::size_t NumFacesHint, std::size_t AvgNodes = 4) {
+        mOffsets.reserve(NumFacesHint + 1);
+        mNodes.reserve(NumFacesHint * AvgNodes);
+    }
+};
+
 struct RawPolyMesh {
     P3 mPoints;
-    std::vector<Face> mFaces;
+    FlatFaces mFaces;
     std::vector<std::int64_t> mOwner;
     std::vector<std::int64_t> mNeighbour;
     std::vector<Patch> mBoundary;
