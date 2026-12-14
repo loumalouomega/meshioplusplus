@@ -15,6 +15,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("files", nargs="*", help="meshes to open")
     parser.add_argument(
+        "--series",
+        action="append",
+        default=[],
+        help="open a transient dataset: a glob such as 'out_*.vtu' or a multi-step file (repeatable)",
+    )
+    parser.add_argument(
         "--macro",
         action="append",
         default=[],
@@ -39,9 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _startup_commands(args) -> list[str]:
-    return [call_text("session", "open", f) for f in args.files] + [
-        call_text("session", "run_macro", m) for m in args.macro
-    ]
+    return (
+        [call_text("session", "open", f) for f in args.files]
+        + [call_text("session", "open_series", g) for g in args.series]
+        + [call_text("session", "run_macro", m) for m in args.macro]
+    )
 
 
 def run_headless(args) -> int:

@@ -242,3 +242,320 @@ def test_console_cells_are_logged_once(qtbot, tmp_path):
     assert window.session.log == ["mesh = mio.extract_surface(mesh)", "session.undo()"]
     assert window.session.document().mesh.cells[0].type == "tetra"
     window.close()
+
+
+# -- phase 2: operation forms, pipeline export, progress and cancellation -------------
+_CAD = (
+    Path(__file__).resolve().parent / "meshes" / "cad_json" / "capped_cylinder.cad.json"
+)
+
+
+def test_catalogue_forms_follow_the_signatures():
+    from meshioplusplus_gui.operations import catalogue, command_spec, op_spec
+
+    ops = catalogue()
+    assert "smooth" in ops and "clean" in ops and "view" not in ops
+    assert not any(name.startswith("to_") for name in ops)
+    smooth = op_spec("smooth")
+    method = smooth.param("method")
+    assert method.kind == "choice" and method.default == "taubin"
+    assert {"taubin", "laplacian", "odt"} <= set(method.choices)
+    assert smooth.param("iterations").kind == "int"
+    assert smooth.param("fix_boundary").kind == "bool"
+    assert "return_report" not in [p.name for p in smooth.params]
+    target = op_spec("mesh_cad_surface").param("target_size")
+    assert target.required and target.kind == "float"
+    assert op_spec("crop").param("bbox").parse("(0, 0, 0, 1, 1, 1)") == (
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+    )
+    assert smooth.non_default({"method": "taubin", "iterations": 3}) == {
+        "iterations": 3
+    }
+    assert [p.name for p in command_spec("mesh_surface").params][:3] == [
+        "target_size",
+        "face_size",
+        "edge_size",
+    ]
+
+
+def test_packaged_pipeline_spec_is_current():
+    import meshioplusplus_gui
+
+    root = Path(__file__).resolve().parents[2]
+    packaged = Path(meshioplusplus_gui.__file__).with_name("pipeline_steps.json")
+    assert packaged.read_text() == (root / "tools" / "pipeline_steps.json").read_text()
+
+
+def test_pipeline_export_replays_the_session(tmp_path):
+    src = tmp_path / "in.vtu"
+    mio.write(src, mio.box(dims=(5, 5, 5), cell_type="tetra"))
+    s = Session()
+    s.execute(call_text("session", "open", str(src)))
+    s.execute("session.set_view(show_edges=True)")
+    s.execute("session.apply('clean', weld=True)")
+    s.execute("session.apply('smooth', method='laplacian', iterations=3)")
+    s.execute(call_text("session", "save", str(tmp_path / "gui.vtu")))
+    doc = s.export_pipeline(tmp_path / "p.json")
+    assert [op["Op"] for op in doc["Operations"]] == ["Clean", "Smooth"]
+    mio.run_pipeline(str(tmp_path / "p.json"), output_path=str(tmp_path / "pipe.vtu"))
+    np.testing.assert_allclose(
+        mio.read(tmp_path / "pipe.vtu").points, mio.read(tmp_path / "gui.vtu").points
+    )
+    s.execute("mesh = mio.extract_surface(mesh)")
+    with pytest.raises(ValueError, match="extract_surface"):
+        s.export_pipeline(tmp_path / "q.json")
+
+
+def test_cancel_leaves_the_document_and_results_are_kept():
+    s = Session()
+    s.add(mio.mesh_cad_surface(mio.read(_CAD), 0.2), "surface")
+    events = []
+    s.subscribe(lambda event, name: events.append(event))
+    s._cancel.cancel()  # a stale request does not cancel the next run
+    # cancel as soon as the run reports (the window's Cancel button does the
+    # same from the Qt thread); the operation stops at its next checkpoint
+    s.subscribe(lambda event, name: event == "progress" and s.cancel())
+    with pytest.raises(mio.CancelledError):
+        s.mesh_volume(max_size=0.01, as_new="volume")
+    s._listeners.pop()
+    assert list(s.documents) == ["surface"] and "progress" in events
+    report = s.apply("compute_stats")
+    assert s.last_result is report and "result" in events
+
+
+# -- phase 3: CAD selection and meshing -------------------------------------------------
+def test_cad_ids_selection_and_meshing():
+    from meshioplusplus_gui import cad
+
+    model = mio.read(_CAD)
+    brep = model.info["brep"]
+    kind, index = cad.entity_ids(model)
+    assert set(index[kind == cad.FACE]) == set(range(len(brep["faces"])))
+    assert set(index[kind == cad.EDGE]) == set(range(len(brep["edges"])))
+    assert cad.edge_overlay(model) is None  # CAD JSON carries its own edges
+
+    s = Session()
+    s.add(model, "cad")
+    s.execute("session.select(faces=[1])")
+    s.execute("session.select(edges=[0], mode='add')")
+    assert s.document().selection == {"faces": {1}, "edges": {0}}
+    s.execute("session.mesh_surface(0.25, face_size=0.08)")
+    surface = s.document("surface").mesh
+    face = np.concatenate(surface.cell_data["cad:face"])
+    tri = np.concatenate([np.full(len(b), b.dim == 2) for b in surface.cells])
+    counts = np.bincount(face[tri & (face >= 0)])
+    coarse = mio.mesh_cad_surface(model, 0.25)
+    coarse_face = np.concatenate(coarse.cell_data["cad:face"])
+    coarse_counts = np.bincount(coarse_face[coarse_face >= 0])
+    # the selected face is refined much more than its neighbours, which only
+    # grade towards it
+    assert counts[1] / coarse_counts[1] > 2 * counts[0] / coarse_counts[0]
+
+    s.execute("session.select(faces=[0])")
+    assert cad.entity_of(surface, int(np.flatnonzero(face == 2)[0])) == ("face", 2)
+    s.execute("session.boundary_layer(0.01, num_layers=2)")
+    layers = s.document("layers").mesh
+    assert any(b.type == "wedge" for b in layers.cells)
+    sub = cad.faces_submesh(surface, [0])
+    assert len(sub.cells[0]) == counts[0]
+    s.execute("session.mesh_volume(document='surface')")
+    assert any(b.type == "tetra" for b in s.document("volume").mesh.cells)
+    replay = Session()
+    replay.add(model, "cad")
+    for line in s.log:
+        replay.execute(line)
+    assert list(replay.documents) == list(s.documents)
+
+
+def test_step_read_draws_and_meshes_brep_edges(tmp_path):
+    """STEP through OpenCASCADE: the read has face triangles only, so the
+    B-rep's edges come from the sampled overlay; skipped without OCCT."""
+    from meshioplusplus_gui import cad
+
+    box = mio.extract_surface(
+        mio.box(dims=(3, 3, 3), size=(2, 1, 1), cell_type="tetra")
+    )
+    mio.write(tmp_path / "box.step", box)  # the native writer needs no kernel
+    try:
+        model = mio.read(tmp_path / "box.step")
+    except NotImplementedError:
+        pytest.skip("this build reads STEP without OpenCASCADE")
+    kind, index = cad.entity_ids(model)
+    assert set(index[kind == cad.FACE]) == set(range(6))
+    overlay = cad.edge_overlay(model)
+    assert overlay is not None
+    _, edge_index = cad.entity_ids(overlay)
+    assert set(edge_index) == set(range(len(model.info["brep"]["edges"])))
+    s = Session()
+    s.add(model, "box")
+    s.select(faces=[0])
+    s.mesh_surface(0.3, face_size=0.1)
+    assert set(np.concatenate(s.document().mesh.cell_data["cad:face"])) >= set(range(6))
+
+
+def test_picking_returns_the_face_under_the_cursor():
+    pytest.importorskip("vtkmodules")
+    from meshioplusplus_gui import cad
+    from meshioplusplus_gui.render import Scene
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+
+    model = mio.read(_CAD)
+    s = Session()
+    s.add(model, "cad")
+    scene = Scene(s)
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(1)
+    window.AddRenderer(scene.renderer)
+    window.SetSize(400, 300)
+    scene.reset_camera()
+    try:
+        window.Render()
+    except Exception as exc:  # pragma: no cover
+        pytest.skip(f"no offscreen OpenGL: {exc}")
+    ren = scene.renderer
+    kind, index = cad.entity_ids(model)
+    points = np.asarray(model.points)
+    diagonal = np.linalg.norm(points.max(0) - points.min(0))
+    checked = 0
+    offset = 0
+    for block in model.cells:
+        data = np.asarray(block.data)
+        for row in range(0, len(data), 7):
+            if kind[offset + row] != cad.FACE:
+                continue
+            ren.SetWorldPoint(*points[data[row]].mean(0), 1.0)
+            ren.WorldToDisplay()
+            hit = scene.pick(*ren.GetDisplayPoint()[:2])
+            assert hit is not None and hit[0] == "cad"
+            if hit[1] != "face":  # a cell at a face boundary: the edge wins
+                continue
+            # the hit is the face actually under the cursor: the picked
+            # position lies next to a node of that face's cells
+            nodes = _face_nodes(model, hit[2])
+            gap = np.linalg.norm(points[nodes] - scene.last_pick_position, axis=1).min()
+            assert gap < 0.05 * diagonal
+            checked += 1
+        offset += len(block)
+    assert checked > 10
+    s.select(faces=[0], edges=[1])
+    scene.on_event("selection", "cad")  # the window forwards events on its thread
+    entry = scene._entries["cad"]
+    assert entry.highlight.GetVisibility()
+    highlighted = entry.highlight.GetMapper().GetInput().GetNumberOfCells()
+    # curved cells are subdivided for drawing, so at least one piece per cell
+    assert highlighted >= len(cad.cells_of(model, faces=[0], edges=[1]))
+
+
+def _face_nodes(mesh, face):
+    from meshioplusplus_gui import cad
+
+    kind, index = cad.entity_ids(mesh)
+    nodes, offset = [], 0
+    for block in mesh.cells:
+        data = np.asarray(block.data)
+        rows = (kind[offset : offset + len(data)] == cad.FACE) & (
+            index[offset : offset + len(data)] == face
+        )
+        nodes.append(data[rows].reshape(-1))
+        offset += len(data)
+    return np.unique(np.concatenate(nodes))
+
+
+# -- phase 4: series and probes -----------------------------------------------------------
+def _write_series(tmp_path, steps=3):
+    base = mio.box(dims=(4, 4, 4), cell_type="tetra")
+    for k in range(steps):
+        m = mio.Mesh(base.points, base.cells)
+        m.point_data["T"] = base.points[:, 0] * (k + 1)
+        mio.write(tmp_path / f"out_{k}.vtu", m)
+    return str(tmp_path / "out_*.vtu")
+
+
+def test_series_steps_and_probes(tmp_path):
+    from meshioplusplus_gui.probe import probe_line
+
+    pattern = _write_series(tmp_path)
+    s = Session()
+    s.execute(call_text("session", "open_series", pattern))
+    doc = s.document()
+    assert doc.series is not None and len(doc.series) == 3 and doc.step == 0
+    s.execute("session.set_view(color_by='point:T', range=(0, 3))")
+    s.execute("session.set_step(2)")
+    assert doc.step == 2 and doc.view.color_by == "point:T" and doc.undo == []
+    assert doc.time == doc.series.times[2]
+    with pytest.raises(IndexError):
+        s.set_step(5)
+    with pytest.raises(ValueError):
+        s.set_view(range=(1, 1))
+    arc, values = s.probe((0, 0.5, 0.5), (1, 0.5, 0.5), n=10, field="T")
+    np.testing.assert_allclose(values["T"], 3 * arc, atol=1e-12)
+    arc, values = probe_line(doc.mesh, (-1, 0.5, 0.5), (0.5, 0.5, 0.5), 3)
+    assert np.isnan(values["T"][0]) and not np.isnan(values["T"][-1])
+    assert len(doc.probes) == 1
+    assert gui_main(["--series", pattern, "--headless"]) == 0
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_window_forms_pick_time_and_plot(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from meshioplusplus_gui.ui.op_dialog import CommandDialog, OperationDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.session.add(_two_tets(), "m")
+    dialog = OperationDialog(window, initial="smooth")
+    dialog.form.set_value("iterations", 2)
+    dialog.form.set_value("method", "laplacian")
+    assert (
+        dialog.build_command()
+        == "session.apply('smooth', method='laplacian', iterations=2)"
+    )
+    dialog.form.set_value("iterations", "two")
+    with pytest.raises(ValueError, match="iterations"):
+        dialog.build_command()
+    dialog.reject()
+
+    from meshioplusplus_gui.operations import command_spec
+
+    cad_dialog = CommandDialog(
+        "Mesh surface", "mesh_surface", command_spec("mesh_surface")
+    )
+    cad_dialog.form.set_value("target_size", 0.3)
+    assert cad_dialog.build_command() == "session.mesh_surface(0.3)"
+    cad_dialog.reject()
+
+    window.run_command(
+        call_text("session", "open_series", _write_series(tmp_path)), background=True
+    )
+    qtbot.waitUntil(lambda: not window._busy, timeout=10000)
+    assert window.time_bar.isVisibleTo(window) and window.time_bar.slider.maximum() == 2
+    window.time_bar.slider.setValue(1)
+    assert window.session.document().step == 1
+    assert window.session.log[-1] == "session.set_step(1)"
+    window.run_command("session.probe((0, 0.5, 0.5), (1, 0.5, 0.5), n=20)")
+    assert window.plot_dock.lines == 1
+    window.time_bar._tick()  # playback steps are not logged
+    assert window.session.document().step == 2
+    assert window.session.log[-1].startswith("session.probe(")
+
+    window.session.add(mio.read(_CAD), "cad")
+    window.set_pick_mode("faces")
+    window.scene.reset_camera()
+    window.vtk_widget.GetRenderWindow().SetSize(400, 300)
+    window.vtk_widget.GetRenderWindow().Render()
+    hits = 0
+    for x in range(40, 400, 40):
+        for y in range(30, 300, 30):
+            if window.pick_at(x, y):
+                hits += 1
+                break
+        if hits:
+            break
+    assert hits and window.session.document("cad").selection["faces"]
+    assert window.session.log[-1].startswith("session.select(faces=[")
+    window.close()

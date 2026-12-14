@@ -15,6 +15,7 @@ dependencies = [
   "vtk>=9.2",
   "qtconsole>=5.4",
   "ipykernel>=6",
+  "matplotlib>=3.6",
 ]
 
 [project.scripts]
@@ -22,3 +23,8 @@ meshioplusplus-gui = "meshioplusplus_gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# A copy of tools/pipeline_steps.json (the pipeline vocabulary used to export
+# a session as a pipeline); tests/python/test_gui.py keeps it identical.
+[tool.setuptools.package-data]
+meshioplusplus_gui = ["pipeline_steps.json"]

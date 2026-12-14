@@ -13,11 +13,15 @@ from typing import Optional
 
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
-from vtkmodules.vtkCommonCore import vtkLookupTable
+from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable
+from vtkmodules.vtkFiltersCore import vtkExtractCells
+from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
+    vtkCellPicker,
     vtkDataSetMapper,
+    vtkPolyDataMapper,
     vtkRenderer,
     vtkRenderWindow,
     vtkWindowToImageFilter,
@@ -25,6 +29,7 @@ from vtkmodules.vtkRenderingCore import (
 
 from meshioplusplus._colormap import COLORMAP_SIZE, colormap_table
 
+from . import cad
 from .session import Document, Session
 from .vtk_adapter import mesh_to_vtk
 
@@ -41,13 +46,56 @@ def lookup_table(name: str) -> vtkLookupTable:
     return lut
 
 
+#: Selected CAD entities are drawn in this colour, on top of the mesh.
+HIGHLIGHT = (1.0, 0.55, 0.1)
+
+
+def _actor():
+    actor, mapper = vtkActor(), vtkDataSetMapper()
+    actor.SetMapper(mapper)
+    return actor, mapper
+
+
 class _Entry:
+    """The actors of one document: the mesh, its B-rep edges (a STEP read has
+    none of its own) and the highlighted selection."""
+
     def __init__(self):
-        self.actor = vtkActor()
-        self.mapper = vtkDataSetMapper()
-        self.actor.SetMapper(self.mapper)
+        self.actor, self.mapper = _actor()
         self.grid = None
         self.kind: Optional[str] = None
+        self.mesh = None  # the mesh ``grid`` was built from
+        self.edges_actor, edges_mapper = _actor()
+        self.edges_actor.GetProperty().SetColor(0.08, 0.08, 0.1)
+        self.edges_actor.GetProperty().SetLineWidth(2.0)
+        edges_mapper.ScalarVisibilityOff()
+        self.edges_mesh = None
+        self.edges_grid = None
+        # Selected cells of the mesh, and selected edges of the overlay.
+        self.highlight = self._highlight_actor()
+        self.highlight_edges = self._highlight_actor()
+
+    @staticmethod
+    def _highlight_actor():
+        # A poly-data mapper of its own: the coincident-topology offset that
+        # draws the highlight over the face it covers does not reach the
+        # internal mapper of a vtkDataSetMapper.
+        actor, mapper = vtkActor(), vtkPolyDataMapper()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.VisibilityOff()
+        mapper.ScalarVisibilityOff()
+        mapper.SetResolveCoincidentTopologyToPolygonOffset()
+        mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(-2, -2)
+        mapper.SetRelativeCoincidentTopologyLineOffsetParameters(-2, -2)
+        prop = actor.GetProperty()
+        prop.SetColor(*HIGHLIGHT)
+        prop.SetLineWidth(4.0)
+        prop.SetEdgeVisibility(False)
+        return actor
+
+    def actors(self):
+        return (self.actor, self.edges_actor, self.highlight, self.highlight_edges)
 
 
 class Scene:
@@ -81,12 +129,14 @@ class Scene:
         """Bring every actor in line with the session; returns nothing."""
         for name in list(self._entries):
             if name not in self.session.documents:
-                self.renderer.RemoveActor(self._entries.pop(name).actor)
+                for actor in self._entries.pop(name).actors():
+                    self.renderer.RemoveActor(actor)
         for name, doc in self.session.documents.items():
             entry = self._entries.get(name)
             if entry is None:
                 entry = self._entries[name] = _Entry()
-                self.renderer.AddActor(entry.actor)
+                for actor in entry.actors():
+                    self.renderer.AddActor(actor)
             self._update(
                 entry, doc, rebuild=entry.grid is None or entry.kind != doc.view.kind
             )
@@ -94,6 +144,8 @@ class Scene:
 
     def on_event(self, event: str, name: Optional[str]) -> None:
         """Session listener; call it on the rendering thread."""
+        if event in ("progress", "result", "probe"):
+            return  # nothing drawn changes
         if event == "changed" and name in self._entries:
             self._entries[name].grid = None
         first = not self._entries
@@ -116,13 +168,23 @@ class Scene:
         if rebuild:
             entry.grid = mesh_to_vtk(doc.mesh, kind=doc.view.kind)
             entry.kind = doc.view.kind
+            entry.mesh = doc.mesh
             entry.mapper.SetInputData(entry.grid)
+            entry.edges_mesh = cad.edge_overlay(doc.mesh)
+            entry.edges_grid = (
+                None if entry.edges_mesh is None else mesh_to_vtk(entry.edges_mesh)
+            )
+            if entry.edges_grid is not None:
+                entry.edges_actor.GetMapper().SetInputData(entry.edges_grid)
         view = doc.view
         prop = entry.actor.GetProperty()
         prop.SetEdgeVisibility(view.show_edges)
         prop.SetEdgeColor(0.1, 0.1, 0.1)
         prop.SetColor(0.85, 0.85, 0.82)
+        prop.SetLineWidth(2.0)
         entry.actor.SetVisibility(view.visible)
+        entry.edges_actor.SetVisibility(view.visible and entry.edges_grid is not None)
+        self._update_highlight(entry, doc)
         mapper = entry.mapper
         if view.color_by:
             where, field = view.color_by.split(":", 1)
@@ -149,8 +211,73 @@ class Scene:
         else:
             rng = array.GetRange(0)
         mapper.SetLookupTable(lut)
-        mapper.SetScalarRange(rng)
+        mapper.SetScalarRange(view.range if view.range is not None else rng)
         mapper.ScalarVisibilityOn()
+
+    def _update_highlight(self, entry: _Entry, doc: Document) -> None:
+        faces, edges = doc.selection["faces"], doc.selection["edges"]
+        # Cell order matches the mesh only when the grid is the mesh itself
+        # (not the boundary drawn for a volume mesh).
+        same = entry.grid is not None and entry.grid.GetNumberOfCells() == sum(
+            len(b) for b in doc.mesh.cells
+        )
+        targets = (
+            (entry.highlight, entry.grid, doc.mesh, faces, edges, same),
+            (
+                entry.highlight_edges,
+                entry.edges_grid,
+                entry.edges_mesh,
+                (),
+                edges,
+                True,
+            ),
+        )
+        for actor, grid, mesh, f, e, usable in targets:
+            cells = cad.cells_of(mesh, f, e) if usable and mesh is not None else []
+            if len(cells) == 0 or not doc.view.visible:
+                actor.VisibilityOff()
+                continue
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputData(self._extract_into(grid, cells))
+            surface.SetNonlinearSubdivisionLevel(2)
+            surface.Update()
+            actor.GetMapper().SetInputData(surface.GetOutput())
+            actor.VisibilityOn()
+
+    @staticmethod
+    def _extract_into(grid, cells):
+        id_list = vtkIdList()
+        for c in cells:
+            id_list.InsertNextId(int(c))
+        extract = vtkExtractCells()
+        extract.SetInputData(grid)
+        extract.SetCellList(id_list)
+        extract.Update()
+        return extract.GetOutput()
+
+    def pick(self, x: float, y: float):
+        """The CAD entity under display position ``(x, y)`` (pixels from the
+        bottom left), as ``(document, "face"|"edge", index)``, or ``None``."""
+        picker = vtkCellPicker()
+        picker.SetTolerance(0.005)
+        if not picker.Pick(x, y, 0.0, self.renderer):
+            return None
+        actor, cell = picker.GetActor(), picker.GetCellId()
+        #: World position of the last successful pick.
+        self.last_pick_position = picker.GetPickPosition()
+        for name, entry in self._entries.items():
+            if actor is entry.actor and entry.mesh is not None:
+                if entry.grid.GetNumberOfCells() != sum(
+                    len(b) for b in entry.mesh.cells
+                ):
+                    return None
+                hit = cad.entity_of(entry.mesh, cell)
+            elif actor is entry.edges_actor and entry.edges_mesh is not None:
+                hit = cad.entity_of(entry.edges_mesh, cell)
+            else:
+                continue
+            return None if hit is None else (name, hit[0], hit[1])
+        return None
 
     def _update_scalar_bar(self) -> None:
         doc = self.session.document()

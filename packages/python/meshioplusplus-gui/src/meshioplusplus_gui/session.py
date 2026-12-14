@@ -47,6 +47,7 @@ class ViewState:
     show_edges: bool = False
     cmap: str = "viridis"
     visible: bool = True
+    range: Optional[tuple] = None  # fixed colour range (lo, hi); None fits the data
 
 
 @dataclass
@@ -58,6 +59,18 @@ class Document:
     source: Optional[str] = None
     view: ViewState = field(default_factory=ViewState)
     undo: list = field(default_factory=list)
+    #: B-rep faces and edges picked on this document (CAD ids, not cells).
+    selection: dict = field(default_factory=lambda: {"faces": set(), "edges": set()})
+    #: A transient dataset (``meshioplusplus.TimeSeries``) and its current step.
+    series: Any = None
+    step: int = 0
+    #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
+    probes: list = field(default_factory=list)
+
+    @property
+    def time(self):
+        """The current step's time, or ``None`` for a single mesh."""
+        return None if self.series is None else self.series.times[self.step]
 
     def field_names(self) -> list[str]:
         """Point and cell data names, as ``"point:<name>"`` / ``"cell:<name>"``."""
@@ -100,7 +113,10 @@ class Session:
 
     Listeners registered with :meth:`subscribe` are called as
     ``listener(event, name)`` after each change, with ``event`` one of
-    ``"added"``, ``"changed"``, ``"removed"``, ``"view"`` and ``"active"``.
+    ``"added"``, ``"changed"``, ``"removed"``, ``"view"``, ``"active"``,
+    ``"selection"``, ``"probe"``, ``"progress"`` (see :attr:`progress`) and
+    ``"result"`` (an operation returned something other than a mesh; see
+    :attr:`last_result`).
     They run on the thread that executed the command; the window marshals
     them to the Qt thread itself.
     """
@@ -112,6 +128,12 @@ class Session:
         self._listeners: list[Callable[[str, Optional[str]], None]] = []
         self._depth = 0
         self._lock = threading.RLock()
+        self._cancel = mio.CancelToken()
+        #: The last ``(fraction, stage)`` a running operation reported;
+        #: ``fraction < 0`` is indeterminate.
+        self.progress = (-1.0, "")
+        #: The last non-mesh result of :meth:`apply` (a report, a number).
+        self.last_result = None
         self.namespace = namespace if namespace is not None else {}
         self.namespace.update({"session": self, "mio": mio, "np": np, "mesh": None})
 
@@ -202,12 +224,12 @@ class Session:
         mesh = mio.read(path, **read_kwargs)
         return self.add(mesh, name or Path(path).stem, source=str(path))
 
-    def save(self, path: str, name: Optional[str] = None, **write_kwargs) -> None:
+    def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
-        mio.write(path, self._require(name).mesh, **write_kwargs)
+        mio.write(path, self._require(document).mesh, **write_kwargs)
 
-    def close(self, name: Optional[str] = None) -> None:
-        doc = self._require(name)
+    def close(self, document: Optional[str] = None) -> None:
+        doc = self._require(document)
         del self.documents[doc.name]
         if self.active == doc.name:
             self.active = next(reversed(self.documents), None)
@@ -227,9 +249,9 @@ class Session:
         return doc
 
     # -- operations -----------------------------------------------------------
-    def set_mesh(self, mesh, name: Optional[str] = None) -> None:
+    def set_mesh(self, mesh, document: Optional[str] = None) -> None:
         """Replace a document's mesh, keeping the old one for :meth:`undo`."""
-        self._replace(self._require(name), mesh)
+        self._replace(self._require(document), mesh)
 
     def _replace(self, doc: Document, mesh) -> None:
         doc.undo.append(doc.mesh)
@@ -260,7 +282,43 @@ class Session:
         func = getattr(mio, operation, None)
         if func is None or not callable(func):
             raise AttributeError(f"meshioplusplus has no operation {operation!r}")
-        result = func(doc.mesh, *args, **kwargs)
+        result = self._run(func, doc.mesh, *args, **kwargs)
+        return self._take(doc, result, as_new)
+
+    def _run(self, func, *args, **kwargs):
+        """Call ``func`` with progress reporting and cancellation installed.
+
+        Operations that check the core's cancel token (tetrahedralize, the
+        octree meshers, fit_cad, adapt/optimize_volume, sequences) stop with
+        ``meshioplusplus.CancelledError`` after :meth:`cancel`; the document is
+        then unchanged.
+        """
+        self._cancel.reset()
+        self.progress = (-1.0, getattr(func, "__name__", ""))
+        self._emit("progress", None)
+        try:
+            with mio.progress_context(self._on_progress, self._cancel):
+                return func(*args, **kwargs)
+        finally:
+            self.progress = (1.0, "")
+            self._emit("progress", None)
+
+    def _on_progress(self, fraction, stage):
+        self.progress = (float(fraction), str(stage))
+        self._emit("progress", None)
+        return None
+
+    def cancel(self) -> None:
+        """Ask the running operation to stop (safe from any thread)."""
+        self._cancel.cancel()
+
+    def _take(self, doc: Document, result, as_new):
+        if isinstance(result, tuple) and result and isinstance(result[0], mio.Mesh):
+            mesh, rest = result[0], result[1:]  # (mesh, report) with return_report
+            self._take(doc, mesh, as_new)
+            self.last_result = rest[0] if len(rest) == 1 else rest
+            self._emit("result", doc.name)
+            return result
         if isinstance(result, mio.Mesh):
             if as_new:
                 # The new document is drawn where its source is: hide the source.
@@ -269,20 +327,23 @@ class Session:
                 self.add(result, as_new)
             else:
                 self.set_mesh(result, doc.name)
+        else:
+            self.last_result = result
+            self._emit("result", doc.name)
         return result
 
-    def undo(self, name: Optional[str] = None) -> None:
-        doc = self._require(name)
+    def undo(self, document: Optional[str] = None) -> None:
+        doc = self._require(document)
         if not doc.undo:
             raise RuntimeError(f"nothing to undo in {doc.name!r}")
         doc.mesh = doc.undo.pop()
         self._emit("changed", doc.name)
 
     # -- view -----------------------------------------------------------------
-    def set_view(self, name: Optional[str] = None, **changes) -> None:
+    def set_view(self, document: Optional[str] = None, **changes) -> None:
         """Change how a document is drawn (``color_by``, ``kind``, ``show_edges``,
-        ``cmap``, ``visible``)."""
-        doc = self._require(name)
+        ``cmap``, ``visible``, ``range``)."""
+        doc = self._require(document)
         for key, value in changes.items():
             if not hasattr(doc.view, key):
                 raise TypeError(f"unknown view setting {key!r}")
@@ -296,11 +357,167 @@ class Session:
                 )
             if key == "kind" and value not in ("volume", "surface"):
                 raise ValueError("kind must be 'volume' or 'surface'")
+            if key == "range" and value is not None:
+                lo, hi = (float(v) for v in value)
+                if not lo < hi:
+                    raise ValueError("range must be (lo, hi) with lo < hi")
+                value = (lo, hi)
             setattr(doc.view, key, value)
         self._emit("view", doc.name)
 
-    def color_by(self, field_name: Optional[str], name: Optional[str] = None) -> None:
-        self.set_view(name, color_by=field_name)
+    def color_by(
+        self, field_name: Optional[str], document: Optional[str] = None
+    ) -> None:
+        self.set_view(document, color_by=field_name)
+
+    # -- CAD selection and meshing -------------------------------------------
+    def select(
+        self,
+        faces=(),
+        edges=(),
+        mode: str = "replace",
+        document: Optional[str] = None,
+    ) -> None:
+        """Select B-rep faces and edges (indices into ``info["brep"]``, as
+        picked). ``mode`` is ``"replace"``, ``"add"`` or ``"remove"``."""
+        if mode not in ("replace", "add", "remove"):
+            raise ValueError("mode must be 'replace', 'add' or 'remove'")
+        doc = self._require(document)
+        sel = doc.selection
+        if mode == "replace":
+            sel["faces"], sel["edges"] = set(), set()
+        for key, ids in (("faces", faces), ("edges", edges)):
+            ids = {int(i) for i in ids}
+            if mode == "remove":
+                sel[key] -= ids
+            else:
+                sel[key] |= ids
+        self._emit("selection", doc.name)
+
+    def clear_selection(self, document: Optional[str] = None) -> None:
+        self.select(mode="replace", document=document)
+
+    def mesh_surface(
+        self,
+        target_size: float,
+        face_size: Optional[float] = None,
+        edge_size: Optional[float] = None,
+        document: Optional[str] = None,
+        as_new: Optional[str] = "surface",
+        **kwargs,
+    ):
+        """Triangulate a CAD document with :func:`meshioplusplus.mesh_cad_surface`;
+        ``face_size``/``edge_size`` apply to the selected faces and edges."""
+        doc = self._require(document)
+        if face_size is not None:
+            kwargs["face_sizes"] = {
+                f: face_size for f in sorted(doc.selection["faces"])
+            }
+        if edge_size is not None:
+            kwargs["edge_sizes"] = {
+                e: edge_size for e in sorted(doc.selection["edges"])
+            }
+        result = self._run(mio.mesh_cad_surface, doc.mesh, target_size, **kwargs)
+        return self._take(doc, result, as_new)
+
+    def mesh_volume(
+        self, document: Optional[str] = None, as_new: Optional[str] = "volume", **kwargs
+    ):
+        """Fill a closed surface with tetrahedra (:func:`meshioplusplus.tetrahedralize`)."""
+        doc = self._require(document)
+        return self._take(
+            doc, self._run(mio.tetrahedralize, doc.mesh, **kwargs), as_new
+        )
+
+    def boundary_layer(
+        self,
+        first_height: float,
+        faces=None,
+        document: Optional[str] = None,
+        as_new: Optional[str] = "layers",
+        **kwargs,
+    ):
+        """Grow layers (:func:`meshioplusplus.boundary_layer`) from the given
+        B-rep faces, the selected ones, or the whole surface when none is."""
+        from .cad import faces_submesh
+
+        doc = self._require(document)
+        faces = sorted(doc.selection["faces"]) if faces is None else list(faces)
+        surface = faces_submesh(doc.mesh, faces) if faces else doc.mesh
+        result = self._run(mio.boundary_layer, surface, first_height, **kwargs)
+        return self._take(doc, result, as_new)
+
+    # -- transient data and probes ---------------------------------------------
+    def open_series(self, source, name: Optional[str] = None, **kwargs) -> Document:
+        """Open a transient dataset (a glob, a file list or a multi-step file)
+        as one document stepping through :class:`meshioplusplus.TimeSeries`."""
+        series = mio.TimeSeries(source, **kwargs)
+        if len(series) == 0:
+            raise ValueError(f"no step found in {source!r}")
+        _, mesh = series[0]
+        if name is None:
+            first = source if isinstance(source, str) else list(source)[0]
+            name = Path(str(first)).stem.replace("*", "").strip("_-.") or "series"
+        doc = Document(self._unique(name), mesh, str(source))
+        doc.series = series
+        self.documents[doc.name] = doc
+        self.active = doc.name
+        self._emit("added", doc.name)
+        return doc
+
+    def set_step(self, step: int, document: Optional[str] = None) -> None:
+        """Show another step of a series document (not undoable: it is a view)."""
+        doc = self._require(document)
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        n = len(doc.series)
+        if not -n <= step < n:
+            raise IndexError(f"step {step} outside 0..{n - 1}")
+        _, doc.mesh = doc.series[step]
+        doc.step = step % n
+        if doc.view.color_by and doc.view.color_by not in doc.field_names():
+            doc.view.color_by = None
+        self._emit("changed", doc.name)
+
+    def probe(
+        self,
+        start,
+        end,
+        n: int = 200,
+        field: Optional[str] = None,
+        document: Optional[str] = None,
+    ):
+        """Add a line probe to a document; returns ``(arc_length, values)``
+        for its current mesh (see :func:`~.probe.probe_line`)."""
+        from .probe import ProbeSpec, probe_line
+
+        doc = self._require(document)
+        spec = ProbeSpec(
+            tuple(map(float, start)), tuple(map(float, end)), int(n), field
+        )
+        result = probe_line(
+            doc.mesh, spec.start, spec.end, spec.n, None if field is None else [field]
+        )
+        doc.probes.append(spec)
+        self._emit("probe", doc.name)
+        return result
+
+    def clear_probes(self, document: Optional[str] = None) -> None:
+        doc = self._require(document)
+        doc.probes.clear()
+        self._emit("probe", doc.name)
+
+    # -- pipeline export ----------------------------------------------------------
+    def export_pipeline(self, path: str, input_path=None, output_path=None) -> dict:
+        """Write the log as a settings pipeline (``meshioplusplus.run_pipeline``);
+        raises ``ValueError`` naming the first line a pipeline cannot replay."""
+        import json
+
+        from .operations import pipeline_document
+
+        doc = pipeline_document(self.log, input_path, output_path)
+        Path(path).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        return doc
 
     # -- macros -----------------------------------------------------------------
     def run_macro(self, path_or_name: str) -> None:

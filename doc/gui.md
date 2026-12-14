@@ -7,7 +7,7 @@ pip install "meshioplusplus[gui]"                 # or: pip install meshiopluspl
 meshioplusplus-gui part.vtu result.vtu
 ```
 
-The GUI is in its first phase: post-processing (open, colour by field, draw the volume or its boundary, edges, colour maps, screenshots), operations on the open meshes, and macros. CAD pre-processing (OpenCASCADE models, face and edge picking, meshing from selections) and transient results come next; see [the plan](#roadmap).
+It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
 
 ## A shell over commands
 
@@ -32,7 +32,7 @@ mio.quality(mesh)                             # anything that is not a Mesh is j
 
 `session.apply(op, ...)` calls `mio.<op>(mesh, ...)` on the active document (or `document=`): every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=` (and the source document is hidden, since both draw in the same place); any other result is returned and the document is left alone.
 
-Operations, reads, writes and macros run on a worker thread. The core releases the GIL while it works ([threads and the GIL](./architecture.md#threads-and-the-gil)), so the window keeps drawing. A running command cannot be cancelled yet, and the console is disabled until it finishes.
+Operations, reads, writes and macros run on a worker thread. The core releases the GIL while it works ([threads and the GIL](./architecture.md#threads-and-the-gil)), so the window keeps drawing; the console is disabled until the command finishes. Every command that takes a document names it `document=` (the active one when omitted).
 
 ## Macros
 
@@ -97,9 +97,32 @@ The colour maps are meshio++'s own tables, the ones [terminal rendering](./tui.m
 
 Polyscope stays as the legacy desktop backend of `view()`; nothing about it changes.
 
-## Roadmap
+## Operation forms
 
-1. Post-processing viewer, console, macros, headless runs *(this release)*.
-2. Operation forms generated from the operation schemas the [MCP server](./mcp.md) and the [pipeline](./pipeline.md) already declare, progress reporting, cancellation through a subprocess executor, export of the log as a pipeline settings file.
-3. CAD pre-processing: a model handle over the OpenCASCADE provider, tessellated with face and edge ids so one VTK picker selects CAD entities, then meshing, sizing and boundary layers from selections.
-4. Transient results: a time slider over [sequences](./sequences.md), line probes and plots.
+*Operations → Operation…* (Ctrl+R) lists every public function whose first parameter is a mesh, with a search box. The form is generated from the function's signature and docstring: booleans become check boxes, numbers spin boxes, values the help quotes as alternatives (``"laplacian"`` or ``"taubin"``) a drop-down, and anything else a text field read as a Python literal. Only the fields that differ from the defaults are written, so the logged line stays short: `session.apply('smooth', method='taubin', iterations=5)`. *Result as new document* adds `as_new=`.
+
+## Progress and cancellation
+
+Operations run inside `mio.progress_context`, so the status bar shows the core's progress and stage, and *Cancel* (or `session.cancel()`) stops the command. Cancellation lands at the operation's next checkpoint: the long kernels check it (tetrahedralization, octree meshing, `fit_cad`, volume adaptation and optimization, sequence reads), short operations finish first. A cancelled command leaves the document as it was and is not logged.
+
+## Export as a pipeline
+
+*Operations → Export session as pipeline…* (or `session.export_pipeline("steps.json", input_path="part.vtu", output_path="out.vtu")`) writes the logged `session.apply(...)` lines as a [pipeline](./pipeline.md) settings file, mapping each operation and keyword to the pipeline's step and key names. `mio.run_pipeline` and the CLI then replay the session without the GUI. View changes are skipped; a line with no pipeline step (a CAD command, an operation the pipeline does not offer) raises an error that names it.
+
+## CAD pre-processing
+
+A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The pick toolbar switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
+
+| Command | What it runs |
+| --- | --- |
+| CAD → Mesh surface… | `session.mesh_surface(0.1, face_size=0.02)`: `mesh_cad_surface`, the selected faces and edges sized by `face_size` / `edge_size` |
+| CAD → Mesh volume… | `session.mesh_volume()`: `tetrahedralize` on the surface mesh |
+| CAD → Boundary layer… | `session.boundary_layer(0.01, num_layers=3)`: `boundary_layer` on the selected faces, or the whole surface |
+
+A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable after meshing. Each command makes a new document (`as_new=`) and hides its source. STEP and IGES need a meshio++ built with OpenCASCADE; CAD JSON models need no kernel.
+
+## Transient results
+
+*File → Open series…* (or `--series 'run/*.vtu'`, or `session.open_series(...)`) opens a [time series](./sequences.md) as one document; steps are read on demand. The time toolbar steps through it with a slider and *Play*; a step change is logged once (`session.set_step(12)`), not every frame of playback. The colour field is kept across steps, and *Post → Fixed colour range* (`session.set_view(range=(0.0, 1.0))`) holds the colour bar still while the field changes.
+
+*Post → Probe line…* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
