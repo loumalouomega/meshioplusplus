@@ -9,7 +9,9 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v21.2.0 (2026-12-14)
+
+A minor release: the [`meshioplusplus-gui`](doc/gui.md) desktop application (a new separate package, `pip install "meshioplusplus[gui]"`), and a round of speed and memory work on the volume and interpolation kernels with unchanged results. No change to the C++ ABI (still 49) or the public Python API.
 
 - **Added:** the `meshioplusplus-gui` package (`pip install "meshioplusplus[gui]"`, `packages/python/meshioplusplus-gui`): a PySide6 window with a VTK viewport and an embedded IPython console over the Python API. Every window action is a logged Python command in the console namespace (`session.open`, `session.apply`, `session.set_view`, `session.undo`), so sessions save as macros and replay with or without a window (`--macro`, `--headless`, `%macro`, `%mio`). Meshes reach VTK without copying where the layouts agree. Polyscope stays as the legacy desktop backend of `view()`. See [desktop GUI](doc/gui.md).
 - **Added:** `meshioplusplus-gui` operation forms generated from every public mesh operation's signature and docstring, core progress and cancellation in the status bar (`session.cancel()`), export of a session as a pipeline settings file (`session.export_pipeline`), CAD pre-processing (face and edge picking on STEP, IGES and CAD JSON models, `session.select`, `session.mesh_surface` with per-selection sizes, `session.mesh_volume`, `session.boundary_layer`), and transient results (`--series`, `session.open_series`, a time slider, fixed colour ranges, `session.probe` line probes plotted in a dock). Document-taking commands name it `document=`. See [desktop GUI](doc/gui.md).
