@@ -266,9 +266,18 @@ def promote_group_to_region(
         raise KeyError(f"no display group named {group_name!r}")
     group = groups[group_name]
     doc = session._require(group.document)
+    cells = group_cell_indices(doc.mesh, group)
+    return promote_cells_to_region(session, doc.name, cells, region_name or group.name)
+
+
+def promote_cells_to_region(
+    session, document: str, cells, target_name: str
+) -> dict[str, Any]:
+    """Make global cell ids ``cells`` of ``document`` a model ``cell_set`` and
+    ``Region`` named ``target_name`` (replacing one of that name), undoably."""
+    doc = session._require(document)
     mesh = doc.mesh
-    cells = group_cell_indices(mesh, group)
-    target_name = region_name or group.name
+    cells = np.unique(np.asarray(cells, dtype=np.int64))
 
     # Build a new Mesh copy so the edit is undoable and never mutates in-place.
     new_cell_sets = {

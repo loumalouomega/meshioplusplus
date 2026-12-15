@@ -1,12 +1,20 @@
-"""Embedded AI / MCP assistant dock with previewable, replayable commands (19.4.2)."""
+"""The assistant dock: ask in words, preview ``session.*`` lines, apply them.
+
+Two engines answer (see :mod:`..assistant`): Claude, when the ``anthropic``
+package is installed and signed in, and the offline rules, a keyword matcher
+that needs nothing. The dock says which one answered. Claude is asked on a
+worker thread, so the window stays responsive; every line, edited or not, is
+checked by :func:`~..assistant.check_command` and run through the window's
+logged command path when applied.
+"""
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Callable, Optional
 
+from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDockWidget,
     QHBoxLayout,
     QLabel,
@@ -17,164 +25,135 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..diagnostics import diagnose_mesh
-from ..quality import BUILTIN_PROFILES, review_quality
+from ..assistant import (
+    AssistantError,
+    AssistantProposal,
+    ClaudeAssistant,
+    check_command,
+    claude_available,
+    mcp_tool_names,
+    mesh_context,
+    propose_with_rules,
+)
 from ..session import Session
 
+__all__ = [
+    "AssistantDock",
+    "AssistantProposal",
+    "propose_for_prompt",
+]
 
-@dataclass
-class AssistantProposal:
-    """Previewable recommendation produced by the embedded MCP/session assistant."""
+#: The offline engine, under its earlier name.
+propose_for_prompt = propose_with_rules
+_available_mcp_tool_names = mcp_tool_names
 
-    prompt: str
-    explanation: str
-    commands: list[str] = field(default_factory=list)
-    mcp_tools_referenced: list[str] = field(default_factory=list)
-    diagnostics: dict[str, Any] = field(default_factory=dict)
-
-
-def _available_mcp_tool_names() -> list[str]:
-    try:
-        from meshioplusplus.mcp import _tools
-
-        return sorted(
-            name[5:]
-            for name in dir(_tools)
-            if name.startswith("tool_") and callable(getattr(_tools, name))
-        )
-    except Exception:
-        return []
+#: Backend keys, as :attr:`AssistantDock.backend` reports them.
+CLAUDE, RULES = "claude", "rules"
 
 
-def propose_for_prompt(session: Session, prompt: str) -> AssistantProposal:
-    """Analyze ``session`` and synthesize previewable Python commands for ``prompt``."""
-    text = prompt.strip()
-    low = text.lower()
-    doc = session.document()
-    mcp_tools = set(_available_mcp_tool_names())
+class _Signals(QObject):
+    done = Signal(object)
+    failed = Signal(str)
 
-    diag_summary: dict[str, Any] = {}
-    commands: list[str] = []
-    tools_used: list[str] = []
-    notes: list[str] = []
 
-    if doc is None:
-        return AssistantProposal(
-            prompt=text,
-            explanation="No active document is loaded. Open a mesh first with session.open('<path>').",
-            commands=[],
-            mcp_tools_referenced=[],
-        )
+class _Ask(QRunnable):
+    def __init__(self, engine: ClaudeAssistant, context: dict, prompt: str):
+        super().__init__()
+        self.engine, self.context, self.prompt = engine, context, prompt
+        self.signals = _Signals()
 
-    n_pts = len(doc.mesh.points)
-    n_cells = sum(len(b) for b in doc.mesh.cells)
-    diag_summary["document"] = doc.name
-    diag_summary["points"] = n_pts
-    diag_summary["cells"] = n_cells
+    def run(self):
+        try:
+            self.signals.done.emit(self.engine.propose(self.context, self.prompt))
+        except AssistantError as exc:
+            self.signals.failed.emit(str(exc))
+        except Exception as exc:  # surfaced in the transcript, never lost
+            self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
 
-    if any(
-        k in low for k in ("diagnos", "quality", "sliver", "check", "inspect", "defect")
-    ):
-        qrev = review_quality(doc.mesh, profile=BUILTIN_PROFILES["structural"])
-        drep = diagnose_mesh(doc.mesh)
-        diag_summary["quality_passed"] = qrev.passed
-        diag_summary["quality_failures"] = len(qrev.failures)
-        diag_summary["diagnostic_findings"] = [
-            {"kind": f.kind, "count": f.count, "severity": f.severity}
-            for f in drep.findings
-        ]
-        notes.append(
-            f"Active mesh {doc.name!r} ({n_pts} pts, {n_cells} cells): "
-            f"quality={'PASS' if qrev.passed else f'FAIL ({len(qrev.failures)} issues)'}, "
-            f"{len(drep.findings)} diagnostic finding group(s)."
-        )
-        if "compute_quality" in mcp_tools:
-            tools_used.append("compute_quality")
 
-    if any(k in low for k in ("clean", "repair", "stitch", "weld", "sliver", "fix")):
-        commands.append("session.apply('clean', weld=True)")
-        if "clean" in mcp_tools:
-            tools_used.append("clean")
-        notes.append(
-            "Proposed vertex welding and degenerate cleanup via clean(weld=True)."
-        )
+def _signed_in_hint() -> bool:
+    """Whether credentials are likely set up, to pick the default engine."""
+    import os
+    from pathlib import Path
 
-    if "smooth" in low:
-        m = re.search(r"(\d+)\s*iter", low)
-        iters = int(m.group(1)) if m else 5
-        commands.append(f"session.apply('smooth', iterations={iters})")
-        if "smooth" in mcp_tools:
-            tools_used.append("smooth")
-        notes.append(f"Proposed mesh smoothing ({iters} iterations).")
-
-    if "surface" in low or "skin" in low:
-        op = "extract_skin" if "skin" in low else "extract_surface"
-        commands.append(f"session.apply({op!r}, as_new={f'{doc.name}_{op}'!r})")
-        if op in mcp_tools:
-            tools_used.append(op)
-        notes.append(f"Proposed boundary extraction via {op}.")
-
-    if "flip" in low or "normal" in low:
-        commands.append("session.apply('flip_normals')")
-        if "flip_normals" in mcp_tools:
-            tools_used.append("flip_normals")
-        notes.append("Proposed normal orientation flip.")
-
-    if not notes:
-        notes.append(
-            f"Active mesh {doc.name!r} has {n_pts} points and {n_cells} cells. "
-            f"{len(mcp_tools)} MCP tools are available; ask to inspect quality, clean/repair, "
-            "smooth, extract surface/skin, or flip normals."
-        )
-
-    return AssistantProposal(
-        prompt=text,
-        explanation=" ".join(notes),
-        commands=commands,
-        mcp_tools_referenced=sorted(set(tools_used)),
-        diagnostics=diag_summary,
-    )
+    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
+        return True
+    config = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return (config / "anthropic").is_dir()
 
 
 class AssistantDock(QDockWidget):
-    """Chat-style MCP assistant dock that previews commands before executing them on Session."""
+    """Ask, preview and apply; see the module docstring."""
 
     def __init__(
         self,
         session: Session,
         on_render: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
+        *,
+        run: Optional[Callable[[str], None]] = None,
+        backend: str = "auto",
+        claude: Optional[ClaudeAssistant] = None,
     ):
-        super().__init__("AI / MCP Assistant", parent)
+        super().__init__("Assistant", parent)
         self.setObjectName("assistantDock")
         self.session = session
         self._on_render = on_render
+        self._run_command = run
+        self.claude = claude or ClaudeAssistant()
         self.last_proposal: Optional[AssistantProposal] = None
+        self._pending: Optional[_Ask] = None
 
         body = QWidget(self)
         root = QVBoxLayout(body)
 
+        engine_row = QHBoxLayout()
+        engine_row.addWidget(QLabel("Engine"))
+        self.backend_box = QComboBox()
+        self.backend_box.addItem(f"Claude ({self.claude.model})", CLAUDE)
+        self.backend_box.addItem("Offline rules (keyword matching, no AI)", RULES)
+        installed = claude is not None or claude_available()
+        if not installed:
+            item = self.backend_box.model().item(0)
+            item.setEnabled(False)
+            item.setToolTip(
+                'Install it with pip install "meshioplusplus-gui[assistant]"'
+            )
+        if backend == "auto":
+            backend = CLAUDE if installed and (claude or _signed_in_hint()) else RULES
+        self.backend_box.setCurrentIndex(0 if backend == CLAUDE and installed else 1)
+        self.backend_box.setToolTip(
+            "Claude reads a summary of the open documents (names, sizes, field and "
+            "region names; no coordinates or values) with each question. Sign in "
+            "with `ant auth login` or set ANTHROPIC_API_KEY."
+        )
+        self.new_btn = QPushButton("New chat")
+        self.new_btn.setToolTip("Forget the conversation so far")
+        self.new_btn.clicked.connect(self.new_conversation)
+        engine_row.addWidget(self.backend_box, 1)
+        engine_row.addWidget(self.new_btn)
+        root.addLayout(engine_row)
+
         self.transcript = QPlainTextEdit()
         self.transcript.setReadOnly(True)
         self.transcript.setPlaceholderText(
-            "Ask about mesh quality, defects, or operations (e.g. 'check quality and clean slivers')."
+            "Ask about the open meshes, e.g. 'check quality and clean slivers', "
+            "'select the cells above z = 0.5 and make them a region'."
         )
         root.addWidget(self.transcript, 2)
 
-        root.addWidget(
-            QLabel("Proposed replayable Python commands (preview before apply):")
-        )
+        root.addWidget(QLabel("Proposed commands (edit, then apply; each is logged):"))
         self.preview_box = QPlainTextEdit()
-        self.preview_box.setMaximumHeight(90)
+        self.preview_box.setMaximumHeight(110)
         root.addWidget(self.preview_box, 1)
 
         input_row = QHBoxLayout()
         self.prompt_edit = QLineEdit()
-        self.prompt_edit.setPlaceholderText("Describe a mesh task…")
+        self.prompt_edit.setPlaceholderText("Describe a mesh task...")
         self.prompt_edit.returnPressed.connect(self.ask_from_ui)
         self.ask_btn = QPushButton("Ask")
         self.ask_btn.clicked.connect(self.ask_from_ui)
-        self.apply_btn = QPushButton("Apply Proposed")
+        self.apply_btn = QPushButton("Apply")
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self.apply_proposed)
         input_row.addWidget(self.prompt_edit, 1)
@@ -184,43 +163,99 @@ class AssistantDock(QDockWidget):
 
         self.setWidget(body)
 
-    def ask(self, prompt: str) -> AssistantProposal:
-        proposal = propose_for_prompt(self.session, prompt)
+    @property
+    def backend(self) -> str:
+        return self.backend_box.currentData()
+
+    def new_conversation(self) -> None:
+        self.claude.reset()
+        self.transcript.clear()
+        self.preview_box.clear()
+        self.apply_btn.setEnabled(False)
+
+    # -- asking -------------------------------------------------------------------
+    def ask(self, prompt: str) -> Optional[AssistantProposal]:
+        """Ask synchronously (tests, scripts); returns the proposal, or ``None``
+        when Claude could not answer (the reason is in the transcript)."""
+        self.transcript.appendPlainText(f"> {prompt.strip()}")
+        if self.backend == RULES:
+            return self._show(propose_with_rules(self.session, prompt))
+        try:
+            proposal = self.claude.propose(mesh_context(self.session), prompt)
+        except AssistantError as exc:
+            self._fail(str(exc))
+            return None
+        return self._show(proposal)
+
+    def ask_from_ui(self) -> None:
+        text = self.prompt_edit.text().strip()
+        if not text or self._pending is not None:
+            return
+        self.prompt_edit.clear()
+        if self.backend == RULES:
+            self.ask(text)
+            return
+        self.transcript.appendPlainText(f"> {text}")
+        self.transcript.appendPlainText("  (asking Claude...)")
+        self._set_busy(True)
+        job = _Ask(self.claude, mesh_context(self.session), text)
+        job.signals.done.connect(self._show)
+        job.signals.failed.connect(self._fail)
+        self._pending = job
+        QThreadPool.globalInstance().start(job)
+
+    def _set_busy(self, busy: bool) -> None:
+        for widget in (self.ask_btn, self.prompt_edit, self.backend_box, self.new_btn):
+            widget.setEnabled(not busy)
+
+    def _fail(self, message: str) -> None:
+        self._pending = None
+        self._set_busy(False)
+        self.transcript.appendPlainText(f"  ! {message}")
+
+    def _show(self, proposal: AssistantProposal) -> AssistantProposal:
+        self._pending = None
+        self._set_busy(False)
         self.last_proposal = proposal
-        self.transcript.appendPlainText(f"> {proposal.prompt}")
-        self.transcript.appendPlainText(proposal.explanation)
+        engine = "offline rules" if proposal.backend == RULES else proposal.backend
+        self.transcript.appendPlainText(f"[{engine}] {proposal.explanation}")
         if proposal.mcp_tools_referenced:
             self.transcript.appendPlainText(
-                f"  [MCP tools: {', '.join(proposal.mcp_tools_referenced)}]"
+                f"  (MCP tools: {', '.join(proposal.mcp_tools_referenced)})"
             )
+        for line in proposal.rejected:
+            self.transcript.appendPlainText(f"  ! {line}")
         self.preview_box.setPlainText("\n".join(proposal.commands))
         self.apply_btn.setEnabled(bool(proposal.commands))
         return proposal
 
-    def ask_from_ui(self) -> Optional[AssistantProposal]:
-        text = self.prompt_edit.text().strip()
-        if not text:
-            return None
-        self.prompt_edit.clear()
-        return self.ask(text)
-
+    # -- applying -----------------------------------------------------------------
     def apply_proposed(self) -> int:
-        """Execute the previewed commands in the session namespace so they log & undo cleanly."""
+        """Check every previewed line, then run them all through the logged
+        command path; runs none if any is refused. Returns the count run."""
         lines = [
             ln.strip()
             for ln in self.preview_box.toPlainText().splitlines()
             if ln.strip() and not ln.strip().startswith("#")
         ]
-        if not lines:
-            return 0
-        ns = self.session.namespace
-        executed = 0
+        refused = []
         for line in lines:
-            exec(compile(line, "<assistant>", "exec"), ns, ns)
-            self.session.log.append(line)
-            executed += 1
-        self.transcript.appendPlainText(f"Applied {executed} command(s).")
+            try:
+                check_command(line)
+            except ValueError as exc:
+                refused.append(f"{line}: {exc}")
+        if refused:
+            for reason in refused:
+                self.transcript.appendPlainText(f"  ! not applied: {reason}")
+            return 0
+        for line in lines:
+            if self._run_command is not None:
+                self._run_command(line)
+            else:
+                self.session.execute(line)
+        if lines:
+            self.transcript.appendPlainText(f"Applied {len(lines)} command(s).")
         self.apply_btn.setEnabled(False)
         if self._on_render is not None:
             self._on_render()
-        return executed
+        return len(lines)

@@ -77,7 +77,7 @@ def test_19_4_2_ai_mcp_assistant_dock_preview_and_apply(qtbot):
     box = mio.box(dims=(2, 2, 2), size=(1.0, 1.0, 1.0), cell_type="tetra")
     session.add(box, "box")
 
-    dock = AssistantDock(session)
+    dock = AssistantDock(session, backend="rules")
     qtbot.addWidget(dock)
 
     prop = dock.ask("check quality, clean slivers, and extract surface")

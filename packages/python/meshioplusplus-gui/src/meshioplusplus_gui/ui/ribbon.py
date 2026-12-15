@@ -39,6 +39,7 @@ PAGES = {
     },
     "Inspect": {
         "Picking": "off faces pick_edges query clear_selection",
+        "Sets": "selections",
         "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree isolate show_all",
     },
@@ -58,7 +59,7 @@ PAGES = {
     "Tools": {
         "Documents": "start_page open series save save_project open_project close",
         "Automation": "run macro pipeline graph assistant studies",
-        "Workspace": "documents tree problem console plots clip quality_dock measure calculator style runs local_edit",
+        "Workspace": "documents tree problem selections console plots clip quality_dock measure calculator style runs local_edit",
     },
 }
 
@@ -95,6 +96,7 @@ _SYMBOLS = {
     "preflight": "auto",
     "export_case": "export",
     "import_case": "import",
+    "selections": "selection",
 }
 
 

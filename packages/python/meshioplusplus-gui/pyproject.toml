@@ -18,6 +18,10 @@ dependencies = [
   "matplotlib>=3.6",
 ]
 
+[project.optional-dependencies]
+# The assistant dock's Claude engine; without it the dock offers its offline rules.
+assistant = ["anthropic>=2.21"]
+
 [project.scripts]
 meshioplusplus-gui = "meshioplusplus_gui.app:main"
 

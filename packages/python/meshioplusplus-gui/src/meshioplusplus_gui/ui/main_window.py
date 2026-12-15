@@ -135,6 +135,7 @@ class MainWindow(QMainWindow):
         self.confirm_close = QApplication.platformName() not in ("offscreen", "minimal")
         self.session = session or Session()
         self._busy = False
+        self._last_query_cell = None
         self._pool = QThreadPool.globalInstance()
         self._bridge = _Bridge()
         self._bridge.event.connect(self._on_event)
@@ -170,6 +171,7 @@ class MainWindow(QMainWindow):
         from .problem_dock import ProblemTreeDock
         from .quality_dock import QualityDiagnosticsDock
         from .run_monitor_dock import RunMonitorDock
+        from .selection_dock import SelectionSetsDock
         from .study_report_dock import StudyReportDock
         from .viewport_grid import ClipPlaneDock, ViewportGrid
 
@@ -213,6 +215,17 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
         self.problem_dock.hide()
+
+        self.selection_dock = SelectionSetsDock(
+            self.session,
+            self.scene,
+            run=self.run_command,
+            seed=lambda: self._last_query_cell,
+            on_render=self._render_canvas,
+            parent=self,
+        )
+        self.addDockWidget(Qt.RightDockWidgetArea, self.selection_dock)
+        self.selection_dock.hide()
 
         self.clip_dock = ClipPlaneDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
@@ -261,7 +274,10 @@ class MainWindow(QMainWindow):
         self.pipeline_graph_dock.hide()
 
         self.assistant_dock = AssistantDock(
-            self.session, on_render=self._render_canvas, parent=self
+            self.session,
+            on_render=self._render_canvas,
+            parent=self,
+            run=self.run_command,
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.assistant_dock)
         self.assistant_dock.hide()
@@ -606,6 +622,7 @@ class MainWindow(QMainWindow):
             ("studies", self.study_report_dock),
             ("local_edit", self.mesh_edit_dock),
             ("problem", self.problem_dock),
+            ("selections", self.selection_dock),
         ):
             actions[key] = dock.toggleViewAction()
         for key, label in {
@@ -650,6 +667,7 @@ class MainWindow(QMainWindow):
             "studies": "Studies",
             "local_edit": "Local edit",
             "problem": "Problem",
+            "selections": "Sets",
             "start_page": "Start",
             "new_problem": "New",
             "add_material": "Material",
@@ -704,6 +722,7 @@ class MainWindow(QMainWindow):
             "studies",
             "local_edit",
             "problem",
+            "selections",
             "console",
             "plots",
         ):
@@ -724,6 +743,7 @@ class MainWindow(QMainWindow):
             "open_project",
             "start_page",
             "problem",
+            "selections",
             "new_problem",
             "import_case",
             "quit",
@@ -1021,6 +1041,7 @@ class MainWindow(QMainWindow):
         """Read the cell and point at display ``(x, y)`` into the status bar
         and outline the cell; returns the :class:`~.readout.EntityReadout`."""
         hit = self.scene.query(x, y)
+        self._last_query_cell = None if hit is None else hit.cell
         if hit is None:
             self.readout.setText("Nothing under the cursor")
             self.readout.setToolTip("")
@@ -1201,6 +1222,7 @@ class MainWindow(QMainWindow):
             self._sync_commands(doc)
             self.model_tree_dock.refresh()
             self.problem_dock.refresh()
+            self.selection_dock.refresh()
             if doc and not self._busy:
                 self.statusBar().clearMessage()
             self.field_box.clear()

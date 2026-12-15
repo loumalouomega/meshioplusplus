@@ -909,6 +909,62 @@ class Session:
         self._emit("selection", doc.name)
         return combined
 
+    def delete_selection(self, name: str) -> None:
+        """Forget selection set ``name`` (the mesh is untouched)."""
+        if name not in self.selection_sets:
+            raise KeyError(f"no selection set {name!r}")
+        document = self.selection_sets.pop(name).document
+        self._emit("selection", document)
+
+    def selection_cells(self, name: str, document: Optional[str] = None):
+        """Global cell ids of a selection set: its elements, or for a node set
+        the cells that use any of its nodes."""
+        ids = self.evaluate_selection(name, document)
+        sel = self.selection_sets[name]
+        if sel.target != "node":
+            return ids
+        mesh = self._require(document or sel.document).mesh
+        wanted = np.zeros(len(mesh.points), dtype=bool)
+        wanted[ids] = True
+        hits, offset = [], 0
+        for block in mesh.cells:
+            try:
+                data = np.asarray(block.data, dtype=np.int64)
+                rows = np.flatnonzero(wanted[data].reshape(len(data), -1).any(axis=1))
+            except ValueError:  # ragged polygons and polyhedra
+                rows = np.array(
+                    [
+                        i
+                        for i, row in enumerate(block.data)
+                        if wanted[
+                            np.concatenate([np.ravel(f) for f in row]).astype(np.int64)
+                        ].any()
+                    ],
+                    dtype=np.int64,
+                )
+            hits.append(rows + offset)
+            offset += len(block)
+        return np.concatenate(hits) if hits else np.zeros(0, dtype=np.int64)
+
+    def promote_selection_to_region(
+        self,
+        name: str,
+        region_name: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Make an element selection set a model region (and ``cell_set``) of
+        its document, undoably, so sections and conditions can use it."""
+        from .layers import promote_cells_to_region
+
+        sel = self.selection_sets.get(name)
+        if sel is None:
+            raise KeyError(f"no selection set {name!r}")
+        if sel.target == "node":
+            raise ValueError(f"{name!r} selects nodes; a region needs elements")
+        doc = self._require(document or sel.document)
+        cells = self.evaluate_selection(name, doc.name)
+        return promote_cells_to_region(self, doc.name, cells, region_name or name)
+
     # -- 18.1.4 preview, checkpoints, branching & transactions ----------------
     def checkpoint(self, name: str, document: Optional[str] = None):
         """Name the current revision of ``document`` so it can be branched or diffed."""

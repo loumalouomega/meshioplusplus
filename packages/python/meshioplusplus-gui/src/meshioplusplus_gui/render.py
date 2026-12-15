@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+import numpy as np
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
 from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable
@@ -923,6 +924,19 @@ class Scene:
             self._cell_highlight_actor.VisibilityOff()
             return 0
         max_cells = entry.grid.GetNumberOfCells()
+        if max_cells != sum(len(b) for b in doc.mesh.cells):
+            # A boundary drawn for a volume mesh: outline the faces of the
+            # wanted volume cells.
+            from vtkmodules.util.numpy_support import vtk_to_numpy
+
+            from .vtk_adapter import PARENT_CELL
+
+            parent = entry.grid.GetCellData().GetArray(PARENT_CELL)
+            if parent is None:
+                self._cell_highlight_actor.VisibilityOff()
+                return 0
+            mask = np.isin(vtk_to_numpy(parent), np.asarray(ids, dtype=np.int64))
+            ids = np.flatnonzero(mask).tolist()
         valid = [i for i in ids if i < max_cells]
         if not valid:
             self._cell_highlight_actor.VisibilityOff()
