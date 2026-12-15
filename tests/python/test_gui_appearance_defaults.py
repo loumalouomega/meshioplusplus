@@ -82,3 +82,17 @@ def test_the_colour_bar_never_covers_the_fitted_model(size):
     window.Render()
     assert scene.bar_reserve == 0.0
     assert scene.renderer.GetActiveCamera().GetWindowCenter() == (0.0, 0.0)
+
+
+def test_small_meshes_open_with_edges_and_large_ones_without(monkeypatch):
+    from meshioplusplus_gui import session as session_module
+    from meshioplusplus_gui.session import Session
+
+    session = Session()
+    small = session.add(_bar(), "small")  # 96 cells
+    assert small.view.show_edges
+    monkeypatch.setattr(session_module, "EDGES_MAX_CELLS", 50)
+    large = session.add(_bar(), "large")
+    assert not large.view.show_edges
+    session.execute("session.set_view(show_edges=True)")
+    assert large.view.show_edges

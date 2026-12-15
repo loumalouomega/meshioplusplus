@@ -63,7 +63,7 @@ def test_commands_are_logged_and_replay(tmp_path):
     mio.write(src, _two_tets())
     s = Session()
     s.execute(call_text("session", "open", str(src)))
-    s.execute("session.set_view(color_by='point:T', show_edges=True)")
+    s.execute("session.set_view(color_by='point:T', show_edges=False)")
     s.execute("mesh = mio.extract_surface(mesh)")
     assert s.document().mesh.cells[0].type == "triangle"
     assert len(s.document().undo) == 1
@@ -76,7 +76,7 @@ def test_commands_are_logged_and_replay(tmp_path):
     np.testing.assert_array_equal(
         t.document().mesh.cells[0].data, s.document().mesh.cells[0].data
     )
-    assert t.document().view.show_edges
+    assert not t.document().view.show_edges  # the replayed choice, not the default
 
 
 def test_view_validation_and_undo():
@@ -603,6 +603,9 @@ def test_ribbon_and_view_sync(qtbot):
     ribbon.fold.trigger()
     window.session.add(_two_tets(), "a")
     doc = window.session.add(_two_tets(), "b")
+    assert window.edges_box.isChecked()  # a small mesh opens with its edges
+    actions["edges"].trigger()
+    assert not window.edges_box.isChecked() and not doc.view.show_edges
     actions["edges"].trigger()
     assert window.edges_box.isChecked()
     actions["wire"].trigger()

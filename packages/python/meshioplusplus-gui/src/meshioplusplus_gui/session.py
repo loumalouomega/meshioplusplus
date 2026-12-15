@@ -38,6 +38,11 @@ _MACRO_HEADER = (
 #: Undo depth per document; meshes can be large, so it is bounded.
 UNDO_DEPTH = 8
 
+#: A mesh of at most this many cells opens with its edges drawn; a larger one
+#: opens without (its edges would darken the surface), and *Edges* or
+#: ``session.set_view(show_edges=True)`` draws them anyway.
+EDGES_MAX_CELLS = 20_000
+
 
 @dataclass
 class ViewState:
@@ -130,6 +135,11 @@ def call_text(target: str, method: str, /, *args, **kwargs) -> str:
     """The Python text of ``target.method(*args, **kwargs)``, from ``repr``s."""
     parts = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()]
     return f"{target}.{method}({', '.join(parts)})"
+
+
+def _default_edges(doc: "Document") -> None:
+    """Draw the edges of a new document when it is small enough to read them."""
+    doc.view.show_edges = sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
 
 
 class Session:
@@ -256,6 +266,7 @@ class Session:
     def add(self, mesh, name: str = "mesh", source: Optional[str] = None) -> Document:
         """Add an in-memory mesh as a new, active document."""
         doc = Document(self._unique(name), mesh, source)
+        _default_edges(doc)
         # A mesh read from a file starts saved; one made in memory does not.
         doc.saved = mesh if source is not None else None
         self.documents[doc.name] = doc
@@ -590,6 +601,7 @@ class Session:
             first = source if isinstance(source, str) else list(source)[0]
             name = Path(str(first)).stem.replace("*", "").strip("_-.") or "series"
         doc = Document(self._unique(name), mesh, str(source))
+        _default_edges(doc)
         doc.saved = mesh
         doc.series = series
         self.documents[doc.name] = doc

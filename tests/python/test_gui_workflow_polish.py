@@ -191,12 +191,12 @@ def test_commands_queue_while_busy_and_failures_drop_the_rest(qtbot, monkeypatch
     qtbot.addWidget(win)
     win.session.add(_box(), "m")
     win._busy = True  # as if a command were running
-    win.run_command("session.set_view(show_edges=True)")
+    win.run_command("session.set_view(show_edges=False)")
     win.run_command("session.set_view(opacity=0.5)")
     assert len(win._queue) == 2 and win.session.document().view.opacity == 1.0
     win._on_finished("previous", None)
     qtbot.waitUntil(lambda: not win._queue)
-    assert win.session.document().view.show_edges
+    assert not win.session.document().view.show_edges
     assert win.session.document().view.opacity == 0.5
 
     reports = []
