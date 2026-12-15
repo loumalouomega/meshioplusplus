@@ -6,6 +6,9 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "frame": "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M8 8h8v8H8z",
+    "scenes": "M3 6h15v14H3z M6 16l4-5 3 3 2-2 3 4 M7 3h14v14",
+    "swatch": "M3 4h18v16H3z M6 7h12M6 9h12M6 11h12M6 13h12M6 15h12M6 17h12",
     "explore": "M2 21h20M4 18v-5h3v5M10 18V4h3v14M16 18V9h3v9",
     "open": "M2 19V5h7l3 3h7v3 M2 19l3-8h17l-3 8z",
     "series": "M3 5h14v10H3z M7 19h14V9 M9 8l3 2-3 2z",
@@ -157,6 +160,18 @@ def icon(name, stroke: str = "#bce0ff"):
     return QIcon(pixmap)
 
 
+def themed_icon(name, theme):
+    """Use contrasting strokes on both plain and highlighted controls."""
+    palette = _THEME_TOKENS[theme]
+    result = icon(name, palette["icon_stroke"])
+    if theme != "dark":
+        selected = icon(name, palette["hi_text"]).pixmap(64, 64)
+        for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected):
+            result.addPixmap(selected, mode, QIcon.On)
+        result.addPixmap(selected, QIcon.Selected, QIcon.Off)
+    return result
+
+
 def style_window(window, theme: str = "dark"):
     if theme not in _THEME_TOKENS:
         raise ValueError(f"theme must be one of {THEMES}, got {theme!r}")
@@ -184,6 +199,12 @@ def style_window(window, theme: str = "dark"):
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
         QMenu, QListWidget, QTreeWidget, QLineEdit, QAbstractItemView, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{ background:{t["base"]}; }}
+        #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
+        #model_tree_dock QTreeWidget::item {{ padding:3px 0; }}
+        #model_tree_dock QListWidget::item {{ padding:4px; }}
+        #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
+        #model_tree_dock QSlider::sub-page:horizontal {{ background:{t["highlight"]}; }}
+        #model_tree_dock QSlider::handle:horizontal {{ background:{t["accent"]}; width:12px; margin:-4px 0; border-radius:6px; }}
         QComboBox, QPushButton {{ background:{t["button"]}; border:1px solid {t["border"]}; border-radius:4px; padding:5px; }}
         QPushButton:hover, QComboBox:hover {{ border-color:{t["accent"]}; }}
         QMainWindow::separator {{ background:{t["bar"]}; width:3px; height:3px; }}
@@ -195,7 +216,7 @@ def style_window(window, theme: str = "dark"):
         #ribbon {{ border-bottom:1px solid {t["border"]}; }}
         #ribbon QTabBar::tab {{ padding:6px 15px; border-bottom:2px solid transparent; }}
         #ribbon QTabBar::tab:selected {{ color:{t["accent"]}; border-bottom-color:{t["accent"]}; }}
-        #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:4px; }}
+        #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:3px; }}
         #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
         #ribbon QToolButton:checked {{ background:{t["highlight"]}; color:{t["hi_text"]}; border-color:{t["accent"]}; }}
         #ribbon QToolButton:focus {{ border-color:{t["accent"]}; }}

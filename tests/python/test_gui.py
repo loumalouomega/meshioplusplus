@@ -737,3 +737,149 @@ def test_command_search(qtbot):
     assert window.session.document().view.representation == "wireframe"
     assert window.session.log == ["session.set_view(representation='wireframe')"]
     window.close()
+
+
+def test_saved_scene_round_trip(tmp_path):
+    session = Session()
+    layer = session.add(_two_tets(), "beam")
+    session.set_view(
+        color_by="point:T", range=(0, 5), opacity=0.4, field_filter=("iso", 1.5)
+    )
+    session.add(_two_tets(), "fixture")
+    session.set_view(visible=False, color=(1, 0, 0))
+    session.activate(layer.name)
+    session.save_scene("Hot spot")
+    assert session.scenes_modified
+    with pytest.raises(ValueError):
+        session.save_scene("Hot spot")
+    session.rename_scene("Hot spot", "Detail")
+    session.set_view(color_by=None, range=None, opacity=1.0)
+    session.activate("fixture")
+    session.show_layers()
+    path = str(tmp_path / "study")
+    session.save_project(path, portable=True)
+    assert not session.scenes_modified
+    restored = Session()
+    restored.open_project(path)
+    restored.apply_view_preset("Detail")
+    assert restored.active == "beam"
+    view = restored.document().view
+    assert view.color_by == "point:T" and view.opacity == 0.4
+    assert view.range == (0, 5) and view.field_filter == ("iso", 1.5)
+    assert not restored.documents["fixture"].view.visible
+    restored.delete_scene("Detail")
+    assert not restored.view_presets and restored.scenes_modified
+
+
+def test_saved_scene_validates_all_sources_before_restore():
+    class Series:
+        times = [0.0, 0.25]
+
+        def __getitem__(self, index):
+            return self.times[index], _two_tets()
+
+        def __len__(self):
+            return len(self.times)
+
+    session = Session()
+    doc = session.add(_two_tets(), "series", source="run")
+    doc.series = Series()
+    session.set_step(1)
+    session.add(_two_tets(), "mesh")
+    session.save_scene("Peak")
+    session.set_step(0, document="series")
+    session.apply_view_preset("Peak")
+    assert doc.step == 1 and doc.time == 0.25 and not doc.modified
+    session.set_step(0, document="series")
+    session.close("mesh")
+    session.add(_two_tets(), "mesh")
+    with pytest.raises(ValueError, match="replaced"):
+        session.apply_view_preset("Peak")
+    assert doc.step == 0
+    session.save_scene("Peak", replace=True)
+    session.set_step(1, document="series")
+    doc.saved = None
+    with pytest.raises(ValueError, match="Save edits"):
+        session.apply_view_preset("Peak")
+    with pytest.raises(ValueError, match="RGB"):
+        session.set_view(color=(1, 0, 2))
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_scene_controls(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog, QInputDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    dock = window.model_tree_dock
+    session = window.session
+    first = session.add(_two_tets(), "first")
+    session.add(_two_tets(), "second")
+    window.commands["scenes"].trigger()
+    assert not dock.isHidden()
+    root = dock.tree.topLevelItem(0)
+    root.setExpanded(False)
+    root.setCheckState(0, Qt.Unchecked)
+    assert not first.view.visible
+    dock.tree.setCurrentItem(root)
+    assert session.active == "first"
+    window.commands["frame"].trigger()
+    assert first.view.visible and not root.isExpanded()
+    dock.opacity.setValue(52)
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *args: QColor("red"))
+    dock.colours["color"].click()
+    assert window.scene._entries["first"].actor.GetProperty().GetColor() == (1, 0, 0)
+    window.commands["front"].trigger()
+    state = window.scene.camera_state()
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Front", True))
+    window.clip_dock.mode_box.setCurrentIndex(1)
+    window.clip_dock.ox.setValue(0.25)
+    window.clip_dock.show_plane_cb.setChecked(False)
+    plane = window.clip_dock.apply_clip()
+    dock.save.click()
+    window.clip_dock.clear_clip()
+    window.clip_dock.mode_box.setCurrentIndex(0)
+    assert dock.scenes.currentItem().text() == "Front"
+    window.commands["right"].trigger()
+    dock.opacity.setValue(82)
+    dock.camera_only.click()
+    assert window.scene.clip_plane_state() is None
+    assert first.view.opacity == 0.82
+    assert window.scene.camera_state() == state
+    session.activate("second")
+    dock.restore.click()
+    assert window.scene.clip_plane_state() == plane
+    assert window.clip_dock.mode_box.currentData() == "slice"
+    assert first.view.opacity == 0.52 and session.active == "first"
+    assert session.log[-1] == "session.apply_view_preset('Front')"
+    session.close("second")
+    assert not dock.restore.isEnabled()
+    assert "second" in dock.details.text()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_responsive_home_ribbon(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ribbon = window.ribbon
+    window.session.add(_two_tets(), "beam")
+    assert "Frame active" in window.commands["frame"].toolTip()
+    ribbon.resize(750, 100)
+    ribbon._fit()
+    assert not ribbon.views.isHidden()
+    assert all(button.isHidden() for button in ribbon.directions)
+    assert ribbon.views.menu().actions() == [
+        button.defaultAction() for button in ribbon.directions
+    ]
+    original = window.commands["frame"].icon().pixmap(24, 24).toImage()
+    window.set_theme("light")
+    assert window.commands["frame"].icon().pixmap(24, 24).toImage() != original
+    ribbon.resize(4000, 100)
+    ribbon._fit()
+    assert ribbon.views.isHidden()
+    assert all(not button.isHidden() for button in ribbon.directions)

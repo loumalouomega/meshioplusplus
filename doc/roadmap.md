@@ -1465,7 +1465,7 @@ Take a revised CAD part through boundary checks, refinement and verification of 
 - **State today.** `ViewState` holds a single field filter per document. Analysts often want to see a contour of one field coloured by a second field alongside several clipped parts.
 - **Steps.**
   - **20.6.1** Give each contour, threshold, slice and glyph layer its own source field, colour field, range, opacity and clipping scope. Share immutable grids, expose memory use and evict hidden derived data first.
-  - **20.6.2** Add drag ordering, lock, solo, duplicate and named scene bookmarks in the model tree. Record source revisions, legends, camera and physical time for every report figure.
+  - **20.6.2** Extend [saved scenes](./gui.md#saved-scenes-and-layers) and document solo to individual derived layers. Add drag ordering, lock and duplicate in the model tree. Carry source revisions, legends, camera and physical time into each exported report figure.
 - **Done when.** A temperature isosurface coloured by speed reopens beside a pressure cut with independent legends. Hiding either layer preserves the other and a removed source is identified by name.
 
 ### 20.7 Mesh convergence studies **L**

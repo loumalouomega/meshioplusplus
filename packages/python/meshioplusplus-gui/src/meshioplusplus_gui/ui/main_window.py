@@ -233,7 +233,10 @@ class MainWindow(QMainWindow):
         # The viewport keeps most of the height.
         self.resizeDocks([dock], [155], Qt.Vertical)
 
-        self.model_tree_dock = ModelTreeDock(self.session, self)
+        self.model_tree_dock = ModelTreeDock(self.session, self, scene=self.scene)
+        self.model_tree_dock.command.connect(self.run_command)
+        self.model_tree_dock.frame_requested.connect(self._frame_active)
+        self.model_tree_dock.camera_requested.connect(self._apply_camera)
         self.model_tree_dock.document_selected.connect(self._on_doc_selected)
         self.model_tree_dock.field_selected.connect(
             lambda doc, field: self.run_command(
@@ -638,6 +641,20 @@ class MainWindow(QMainWindow):
         )
 
         view_menu = self.view_menu = self.menuBar().addMenu("&View")
+        action(
+            view_menu,
+            "frame",
+            "Frame active document or CAD selection",
+            self._frame_active,
+            "F",
+        )
+        action(
+            view_menu,
+            "scenes",
+            "Saved scenes and layers",
+            self._show_scenes,
+            "Ctrl+Shift+B",
+        )
         action(view_menu, "reset", "&Reset camera", self._reset_camera, "R")
 
     def _build_toolbars(self):
@@ -826,6 +843,8 @@ class MainWindow(QMainWindow):
             "close": "Close",
             "reset": "Reset",
             "ortho": "Ortho",
+            "frame": "Frame",
+            "scenes": "Scenes",
             "bookmark": "Store",
             "restore": "Recall",
             "theme": "Theme",
@@ -918,6 +937,7 @@ class MainWindow(QMainWindow):
             "presentation",
         ):
             self.view_menu.addAction(actions[key])
+        self._command_tips = {key: action.toolTip() for key, action in actions.items()}
         self.ribbon = Ribbon(actions, self)
         from .ribbon import PAGES
 
@@ -958,6 +978,7 @@ class MainWindow(QMainWindow):
             "console",
             "documents",
             "tree",
+            "scenes",
             "plots",
             "theme",
             "presentation",
@@ -966,7 +987,9 @@ class MainWindow(QMainWindow):
             if key not in always:
                 enabled = doc is not None
                 action.setEnabled(enabled)
-                if not enabled and not key.startswith("cad_"):
+                if enabled and action.toolTip() != self._command_tips[key]:
+                    action.setToolTip(self._command_tips[key])
+                elif not enabled and not key.startswith("cad_"):
                     action.setToolTip("Open a document to use this command")
         from ..solid import PROFILES, TOOLS, model
 
@@ -1075,6 +1098,8 @@ class MainWindow(QMainWindow):
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
         self.theme = theme
+        self.ribbon.set_theme(theme)
+        self.model_tree_dock.set_theme(theme)
         # The viewport stays plain white (the model reads best on it), except
         # in high contrast, which draws on black.
         bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
@@ -1172,7 +1197,8 @@ class MainWindow(QMainWindow):
                 return
             if dialog.relinks:
                 kwargs["relinks"] = dict(dialog.relinks)
-        self.run_command(call_text("session", "open_project", path, **kwargs), True)
+        if self._confirm_discard():
+            self.run_command(call_text("session", "open_project", path, **kwargs), True)
 
     def _ask(self, title: str, text: str) -> bool:
         return (
@@ -1238,12 +1264,43 @@ class MainWindow(QMainWindow):
         self.scene.fit_camera()
         self._render()
 
+    def _frame_active(self):
+        doc = self.session.document()
+        if doc is None:
+            return
+        if not doc.view.visible:
+            self.run_command(
+                call_text("session", "set_view", document=doc.name, visible=True),
+                then=self._frame_active,
+            )
+        elif self.scene.fit_selection(doc.name):
+            self._render()
+
+    def _show_scenes(self):
+        self.model_tree_dock.show()
+        self.model_tree_dock.raise_()
+        self.model_tree_dock.scenes.setFocus()
+
+    def _apply_camera(self, state):
+        from ..scenes import camera_state
+
+        try:
+            state = camera_state(state)
+        except (KeyError, ValueError, TypeError) as exc:
+            self._report("Restore camera", exc)
+            return
+        if state:
+            self.scene.apply_camera_state(state)
+            self.commands["ortho"].setChecked(state["parallel_projection"])
+            self._render()
+
     def _store_camera(self):
         camera = self.scene.renderer.GetActiveCamera()
         self.bookmark = camera.NewInstance()
         self.bookmark.DeepCopy(camera)
         self.store_named_camera("bookmark")
         self.commands["restore"].setEnabled(True)
+        self.commands["restore"].setToolTip(self._command_tips["restore"])
         self.statusBar().showMessage("Camera stored for this window", 2500)
 
     def _restore_camera(self):
@@ -1425,6 +1482,7 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(False)
         self.ribbon.setEnabled(False)
         self.documents_dock.setEnabled(False)
+        self.model_tree_dock.setEnabled(False)
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
         self.cad_dock.setEnabled(False)
@@ -1442,6 +1500,7 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(True)
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
+        self.model_tree_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
         self.cad_dock.setEnabled(True)
         self.envelope_dock.setEnabled(True)
@@ -1684,6 +1743,19 @@ class MainWindow(QMainWindow):
 
     # -- events ---------------------------------------------------------------------
     def _on_event(self, event, name):
+        if event == "presets":
+            self.model_tree_dock.refresh_scenes(name)
+            self.statusBar().showMessage(
+                "Scenes updated. Save the project to keep your changes.", 4000
+            )
+            return
+        if event == "scene":
+            self.time_bar.play_button.setChecked(False)
+            scene = self.session.view_presets.get(name)
+            if scene:
+                self.clip_dock.restore_clip(scene.get("clip"))
+                self._apply_camera(scene["camera"])
+            return
         if event == "progress":
             fraction, stage = self.session.progress
             if fraction < 0:
@@ -2082,7 +2154,7 @@ class MainWindow(QMainWindow):
             self._busy
             or not path
             or not Path(path).is_dir()  # archives are rewritten whole: no autosave
-            or not self.session.modified_documents()
+            or not (self.session.modified_documents() or self.session.scenes_modified)
         ):
             return False
         try:
@@ -2096,16 +2168,19 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         """Ask what to do with unsaved documents; ``False`` keeps the window."""
         modified = self.session.modified_documents()
-        if not modified or not self.confirm_close:
+        if not self.confirm_close or not (modified or self.session.scenes_modified):
             return True
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
         box.setWindowTitle("Unsaved changes")
-        box.setText(
-            f"{len(modified)} document(s) have changes that are not saved: "
-            + ", ".join(modified)
-        )
-        box.setInformativeText("Save them in a project before closing?")
+        changes = []
+        if modified:
+            changes.append("Modified documents: " + ", ".join(modified))
+        if self.session.scenes_modified:
+            changes.append("Saved scenes have changed.")
+        box.setTextFormat(Qt.PlainText)
+        box.setText("\n".join(changes))
+        box.setInformativeText("Save changes in a project before continuing?")
         box.setStandardButtons(
             QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel
         )

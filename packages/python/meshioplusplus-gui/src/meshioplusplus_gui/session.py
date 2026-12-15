@@ -259,6 +259,7 @@ class Session:
         self.project_path: Optional[str] = None
         self.companions: list = []
         self.embedded_scripts: dict[str, str] = {}
+        self.scenes_modified = False
         self.view_presets: dict[str, dict[str, Any]] = {}
         self.display_groups: dict[str, Any] = {}
         self.selection_sets: dict[str, Any] = {}
@@ -622,6 +623,10 @@ class Session:
                 "points",
             ):
                 raise ValueError("representation must be surface, wireframe or points")
+            if key in ("color", "edge_color") and value is not None:
+                value = tuple(float(v) for v in value)
+                if len(value) != 3 or not all(0 <= v <= 1 for v in value):
+                    raise ValueError("RGB colours need three values between 0 and 1")
             if key == "opacity":
                 value = float(value)
                 if not 0 <= value <= 1:
@@ -1478,6 +1483,7 @@ class Session:
 
         manifest = save_project(self, path, **kwargs)
         if not kwargs.get("autosave"):
+            self.scenes_modified = False
             for doc in self.documents.values():
                 doc.saved = doc.mesh
         return manifest
@@ -1495,6 +1501,7 @@ class Session:
         inspection = load_project(self, path, **kwargs)
         for doc in self.documents.values():
             doc.saved = doc.mesh
+        self.scenes_modified = False
         record_recent_project(path, title=inspection.title)
         return inspection
 
@@ -1580,11 +1587,55 @@ class Session:
         self.view_presets[name] = preset
         return preset
 
+    def save_scene(self, name: str, camera=None, *, clip=None, replace=False) -> None:
+        """Bookmark all document views and times, optionally with a VTK camera state."""
+        from .scenes import snapshot
+
+        self._require(None)
+        if not name.strip() or (name in self.view_presets and not replace):
+            raise ValueError("Choose a non-empty, unused scene name")
+        self.view_presets[name] = snapshot(self, camera, clip)
+        self.scenes_modified = True
+        self._emit("presets", name)
+
+    def rename_scene(self, name: str, new_name: str) -> None:
+        """Rename a saved scene without overwriting another preset."""
+        if not new_name.strip() or new_name in self.view_presets:
+            raise ValueError("Choose a non-empty, unused scene name")
+        self.view_presets[new_name] = self.view_presets.pop(name)
+        self.scenes_modified = True
+        self._emit("presets", new_name)
+
+    def delete_scene(self, name: str) -> None:
+        """Forget a preset without changing the displayed documents."""
+        del self.view_presets[name]
+        self.scenes_modified = True
+        self._emit("presets", None)
+
+    def _restore_scene(self, name, preset):
+        from .scenes import prepare
+
+        staged = prepare(self, preset)
+        changed = []
+        for doc, candidate in staged:
+            if candidate.step != doc.step:
+                doc.mesh = doc.saved = candidate.mesh
+                doc.step = candidate.step
+                changed.append(doc.name)
+            doc.view = candidate.view
+        self.active = preset["active"]
+        for document in changed:
+            self._emit("changed", document)
+        self._emit("active", self.active)
+        self._emit("scene", name)
+
     def apply_view_preset(self, name: str) -> None:
-        """Restore a named visibility preset."""
+        """Restore a named visibility preset or complete scene."""
         if name not in self.view_presets:
             raise KeyError(f"no view preset {name!r}")
         preset = self.view_presets[name]
+        if "camera" in preset:
+            return self._restore_scene(name, preset)
         for dname, state in preset.get("documents", {}).items():
             if dname in self.documents:
                 view = self.documents[dname].view

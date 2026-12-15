@@ -20,15 +20,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..operations import catalogue
-from .appearance import icon
+from .appearance import themed_icon
 
 # Each group lists action keys. Repeated commands share state across pages.
 PAGES = {
     "Home": {
         "File": "open save",
-        "Camera": "reset front back left right top bottom ortho bookmark restore",
+        "Camera": "reset frame front back left right top bottom ortho bookmark restore",
         "Display": "edges wire points translucent clip split_view axes theme presentation",
-        "Layers": "isolate show_all",
+        "Layers": "scenes isolate show_all",
         "Capture": "capture",
     },
     "CAD": {
@@ -69,7 +69,7 @@ PAGES = {
         "Sets": "selections",
         "Model": "find node_ids cell_ids shrink free_edges non_manifold",
         "Analysis": "quality quality_dock measure probe plots",
-        "Layers": "documents tree isolate show_all",
+        "Layers": "documents tree frame isolate show_all",
     },
     "Tools": {
         "Documents": "start_page open series save save_project open_project close",
@@ -149,6 +149,17 @@ class Ribbon(QWidget):
         self.setObjectName("ribbon")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.actions_by_key = actions
+        self.theme = "dark"
+        self._icons = {}
+        self.directions = []
+        self.views = QToolButton()
+        self.views.setText("Views")
+        self.views.setToolTip("Front, back, left, right, top and bottom views")
+        self.views.setIconSize(QSize(23, 23))
+        self.views.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        self.views.setPopupMode(QToolButton.InstantPopup)
+        self.views.setMenu(QMenu(self.views))
+        self.views.hide()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -163,7 +174,7 @@ class Ribbon(QWidget):
         console.setDefaultAction(actions["console"])
         console.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         header.addWidget(console)
-        self.search = search = QAction(icon("search"), "Find command", self)
+        self.search = search = QAction("Find command", self)
         search.setShortcut("Ctrl+Shift+P")
         search.triggered.connect(self.find_command)
         self.addAction(search)
@@ -171,7 +182,7 @@ class Ribbon(QWidget):
         button.setDefaultAction(search)
         button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         header.addWidget(button)
-        self.compact = QAction(icon("points"), "Icons only", self)
+        self.compact = QAction("Icons only", self)
         self.compact.setCheckable(True)
         self.compact.toggled.connect(self._compact)
         button = QToolButton()
@@ -208,20 +219,24 @@ class Ribbon(QWidget):
                 column.addLayout(buttons)
                 for key in keys.split():
                     action = actions[key]
-                    action.setIcon(icon(_SYMBOLS.get(key, key)))
+                    self._icons[action] = _SYMBOLS.get(key, key)
                     button = QToolButton()
                     button.setDefaultAction(action)
                     if key in _BUTTON_MENUS:
                         menu = QMenu(button)
                         menu.addAction(action)
                         for extra in _BUTTON_MENUS[key]:
-                            actions[extra].setIcon(icon(_SYMBOLS.get(extra, extra)))
+                            self._icons[actions[extra]] = _SYMBOLS.get(extra, extra)
                             menu.addAction(actions[extra])
                         button.setMenu(menu)
                         button.setPopupMode(QToolButton.MenuButtonPopup)
                     button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
                     button.setIconSize(QSize(23, 23))
-                    button.setMinimumWidth(54)
+                    if key in ("front", "back", "left", "right", "top", "bottom"):
+                        if not self.directions:
+                            buttons.addWidget(self.views)
+                        self.directions.append(button)
+                        self.views.menu().addAction(action)
                     buttons.addWidget(button)
                 caption = QLabel(name)
                 caption.setAlignment(Qt.AlignCenter)
@@ -233,7 +248,16 @@ class Ribbon(QWidget):
         self.tabs.currentChanged.connect(self._fit)
         self.tabs.tabBarClicked.connect(self._select)
         self.tabs.tabBarDoubleClicked.connect(self.toggle)
-        self._collapse(False)
+        self._icons.update({self.search: "search", self.compact: "points"})
+        self.set_theme("dark")
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.views.setIcon(themed_icon("volume", theme))
+        for action, symbol in self._icons.items():
+            action.setIcon(themed_icon(symbol, theme))
+        self._collapse(self.scroll.isHidden())
+        self._fit()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -244,7 +268,6 @@ class Ribbon(QWidget):
             button.setToolButtonStyle(
                 Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextUnderIcon
             )
-            button.setMinimumWidth(36 if on else 54)
         for label in self.stack.findChildren(QLabel, "caption"):
             label.setVisible(not on)
         self._fit()
@@ -252,10 +275,26 @@ class Ribbon(QWidget):
     def _fit(self):
         # Size to the active page, even if a hidden page has stale layout hints.
         page = self.stack.currentWidget()
-        for group in page.findChildren(QWidget, "group"):
-            group.layout().activate()
-        page.layout().activate()
-        size = page.sizeHint()
+        home = self.stack.currentIndex() == 0
+        if home:
+            self.views.hide()
+            for button in self.directions:
+                button.show()
+
+        def measure():
+            for group in page.findChildren(QWidget, "group"):
+                group.layout().activate()
+            page.layout().activate()
+            return page.sizeHint()
+
+        for button in page.findChildren(QToolButton):
+            button.setMinimumWidth(36 if self.compact.isChecked() else 44)
+        size = measure()
+        if home and size.width() > self.width():
+            for button in self.directions:
+                button.hide()
+            self.views.show()
+            size = measure()
         self.stack.setFixedSize(size)
         extra = (
             self.scroll.horizontalScrollBar().sizeHint().height()
@@ -273,7 +312,9 @@ class Ribbon(QWidget):
 
     def _collapse(self, collapsed):
         self.scroll.setVisible(not collapsed)
-        self.fold.setIcon(icon("expand" if collapsed else "collapse"))
+        self.fold.setIcon(
+            themed_icon("expand" if collapsed else "collapse", self.theme)
+        )
         self.fold.setText("Expand ribbon" if collapsed else "Collapse ribbon")
 
     def find_command(self):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -567,6 +567,32 @@ class ClipPlaneDock(QDockWidget):
             show_plane=self.show_plane_cb.isChecked(),
             mode=self.mode_box.currentData(),
         )
+        self._show_state(state)
+        return state
+
+    def restore_clip(self, data):
+        """Keep the editor and rendered plane aligned, including after a slice."""
+        from ..scenes import clip_state
+
+        state = clip_state(data)
+        if self.scene.clip_plane_state() is not None:
+            self.clear_clip()
+        if state is None:
+            return
+        with QSignalBlocker(self.mode_box):
+            self.mode_box.setCurrentIndex(self.mode_box.findData(state["mode"]))
+        self._mode_changed()
+        for control, value in zip(
+            (self.ox, self.oy, self.oz, self.nx, self.ny, self.nz),
+            state["origin"] + state["normal"],
+        ):
+            control.setValue(value)
+        self.invert_cb.setChecked(state["invert"])
+        self.crinkle_cb.setChecked(state["crinkle"])
+        self.show_plane_cb.setChecked(state["show_plane"])
+        self._show_state(self.scene.set_clip_plane(**state))
+
+    def _show_state(self, state):
         if state["mode"] == "slice":
             mode = "slice"
         else:
@@ -577,7 +603,6 @@ class ClipPlaneDock(QDockWidget):
         )
         if self._on_render is not None:
             self._on_render()
-        return state
 
     def _mode_changed(self) -> None:
         slicing = self.mode_box.currentData() == "slice"
