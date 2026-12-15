@@ -154,6 +154,42 @@ A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable a
 
 *Post → Probe line…* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
 
+## Results post-processing
+
+The *Results* ribbon tab and the display panel hold what an analyst looks at first on a result file. Every control is a logged line, so a post-processing session replays as a macro.
+
+- **Components.** A vector field is coloured by its magnitude or by `x`, `y` or `z`; a tensor of six (Voigt `xx yy zz xy yz xz`) or nine components by von Mises (the default), the maximum, middle or minimum principal value, or any entry: `session.set_view(color_by='cell:S', component='von_mises')`. The colour bar is titled `S · von Mises`.
+- **Deformed shape.** *Deform* warps the drawing by a node vector field named like a displacement (`displacement`, `U`, `DISP`…) at a scale that makes the largest displacement a tenth of the model size, rounded to two figures: `session.deform()`, or `session.deform('U', scale=1.0)` for the true shape (*×1*). *Undeformed* draws the original outline in grey. The warp follows the time step and never changes the mesh.
+- **Min / max.** *Min/Max* marks the smallest and largest value of the coloured field, labelled with the node or cell ID (`max 100.4 @ cell 90`), over the deformed shape; `session.extrema()` returns them with their locations.
+- **Colour range.** *Auto* follows the data, *Post → Lock colour range* fixes the current one, *Post → Fit colour range to visible documents* spans every document drawn, and *All steps* scans a series once for the range of every step so the colour bar holds still through an animation: `session.fit_range('all_steps')`.
+
+![A cantilever drawn deformed by its displacement, coloured by von Mises stress, with the undeformed outline and min / max markers](/images/desktop-gui-results.png)
+
+## Model inspection
+
+The *Inspect* ribbon tab checks a model before it is solved.
+
+- **Colour by part.** *Colour by* also offers `part:block`, `part:cell_type`, `part:region` (from the regions or cell sets of the file) and `part:material` (from the problem's section assignments), each with a legend in place of the colour bar.
+- **IDs.** *Node IDs* and *Elem IDs* label the visible nodes or element faces on meshes of up to 5,000 of them; on a larger mesh only highlighted cells (a selection set) and their nodes are labelled. IDs are the file's own numbers when the reader keeps them (Nastran, Abaqus, Kratos MDPA, LS-DYNA, Radioss, MED, libMesh), else numbers from 1; the query readout, the results table and the markers use the same numbering.
+- **Find ID.** *Find ID* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
+- **Shrink and mesh checks.** *Shrink* draws each cell apart (`session.set_view(shrink=0.8)`); *Free edges* and *Non-manif.* draw the boundary and non-manifold edges in red, with their count in the display panel.
+
+![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)
+
+## Probing, tables and comparison
+
+- **Time history.** With a series coloured by a node or cell field, *History* plots that value at the last queried node or cell (or one typed in) over every step, beside the line probes in the plot dock, with a dashed line at the current time: `session.time_history('cell', 24, 'cell:S', component='xx')`. The read shows progress and can be cancelled; the curves are saved with the project. The plot dock's *CSV…* writes every curve in long form (`plot,label,x,y`) through `session.export_plot_csv(path)`.
+- **Slice.** The clip dock's *Mode* chooses *Clip* or *Slice*: a slice draws the section through the volume, coloured by the current field and component, with the model faint behind it. It follows the field, component and step.
+- **Results table.** *Table* opens a dock with one row per region, block, cell type or material: count, minimum and maximum with their IDs, mean and sum of the chosen field and component (`session.results_table('cell:S', 'von_mises', 'region')`; the sum is a plain sum of the values, not a volume integral). *Copy* puts the table on the clipboard, *CSV…* writes it, and a double-click finds the row's maximum.
+- **Compare.** *Compare* takes a result A, a reference B (or two steps of one series), a field and a component, and adds a document on B's mesh with `<field>_diff` (A − B) and `<field>_rel` (|A − B| / |B|). Matching meshes are compared entity by entity; otherwise A is interpolated onto B (node fields). The signed difference uses a diverging colour map on a symmetric range. The dialog shows A, B and both differences in four linked panes and reports max |A − B| with its ID and the RMS: `session.compare('candidate', 'reference', 'cell:S', component='xx')`.
+- **Linked range.** The split view's *Link range* gives panes colouring by the same field one colour range, the union of theirs; a document with a fixed range keeps it.
+
+The [FEM post-processing notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) runs these lines headless on a cantilever series: von Mises, the deformed shape and its extrema, two time histories, a results table per region and a step-to-step comparison.
+
+![A slice through a bar coloured by stress, the results table per block, and two time histories in the plot dock](/images/desktop-gui-probing.png)
+
+![Four linked panes: a candidate and a reference sharing one colour range, their signed difference on a diverging map, and the relative difference](/images/desktop-gui-compare.png)
+
 ## Projects, layers, selections and history
 
 `session.save_project(path, portable=True)` writes a versioned declarative manifest (`project.mioproj.json`, or a `.zip` portable archive) with stable IDs, relative paths and SHA-256 checksums using atomic writes and optional `.autosave.json` recovery copies (`session.autosave_project`). Opening a project (`session.open_project`) leaves embedded scripts inert and reports missing or modified companions through `session.inspect_project` and `relinks=`.

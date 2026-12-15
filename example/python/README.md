@@ -79,6 +79,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`79_integration_points_facet_data_and_hierarchy.ipynb`](79_integration_points_facet_data_and_hierarchy.ipynb) | Unreleased: MED `/GAUSS` integration points extrapolated with `ip_to_points`, CGNS face and boundary-condition data on `meshio:side_of` facet blocks through `cells_to_sides`, and the hierarchy of Abaqus parts and instances and Exodus assemblies as `/` region paths with `meshio:tree`. |
 | [`80_desktop_display.ipynb`](80_desktop_display.ipynb) | Compare surface, wireframe and point rendering, then isolate and blend mesh layers with the desktop session. Requires the `gui` extra. |
 | [`81_desktop_selections_and_problem.ipynb`](81_desktop_selections_and_problem.ipynb) | Build, combine, render and promote selection sets, set up a problem and export a CalculiX case, and check assistant proposals with the desktop session. Requires the `gui` extra. |
+| [`82_desktop_fem_postprocessing.ipynb`](82_desktop_fem_postprocessing.ipynb) | Colour a stress tensor by von Mises and principal values, draw the deformed shape with min / max markers, plot time histories, tabulate results per region and compare two steps of a series with the desktop session. Requires the `gui` extra. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

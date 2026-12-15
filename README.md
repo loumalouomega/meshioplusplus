@@ -1221,7 +1221,7 @@ See [the viewer docs](https://loumalouomega.github.io/meshioplusplus/viewer.html
 </details>
 
 <details>
-<summary><b>Desktop GUI</b> — a PySide6 + VTK application with a ribbon, split views, problem set-up, selection sets, solver-case export and an assistant (click to expand)</summary>
+<summary><b>Desktop GUI</b> — a PySide6 + VTK application with FEM post-processing, model inspection, result comparison, split views, problem set-up, selection sets, solver-case export and an assistant (click to expand)</summary>
 
 `meshioplusplus-gui` is a desktop application over the Python API. Every action it takes is a logged `session.*` line, so a session can be replayed as a macro or run without a window.
 
@@ -1232,7 +1232,9 @@ meshioplusplus-gui part.vtu result.vtu
 
 <img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
 
-- **Post-processing:** colour by any field (rainbow by default), volume or boundary drawing, and black edges, drawn by default on meshes of up to 20,000 cells. A colour bar that keeps clear of the model, cell and point queries, and screenshots at any scale.
+- **Post-processing:** colour by any field (rainbow by default), a vector component, or von Mises and principal values of a tensor; the deformed shape with its undeformed outline, min / max markers with IDs, and colour ranges fitted over every step. Black edges are drawn by default on meshes of up to 20,000 cells, and screenshots render at any scale.
+- **Model inspection:** colour by block, cell type, region or material with a legend, node and element ID labels in the file's own numbering, find by ID, shrunk cells and free-edge checks.
+- **Probing and comparison:** time histories at a node or cell with CSV export, a slice plane coloured by the field, a per-part results table, and A − B comparisons of two results or two steps in four linked panes with a shared colour range.
 - **Split view:** 1, 2 or 4 linked VTK panes, each limited to one document or showing every visible one.
 - **Problem set-up and solver cases:** materials, sections and conditions on regions; a preflight *Check*; and export to Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio.
 - **Selection sets:** queries by box, field range, material, region or feature angle. Sets combine with boolean algebra, highlight in the viewport and promote to regions.
@@ -1245,6 +1247,10 @@ meshioplusplus-gui part.vtu result.vtu
 | *Split view, 2 panes* | *Split view, 4 panes* |
 | <img alt="The Problem and Selection Sets docks, with the hot set highlighted on the bar" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-selection-problem.png"> | <img alt="The Assistant dock proposing a clean-up" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-assistant.png"> |
 | *Problem and Selection Sets docks* | *Assistant* |
+| <img alt="A deformed cantilever coloured by von Mises stress with min / max markers" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-results.png"> | <img alt="Two parts coloured by region with element IDs" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-inspection.png"> |
+| *Deformed shape, von Mises, min / max* | *Colour by region, element IDs* |
+| <img alt="A slice, the results table and time histories" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-probing.png"> | <img alt="Four linked panes comparing two results" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-compare.png"> |
+| *Slice, results table, time histories* | *Compare: A, B, A − B and relative difference* |
 | <img alt="The Export solver case dialog after Check" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-solver-case.png"> | |
 | *Export solver case, after Check* | |
 
