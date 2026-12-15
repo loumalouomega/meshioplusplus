@@ -1232,6 +1232,7 @@ meshioplusplus-gui part.vtu result.vtu
 
 <img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
 
+- **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents and show panels from Window. Find commands and keyboard shortcuts under Help.
 - **[CAD modeling](doc/gui.md#cad-modeling)** in the native ribbon. Install `meshioplusplus-gui[cad]` for primitives, sketch extrusion and revolution, Boolean operations, fillets, chamfers, patterns and editable STEP or BREP imports. Save the feature history as `.mppcad` or export a solid to STEP.
 - **Post-processing:** colour by any field (rainbow by default), a vector component, or von Mises and principal values of a tensor; the deformed shape with its undeformed outline, min / max markers with IDs, and colour ranges fitted over every step. Black edges are drawn by default on meshes of up to 20,000 cells, and screenshots render at any scale.
 - **[Result envelopes](doc/gui.md#result-envelopes):** find the worst load case or time step at each node or element, inspect the ten most extreme locations, jump to the governing source and measure time above a limit.

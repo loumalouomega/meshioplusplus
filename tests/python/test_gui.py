@@ -589,6 +589,57 @@ def test_display_modes_and_layer_visibility():
 
 
 @pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_desktop_menus(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtWidgets import QMessageBox, QToolButton
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._confirm_discard = lambda: True
+    menus = window.menuBar().actions()
+    assert [a.text().replace("&", "") for a in menus] == [
+        "File",
+        "Edit",
+        "View",
+        "Window",
+        "Help",
+    ]
+    commands = window.commands
+    assert window.macro_menu.menuAction() in menus[0].menu().actions()
+    window._fill_macro_menu()
+    assert commands["run"] in window.macro_menu.actions()
+    assert commands["cad_model"] in menus[3].menu().actions()
+    buttons = window.ribbon.stack.findChildren(QToolButton)
+    button = next(b for b in buttons if b.defaultAction() is commands["range"])
+    assert button.menu().actions() == [
+        commands["range"],
+        commands["range_data"],
+        commands["range_visible"],
+    ]
+    window._fill_switch_menu()
+    assert not window.switch_menu.actions()[0].isEnabled()
+    window.session.add(_two_tets(), "A&B")
+    window.session.add(_two_tets(), "B")
+    window._fill_switch_menu()
+    first, second = window.switch_menu.actions()
+    assert second.isChecked()
+    first.trigger()
+    assert window.session.active == "A&B"
+
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda parent, title, body: messages.append(body)
+    )
+    window.ribbon.fold.trigger()
+    window._show_shortcuts()
+    for key in ("operation", "probe"):
+        action = commands[key]
+        assert action in window.actions()
+        assert action.shortcut().toString(QKeySequence.NativeText) in messages[0]
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
 def test_ribbon_and_view_sync(qtbot):
     from meshioplusplus_gui.ui.main_window import MainWindow
     from PySide6.QtCore import Qt
@@ -598,7 +649,16 @@ def test_ribbon_and_view_sync(qtbot):
     qtbot.addWidget(window)
     ribbon = window.ribbon
     actions = window.commands
-    assert ribbon.tabs.count() == 7 and not actions["edges"].isEnabled()
+    assert [ribbon.tabs.tabText(i) for i in range(ribbon.tabs.count())] == [
+        "Home",
+        "CAD",
+        "Mesh",
+        "Solve",
+        "Results",
+        "Inspect",
+        "Tools",
+    ]
+    assert not actions["edges"].isEnabled()
     buttons = ribbon.stack.findChildren(QToolButton)
     assert buttons and all(not b.icon().isNull() for b in buttons)
     ribbon.compact.trigger()

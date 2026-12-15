@@ -453,12 +453,18 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
 
     def _build_menus(self):
-        def action(menu, key, text, slot, shortcut=None):
+        def command(key, text, slot, shortcut=None):
             act = QAction(text, self)
             act.triggered.connect(slot)
             if shortcut:
                 act.setShortcut(QKeySequence(shortcut))
+                # Ribbon buttons can be hidden, so shortcuts belong to the window.
+                self.addAction(act)
             self.commands[key] = act
+            return act
+
+        def action(menu, key, text, slot, shortcut=None):
+            act = command(key, text, slot, shortcut)
             menu.addAction(act)
             return act
 
@@ -472,6 +478,8 @@ class MainWindow(QMainWindow):
         action(file_menu, "save", "Save &as...", self._save_dialog, QKeySequence.SaveAs)
         action(file_menu, "save_project", "Save pro&ject...", self._save_project_dialog)
         action(file_menu, "capture", "Save &screenshot...", self._screenshot_dialog)
+        self.macro_menu = file_menu.addMenu("&Macros")
+        self.macro_menu.aboutToShow.connect(self._fill_macro_menu)
         file_menu.addSeparator()
         action(
             file_menu,
@@ -497,7 +505,6 @@ class MainWindow(QMainWindow):
             QKeySequence.Redo,
         )
 
-        ops_menu = self.menuBar().addMenu("&Operations")
         for op in (
             "clean",
             "extract_surface",
@@ -505,24 +512,20 @@ class MainWindow(QMainWindow):
             "flip_normals",
             "compute_quality",
         ):
-            action(
-                ops_menu,
+            command(
                 op,
                 op,
                 lambda _=False, op=op: self.run_command(
                     call_text("session", "apply", op), True
                 ),
             )
-        ops_menu.addSeparator()
-        action(
-            ops_menu,
+        command(
             "operation",
             "Operation...",
             lambda: self._operation_dialog(),
             "Ctrl+R",
         )
-        action(
-            ops_menu,
+        command(
             "pipeline",
             "Export session as pipeline...",
             self._export_pipeline_dialog,
@@ -530,35 +533,25 @@ class MainWindow(QMainWindow):
 
         from ..solid import TOOLS
 
-        cad_menu = self.menuBar().addMenu("&CAD")
-        self.commands["cad_model"] = self.cad_dock.toggleViewAction()
-        self.commands["cad_model"].setIconText("Model")
-        cad_menu.addAction(self.commands["cad_model"])
-        action(cad_menu, "cad_new", "New CAD part", self.cad_dock.new_part).setIconText(
-            "New"
-        )
-        action(
-            cad_menu, "cad_open", "Import editable CAD...", self.cad_dock.open_model
+        command("cad_new", "New CAD part", self.cad_dock.new_part).setIconText("New")
+        command(
+            "cad_open", "Import editable CAD...", self.cad_dock.open_model
         ).setIconText("Import")
-        action(
-            cad_menu, "cad_save", "Save CAD model...", self.cad_dock.save_model
-        ).setIconText("Save CAD")
+        command("cad_save", "Save CAD model...", self.cad_dock.save_model).setIconText(
+            "Save CAD"
+        )
         for tool in TOOLS:
-            action(
-                cad_menu,
+            command(
                 "cad_" + tool,
                 tool,
                 lambda checked=False, t=tool: self.cad_dock.choose(t),
             )
-        action(
-            cad_menu,
+        command(
             "cad_surface",
             "Detach CAD surface",
             lambda: self.run_command("session.cad_surface()"),
         ).setIconText("Surface")
-        cad_menu.addSeparator()
-        action(
-            cad_menu,
+        command(
             "mesh_surface",
             "Mesh surface...",
             lambda: self._command_dialog(
@@ -569,8 +562,7 @@ class MainWindow(QMainWindow):
                 "(pick them on the Inspect tab).",
             ),
         )
-        action(
-            cad_menu,
+        command(
             "volume",
             "Mesh volume...",
             lambda: self._command_dialog(
@@ -579,8 +571,7 @@ class MainWindow(QMainWindow):
                 "Fills the active closed surface with tetrahedra.",
             ),
         )
-        action(
-            cad_menu,
+        command(
             "layers",
             "Boundary layer...",
             lambda: self._command_dialog(
@@ -590,25 +581,20 @@ class MainWindow(QMainWindow):
                 "(all of it when none is selected).",
             ),
         )
-        cad_menu.addSeparator()
-        action(
-            cad_menu,
+        command(
             "clear_selection",
             "Clear selection",
             lambda: self.run_command("session.clear_selection()"),
         )
 
-        post_menu = self.menuBar().addMenu("&Post")
-        action(post_menu, "probe", "Probe line...", self._probe_dialog, "Ctrl+L")
-        action(
-            post_menu,
+        command("probe", "Probe line...", self._probe_dialog, "Ctrl+L")
+        command(
             "clear_probes",
             "Clear probes",
             lambda: self.run_command("session.clear_probes()"),
         )
-        action(post_menu, "range", "Fixed colour range...", self._range_dialog)
-        action(
-            post_menu,
+        command("range", "Fixed colour range...", self._range_dialog)
+        command(
             "auto",
             "Automatic colour range",
             lambda: self.run_command("session.fit_range('auto')"),
@@ -618,49 +604,38 @@ class MainWindow(QMainWindow):
             ("range_visible", "visible", "Fit colour range to visible documents"),
             ("range_steps", "all_steps", "Fit colour range to all time steps"),
         ):
-            action(
-                post_menu,
+            command(
                 key,
                 text,
                 lambda checked=False, m=mode: self.run_command(
                     call_text("session", "fit_range", m)
                 ),
             )
-        self.post_menu = post_menu
 
-        solve_menu = self.menuBar().addMenu("&Solve")
         dock = self.problem_dock
-        action(solve_menu, "new_problem", "&New problem...", dock.new_problem_dialog)
-        action(solve_menu, "add_material", "Add &material...", dock.add_material_dialog)
-        action(
-            solve_menu,
+        command("new_problem", "&New problem...", dock.new_problem_dialog)
+        command("add_material", "Add &material...", dock.add_material_dialog)
+        command(
             "assign_section",
             "Assign &section...",
             dock.assign_section_dialog,
         )
-        action(
-            solve_menu,
+        command(
             "add_condition",
             "Add &condition...",
             lambda: dock.add_condition_dialog(),
         )
-        action(solve_menu, "preflight", "&Preflight check", self._preflight)
-        solve_menu.addSeparator()
-        action(
-            solve_menu,
+        command("preflight", "&Preflight check", self._preflight)
+        command(
             "export_case",
             "&Export solver case...",
             self._export_case_dialog,
         )
-        action(
-            solve_menu,
+        command(
             "import_case",
             "&Import solver case...",
             self._import_case_dialog,
         )
-
-        self.macro_menu = self.menuBar().addMenu("&Macros")
-        self.macro_menu.aboutToShow.connect(self._fill_macro_menu)
 
         view_menu = self.view_menu = self.menuBar().addMenu("&View")
         action(view_menu, "reset", "&Reset camera", self._reset_camera, "R")
@@ -771,7 +746,7 @@ class MainWindow(QMainWindow):
             "Compare a field of two results or two steps...",
             self._compare_dialog,
         )
-        add("find", "Find a node or cell by ID... (Ctrl+G)", self._find_dialog)
+        add("find", "Find a node or cell by ID...", self._find_dialog)
         actions["find"].setShortcut(QKeySequence("Ctrl+G"))
         self.addAction(actions["find"])
         add(
@@ -804,9 +779,6 @@ class MainWindow(QMainWindow):
             lambda on: self._set_view(mesh_check="non_manifold" if on else None),
             True,
         )
-        self.post_menu.addSeparator()
-        for key in ("deform", "ghost", "extrema"):
-            self.post_menu.addAction(actions[key])
         add("isolate", "Isolate active document", lambda: self._show_layers(True))
         add("show_all", "Show all documents", lambda: self._show_layers(False))
         add("run", "Run macro file...", self._run_macro_dialog)
@@ -816,7 +788,13 @@ class MainWindow(QMainWindow):
             "Cycle viewport layout (1/2/4 panes)",
             self.cycle_viewport_layout,
         )
+        panels = self.menuBar().addMenu("&Window")
+        self.switch_menu = panels.addMenu("&Switch document")
+        self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
+        panels.addAction(actions["split_view"])
+        panels.addSeparator()
         for key, dock in (
+            ("cad_model", self.cad_dock),
             ("console", self.console_dock),
             ("documents", self.documents_dock),
             ("tree", self.model_tree_dock),
@@ -837,6 +815,7 @@ class MainWindow(QMainWindow):
             ("selections", self.selection_dock),
         ):
             actions[key] = dock.toggleViewAction()
+            panels.addAction(actions[key])
         for key, label in {
             "open": "Open",
             "series": "Series",
@@ -888,6 +867,7 @@ class MainWindow(QMainWindow):
             "calculator": "Calc",
             "style": "Style",
             "envelope": "Envelope",
+            "cad_model": "CAD model",
             "explore": "Explore",
             "runs": "Runs",
             "graph": "Graph",
@@ -934,27 +914,8 @@ class MainWindow(QMainWindow):
             "wire",
             "points",
             "translucent",
-            "clip",
-            "split_view",
             "theme",
             "presentation",
-            "documents",
-            "tree",
-            "quality_dock",
-            "measure",
-            "calculator",
-            "style",
-            "envelope",
-            "explore",
-            "runs",
-            "graph",
-            "assistant",
-            "studies",
-            "local_edit",
-            "problem",
-            "selections",
-            "console",
-            "plots",
         ):
             self.view_menu.addAction(actions[key])
         self.ribbon = Ribbon(actions, self)
@@ -964,6 +925,15 @@ class MainWindow(QMainWindow):
             lambda i: self.cad_dock.show() if list(PAGES)[i] == "CAD" else None
         )
         self.ribbon.operation_requested.connect(self._operation_dialog)
+        self.view_menu.addSeparator()
+        self.view_menu.addAction(self.ribbon.compact)
+        self.view_menu.addAction(self.ribbon.fold)
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction(self.ribbon.search)
+        help_menu.addAction("Keyboard &shortcuts…", self._show_shortcuts)
+        help_menu.addAction("Desktop &guide", self._open_guide)
+        help_menu.addSeparator()
+        help_menu.addAction("&About meshio++", self._about)
         self.setAcceptDrops(True)
         bar = QToolBar("Ribbon", self)
         bar.setMovable(False)
@@ -1359,6 +1329,52 @@ class MainWindow(QMainWindow):
             )
         self._render()
         return hit
+
+    def _fill_switch_menu(self):
+        self.switch_menu.clear()
+        if not self.session.documents:
+            self.switch_menu.addAction("No open documents").setEnabled(False)
+        for name in self.session.documents:
+            action = self.switch_menu.addAction(name.replace("&", "&&"))
+            action.setCheckable(True)
+            action.setChecked(name == self.session.active)
+            action.triggered.connect(
+                lambda checked=False, n=name: self._on_doc_selected(n)
+            )
+
+    def _show_shortcuts(self):
+        from html import escape
+
+        rows = []
+        for action in (*self.commands.values(), self.ribbon.search, self.ribbon.fold):
+            key = action.shortcut().toString(QKeySequence.NativeText)
+            if key:
+                label = action.text().replace("&", "")
+                rows.append(
+                    f"<tr><td>{escape(label)}</td><td><b>{escape(key)}</b></td></tr>"
+                )
+        QMessageBox.information(
+            self,
+            "Keyboard shortcuts",
+            "<table cellspacing='6'>" + "".join(rows) + "</table>",
+        )
+
+    def _open_guide(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        url = QUrl("https://loumalouomega.github.io/meshioplusplus/gui.html")
+        if not QDesktopServices.openUrl(url):
+            QMessageBox.information(self, "Desktop guide", url.toString())
+
+    def _about(self):
+        import meshioplusplus as mio
+
+        QMessageBox.about(
+            self,
+            "About meshio++",
+            f"meshio++ {mio.__version__}\nDesktop mesh and CAD pre- and post-processing",
+        )
 
     def _fill_macro_menu(self):
         self.macro_menu.clear()

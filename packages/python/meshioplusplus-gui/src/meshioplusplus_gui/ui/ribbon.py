@@ -24,28 +24,12 @@ from .appearance import icon
 
 # Each group lists action keys. Repeated commands share state across pages.
 PAGES = {
-    "View": {
+    "Home": {
         "File": "open save",
         "Camera": "reset front back left right top bottom ortho bookmark restore",
         "Display": "edges wire points translucent clip split_view axes theme presentation",
         "Layers": "isolate show_all",
         "Capture": "capture",
-    },
-    "Results": {
-        "Time series": "series",
-        "Colour": "explore solid range auto range_steps style",
-        "Shape": "deform ghost extrema",
-        "Extract": "history envelope results_table compare",
-        "Line samples": "probe clear_probes plots calculator",
-        "Solver": "runs",
-        "Output": "capture save",
-    },
-    "Inspect": {
-        "Picking": "off faces pick_edges query clear_selection",
-        "Sets": "selections",
-        "Model": "find node_ids cell_ids shrink free_edges non_manifold",
-        "Analysis": "quality quality_dock measure probe plots",
-        "Layers": "documents tree isolate show_all",
     },
     "CAD": {
         "Model": "cad_new cad_open cad_save",
@@ -71,14 +55,31 @@ PAGES = {
         "Solver case": "export_case import_case",
         "Runs": "runs studies",
     },
+    "Results": {
+        "Time series": "series",
+        "Colour": "explore solid range auto range_steps style",
+        "Shape": "deform ghost extrema",
+        "Extract": "history envelope results_table compare",
+        "Line samples": "probe clear_probes plots calculator",
+        "Solver": "runs",
+        "Output": "capture save",
+    },
+    "Inspect": {
+        "Picking": "off faces pick_edges query clear_selection",
+        "Sets": "selections",
+        "Model": "find node_ids cell_ids shrink free_edges non_manifold",
+        "Analysis": "quality quality_dock measure probe plots",
+        "Layers": "documents tree isolate show_all",
+    },
     "Tools": {
         "Documents": "start_page open series save save_project open_project close",
         "Automation": "run macro pipeline graph assistant studies",
-        "Workspace": "documents tree problem selections console plots clip quality_dock measure calculator style runs local_edit",
+        "Workspace": "documents tree cad_model problem selections console plots clip quality_dock measure calculator style runs local_edit",
     },
 }
 
-_CAD_MENUS = {
+_BUTTON_MENUS = {
+    "range": ("range_data", "range_visible"),
     "cad_Box": ("cad_Prism",),
     "cad_Cylinder": ("cad_Cone",),
     "cad_Sphere": ("cad_Torus",),
@@ -115,6 +116,8 @@ _SYMBOLS = {
     "studies": "plots",
     "local_edit": "operation",
     "range_steps": "range",
+    "range_visible": "range",
+    "range_data": "range",
     "results_table": "table",
     "compare": "compare",
     "find": "search",
@@ -160,7 +163,7 @@ class Ribbon(QWidget):
         console.setDefaultAction(actions["console"])
         console.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         header.addWidget(console)
-        search = QAction(icon("search"), "Find command", self)
+        self.search = search = QAction(icon("search"), "Find command", self)
         search.setShortcut("Ctrl+Shift+P")
         search.triggered.connect(self.find_command)
         self.addAction(search)
@@ -208,11 +211,11 @@ class Ribbon(QWidget):
                     action.setIcon(icon(_SYMBOLS.get(key, key)))
                     button = QToolButton()
                     button.setDefaultAction(action)
-                    if key in _CAD_MENUS:
+                    if key in _BUTTON_MENUS:
                         menu = QMenu(button)
                         menu.addAction(action)
-                        for extra in _CAD_MENUS[key]:
-                            actions[extra].setIcon(icon(extra))
+                        for extra in _BUTTON_MENUS[key]:
+                            actions[extra].setIcon(icon(_SYMBOLS.get(extra, extra)))
                             menu.addAction(actions[extra])
                         button.setMenu(menu)
                         button.setPopupMode(QToolButton.MenuButtonPopup)
