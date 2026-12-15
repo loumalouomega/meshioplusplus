@@ -77,6 +77,11 @@ def _marker_pair(color):
     mprop = marker.GetProperty()
     mprop.SetColor(*color)
     mprop.SetPointSize(11)
+    return marker, _world_label(color)
+
+
+def _world_label(color):
+    """Fixed-size text anchored to a world coordinate."""
     label = vtkTextActor()
     label.PickableOff()
     label.VisibilityOff()
@@ -90,7 +95,7 @@ def _marker_pair(color):
     text.SetFrame(True)
     text.SetFrameColor(*color)
     text.SetVerticalJustificationToCentered()
-    return marker, label
+    return label
 
 
 def _place_marker(pair, location, text: str) -> None:
@@ -217,6 +222,10 @@ class _Entry:
 
     def __init__(self):
         self.actor, self.mapper = _actor()
+        self.filtered, _ = _actor()
+        self.filtered.PickableOff()
+        self.filtered.VisibilityOff()
+        self.filter_key = None
         self.grid = None
         self.kind: Optional[str] = None
         self.mesh = None  # the mesh ``grid`` was built from
@@ -314,6 +323,7 @@ class _Entry:
     def actors(self):
         return (
             self.actor,
+            self.filtered,
             self.edges_actor,
             self.highlight,
             self.highlight_edges,
@@ -420,6 +430,7 @@ class Scene:
                 or entry.kind != doc.view.kind
                 or entry.display_key != (self._display_key(doc), self._part_key(doc)),
             )
+            self._update_field_filter(entry, doc)
         self._update_scalar_bar()
         self._update_slices()
 
@@ -639,6 +650,76 @@ class Scene:
         mapper.SetLookupTable(lut)
         mapper.SetScalarRange(rng)
         mapper.ScalarVisibilityOn()
+
+    def filtered_cell_count(self, name):
+        """Number of output cells in the visible filter preview."""
+        entry = self._entries.get(name)
+        if entry is None or not entry.filtered.GetVisibility():
+            return 0
+        return entry.filtered.GetMapper().GetInput().GetNumberOfCells()
+
+    def _update_field_filter(self, entry, doc):
+        """Draw a separate, non-pickable result over the faint original mesh."""
+        view = doc.view
+        spec = view.field_filter
+        actor = entry.filtered
+        actor.VisibilityOff()
+        if not spec or not self.shows(doc) or not entry.mapper.GetScalarVisibility():
+            if entry.filter_key is not None:
+                entry.filter_key = None
+                actor.GetMapper().RemoveAllInputs()
+            return
+        mode, *values = spec
+        point = view.color_by.startswith("point:")
+        mapper = actor.GetMapper()
+        key = (entry.grid, spec, view.color_by, view.component)
+        if key != entry.filter_key:
+            from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
+            from vtkmodules.vtkFiltersCore import vtkContourFilter, vtkThreshold
+
+            # Work on the displayed grid so a deformed shape, a surface view
+            # and computed tensor components use the same coordinates and IDs.
+            grid = entry.grid.NewInstance()
+            grid.ShallowCopy(entry.grid)
+            data = grid.GetPointData() if point else grid.GetCellData()
+            array = data.GetArray(entry.mapper.GetArrayName())
+            if array is None:
+                return
+            raw = vtk_to_numpy(array)
+            scalars = rd.component_values(raw, None)
+            if mode == "iso" and not np.isfinite(scalars).all():
+                return
+            field = numpy_to_vtk(np.ascontiguousarray(scalars), deep=True)
+            field.SetName("__desktop_filter")
+            data.SetScalars(field)
+            if mode == "iso":
+                algorithm = vtkContourFilter()
+                for i, level in enumerate(values):
+                    algorithm.SetValue(i, level)
+            else:
+                algorithm = vtkThreshold()
+                algorithm.SetLowerThreshold(values[0])
+                algorithm.SetUpperThreshold(values[1])
+                algorithm.SetThresholdFunction(vtkThreshold.THRESHOLD_BETWEEN)
+                algorithm.SetAllScalars(mode == "all")
+            algorithm.SetInputData(grid)
+            algorithm.SetInputArrayToProcess(
+                0, 0, 0, 0 if point else 1, field.GetName()
+            )
+            algorithm.Update()
+            mapper.SetInputData(algorithm.GetOutput())
+            entry.filter_key = key
+        mapper.SetLookupTable(entry.mapper.GetLookupTable())
+        mapper.SetScalarRange(entry.mapper.GetScalarRange())
+        mapper.SetScalarMode(entry.mapper.GetScalarMode())
+        mapper.SelectColorArray("__desktop_filter")
+        actor.GetProperty().SetLineWidth(3)
+        actor.GetProperty().SetEdgeVisibility(mode != "iso" and view.show_edges)
+        actor.GetProperty().SetEdgeColor(*(view.edge_color or EDGE_COLOR))
+        actor.SetVisibility(mapper.GetInput().GetNumberOfCells() > 0)
+        entry.actor.GetProperty().SetOpacity(min(view.opacity, 0.08))
+        entry.actor.GetProperty().EdgeVisibilityOff()
+        entry.edges_actor.VisibilityOff()
 
     def _update_ghost(self, entry: _Entry, doc: Document, shown: bool) -> None:
         """The undeformed outline: boundary and feature edges of the mesh as
@@ -1281,6 +1362,7 @@ class Scene:
             if entry.grid is None:
                 continue
             entry.mapper.RemoveAllClippingPlanes()
+            entry.filtered.GetMapper().RemoveAllClippingPlanes()
             if mode == "slice":
                 self._bind_entry_grid(entry)
             elif crinkle:
@@ -1294,6 +1376,7 @@ class Scene:
             else:
                 entry.mapper.SetInputData(entry.grid)
                 entry.mapper.AddClippingPlane(plane)
+                entry.filtered.GetMapper().AddClippingPlane(plane)
 
         if self._clip_plane_actor is not None:
             self.renderer.RemoveActor(self._clip_plane_actor)
@@ -1403,6 +1486,7 @@ class Scene:
         )
         for entry in targets:
             entry.mapper.RemoveAllClippingPlanes()
+            entry.filtered.GetMapper().RemoveAllClippingPlanes()
             entry.slice.VisibilityOff()
             if entry.grid is not None:
                 self._bind_entry_grid(entry)
@@ -1585,8 +1669,6 @@ class Scene:
 
     def sync_measurements(self, measurements) -> int:
         """Render leader lines and caption labels for ``measurements``."""
-        from vtkmodules.vtkFiltersSources import vtkLineSource
-        from vtkmodules.vtkRenderingAnnotation import vtkCaptionActor2D
 
         self.clear_measurements()
         for m in measurements:
@@ -1595,12 +1677,16 @@ class Scene:
                 continue
             p0 = tuple(float(v) for v in pts[0][:3])
             p1 = tuple(float(v) for v in pts[-1][:3])
-            line = vtkLineSource()
-            line.SetPoint1(*p0)
-            line.SetPoint2(*p1)
-            line.Update()
+            vertices = vtkPoints()
+            lines = vtkCellArray()
+            lines.InsertNextCell(len(pts))
+            for point in pts:
+                lines.InsertCellPoint(vertices.InsertNextPoint(*point[:3]))
+            line = vtkPolyData()
+            line.SetPoints(vertices)
+            line.SetLines(lines)
             mapper = vtkPolyDataMapper()
-            mapper.SetInputConnection(line.GetOutputPort())
+            mapper.SetInputData(line)
             actor = vtkActor()
             actor.SetMapper(mapper)
             actor.PickableOff()
@@ -1610,17 +1696,14 @@ class Scene:
             self._measurement_actors.append(actor)
 
             mid = tuple(0.5 * (a + b) for a, b in zip(p0, p1))
-            caption = vtkCaptionActor2D()
-            unit = getattr(m, "unit", "")
-            val = getattr(m, "value", 0.0)
-            label = getattr(m, "label", "") or getattr(m, "kind", "dist")
-            text = f"{label}: {val:.4g}{(' ' + unit) if unit else ''}"
-            caption.SetCaption(text)
-            caption.SetAttachmentPoint(*mid)
-            caption.BorderOff()
-            caption.LeaderOn()
-            caption.GetCaptionTextProperty().SetFontSize(13)
-            caption.GetCaptionTextProperty().SetColor(0.9, 0.4, 0.0)
+            caption = _world_label((0.72, 0.28, 0.02))
+            caption.GetTextProperty().SetJustificationToCentered()
+            caption.GetPositionCoordinate().SetValue(
+                *(pts[1] if len(pts) == 3 else mid)
+            )
+            unit = m.unit
+            caption.SetInput(f" {m.label or m.kind}  {m.value:.5g} {unit} ")
+            caption.VisibilityOn()
             self.renderer.AddViewProp(caption)
             self._measurement_actors.append(caption)
         return len(self._measurement_actors)

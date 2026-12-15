@@ -1177,16 +1177,18 @@ def roadmap_map():
             [],
         ),
         (
-            "§18 desktop pre/post",
+            "§20 desktop review",
             [
-                ("projects and selections", "L"),
-                ("geometry preparation", "L"),
-                ("meshing and adaptation", "XL"),
-                ("problem types and decks", "XL"),
-                ("solver runs and studies", "XL"),
-                ("results and reports", "XL"),
+                ("units and frames", "M"),
+                ("CAD change map", "L"),
+                ("boundary coverage", "M"),
+                ("governing cases", "L"),
+                ("section resultants", "L"),
+                ("result layers", "M"),
+                ("mesh convergence", "L"),
+                ("review packages", "M"),
             ],
-            [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)],
+            [(1, 2), (6, 7)],
         ),
     ]
     per_row = 4

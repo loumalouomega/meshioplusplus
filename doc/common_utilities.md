@@ -149,6 +149,8 @@ The C API's `capi_require_arg`, `capi_result_*`, `capi_take_mesh_maps`, `capi_gr
 
 ## Python
 
+In the optional desktop package, `meshioplusplus_gui.results_display.field_filter_spec` validates the interval or contour levels shared by view commands, the field explorer and project loading. Its `extract_contours` passes the displayed point component to `meshioplusplus.isosurface`. Use `measurements.validate_dimensions` after geometry changes to check stored reference coordinates and anchor IDs.
+
 Under `src/python/meshioplusplus/`.
 
 | Module | Contents |

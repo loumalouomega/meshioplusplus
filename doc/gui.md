@@ -165,6 +165,25 @@ The *Results* ribbon tab and the display panel hold what an analyst looks at fir
 
 ![A cantilever drawn deformed by its displacement, coloured by von Mises stress, with the undeformed outline and min / max markers](/images/desktop-gui-results.png)
 
+### Field explorer
+
+Choose a numeric field and component under *Documents → Colour by*, then open **Results → Explore**. The histogram counts finite field samples over the active mesh. For example, the top tenth of the temperatures in a block can occupy a small volume inside an otherwise cool exterior.
+
+![Thermal block with three temperature contours, the Results ribbon and the field histogram](/images/desktop-gui-field-explorer.png)
+
+1. Click a histogram bar, type both bounds or choose *Top 10%* or *P5 – P95*. The count includes both endpoints. Ties at a percentile can increase the sample count. *Fit colours* maps the colour scale to these limits.
+2. Choose *Threshold* to show whole cells. A cell field gives one test per cell. For point data, one matching node suffices unless *Require every node of a cell* is checked. The preview count reports output cells. The faint source mesh still receives picks. *Save interval as element set* stores the component, limits and node rule as a query. It evaluates on the full mesh at the current time step, even when the preview shows only a surface. Open *Inspect → Sets* to highlight, combine or promote it to a region.
+3. For a varying, finite point field, release the slider for a single contour or enter up to 32 comma-separated levels and press Enter. *Space in interval* fills the requested number of levels strictly inside the bounds. Use *Preview* to see the surfaces on the displayed geometry.
+4. *Extract mesh* creates a separate document on the **undeformed** mesh. It retains parent IDs and colours by `cell:iso:value`. Named source regions may have no equivalent on the new cells. Show the original document again to resume the study.
+
+*Clear filter* removes the overlay. Switching field or component clears it too. Projects remember the active filter. See [the executable thermal example](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/83_desktop_field_explorer.ipynb).
+
+### Measure reference geometry
+
+Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.
+
+Give the measurement a label and optionally enter both tolerance limits. The length unit labels the mesh coordinates without rescaling them. Angles use degrees. A measurement outside the inclusive limits is flagged in the table. Moving or removing a reference node marks its measurement stale and hides the annotation. Undo restores it when the anchors match again. Save the project to keep dimensions, export the active document’s table as CSV or use *Clear All* to clear its measurements.
+
 ## Model inspection
 
 The *Inspect* ribbon tab checks a model before it is solved.
@@ -215,7 +234,7 @@ The main window exposes the headless Tier 18 engines through five additional tog
 - **Multi-viewport split canvas (`ui/viewport_grid.py`):** **View → Split** cycles between 1-, 2- and 4-pane layouts backed by `ViewportLayout`. Every pane is a VTK view of its own; its *Show* box limits it to one document (new panes start on the open documents in order) without changing that document's visibility. With *Link cameras*, turning, panning or zooming any pane moves the others; with *Link time*, stepping the active series moves the series shown in other panes to the step nearest in physical time.
 - **Clip Plane dock (`ui/viewport_grid.py`):** **View → Clip** opens a non-mutating display clip plane controller with origin/normal spinboxes, X/Y/Z presets, invert, crinkle (whole-cell) mode, and a 3D plane gizmo in `Scene` that leaves the source mesh untouched.
 - **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and runs `diagnose_mesh` with one-click stitch-repair preview and undoable apply.
-- **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
+- **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles and radii, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
 - **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and provides a filterable/sortable node and element spreadsheet with viewport cell highlighting and CSV export.
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
 - **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).

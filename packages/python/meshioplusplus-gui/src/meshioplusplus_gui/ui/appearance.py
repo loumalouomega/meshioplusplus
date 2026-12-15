@@ -6,6 +6,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "explore": "M2 21h20M4 18v-5h3v5M10 18V4h3v14M16 18V9h3v9",
     "open": "M2 19V5h7l3 3h7v3 M2 19l3-8h17l-3 8z",
     "series": "M3 5h14v10H3z M7 19h14V9 M9 8l3 2-3 2z",
     "save": "M3 3h14l4 4v14H3z M7 3v6h9V3 M7 21v-8h10v8",

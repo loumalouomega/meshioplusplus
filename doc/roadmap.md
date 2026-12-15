@@ -1417,6 +1417,76 @@ CAD surface triangulations (`step`, `stl`, `kr600` min angle 1.86 × 10⁻⁹°)
 
 ---
 
+## 20. Desktop engineering review {#desktop-review}
+
+Take a revised CAD part through boundary checks, refinement and verification of the governing load case. Build on the [native application](./gui.md) and its logged session commands. Use recorded frames for regression tests so the review workflow can run without an installed solver.
+
+### 20.1 Units and coordinate frames **M**
+
+- **State today.** The result catalogue indexes units and the calculator operates on arrays. A linked colour range can still compare values expressed in different units.
+- **Steps.**
+  - **20.1.1** Attach a quantity, scale, offset and basis to each field in `result_catalogue.py`. Let the user resolve unknown units at import and distinguish absolute temperatures from increments.
+  - **20.1.2** Convert compatible operands in Compare, linked legends and probe CSV files. Rotate vectors and tensors into the chosen basis before evaluating a component. Show the conversion in the command log.
+- **Done when.** A bar at 1 MPa minus a bar at 1000 kPa gives zero. A 90° basis change exchanges the axial directions and a pressure versus displacement comparison is rejected.
+
+### 20.2 CAD revision review **L**
+
+- **State today.** `design_handoff.py` compares bounding boxes and region correspondence. Matching bounds alone cannot reveal an internal bore that moved.
+- **Steps.**
+  - **20.2.1** Sample old and new faces in both directions. Draw signed deviation, closest points and uncovered areas, with an explicit sampling tolerance and a jump from each row to the face pair.
+  - **20.2.2** List affected mesh sizes, dimensions and assignments under each changed face. Present split and merged faces for individual approval and save the decisions with both source hashes.
+- **Done when.** Moving a bore without changing the outside box highlights both walls. Splitting a loaded face requires approval before its load transfers and undo restores the old mapping.
+
+### 20.3 Boundary and contact coverage **M**
+
+- **State today.** `interfaces.py` previews region pairs and checks constraints. A reviewer also needs to locate small gaps between assigned patches.
+- **Steps.**
+  - **20.3.1** Classify exterior facets by active load case, including intentionally free, conflicting and unassigned facets. Colour connected patches and list their areas and outward normals.
+  - **20.3.2** Overlay paired contact normals, gaps, penetrations and unmatched area in a section view. Let a row create a named selection for repair and rerun checks after remeshing.
+- **Done when.** A unit cube with one unassigned side reports area 1, selecting that row highlights only that side, and flipping one contact partner identifies the reversed normal.
+
+### 20.4 Time and load case envelopes **L**
+
+- **State today.** `Session.time_history` follows a single entity. A moving hot spot can reach its maximum at a different location on every frame.
+- **Steps.**
+  - **20.4.1** Stream frames through a cancellable reducer keyed by stable entity IDs. Retain the minimum, maximum, absolute peak, governing case and time, first crossing and duration above a limit. Mark missing samples.
+  - **20.4.2** Open the governing frame from a picked peak, show its trace and export the envelope fields. Require explicit mapping across remeshed segments and preserve tie ordering on restart.
+- **Done when.** A travelling pulse with shuffled IDs gives the analytic peak time at every node. Interrupting midway leaves no partial result document.
+
+### 20.5 Section loads and equilibrium **L**
+
+- **State today.** `measurements.section_properties` provides geometry for a cut. A free-body diagram also needs tractions and moments in a chosen frame.
+- **Steps.**
+  - **20.5.1** Integrate stress times the oriented normal on intersected elements using their original stress association. Show force and moment about a picked point and list unsupported elements separately.
+  - **20.5.2** Sweep the cut along a path to draw axial, shear, bending and torsion diagrams. Compare the selected free body with reactions and applied loads over time and export signed residuals.
+- **Done when.** Uniform axial stress on a rectangular bar gives stress times area. Reversing the normal reverses the resultant and shifting the origin changes the moment by the expected cross product.
+
+### 20.6 Layered result scenes **M**
+
+- **State today.** `ViewState` holds a single field filter per document. Analysts often want to see a contour of one field coloured by a second field alongside several clipped parts.
+- **Steps.**
+  - **20.6.1** Give each contour, threshold, slice and glyph layer its own source field, colour field, range, opacity and clipping scope. Share immutable grids, expose memory use and evict hidden derived data first.
+  - **20.6.2** Add drag ordering, lock, solo, duplicate and named scene bookmarks in the model tree. Record source revisions, legends, camera and physical time for every report figure.
+- **Done when.** A temperature isosurface coloured by speed reopens beside a pressure cut with independent legends. Hiding either layer preserves the other and a removed source is identified by name.
+
+### 20.7 Mesh convergence studies **L**
+
+- **State today.** `studies.py` and the quality dock organise cases and mesh metrics. The user still has to judge whether a particular result has converged.
+- **Steps.**
+  - **20.7.1** Define quantities of interest on geometric supports, such as a bore average or tip deflection. Track the support across three successive refinements and show lost area alongside element count, runtime and memory.
+  - **20.7.2** Plot changes against characteristic size. Estimate observed order and a grid convergence index only for admissible sequences. Explain oscillation, unequal refinement and solver tolerance limits in the report.
+- **Done when.** A manufactured quadratic error recovers order two on three uniformly refined grids. An oscillatory sequence shows a warning and no confidence bound.
+
+### 20.8 Review packages and sign-off **M**
+
+- **State today.** `reports.py` produces reports and the project stores views and measurements. A reviewer needs to reproduce a specific failed check after the study changes.
+- **Steps.**
+  - **20.8.1** Pin a discussion to an entity, frame and camera. Save expected bounds, actual values, units, evidence and reviewer disposition in a portable review file. Redact absolute paths on export.
+  - **20.8.2** Re-evaluate pins after a rerun, distinguishing changed evidence, missing references and resolved issues. Generate a static review index with thumbnails, CSV links and a checksummed manifest.
+- **Done when.** Reopen a package offline, jump to the failed frame and compare its evidence with a rerun. A changed input invalidates the previous approval even when the displayed value rounds identically.
+
+---
+
 ## Non-goals and decisions taken
 
 Recorded so they are not re-proposed as gaps. A decision is reopened when what it rested on has changed, and then it is narrowed here, with the date and the number of the item that took it up; the November 2026 review read each against what has shipped since. It reopened five (surface booleans through a backend, 9.1; decomposed files read without MPI, 2.3.8; the `zarr` and `pmsh` stores in the core, 4.15; an in-place `transform`, 5.14, measured and closed again; vector kernels behind runtime dispatch, 5.15, measured and closed again) and four formats of *Considered, not queued* (2.4.5 to 2.4.8), and left the rest as they stand: the reasons recorded for the native constrained tetrahedralisation, NURBS as an entity kind in `Mesh`, Kokkos device execution, link-time optimisation by default (and, measured later, a profile-guided build), solver-coupled learning, contact mechanics, the copyleft codes and the CAD modeller have not moved.
@@ -1518,15 +1588,15 @@ Open work only; what shipped is in `CHANGELOG.md`.
 13. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 14. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
-15. **Native desktop pre- and post-processing ([§18](#desktop-pre-post))** — start with project identity, selection and the cantilever acceptance study. Develop field inspection against recorded results in parallel. Add one validated case writer and local run adapter before expanding the solver catalogue, remote execution or sweeps.
+15. **[Desktop engineering review](#desktop-review)** — establish units and frames first. Develop CAD and boundary review alongside envelopes on recorded results. Combine the two in convergence studies and review packages.
 
 ### Dependency overview
 
 An arrow means the item on the right needs the one on the left. Numbers are this file's.
 
 ```
-18.1 revisions and selections ──► 18.2 geometry ──► 18.3 tagged mesh ──► 18.4 case ──► 18.5 run ──► 18.6 report
-18.1 project and recorded results ──► 18.6 field inspection and plots (independent of a solver installation)
+20.2 CAD revisions ──► 20.3 coverage ──► 20.7 convergence ──► 20.8 review
+20.1 units ──► 20.4 envelopes, 20.5 section loads, 20.6 layers ──► 20.8 review
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
 7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
@@ -1557,7 +1627,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Math and reduced-order analysis | 15.7 to 15.11 | `vortex_criteria`, streaming `sequence_pod`/`sequence_dmd`, `vector_field_topology`, `ErrorMethod::Spr` and `mortar_interface` match analytical/VTK references |
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.1 to 17.4 | `intrinsic_delaunay` yields non-negative cotangent Laplacians on degenerate CAD skins; Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates |
-| Desktop engineering study | 18.1 to 18.6 | Reopen the cantilever project, refine one end, rerun externally and trace both tip displacement curves and reaction balances to the correct inputs. |
+| Desktop engineering study | 20.1 to 20.8 | Revise a loaded bracket, verify boundary coverage, compare three refinements and reopen the governing load case from a review pin. |
 | Reach and outreach | 4.1, 4.16, 4.23, 4.24, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index

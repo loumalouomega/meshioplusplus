@@ -219,6 +219,30 @@ def evaluate_selection(mesh, sel: SelectionSet) -> np.ndarray:
         )
         return np.flatnonzero(vals == mat_id)
 
+    if kind == "threshold":
+        from . import results_display as rd
+
+        field = q["field"]
+        mode, *limits = rd.field_filter_spec(field, q["interval"])
+        if mode == "iso" or sel.target != "element":
+            raise ValueError("A threshold needs an interval and an element target")
+        assoc, values = rd.field_values(mesh, field, q.get("component"))
+        inside = (values >= limits[0]) & (values <= limits[1])
+        if assoc == "cell":
+            return np.flatnonzero(inside)
+        reduce_nodes = np.all if mode == "all" else np.any
+        keep = np.zeros(n_cells, dtype=bool)
+        offset = 0
+        for block in mesh.cells:
+            end = offset + len(block)
+            if getattr(block.data, "ndim", None) == 2:
+                keep[offset:end] = reduce_nodes(inside[block.data], axis=1)
+            else:
+                for i in range(offset, end):
+                    keep[i] = reduce_nodes(inside[rd.cell_nodes(mesh, i)])
+            offset = end
+        return np.flatnonzero(keep)
+
     if kind == "field_range":
         field_name = str(q["field"])
         lo = float(q.get("lo", -np.inf))

@@ -108,6 +108,8 @@ def component_values(values, component: Optional[str]) -> np.ndarray:
         return a
     a = a.reshape(len(a), -1)
     k = a.shape[1]
+    if k == 1 and component is None:
+        return a[:, 0]
     if component in (None, "magnitude"):
         return np.linalg.norm(a, axis=1)
     if k in (2, 3) and component in ("x", "y", "z"):
@@ -513,3 +515,48 @@ def write_rows_csv(path, rows: list[dict]) -> None:
         writer.writerow(("entity", *TABLE_COLUMNS))
         for row in rows:
             writer.writerow((row["entity"], *(row[c] for c in TABLE_COLUMNS)))
+
+
+def field_filter_spec(field, spec):
+    """Normalise the serialisable filter on a displayed scalar component."""
+    if spec is None:
+        return None
+    if not field or is_part(field):
+        raise ValueError("Choose a point or cell field first")
+    mode, *args = spec
+    values = tuple(float(v) for v in args)
+    if not all(np.isfinite(values)):
+        raise ValueError("Filter values must be finite")
+    if mode == "iso":
+        if not field.startswith("point:"):
+            raise ValueError("Contours require point data")
+        if not 1 <= len(values) <= 32:
+            raise ValueError("Enter 1 to 32 contour levels")
+        return (mode, *sorted(set(values)))
+    if mode not in ("any", "all") or len(values) != 2 or values[0] > values[1]:
+        raise ValueError("Expected an inclusive interval with minimum ≤ maximum")
+    return (mode, *values)
+
+
+def extract_contours(mesh, field, component, levels):
+    """Cut the unwarped mesh at the selected display values, retaining parent IDs."""
+    _, *levels = field_filter_spec(field, ("iso", *levels))
+    _, values = field_values(mesh, field, component)
+    if not np.isfinite(values).all():
+        raise ValueError("Contours require finite point values")
+    name = field.split(":", 1)[1]
+    source = mesh
+    if n_components(mesh.point_data[name]) > 1:
+        name = display_array_name(field, component or "magnitude")
+        while name in mesh.point_data:
+            name += "_"
+        source = mio.Mesh(
+            mesh.points,
+            mesh.cells,
+            point_data={**mesh.point_data, name: values},
+            cell_data=dict(mesh.cell_data),
+        )
+    result = mio.isosurface(source, name, levels, record_parent_ids=True)
+    if not any(len(block) for block in result.cells):
+        raise ValueError("No contour crosses this mesh at the requested levels")
+    return result

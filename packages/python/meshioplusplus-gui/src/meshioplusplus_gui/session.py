@@ -75,6 +75,7 @@ class ViewState:
     labels: Optional[str] = None
     shrink: float = 1.0
     mesh_check: Optional[str] = None
+    field_filter: Optional[tuple] = None  # ("iso", *levels) or ("any"|"all", low, high)
 
 
 @dataclass
@@ -216,6 +217,8 @@ def _revalidate_view(doc) -> None:
         )
         if view.component not in options:
             view.component = None
+    if not view.color_by or rd.is_part(view.color_by):
+        view.field_filter = None
     if view.warp_field and view.warp_field not in rd.displacement_fields(doc.mesh):
         view.warp_field = None
 
@@ -280,6 +283,10 @@ class Session:
     def _emit(self, event: str, name: Optional[str]) -> None:
         if event in ("added", "changed", "removed", "active"):
             self._sync_namespace()
+        if event == "changed" and name in self.documents:
+            _revalidate_view(self.documents[name])
+            if self.dimensions:
+                self.validate_dimensions(name)
         for listener in list(self._listeners):
             listener(event, name)
 
@@ -387,6 +394,7 @@ class Session:
 
     def close(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
+        self.dimensions[:] = [d for d in self.dimensions if d.document != doc.name]
         del self.documents[doc.name]
         if self.active == doc.name:
             self.active = next(reversed(self.documents), None)
@@ -416,11 +424,6 @@ class Session:
         if self.problem is not None:
             self.problem.stale = True
             self.problem.stale_reason = reason
-        doc_dims = [d for d in self.dimensions if d.document in (None, doc.name)]
-        if doc_dims:
-            from .measurements import validate_dimensions
-
-            validate_dimensions(doc.mesh, doc_dims)
 
     def _replace(
         self,
@@ -439,7 +442,6 @@ class Session:
             if doc.history is not None:
                 doc.history.push(mesh, label=label, operation=operation, params=params)
         doc.mesh = mesh
-        _revalidate_view(doc)
         self._mark_dependents_stale(doc, reason=label or operation or "mesh modified")
         self._emit("changed", doc.name)
 
@@ -574,6 +576,16 @@ class Session:
                     if keep is not None and keep in rd.component_options(n)
                     else rd.default_component(n)
                 )
+        field_name = changes.get("color_by", doc.view.color_by)
+        if "field_filter" in changes:
+            changes["field_filter"] = rd.field_filter_spec(
+                field_name, changes["field_filter"]
+            )
+        elif (
+            field_name != doc.view.color_by
+            or changes.get("component", doc.view.component) != doc.view.component
+        ):
+            changes["field_filter"] = None
         for key, value in changes.items():
             if not hasattr(doc.view, key):
                 raise TypeError(f"unknown view setting {key!r}")
@@ -641,6 +653,16 @@ class Session:
                 )
             setattr(doc.view, key, value)
         self._emit("view", doc.name)
+
+    def extract_contours(self, field: str, levels, component=None, document=None):
+        """Create a new document without changing the source geometry."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        result = self._run(rd.extract_contours, doc.mesh, field, component, levels)
+        self._take(doc, result, f"{doc.name}-contours")
+        self.set_view(color_by="cell:iso:value", show_edges=False)
+        return result
 
     # -- results display -------------------------------------------------------
     def _sections(self) -> list:
@@ -919,7 +941,6 @@ class Session:
         if was_saved:
             doc.saved = doc.mesh  # another step on disk is not an edit
         doc.step = step % n
-        _revalidate_view(doc)
         self._emit("changed", doc.name)
 
     def probe(
@@ -1593,6 +1614,46 @@ class Session:
         return dict(self.cameras[name])
 
     # -- 18.2.4 measurements --------------------------------------------------
+    def measure_nodes(
+        self, kind, indices, *, label="", unit="m", tolerance_band=None, document=None
+    ):
+        """Pin a reference-geometry dimension to zero-based mesh point indices."""
+        from .measurements import measure_angle, measure_distance, measure_radius
+
+        doc = self._require(document)
+        functions = {
+            "distance": measure_distance,
+            "angle": measure_angle,
+            "radius": measure_radius,
+        }
+        count = 2 if kind == "distance" else 3
+        if kind not in functions or len(indices) != count or len(set(indices)) != count:
+            raise ValueError(f"Choose {count} distinct nodes for {kind}")
+        if any(i < 0 or i >= len(doc.mesh.points) for i in indices):
+            raise ValueError("Point index outside the active mesh")
+        if tolerance_band is not None:
+            lo, hi = tolerance_band
+            if not np.isfinite([lo, hi]).all() or lo > hi:
+                raise ValueError("Enter finite tolerance limits in ascending order")
+        points = np.asarray(doc.mesh.points)[list(indices)]
+        dim = functions[kind](
+            *points,
+            label=label or kind.title(),
+            document=doc.name,
+            tolerance_band=tolerance_band,
+            **({} if kind == "angle" else {"unit": unit}),
+        )
+        dim.anchors.update(node_ids=list(indices), reference_points=points.tolist())
+        self.add_dimension(dim)
+        self._emit("dimensions", doc.name)
+        return dim
+
+    def clear_dimensions(self, document=None):
+        """Clear dimensions belonging to a single document."""
+        doc = self._require(document)
+        self.dimensions[:] = [d for d in self.dimensions if d.document != doc.name]
+        self._emit("dimensions", doc.name)
+
     def add_dimension(self, dim):
         self.dimensions.append(dim)
         return dim

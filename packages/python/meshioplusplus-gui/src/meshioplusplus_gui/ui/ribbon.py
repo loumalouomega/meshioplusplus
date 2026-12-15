@@ -32,7 +32,7 @@ PAGES = {
     },
     "Results": {
         "Time series": "series",
-        "Colour": "solid range auto range_steps style",
+        "Colour": "explore solid range auto range_steps style",
         "Shape": "deform ghost extrema",
         "Extract": "history results_table compare",
         "Line samples": "probe clear_probes plots calculator",

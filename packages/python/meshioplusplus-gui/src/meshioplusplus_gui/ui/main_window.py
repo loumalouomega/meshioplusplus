@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
 
         from .assistant_dock import AssistantDock
         from .calculator_dock import CalculatorTableDock
+        from .field_dock import FieldDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
         from .pipeline_graph_dock import PipelineGraphDock
@@ -272,6 +273,10 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
         self.quality_dock.hide()
+
+        self.field_dock = FieldDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
+        self.field_dock.hide()
 
         self.measurement_dock = MeasurementDock(
             self.session, self.scene, on_render=self._render_canvas, parent=self
@@ -783,6 +788,7 @@ class MainWindow(QMainWindow):
             ("measure", self.measurement_dock),
             ("calculator", self.calculator_dock),
             ("style", self.presentation_dock),
+            ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
             ("assistant", self.assistant_dock),
@@ -842,6 +848,7 @@ class MainWindow(QMainWindow):
             "measure": "Measure",
             "calculator": "Calc",
             "style": "Style",
+            "explore": "Explore",
             "runs": "Runs",
             "graph": "Graph",
             "assistant": "Assistant",
@@ -897,6 +904,7 @@ class MainWindow(QMainWindow):
             "measure",
             "calculator",
             "style",
+            "explore",
             "runs",
             "graph",
             "assistant",
@@ -1240,10 +1248,16 @@ class MainWindow(QMainWindow):
     def set_pick_mode(self, mode: str) -> None:
         if mode not in PICK_MODES:
             raise ValueError(mode)
+        self.measurement_dock.cancel_pick()
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
 
     def _on_left_press(self, obj, event):
+        if self.measurement_dock.pick_kind:
+            self.measurement_dock.capture(
+                self.query_at(*self.vtk_widget.GetEventPosition())
+            )
+            return
         if self.pick_mode == "off":
             self.style.OnLeftButtonDown()
             return
@@ -1339,6 +1353,9 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(False)
         self.ribbon.setEnabled(False)
         self.documents_dock.setEnabled(False)
+        self.measurement_dock.setEnabled(False)
+        self.measurement_dock.cancel_pick()
+        self.field_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
         self.cancel_button.show()
@@ -1351,6 +1368,8 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(True)
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
+        self.measurement_dock.setEnabled(True)
+        self.field_dock.setEnabled(True)
         self.progress_bar.hide()
         self.cancel_button.hide()
         self.statusBar().showMessage("Ready" if exc is None else "Failed", 3000)
@@ -1613,6 +1632,11 @@ class MainWindow(QMainWindow):
                 self._remember_file(source)
         self.scene.on_event(event, name)
         self._refresh_panel()
+        self.field_dock.refresh()
+        if event in ("changed", "added", "removed", "active"):
+            self.measurement_dock.cancel_pick()
+        if event in ("changed", "added", "removed", "active", "dimensions", "view"):
+            self.measurement_dock.refresh(render=False)
         if event in ("probe", "changed", "active", "added", "removed"):
             self._refresh_plot()
             self.viewport_grid.refresh()

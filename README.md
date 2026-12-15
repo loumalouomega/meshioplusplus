@@ -1233,6 +1233,7 @@ meshioplusplus-gui part.vtu result.vtu
 <img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
 
 - **Post-processing:** colour by any field (rainbow by default), a vector component, or von Mises and principal values of a tensor; the deformed shape with its undeformed outline, min / max markers with IDs, and colour ranges fitted over every step. Black edges are drawn by default on meshes of up to 20,000 cells, and screenshots render at any scale.
+- **[Field explorer](doc/gui.md#field-explorer):** click a histogram interval, isolate cells by value, preview several isotherms and extract them as a new mesh. Pick nodes to check distances, angles and radii against tolerances saved with the project.
 - **Model inspection:** colour by block, cell type, region or material with a legend, node and element ID labels in the file's own numbering, find by ID, shrunk cells and free-edge checks.
 - **Probing and comparison:** time histories at a node or cell with CSV export, a slice plane coloured by the field, a per-part results table, and A − B comparisons of two results or two steps in four linked panes with a shared colour range.
 - **Split view:** 1, 2 or 4 linked VTK panes, each limited to one document or showing every visible one.

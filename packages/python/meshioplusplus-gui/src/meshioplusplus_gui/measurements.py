@@ -39,6 +39,9 @@ class Dimension:
     anchors: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
+        self._check_tolerance()
+
+    def _check_tolerance(self):
         if self.tolerance_band is not None and self.status == "ok":
             lo, hi = float(self.tolerance_band[0]), float(self.tolerance_band[1])
             if not (lo <= self.value <= hi):
@@ -486,6 +489,17 @@ def validate_dimensions(mesh, dimensions: list[Dimension]) -> list[Dimension]:
             else []
         )
         missing_nodes = [n for n in node_ids if not (0 <= int(n) < n_pts)]
+        original = dim.anchors.get("reference_points")
+        if original and node_ids and not missing_nodes:
+            if not np.array_equal(np.asarray(mesh.points)[node_ids], original):
+                dim.status = "stale"
+                dim.status_reason = "Measured nodes moved or were renumbered"
+                flagged.append(dim)
+                continue
+            if dim.status == "stale" and not missing_faces:
+                dim.status = "ok"
+                dim.status_reason = ""
+                dim._check_tolerance()
         if missing_faces or missing_nodes:
             dim.status = "stale"
             parts = []

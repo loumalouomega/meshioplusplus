@@ -202,6 +202,7 @@ _RESULT_VIEW_KEYS = (
     "labels",
     "shrink",
     "mesh_check",
+    "field_filter",
 )
 
 
@@ -233,6 +234,10 @@ def _apply_view_dict(doc, data: dict[str, Any]) -> None:
     from .session import _revalidate_view
 
     _revalidate_view(doc)
+    if view.field_filter is not None:
+        from .results_display import field_filter_spec
+
+        view.field_filter = field_filter_spec(view.color_by, view.field_filter)
 
 
 def _sanitize_slug(name: str) -> str:
@@ -682,6 +687,8 @@ def load_project(
         from .measurements import Dimension
 
         session.dimensions = [Dimension.from_dict(d) for d in manifest["dimensions"]]
+        for name in session.documents:
+            session.validate_dimensions(name)
     if manifest.get("problem") is not None:
         from .problem import ProblemDefinition
 
