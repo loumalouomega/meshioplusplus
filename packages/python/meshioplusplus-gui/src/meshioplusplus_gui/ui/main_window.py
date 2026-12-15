@@ -29,8 +29,10 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDockWidget,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QListWidget,
@@ -40,6 +42,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSpinBox,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +51,7 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 
+from .. import results_display as rd
 from ..operations import command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
@@ -335,11 +339,65 @@ class MainWindow(QMainWindow):
         self.cmap_box.currentTextChanged.connect(lambda text: self._set_view(cmap=text))
         self.edges_box = QCheckBox()
         self.edges_box.toggled.connect(lambda on: self._set_view(show_edges=on))
+        self.component_box = QComboBox()
+        self.component_box.setToolTip(
+            "Component of a vector or tensor field: x, y, z, magnitude, "
+            "von Mises, principal values..."
+        )
+        self.component_box.currentIndexChanged.connect(self._component_chosen)
+        self.deform_box = QComboBox()
+        self.deform_box.setToolTip(
+            "Draw the deformed shape: points moved by this point vector field "
+            "(display only)"
+        )
+        self.deform_box.currentIndexChanged.connect(self._deform_chosen)
+        self.scale_box = QDoubleSpinBox()
+        self.scale_box.setDecimals(4)
+        self.scale_box.setRange(-1e9, 1e9)
+        self.scale_box.setKeyboardTracking(False)
+        self.scale_box.setToolTip("Deformation scale factor (1 = true scale)")
+        self.scale_box.valueChanged.connect(
+            lambda value: self._set_view(warp_scale=value)
+        )
+        self.auto_scale = QToolButton()
+        self.auto_scale.setText("Auto")
+        self.auto_scale.setToolTip(
+            "Scale so the largest displacement is a tenth of the model size"
+        )
+        self.auto_scale.clicked.connect(lambda: self._deform(scale="auto"))
+        self.true_scale = QToolButton()
+        self.true_scale.setText("×1")
+        self.true_scale.setToolTip("True scale")
+        self.true_scale.clicked.connect(lambda: self._set_view(warp_scale=1.0))
+        scale_row = QHBoxLayout()
+        scale_row.setSpacing(2)
+        scale_row.addWidget(self.scale_box, 1)
+        scale_row.addWidget(self.auto_scale)
+        scale_row.addWidget(self.true_scale)
+        self.ghost_box = QCheckBox("Undeformed")
+        self.ghost_box.setToolTip("Outline the undeformed shape")
+        self.ghost_box.toggled.connect(lambda on: self._set_view(show_undeformed=on))
+        self.extrema_box = QCheckBox("Min / max")
+        self.extrema_box.setToolTip(
+            "Mark where the coloured value is smallest and largest"
+        )
+        self.extrema_box.toggled.connect(lambda on: self._set_view(show_extrema=on))
+        marks = QHBoxLayout()
+        marks.addWidget(self.ghost_box)
+        marks.addWidget(self.extrema_box)
         form.addRow("Colour by", self.field_box)
+        form.addRow("Component", self.component_box)
         form.addRow("Draw", self.kind_box)
         form.addRow("Colour map", self.cmap_box)
         form.addRow("Edges", self.edges_box)
+        form.addRow("Deform by", self.deform_box)
+        form.addRow("Scale", scale_row)
+        form.addRow("", marks)
         layout.addLayout(form)
+        self.extrema_label = QLabel()
+        self.extrema_label.setWordWrap(True)
+        self.extrema_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.extrema_label)
         self.selection_label = QLabel()
         self.selection_label.setWordWrap(True)
         layout.addWidget(self.selection_label)
@@ -478,8 +536,22 @@ class MainWindow(QMainWindow):
             post_menu,
             "auto",
             "Automatic colour range",
-            lambda: self._set_view(range=None),
+            lambda: self.run_command("session.fit_range('auto')"),
         )
+        for key, mode, text in (
+            ("range_data", "data", "Lock colour range to current values"),
+            ("range_visible", "visible", "Fit colour range to visible documents"),
+            ("range_steps", "all_steps", "Fit colour range to all time steps"),
+        ):
+            action(
+                post_menu,
+                key,
+                text,
+                lambda checked=False, m=mode: self.run_command(
+                    call_text("session", "fit_range", m)
+                ),
+            )
+        self.post_menu = post_menu
 
         solve_menu = self.menuBar().addMenu("&Solve")
         dock = self.problem_dock
@@ -595,6 +667,27 @@ class MainWindow(QMainWindow):
             True,
         )
         add("solid", "Solid colour", lambda: self._set_view(color_by=None))
+        add(
+            "deform",
+            "Deformed shape (by the displacement field)",
+            lambda on: self._deform() if on else self._set_view(warp_field=None),
+            True,
+        )
+        add(
+            "ghost",
+            "Undeformed outline",
+            lambda on: self._set_view(show_undeformed=on),
+            True,
+        )
+        add(
+            "extrema",
+            "Min / max markers",
+            lambda on: self._set_view(show_extrema=on),
+            True,
+        )
+        self.post_menu.addSeparator()
+        for key in ("deform", "ghost", "extrema"):
+            self.post_menu.addAction(actions[key])
         add("isolate", "Isolate active document", lambda: self._show_layers(True))
         add("show_all", "Show all documents", lambda: self._show_layers(False))
         add("run", "Run macro file...", self._run_macro_dialog)
@@ -652,6 +745,11 @@ class MainWindow(QMainWindow):
             "clear_probes": "Clear",
             "range": "Set range",
             "auto": "Auto",
+            "range_data": "Lock",
+            "range_steps": "All steps",
+            "deform": "Deform",
+            "ghost": "Undeformed",
+            "extrema": "Min/Max",
             "probe": "Probe",
             "plots": "Plots",
             "tree": "Tree",
@@ -782,6 +880,27 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("meshio++")
         for control in (self.field_box, self.kind_box, self.cmap_box, self.edges_box):
             control.setEnabled(doc is not None)
+        warp_fields = rd.displacement_fields(doc.mesh) if doc else []
+        warped = bool(doc and doc.view.warp_field)
+        coloured = bool(doc and doc.view.color_by)
+        actions["deform"].setEnabled(bool(warp_fields))
+        actions["deform"].setChecked(warped)
+        actions["ghost"].setEnabled(warped)
+        actions["ghost"].setChecked(bool(warped and doc.view.show_undeformed))
+        actions["extrema"].setEnabled(coloured)
+        actions["extrema"].setChecked(bool(coloured and doc.view.show_extrema))
+        for key in ("range_data", "range_visible", "auto"):
+            actions[key].setEnabled(coloured)
+        actions["range_steps"].setEnabled(bool(coloured and doc.series is not None))
+        self.deform_box.setEnabled(bool(warp_fields))
+        for control in (
+            self.scale_box,
+            self.auto_scale,
+            self.true_scale,
+            self.ghost_box,
+        ):
+            control.setEnabled(warped)
+        self.extrema_box.setEnabled(coloured)
         if doc:
             self.setWindowTitle(f"{doc.name} — meshio++")
             counts = Counter()
@@ -1143,6 +1262,81 @@ class MainWindow(QMainWindow):
             self, "Command failed", f"{code}\n\n{type(exc).__name__}: {exc}"
         )
 
+    def _refresh_results_controls(self, doc) -> None:
+        """Fill the Component and Deform boxes, the scale and the marks for
+        ``doc`` (inside a refresh: no command is sent)."""
+        view = doc.view
+        options = (
+            rd.component_options(rd.field_components(doc.mesh, view.color_by))
+            if view.color_by
+            else []
+        )
+        self.component_box.clear()
+        for option in options:
+            # "magnitude" is the default (None) of a vector field.
+            self.component_box.addItem(
+                rd.component_label(option), None if option == "magnitude" else option
+            )
+        if options:
+            current = view.component
+            index = self.component_box.findData(current)
+            self.component_box.setCurrentIndex(max(index, 0))
+        self.component_box.setEnabled(bool(options))
+        self.deform_box.clear()
+        self.deform_box.addItem("(undeformed)", None)
+        for name in rd.displacement_fields(doc.mesh):
+            self.deform_box.addItem(name, name)
+        self.deform_box.setCurrentIndex(
+            max(self.deform_box.findData(view.warp_field), 0)
+        )
+        self.scale_box.setValue(view.warp_scale)
+        self.ghost_box.setChecked(view.show_undeformed)
+        self.extrema_box.setChecked(view.show_extrema)
+        text = ""
+        if view.show_extrema and view.color_by:
+            try:
+                ext = self.session.extrema(doc.name)
+            except (KeyError, ValueError):
+                ext = None
+            if ext:
+                text = "\n".join(
+                    rd.extremum_label(kind, ext[kind]) for kind in ("max", "min")
+                )
+        if view.range is not None:
+            lo, hi = view.range
+            text = (text + "\n" if text else "") + (
+                f"range fixed: {rd.format_value(lo)} … {rd.format_value(hi)}"
+            )
+        self.extrema_label.setText(text)
+
+    def _component_chosen(self, index: int) -> None:
+        if index < 0 or self.component_box.count() == 0:
+            return
+        doc = self.session.document()
+        value = self.component_box.itemData(index)
+        if doc is not None and value != doc.view.component:
+            self._set_view(component=value)
+
+    def _deform_chosen(self, index: int) -> None:
+        if index < 0 or getattr(self, "_refreshing", False):
+            return
+        field = self.deform_box.itemData(index)
+        if field is None:
+            self._set_view(warp_field=None)
+        else:
+            self._deform(field=field)
+
+    def _deform(self, field=None, scale="auto"):
+        doc = self.session.document()
+        if getattr(self, "_refreshing", False) or doc is None:
+            return
+        field = field or doc.view.warp_field
+        kwargs = {"scale": scale}
+        if field is not None:
+            self.run_command(call_text("session", "deform", field, **kwargs))
+        else:
+            self.run_command(call_text("session", "deform", **kwargs))
+
     def _set_view(self, **changes):
         if getattr(self, "_refreshing", False) or self.session.document() is None:
             return
@@ -1235,6 +1429,9 @@ class MainWindow(QMainWindow):
                 self.statusBar().clearMessage()
             self.field_box.clear()
             self.field_box.addItem("(solid)")
+            self.component_box.clear()
+            self.deform_box.clear()
+            self.extrema_label.setText("")
             self.time_bar.refresh(doc)
             self.selection_label.setText("")
             if doc is None:
@@ -1251,6 +1448,7 @@ class MainWindow(QMainWindow):
             self.kind_box.setCurrentText(doc.view.kind)
             self.cmap_box.setCurrentText(doc.view.cmap)
             self.edges_box.setChecked(doc.view.show_edges)
+            self._refresh_results_controls(doc)
         finally:
             self._refreshing = False
 

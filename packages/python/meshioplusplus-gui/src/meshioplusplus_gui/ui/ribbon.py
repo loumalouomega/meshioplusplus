@@ -32,7 +32,8 @@ PAGES = {
     },
     "Results": {
         "Time series": "series",
-        "Colour": "solid range auto style",
+        "Colour": "solid range auto range_steps style",
+        "Shape": "deform ghost extrema",
         "Line samples": "probe clear_probes plots calculator",
         "Solver": "runs",
         "Output": "capture save",
@@ -83,6 +84,7 @@ _SYMBOLS = {
     "assistant": "search",
     "studies": "plots",
     "local_edit": "operation",
+    "range_steps": "range",
     "documents": "layers",
     "mesh_surface": "surface",
     "macro": "save",

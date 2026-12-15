@@ -187,7 +187,19 @@ def _view_to_dict(view) -> dict[str, Any]:
             else None
         ),
         "locked": bool(getattr(view, "locked", False)),
+        **{key: getattr(view, key) for key in _RESULT_VIEW_KEYS if hasattr(view, key)},
     }
+
+
+#: Results-display view settings stored as they are (checked against the mesh
+#: on load).
+_RESULT_VIEW_KEYS = (
+    "component",
+    "warp_field",
+    "warp_scale",
+    "show_undeformed",
+    "show_extrema",
+)
 
 
 def _apply_view_dict(doc, data: dict[str, Any]) -> None:
@@ -212,6 +224,12 @@ def _apply_view_dict(doc, data: dict[str, Any]) -> None:
     color_by = data.get("color_by")
     if color_by and color_by in doc.field_names():
         view.color_by = color_by
+    for key in _RESULT_VIEW_KEYS:
+        if key in data and hasattr(view, key):
+            setattr(view, key, data[key])
+    from .session import _revalidate_view
+
+    _revalidate_view(doc)
 
 
 def _sanitize_slug(name: str) -> str:

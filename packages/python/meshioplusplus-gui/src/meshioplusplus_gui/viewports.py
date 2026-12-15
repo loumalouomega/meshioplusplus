@@ -112,11 +112,9 @@ class ViewportLayout:
 
 def displaced_display_mesh(mesh, disp_field: str, scale: float = 1.0):
     """Return a display-only warped copy without modifying ``mesh``."""
-    disp = np.asarray(mesh.point_data[disp_field], dtype=float)
-    pts = np.asarray(mesh.points, dtype=float).copy()
-    if pts.shape[1] < 3:
-        pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
-    pts[:, : disp.shape[1]] += float(scale) * disp
+    from .results_display import warped_points
+
+    pts = warped_points(mesh, disp_field, scale)
     return mio.Mesh(
         pts,
         [(b.type, np.array(b.data, copy=True)) for b in mesh.cells],

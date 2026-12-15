@@ -14,23 +14,29 @@ from typing import Optional
 import numpy as np
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
-from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable
-from vtkmodules.vtkFiltersCore import vtkExtractCells
+from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+from vtkmodules.vtkFiltersCore import vtkExtractCells, vtkFeatureEdges
 from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
+    vtkActor2D,
     vtkCellPicker,
+    vtkCoordinate,
     vtkDataSetMapper,
     vtkPolyDataMapper,
+    vtkPolyDataMapper2D,
     vtkRenderer,
     vtkRenderWindow,
+    vtkTextActor,
     vtkWindowToImageFilter,
 )
 
 from meshioplusplus._colormap import COLORMAP_SIZE, NAMES, colormap_table
 
 from . import cad
+from . import results_display as rd
 from .session import Document, Session
 from .vtk_adapter import mesh_to_vtk
 
@@ -44,6 +50,10 @@ COLORMAPS = (RAINBOW, f"{RAINBOW}_r", *NAMES)
 #: Viewport background, and the colour of text and edges drawn over it.
 BACKGROUND = (1.0, 1.0, 1.0)
 EDGE_COLOR = (0.0, 0.0, 0.0)
+#: The undeformed outline drawn under a deformed shape.
+GHOST_COLOR = (0.55, 0.55, 0.55)
+#: Min / max markers: blue and red, the ends of the rainbow map.
+EXTREMA_COLORS = {"min": (0.0, 0.25, 1.0), "max": (0.9, 0.0, 0.0)}
 
 #: Room the colour bar takes at the side (vertical) or bottom (horizontal) of
 #: a view, in pixels; the scene is framed in the rest.
@@ -151,6 +161,51 @@ class _Entry:
         # Selected cells of the mesh, and selected edges of the overlay.
         self.highlight = self._highlight_actor()
         self.highlight_edges = self._highlight_actor()
+        #: What ``grid`` was built for (see ``Scene._display_key``).
+        self.display_key = None
+        #: The derived array coloured instead of the field (a component).
+        self.derived: Optional[str] = None
+        # Undeformed outline under a deformed shape.
+        self.ghost, ghost_mapper = _actor()
+        ghost_mapper.ScalarVisibilityOff()
+        self.ghost.PickableOff()
+        self.ghost.VisibilityOff()
+        gprop = self.ghost.GetProperty()
+        gprop.SetColor(*GHOST_COLOR)
+        gprop.SetLineWidth(1.5)
+        self.ghost_key = None
+        # Min / max markers and their labels: 2D overlays anchored at a world
+        # position, so a value inside a solid (a cell centroid) still shows.
+        self.extrema = {}
+        for kind in ("min", "max"):
+            anchor = vtkCoordinate()
+            anchor.SetCoordinateSystemToWorld()
+            marker_mapper = vtkPolyDataMapper2D()
+            marker_mapper.SetTransformCoordinate(anchor)
+            marker = vtkActor2D()
+            marker.SetMapper(marker_mapper)
+            marker.PickableOff()
+            marker.VisibilityOff()
+            mprop = marker.GetProperty()
+            mprop.SetColor(*EXTREMA_COLORS[kind])
+            mprop.SetPointSize(11)
+            label = vtkTextActor()
+            label.PickableOff()
+            label.VisibilityOff()
+            label.GetPositionCoordinate().SetCoordinateSystemToWorld()
+            text = label.GetTextProperty()
+            text.SetFontSize(15)
+            text.SetBold(True)
+            text.SetColor(*EXTREMA_COLORS[kind])
+            text.SetBackgroundColor(1.0, 1.0, 1.0)
+            text.SetBackgroundOpacity(0.85)
+            text.SetFrame(True)
+            text.SetFrameColor(*EXTREMA_COLORS[kind])
+            text.SetVerticalJustificationToCentered()
+            self.extrema[kind] = (marker, label)
+        self.extrema_key = None
+        #: The last :meth:`Session.extrema` result drawn (``None``: none).
+        self.extrema_info: Optional[dict] = None
 
     @staticmethod
     def _highlight_actor():
@@ -172,7 +227,14 @@ class _Entry:
         return actor
 
     def actors(self):
-        return (self.actor, self.edges_actor, self.highlight, self.highlight_edges)
+        return (
+            self.actor,
+            self.edges_actor,
+            self.highlight,
+            self.highlight_edges,
+            self.ghost,
+            *(a for pair in self.extrema.values() for a in pair),
+        )
 
 
 class Scene:
@@ -253,7 +315,11 @@ class Scene:
                 for actor in entry.actors():
                     self.renderer.AddActor(actor)
             self._update(
-                entry, doc, rebuild=entry.grid is None or entry.kind != doc.view.kind
+                entry,
+                doc,
+                rebuild=entry.grid is None
+                or entry.kind != doc.view.kind
+                or entry.display_key != self._display_key(doc),
             )
         self._update_scalar_bar()
 
@@ -360,13 +426,28 @@ class Scene:
         camera.OrthogonalizeViewUp()
         self.fit_camera()
 
+    @staticmethod
+    def _display_key(doc: Document):
+        """What the drawn grid depends on besides the mesh's kind: the mesh,
+        the deformation, and a derived component array."""
+        view = doc.view
+        warp = (view.warp_field, view.warp_scale) if view.warp_field else None
+        derived = (
+            (view.color_by, view.component)
+            if view.color_by and view.component not in (None, "magnitude")
+            else None
+        )
+        return (id(doc.mesh), warp, derived)
+
     def _update(self, entry: _Entry, doc: Document, rebuild: bool) -> None:
         if rebuild:
-            entry.grid = mesh_to_vtk(doc.mesh, kind=doc.view.kind)
+            shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view)
+            entry.grid = mesh_to_vtk(shown_mesh, kind=doc.view.kind)
             entry.kind = doc.view.kind
             entry.mesh = doc.mesh
+            entry.display_key = self._display_key(doc)
             self._bind_entry_grid(entry)
-            entry.edges_mesh = cad.edge_overlay(doc.mesh)
+            entry.edges_mesh = cad.edge_overlay(shown_mesh)
             entry.edges_grid = (
                 None if entry.edges_mesh is None else mesh_to_vtk(entry.edges_mesh)
             )
@@ -391,9 +472,13 @@ class Scene:
         entry.actor.SetVisibility(shown)
         entry.edges_actor.SetVisibility(shown and entry.edges_grid is not None)
         self._update_highlight(entry, doc)
+        self._update_ghost(entry, doc, shown)
+        self._update_extrema(entry, doc, shown)
         mapper = entry.mapper
         if view.color_by:
             where, field = view.color_by.split(":", 1)
+            if entry.derived:
+                field = entry.derived
             data = (
                 entry.grid.GetPointData()
                 if where == "point"
@@ -430,6 +515,58 @@ class Scene:
         mapper.SetLookupTable(lut)
         mapper.SetScalarRange(rng)
         mapper.ScalarVisibilityOn()
+
+    def _update_ghost(self, entry: _Entry, doc: Document, shown: bool) -> None:
+        """The undeformed outline: boundary and feature edges of the mesh as
+        read, under its deformed shape."""
+        view = doc.view
+        wanted = shown and bool(view.warp_field) and view.show_undeformed
+        if wanted and entry.ghost_key != id(doc.mesh):
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputData(mesh_to_vtk(doc.mesh, kind="surface"))
+            edges = vtkFeatureEdges()
+            edges.SetInputConnection(surface.GetOutputPort())
+            edges.BoundaryEdgesOn()
+            edges.FeatureEdgesOn()
+            edges.SetFeatureAngle(30.0)
+            edges.NonManifoldEdgesOn()
+            edges.ManifoldEdgesOff()
+            edges.ColoringOff()
+            edges.Update()
+            entry.ghost.GetMapper().SetInputData(edges.GetOutput())
+            entry.ghost_key = id(doc.mesh)
+        entry.ghost.SetVisibility(wanted)
+
+    def _update_extrema(self, entry: _Entry, doc: Document, shown: bool) -> None:
+        """Markers and labels where the coloured value is smallest and largest."""
+        view = doc.view
+        wanted = shown and view.show_extrema and bool(view.color_by)
+        key = (entry.display_key, view.color_by, view.component) if wanted else None
+        if wanted and key != entry.extrema_key:
+            try:
+                entry.extrema_info = self.session.extrema(doc.name)
+            except (KeyError, ValueError):
+                entry.extrema_info = None
+            entry.extrema_key = key
+            for kind, (marker, label) in entry.extrema.items():
+                info = (entry.extrema_info or {}).get(kind)
+                if info is None:
+                    continue
+                points = vtkPoints()
+                points.InsertNextPoint(*info["location"])
+                verts = vtkCellArray()
+                verts.InsertNextCell(1)
+                verts.InsertCellPoint(0)
+                poly = vtkPolyData()
+                poly.SetPoints(points)
+                poly.SetVerts(verts)
+                marker.GetMapper().SetInputData(poly)
+                label.GetPositionCoordinate().SetValue(*info["location"])
+                label.SetInput("  " + rd.extremum_label(kind, info))
+        visible = wanted and entry.extrema_info is not None
+        for marker, label in entry.extrema.values():
+            marker.SetVisibility(visible)
+            label.SetVisibility(visible)
 
     def _update_highlight(self, entry: _Entry, doc: Document) -> None:
         faces, edges = doc.selection["faces"], doc.selection["edges"]
@@ -542,7 +679,7 @@ class Scene:
         base_title = (
             cfg["title"]
             if cfg["title"] is not None
-            else doc.view.color_by.split(":", 1)[1]
+            else rd.display_array_name(doc.view.color_by, doc.view.component)
         )
         unit = (cfg["unit"] or "").strip()
         self.scalar_bar.SetTitle(f"{base_title} [{unit}]" if unit else base_title)

@@ -56,6 +56,9 @@ _PATHS = {
     "import": "M12 3v12m-4-4 4 4 4-4 M4 13v8h16v-8",
     "selection": "M3 3h4M10 3h4M17 3h4v4M21 10v4M21 17v4h-4M14 21h-4M7 21H3v-4M3 14v-4M3 7V3",
     "start": "M3 11l9-8 9 8 M5 9v12h14V9 M10 21v-6h4v6",
+    "deform": "M2 4h20v4H2z M2 13q10 7 20 0 M2 13v4q10 7 20 0v-4",
+    "ghost": "M3 5h4M10 5h4M17 5h4M3 19h4M10 19h4M17 19h4M3 9v2M3 13v2M21 9v2M21 13v2",
+    "extrema": "M12 2l5 7H7z M12 22l-5-7h10z M12 10v4",
 }
 
 THEMES = ("dark", "light", "high_contrast")

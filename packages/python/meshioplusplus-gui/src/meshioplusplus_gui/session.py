@@ -59,6 +59,15 @@ class ViewState:
     color: Optional[tuple] = None  # RGB override (0..1); None uses default blue
     edge_color: Optional[tuple] = None  # RGB override (0..1); None draws edges black
     locked: bool = False
+    # Results display (see results_display.py): the component of a vector or
+    # tensor ``color_by`` drawn ("x", "von_mises", ...; None: magnitude), the
+    # point vector field the shape is warped by and its scale, the undeformed
+    # outline, and min/max markers.
+    component: Optional[str] = None
+    warp_field: Optional[str] = None
+    warp_scale: float = 1.0
+    show_undeformed: bool = False
+    show_extrema: bool = False
 
 
 @dataclass
@@ -140,6 +149,27 @@ def call_text(target: str, method: str, /, *args, **kwargs) -> str:
 def _default_edges(doc: "Document") -> None:
     """Draw the edges of a new document when it is small enough to read them."""
     doc.view.show_edges = sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
+
+
+def _revalidate_view(doc) -> None:
+    """Drop view settings the document's current mesh no longer supports
+    (after an edit or another time step)."""
+    from . import results_display as rd
+
+    view = doc.view
+    names = doc.field_names()
+    if view.color_by and view.color_by not in names:
+        view.color_by = None
+    if view.component is not None:
+        options = (
+            rd.component_options(rd.field_components(doc.mesh, view.color_by))
+            if view.color_by
+            else []
+        )
+        if view.component not in options:
+            view.component = None
+    if view.warp_field and view.warp_field not in rd.displacement_fields(doc.mesh):
+        view.warp_field = None
 
 
 class Session:
@@ -361,8 +391,7 @@ class Session:
             if doc.history is not None:
                 doc.history.push(mesh, label=label, operation=operation, params=params)
         doc.mesh = mesh
-        if doc.view.color_by and doc.view.color_by not in doc.field_names():
-            doc.view.color_by = None
+        _revalidate_view(doc)
         self._mark_dependents_stale(doc, reason=label or operation or "mesh modified")
         self._emit("changed", doc.name)
 
@@ -474,8 +503,29 @@ class Session:
 
     def set_view(self, document: Optional[str] = None, **changes) -> None:
         """Change how a document is drawn (``color_by``, ``kind``, ``show_edges``,
-        ``cmap``, ``visible``, ``range``, ``representation``, ``opacity``)."""
+        ``cmap``, ``visible``, ``range``, ``representation``, ``opacity``,
+        ``component``, ``warp_field``, ``warp_scale``, ``show_undeformed``,
+        ``show_extrema``).
+
+        Picking another ``color_by`` without a ``component`` keeps the
+        component when the new field has it, and otherwise colours a tensor
+        by von Mises and anything else by its magnitude."""
+        from . import results_display as rd
+
         doc = self._require(document)
+        changes = dict(changes)
+        if "color_by" in changes and "component" not in changes:
+            new = changes["color_by"]
+            keep = doc.view.component
+            if new is None:
+                changes["component"] = None
+            elif new in doc.field_names():
+                n = rd.field_components(doc.mesh, new)
+                changes["component"] = (
+                    keep
+                    if keep is not None and keep in rd.component_options(n)
+                    else rd.default_component(n)
+                )
         for key, value in changes.items():
             if not hasattr(doc.view, key):
                 raise TypeError(f"unknown view setting {key!r}")
@@ -504,8 +554,121 @@ class Session:
                 if not lo < hi:
                     raise ValueError("range must be (lo, hi) with lo < hi")
                 value = (lo, hi)
+            if key == "component" and value is not None:
+                field_name = changes.get("color_by", doc.view.color_by)
+                if not field_name:
+                    raise ValueError("a component needs a color_by field")
+                options = rd.component_options(
+                    rd.field_components(doc.mesh, field_name)
+                )
+                if value not in options:
+                    raise ValueError(
+                        f"{field_name!r} has no component {value!r} (have {options})"
+                    )
+            if key == "warp_field" and value is not None:
+                fields = rd.displacement_fields(doc.mesh)
+                if value not in fields:
+                    raise ValueError(
+                        f"{doc.name!r} has no point vector field {value!r} "
+                        f"to warp by (have {fields})"
+                    )
+            if key == "warp_scale":
+                value = float(value)
+            if key in ("show_undeformed", "show_extrema"):
+                value = bool(value)
             setattr(doc.view, key, value)
         self._emit("view", doc.name)
+
+    # -- results display -------------------------------------------------------
+    def deform(
+        self,
+        field: Optional[str] = None,
+        scale="auto",
+        undeformed: bool = True,
+        document: Optional[str] = None,
+    ) -> float:
+        """Draw the deformed shape: points moved by ``scale`` times the point
+        vector ``field`` (default: the field that looks like a displacement).
+        ``scale="auto"`` makes the largest displacement a tenth of the model
+        size. ``undeformed`` adds the original outline. Display only: the mesh
+        is unchanged; ``set_view(warp_field=None)`` turns it off. Returns the
+        scale used."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if field is None:
+            field = rd.default_displacement(doc.mesh)
+            if field is None:
+                raise ValueError(
+                    f"{doc.name!r} has no displacement-like point vector field "
+                    f"(have {rd.displacement_fields(doc.mesh)}); name one"
+                )
+        if field not in rd.displacement_fields(doc.mesh):
+            raise ValueError(f"{doc.name!r} has no point vector field {field!r}")
+        value = rd.auto_warp_scale(doc.mesh, field) if scale == "auto" else float(scale)
+        self.set_view(
+            doc.name,
+            warp_field=field,
+            warp_scale=value,
+            show_undeformed=bool(undeformed),
+        )
+        return value
+
+    def extrema(self, document: Optional[str] = None) -> dict:
+        """Where the coloured field (its component) is smallest and largest on
+        the drawn shape: ``{"min": {...}, "max": {...}}`` with value, entity,
+        ID and location (see :func:`results_display.extrema`)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if not doc.view.color_by:
+            raise ValueError(f"{doc.name!r} is not coloured by a field")
+        points = None
+        if doc.view.warp_field:
+            points = rd.warped_points(
+                doc.mesh, doc.view.warp_field, doc.view.warp_scale
+            )
+        return rd.extrema(doc.mesh, doc.view.color_by, doc.view.component, points)
+
+    def fit_range(self, mode: str = "auto", document: Optional[str] = None):
+        """Set the colour range of a document's field: ``"auto"`` follows the
+        data (every step); ``"data"`` locks it to the current values;
+        ``"visible"`` to every visible document coloured by the same field;
+        ``"all_steps"`` to every step of a series. Returns the range
+        (``None`` for ``"auto"``)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        view = doc.view
+        if mode == "auto":
+            self.set_view(doc.name, range=None)
+            return None
+        if not view.color_by:
+            raise ValueError(f"{doc.name!r} is not coloured by a field")
+        if mode == "data":
+            ranges = [rd.field_range(doc.mesh, view.color_by, view.component)]
+        elif mode == "visible":
+            ranges = [
+                rd.field_range(d.mesh, view.color_by, view.component)
+                for d in self.documents.values()
+                if (d is doc or d.view.visible) and view.color_by in d.field_names()
+            ]
+        elif mode == "all_steps":
+            if doc.series is None:
+                raise RuntimeError(f"{doc.name!r} is not a series")
+            ranges = []
+            for i in range(len(doc.series)):
+                _, mesh = doc.series[i]
+                ranges.append(rd.field_range(mesh, view.color_by, view.component))
+        else:
+            raise ValueError("mode must be auto, data, visible or all_steps")
+        lo = min(r[0] for r in ranges)
+        hi = max(r[1] for r in ranges)
+        if not lo < hi:
+            pad = abs(lo) * 1e-6 or 1e-12
+            lo, hi = lo - pad, hi + pad
+        self.set_view(doc.name, range=(lo, hi))
+        return (lo, hi)
 
     def color_by(
         self, field_name: Optional[str], document: Optional[str] = None
@@ -622,8 +785,7 @@ class Session:
         if was_saved:
             doc.saved = doc.mesh  # another step on disk is not an edit
         doc.step = step % n
-        if doc.view.color_by and doc.view.color_by not in doc.field_names():
-            doc.view.color_by = None
+        _revalidate_view(doc)
         self._emit("changed", doc.name)
 
     def probe(
