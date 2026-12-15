@@ -290,6 +290,12 @@ class _Entry:
         self.check_count = 0
         #: The last :meth:`Session.extrema` result drawn (``None``: none).
         self.extrema_info: Optional[dict] = None
+        # Slice plane mode: the cut of the display grid, coloured like it.
+        self.slice, self.slice_mapper = _actor()
+        self.slice.PickableOff()
+        self.slice.VisibilityOff()
+        self.slice.GetProperty().SetEdgeVisibility(False)
+        self.slice_cells = 0
 
     @staticmethod
     def _highlight_actor():
@@ -318,6 +324,7 @@ class _Entry:
             self.highlight_edges,
             self.ghost,
             self.check,
+            self.slice,
             self.labels,
             *(a for pair in self.extrema.values() for a in pair),
         )
@@ -415,6 +422,7 @@ class Scene:
                 or entry.display_key != (self._display_key(doc), self._part_key(doc)),
             )
         self._update_scalar_bar()
+        self._update_slices()
 
     def on_event(self, event: str, name: Optional[str]) -> None:
         """Session listener; call it on the rendering thread."""
@@ -1233,9 +1241,17 @@ class Scene:
         invert: bool = False,
         crinkle: bool = False,
         show_plane: bool = True,
+        mode: str = "clip",
         document: Optional[str] = None,
     ) -> dict:
-        """Apply a non-mutating display clip plane to the scene or one document."""
+        """Apply a non-mutating display clip plane to the scene or one document.
+
+        ``mode="clip"`` cuts the model away on one side (``crinkle`` keeps
+        whole cells); ``mode="slice"`` draws the section through the volume,
+        coloured by the current field and component, with the model faint
+        behind it."""
+        if mode not in ("clip", "slice"):
+            raise ValueError("mode must be 'clip' or 'slice'")
         import numpy as np
         from vtkmodules.vtkCommonDataModel import vtkPlane
         from vtkmodules.vtkFiltersExtraction import vtkExtractGeometry
@@ -1259,11 +1275,15 @@ class Scene:
             if document is not None and document in self._entries
             else list(self._entries.values())
         )
+        for entry in self._entries.values():
+            entry.slice.VisibilityOff()
         for entry in targets:
             if entry.grid is None:
                 continue
             entry.mapper.RemoveAllClippingPlanes()
-            if crinkle:
+            if mode == "slice":
+                self._bind_entry_grid(entry)
+            elif crinkle:
                 ext = vtkExtractGeometry()
                 ext.SetInputData(entry.grid)
                 ext.SetImplicitFunction(plane)
@@ -1328,9 +1348,51 @@ class Scene:
             "invert": bool(invert),
             "crinkle": bool(crinkle),
             "show_plane": bool(show_plane),
+            "mode": mode,
             "document": document,
         }
+        self._plane = plane
+        if mode == "slice":
+            self._update_slices()
         return dict(self._clip_state)
+
+    def _update_slices(self) -> None:
+        """Cut each target's display grid with the slice plane and colour the
+        cut like the document; the model itself is drawn faint."""
+        from vtkmodules.vtkFiltersCore import vtkCutter
+
+        state = self._clip_state
+        if state is None or state.get("mode") != "slice":
+            return
+        document = state["document"]
+        for name, entry in self._entries.items():
+            doc = self.session.documents.get(name)
+            target = document in (None, name)
+            if not target or entry.grid is None or doc is None or not self.shows(doc):
+                entry.slice.VisibilityOff()
+                continue
+            cutter = vtkCutter()
+            cutter.SetCutFunction(self._plane)
+            cutter.SetInputData(entry.grid)
+            cutter.Update()
+            cut = cutter.GetOutput()
+            entry.slice_cells = cut.GetNumberOfCells()
+            source, mapper = entry.mapper, entry.slice_mapper
+            mapper.SetInputData(cut)
+            mapper.SetLookupTable(source.GetLookupTable())
+            mapper.SetScalarVisibility(source.GetScalarVisibility())
+            mapper.SetScalarMode(source.GetScalarMode())
+            mapper.SelectColorArray(source.GetArrayName())
+            mapper.SetUseLookupTableScalarRange(source.GetUseLookupTableScalarRange())
+            mapper.SetScalarRange(source.GetScalarRange())
+            mapper.SetColorMode(source.GetColorMode())
+            mapper.SetInterpolateScalarsBeforeMapping(
+                source.GetInterpolateScalarsBeforeMapping()
+            )
+            entry.slice.GetProperty().SetColor(entry.actor.GetProperty().GetColor())
+            entry.slice.SetVisibility(entry.slice_cells > 0)
+            entry.actor.GetProperty().SetOpacity(0.12)
+            entry.edges_actor.VisibilityOff()
 
     def clear_clip_plane(self, document: Optional[str] = None) -> None:
         """Remove any display clip plane and restore unclipped geometry."""
@@ -1341,8 +1403,10 @@ class Scene:
         )
         for entry in targets:
             entry.mapper.RemoveAllClippingPlanes()
+            entry.slice.VisibilityOff()
             if entry.grid is not None:
-                entry.mapper.SetInputData(entry.grid)
+                self._bind_entry_grid(entry)
+        was_slice = (self._clip_state or {}).get("mode") == "slice"
         if self._clip_plane_actor is not None:
             self.renderer.RemoveActor(self._clip_plane_actor)
             self._clip_plane_actor = None
@@ -1352,6 +1416,8 @@ class Scene:
             except Exception:
                 pass
         self._clip_state = None
+        if was_slice:
+            self.sync()  # the faint model back to its own opacity
 
     def attach_clip_widget(self, interactor, on_change=None):
         """Attach an interactive ``vtkImplicitPlaneWidget2`` when an interactor is live."""

@@ -437,6 +437,12 @@ class ClipPlaneDock(QDockWidget):
             presets.addWidget(btn)
         form.addRow("Preset:", presets)
 
+        self.mode_box = QComboBox()
+        self.mode_box.addItem("Clip (cut away one side)", "clip")
+        self.mode_box.addItem("Slice (section, coloured by the field)", "slice")
+        self.mode_box.setAccessibleName("Clip or slice")
+        self.mode_box.currentIndexChanged.connect(self._mode_changed)
+        form.addRow("Mode:", self.mode_box)
         self.invert_cb = QCheckBox("Invert side")
         self.crinkle_cb = QCheckBox("Crinkle (whole cells)")
         self.show_plane_cb = QCheckBox("Show plane gizmo")
@@ -499,8 +505,12 @@ class ClipPlaneDock(QDockWidget):
             invert=self.invert_cb.isChecked(),
             crinkle=self.crinkle_cb.isChecked(),
             show_plane=self.show_plane_cb.isChecked(),
+            mode=self.mode_box.currentData(),
         )
-        mode = "crinkle" if state["crinkle"] else "smooth"
+        if state["mode"] == "slice":
+            mode = "slice"
+        else:
+            mode = "crinkle" if state["crinkle"] else "smooth"
         self.status_label.setText(
             f"Active ({mode}): origin={tuple(round(v, 3) for v in state['origin'])}, "
             f"normal={tuple(round(v, 3) for v in state['normal'])}"
@@ -508,6 +518,14 @@ class ClipPlaneDock(QDockWidget):
         if self._on_render is not None:
             self._on_render()
         return state
+
+    def _mode_changed(self) -> None:
+        slicing = self.mode_box.currentData() == "slice"
+        self.invert_cb.setEnabled(not slicing)
+        self.crinkle_cb.setEnabled(not slicing)
+        self.apply_btn.setText("Apply Slice" if slicing else "Apply Clip")
+        if self.scene.clip_plane_state() is not None:
+            self.apply_clip()
 
     def clear_clip(self) -> None:
         self.scene.clear_clip_plane()

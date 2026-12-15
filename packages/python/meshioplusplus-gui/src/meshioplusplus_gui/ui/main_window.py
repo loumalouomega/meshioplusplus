@@ -60,6 +60,7 @@ from .console import Console
 from .model_tree import ModelTreeDock
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
+from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
@@ -103,6 +104,20 @@ class _Job(QRunnable):
             self.bridge.finished.emit(self.code, exc)
         else:
             self.bridge.finished.emit(self.code, None)
+
+
+def _parse_entity(text: str):
+    """``"node 412"`` → ``("node", 412)``; ``"cell 17"``/``"e 17"`` →
+    ``("cell", 17)``; ``None`` for anything else."""
+    words = text.replace(",", " ").split()
+    kinds = {"node": "node", "n": "node", "point": "node"}
+    kinds.update(dict.fromkeys(("cell", "c", "element", "elem", "e"), "cell"))
+    if len(words) != 2 or words[0].lower() not in kinds:
+        return None
+    try:
+        return kinds[words[0].lower()], int(words[1])
+    except ValueError:
+        return None
 
 
 def _short(value) -> str:
@@ -149,6 +164,7 @@ class MainWindow(QMainWindow):
         self.session = session or Session()
         self._busy = False
         self._last_query_cell = None
+        self._last_hit = None
         self._pool = QThreadPool.globalInstance()
         self._bridge = _Bridge()
         self._bridge.event.connect(self._on_event)
@@ -205,6 +221,11 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.plot_dock)
         self.splitDockWidget(dock, self.plot_dock, Qt.Horizontal)
         self.plot_dock.hide()
+        self.plot_dock.export_requested.connect(self._export_plot)
+        self.results_table_dock = ResultsTableDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.results_table_dock)
+        self.results_table_dock.hide()
+        self.results_table_dock.command.connect(self.run_command)
         self.console_dock.hide()
         # The viewport keeps most of the height.
         self.resizeDocks([dock], [155], Qt.Vertical)
@@ -696,6 +717,12 @@ class MainWindow(QMainWindow):
             lambda on: self._set_view(show_extrema=on),
             True,
         )
+        add(
+            "history",
+            "Time history of the coloured field at the queried node or cell",
+            self._history_here,
+        )
+        add("results_table", "Results table per part", self._show_results_table)
         add("find", "Find a node or cell by ID... (Ctrl+G)", self._find_dialog)
         actions["find"].setShortcut(QKeySequence("Ctrl+G"))
         self.addAction(actions["find"])
@@ -793,6 +820,8 @@ class MainWindow(QMainWindow):
             "range_steps": "All steps",
             "deform": "Deform",
             "find": "Find ID",
+            "history": "History",
+            "results_table": "Table",
             "node_ids": "Node IDs",
             "cell_ids": "Elem IDs",
             "shrink": "Shrink",
@@ -922,7 +951,7 @@ class MainWindow(QMainWindow):
         actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
         actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
         actions["translucent"].setChecked(bool(doc and doc.view.opacity < 1))
-        actions["clear_probes"].setEnabled(bool(doc and doc.probes))
+        actions["clear_probes"].setEnabled(bool(doc and (doc.probes or doc.histories)))
         actions["clear_selection"].setEnabled(bool(doc and any(doc.selection.values())))
         self.summary.setToolTip("")
         self.summary.setText("Drop mesh files here or use File → Open.")
@@ -943,6 +972,8 @@ class MainWindow(QMainWindow):
         for key in ("range_data", "range_visible", "auto"):
             actions[key].setEnabled(fielded)
         actions["range_steps"].setEnabled(bool(fielded and doc.series is not None))
+        actions["history"].setEnabled(bool(fielded and doc.series is not None))
+        actions["results_table"].setEnabled(bool(doc))
         self.deform_box.setEnabled(bool(warp_fields))
         for control in (
             self.scale_box,
@@ -1239,6 +1270,7 @@ class MainWindow(QMainWindow):
         and outline the cell; returns the :class:`~.readout.EntityReadout`."""
         hit = self.scene.query(x, y)
         self._last_query_cell = None if hit is None else hit.cell
+        self._last_hit = hit
         if hit is None:
             self.readout.setText("Nothing under the cursor")
             self.readout.setToolTip("")
@@ -1399,26 +1431,61 @@ class MainWindow(QMainWindow):
         )
         if not ok or not text.strip():
             return
-        words = text.replace(",", " ").split()
-        try:
-            entity = {"node": "node", "n": "node", "point": "node"}.get(
-                words[0].lower(), "cell"
-            )
-            if words[0].lower() not in (
-                "node",
-                "n",
-                "point",
-                "cell",
-                "c",
-                "element",
-                "e",
-            ):
-                raise ValueError
-            entity_id = int(words[1])
-        except (ValueError, IndexError):
+        parsed = _parse_entity(text)
+        if parsed is None:
             QMessageBox.warning(self, "Find by ID", "Type e.g. node 412 or cell 17.")
             return
-        self.run_command(call_text("session", "find", entity, entity_id))
+        self.run_command(call_text("session", "find", *parsed))
+
+    def _history_here(self) -> None:
+        """Plot the coloured field over every step at the node or cell last
+        queried (or asked for), as a logged :meth:`Session.time_history`."""
+        doc = self.session.document()
+        if doc is None or doc.series is None:
+            return
+        field = doc.view.color_by
+        if not field or rd.is_part(field):
+            QMessageBox.information(
+                self, "Time history", "Colour by a node or cell field first."
+            )
+            return
+        entity = "node" if field.startswith("point:") else "cell"
+        hit = self._last_hit
+        entity_id = None
+        if hit is not None and hit.document == doc.name:
+            entity_id = hit.point_id if entity == "node" else hit.cell_id
+        if entity_id is None:
+            text, ok = QInputDialog.getText(
+                self,
+                "Time history",
+                f"Plot {rd.display_array_name(field, doc.view.component)} at:",
+                text=f"{entity} 1",
+            )
+            parsed = _parse_entity(text) if ok else None
+            if parsed is None or parsed[0] != entity:
+                return
+            entity_id = parsed[1]
+        self.run_command(
+            call_text(
+                "session",
+                "time_history",
+                entity,
+                int(entity_id),
+                field,
+                component=doc.view.component,
+            ),
+            background=True,
+        )
+
+    def _export_plot(self) -> None:
+        doc = self.session.document()
+        if doc is None or not (doc.probes or doc.histories):
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export plot data", f"{doc.name}_plot.csv", "CSV (*.csv)"
+        )
+        if path:
+            self.run_command(call_text("session", "export_plot_csv", path))
 
     def _show_found(self, result) -> None:
         """Mark, zoom to and describe what :meth:`Session.find` returned."""
@@ -1505,11 +1572,16 @@ class MainWindow(QMainWindow):
 
     def _refresh_plot(self):
         doc = self.session.document()
-        if doc is not None and doc.probes:
+        if doc is not None and (doc.probes or doc.histories):
             self.plot_dock.show()
-            self.plot_dock.refresh(doc)
-        elif doc is None or not doc.probes:
-            self.plot_dock.refresh(doc)
+        self.plot_dock.refresh(doc)
+        if self.results_table_dock.isVisible():
+            self.results_table_dock.refresh(self.session)
+
+    def _show_results_table(self) -> None:
+        self.results_table_dock.show()
+        self.results_table_dock.raise_()
+        self.results_table_dock.refresh(self.session)
 
     def _on_step_requested(self, step: int, final: bool):
         if self._busy:

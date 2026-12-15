@@ -97,6 +97,8 @@ class Document:
     step: int = 0
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
+    #: Time histories (:meth:`Session.time_history`) drawn in the plot dock.
+    histories: list = field(default_factory=list)
     #: The mesh as last read or written; ``None`` until the document is saved.
     saved: Any = field(default=None, repr=False)
 
@@ -909,7 +911,120 @@ class Session:
     def clear_probes(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
         doc.probes.clear()
+        doc.histories.clear()
         self._emit("probe", doc.name)
+
+    def time_history(
+        self,
+        entity: str,
+        entity_id: int,
+        field: str,
+        component: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """The value of ``field`` (its ``component``) at node or cell
+        ``entity_id`` over every step of a series document: reads each step,
+        with progress and :meth:`cancel`. Adds the curve to the plot dock and
+        returns ``{"label", "times", "values", ...}``."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        if entity not in ("node", "cell"):
+            raise ValueError("entity must be 'node' or 'cell'")
+        want = "point" if entity == "node" else "cell"
+        if not field.startswith(want + ":"):
+            raise ValueError(f"a {entity} history needs a {want}:<name> field")
+        n = len(doc.series)
+        times, values = [], []
+        self._cancel.reset()
+        try:
+            for i in range(n):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("time history cancelled")
+                self._on_progress(i / n, "time history")
+                time, mesh = doc.series[i]
+                index = rd.index_of_id(mesh, entity, entity_id)
+                _, vals = rd.field_values(mesh, field, component)
+                times.append(float(time))
+                values.append(float(vals[index]))
+        finally:
+            self.progress = (1.0, "")
+            self._emit("progress", None)
+        label = f"{entity} {entity_id}: {rd.display_array_name(field, component)}"
+        curve = {
+            "document": doc.name,
+            "entity": entity,
+            "id": int(entity_id),
+            "field": field,
+            "component": component,
+            "label": label,
+            "times": times,
+            "values": values,
+        }
+        doc.histories.append(curve)
+        self._emit("probe", doc.name)
+        return curve
+
+    def export_plot_csv(self, path: str, document: Optional[str] = None) -> int:
+        """Write the plot dock's curves of a document (line probes on its
+        current mesh, time histories) as CSV rows ``plot,label,x,y``; returns
+        the number of rows."""
+        import csv
+
+        from .probe import magnitude, probe_line
+
+        doc = self._require(document)
+        rows = []
+        for k, spec in enumerate(doc.probes):
+            arc, values = probe_line(
+                doc.mesh,
+                spec.start,
+                spec.end,
+                spec.n,
+                None if spec.field is None else [spec.field],
+            )
+            for name, vals in values.items():
+                for x, y in zip(arc, magnitude(vals)):
+                    rows.append(("probe", f"{k + 1}: {name}", float(x), float(y)))
+        for curve in doc.histories:
+            for x, y in zip(curve["times"], curve["values"]):
+                rows.append(("history", curve["label"], x, y))
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(("plot", "label", "x", "y"))
+            writer.writerows(rows)
+        return len(rows)
+
+    def results_table(
+        self,
+        field: Optional[str] = None,
+        component: Optional[str] = None,
+        group: str = "region",
+        path: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> list:
+        """Statistics of a field per part: one row per region, block, cell
+        type or material (``group``) and one for the whole model, each with
+        count, min and max (with node or cell ID), mean and sum. Defaults to
+        the coloured field and component; ``path`` also writes the rows as
+        CSV."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if field is None:
+            field = doc.view.color_by
+            component = doc.view.component if component is None else component
+        if not field or rd.is_part(field):
+            raise ValueError("name a field (or colour by one) to tabulate")
+        if group not in rd.PART_MODES:
+            raise ValueError(f"group must be one of {rd.PART_MODES}")
+        codes, names = rd.part_values(doc.mesh, group, self._sections())
+        rows = rd.group_stats(doc.mesh, field, component, codes, names)
+        if path is not None:
+            rd.write_rows_csv(path, rows)
+        return rows
 
     # -- pipeline export ----------------------------------------------------------
     def export_pipeline(self, path: str, input_path=None, output_path=None) -> dict:

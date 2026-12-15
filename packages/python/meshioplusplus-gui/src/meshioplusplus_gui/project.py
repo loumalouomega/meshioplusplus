@@ -371,6 +371,8 @@ def save_project(
                     }
                     for p in doc.probes
                 ],
+                # Curves already read: reopening does not re-read every step.
+                "histories": [dict(h) for h in doc.histories],
                 "step": doc.step,
             }
         )
@@ -642,6 +644,7 @@ def load_project(
                 )
                 for pr in doc_entry["probes"]
             ]
+        doc.histories = [dict(h) for h in doc_entry.get("histories") or ()]
 
     companions: list[AssetRef] = []
     for comp_dict in manifest.get("companions", []):

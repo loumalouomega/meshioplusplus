@@ -461,3 +461,60 @@ def part_colors(names: list[str]) -> list[tuple]:
 
 #: More nodes or cells than this are only labelled where cells are highlighted.
 LABEL_LIMIT = 5000
+
+
+# -- results table ------------------------------------------------------------
+TABLE_COLUMNS = ("group", "count", "min", "min_id", "max", "max_id", "mean", "sum")
+
+
+def group_stats(mesh, color_by, component, codes, names) -> list[dict]:
+    """Per-group statistics of a field: one row per name (cells by ``codes``;
+    a point field takes the nodes of those cells) and a last ``(all)`` row.
+    Groups without entities are left out."""
+    assoc, values = field_values(mesh, color_by, component)
+    entity = "node" if assoc == "point" else "cell"
+    ids = entity_ids(mesh, entity)
+    codes = np.asarray(codes)
+    groups = []
+    for code, name in enumerate(names):
+        cells = np.flatnonzero(codes == code)
+        if not len(cells):
+            continue
+        if entity == "node":
+            index = np.unique(np.concatenate([cell_nodes(mesh, c) for c in cells]))
+        else:
+            index = cells
+        groups.append((name, index))
+    groups.append(("(all)", np.arange(len(values))))
+    rows = []
+    for name, index in groups:
+        sub = values[index]
+        finite = np.isfinite(sub)
+        if not finite.any():
+            continue
+        masked = np.where(finite, sub, np.nan)
+        lo, hi = int(np.nanargmin(masked)), int(np.nanargmax(masked))
+        rows.append(
+            {
+                "group": name,
+                "entity": entity,
+                "count": int(len(index)),
+                "min": float(sub[lo]),
+                "min_id": int(ids[index[lo]]),
+                "max": float(sub[hi]),
+                "max_id": int(ids[index[hi]]),
+                "mean": float(np.nanmean(masked)),
+                "sum": float(np.nansum(masked)),
+            }
+        )
+    return rows
+
+
+def write_rows_csv(path, rows: list[dict]) -> None:
+    import csv
+
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(("entity", *TABLE_COLUMNS))
+        for row in rows:
+            writer.writerow((row["entity"], *(row[c] for c in TABLE_COLUMNS)))

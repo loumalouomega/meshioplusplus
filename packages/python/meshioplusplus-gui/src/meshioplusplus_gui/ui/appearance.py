@@ -62,6 +62,9 @@ _PATHS = {
     "ids": "M9 3L7 21M17 3l-2 18M4 9h17M3 15h17",
     "shrink": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "free_edges": "M3 20V4h12 M21 9v11H9 M18 4l3 3",
+    "table": "M3 4h18v16H3z M3 9h18M3 14h18M9 4v16",
+    "history": "M3 3v18h18M6 17c3-8 5-8 7-3s4 1 7-9M13 3v18",
+    "slice": "M3 7l9-5 9 5-9 5z M3 7v10l9 5 9-5V7 M2 14l10-4 10 4",
 }
 
 THEMES = ("dark", "light", "high_contrast")
