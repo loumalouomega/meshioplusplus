@@ -1,5 +1,6 @@
 """Governing cases, missing intervals and navigation from the result dock."""
 
+import importlib.util
 from types import SimpleNamespace
 
 import numpy as np
@@ -134,6 +135,9 @@ def test_changed_source_refuses_navigation():
     assert s.document() is result and result.view.visible
 
 
+@pytest.mark.skipif(
+    importlib.util.find_spec("pytestqt") is None, reason="pytest-qt is not installed"
+)
 def test_envelope_dock(qtbot):
     pytest.importorskip("vtkmodules")
     from meshioplusplus_gui.ui.main_window import MainWindow
