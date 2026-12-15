@@ -11,6 +11,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import require_offscreen_gl
+
 _SRC = (
     Path(__file__).resolve().parents[2]
     / "packages"
@@ -204,6 +206,7 @@ def test_18_1_and_18_4_ui_closures(qtbot, tmp_path):
 
 
 def test_18_1_3_marquee_and_lasso_picking():
+    require_offscreen_gl()
     pytest.importorskip("vtkmodules")
     from meshioplusplus_gui.render import Scene
     from vtkmodules.vtkRenderingCore import vtkRenderWindow

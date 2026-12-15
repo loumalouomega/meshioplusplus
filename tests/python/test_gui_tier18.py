@@ -13,6 +13,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import require_offscreen_gl
+
 _SRC = (
     Path(__file__).resolve().parents[2]
     / "packages"
@@ -303,6 +305,7 @@ def test_18_1_3_selections_queries_booleans_and_renumbering():
 
 
 def test_18_1_3_visible_vs_through_picking():
+    require_offscreen_gl()
     pytest.importorskip("vtkmodules")
     from meshioplusplus_gui.render import Scene
     from vtkmodules.vtkRenderingCore import vtkRenderWindow

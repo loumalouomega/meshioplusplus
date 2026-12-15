@@ -8,6 +8,8 @@ pytest.importorskip("vtk")
 
 import meshioplusplus as mio  # noqa: E402
 
+from .helpers_gl import require_offscreen_gl  # noqa: E402
+
 
 def _bar():
     mesh = mio.box(dims=(12, 4, 2), size=(3.0, 1.0, 0.25), cell_type="hexahedron")
@@ -47,6 +49,7 @@ def test_defaults_rainbow_white_and_black_edges():
 
 @pytest.mark.parametrize("size", [(260, 420), (640, 360)])
 def test_the_colour_bar_never_covers_the_fitted_model(size):
+    require_offscreen_gl()
     from meshioplusplus_gui.render import Scene
     from meshioplusplus_gui.session import Session
     from vtkmodules.vtkRenderingCore import vtkCoordinate, vtkRenderWindow

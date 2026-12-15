@@ -8,6 +8,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import require_offscreen_gl
+
 pytest.importorskip("PySide6")
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
@@ -116,6 +118,7 @@ def test_headless_screenshot_scale_and_transparency(tmp_path):
     from meshioplusplus_gui import Session
 
     pytest.importorskip("vtkmodules.vtkIOImage")
+    require_offscreen_gl()
     session = Session()
     session.add(_box(), "box")
     path = tmp_path / "shot.png"
