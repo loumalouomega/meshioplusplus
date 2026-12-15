@@ -379,6 +379,7 @@ def save_project(
                 ],
                 # Curves already read: reopening does not re-read every step.
                 "histories": [dict(h) for h in doc.histories],
+                "pinned_profiles": doc.pinned_profiles,
                 "step": doc.step,
                 "envelope": doc.envelope_info,
             }
@@ -652,6 +653,7 @@ def load_project(
                 )
                 for pr in doc_entry["probes"]
             ]
+        doc.pinned_profiles = list(doc_entry.get("pinned_profiles") or [])
         doc.histories = [dict(h) for h in doc_entry.get("histories") or ()]
 
     companions: list[AssetRef] = []

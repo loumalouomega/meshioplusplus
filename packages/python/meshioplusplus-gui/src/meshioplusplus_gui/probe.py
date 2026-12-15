@@ -64,3 +64,12 @@ def magnitude(values: np.ndarray) -> np.ndarray:
     """A scalar per point: the value itself, or a vector's norm."""
     values = np.asarray(values, dtype=float)
     return values if values.ndim == 1 else np.linalg.norm(values, axis=1)
+
+
+def sample_curves(mesh, spec, number):
+    """Produce the same scalar curves for the chart, snapshot and CSV."""
+    arc, values = probe_line(
+        mesh, spec.start, spec.end, spec.n, None if spec.field is None else [spec.field]
+    )
+    for name, vals in values.items():
+        yield f"{number}: {name}", arc, magnitude(vals)

@@ -99,6 +99,7 @@ class Document:
     envelope_info: Optional[dict] = None
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
+    pinned_profiles: list = field(default_factory=list)
     #: Time histories (:meth:`Session.time_history`) drawn in the plot dock.
     histories: list = field(default_factory=list)
     #: The mesh as last read or written; ``None`` until the document is saved.
@@ -259,6 +260,7 @@ class Session:
         self.project_path: Optional[str] = None
         self.companions: list = []
         self.embedded_scripts: dict[str, str] = {}
+        self.profiles_modified = False
         self.scenes_modified = False
         self.view_presets: dict[str, dict[str, Any]] = {}
         self.display_groups: dict[str, Any] = {}
@@ -1093,8 +1095,44 @@ class Session:
         self._emit("probe", doc.name)
         return result
 
+    def pin_profiles(self, document: Optional[str] = None) -> None:
+        """Keep a fixed copy of all active line profiles without retaining the mesh."""
+        from .probe import sample_curves
+
+        doc = self._require(document)
+        if not doc.probes:
+            raise ValueError("Add a line probe before pinning a frame")
+        label = (
+            f"Step {doc.step + 1} · t={doc.time:g}"
+            if doc.time is not None
+            else "Static"
+        )
+        curves = []
+        for number, spec in enumerate(doc.probes, 1):
+            for name, arc, values in sample_curves(doc.mesh, spec, number):
+                curves.append(
+                    dict(
+                        label=name,
+                        x=arc.tolist(),
+                        y=[float(y) if np.isfinite(y) else None for y in values],
+                    )
+                )
+        doc.pinned_profiles.append(dict(label=label, step=doc.step, curves=curves))
+        self.profiles_modified = True
+        self._emit("probe", doc.name)
+
+    def unpin_profiles(self, index: int, document: Optional[str] = None) -> None:
+        """Remove one fixed profile group, preserving live probes and histories."""
+        doc = self._require(document)
+        del doc.pinned_profiles[index]
+        self.profiles_modified = True
+        self._emit("probe", doc.name)
+
     def clear_probes(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
+        if doc.pinned_profiles:
+            self.profiles_modified = True
+            doc.pinned_profiles.clear()
         doc.probes.clear()
         doc.histories.clear()
         self._emit("probe", doc.name)
@@ -1281,25 +1319,25 @@ class Session:
 
     def export_plot_csv(self, path: str, document: Optional[str] = None) -> int:
         """Write the plot dock's curves of a document (line probes on its
-        current mesh, time histories) as CSV rows ``plot,label,x,y``; returns
+        current mesh, pinned profiles and time histories) as CSV rows ``plot,label,x,y``; returns
         the number of rows."""
         import csv
 
-        from .probe import magnitude, probe_line
+        from .probe import sample_curves
 
         doc = self._require(document)
         rows = []
-        for k, spec in enumerate(doc.probes):
-            arc, values = probe_line(
-                doc.mesh,
-                spec.start,
-                spec.end,
-                spec.n,
-                None if spec.field is None else [spec.field],
-            )
-            for name, vals in values.items():
-                for x, y in zip(arc, magnitude(vals)):
-                    rows.append(("probe", f"{k + 1}: {name}", float(x), float(y)))
+        for number, spec in enumerate(doc.probes, 1):
+            for label, arc, values in sample_curves(doc.mesh, spec, number):
+                rows.extend(
+                    ("probe", label, float(x), float(y)) for x, y in zip(arc, values)
+                )
+        for group in doc.pinned_profiles:
+            for curve in group["curves"]:
+                label = f"{group['label']} · {curve['label']}"
+                rows.extend(
+                    ("pinned", label, x, y) for x, y in zip(curve["x"], curve["y"])
+                )
         for curve in doc.histories:
             for x, y in zip(curve["times"], curve["values"]):
                 rows.append(("history", curve["label"], x, y))
@@ -1483,6 +1521,7 @@ class Session:
 
         manifest = save_project(self, path, **kwargs)
         if not kwargs.get("autosave"):
+            self.profiles_modified = False
             self.scenes_modified = False
             for doc in self.documents.values():
                 doc.saved = doc.mesh
@@ -1501,6 +1540,7 @@ class Session:
         inspection = load_project(self, path, **kwargs)
         for doc in self.documents.values():
             doc.saved = doc.mesh
+        self.profiles_modified = False
         self.scenes_modified = False
         record_recent_project(path, title=inspection.title)
         return inspection

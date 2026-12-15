@@ -186,9 +186,24 @@ A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable a
 
 ## Transient results
 
-*File → Open series…* (or `--series 'run/*.vtu'`, or `session.open_series(...)`) opens a [time series](./sequences.md) as one document; steps are read on demand. The time toolbar steps through it with a slider and *Play*; a step change is logged once (`session.set_step(12)`), not every frame of playback. The colour field is kept across steps, and *Post → Fixed colour range* (`session.set_view(range=(0.0, 1.0))`) holds the colour bar still while the field changes.
+Open **Results → Series** or **File → Open series…** to load a [time series](./sequences.md) as one document. The command line accepts `--series 'run/*.vtu'` and the console accepts `session.open_series('run/*.vtu')`. The viewer reads steps on demand. **Results → Set range** fixes the colour scale so the same colour represents the same value throughout playback.
 
-*Results → Probe* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
+![A moving heat source with its live temperature profile, a pinned earlier profile and a node history linked to the playback bar](/images/desktop-gui-playback.png)
+
+### Review a time interval
+
+- Drag the slider to preview a step number and its time. Release to load that frame. Type a **Step** number or enter a physical time in **t** and press Enter to jump to the nearest available sample. The toolbar counts from 1. Python uses zero-based indices, so step 8 corresponds to `session.set_step(7)`.
+- Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
+- Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
+
+### Compare line profiles
+
+1. Choose **Results → Probe** (`Ctrl+L`). Enter two endpoints, a segment count and an optional point field. Each curve shows values along the line, using magnitude for vectors. Gaps indicate samples outside the mesh.
+2. Select **Pin frame** in the Plot panel. Change the step to compare the live solid curves with the dashed reference curves. Pin more frames to compare several times. Choose a frame in the list and click **Unpin** to remove only its reference curves. **Results → Clear** removes live probes, pinned profiles and histories.
+3. Add a **Results → History** curve and click the chart to jump to the nearest time. Hover over either chart to read a sampled value. The vertical marker shows the current time.
+4. Save the project to keep the sampled references alongside the saved mesh. **CSV** exports rows labelled `probe`, `pinned` and `history`. A pinned profile needs no source series to reopen. Interactive playback still needs the series.
+
+The [FEM post-processing notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) uses `session.pin_profiles()` to compare deflection along a beam at two loads. Use `session.unpin_profiles(0)` to remove the first reference.
 
 ## Results post-processing
 

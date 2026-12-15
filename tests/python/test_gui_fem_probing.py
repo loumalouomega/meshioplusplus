@@ -249,3 +249,128 @@ def test_histories_are_saved_with_the_project(tmp_path):
     t = Session()
     t.open_project(str(path))
     assert t.documents["bar"].histories == [curve]
+
+
+def test_pinned_profiles_survive_project_and_csv(tmp_path):
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    doc = s.open_series(_series(tmp_path), name="beam")
+    with pytest.raises(ValueError, match="line probe"):
+        s.pin_profiles()
+    s.probe((-1, 0.5, 0.5), (3, 0.5, 0.5), n=8, field="displacement")
+    s.pin_profiles()
+    pinned = doc.pinned_profiles[0]
+    assert pinned["curves"][0]["y"][0] is None
+    s.set_step(2)
+    assert s.profiles_modified
+    path = str(tmp_path / "study")
+    s.save_project(path, portable=True)
+    assert not s.profiles_modified
+    restored = Session()
+    restored.open_project(path)
+    assert restored.document().pinned_profiles == [pinned]
+    csv_path = tmp_path / "profiles.csv"
+    assert restored.export_plot_csv(str(csv_path)) == 18
+    with csv_path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[-1]["plot"] == "pinned"
+    assert "Step 1" in rows[-1]["label"]
+    assert float(rows[8]["y"]) == pytest.approx(3 * float(rows[-1]["y"]))
+    restored.unpin_profiles(0)
+    assert restored.profiles_modified and restored.document().probes
+    restored.pin_profiles()
+    restored.clear_probes()
+    assert not restored.document().pinned_profiles
+
+
+@needs_qtbot
+def test_timeline_modes_and_physical_time(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.timeline import TimeBar
+
+    class Series:
+        times = [0.0, 0.1, 0.35, 1.5, 2.0]
+
+        def __len__(self):
+            return len(self.times)
+
+    bar = TimeBar()
+    qtbot.addWidget(bar)
+    doc = SimpleNamespace(series=Series(), step=0)
+    events = []
+
+    def seek(step, final):
+        events.append((step, final))
+        doc.step = step
+        bar.refresh(doc)
+
+    bar.step_requested.connect(seek)
+    bar.refresh(doc)
+    bar.fps.setValue(20)
+    assert bar.timer.interval() == 50
+    bar.start.setValue(2)
+    bar.end.setValue(4)
+    bar.mode.setCurrentText("Once")
+    bar.play_button.click()
+    bar._tick()
+    bar._tick()
+    assert events == [(1, False), (2, False), (3, True)]
+    assert not bar.timer.isActive()
+    bar.mode.setCurrentText("Ping-pong")
+    bar.play_button.click()
+    for _ in range(3):
+        bar._tick()
+    assert events[-3:] == [(2, False), (1, False), (2, False)]
+    bar.pause()
+    bar.mode.setCurrentText("Loop")
+    bar.reverse.click()
+    bar.play_button.click()
+    bar._tick()
+    bar._tick()
+    assert events[-1] == (3, False)
+    bar.time.setText("0.32")
+    bar.time.returnPressed.emit()
+    assert not bar.timer.isActive() and events[-1] == (2, True)
+    bar.full_range()
+    assert (bar.start.value(), bar.end.value()) == (1, 5)
+    bar.play_button.click()
+    count = len(events)
+    bar.refresh(None)
+    assert not bar.timer.isActive() and len(events) == count
+
+
+@needs_qtbot
+def test_pinned_plot_and_history_seek(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    s = win.session
+    doc = s.open_series(_series(tmp_path))
+    s.probe((0, 0.5, 0.5), (3, 0.5, 0.5), n=5, field="displacement")
+    s.time_history("cell", 1, "cell:S", "von_mises")
+    bar = win.time_bar
+    plot = win.plot_dock
+    bar.play_button.click()
+    bar._tick()
+    plot.pin_button.click()
+    assert not bar.timer.isActive()
+    assert s.log[-2:] == ["session.set_step(1)", "session.pin_profiles()"]
+    assert plot.lines == 2 and plot.history_lines == 1
+    plot._jump(
+        SimpleNamespace(inaxes=plot.history_axes, button=1, xdata=doc.series.times[2])
+    )
+    assert doc.step == 2
+    assert plot.axes.lines[1].get_linestyle() == "--"
+    plot.unpin_button.click()
+    assert plot.lines == 1 and plot.history_lines == 1
+    plot.hide()
+    bar.frame.setValue(1)
+    assert plot.isHidden() and doc.step == 0
+    s.set_mesh(_bar())
+    bar.seek(1)
+    assert doc.step == 0 and doc.modified

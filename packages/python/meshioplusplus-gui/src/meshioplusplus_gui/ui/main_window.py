@@ -224,7 +224,14 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.plot_dock)
         self.splitDockWidget(dock, self.plot_dock, Qt.Horizontal)
         self.plot_dock.hide()
+        self.plot_dock.visibilityChanged.connect(self._plot_visibility)
         self.plot_dock.export_requested.connect(self._export_plot)
+        self.plot_dock.pin_requested.connect(
+            lambda: self.run_command("session.pin_profiles()")
+        )
+        self.plot_dock.unpin_requested.connect(
+            lambda i: self.run_command(call_text("session", "unpin_profiles", i))
+        )
         self.results_table_dock = ResultsTableDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.results_table_dock)
         self.results_table_dock.hide()
@@ -677,6 +684,7 @@ class MainWindow(QMainWindow):
             self.pick_actions[mode] = act
 
         self.time_bar = TimeBar(self)
+        self.plot_dock.time_requested.connect(self.time_bar.seek_time)
         self.time_bar.step_requested.connect(self._on_step_requested)
         self.addToolBar(Qt.BottomToolBarArea, self.time_bar)
 
@@ -1013,7 +1021,9 @@ class MainWindow(QMainWindow):
         actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
         actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
         actions["translucent"].setChecked(bool(doc and doc.view.opacity < 1))
-        actions["clear_probes"].setEnabled(bool(doc and (doc.probes or doc.histories)))
+        actions["clear_probes"].setEnabled(
+            bool(doc and (doc.probes or doc.histories or doc.pinned_profiles))
+        )
         actions["clear_selection"].setEnabled(bool(doc and any(doc.selection.values())))
         self.summary.setToolTip("")
         self.summary.setText("Drop mesh files here or use File → Open.")
@@ -1100,6 +1110,9 @@ class MainWindow(QMainWindow):
         self.theme = theme
         self.ribbon.set_theme(theme)
         self.model_tree_dock.set_theme(theme)
+        self.time_bar.set_theme(theme)
+        self.plot_dock.set_theme(theme)
+        self.plot_dock.refresh(self.session.document())
         # The viewport stays plain white (the model reads best on it), except
         # in high contrast, which draws on black.
         bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
@@ -1465,12 +1478,17 @@ class MainWindow(QMainWindow):
                 3000,
             )
             return
+        # Commit the current frame before logging a command that depends on it.
+        if record and self.time_bar.timer.isActive():
+            self.time_bar.pause()
         if record:
             self.console.echo(code)
         if not background:
             try:
                 self.session.execute(code, record=record)
             except Exception as exc:
+                self.time_bar.stop()
+                self.time_bar.refresh(self.session.document())
                 self._report(code, exc)
             else:
                 if then is not None:
@@ -1482,6 +1500,8 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(False)
         self.ribbon.setEnabled(False)
         self.documents_dock.setEnabled(False)
+        self.time_bar.setEnabled(False)
+        self.plot_dock.setEnabled(False)
         self.model_tree_dock.setEnabled(False)
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
@@ -1500,6 +1520,8 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(True)
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
+        self.time_bar.setEnabled(True)
+        self.plot_dock.setEnabled(True)
         self.model_tree_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
         self.cad_dock.setEnabled(True)
@@ -1682,7 +1704,7 @@ class MainWindow(QMainWindow):
 
     def _export_plot(self) -> None:
         doc = self.session.document()
-        if doc is None or not (doc.probes or doc.histories):
+        if doc is None or not (doc.probes or doc.histories or doc.pinned_profiles):
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Export plot data", f"{doc.name}_plot.csv", "CSV (*.csv)"
@@ -1750,7 +1772,7 @@ class MainWindow(QMainWindow):
             )
             return
         if event == "scene":
-            self.time_bar.play_button.setChecked(False)
+            self.time_bar.stop()
             scene = self.session.view_presets.get(name)
             if scene:
                 self.clip_dock.restore_clip(scene.get("clip"))
@@ -1791,18 +1813,28 @@ class MainWindow(QMainWindow):
         if event in ("changed", "added", "removed", "active", "dimensions", "view"):
             self.measurement_dock.refresh(render=False)
         if event in ("probe", "changed", "active", "added", "removed"):
-            self._refresh_plot()
+            self._refresh_plot(event)
             self.viewport_grid.refresh()
             self.presentation_dock.refresh_fields()
         elif event == "view":
             self.viewport_grid.refresh()  # the other panes, shared ranges
         self._render()
 
-    def _refresh_plot(self):
+    def _plot_visibility(self, visible):
+        if visible:
+            self.plot_dock.refresh(self.session.document())
+
+    def _refresh_plot(self, event):
         doc = self.session.document()
-        if doc is not None and (doc.probes or doc.histories):
+        if (
+            self.plot_dock.isHidden()
+            and event != "changed"
+            and doc is not None
+            and (doc.probes or doc.histories or doc.pinned_profiles)
+        ):
             self.plot_dock.show()
-        self.plot_dock.refresh(doc)
+        if event != "changed" or not self.plot_dock.isHidden():
+            self.plot_dock.refresh(doc)
         if self.results_table_dock.isVisible():
             self.results_table_dock.refresh(self.session)
 
@@ -1814,10 +1846,26 @@ class MainWindow(QMainWindow):
     def _on_step_requested(self, step: int, final: bool):
         if self._busy:
             return
-        self.run_command(call_text("session", "set_step", step), record=final)
         doc = self.session.document()
-        if doc is not None:
+        if doc is None or doc.series is None:
+            return
+        if doc.modified:
+            self.time_bar.stop()
+            self.time_bar.refresh(doc)
+            self.statusBar().showMessage(
+                "Save your mesh edits before changing steps.", 5000
+            )
+            return
+        self.run_command(call_text("session", "set_step", step), record=final)
+        if doc.step == step:
             for name, other in self.viewport_grid.linked_steps(doc.name):
+                if self.session.documents[name].modified:
+                    self.time_bar.stop()
+                    self.statusBar().showMessage(
+                        f"Linked document {name} has unsaved edits. Playback stopped.",
+                        5000,
+                    )
+                    return
                 self.run_command(
                     call_text("session", "set_step", other, document=name),
                     record=final,
@@ -2154,7 +2202,11 @@ class MainWindow(QMainWindow):
             self._busy
             or not path
             or not Path(path).is_dir()  # archives are rewritten whole: no autosave
-            or not (self.session.modified_documents() or self.session.scenes_modified)
+            or not (
+                self.session.modified_documents()
+                or self.session.scenes_modified
+                or self.session.profiles_modified
+            )
         ):
             return False
         try:
@@ -2168,7 +2220,9 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         """Ask what to do with unsaved documents; ``False`` keeps the window."""
         modified = self.session.modified_documents()
-        if not self.confirm_close or not (modified or self.session.scenes_modified):
+        if not self.confirm_close or not (
+            modified or self.session.scenes_modified or self.session.profiles_modified
+        ):
             return True
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
@@ -2176,6 +2230,8 @@ class MainWindow(QMainWindow):
         changes = []
         if modified:
             changes.append("Modified documents: " + ", ".join(modified))
+        if self.session.profiles_modified:
+            changes.append("Pinned profiles have changed.")
         if self.session.scenes_modified:
             changes.append("Saved scenes have changed.")
         box.setTextFormat(Qt.PlainText)

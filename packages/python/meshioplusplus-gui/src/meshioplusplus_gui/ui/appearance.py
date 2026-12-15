@@ -11,6 +11,14 @@ _PATHS = {
     "swatch": "M3 4h18v16H3z M6 7h12M6 9h12M6 11h12M6 13h12M6 15h12M6 17h12",
     "explore": "M2 21h20M4 18v-5h3v5M10 18V4h3v14M16 18V9h3v9",
     "open": "M2 19V5h7l3 3h7v3 M2 19l3-8h17l-3 8z",
+    "play": "M6 4l13 8L6 20z",
+    "pause": "M6 4h4v16H6z M14 4h4v16h-4z",
+    "first": "M5 4v16 M19 4L8 12l11 8z",
+    "last": "M19 4v16 M5 4l11 8-11 8z",
+    "previous": "M16 5l-8 7 8 7",
+    "next": "M8 5l8 7-8 7",
+    "reverse": "M3 12l8-7v14z M12 12l8-7v14z",
+    "pin": "M10 3h10v10l-4-1-4 4-1 5-8-8 5-1 4-4z M7 17l-5 5",
     "series": "M3 5h14v10H3z M7 19h14V9 M9 8l3 2-3 2z",
     "save": "M3 3h14l4 4v14H3z M7 3v6h9V3 M7 21v-8h10v8",
     "capture": "M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
@@ -202,9 +210,9 @@ def style_window(window, theme: str = "dark"):
         #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
         #model_tree_dock QTreeWidget::item {{ padding:3px 0; }}
         #model_tree_dock QListWidget::item {{ padding:4px; }}
-        #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
-        #model_tree_dock QSlider::sub-page:horizontal {{ background:{t["highlight"]}; }}
-        #model_tree_dock QSlider::handle:horizontal {{ background:{t["accent"]}; width:12px; margin:-4px 0; border-radius:6px; }}
+        #timeline QSlider::groove:horizontal, #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
+        #timeline QSlider::sub-page:horizontal, #model_tree_dock QSlider::sub-page:horizontal {{ background:{t["highlight"]}; }}
+        #timeline QSlider::handle:horizontal, #model_tree_dock QSlider::handle:horizontal {{ background:{t["accent"]}; width:12px; margin:-4px 0; border-radius:6px; }}
         QComboBox, QPushButton {{ background:{t["button"]}; border:1px solid {t["border"]}; border-radius:4px; padding:5px; }}
         QPushButton:hover, QComboBox:hover {{ border-color:{t["accent"]}; }}
         QMainWindow::separator {{ background:{t["bar"]}; width:3px; height:3px; }}
@@ -217,8 +225,8 @@ def style_window(window, theme: str = "dark"):
         #ribbon QTabBar::tab {{ padding:6px 15px; border-bottom:2px solid transparent; }}
         #ribbon QTabBar::tab:selected {{ color:{t["accent"]}; border-bottom-color:{t["accent"]}; }}
         #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:3px; }}
-        #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
-        #ribbon QToolButton:checked {{ background:{t["highlight"]}; color:{t["hi_text"]}; border-color:{t["accent"]}; }}
+        #timeline QToolButton:hover, #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
+        #timeline QToolButton:checked, #ribbon QToolButton:checked {{ background:{t["highlight"]}; color:{t["hi_text"]}; border-color:{t["accent"]}; }}
         #ribbon QToolButton:focus {{ border-color:{t["accent"]}; }}
         #group {{ border-right:1px solid {t["border"]}; }}
         #caption {{ color:{t["caption"]}; font-size:11px; }}
