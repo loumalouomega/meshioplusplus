@@ -78,6 +78,14 @@ class Document:
     step: int = 0
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
+    #: The mesh as last read or written; ``None`` until the document is saved.
+    saved: Any = field(default=None, repr=False)
+
+    @property
+    def modified(self) -> bool:
+        """Whether the mesh differs from the one last read or written (an
+        edit undone back to that mesh is not a modification)."""
+        return self.mesh is not self.saved
 
     def __post_init__(self):
         if self.history is None and self.mesh is not None:
@@ -132,7 +140,8 @@ class Session:
     Listeners registered with :meth:`subscribe` are called as
     ``listener(event, name)`` after each change, with ``event`` one of
     ``"added"``, ``"changed"``, ``"removed"``, ``"view"``, ``"active"``,
-    ``"selection"``, ``"probe"``, ``"progress"`` (see :attr:`progress`) and
+    ``"selection"``, ``"probe"``, ``"problem"`` (the problem definition
+    changed), ``"progress"`` (see :attr:`progress`) and
     ``"result"`` (an operation returned something other than a mesh; see
     :attr:`last_result`).
     They run on the thread that executed the command; the window marshals
@@ -166,6 +175,9 @@ class Session:
         self.runs: list = []
         self._preview: Any = None
         self._tx_stack: list[dict[str, Any]] = []
+        #: Set by a window: ``provider(path, scale=, transparent=)`` captures
+        #: its view for :meth:`screenshot`.
+        self.screenshot_provider: Optional[Callable[..., None]] = None
         self.namespace = namespace if namespace is not None else {}
         self.namespace.update({"session": self, "mio": mio, "np": np, "mesh": None})
 
@@ -246,6 +258,8 @@ class Session:
     def add(self, mesh, name: str = "mesh", source: Optional[str] = None) -> Document:
         """Add an in-memory mesh as a new, active document."""
         doc = Document(self._unique(name), mesh, source)
+        # A mesh read from a file starts saved; one made in memory does not.
+        doc.saved = mesh if source is not None else None
         self.documents[doc.name] = doc
         self.active = doc.name
         self._emit("added", doc.name)
@@ -258,7 +272,31 @@ class Session:
 
     def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
-        mio.write(path, self._require(document).mesh, **write_kwargs)
+        doc = self._require(document)
+        mio.write(path, doc.mesh, **write_kwargs)
+        doc.saved = doc.mesh
+
+    def modified_documents(self) -> list[str]:
+        """Names of the documents with changes not yet written."""
+        return [name for name, doc in self.documents.items() if doc.modified]
+
+    def screenshot(
+        self,
+        path: str,
+        *,
+        scale: int = 1,
+        transparent: bool = False,
+        size: tuple = (1200, 900),
+    ) -> None:
+        """Write the view to a PNG: the window's own view when one is open,
+        otherwise an off-screen render of ``size`` pixels. ``scale``
+        multiplies the resolution; ``transparent`` leaves the background out."""
+        if self.screenshot_provider is not None:
+            self.screenshot_provider(path, scale=scale, transparent=transparent)
+            return
+        from .render import screenshot
+
+        screenshot(self, path, size, scale=scale, transparent=transparent)
 
     def close(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
@@ -554,6 +592,7 @@ class Session:
             first = source if isinstance(source, str) else list(source)[0]
             name = Path(str(first)).stem.replace("*", "").strip("_-.") or "series"
         doc = Document(self._unique(name), mesh, str(source))
+        doc.saved = mesh
         doc.series = series
         self.documents[doc.name] = doc
         self.active = doc.name
@@ -568,7 +607,10 @@ class Session:
         n = len(doc.series)
         if not -n <= step < n:
             raise IndexError(f"step {step} outside 0..{n - 1}")
+        was_saved = not doc.modified
         _, doc.mesh = doc.series[step]
+        if was_saved:
+            doc.saved = doc.mesh  # another step on disk is not an edit
         doc.step = step % n
         if doc.view.color_by and doc.view.color_by not in doc.field_names():
             doc.view.color_by = None
@@ -654,7 +696,11 @@ class Session:
         """Save the current study as a versioned project directory or ``.zip``."""
         from .project import save_project
 
-        return save_project(self, path, **kwargs)
+        manifest = save_project(self, path, **kwargs)
+        if not kwargs.get("autosave"):
+            for doc in self.documents.values():
+                doc.saved = doc.mesh
+        return manifest
 
     def autosave_project(self, path: str, **kwargs) -> dict:
         """Write an atomic recovery autosave beside the project manifest."""
@@ -664,9 +710,13 @@ class Session:
 
     def open_project(self, path: str, **kwargs):
         """Load a study without executing embedded scripts; returns inspection."""
-        from .project import load_project
+        from .project import load_project, record_recent_project
 
-        return load_project(self, path, **kwargs)
+        inspection = load_project(self, path, **kwargs)
+        for doc in self.documents.values():
+            doc.saved = doc.mesh
+        record_recent_project(path, title=inspection.title)
+        return inspection
 
     def inspect_project(self, path: str):
         """Read-only inspection of a project manifest and its asset checksums."""
@@ -1002,6 +1052,204 @@ class Session:
         self.problem = problem
         if self.problem is not None:
             self.problem.stale = False
+        self._emit("problem", self.active)
+
+    def _require_problem(self):
+        if self.problem is None:
+            raise RuntimeError(
+                "no problem definition: start one with session.new_problem(...)"
+            )
+        return self.problem
+
+    def new_problem(
+        self,
+        problem_type: str = "linear_elasticity",
+        *,
+        name: str = "Study",
+        length_unit: str = "m",
+        force_unit: str = "N",
+        time_unit: str = "s",
+    ):
+        """Start a problem definition (replacing any), with its default stages."""
+        from .problem import ProblemDefinition
+
+        problem = ProblemDefinition(
+            name=name,
+            problem_type=problem_type,
+            length_unit=length_unit,
+            force_unit=force_unit,
+            time_unit=time_unit,
+        )
+        self.set_problem(problem)
+        return problem
+
+    def add_material(self, name: str, properties: Optional[dict] = None, **kwargs):
+        """Add a case material: a copy of the library's ``name`` when
+        ``properties`` is omitted, otherwise a user material with them."""
+        from .problem import Material, MaterialLibrary
+
+        problem = self._require_problem()
+        if properties is None:
+            material = problem.add_material_from_library(MaterialLibrary(), name)
+        else:
+            material = Material(
+                name=name,
+                provenance=kwargs.pop("provenance", "user"),
+                properties={k: float(v) for k, v in properties.items()},
+                **kwargs,
+            )
+            errors = material.validate()
+            if errors:
+                raise ValueError("; ".join(errors))
+            problem.materials[name] = material
+        self._emit("problem", self.active)
+        return material
+
+    def assign_section(
+        self,
+        region: str,
+        material: str,
+        *,
+        section_type: str = "solid",
+        thickness: Optional[float] = None,
+        property_id: Optional[int] = None,
+        priority: int = 0,
+    ):
+        """Assign ``material`` (a case material) to the cells of ``region``."""
+        from .problem import SectionAssignment
+
+        problem = self._require_problem()
+        if not region:
+            raise ValueError("a section needs a region")
+        if material not in problem.materials:
+            raise KeyError(f"no case material {material!r}: add it first")
+        if section_type not in ("solid", "shell", "beam"):
+            raise ValueError("section_type must be 'solid', 'shell' or 'beam'")
+        if property_id is None:
+            property_id = 1 + max((s.property_id for s in problem.sections), default=0)
+        section = SectionAssignment(
+            property_id=int(property_id),
+            region=region,
+            material=material,
+            section_type=section_type,
+            thickness=None if thickness is None else float(thickness),
+            priority=int(priority),
+        )
+        problem.assign_section(section)
+        self._emit("problem", self.active)
+        return section
+
+    def add_condition(
+        self,
+        name: str,
+        kind: str,
+        region: str,
+        value,
+        *,
+        distribution: str = "traction",
+        stage: Optional[str] = None,
+        unit: str = "",
+    ):
+        """Add a boundary condition or load on ``region`` (replacing one of
+        the same ``name``)."""
+        from .problem import BUILTIN_PROBLEM_TYPES, BoundaryCondition
+
+        problem = self._require_problem()
+        if not name or not region:
+            raise ValueError("a condition needs a name and a region")
+        supported = BUILTIN_PROBLEM_TYPES[problem.problem_type].supported_conditions
+        if kind not in supported:
+            raise ValueError(
+                f"{problem.problem_type} takes conditions {supported}, not {kind!r}"
+            )
+        if distribution not in ("traction", "total_force"):
+            raise ValueError("distribution must be 'traction' or 'total_force'")
+        bc = BoundaryCondition(
+            name=name,
+            kind=kind,
+            region=region,
+            value=list(value) if isinstance(value, tuple) else value,
+            stage=stage,
+            distribution=distribution,
+            unit=unit,
+        )
+        problem.conditions = [c for c in problem.conditions if c.name != name]
+        problem.add_condition(bc)
+        self._emit("problem", self.active)
+        return bc
+
+    def remove_problem_item(self, kind: str, name) -> None:
+        """Remove a ``"material"``, ``"section"`` (by property id) or
+        ``"condition"`` from the problem definition."""
+        problem = self._require_problem()
+        if kind == "material":
+            if name not in problem.materials:
+                raise KeyError(f"no case material {name!r}")
+            del problem.materials[name]
+        elif kind == "section":
+            before = len(problem.sections)
+            problem.sections = [
+                s for s in problem.sections if s.property_id != int(name)
+            ]
+            if len(problem.sections) == before:
+                raise KeyError(f"no section with property id {name!r}")
+        elif kind == "condition":
+            before = len(problem.conditions)
+            problem.conditions = [c for c in problem.conditions if c.name != name]
+            if len(problem.conditions) == before:
+                raise KeyError(f"no condition named {name!r}")
+        else:
+            raise ValueError("kind must be 'material', 'section' or 'condition'")
+        self._emit("problem", self.active)
+
+    def region_names(self, document: Optional[str] = None) -> list[str]:
+        """Named regions, cell sets and point sets of a document: the names
+        sections and conditions can refer to."""
+        from .history import _region_names
+
+        mesh = self._require(document).mesh
+        names = _region_names(mesh)
+        names.update((getattr(mesh, "point_sets", None) or {}).keys())
+        return sorted(names)
+
+    def export_case(
+        self, solver: str, output_dir: str, document: Optional[str] = None, **kwargs
+    ):
+        """Validate and write a solver case for the problem and a document
+        (``solver``: kratos, calculix, abaqus, openfoam, elmer, su2 or febio).
+        Returns the :class:`~.solver_export.ExportReport`."""
+        from .multi_solver_export import export_solver_case
+
+        problem = self._require_problem()
+        doc = self._require(document)
+        report = export_solver_case(solver, doc.mesh, problem, output_dir, **kwargs)
+        self.last_result = report
+        return report
+
+    def import_case(self, path: str, solver: Optional[str] = None, name=None):
+        """Read a Kratos case (folder or ``ProjectParameters.json``) or a
+        CalculiX/Abaqus ``.inp`` back: its mesh becomes a new document and its
+        setup the problem definition. Returns the import's warnings."""
+        from .solver_import import import_calculix_case, import_kratos_case
+
+        if solver is None:
+            solver = "calculix" if str(path).lower().endswith(".inp") else "kratos"
+        importers = {
+            "kratos": import_kratos_case,
+            "calculix": import_calculix_case,
+            "abaqus": import_calculix_case,
+        }
+        if solver not in importers:
+            raise ValueError(
+                f"cannot import {solver!r} cases; choose from {sorted(importers)}"
+            )
+        case = importers[solver](path)
+        self.add(case.mesh, name or Path(str(path)).stem or solver, source=None)
+        self.set_problem(case.problem)
+        if case.warnings:
+            self.last_result = list(case.warnings)
+            self._emit("result", self.active)
+        return list(case.warnings)
 
     def preflight(self, document: Optional[str] = None, **kwargs):
         from .solver_export import preflight_case

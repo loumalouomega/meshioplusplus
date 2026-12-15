@@ -37,6 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="with --headless: render the result off screen to a PNG",
     )
     parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="ignore the stored window layout, theme and recent files, and do not update them",
+    )
+    parser.add_argument(
         "--save-log",
         metavar="PY",
         help="with --headless: write the session log as a macro",
@@ -77,10 +82,16 @@ def main(argv=None) -> int:
     from .ui.main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv[:1])
-    window = MainWindow()
+    window = MainWindow(persist_workspace=not args.fresh)
     window.show()
-    for code in _startup_commands(args):
+    commands = _startup_commands(args)
+    for code in commands:
         window.run_command(code)
+    if not commands and window.start_page_at_launch:
+        from PySide6.QtCore import QTimer
+
+        # After the event loop starts, so the window is drawn behind the page.
+        QTimer.singleShot(0, window.show_start_page)
     return app.exec()
 
 

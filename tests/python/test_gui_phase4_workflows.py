@@ -191,6 +191,6 @@ def test_phase4_main_window_ribbon_wiring(qtbot):
     win = MainWindow(session)
     qtbot.addWidget(win)
 
-    assert win.ribbon.tabs.count() == 5
+    assert win.ribbon.tabs.count() == 6
     for key in ("graph", "assistant", "studies", "local_edit"):
         assert key in win.commands

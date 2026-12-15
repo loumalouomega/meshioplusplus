@@ -50,6 +50,12 @@ _PATHS = {
     "theme": "M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z",
     "presentation": "M3 4h18v12H3z M8 20h8 M12 16v4",
     "project": "M3 5h7l2 2h9v12H3z M8 13h8 M12 9v8",
+    "query": "M12 2v6M12 16v6M2 12h6M16 12h6 M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+    "problem": "M8 3h8v4H8z M5 5h3m8 0h3v16H5V5 M8 11h8M8 15h5",
+    "export": "M12 15V3m-4 4 4-4 4 4 M4 13v8h16v-8",
+    "import": "M12 3v12m-4-4 4 4 4-4 M4 13v8h16v-8",
+    "selection": "M3 3h4M10 3h4M17 3h4v4M21 10v4M21 17v4h-4M14 21h-4M7 21H3v-4M3 14v-4M3 7V3",
+    "start": "M3 11l9-8 9 8 M5 9v12h14V9 M10 21v-6h4v6",
 }
 
 THEMES = ("dark", "light", "high_contrast")

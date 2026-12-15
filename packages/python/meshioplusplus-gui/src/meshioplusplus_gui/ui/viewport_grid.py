@@ -23,9 +23,33 @@ from ..render import Scene
 from ..session import Session
 from ..viewports import ViewportLayout
 
+#: The pane's document box entry that draws every visible document.
+ALL_DOCUMENTS = "(all visible)"
+
+#: Background of the panes a split view adds, until the window sets its theme.
+_PANE_BACKGROUND = (0.112, 0.12, 0.137)
+
+
+def _vtk_canvas(parent: QWidget) -> QWidget:
+    """A VTK render widget with the window's trackball rotation."""
+    from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
+    from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
+
+    canvas = QVTKRenderWindowInteractor(parent)
+    canvas.SetInteractorStyle(vtkInteractorStyleTrackballCamera())
+    canvas.setMinimumSize(160, 120)
+    return canvas
+
 
 class ViewportPaneWidget(QWidget):
-    """One pane inside :class:`ViewportGrid`, holding a :class:`Scene` and header."""
+    """One pane of :class:`ViewportGrid`: a header with a document box over a
+    VTK canvas drawing its own :class:`Scene`.
+
+    The first pane wraps the window's own canvas and scene; the others make
+    theirs, so two or four documents (or one document from two directions)
+    are drawn side by side. A pane's document box limits its scene to one
+    document, without changing the document's own visibility.
+    """
 
     camera_changed = Signal(str)
 
@@ -36,78 +60,96 @@ class ViewportPaneWidget(QWidget):
         scene: Optional[Scene] = None,
         canvas: Optional[QWidget] = None,
         parent: Optional[QWidget] = None,
+        *,
+        document: Optional[str] = None,
+        background: tuple = _PANE_BACKGROUND,
     ):
         super().__init__(parent)
         self.pane_id = pane_id
         self.session = session
-        self.scene = scene or Scene(session)
+        self.owns_canvas = canvas is None
+        if self.owns_canvas:
+            canvas = _vtk_canvas(self)
+            scene = Scene(session)
+            scene.renderer.GradientBackgroundOff()
+            scene.renderer.SetBackground(*background)
+            canvas.GetRenderWindow().AddRenderer(scene.renderer)
+            canvas.Initialize()
+        self.scene = scene if scene is not None else Scene(session)
         self.canvas = canvas
+        self._camera_tag = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
 
-        header = QHBoxLayout()
+        self.header = QWidget(self)
+        header = QHBoxLayout(self.header)
         header.setContentsMargins(6, 2, 6, 2)
         self.title_label = QLabel(pane_id.replace("_", " ").title())
         self.title_label.setStyleSheet("font-weight: 600;")
         self.doc_combo = QComboBox()
         self.doc_combo.setMinimumWidth(110)
+        self.doc_combo.setAccessibleName(f"Document shown in {self.title_label.text()}")
         self.doc_combo.currentTextChanged.connect(self._on_doc_changed)
         header.addWidget(self.title_label)
         header.addStretch(1)
-        header.addWidget(QLabel("Doc:"))
+        header.addWidget(QLabel("Show:"))
         header.addWidget(self.doc_combo)
-        layout.addLayout(header)
+        layout.addWidget(self.header)
+        layout.addWidget(self.canvas, 1)
 
-        if self.canvas is not None:
-            layout.addWidget(self.canvas, 1)
-        else:
-            self._placeholder = QLabel(f"{pane_id} (linked VTK scene)")
-            self._placeholder.setAlignment(Qt.AlignCenter)
-            self._placeholder.setMinimumSize(180, 140)
-            self._placeholder.setStyleSheet(
-                "background: #1e2128; color: #9aa4b2; border: 1px solid #303642;"
-            )
-            layout.addWidget(self._placeholder, 1)
+        self.refresh_documents(document)
 
-        self.refresh_documents()
+    @property
+    def document(self) -> Optional[str]:
+        """The document this pane is limited to, or ``None`` for all."""
+        return self.scene.document_filter
 
-    def refresh_documents(self) -> None:
-        current = self.doc_combo.currentText()
+    def refresh_documents(self, preferred: Optional[str] = None) -> None:
+        current = preferred or self.doc_combo.currentText() or ALL_DOCUMENTS
+        names = [ALL_DOCUMENTS, *self.session.documents]
         self.doc_combo.blockSignals(True)
         self.doc_combo.clear()
-        names = list(self.session.documents.keys())
         self.doc_combo.addItems(names)
-        if current in names:
-            self.doc_combo.setCurrentText(current)
-        elif self.session.active and self.session.active in names:
-            self.doc_combo.setCurrentText(self.session.active)
+        self.doc_combo.setCurrentText(current if current in names else ALL_DOCUMENTS)
         self.doc_combo.blockSignals(False)
+        if self.doc_combo.currentText() != (self.document or ALL_DOCUMENTS):
+            self._on_doc_changed(self.doc_combo.currentText())
+
+    def show_document(self, name: Optional[str]) -> None:
+        """Limit the pane to document ``name`` (``None``: every visible one)."""
+        self.doc_combo.setCurrentText(name or ALL_DOCUMENTS)
 
     def _on_doc_changed(self, name: str) -> None:
-        if not name or name not in self.session.documents:
-            return
-        for doc_name, entry in self.scene._entries.items():
-            vis = doc_name == name
-            entry.actor.SetVisibility(vis)
-            entry.edges_actor.SetVisibility(vis and entry.edges_grid is not None)
+        wanted = name if name in self.session.documents else None
+        if wanted != self.scene.document_filter:
+            self.scene.set_document_filter(wanted)
         self.render()
 
     def render(self) -> None:
-        if (
-            self.canvas is not None
-            and self.canvas.isVisible()
-            and hasattr(self.canvas, "GetRenderWindow")
-        ):
-            try:
-                self.canvas.GetRenderWindow().Render()
-            except Exception:
-                pass
+        # A canvas that was never shown has no native window to draw into.
+        if self.canvas is not None and self.canvas.isVisible():
+            self.canvas.GetRenderWindow().Render()
+
+    def shutdown(self) -> None:
+        """Release the VTK window of a pane that made its own."""
+        camera = self.scene.renderer.GetActiveCamera()
+        if self._camera_tag is not None:
+            camera.RemoveObserver(self._camera_tag)
+            self._camera_tag = None
+        if self.owns_canvas and self.canvas is not None:
+            self.canvas.Finalize()
 
 
 class ViewportGrid(QWidget):
-    """1-, 2- or 4-pane linked viewport container backed by :class:`ViewportLayout`."""
+    """1-, 2- or 4-pane linked viewport container backed by :class:`ViewportLayout`.
+
+    With *Link cameras* on, turning, panning or zooming any pane moves the
+    others to the same camera. With *Link time* on, the window steps the
+    series shown in the other panes to the nearest physical time
+    (:meth:`linked_steps`).
+    """
 
     layout_changed = Signal(str)
 
@@ -124,12 +166,15 @@ class ViewportGrid(QWidget):
         self.primary_canvas = primary_canvas
         self.layout_model = ViewportLayout("1_pane")
         self.panes: dict[str, ViewportPaneWidget] = {}
+        self.background = _PANE_BACKGROUND
+        self._syncing = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(2)
 
-        bar = QHBoxLayout()
+        self.bar = QWidget(self)
+        bar = QHBoxLayout(self.bar)
         bar.setContentsMargins(6, 2, 6, 2)
         self.mode_combo = QComboBox()
         self.mode_combo.addItems(["1_pane", "2_pane", "4_pane"])
@@ -140,7 +185,7 @@ class ViewportGrid(QWidget):
         self.link_time_cb = QCheckBox("Link time")
         self.link_time_cb.toggled.connect(self.set_link_time)
         self.sync_btn = QPushButton("Sync now")
-        self.sync_btn.clicked.connect(lambda: self.sync_cameras("pane_1"))
+        self.sync_btn.clicked.connect(lambda: self.sync_cameras("pane_1", force=True))
 
         bar.addWidget(QLabel("Layout:"))
         bar.addWidget(self.mode_combo)
@@ -148,7 +193,7 @@ class ViewportGrid(QWidget):
         bar.addWidget(self.link_time_cb)
         bar.addWidget(self.sync_btn)
         bar.addStretch(1)
-        root.addLayout(bar)
+        root.addWidget(self.bar)
 
         self._body = QWidget(self)
         self._body_layout = QVBoxLayout(self._body)
@@ -170,10 +215,18 @@ class ViewportGrid(QWidget):
         self.mode_combo.blockSignals(True)
         self.mode_combo.setCurrentText(mode)
         self.mode_combo.blockSignals(False)
+        # The pane bar is only useful with more than one pane.
+        self.bar.setVisible(mode != "1_pane")
+
+        # Keep what each pane showed, so 2 -> 4 -> 2 panes keeps the choices.
+        previous = {pid: pane.document for pid, pane in self.panes.items()}
 
         # Detach primary canvas safely before rebuilding layout containers.
         if self.primary_canvas is not None:
             self.primary_canvas.setParent(self)
+        for pane in self.panes.values():
+            pane.shutdown()
+        self.primary_scene.set_document_filter(None)
 
         while self._body_layout.count():
             item = self._body_layout.takeAt(0)
@@ -183,16 +236,35 @@ class ViewportGrid(QWidget):
                 widget.deleteLater()
         self.panes.clear()
 
+        names = list(self.session.documents)
+
         def _make_pane(pid: str) -> ViewportPaneWidget:
+            index = int(pid.split("_")[1]) - 1
+            if previous.get(pid) is not None:
+                document = previous[pid]
+            elif mode != "1_pane" and index < len(names):
+                # A new pane starts on its own document, to compare them.
+                document = names[index]
+            else:
+                document = None
             if pid == "pane_1":
                 pane = ViewportPaneWidget(
                     pid,
                     self.session,
                     scene=self.primary_scene,
                     canvas=self.primary_canvas,
+                    document=document if mode != "1_pane" else None,
                 )
             else:
-                pane = ViewportPaneWidget(pid, self.session)
+                pane = ViewportPaneWidget(
+                    pid, self.session, document=document, background=self.background
+                )
+            pane._camera_tag = pane.scene.renderer.GetActiveCamera().AddObserver(
+                "ModifiedEvent",
+                lambda _obj, _evt, p=pid: self._on_camera_modified(p),
+            )
+            # One pane needs no header: the Documents panel says what it shows.
+            pane.header.setVisible(mode != "1_pane")
             self.panes[pid] = pane
             return pane
 
@@ -215,9 +287,19 @@ class ViewportGrid(QWidget):
             outer.addWidget(bot)
             self._body_layout.addWidget(outer)
 
-        if self.layout_model.link_camera:
-            self.sync_cameras("pane_1")
+        for pid, pane in self.panes.items():
+            if pid != "pane_1" and not self.layout_model.link_camera:
+                pane.scene.reset_camera()
+        self.sync_cameras("pane_1")
         self.layout_changed.emit(mode)
+
+    def set_background(self, rgb: tuple) -> None:
+        """Use ``rgb`` behind the panes the split view adds (the theme's colour)."""
+        self.background = tuple(rgb)
+        for pid, pane in self.panes.items():
+            if pid != "pane_1":
+                pane.scene.renderer.SetBackground(*self.background)
+                pane.render()
 
     def set_link_camera(self, enabled: bool) -> None:
         self.layout_model.link_camera = bool(enabled)
@@ -233,24 +315,69 @@ class ViewportGrid(QWidget):
         self.link_time_cb.setChecked(bool(enabled))
         self.link_time_cb.blockSignals(False)
 
-    def sync_cameras(self, source_pane_id: str = "pane_1") -> None:
-        if source_pane_id not in self.panes:
+    def _on_camera_modified(self, pane_id: str) -> None:
+        if not self._syncing and self.layout_model.link_camera:
+            self.sync_cameras(pane_id)
+
+    def sync_cameras(self, source_pane_id: str = "pane_1", force: bool = False) -> None:
+        """Copy the camera of ``source_pane_id`` to the other panes when the
+        cameras are linked (or ``force``)."""
+        if source_pane_id not in self.panes or self._syncing:
             return
         state = self.panes[source_pane_id].scene.camera_state()
         self.layout_model.set_camera(source_pane_id, state)
-        if not self.layout_model.link_camera:
+        if not (self.layout_model.link_camera or force):
             return
-        for pid, pane in self.panes.items():
-            if pid != source_pane_id:
-                pane.scene.apply_camera_state(state)
-                pane.render()
+        self._syncing = True
+        try:
+            for pid, pane in self.panes.items():
+                if pid != source_pane_id:
+                    pane.scene.apply_camera_state(state)
+                    pane.render()
+        finally:
+            self._syncing = False
+
+    def linked_steps(self, document: str) -> list[tuple[str, int]]:
+        """The ``(document, step)`` pairs that follow ``document``'s time.
+
+        With *Link time* on, every other pane showing a series is moved to
+        the step nearest in physical time to ``document``'s current step.
+        """
+        if not self.layout_model.link_time or document not in self.session.documents:
+            return []
+        source = self.session.documents[document]
+        if source.series is None:
+            return []
+        shown = {
+            pid: pane.document
+            for pid, pane in self.panes.items()
+            if pane.document not in (None, document)
+            and self.session.documents.get(pane.document) is not None
+            and self.session.documents[pane.document].series is not None
+        }
+        times = {
+            pid: [float(t) for t in self.session.documents[name].series.times]
+            for pid, name in shown.items()
+        }
+        alignment = self.layout_model.align_time(float(source.time), times)
+        steps = []
+        for pid, name in shown.items():
+            step = times[pid].index(alignment[pid]["time"])
+            if (name, step) not in steps and self.session.documents[name].step != step:
+                steps.append((name, step))
+        return steps
 
     def refresh(self) -> None:
         for pid, pane in self.panes.items():
+            pane.refresh_documents()
             if pid != "pane_1":
                 pane.scene.sync()
                 pane.render()
-            pane.refresh_documents()
+
+    def shutdown(self) -> None:
+        """Release the VTK windows of the added panes (the window is closing)."""
+        for pane in self.panes.values():
+            pane.shutdown()
 
 
 class ClipPlaneDock(QDockWidget):

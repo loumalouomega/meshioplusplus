@@ -7,6 +7,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -101,9 +102,17 @@ TUTORIALS = (
 
 
 class StartPageDialog(QDialog):
-    """Start page showing recent projects and tutorials; leaves scripts inert."""
+    """Start page: recent projects and the ways to begin. Opening a project
+    leaves its embedded scripts inert.
+
+    The *Open mesh*, *Open series* and *Open project* buttons close the page
+    and emit their signal, so the window runs its own dialog for them.
+    """
 
     project_chosen = Signal(str)
+    open_mesh_requested = Signal()
+    open_series_requested = Signal()
+    open_project_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -112,6 +121,18 @@ class StartPageDialog(QDialog):
         self.selected_project: Optional[str] = None
 
         layout = QVBoxLayout(self)
+        begin = QHBoxLayout()
+        for text, signal in (
+            ("Open mesh...", self.open_mesh_requested),
+            ("Open series...", self.open_series_requested),
+            ("Open project...", self.open_project_requested),
+        ):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, sig=signal: self._begin(sig))
+            begin.addWidget(button)
+        begin.addStretch()
+        layout.addLayout(begin)
+
         title = QLabel("Recent projects")
         title.setObjectName("section")
         layout.addWidget(title)
@@ -136,7 +157,11 @@ class StartPageDialog(QDialog):
             self.tutorial_list.addItem(f"{name} — {desc}")
         layout.addWidget(self.tutorial_list, 1)
 
+        self.show_at_startup = QCheckBox("Show this page at startup")
+        self.show_at_startup.setChecked(True)
+
         row = QHBoxLayout()
+        row.addWidget(self.show_at_startup)
         open_btn = QPushButton("Open selected project")
         open_btn.clicked.connect(self._accept_selected)
         close_btn = QPushButton("Close")
@@ -145,6 +170,11 @@ class StartPageDialog(QDialog):
         row.addWidget(open_btn)
         row.addWidget(close_btn)
         layout.addLayout(row)
+
+    def _begin(self, signal) -> None:
+        # Close first: the window's file dialog must not open over this one.
+        self.reject()
+        signal.emit()
 
     def _accept_selected(self) -> None:
         item = self.recent_list.currentItem()

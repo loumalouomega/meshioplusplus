@@ -593,7 +593,7 @@ def test_ribbon_and_view_sync(qtbot):
     qtbot.addWidget(window)
     ribbon = window.ribbon
     actions = window.commands
-    assert ribbon.tabs.count() == 5 and not actions["edges"].isEnabled()
+    assert ribbon.tabs.count() == 6 and not actions["edges"].isEnabled()
     buttons = ribbon.stack.findChildren(QToolButton)
     assert buttons and all(not b.icon().isNull() for b in buttons)
     ribbon.compact.trigger()

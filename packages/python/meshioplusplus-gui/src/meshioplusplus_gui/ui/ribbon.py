@@ -38,7 +38,7 @@ PAGES = {
         "Output": "capture save",
     },
     "Inspect": {
-        "Picking": "off faces pick_edges clear_selection",
+        "Picking": "off faces pick_edges query clear_selection",
         "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree isolate show_all",
     },
@@ -48,10 +48,17 @@ PAGES = {
         "CAD meshing": "mesh_surface volume layers",
         "Selection": "off faces pick_edges clear_selection",
     },
+    "Solve": {
+        "Problem": "new_problem problem",
+        "Setup": "add_material assign_section add_condition",
+        "Check": "preflight",
+        "Solver case": "export_case import_case",
+        "Runs": "runs studies",
+    },
     "Tools": {
-        "Documents": "open series save save_project open_project close",
+        "Documents": "start_page open series save save_project open_project close",
         "Automation": "run macro pipeline graph assistant studies",
-        "Workspace": "documents tree console plots clip quality_dock measure calculator style runs local_edit",
+        "Workspace": "documents tree problem console plots clip quality_dock measure calculator style runs local_edit",
     },
 }
 
@@ -80,6 +87,14 @@ _SYMBOLS = {
     "macro": "save",
     "save_project": "project",
     "open_project": "open",
+    "start_page": "start",
+    "new_problem": "problem",
+    "add_material": "volume",
+    "assign_section": "layers",
+    "add_condition": "probe",
+    "preflight": "auto",
+    "export_case": "export",
+    "import_case": "import",
 }
 
 

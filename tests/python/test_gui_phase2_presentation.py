@@ -174,7 +174,7 @@ def test_19_2_4_rendering_polish_and_main_window_wiring(qtbot):
     qtbot.addWidget(win)
 
     assert "style" in win.commands
-    assert win.ribbon.tabs.count() == 5
+    assert win.ribbon.tabs.count() == 6
 
     for preset in ("clay", "cad_crease", "metallic", "default"):
         assert win.presentation_dock.set_shading(preset) == preset

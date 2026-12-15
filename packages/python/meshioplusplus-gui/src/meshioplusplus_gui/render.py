@@ -134,6 +134,8 @@ class Scene:
 
     def __init__(self, session: Session, renderer: Optional[vtkRenderer] = None):
         self.session = session
+        #: Draw only this document (a split-view pane), or every visible one.
+        self.document_filter: Optional[str] = None
         self.renderer = renderer or vtkRenderer()
         self.renderer.SetBackground(0.12, 0.13, 0.15)
         self.renderer.SetBackground2(0.32, 0.34, 0.38)
@@ -206,7 +208,7 @@ class Scene:
 
     def on_event(self, event: str, name: Optional[str]) -> None:
         """Session listener; call it on the rendering thread."""
-        if event in ("progress", "result", "probe"):
+        if event in ("progress", "result", "probe", "problem"):
             return  # nothing drawn changes
         if event == "changed" and name in self._entries:
             self._entries[name].grid = None
@@ -214,6 +216,15 @@ class Scene:
         self.sync()
         if first and self._entries:
             self.reset_camera()
+
+    def shows(self, doc: Document) -> bool:
+        """Whether ``doc`` is drawn: visible, and the pane's document if set."""
+        return doc.view.visible and self.document_filter in (None, doc.name)
+
+    def set_document_filter(self, name: Optional[str]) -> None:
+        """Draw only document ``name`` (``None`` draws every visible one)."""
+        self.document_filter = name
+        self.sync()
 
     def reset_camera(self) -> None:
         """Fit everything in view from an isometric direction."""
@@ -253,8 +264,9 @@ class Scene:
         else:
             prop.SetRepresentationToSurface()
         prop.SetLineWidth(2.0)
-        entry.actor.SetVisibility(view.visible)
-        entry.edges_actor.SetVisibility(view.visible and entry.edges_grid is not None)
+        shown = self.shows(doc)
+        entry.actor.SetVisibility(shown)
+        entry.edges_actor.SetVisibility(shown and entry.edges_grid is not None)
         self._update_highlight(entry, doc)
         mapper = entry.mapper
         if view.color_by:
@@ -316,7 +328,7 @@ class Scene:
         )
         for actor, grid, mesh, f, e, usable in targets:
             cells = cad.cells_of(mesh, f, e) if usable and mesh is not None else []
-            if len(cells) == 0 or not doc.view.visible:
+            if len(cells) == 0 or not self.shows(doc):
                 actor.VisibilityOff()
                 continue
             surface = vtkDataSetSurfaceFilter()
@@ -361,8 +373,37 @@ class Scene:
             return None if hit is None else (name, hit[0], hit[1])
         return None
 
+    def query(self, x: float, y: float):
+        """Describe the cell under display position ``(x, y)`` and its point
+        nearest the hit (:class:`~.readout.EntityReadout`), or ``None``; the
+        cell is outlined (:meth:`set_hover_cell`) until the next query.
+
+        Works for any mesh, not only CAD models: a boundary drawn for a volume
+        mesh reports the volume cell it came from.
+        """
+        from .readout import describe
+        from .vtk_adapter import PARENT_CELL
+
+        hits = self.pick_elements(x, y)
+        self.set_hover_cell(*(hits[0] if hits else (None, None)))
+        if not hits:
+            return None
+        name, cell = hits[0]
+        entry = self._entries[name]
+        doc = self.session.documents[name]
+        n_cells = sum(len(b) for b in doc.mesh.cells)
+        if entry.grid.GetNumberOfCells() != n_cells:
+            parent = entry.grid.GetCellData().GetArray(PARENT_CELL)
+            if parent is None:
+                return None
+            cell = int(parent.GetTuple1(cell))
+        return describe(doc.mesh, name, cell, self.last_pick_position)
+
     def _update_scalar_bar(self) -> None:
         doc = self.session.document()
+        if self.document_filter is not None:
+            # A split-view pane labels the colours of the document it shows.
+            doc = self.session.documents.get(self.document_filter)
         entry = self._entries.get(doc.name) if doc is not None else None
         cfg = self._scalar_bar_cfg
         if (
@@ -1418,23 +1459,64 @@ class Scene:
         return self._entries[doc.name].grid
 
 
-def screenshot(session: Session, path: str, size=(1200, 900)) -> None:
-    """Render the session off screen to a PNG, without Qt or a display
-    (VTK's offscreen OpenGL, or OSMesa/EGL builds)."""
+def capture_png(
+    window, renderer, path: str, *, scale: int = 1, transparent: bool = False
+) -> None:
+    """Write what ``window`` draws to a PNG.
+
+    ``scale`` multiplies the resolution (the view is rendered in tiles, so a
+    4x capture of a small window stays sharp); ``transparent`` writes an
+    alpha channel with ``renderer``'s background left out. The renderer's
+    background is restored afterwards.
+    """
     from vtkmodules.vtkIOImage import vtkPNGWriter
 
+    scale = int(scale)
+    if not 1 <= scale <= 8:
+        raise ValueError("scale must be between 1 and 8")
+    saved = (renderer.GetGradientBackground(), renderer.GetBackgroundAlpha())
+    alpha_planes = window.GetAlphaBitPlanes()
+    if transparent:
+        window.SetAlphaBitPlanes(1)
+        renderer.GradientBackgroundOff()
+        renderer.SetBackgroundAlpha(0.0)
+    try:
+        window.Render()
+        grab = vtkWindowToImageFilter()
+        grab.SetInput(window)
+        grab.SetScale(scale)
+        if transparent:
+            grab.SetInputBufferTypeToRGBA()
+        grab.ReadFrontBufferOff()
+        grab.Update()
+        writer = vtkPNGWriter()
+        writer.SetFileName(str(path))
+        writer.SetInputConnection(grab.GetOutputPort())
+        writer.Write()
+    finally:
+        renderer.SetGradientBackground(saved[0])
+        renderer.SetBackgroundAlpha(saved[1])
+        window.SetAlphaBitPlanes(alpha_planes)
+        window.Render()
+
+
+def screenshot(
+    session: Session,
+    path: str,
+    size=(1200, 900),
+    *,
+    scale: int = 1,
+    transparent: bool = False,
+) -> None:
+    """Render the session off screen to a PNG, without Qt or a display
+    (VTK's offscreen OpenGL, or OSMesa/EGL builds)."""
     scene = Scene(session)
     window = vtkRenderWindow()
     window.SetOffScreenRendering(1)
     window.AddRenderer(scene.renderer)
     window.SetSize(*size)
     scene.reset_camera()
-    window.Render()
-    grab = vtkWindowToImageFilter()
-    grab.SetInput(window)
-    grab.Update()
-    writer = vtkPNGWriter()
-    writer.SetFileName(str(path))
-    writer.SetInputConnection(grab.GetOutputPort())
-    writer.Write()
-    window.Finalize()
+    try:
+        capture_png(window, scene.renderer, path, scale=scale, transparent=transparent)
+    finally:
+        window.Finalize()

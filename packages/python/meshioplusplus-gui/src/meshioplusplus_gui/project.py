@@ -238,6 +238,7 @@ def save_project(
     cameras: Optional[dict[str, dict[str, Any]]] = None,
     autosave: bool = False,
     archive: bool = False,
+    _record: bool = True,
 ) -> dict[str, Any]:
     """Persist ``session`` as a versioned project directory or portable ``.zip``.
 
@@ -261,6 +262,7 @@ def save_project(
                 cameras=cameras,
                 autosave=False,
                 archive=False,
+                _record=False,
             )
             target.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp_zip = tempfile.mkstemp(
@@ -284,6 +286,10 @@ def save_project(
                 except OSError:
                     pass
                 raise
+            # The archive, not the temporary folder it was staged in, is the project.
+            session.project_path = str(target)
+            if _record:
+                record_recent_project(target, title=manifest["title"])
             return manifest
 
     root, manifest_path = _resolve_manifest_path(target)
@@ -422,7 +428,8 @@ def save_project(
     atomic_write_text(out_path, text)
     if not autosave:
         session.project_path = str(root)
-        record_recent_project(root, title=manifest["title"])
+        if _record:
+            record_recent_project(root, title=manifest["title"])
     return manifest
 
 
@@ -538,13 +545,16 @@ def load_project(
         extract_dir = Path(tempfile.mkdtemp(prefix="mioproj_open_"))
         with zipfile.ZipFile(p, "r") as zf:
             zf.extractall(extract_dir)
-        return load_project(
+        inspection = load_project(
             session,
             extract_dir,
             relinks=relinks,
             use_autosave=use_autosave,
             allow_missing=allow_missing,
         )
+        # Saving again rewrites the archive, not the folder it was unpacked to.
+        session.project_path = str(p)
+        return inspection
 
     root, manifest_path = _resolve_manifest_path(p)
     if use_autosave:

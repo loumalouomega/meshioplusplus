@@ -12,11 +12,22 @@ from __future__ import annotations
 from collections import Counter, deque
 from typing import Optional
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QObject,
+    QRunnable,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDockWidget,
     QFileDialog,
     QFormLayout,
@@ -27,6 +38,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -48,11 +60,26 @@ from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
 from .ribbon import Ribbon
 
-#: How a click picks in the viewport.
-PICK_MODES = ("off", "faces", "edges")
+#: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
+#: read-out of the cell and point under the cursor.
+PICK_MODES = ("off", "faces", "edges", "query")
+
+#: Minutes between autosaves of an open project folder (0 turns them off).
+AUTOSAVE_MINUTES = 5
+
+#: Recent mesh files kept for *File → Open recent*.
+_RECENT_FILES = 12
 
 #: Longest repr of an operation's non-mesh result echoed in the console.
 _RESULT_ECHO = 2000
+
+#: File dialog filters for projects: a portable archive or a project folder's
+#: manifest (``save_project`` makes the folder when the name has no suffix).
+_PROJECT_FILTERS = (
+    "Project archive (*.zip)",
+    "Project folder manifest (*.mioproj.json *.json)",
+    "Any (*)",
+)
 
 
 class _Bridge(QObject):
@@ -77,7 +104,17 @@ class _Job(QRunnable):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, session: Optional[Session] = None):
+    """The desktop window over a :class:`Session`.
+
+    ``persist_workspace`` restores the window's size, dock layout, theme and
+    recent files from the last run and stores them on close (the
+    application does; tests and embedded windows leave the user's settings
+    alone).
+    """
+
+    def __init__(
+        self, session: Optional[Session] = None, *, persist_workspace: bool = False
+    ):
         super().__init__()
         self.setWindowTitle("meshio++")
         self.resize(1400, 900)
@@ -86,7 +123,16 @@ class MainWindow(QMainWindow):
         self.commands = {}
         self.bookmark = None
         self._presentation_saved: Optional[dict] = None
-        self._pending_paths = deque()
+        #: Commands waiting for the running one: ``(code, background, record)``.
+        self._queue = deque()
+        self._then = None
+        self.persist_workspace = persist_workspace
+        self.recent_files: list[str] = []
+        #: Whether the application opens on the start page (a preference).
+        self.start_page_at_launch = True
+        #: Ask before closing with unsaved changes; an off-screen window
+        #: (tests, CI) has nobody to answer.
+        self.confirm_close = QApplication.platformName() not in ("offscreen", "minimal")
         self.session = session or Session()
         self._busy = False
         self._pool = QThreadPool.globalInstance()
@@ -158,7 +204,13 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.model_tree_dock)
         self.model_tree_dock.hide()
 
-        self.problem_dock = ProblemTreeDock(self.session, self)
+        self.problem_dock = ProblemTreeDock(
+            self.session,
+            self,
+            run=self.run_command,
+            scene=self.scene,
+            on_render=self._render_canvas,
+        )
         self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
         self.problem_dock.hide()
 
@@ -224,6 +276,14 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_ribbon()
         self._refresh_panel()
+        self._name_dock_objects()
+        self.session.screenshot_provider = self._capture
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.timeout.connect(self.autosave)
+        if AUTOSAVE_MINUTES > 0:
+            self._autosave_timer.start(AUTOSAVE_MINUTES * 60_000)
+        if persist_workspace:
+            self.restore_workspace()
         self.vtk_widget.Initialize()
         self.statusBar().showMessage(
             "Open or drop a mesh to begin" if not self.session.documents else "Ready"
@@ -287,6 +347,9 @@ class MainWindow(QMainWindow):
         action(file_menu, "open", "&Open...", self._open_dialog, QKeySequence.Open)
         action(file_menu, "series", "Open &series...", self._open_series_dialog)
         action(file_menu, "open_project", "Open &project...", self._open_project_dialog)
+        self.recent_menu = file_menu.addMenu("Open &recent")
+        self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
+        action(file_menu, "start_page", "Start &page...", self.show_start_page)
         action(file_menu, "save", "Save &as...", self._save_dialog, QKeySequence.SaveAs)
         action(file_menu, "save_project", "Save pro&ject...", self._save_project_dialog)
         action(file_menu, "capture", "Save &screenshot...", self._screenshot_dialog)
@@ -404,6 +467,37 @@ class MainWindow(QMainWindow):
             lambda: self._set_view(range=None),
         )
 
+        solve_menu = self.menuBar().addMenu("&Solve")
+        dock = self.problem_dock
+        action(solve_menu, "new_problem", "&New problem...", dock.new_problem_dialog)
+        action(solve_menu, "add_material", "Add &material...", dock.add_material_dialog)
+        action(
+            solve_menu,
+            "assign_section",
+            "Assign &section...",
+            dock.assign_section_dialog,
+        )
+        action(
+            solve_menu,
+            "add_condition",
+            "Add &condition...",
+            lambda: dock.add_condition_dialog(),
+        )
+        action(solve_menu, "preflight", "&Preflight check", self._preflight)
+        solve_menu.addSeparator()
+        action(
+            solve_menu,
+            "export_case",
+            "&Export solver case...",
+            self._export_case_dialog,
+        )
+        action(
+            solve_menu,
+            "import_case",
+            "&Import solver case...",
+            self._import_case_dialog,
+        )
+
         self.macro_menu = self.menuBar().addMenu("&Macros")
         self.macro_menu.aboutToShow.connect(self._fill_macro_menu)
 
@@ -419,9 +513,10 @@ class MainWindow(QMainWindow):
             act.setCheckable(True)
             act.setChecked(mode == "off")
             act.setToolTip(
-                "click selects; shift-click adds, ctrl-click removes"
-                if mode != "off"
-                else "click rotates the view"
+                {
+                    "off": "click rotates the view",
+                    "query": "click reads the cell and point under the cursor",
+                }.get(mode, "click selects; shift-click adds, ctrl-click removes")
             )
             act.triggered.connect(lambda _=False, m=mode: self.set_pick_mode(m))
             group.addAction(act)
@@ -510,6 +605,7 @@ class MainWindow(QMainWindow):
             ("assistant", self.assistant_dock),
             ("studies", self.study_report_dock),
             ("local_edit", self.mesh_edit_dock),
+            ("problem", self.problem_dock),
         ):
             actions[key] = dock.toggleViewAction()
         for key, label in {
@@ -536,6 +632,7 @@ class MainWindow(QMainWindow):
             "off": "Rotate",
             "faces": "Faces",
             "pick_edges": "Edges",
+            "query": "Query",
             "clear_selection": "Clear",
             "clear_probes": "Clear",
             "range": "Set range",
@@ -552,6 +649,15 @@ class MainWindow(QMainWindow):
             "assistant": "Assistant",
             "studies": "Studies",
             "local_edit": "Local edit",
+            "problem": "Problem",
+            "start_page": "Start",
+            "new_problem": "New",
+            "add_material": "Material",
+            "assign_section": "Section",
+            "add_condition": "Condition",
+            "preflight": "Preflight",
+            "export_case": "Export",
+            "import_case": "Import",
             "undo": "Undo",
             "redo": "Redo",
             "surface": "Surface",
@@ -597,6 +703,7 @@ class MainWindow(QMainWindow):
             "assistant",
             "studies",
             "local_edit",
+            "problem",
             "console",
             "plots",
         ):
@@ -615,6 +722,10 @@ class MainWindow(QMainWindow):
             "open",
             "series",
             "open_project",
+            "start_page",
+            "problem",
+            "new_problem",
+            "import_case",
             "quit",
             "run",
             "macro",
@@ -692,6 +803,7 @@ class MainWindow(QMainWindow):
             else (0.0, 0.0, 0.0) if theme == "high_contrast" else (0.112, 0.12, 0.137)
         )
         self.scene.renderer.SetBackground(*bg)
+        self.viewport_grid.set_background(bg)
         self._render()
 
     def cycle_theme(self) -> None:
@@ -700,31 +812,19 @@ class MainWindow(QMainWindow):
 
     def set_presentation_mode(self, on: bool) -> None:
         """Hide docks and ribbon for uncluttered presentation viewing, or restore them."""
+        docks = self.findChildren(QDockWidget)
         if on:
-            self._presentation_saved = {
-                "documents": self.documents_dock.isVisible(),
-                "tree": self.model_tree_dock.isVisible(),
-                "console": self.console_dock.isVisible(),
-                "plots": self.plot_dock.isVisible(),
-            }
-            for dock in (
-                self.documents_dock,
-                self.model_tree_dock,
-                self.console_dock,
-                self.plot_dock,
-            ):
+            if self._presentation_saved is None:
+                self._presentation_saved = {dock: dock.isVisible() for dock in docks}
+            for dock in docks:
                 dock.hide()
             self.ribbon._collapse(True)
         elif self._presentation_saved is not None:
-            for key, dock in (
-                ("documents", self.documents_dock),
-                ("tree", self.model_tree_dock),
-                ("console", self.console_dock),
-                ("plots", self.plot_dock),
-            ):
-                dock.setVisible(self._presentation_saved.get(key, False))
+            for dock, visible in self._presentation_saved.items():
+                dock.setVisible(visible)
             self.ribbon._collapse(False)
             self._presentation_saved = None
+        self.commands["presentation"].setChecked(bool(on))
 
     def store_named_camera(self, name: str) -> None:
         """Persist the active camera under ``name`` in the session."""
@@ -739,14 +839,95 @@ class MainWindow(QMainWindow):
         self._render()
 
     def _save_project_dialog(self):
-        path = QFileDialog.getExistingDirectory(self, "Save project folder")
-        if path:
-            self.run_command(call_text("session", "save_project", path), True)
+        path, chosen = QFileDialog.getSaveFileName(
+            self,
+            "Save project",
+            self.session.project_path or "",
+            ";;".join(_PROJECT_FILTERS),
+        )
+        if not path:
+            return
+        if chosen == _PROJECT_FILTERS[0] and not path.endswith(".zip"):
+            path += ".zip"
+        self.run_command(call_text("session", "save_project", path), True)
 
     def _open_project_dialog(self):
-        path = QFileDialog.getExistingDirectory(self, "Open project folder")
+        path, chosen = QFileDialog.getOpenFileName(
+            self,
+            "Open project (an archive, or the manifest inside a project folder)",
+            "",
+            ";;".join(_PROJECT_FILTERS),
+        )
         if path:
-            self.run_command(call_text("session", "open_project", path), True)
+            self.open_project(path)
+
+    def open_project(self, path: str) -> None:
+        """Open a project folder, manifest or ``.zip``, asking first about a
+        newer autosave and about files that moved or changed."""
+        try:
+            inspection = self.session.inspect_project(path)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "Open project", f"{path}\n\n{exc}")
+            return
+        kwargs = {}
+        if inspection.has_autosave and self._ask(
+            "Recover autosave",
+            f"{inspection.title!r} has an autosave newer than its last save. "
+            "Open the autosave instead?",
+        ):
+            kwargs["use_autosave"] = True
+        if inspection.missing:
+            from .start_page import MissingFileResolverDialog
+
+            dialog = MissingFileResolverDialog(inspection.missing, self)
+            if not dialog.exec():
+                return
+            if dialog.relinks:
+                kwargs["relinks"] = dict(dialog.relinks)
+        self.run_command(call_text("session", "open_project", path, **kwargs), True)
+
+    def _ask(self, title: str, text: str) -> bool:
+        return (
+            QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No)
+            == QMessageBox.Yes
+        )
+
+    def _fill_recent_menu(self):
+        from ..project import recent_projects
+
+        self.recent_menu.clear()
+        projects = recent_projects()
+        if projects:
+            self.recent_menu.addSection("Projects")
+        for item in projects:
+            act = self.recent_menu.addAction(item.get("title") or item["path"])
+            act.setToolTip(item["path"])
+            act.triggered.connect(lambda _=False, p=item["path"]: self.open_project(p))
+        if self.recent_files:
+            self.recent_menu.addSection("Meshes")
+        for path in self.recent_files:
+            from pathlib import Path
+
+            act = self.recent_menu.addAction(Path(path).name)
+            act.setToolTip(path)
+            act.triggered.connect(lambda _=False, p=path: self._open_paths([p]))
+        if not projects and not self.recent_files:
+            self.recent_menu.addAction("Nothing opened yet").setEnabled(False)
+
+    def show_start_page(self) -> None:
+        """Recent projects and the ways in: open a mesh, a series or a project."""
+        from .start_page import StartPageDialog
+
+        dialog = StartPageDialog(self)
+        dialog.show_at_startup.setChecked(self.start_page_at_launch)
+        dialog.show_at_startup.toggled.connect(
+            lambda on: setattr(self, "start_page_at_launch", on)
+        )
+        dialog.open_mesh_requested.connect(self._open_dialog)
+        dialog.open_series_requested.connect(self._open_series_dialog)
+        dialog.open_project_requested.connect(self._open_project_dialog)
+        if dialog.exec() and dialog.selected_project:
+            self.open_project(dialog.selected_project)
 
     def _orient(self, direction):
         renderer = self.scene.renderer
@@ -785,6 +966,10 @@ class MainWindow(QMainWindow):
         self._render()
 
     def _build_status(self):
+        self.readout = QLabel()
+        self.readout.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.readout.setAccessibleName("Cell and point under the cursor")
+        self.statusBar().addWidget(self.readout, 1)
         self.stats = QLabel()
         self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
@@ -809,6 +994,9 @@ class MainWindow(QMainWindow):
             return
         interactor = self.vtk_widget
         x, y = interactor.GetEventPosition()
+        if self.pick_mode == "query":
+            self.query_at(x, y)
+            return
         mode = "add" if interactor.GetShiftKey() else "replace"
         if interactor.GetControlKey():
             mode = "remove"
@@ -829,6 +1017,22 @@ class MainWindow(QMainWindow):
         )
         return hit
 
+    def query_at(self, x, y):
+        """Read the cell and point at display ``(x, y)`` into the status bar
+        and outline the cell; returns the :class:`~.readout.EntityReadout`."""
+        hit = self.scene.query(x, y)
+        if hit is None:
+            self.readout.setText("Nothing under the cursor")
+            self.readout.setToolTip("")
+        else:
+            self.readout.setText(hit.summary())
+            values = {**hit.point_values, **hit.cell_values}
+            self.readout.setToolTip(
+                "\n".join(f"{k} = {v}" for k, v in values.items()) or hit.summary()
+            )
+        self._render()
+        return hit
+
     def _fill_macro_menu(self):
         self.macro_menu.clear()
         for name, path in find_macros().items():
@@ -845,15 +1049,21 @@ class MainWindow(QMainWindow):
 
     # -- commands -----------------------------------------------------------------
     def run_command(
-        self, code: str, background: bool = False, record: bool = True
+        self, code: str, background: bool = False, record: bool = True, then=None
     ) -> None:
         """Run one line of Python in the session namespace and log it.
 
         ``background`` runs it on a worker thread (operations, reads, macros);
-        view changes run inline so the controls answer at once.
+        view changes run inline so the controls answer at once. A command
+        given while another runs waits in a queue. ``then`` is called with no
+        arguments once the command has succeeded.
         """
         if self._busy:
-            self.statusBar().showMessage("Busy: wait for the running command", 3000)
+            self._queue.append((code, background, record, then))
+            self.statusBar().showMessage(
+                f"Queued behind the running command ({len(self._queue)} waiting)",
+                3000,
+            )
             return
         if record:
             self.console.echo(code)
@@ -862,7 +1072,11 @@ class MainWindow(QMainWindow):
                 self.session.execute(code, record=record)
             except Exception as exc:
                 self._report(code, exc)
+            else:
+                if then is not None:
+                    then()
             return
+        self._then = then
         self._busy = True
         self.menuBar().setEnabled(False)
         self.console.setEnabled(False)
@@ -883,9 +1097,17 @@ class MainWindow(QMainWindow):
         self.progress_bar.hide()
         self.cancel_button.hide()
         self.statusBar().showMessage("Ready" if exc is None else "Failed", 3000)
+        then, self._then = self._then, None
+        if exc is None and then is not None:
+            then()
         if exc is not None:
+            # What waited may depend on what failed: drop it, and say so.
+            dropped = len(self._queue)
+            self._queue.clear()
+            if dropped:
+                exc = type(exc)(f"{exc}\n\n{dropped} queued command(s) were not run.")
             self._report(code, exc)
-        self._open_next()
+        self._run_next()
 
     def _report(self, code, exc):
         QMessageBox.critical(
@@ -915,6 +1137,10 @@ class MainWindow(QMainWindow):
             self.console_dock.show()
             self.console.echo(f"-> {text}")
             return
+        if event == "added" and name in self.session.documents:
+            source = self.session.documents[name].source
+            if source and self.session.documents[name].series is None:
+                self._remember_file(source)
         self.scene.on_event(event, name)
         self._refresh_panel()
         if event in ("probe", "changed", "active", "added", "removed"):
@@ -935,6 +1161,13 @@ class MainWindow(QMainWindow):
         if self._busy:
             return
         self.run_command(call_text("session", "set_step", step), record=final)
+        doc = self.session.document()
+        if doc is not None:
+            for name, other in self.viewport_grid.linked_steps(doc.name):
+                self.run_command(
+                    call_text("session", "set_step", other, document=name),
+                    record=final,
+                )
 
     def _render(self):
         # Rendering a QVTK widget that was never shown has no native window to
@@ -1001,35 +1234,27 @@ class MainWindow(QMainWindow):
         self._open_paths(paths)
 
     def dragEnterEvent(self, event):
-        if (
-            not self._busy
-            and event.mimeData().hasUrls()
-            and all(url.isLocalFile() for url in event.mimeData().urls())
+        if event.mimeData().hasUrls() and all(
+            url.isLocalFile() for url in event.mimeData().urls()
         ):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if not self._busy:
-            self._open_paths(
-                [
-                    url.toLocalFile()
-                    for url in event.mimeData().urls()
-                    if url.isLocalFile()
-                ]
-            )
-            event.acceptProposedAction()
+        self._open_paths(
+            [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        )
+        event.acceptProposedAction()
 
     def _open_paths(self, paths):
-        if not self._busy:
-            self._pending_paths.extend(paths)
-            self._open_next()
+        # Each read owns the worker until it finishes; the rest wait in the queue.
+        for path in paths:
+            self.run_command(call_text("session", "open", path), True)
 
-    def _open_next(self):
-        # Each read owns the worker until its completion signal is delivered.
-        if self._pending_paths:
-            self.run_command(
-                call_text("session", "open", self._pending_paths.popleft()), True
-            )
+    def _run_next(self):
+        # Inline commands finish at once; a background one stops the loop
+        # until its completion signal runs the rest.
+        while self._queue and not self._busy:
+            self.run_command(*self._queue.popleft())
 
     def _save_dialog(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save mesh")
@@ -1037,20 +1262,48 @@ class MainWindow(QMainWindow):
             self.run_command(call_text("session", "save", path), True)
 
     def _screenshot_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Save screenshot")
+        form = QFormLayout(dialog)
+        scale = QSpinBox()
+        scale.setRange(1, 8)
+        scale.setSuffix("x")
+        scale.setToolTip("Multiplies the window's resolution")
+        transparent = QCheckBox("Transparent background")
+        form.addRow("Resolution", scale)
+        form.addRow("", transparent)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if not dialog.exec():
+            return
         path, _ = QFileDialog.getSaveFileName(
             self, "Save screenshot", filter="PNG (*.png)"
         )
         if path:
-            from vtkmodules.vtkIOImage import vtkPNGWriter
-            from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
+            if not path.lower().endswith(".png"):
+                path += ".png"
+            options = {}
+            if scale.value() != 1:
+                options["scale"] = scale.value()
+            if transparent.isChecked():
+                options["transparent"] = True
+            # Inline: the capture draws with the window's OpenGL context.
+            self.run_command(call_text("session", "screenshot", path, **options))
 
-            grab = vtkWindowToImageFilter()
-            grab.SetInput(self.vtk_widget.GetRenderWindow())
-            grab.Update()
-            writer = vtkPNGWriter()
-            writer.SetFileName(path)
-            writer.SetInputConnection(grab.GetOutputPort())
-            writer.Write()
+    def _capture(self, path, *, scale=1, transparent=False):
+        from ..render import capture_png
+
+        if not self.vtk_widget.isVisible():
+            raise RuntimeError("the viewport is not shown, so it cannot be captured")
+        capture_png(
+            self.vtk_widget.GetRenderWindow(),
+            self.scene.renderer,
+            path,
+            scale=scale,
+            transparent=transparent,
+        )
 
     def _operation_dialog(self, initial=None):
         dialog = OperationDialog(self, initial=initial)
@@ -1129,6 +1382,41 @@ class MainWindow(QMainWindow):
         if path:
             self.session.save_macro(path)
 
+    def _preflight(self):
+        self.problem_dock.show()
+        self.problem_dock.raise_()
+        self.problem_dock.run_preflight()
+
+    def _export_case_dialog(self):
+        from .solver_case_dialog import SolverCaseDialog, export_report_text
+
+        dialog = SolverCaseDialog(self.session, self)
+        if dialog.exec() and dialog.command:
+            self.run_command(
+                dialog.command,
+                True,
+                then=lambda: QMessageBox.information(
+                    self,
+                    "Solver case written",
+                    export_report_text(self.session.last_result),
+                ),
+            )
+
+    def _import_case_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import solver case",
+            "",
+            "Solver cases (ProjectParameters.json *.inp);;Kratos (ProjectParameters.json);;"
+            "CalculiX / Abaqus (*.inp);;Any (*)",
+        )
+        if path:
+            self.run_command(
+                call_text("session", "import_case", path),
+                True,
+                then=lambda: (self.problem_dock.show(), self.problem_dock.raise_()),
+            )
+
     def _render_canvas(self):
         self._render()
 
@@ -1139,7 +1427,135 @@ class MainWindow(QMainWindow):
         self.viewport_grid.set_mode(nxt)
         self.statusBar().showMessage(f"Viewport layout: {nxt.replace('_', ' ')}", 3000)
 
+    # -- workspace, recent files and closing -------------------------------------
+    def _name_dock_objects(self):
+        # saveState/restoreState find docks and toolbars by object name.
+        for attr, value in vars(self).items():
+            if isinstance(value, (QDockWidget, QToolBar)) and not value.objectName():
+                value.setObjectName(attr)
+        for bar in self.findChildren(QToolBar):
+            if not bar.objectName():
+                bar.setObjectName(bar.windowTitle().lower().replace(" ", "_"))
+
+    def workspace_state(self) -> dict:
+        """The window's layout, theme and recent files, as stored on close."""
+        return {
+            "theme": self.theme,
+            "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
+            "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
+            "recent_files": list(self.recent_files),
+            "show_start_page": self.start_page_at_launch,
+        }
+
+    def restore_workspace(self, prefs: Optional[dict] = None) -> None:
+        """Apply stored workspace preferences (the user's, by default)."""
+        from .i18n import load_workspace_prefs
+
+        prefs = load_workspace_prefs() if prefs is None else prefs
+        if prefs.get("theme") in THEMES:
+            self.set_theme(prefs["theme"])
+        for key, restore in (
+            ("geometry", self.restoreGeometry),
+            ("window_state", self.restoreState),
+        ):
+            if prefs.get(key):
+                restore(QByteArray.fromBase64(prefs[key].encode("ascii")))
+        self.recent_files = [str(p) for p in prefs.get("recent_files", [])][
+            :_RECENT_FILES
+        ]
+        self.start_page_at_launch = bool(prefs.get("show_start_page", True))
+
+    def save_workspace(self) -> None:
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+
+        prefs = load_workspace_prefs()
+        prefs.update(self.workspace_state())
+        try:
+            save_workspace_prefs(prefs)
+        except OSError as exc:  # a read-only config folder must not block closing
+            self.statusBar().showMessage(f"Workspace not saved: {exc}", 3000)
+
+    def _remember_file(self, path: str) -> None:
+        from pathlib import Path
+
+        path = str(Path(path).resolve())
+        self.recent_files = [path] + [p for p in self.recent_files if p != path]
+        del self.recent_files[_RECENT_FILES:]
+
+    def autosave(self) -> bool:
+        """Write a recovery copy beside an open project folder's manifest when
+        documents have unsaved changes; returns whether it wrote one."""
+        from pathlib import Path
+
+        path = self.session.project_path
+        if (
+            self._busy
+            or not path
+            or not Path(path).is_dir()  # archives are rewritten whole: no autosave
+            or not self.session.modified_documents()
+        ):
+            return False
+        try:
+            self.session.autosave_project(path)
+        except Exception as exc:  # reported, never interrupts the user
+            self.statusBar().showMessage(f"Autosave failed: {exc}", 5000)
+            return False
+        self.statusBar().showMessage("Autosaved", 2000)
+        return True
+
+    def _confirm_discard(self) -> bool:
+        """Ask what to do with unsaved documents; ``False`` keeps the window."""
+        modified = self.session.modified_documents()
+        if not modified or not self.confirm_close:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Unsaved changes")
+        box.setText(
+            f"{len(modified)} document(s) have changes that are not saved: "
+            + ", ".join(modified)
+        )
+        box.setInformativeText("Save them in a project before closing?")
+        box.setStandardButtons(
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel
+        )
+        box.setDefaultButton(QMessageBox.Save)
+        answer = box.exec()
+        if answer == QMessageBox.Cancel:
+            return False
+        if answer == QMessageBox.Discard:
+            return True
+        path, chosen = QFileDialog.getSaveFileName(
+            self,
+            "Save project",
+            self.session.project_path or "",
+            ";;".join(_PROJECT_FILTERS),
+        )
+        if not path:
+            return False
+        if chosen == _PROJECT_FILTERS[0] and not path.endswith(".zip"):
+            path += ".zip"
+        code = call_text("session", "save_project", path)
+        try:
+            self.session.execute(code)
+        except Exception as exc:
+            self._report(code, exc)
+            return False
+        return True
+
     def closeEvent(self, event):
+        if self._busy or not self._confirm_discard():
+            if self._busy:
+                self.statusBar().showMessage(
+                    "A command is running: cancel it or wait before closing", 4000
+                )
+            event.ignore()
+            return
+        self._autosave_timer.stop()
+        if self.persist_workspace:
+            self.save_workspace()
+        self.session.screenshot_provider = None
+        self.viewport_grid.shutdown()
         self.console.shutdown()
         self.axes.EnabledOff()
         self.vtk_widget.Finalize()

@@ -53,7 +53,8 @@ _CHOICE = re.compile(r'``"([A-Za-z0-9_+\-.]+)"``')
 class ParamSpec:
     """One form field.
 
-    ``kind`` is ``"bool"``, ``"int"``, ``"float"``, ``"str"``, ``"choice"`` or
+    ``kind`` is ``"bool"``, ``"int"``, ``"float"``, ``"str"``, ``"choice"``,
+    ``"suggest"`` (text, with ``choices`` offered as suggestions) or
     ``"literal"`` (any Python literal: tuples, lists, ``None``, dicts).
     """
 
@@ -67,7 +68,7 @@ class ParamSpec:
     def parse(self, text: str):
         """Turn a form's text into a value of this parameter's kind."""
         text = text.strip()
-        if self.kind == "str" or self.kind == "choice":
+        if self.kind in ("str", "choice", "suggest"):
             return text
         if text == "":
             if self.required:
