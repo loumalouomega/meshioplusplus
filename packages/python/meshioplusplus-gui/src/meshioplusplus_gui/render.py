@@ -28,11 +28,56 @@ from vtkmodules.vtkRenderingCore import (
     vtkWindowToImageFilter,
 )
 
-from meshioplusplus._colormap import COLORMAP_SIZE, colormap_table
+from meshioplusplus._colormap import COLORMAP_SIZE, NAMES, colormap_table
 
 from . import cad
 from .session import Document, Session
 from .vtk_adapter import mesh_to_vtk
+
+#: The GUI's own colour map: the classic blue, cyan, green, yellow, red
+#: rainbow (hue 240 to 0 degrees), the default of a document's view.
+RAINBOW = "rainbow"
+
+#: Every colour map a view can use: the rainbow and meshio++'s named maps.
+COLORMAPS = (RAINBOW, f"{RAINBOW}_r", *NAMES)
+
+#: Viewport background, and the colour of text and edges drawn over it.
+BACKGROUND = (1.0, 1.0, 1.0)
+EDGE_COLOR = (0.0, 0.0, 0.0)
+
+#: Room the colour bar takes at the side (vertical) or bottom (horizontal) of
+#: a view, in pixels; the scene is framed in the rest.
+_BAR_WIDTH = 90
+_BAR_HEIGHT = 56
+_BAR_MARGIN = 12
+
+
+def _rainbow_table() -> bytes:
+    import colorsys
+
+    out = bytearray()
+    for i in range(COLORMAP_SIZE):
+        hue = (2.0 / 3.0) * (1.0 - i / (COLORMAP_SIZE - 1))
+        out += bytes(round(255 * c) for c in colorsys.hsv_to_rgb(hue, 1.0, 1.0))
+    return bytes(out)
+
+
+def _colormap_table(name: str) -> bytes:
+    if name in (RAINBOW, f"{RAINBOW}_r"):
+        table = _rainbow_table()
+        if name.endswith("_r"):
+            rows = [table[3 * i : 3 * i + 3] for i in range(COLORMAP_SIZE)]
+            table = b"".join(reversed(rows))
+        return table
+    return colormap_table(name)
+
+
+def text_color_for(background) -> tuple[float, float, float]:
+    """Black on a light background, white on a dark one."""
+    r, g, b = background[:3]
+    return (
+        (0.0, 0.0, 0.0) if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 else (1.0, 1.0, 1.0)
+    )
 
 
 def lookup_table(
@@ -43,8 +88,8 @@ def lookup_table(
     below_color: Optional[tuple[float, float, float]] = None,
     above_color: Optional[tuple[float, float, float]] = None,
 ) -> vtkLookupTable:
-    """A VTK lookup table from meshio++'s named colour map."""
-    table = colormap_table(name)
+    """A VTK lookup table from a named colour map (:data:`COLORMAPS`)."""
+    table = _colormap_table(name)
     lut = vtkLookupTable()
     count = int(n_bands) if int(n_bands) >= 2 else COLORMAP_SIZE
     lut.SetNumberOfTableValues(count)
@@ -98,7 +143,7 @@ class _Entry:
         self.kind: Optional[str] = None
         self.mesh = None  # the mesh ``grid`` was built from
         self.edges_actor, edges_mapper = _actor()
-        self.edges_actor.GetProperty().SetColor(0.08, 0.08, 0.1)
+        self.edges_actor.GetProperty().SetColor(*EDGE_COLOR)
         self.edges_actor.GetProperty().SetLineWidth(2.0)
         edges_mapper.ScalarVisibilityOff()
         self.edges_mesh = None
@@ -138,9 +183,6 @@ class Scene:
         #: Draw only this document (a split-view pane), or every visible one.
         self.document_filter: Optional[str] = None
         self.renderer = renderer or vtkRenderer()
-        self.renderer.SetBackground(0.12, 0.13, 0.15)
-        self.renderer.SetBackground2(0.32, 0.34, 0.38)
-        self.renderer.GradientBackgroundOn()
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetNumberOfLabels(5)
         self.scalar_bar.SetMaximumWidthInPixels(90)
@@ -155,6 +197,11 @@ class Scene:
             text.ShadowOff()
         self.scalar_bar.VisibilityOff()
         self.renderer.AddViewProp(self.scalar_bar)
+        self.set_background(BACKGROUND)
+        #: Fraction of the view's width (vertical bar) or height (horizontal
+        #: bar) the colour bar takes; the scene is framed in the rest.
+        self.bar_reserve = 0.0
+        self.renderer.AddObserver("StartEvent", self._layout_scalar_bar)
         self._entries: dict[str, _Entry] = {}
         self._hover_actor = _Entry._highlight_actor()
         self._hover_actor.GetProperty().SetColor(0.2, 0.9, 1.0)
@@ -227,6 +274,78 @@ class Scene:
         self.document_filter = name
         self.sync()
 
+    def set_background(self, rgb) -> None:
+        """Draw on plain ``rgb``, with the colour bar's text in a colour that
+        reads on it."""
+        self.renderer.GradientBackgroundOff()
+        self.renderer.SetBackground(*rgb[:3])
+        ink = text_color_for(rgb)
+        for text in (
+            self.scalar_bar.GetTitleTextProperty(),
+            self.scalar_bar.GetLabelTextProperty(),
+        ):
+            text.SetColor(*ink)
+
+    def _layout_scalar_bar(self, *_args) -> None:
+        """Keep the colour bar in a strip of fixed pixel size at the edge of the
+        view and centre the scene in the rest (camera window centre), so the
+        bar never covers the model however narrow the view is."""
+        width, height = self.renderer.GetSize()
+        window = self.renderer.GetRenderWindow()
+        if width <= 0 or height <= 0:
+            return
+        if window is not None and tuple(window.GetTileScale()) != (1, 1):
+            return  # a magnified capture renders tiles of the same view
+        bar = self.scalar_bar
+        shift = (0.0, 0.0)
+        reserve = 0.0
+        if bar.GetVisibility():
+            if bar.GetOrientation() == 1:  # vertical, at the right
+                reserve = min(0.45, (_BAR_WIDTH + _BAR_MARGIN) / width)
+                bar.SetMaximumWidthInPixels(_BAR_WIDTH)
+                bar.SetMaximumHeightInPixels(100000)
+                bar.SetPosition(1.0 - reserve, 0.1)
+                bar.SetPosition2(_BAR_WIDTH / width, 0.8)
+                shift = (reserve, 0.0)
+            else:  # horizontal, at the bottom
+                reserve = min(0.45, (_BAR_HEIGHT + _BAR_MARGIN) / height)
+                bar.SetMaximumWidthInPixels(100000)
+                bar.SetMaximumHeightInPixels(_BAR_HEIGHT)
+                bar.SetPosition(0.1, _BAR_MARGIN / 2 / height)
+                bar.SetPosition2(0.8, _BAR_HEIGHT / height)
+                shift = (0.0, -reserve)
+        self.bar_reserve = reserve
+        camera = self.renderer.GetActiveCamera()
+        current = camera.GetWindowCenter()
+        if abs(current[0] - shift[0]) > 1e-6 or abs(current[1] - shift[1]) > 1e-6:
+            camera.SetWindowCenter(*shift)
+
+    def fit_camera(self, *bounds) -> None:
+        """``ResetCamera`` (to ``bounds``, or everything visible), keeping the
+        view direction, then step back just enough that the scene fits beside
+        the colour bar."""
+        self.renderer.ResetCamera(*bounds)
+        self._layout_scalar_bar()
+        reserve = self.bar_reserve
+        width, height = self.renderer.GetSize()
+        if reserve <= 0.0 or width <= 0 or height <= 0:
+            return
+        # The fitted scene spans the whole height, or the whole width of a
+        # view narrower than tall; it must now fit the part the bar leaves.
+        if self.scalar_bar.GetOrientation() == 1:
+            span = min(1.0, height / width)
+        else:
+            span = min(1.0, width / height)
+        factor = span / (1.0 - reserve)
+        if factor <= 1.0:
+            return
+        camera = self.renderer.GetActiveCamera()
+        if camera.GetParallelProjection():
+            camera.SetParallelScale(camera.GetParallelScale() * factor)
+        else:
+            camera.Dolly(1.0 / factor)
+        self.renderer.ResetCameraClippingRange()
+
     def reset_camera(self) -> None:
         """Fit everything in view from an isometric direction."""
         camera = self.renderer.GetActiveCamera()
@@ -236,7 +355,7 @@ class Scene:
         camera.Azimuth(35.0)
         camera.Elevation(25.0)
         camera.OrthogonalizeViewUp()
-        self.renderer.ResetCamera()
+        self.fit_camera()
 
     def _update(self, entry: _Entry, doc: Document, rebuild: bool) -> None:
         if rebuild:
@@ -253,7 +372,7 @@ class Scene:
         view = doc.view
         prop = entry.actor.GetProperty()
         prop.SetEdgeVisibility(view.show_edges)
-        prop.SetEdgeColor(0.1, 0.1, 0.1)
+        prop.SetEdgeColor(*(view.edge_color or EDGE_COLOR))
         prop.SetColor(0.28, 0.61, 0.95)
         prop.SetOpacity(view.opacity)
         prop.SetPointSize(4)
@@ -498,7 +617,7 @@ class Scene:
 
     def fit_visible(self) -> None:
         """Frame all currently visible actors without changing view direction."""
-        self.renderer.ResetCamera()
+        self.fit_camera()
 
     def fit_selection(self, name: Optional[str] = None) -> bool:
         """Frame the selected CAD entities or active document bounds."""
@@ -510,10 +629,10 @@ class Scene:
             return False
         if entry.highlight.GetVisibility():
             bounds = entry.highlight.GetBounds()
-            self.renderer.ResetCamera(bounds)
+            self.fit_camera(bounds)
             return True
         if entry.actor.GetVisibility():
-            self.renderer.ResetCamera(entry.actor.GetBounds())
+            self.fit_camera(entry.actor.GetBounds())
             return True
         return False
 
@@ -910,7 +1029,7 @@ class Scene:
         self,
         cell_indices,
         *,
-        color: tuple[float, float, float] = (1.0, 0.25, 0.2),
+        color: tuple[float, float, float] = (1.0, 0.0, 1.0),
         document: Optional[str] = None,
     ) -> int:
         """Highlight arbitrary global cell IDs without mutating the document mesh."""
@@ -984,7 +1103,7 @@ class Scene:
         arr = np.vstack(picked_pts)
         lo, hi = arr.min(axis=0), arr.max(axis=0)
         pad = max(float(np.linalg.norm(hi - lo)) * 0.25, 1e-3)
-        self.renderer.ResetCamera(
+        self.fit_camera(
             float(lo[0] - pad),
             float(hi[0] + pad),
             float(lo[1] - pad),
@@ -1021,7 +1140,7 @@ class Scene:
             actor = vtkActor()
             actor.SetMapper(mapper)
             actor.PickableOff()
-            actor.GetProperty().SetColor(1.0, 0.85, 0.2)
+            actor.GetProperty().SetColor(0.95, 0.45, 0.0)
             actor.GetProperty().SetLineWidth(2.5)
             self.renderer.AddActor(actor)
             self._measurement_actors.append(actor)
@@ -1037,7 +1156,7 @@ class Scene:
             caption.BorderOff()
             caption.LeaderOn()
             caption.GetCaptionTextProperty().SetFontSize(13)
-            caption.GetCaptionTextProperty().SetColor(1.0, 0.92, 0.4)
+            caption.GetCaptionTextProperty().SetColor(0.9, 0.4, 0.0)
             self.renderer.AddViewProp(caption)
             self._measurement_actors.append(caption)
         return len(self._measurement_actors)

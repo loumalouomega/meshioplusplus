@@ -48,10 +48,8 @@ from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 
-from meshioplusplus._colormap import NAMES as COLORMAPS
-
 from ..operations import command_spec
-from ..render import Scene
+from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
 from .appearance import THEMES, style_window
 from .console import Console
@@ -145,8 +143,6 @@ class MainWindow(QMainWindow):
         self.vtk_widget = QVTKRenderWindowInteractor(self)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.scene = Scene(self.session)
-        self.scene.renderer.GradientBackgroundOff()
-        self.scene.renderer.SetBackground(0.112, 0.12, 0.137)
         window = self.vtk_widget.GetRenderWindow()
         window.AddRenderer(self.scene.renderer)
         self.style = vtkInteractorStyleTrackballCamera()
@@ -156,7 +152,9 @@ class MainWindow(QMainWindow):
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
         self.axes = vtkOrientationMarkerWidget()
-        self.axes.SetOrientationMarker(vtkAxesActor())
+        self._axes_actor = vtkAxesActor()
+        self._color_axes_labels(BACKGROUND)
+        self.axes.SetOrientationMarker(self._axes_actor)
         self.axes.SetInteractor(window.GetInteractor())
         self.axes.SetViewport(0, 0, 0.16, 0.16)
         self.axes.EnabledOn()
@@ -817,14 +815,24 @@ class MainWindow(QMainWindow):
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
         self.theme = theme
-        bg = (
-            (0.94, 0.95, 0.97)
-            if theme == "light"
-            else (0.0, 0.0, 0.0) if theme == "high_contrast" else (0.112, 0.12, 0.137)
-        )
-        self.scene.renderer.SetBackground(*bg)
+        # The viewport stays plain white (the model reads best on it), except
+        # in high contrast, which draws on black.
+        bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
+        self.scene.set_background(bg)
         self.viewport_grid.set_background(bg)
+        self._color_axes_labels(bg)
         self._render()
+
+    def _color_axes_labels(self, background) -> None:
+        ink = text_color_for(background)
+        for caption in (
+            self._axes_actor.GetXAxisCaptionActor2D(),
+            self._axes_actor.GetYAxisCaptionActor2D(),
+            self._axes_actor.GetZAxisCaptionActor2D(),
+        ):
+            text = caption.GetCaptionTextProperty()
+            text.SetColor(*ink)
+            text.ShadowOff()
 
     def cycle_theme(self) -> None:
         nxt = THEMES[(THEMES.index(self.theme) + 1) % len(THEMES)]
@@ -955,7 +963,7 @@ class MainWindow(QMainWindow):
         camera.SetFocalPoint(0, 0, 0)
         camera.SetPosition(*direction)
         camera.SetViewUp(*((0, 0, -1) if direction[1] else (0, 1, 0)))
-        renderer.ResetCamera()
+        self.scene.fit_camera()
         self._render()
 
     def _toggle_axes(self, on):
@@ -967,7 +975,7 @@ class MainWindow(QMainWindow):
     def _projection(self, on):
         camera = self.scene.renderer.GetActiveCamera()
         camera.SetParallelProjection(on)
-        self.scene.renderer.ResetCamera()
+        self.scene.fit_camera()
         self._render()
 
     def _store_camera(self):

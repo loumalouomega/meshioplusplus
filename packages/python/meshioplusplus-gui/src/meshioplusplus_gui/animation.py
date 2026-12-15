@@ -100,7 +100,7 @@ def export_modal_frames(
     amplitude: float = 1.0,
     size: tuple[int, int] = (640, 480),
     color_by: Optional[str] = None,
-    cmap: str = "viridis",
+    cmap: str = "rainbow",
 ) -> list[Path]:
     """Render ``n_frames`` harmonic phase PNGs across ``[0, 2*pi)`` off-screen."""
     from vtkmodules.vtkRenderingCore import vtkRenderWindow

@@ -46,15 +46,13 @@ class ViewState:
     color_by: Optional[str] = None
     kind: str = "volume"  # "volume" or "surface"
     show_edges: bool = False
-    cmap: str = "viridis"
+    cmap: str = "rainbow"
     visible: bool = True
     range: Optional[tuple] = None  # fixed colour range (lo, hi); None fits the data
     representation: str = "surface"
     opacity: float = 1.0
     color: Optional[tuple] = None  # RGB override (0..1); None uses default blue
-    edge_color: Optional[tuple] = (
-        None  # RGB override (0..1); None uses default charcoal
-    )
+    edge_color: Optional[tuple] = None  # RGB override (0..1); None draws edges black
     locked: bool = False
 
 

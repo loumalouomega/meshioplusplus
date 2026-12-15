@@ -352,7 +352,7 @@ class SelectionSetsDock(QDockWidget):
                 self.status.setText(f"{name}: {exc}")
                 return 0
             count = self.scene.highlight_cells(
-                cells, color=(1.0, 0.8, 0.1), document=sel.document
+                cells, color=(1.0, 0.0, 1.0), document=sel.document
             )
             self.status.setText(f"{name}: {len(cells)} cell(s) on {sel.document}")
         if self._on_render is not None:

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..render import Scene
+from ..render import BACKGROUND, Scene
 from ..session import Session
 from ..viewports import ViewportLayout
 
@@ -27,7 +27,7 @@ from ..viewports import ViewportLayout
 ALL_DOCUMENTS = "(all visible)"
 
 #: Background of the panes a split view adds, until the window sets its theme.
-_PANE_BACKGROUND = (0.112, 0.12, 0.137)
+_PANE_BACKGROUND = BACKGROUND
 
 
 def _vtk_canvas(parent: QWidget) -> QWidget:
@@ -71,8 +71,7 @@ class ViewportPaneWidget(QWidget):
         if self.owns_canvas:
             canvas = _vtk_canvas(self)
             scene = Scene(session)
-            scene.renderer.GradientBackgroundOff()
-            scene.renderer.SetBackground(*background)
+            scene.set_background(background)
             canvas.GetRenderWindow().AddRenderer(scene.renderer)
             canvas.Initialize()
         self.scene = scene if scene is not None else Scene(session)
@@ -302,7 +301,7 @@ class ViewportGrid(QWidget):
         pane = self.panes.get("pane_1")
         if pane is None:
             return
-        pane.scene.renderer.ResetCamera()
+        pane.scene.fit_camera()
         pane.render()
         self.sync_cameras("pane_1")
 
@@ -311,7 +310,7 @@ class ViewportGrid(QWidget):
         self.background = tuple(rgb)
         for pid, pane in self.panes.items():
             if pid != "pane_1":
-                pane.scene.renderer.SetBackground(*self.background)
+                pane.scene.set_background(self.background)
                 pane.render()
 
     def set_link_camera(self, enabled: bool) -> None:

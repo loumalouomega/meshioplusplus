@@ -147,7 +147,7 @@ class SceneSpec:
 
     name: str
     color_by: Optional[str] = None
-    cmap: str = "viridis"
+    cmap: str = "rainbow"
     range: Optional[tuple[float, float]] = None
     camera: Optional[dict[str, Any]] = None
     size: tuple[int, int] = (800, 600)
