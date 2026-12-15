@@ -1,4 +1,4 @@
-"""The time bar of a series document and the probe plot dock."""
+"""The time bar of a series document and the probe and history plot dock."""
 
 from __future__ import annotations
 
@@ -79,7 +79,11 @@ class TimeBar(QToolBar):
 
 
 class PlotDock(QDockWidget):
-    """The active document's line probes, re-evaluated on its current mesh."""
+    """The active document's line probes, re-evaluated on its current mesh,
+    and its time histories (with a line at the current time)."""
+
+    #: The *CSV* button: the window asks for a path and logs the export.
+    export_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__("Plot", parent)
@@ -88,20 +92,47 @@ class PlotDock(QDockWidget):
 
         self.figure = Figure(figsize=(5, 3), dpi=72, tight_layout=True)
         self.canvas = FigureCanvasQTAgg(self.figure)
+        self.canvas.setMinimumHeight(180)
         self.axes = self.figure.add_subplot(111)
+        self.history_axes = None
         self.axes.tick_params(labelsize=8)
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
+        bar = QToolBar()
+        bar.setIconSize(bar.iconSize() * 0.75)
+        self.csv_button = QToolButton()
+        self.csv_button.setText("CSV...")
+        self.csv_button.setToolTip("Export the plotted curves as CSV")
+        self.csv_button.clicked.connect(self.export_requested)
+        bar.addWidget(self.csv_button)
+        layout.addWidget(bar)
         layout.addWidget(self.canvas)
         self.setWidget(body)
         self.lines = 0
+        self.history_lines = 0
 
     def refresh(self, doc) -> None:
-        ax = self.axes
-        ax.clear()
-        self.lines = 0
         probes = [] if doc is None else doc.probes
+        histories = [] if doc is None else doc.histories
+        self.figure.clear()
+        both = bool(probes) and bool(histories)
+        self.axes = self.figure.add_subplot(2 if both else 1, 1, 1)
+        self.history_axes = (
+            self.figure.add_subplot(2, 1, 2)
+            if both
+            else (self.axes if histories else None)
+        )
+        self.lines = self.history_lines = 0
+        if probes or not histories:
+            self._plot_probes(doc, probes, self.axes)
+        if histories:
+            self._plot_histories(doc, histories, self.history_axes)
+        self.csv_button.setEnabled(bool(probes or histories))
+        self.canvas.draw_idle()
+
+    def _plot_probes(self, doc, probes, ax) -> None:
+        ax.tick_params(labelsize=8)
         for k, spec in enumerate(probes):
             try:
                 arc, values = probe_line(
@@ -124,11 +155,20 @@ class PlotDock(QDockWidget):
                 suffix = " |v|" if vals.ndim > 1 else ""
                 ax.plot(arc, magnitude(vals), label=f"{k + 1}: {name}{suffix}")
                 self.lines += 1
-        ax.tick_params(labelsize=8)
         if self.lines:
             ax.set_xlabel("distance along the line", fontsize=9)
             ax.legend(fontsize=8)
             ax.grid(True, alpha=0.3)
         if doc is not None and doc.series is not None:
             ax.set_title(f"t = {doc.time:g}", fontsize=9)
-        self.canvas.draw_idle()
+
+    def _plot_histories(self, doc, histories, ax) -> None:
+        ax.tick_params(labelsize=8)
+        for curve in histories:
+            ax.plot(curve["times"], curve["values"], marker=".", label=curve["label"])
+            self.history_lines += 1
+        if doc is not None and doc.series is not None:
+            ax.axvline(doc.time, color="0.4", linestyle="--", linewidth=1)
+        ax.set_xlabel("time", fontsize=9)
+        ax.legend(fontsize=8)
+        ax.grid(True, alpha=0.3)

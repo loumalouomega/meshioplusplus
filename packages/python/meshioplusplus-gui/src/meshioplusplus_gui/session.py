@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import threading
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -37,6 +38,11 @@ _MACRO_HEADER = (
 #: Undo depth per document; meshes can be large, so it is bounded.
 UNDO_DEPTH = 8
 
+#: A mesh of at most this many cells opens with its edges drawn; a larger one
+#: opens without (its edges would darken the surface), and *Edges* or
+#: ``session.set_view(show_edges=True)`` draws them anyway.
+EDGES_MAX_CELLS = 20_000
+
 
 @dataclass
 class ViewState:
@@ -45,9 +51,31 @@ class ViewState:
     color_by: Optional[str] = None
     kind: str = "volume"  # "volume" or "surface"
     show_edges: bool = False
-    cmap: str = "viridis"
+    cmap: str = "rainbow"
     visible: bool = True
     range: Optional[tuple] = None  # fixed colour range (lo, hi); None fits the data
+    representation: str = "surface"
+    opacity: float = 1.0
+    color: Optional[tuple] = None  # RGB override (0..1); None uses default blue
+    edge_color: Optional[tuple] = None  # RGB override (0..1); None draws edges black
+    locked: bool = False
+    # Results display (see results_display.py): the component of a vector or
+    # tensor ``color_by`` drawn ("x", "von_mises", ...; None: magnitude), the
+    # point vector field the shape is warped by and its scale, the undeformed
+    # outline, and min/max markers.
+    component: Optional[str] = None
+    warp_field: Optional[str] = None
+    warp_scale: float = 1.0
+    show_undeformed: bool = False
+    show_extrema: bool = False
+    # Model inspection: node or cell ID labels ("nodes", "cells"), shrunk
+    # cells (1.0: off) and a mesh-check overlay ("free_edges",
+    # "non_manifold"). ``color_by="part:<mode>"`` colours by block, cell type,
+    # region or material.
+    labels: Optional[str] = None
+    shrink: float = 1.0
+    mesh_check: Optional[str] = None
+    field_filter: Optional[tuple] = None  # ("iso", *levels) or ("any"|"all", low, high)
 
 
 @dataclass
@@ -59,13 +87,34 @@ class Document:
     source: Optional[str] = None
     view: ViewState = field(default_factory=ViewState)
     undo: list = field(default_factory=list)
+    redo: list = field(default_factory=list)
+    doc_id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    #: Revision DAG with checkpoints, branching and disk spillover (18.1.4).
+    history: Any = None
     #: B-rep faces and edges picked on this document (CAD ids, not cells).
     selection: dict = field(default_factory=lambda: {"faces": set(), "edges": set()})
     #: A transient dataset (``meshioplusplus.TimeSeries``) and its current step.
     series: Any = None
     step: int = 0
+    envelope_info: Optional[dict] = None
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
+    #: Time histories (:meth:`Session.time_history`) drawn in the plot dock.
+    histories: list = field(default_factory=list)
+    #: The mesh as last read or written; ``None`` until the document is saved.
+    saved: Any = field(default=None, repr=False)
+
+    @property
+    def modified(self) -> bool:
+        """Whether the mesh differs from the one last read or written (an
+        edit undone back to that mesh is not a modification)."""
+        return self.mesh is not self.saved
+
+    def __post_init__(self):
+        if self.history is None and self.mesh is not None:
+            from .history import DocumentHistory
+
+            self.history = DocumentHistory(self.mesh, max_memory=UNDO_DEPTH)
 
     @property
     def time(self):
@@ -108,13 +157,84 @@ def call_text(target: str, method: str, /, *args, **kwargs) -> str:
     return f"{target}.{method}({', '.join(parts)})"
 
 
+def _default_edges(doc: "Document") -> None:
+    """Draw the edges of a new document when it is small enough to read them."""
+    doc.view.show_edges = (
+        not hasattr(doc.mesh, "_solid_model")
+        and sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
+    )
+
+
+def _with_component(mesh, field: str, component: str, derived: str):
+    """A shallow copy of ``mesh`` with one more array: ``component`` of
+    ``field`` (one value per entity) as ``derived``."""
+    from . import results_display as rd
+
+    assoc, values = rd.field_values(mesh, field, component)
+    out = mio.Mesh(
+        mesh.points,
+        mesh.cells,
+        point_data=dict(mesh.point_data),
+        cell_data=dict(mesh.cell_data),
+    )
+    _put(out, assoc, derived, values)
+    return out
+
+
+def _bare_copy(mesh, rd):
+    """``mesh``'s points and cells with its ID arrays only (they number the
+    entities of a comparison as in the file)."""
+    return mio.Mesh(
+        mesh.points,
+        mesh.cells,
+        point_data={k: v for k, v in mesh.point_data.items() if k in rd.NODE_ID_KEYS},
+        cell_data={k: v for k, v in mesh.cell_data.items() if k in rd.CELL_ID_KEYS},
+    )
+
+
+def _put(mesh, assoc: str, name: str, values) -> None:
+    """Store per-entity ``values`` as a point array, or split into the cell
+    blocks of a cell array."""
+    if assoc == "point":
+        mesh.point_data[name] = values
+        return
+    sizes = np.cumsum([len(b) for b in mesh.cells])[:-1]
+    mesh.cell_data[name] = list(np.split(np.asarray(values), sizes))
+
+
+def _revalidate_view(doc) -> None:
+    """Drop view settings the document's current mesh no longer supports
+    (after an edit or another time step)."""
+    from . import results_display as rd
+
+    view = doc.view
+    names = doc.field_names()
+    if view.color_by and not rd.is_part(view.color_by) and view.color_by not in names:
+        view.color_by = None
+    if rd.is_part(view.color_by):
+        view.component = None
+    if view.component is not None:
+        options = (
+            rd.component_options(rd.field_components(doc.mesh, view.color_by))
+            if view.color_by
+            else []
+        )
+        if view.component not in options:
+            view.component = None
+    if not view.color_by or rd.is_part(view.color_by):
+        view.field_filter = None
+    if view.warp_field and view.warp_field not in rd.displacement_fields(doc.mesh):
+        view.warp_field = None
+
+
 class Session:
     """Documents plus the namespace their commands run in.
 
     Listeners registered with :meth:`subscribe` are called as
     ``listener(event, name)`` after each change, with ``event`` one of
     ``"added"``, ``"changed"``, ``"removed"``, ``"view"``, ``"active"``,
-    ``"selection"``, ``"probe"``, ``"progress"`` (see :attr:`progress`) and
+    ``"selection"``, ``"probe"``, ``"problem"`` (the problem definition
+    changed), ``"progress"`` (see :attr:`progress`) and
     ``"result"`` (an operation returned something other than a mesh; see
     :attr:`last_result`).
     They run on the thread that executed the command; the window marshals
@@ -134,6 +254,24 @@ class Session:
         self.progress = (-1.0, "")
         #: The last non-mesh result of :meth:`apply` (a report, a number).
         self.last_result = None
+        #: Study metadata and Tier 18 state (all Qt/VTK-free).
+        self.project_id: Optional[str] = None
+        self.project_path: Optional[str] = None
+        self.companions: list = []
+        self.embedded_scripts: dict[str, str] = {}
+        self.scenes_modified = False
+        self.view_presets: dict[str, dict[str, Any]] = {}
+        self.display_groups: dict[str, Any] = {}
+        self.selection_sets: dict[str, Any] = {}
+        self.dimensions: list = []
+        self.cameras: dict[str, dict[str, Any]] = {}
+        self.problem: Any = None
+        self.runs: list = []
+        self._preview: Any = None
+        self._tx_stack: list[dict[str, Any]] = []
+        #: Set by a window: ``provider(path, scale=, transparent=)`` captures
+        #: its view for :meth:`screenshot`.
+        self.screenshot_provider: Optional[Callable[..., None]] = None
         self.namespace = namespace if namespace is not None else {}
         self.namespace.update({"session": self, "mio": mio, "np": np, "mesh": None})
 
@@ -150,6 +288,12 @@ class Session:
     def _emit(self, event: str, name: Optional[str]) -> None:
         if event in ("added", "changed", "removed", "active"):
             self._sync_namespace()
+        if event == "changed" and name in self.documents:
+            if hasattr(self.documents[name].mesh, "_solid_model"):
+                self.documents[name].selection = {"faces": set(), "edges": set()}
+            _revalidate_view(self.documents[name])
+            if self.dimensions:
+                self.validate_dimensions(name)
         for listener in list(self._listeners):
             listener(event, name)
 
@@ -214,6 +358,9 @@ class Session:
     def add(self, mesh, name: str = "mesh", source: Optional[str] = None) -> Document:
         """Add an in-memory mesh as a new, active document."""
         doc = Document(self._unique(name), mesh, source)
+        _default_edges(doc)
+        # A mesh read from a file starts saved; one made in memory does not.
+        doc.saved = mesh if source is not None else None
         self.documents[doc.name] = doc
         self.active = doc.name
         self._emit("added", doc.name)
@@ -221,15 +368,52 @@ class Session:
 
     def open(self, path: str, name: Optional[str] = None, **read_kwargs) -> Document:
         """Read ``path`` with :func:`meshioplusplus.read` into a new document."""
+        if Path(path).suffix.lower() in (".mppcad", ".brep"):
+            return self.open_cad(path, name)
         mesh = mio.read(path, **read_kwargs)
         return self.add(mesh, name or Path(path).stem, source=str(path))
 
     def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
-        mio.write(path, self._require(document).mesh, **write_kwargs)
+        doc = self._require(document)
+        from . import solid
+
+        if solid.model(doc.mesh):
+            if Path(path).suffix.lower() in solid.EXTENSIONS:
+                solid.write(path, doc.mesh)
+                if Path(path).suffix.lower() == ".mppcad":
+                    doc.saved = doc.mesh
+                return
+            mio.write(path, doc.mesh, **write_kwargs)
+            return
+        mio.write(path, doc.mesh, **write_kwargs)
+        doc.saved = doc.mesh
+
+    def modified_documents(self) -> list[str]:
+        """Names of the documents with changes not yet written."""
+        return [name for name, doc in self.documents.items() if doc.modified]
+
+    def screenshot(
+        self,
+        path: str,
+        *,
+        scale: int = 1,
+        transparent: bool = False,
+        size: tuple = (1200, 900),
+    ) -> None:
+        """Write the view to a PNG: the window's own view when one is open,
+        otherwise an off-screen render of ``size`` pixels. ``scale``
+        multiplies the resolution; ``transparent`` leaves the background out."""
+        if self.screenshot_provider is not None:
+            self.screenshot_provider(path, scale=scale, transparent=transparent)
+            return
+        from .render import screenshot
+
+        screenshot(self, path, size, scale=scale, transparent=transparent)
 
     def close(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
+        self.dimensions[:] = [d for d in self.dimensions if d.document != doc.name]
         del self.documents[doc.name]
         if self.active == doc.name:
             self.active = next(reversed(self.documents), None)
@@ -253,12 +437,31 @@ class Session:
         """Replace a document's mesh, keeping the old one for :meth:`undo`."""
         self._replace(self._require(document), mesh)
 
-    def _replace(self, doc: Document, mesh) -> None:
-        doc.undo.append(doc.mesh)
-        del doc.undo[:-UNDO_DEPTH]
+    def _mark_dependents_stale(
+        self, doc: Document, reason: str = "mesh modified"
+    ) -> None:
+        if self.problem is not None:
+            self.problem.stale = True
+            self.problem.stale_reason = reason
+
+    def _replace(
+        self,
+        doc: Document,
+        mesh,
+        *,
+        label: str = "edit",
+        operation: str = "",
+        params: Optional[dict] = None,
+    ) -> None:
+        in_tx = bool(self._tx_stack and self._tx_stack[-1]["document"] == doc.name)
+        if not in_tx:
+            doc.undo.append(doc.mesh)
+            del doc.undo[:-UNDO_DEPTH]
+            doc.redo.clear()
+            if doc.history is not None:
+                doc.history.push(mesh, label=label, operation=operation, params=params)
         doc.mesh = mesh
-        if doc.view.color_by and doc.view.color_by not in doc.field_names():
-            doc.view.color_by = None
+        self._mark_dependents_stale(doc, reason=label or operation or "mesh modified")
         self._emit("changed", doc.name)
 
     def apply(
@@ -283,7 +486,7 @@ class Session:
         if func is None or not callable(func):
             raise AttributeError(f"meshioplusplus has no operation {operation!r}")
         result = self._run(func, doc.mesh, *args, **kwargs)
-        return self._take(doc, result, as_new)
+        return self._take(doc, result, as_new, operation=operation, params=dict(kwargs))
 
     def _run(self, func, *args, **kwargs):
         """Call ``func`` with progress reporting and cancellation installed.
@@ -312,10 +515,10 @@ class Session:
         """Ask the running operation to stop (safe from any thread)."""
         self._cancel.cancel()
 
-    def _take(self, doc: Document, result, as_new):
+    def _take(self, doc: Document, result, as_new, operation: str = "", params=None):
         if isinstance(result, tuple) and result and isinstance(result[0], mio.Mesh):
             mesh, rest = result[0], result[1:]  # (mesh, report) with return_report
-            self._take(doc, mesh, as_new)
+            self._take(doc, mesh, as_new, operation=operation, params=params)
             self.last_result = rest[0] if len(rest) == 1 else rest
             self._emit("result", doc.name)
             return result
@@ -326,7 +529,13 @@ class Session:
                 self._emit("view", doc.name)
                 self.add(result, as_new)
             else:
-                self.set_mesh(result, doc.name)
+                self._replace(
+                    doc,
+                    result,
+                    label=operation or "edit",
+                    operation=operation,
+                    params=params,
+                )
         else:
             self.last_result = result
             self._emit("result", doc.name)
@@ -336,25 +545,92 @@ class Session:
         doc = self._require(document)
         if not doc.undo:
             raise RuntimeError(f"nothing to undo in {doc.name!r}")
+        doc.redo.append(doc.mesh)
         doc.mesh = doc.undo.pop()
+        if doc.history is not None and doc.history.can_undo():
+            doc.history.undo()
+        self._emit("changed", doc.name)
+
+    def redo(self, document: Optional[str] = None) -> None:
+        """Reapply the last undone edit on ``document``."""
+        doc = self._require(document)
+        if not doc.redo:
+            raise RuntimeError(f"nothing to redo in {doc.name!r}")
+        doc.undo.append(doc.mesh)
+        doc.mesh = doc.redo.pop()
+        if doc.history is not None and doc.history.can_redo():
+            doc.history.redo()
         self._emit("changed", doc.name)
 
     # -- view -----------------------------------------------------------------
+    def show_layers(self, *, isolate: bool = False) -> None:
+        """Show the active document alone or all documents in one redraw."""
+        active = self._require(None)
+        for doc in self.documents.values():
+            doc.view.visible = not isolate or doc is active
+        self._emit("view", active.name)
+
     def set_view(self, document: Optional[str] = None, **changes) -> None:
         """Change how a document is drawn (``color_by``, ``kind``, ``show_edges``,
-        ``cmap``, ``visible``, ``range``)."""
+        ``cmap``, ``visible``, ``range``, ``representation``, ``opacity``,
+        ``component``, ``warp_field``, ``warp_scale``, ``show_undeformed``,
+        ``show_extrema``).
+
+        Picking another ``color_by`` without a ``component`` keeps the
+        component when the new field has it, and otherwise colours a tensor
+        by von Mises and anything else by its magnitude."""
+        from . import results_display as rd
+
         doc = self._require(document)
+        changes = dict(changes)
+        if "color_by" in changes and "component" not in changes:
+            new = changes["color_by"]
+            keep = doc.view.component
+            if new is None or rd.is_part(new):
+                changes["component"] = None
+            elif new in doc.field_names():
+                n = rd.field_components(doc.mesh, new)
+                changes["component"] = (
+                    keep
+                    if keep is not None and keep in rd.component_options(n)
+                    else rd.default_component(n)
+                )
+        field_name = changes.get("color_by", doc.view.color_by)
+        if "field_filter" in changes:
+            changes["field_filter"] = rd.field_filter_spec(
+                field_name, changes["field_filter"]
+            )
+        elif (
+            field_name != doc.view.color_by
+            or changes.get("component", doc.view.component) != doc.view.component
+        ):
+            changes["field_filter"] = None
         for key, value in changes.items():
             if not hasattr(doc.view, key):
                 raise TypeError(f"unknown view setting {key!r}")
             if (
                 key == "color_by"
                 and value is not None
-                and value not in doc.field_names()
+                and value not in self.color_options(doc.name)
             ):
                 raise ValueError(
-                    f"{doc.name!r} has no field {value!r} (have {doc.field_names()})"
+                    f"{doc.name!r} has no field {value!r} "
+                    f"(have {self.color_options(doc.name)})"
                 )
+            if key == "representation" and value not in (
+                "surface",
+                "wireframe",
+                "points",
+            ):
+                raise ValueError("representation must be surface, wireframe or points")
+            if key in ("color", "edge_color") and value is not None:
+                value = tuple(float(v) for v in value)
+                if len(value) != 3 or not all(0 <= v <= 1 for v in value):
+                    raise ValueError("RGB colours need three values between 0 and 1")
+            if key == "opacity":
+                value = float(value)
+                if not 0 <= value <= 1:
+                    raise ValueError("opacity must be between 0 and 1")
             if key == "kind" and value not in ("volume", "surface"):
                 raise ValueError("kind must be 'volume' or 'surface'")
             if key == "range" and value is not None:
@@ -362,8 +638,216 @@ class Session:
                 if not lo < hi:
                     raise ValueError("range must be (lo, hi) with lo < hi")
                 value = (lo, hi)
+            if key == "component" and value is not None:
+                field_name = changes.get("color_by", doc.view.color_by)
+                if not field_name or rd.is_part(field_name):
+                    raise ValueError("a component needs a color_by field")
+                options = rd.component_options(
+                    rd.field_components(doc.mesh, field_name)
+                )
+                if value not in options:
+                    raise ValueError(
+                        f"{field_name!r} has no component {value!r} (have {options})"
+                    )
+            if key == "warp_field" and value is not None:
+                fields = rd.displacement_fields(doc.mesh)
+                if value not in fields:
+                    raise ValueError(
+                        f"{doc.name!r} has no point vector field {value!r} "
+                        f"to warp by (have {fields})"
+                    )
+            if key == "warp_scale":
+                value = float(value)
+            if key in ("show_undeformed", "show_extrema"):
+                value = bool(value)
+            if key == "labels" and value not in (None, "nodes", "cells"):
+                raise ValueError("labels must be None, 'nodes' or 'cells'")
+            if key == "shrink":
+                value = float(value)
+                if not 0.0 < value <= 1.0:
+                    raise ValueError("shrink must be in (0, 1]; 1 is off")
+            if key == "mesh_check" and value not in (
+                None,
+                "free_edges",
+                "non_manifold",
+            ):
+                raise ValueError(
+                    "mesh_check must be None, 'free_edges' or 'non_manifold'"
+                )
             setattr(doc.view, key, value)
         self._emit("view", doc.name)
+
+    def extract_contours(self, field: str, levels, component=None, document=None):
+        """Create a new document without changing the source geometry."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        result = self._run(rd.extract_contours, doc.mesh, field, component, levels)
+        self._take(doc, result, f"{doc.name}-contours")
+        self.set_view(color_by="cell:iso:value", show_edges=False)
+        return result
+
+    # -- results display -------------------------------------------------------
+    def _sections(self) -> list:
+        problem = self.problem
+        if problem is None:
+            return []
+        return [(s.region, s.material) for s in getattr(problem, "sections", [])]
+
+    def color_options(self, document: Optional[str] = None) -> list[str]:
+        """What a document can be coloured by: its fields, then the part
+        colourings (``part:block``, ``part:cell_type``, ``part:region`` when
+        it has regions, ``part:material`` when the problem assigns some)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        modes = rd.part_modes(doc.mesh, self._sections())
+        return doc.field_names() + [f"part:{m}" for m in modes]
+
+    def part_values(self, mode: str, document: Optional[str] = None):
+        """``(codes, names)`` of a part colouring (see
+        :func:`results_display.part_values`)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        return rd.part_values(doc.mesh, mode, self._sections())
+
+    def find(self, entity: str, entity_id: int, document: Optional[str] = None):
+        """Find node or cell ``entity_id`` (its original ID when the mesh has
+        them, else its 1-based number): returns its index, location (on the
+        drawn, possibly deformed shape), its nodes (a cell) and every field
+        value there."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if entity not in ("node", "cell"):
+            raise ValueError("entity must be 'node' or 'cell'")
+        index = rd.index_of_id(doc.mesh, entity, entity_id)
+        points = None
+        if doc.view.warp_field:
+            points = rd.warped_points(
+                doc.mesh, doc.view.warp_field, doc.view.warp_scale
+            )
+        location = rd.entity_location(doc.mesh, entity, index, points)
+        values = {}
+        if entity == "node":
+            for name, data in sorted(doc.mesh.point_data.items()):
+                values[f"point:{name}"] = np.asarray(data)[index].tolist()
+            nodes = [int(entity_id)]
+            cell_type = None
+        else:
+            from .readout import _locate
+
+            block, local = _locate(doc.mesh, index)
+            for name, blocks in sorted(doc.mesh.cell_data.items()):
+                if len(blocks) == len(doc.mesh.cells):
+                    values[f"cell:{name}"] = np.asarray(blocks[block])[local].tolist()
+            node_ids = rd.entity_ids(doc.mesh, "node")
+            nodes = [int(node_ids[i]) for i in rd.cell_nodes(doc.mesh, index)]
+            cell_type = str(doc.mesh.cells[block].type)
+        result = {
+            "document": doc.name,
+            "entity": entity,
+            "id": int(entity_id),
+            "index": index,
+            "location": [float(v) for v in location],
+            "nodes": nodes,
+            "cell_type": cell_type,
+            "values": values,
+        }
+        self.last_result = result
+        self._emit("find", doc.name)
+        return result
+
+    def deform(
+        self,
+        field: Optional[str] = None,
+        scale="auto",
+        undeformed: bool = True,
+        document: Optional[str] = None,
+    ) -> float:
+        """Draw the deformed shape: points moved by ``scale`` times the point
+        vector ``field`` (default: the field that looks like a displacement).
+        ``scale="auto"`` makes the largest displacement a tenth of the model
+        size. ``undeformed`` adds the original outline. Display only: the mesh
+        is unchanged; ``set_view(warp_field=None)`` turns it off. Returns the
+        scale used."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if field is None:
+            field = rd.default_displacement(doc.mesh)
+            if field is None:
+                raise ValueError(
+                    f"{doc.name!r} has no displacement-like point vector field "
+                    f"(have {rd.displacement_fields(doc.mesh)}); name one"
+                )
+        if field not in rd.displacement_fields(doc.mesh):
+            raise ValueError(f"{doc.name!r} has no point vector field {field!r}")
+        value = rd.auto_warp_scale(doc.mesh, field) if scale == "auto" else float(scale)
+        self.set_view(
+            doc.name,
+            warp_field=field,
+            warp_scale=value,
+            show_undeformed=bool(undeformed),
+        )
+        return value
+
+    def extrema(self, document: Optional[str] = None) -> dict:
+        """Where the coloured field (its component) is smallest and largest on
+        the drawn shape: ``{"min": {...}, "max": {...}}`` with value, entity,
+        ID and location (see :func:`results_display.extrema`)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if not doc.view.color_by or rd.is_part(doc.view.color_by):
+            raise ValueError(f"{doc.name!r} is not coloured by a field")
+        points = None
+        if doc.view.warp_field:
+            points = rd.warped_points(
+                doc.mesh, doc.view.warp_field, doc.view.warp_scale
+            )
+        return rd.extrema(doc.mesh, doc.view.color_by, doc.view.component, points)
+
+    def fit_range(self, mode: str = "auto", document: Optional[str] = None):
+        """Set the colour range of a document's field: ``"auto"`` follows the
+        data (every step); ``"data"`` locks it to the current values;
+        ``"visible"`` to every visible document coloured by the same field;
+        ``"all_steps"`` to every step of a series. Returns the range
+        (``None`` for ``"auto"``)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        view = doc.view
+        if mode == "auto":
+            self.set_view(doc.name, range=None)
+            return None
+        if not view.color_by or rd.is_part(view.color_by):
+            raise ValueError(f"{doc.name!r} is not coloured by a field")
+        if mode == "data":
+            ranges = [rd.field_range(doc.mesh, view.color_by, view.component)]
+        elif mode == "visible":
+            ranges = [
+                rd.field_range(d.mesh, view.color_by, view.component)
+                for d in self.documents.values()
+                if (d is doc or d.view.visible) and view.color_by in d.field_names()
+            ]
+        elif mode == "all_steps":
+            if doc.series is None:
+                raise RuntimeError(f"{doc.name!r} is not a series")
+            ranges = []
+            for i in range(len(doc.series)):
+                _, mesh = doc.series[i]
+                ranges.append(rd.field_range(mesh, view.color_by, view.component))
+        else:
+            raise ValueError("mode must be auto, data, visible or all_steps")
+        lo = min(r[0] for r in ranges)
+        hi = max(r[1] for r in ranges)
+        if not lo < hi:
+            pad = abs(lo) * 1e-6 or 1e-12
+            lo, hi = lo - pad, hi + pad
+        self.set_view(doc.name, range=(lo, hi))
+        return (lo, hi)
 
     def color_by(
         self, field_name: Optional[str], document: Optional[str] = None
@@ -396,6 +880,110 @@ class Session:
 
     def clear_selection(self, document: Optional[str] = None) -> None:
         self.select(mode="replace", document=document)
+
+    def open_cad(self, path, name=None):
+        """Open an editable STEP, BREP or desktop model."""
+        from . import solid
+
+        mesh = self._run(solid.read, path)
+        return self.add(mesh, name or Path(path).stem, source=str(path))
+
+    def cad_feature(
+        self, tool, *, mode=None, index=None, document=None, name="Part", **params
+    ):
+        """Create a solid or append/replace a feature on the active solid."""
+        from . import solid
+
+        doc = self.document(document)
+        part = solid.model(doc.mesh) if doc else None
+        if mode is None and index is not None and part:
+            mode = part.features[index]["mode"]
+        if mode is None:
+            mode = (
+                ("Union" if part else "New")
+                if tool in solid.PROFILES or tool == "Combine"
+                else "Edit"
+            )
+        if index is None and mode == "New" and tool in solid.PROFILES:
+            part = None
+        elif not part:
+            raise ValueError("Create or import a CAD model first")
+        features = list(part.features) if part else []
+        if index is not None and features[index]["tool"] == tool:
+            params = {**features[index]["parameters"], **params}
+        feature = dict(tool=tool, mode=mode, parameters=solid.parameters(tool, params))
+        operand = None
+        if tool == "Combine":
+            source = params.get("source")
+            if index is not None and source == features[index]["parameters"].get(
+                "source"
+            ):
+                feature["operand"] = features[index]["operand"]
+            else:
+                if not source or source == doc.name:
+                    raise ValueError("Select another CAD model")
+                operand = self._require(source)
+                other = solid.model(operand.mesh)
+                if not other:
+                    raise ValueError("The operand must be a CAD solid")
+                feature["operand"] = solid.snapshot(other.shape)
+        if index is None:
+            features.append(feature)
+        else:
+            features[index] = feature
+        mesh = self._run(
+            solid.build,
+            features,
+            part.base if part else "",
+            lambda: self._cancel.is_cancelled,
+        )
+        if not part:
+            return self.add(mesh, name)
+        if operand is not None:
+            operand.view.visible = False
+        self._replace(doc, mesh, label=tool, operation="cad_feature", params=feature)
+        return doc
+
+    def cad_history(self, index, action, document=None):
+        """Suppress, restore, remove or move one feature and rebuild the solid."""
+        from . import solid
+
+        doc = self._require(document)
+        part = solid.model(doc.mesh)
+        if part is None:
+            raise ValueError("Choose an editable CAD model")
+        features = list(part.features)
+        if action == "delete":
+            features.pop(index)
+        elif action == "toggle":
+            feature = features[index]
+            features[index] = dict(
+                feature, suppressed=not feature.get("suppressed", False)
+            )
+        elif action in ("up", "down"):
+            new = index + (-1 if action == "up" else 1)
+            if not 0 <= new < len(features):
+                raise ValueError("Cannot move beyond the feature list")
+            features.insert(new, features.pop(index))
+        else:
+            raise ValueError("Unknown feature action")
+        mesh = self._run(
+            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+        )
+        self._replace(doc, mesh, label=action + " feature")
+        return doc
+
+    def cad_surface(self, document=None):
+        """Detach the triangulated boundary for mesh operations."""
+        doc = self._require(document)
+        if not hasattr(doc.mesh, "_solid_model"):
+            raise ValueError("Choose an editable CAD model")
+        mesh = mio.Mesh(
+            doc.mesh.points.copy(),
+            [(b.type, b.data.copy()) for b in doc.mesh.cells],
+            cell_data={"cad:face": [doc.mesh.cell_data["cad:face"][0].copy()]},
+        )
+        return self._take(doc, mesh, doc.name + "-surface")
 
     def mesh_surface(
         self,
@@ -459,6 +1047,8 @@ class Session:
             first = source if isinstance(source, str) else list(source)[0]
             name = Path(str(first)).stem.replace("*", "").strip("_-.") or "series"
         doc = Document(self._unique(name), mesh, str(source))
+        _default_edges(doc)
+        doc.saved = mesh
         doc.series = series
         self.documents[doc.name] = doc
         self.active = doc.name
@@ -473,10 +1063,11 @@ class Session:
         n = len(doc.series)
         if not -n <= step < n:
             raise IndexError(f"step {step} outside 0..{n - 1}")
+        was_saved = not doc.modified
         _, doc.mesh = doc.series[step]
+        if was_saved:
+            doc.saved = doc.mesh  # another step on disk is not an edit
         doc.step = step % n
-        if doc.view.color_by and doc.view.color_by not in doc.field_names():
-            doc.view.color_by = None
         self._emit("changed", doc.name)
 
     def probe(
@@ -505,7 +1096,338 @@ class Session:
     def clear_probes(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
         doc.probes.clear()
+        doc.histories.clear()
         self._emit("probe", doc.name)
+
+    def envelope(
+        self,
+        field,
+        *,
+        component=None,
+        documents=None,
+        document=None,
+        show="maximum",
+        limit=None,
+    ):
+        """Reduce a series or an ordered list of open cases into a new document."""
+        from . import results_display as rd
+        from .envelope import EXTREMES, reduce_frames
+
+        if documents is not None:
+            documents = list(documents)
+            if document is None and documents:
+                document = documents[0]
+        reference = self._require(document)
+        if show not in EXTREMES or not field.startswith(("point:", "cell:")):
+            raise ValueError("Choose a numeric field and an envelope extreme")
+        series = documents is None
+        if series:
+            if reference.series is None:
+                raise ValueError("Open a time series or select two cases")
+            total = len(reference.series)
+            cases = [reference]
+        else:
+            cases = [self._require(name) for name in documents]
+            total = len(cases)
+            if len(set(documents)) != total:
+                raise ValueError("Select distinct cases")
+        if total < 2:
+            raise ValueError("An envelope needs at least two sources")
+
+        def frames():
+            for i in range(total):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("Envelope cancelled")
+                case = reference if series else cases[i]
+                source = {"name": case.name, "id": case.doc_id}
+                if series:
+                    time, mesh = case.series[i]
+                    source.update(step=i, time=float(time))
+                else:
+                    mesh = case.mesh
+                    if case.series is not None:
+                        source.update(step=case.step, time=float(case.time))
+                yield source, mesh
+
+        values, sources = self._run(
+            reduce_frames,
+            reference.mesh,
+            frames(),
+            field,
+            component,
+            limit,
+            series,
+            lambda i, name: self._on_progress(
+                i / total, f"Envelope {i}/{total} · {name}"
+            ),
+            lambda: self._cancel.is_cancelled,
+        )
+        mesh = _bare_copy(reference.mesh, rd)
+        assoc, bare = field.split(":", 1)
+        prefix = bare + ("_" + component if component else "") + "_"
+        for key, array in values.items():
+            _put(mesh, assoc, prefix + key, array)
+        result = self.add(mesh, f"{reference.name}-envelope")
+        result.envelope_info = dict(
+            field=field,
+            component=component,
+            prefix=prefix,
+            sources=sources,
+            limit=limit,
+        )
+        for case in cases:
+            case.view.visible = False
+        self.set_view(color_by=f"{assoc}:{prefix}{show}", show_edges=False)
+        return result
+
+    def governing_source(
+        self, entity_id, extreme="maximum", document=None, *, open_source=False
+    ):
+        """Look up a governing case and optionally focus the original result."""
+        from . import results_display as rd
+        from .envelope import EXTREMES, aligned_values
+
+        doc = self._require(document)
+        info = doc.envelope_info
+        if not info or extreme not in EXTREMES:
+            raise ValueError("Select an envelope and an extreme")
+        field = info["field"]
+        entity = "node" if field.startswith("point:") else "cell"
+        idx = rd.index_of_id(doc.mesh, entity, entity_id)
+        key = field.split(":", 1)[0] + ":" + info["prefix"] + extreme
+        number = int(rd.field_values(doc.mesh, key + "_source")[1][idx])
+        if not 1 <= number <= len(info["sources"]):
+            raise ValueError("No governing source for this entity")
+        source = info["sources"][number - 1]
+        value = float(rd.field_values(doc.mesh, key)[1][idx])
+        if open_source:
+            case = self.documents.get(source["name"])
+            if case is None or case.doc_id != source["id"]:
+                raise ValueError("The original document is no longer open")
+            mesh = case.mesh
+            if "step" in source:
+                if case.series is None:
+                    raise ValueError(
+                        "This project stores a snapshot. Rebuild the envelope from the original series."
+                    )
+                time, mesh = case.series[source["step"]]
+                if float(time) != source["time"]:
+                    raise ValueError("The source time changed")
+            current = aligned_values(doc.mesh, mesh, field, info["component"])[idx]
+            if current != value:
+                raise ValueError("The source value changed. Rebuild the envelope.")
+            if "step" in source:
+                self.set_step(source["step"], document=case.name)
+            self.activate(case.name)
+            self.show_layers(isolate=True)
+            self.set_view(
+                color_by=field, component=info["component"], field_filter=None
+            )
+            self.find(entity, entity_id)
+        return dict(source, number=number, value=value)
+
+    def time_history(
+        self,
+        entity: str,
+        entity_id: int,
+        field: str,
+        component: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """The value of ``field`` (its ``component``) at node or cell
+        ``entity_id`` over every step of a series document: reads each step,
+        with progress and :meth:`cancel`. Adds the curve to the plot dock and
+        returns ``{"label", "times", "values", ...}``."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        if entity not in ("node", "cell"):
+            raise ValueError("entity must be 'node' or 'cell'")
+        want = "point" if entity == "node" else "cell"
+        if not field.startswith(want + ":"):
+            raise ValueError(f"a {entity} history needs a {want}:<name> field")
+        n = len(doc.series)
+        times, values = [], []
+        self._cancel.reset()
+        try:
+            for i in range(n):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("time history cancelled")
+                self._on_progress(i / n, "time history")
+                time, mesh = doc.series[i]
+                index = rd.index_of_id(mesh, entity, entity_id)
+                _, vals = rd.field_values(mesh, field, component)
+                times.append(float(time))
+                values.append(float(vals[index]))
+        finally:
+            self.progress = (1.0, "")
+            self._emit("progress", None)
+        label = f"{entity} {entity_id}: {rd.display_array_name(field, component)}"
+        curve = {
+            "document": doc.name,
+            "entity": entity,
+            "id": int(entity_id),
+            "field": field,
+            "component": component,
+            "label": label,
+            "times": times,
+            "values": values,
+        }
+        doc.histories.append(curve)
+        self._emit("probe", doc.name)
+        return curve
+
+    def export_plot_csv(self, path: str, document: Optional[str] = None) -> int:
+        """Write the plot dock's curves of a document (line probes on its
+        current mesh, time histories) as CSV rows ``plot,label,x,y``; returns
+        the number of rows."""
+        import csv
+
+        from .probe import magnitude, probe_line
+
+        doc = self._require(document)
+        rows = []
+        for k, spec in enumerate(doc.probes):
+            arc, values = probe_line(
+                doc.mesh,
+                spec.start,
+                spec.end,
+                spec.n,
+                None if spec.field is None else [spec.field],
+            )
+            for name, vals in values.items():
+                for x, y in zip(arc, magnitude(vals)):
+                    rows.append(("probe", f"{k + 1}: {name}", float(x), float(y)))
+        for curve in doc.histories:
+            for x, y in zip(curve["times"], curve["values"]):
+                rows.append(("history", curve["label"], x, y))
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(("plot", "label", "x", "y"))
+            writer.writerows(rows)
+        return len(rows)
+
+    def results_table(
+        self,
+        field: Optional[str] = None,
+        component: Optional[str] = None,
+        group: str = "region",
+        path: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> list:
+        """Statistics of a field per part: one row per region, block, cell
+        type or material (``group``) and one for the whole model, each with
+        count, min and max (with node or cell ID), mean and sum. Defaults to
+        the coloured field and component; ``path`` also writes the rows as
+        CSV."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if field is None:
+            field = doc.view.color_by
+            component = doc.view.component if component is None else component
+        if not field or rd.is_part(field):
+            raise ValueError("name a field (or colour by one) to tabulate")
+        if group not in rd.PART_MODES:
+            raise ValueError(f"group must be one of {rd.PART_MODES}")
+        codes, names = rd.part_values(doc.mesh, group, self._sections())
+        rows = rd.group_stats(doc.mesh, field, component, codes, names)
+        if path is not None:
+            rd.write_rows_csv(path, rows)
+        return rows
+
+    def compare(
+        self,
+        a: str,
+        b: str,
+        field: str,
+        component: Optional[str] = None,
+        mode: str = "difference",
+        step_a: Optional[int] = None,
+        step_b: Optional[int] = None,
+        name: Optional[str] = None,
+    ) -> dict:
+        """Compare ``field`` of document ``a`` against reference ``b``, or
+        two steps of one series (``step_a``/``step_b``), as a new document
+        on ``b``'s mesh: ``<field>_diff`` (A − B) and ``<field>_rel`` (|A −
+        B| / |B|), coloured by the first (``mode="difference"``, diverging
+        symmetric range for a scalar) or the second (``"relative"``). Aligns
+        by ID when the meshes match, else interpolates A onto B (a node
+        field). Returns max |A − B| with its ID and location, the RMS, the
+        largest relative difference and the new document's name."""
+        from . import results_display as rd
+        from .reports import compare_results
+
+        if mode not in ("difference", "relative"):
+            raise ValueError("mode must be 'difference' or 'relative'")
+        if rd.is_part(field) or ":" not in field:
+            raise ValueError("compare a point:<name> or cell:<name> field")
+        mesh_a, label_a = self._compare_mesh(a, step_a)
+        mesh_b, label_b = self._compare_mesh(b, step_b)
+        assoc, bare = field.split(":", 1)
+        compared = field
+        if component is not None:
+            derived = f"{bare}_{component}"
+            mesh_a = _with_component(mesh_a, field, component, derived)
+            mesh_b = _with_component(mesh_b, field, component, derived)
+            compared, bare = f"{assoc}:{derived}", derived
+        result = compare_results(mesh_b, mesh_a, compared)
+        out = _bare_copy(mesh_b, rd)
+        diff = np.asarray(result.signed_diff, dtype=float)
+        _put(out, assoc, f"{bare}_diff", diff)
+        _put(out, assoc, f"{bare}_rel", np.asarray(result.relative_diff, float))
+        title = f"{label_a} - {label_b}"
+        doc = self.add(
+            out, name or (title if mode == "difference" else f"{title} (relative)")
+        )
+        entity = "node" if assoc == "point" else "cell"
+        mag = np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=1)
+        finite = np.isfinite(mag)
+        index = int(np.nanargmax(np.where(finite, mag, np.nan))) if finite.any() else 0
+        view = doc.view
+        if mode == "difference":
+            view.color_by = f"{assoc}:{bare}_diff"
+            if diff.ndim == 1 and np.isfinite(result.max_abs_diff):
+                bound = result.max_abs_diff or 1.0
+                view.range = (-bound, bound)
+                view.cmap = "coolwarm"
+        else:
+            view.color_by = f"{assoc}:{bare}_rel"
+        _revalidate_view(doc)
+        self._emit("view", doc.name)
+        summary = {
+            "document": doc.name,
+            "a": label_a,
+            "b": label_b,
+            "document_a": self._require(a).name,
+            "document_b": self._require(b).name,
+            "field": field,
+            "component": component,
+            "alignment": result.alignment,
+            "max_abs_diff": result.max_abs_diff,
+            "rms_diff": result.rms_diff,
+            "max_rel_diff": result.max_rel_diff,
+            "coverage": result.coverage_fraction,
+            "entity": entity,
+            "max_id": int(rd.entity_ids(out, entity)[index]),
+            "max_location": tuple(
+                float(v) for v in rd.entity_location(out, entity, index)
+            ),
+        }
+        self.last_result = summary
+        self._emit("result", doc.name)
+        return summary
+
+    def _compare_mesh(self, name: str, step: Optional[int]):
+        doc = self._require(name)
+        if step is None:
+            return doc.mesh, doc.name
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        _, mesh = doc.series[step]
+        return mesh, f"{doc.name}@{step % len(doc.series)}"
 
     # -- pipeline export ----------------------------------------------------------
     def export_pipeline(self, path: str, input_path=None, output_path=None) -> dict:
@@ -553,3 +1475,770 @@ class Session:
         Path(path).write_text(
             _MACRO_HEADER + "\n" + body + ("\n" if body else ""), encoding="utf-8"
         )
+
+    # -- 18.1.1 portable projects & recovery ----------------------------------
+    def save_project(self, path: str, **kwargs) -> dict:
+        """Save the current study as a versioned project directory or ``.zip``."""
+        from .project import save_project
+
+        manifest = save_project(self, path, **kwargs)
+        if not kwargs.get("autosave"):
+            self.scenes_modified = False
+            for doc in self.documents.values():
+                doc.saved = doc.mesh
+        return manifest
+
+    def autosave_project(self, path: str, **kwargs) -> dict:
+        """Write an atomic recovery autosave beside the project manifest."""
+        from .project import save_project
+
+        return save_project(self, path, autosave=True, **kwargs)
+
+    def open_project(self, path: str, **kwargs):
+        """Load a study without executing embedded scripts; returns inspection."""
+        from .project import load_project, record_recent_project
+
+        inspection = load_project(self, path, **kwargs)
+        for doc in self.documents.values():
+            doc.saved = doc.mesh
+        self.scenes_modified = False
+        record_recent_project(path, title=inspection.title)
+        return inspection
+
+    def inspect_project(self, path: str):
+        """Read-only inspection of a project manifest and its asset checksums."""
+        from .project import inspect_project
+
+        return inspect_project(path)
+
+    # -- 18.1.2 model tree, display groups & visibility presets ---------------
+    def model_tree(self, search: str = ""):
+        """Return the hierarchical model tree for all open documents."""
+        from .layers import build_model_tree
+
+        return build_model_tree(self, search=search)
+
+    def add_display_group(
+        self,
+        name: str,
+        *,
+        document: Optional[str] = None,
+        regions=(),
+        blocks=(),
+        cell_ids=(),
+        color=None,
+        opacity=None,
+        show_edges=None,
+        locked: bool = False,
+    ):
+        """Create or update an overlapping display group without modifying solver data."""
+        from .layers import DisplayGroup
+
+        doc = self._require(document)
+        grp = DisplayGroup(
+            name=name,
+            document=doc.name,
+            regions=list(regions),
+            blocks=[int(b) for b in blocks],
+            cell_ids=[int(c) for c in cell_ids],
+            color=tuple(float(v) for v in color) if color is not None else None,
+            opacity=float(opacity) if opacity is not None else None,
+            show_edges=bool(show_edges) if show_edges is not None else None,
+            locked=bool(locked),
+        )
+        self.display_groups[name] = grp
+        self._emit("view", doc.name)
+        return grp
+
+    def set_group_visibility(self, name: str, visible: bool) -> None:
+        if name not in self.display_groups:
+            raise KeyError(f"no display group {name!r}")
+        grp = self.display_groups[name]
+        grp.visible = bool(visible)
+        self._emit("view", grp.document)
+
+    def solo_group(self, name: str) -> None:
+        """Show only display group ``name`` on its document without touching regions."""
+        if name not in self.display_groups:
+            raise KeyError(f"no display group {name!r}")
+        target = self.display_groups[name]
+        for grp in self.display_groups.values():
+            if grp.document == target.document:
+                grp.visible = grp is target
+        self._emit("view", target.document)
+
+    def save_view_preset(self, name: str) -> dict:
+        """Save current document and display-group visibility/style as a named preset."""
+        preset = {
+            "documents": {
+                dname: {
+                    "visible": d.view.visible,
+                    "opacity": d.view.opacity,
+                    "representation": d.view.representation,
+                    "show_edges": d.view.show_edges,
+                    "color": list(d.view.color) if d.view.color is not None else None,
+                }
+                for dname, d in self.documents.items()
+            },
+            "groups": {
+                gname: grp.visible for gname, grp in self.display_groups.items()
+            },
+        }
+        self.view_presets[name] = preset
+        return preset
+
+    def save_scene(self, name: str, camera=None, *, clip=None, replace=False) -> None:
+        """Bookmark all document views and times, optionally with a VTK camera state."""
+        from .scenes import snapshot
+
+        self._require(None)
+        if not name.strip() or (name in self.view_presets and not replace):
+            raise ValueError("Choose a non-empty, unused scene name")
+        self.view_presets[name] = snapshot(self, camera, clip)
+        self.scenes_modified = True
+        self._emit("presets", name)
+
+    def rename_scene(self, name: str, new_name: str) -> None:
+        """Rename a saved scene without overwriting another preset."""
+        if not new_name.strip() or new_name in self.view_presets:
+            raise ValueError("Choose a non-empty, unused scene name")
+        self.view_presets[new_name] = self.view_presets.pop(name)
+        self.scenes_modified = True
+        self._emit("presets", new_name)
+
+    def delete_scene(self, name: str) -> None:
+        """Forget a preset without changing the displayed documents."""
+        del self.view_presets[name]
+        self.scenes_modified = True
+        self._emit("presets", None)
+
+    def _restore_scene(self, name, preset):
+        from .scenes import prepare
+
+        staged = prepare(self, preset)
+        changed = []
+        for doc, candidate in staged:
+            if candidate.step != doc.step:
+                doc.mesh = doc.saved = candidate.mesh
+                doc.step = candidate.step
+                changed.append(doc.name)
+            doc.view = candidate.view
+        self.active = preset["active"]
+        for document in changed:
+            self._emit("changed", document)
+        self._emit("active", self.active)
+        self._emit("scene", name)
+
+    def apply_view_preset(self, name: str) -> None:
+        """Restore a named visibility preset or complete scene."""
+        if name not in self.view_presets:
+            raise KeyError(f"no view preset {name!r}")
+        preset = self.view_presets[name]
+        if "camera" in preset:
+            return self._restore_scene(name, preset)
+        for dname, state in preset.get("documents", {}).items():
+            if dname in self.documents:
+                view = self.documents[dname].view
+                view.visible = bool(state.get("visible", True))
+                view.opacity = float(state.get("opacity", 1.0))
+                view.representation = str(state.get("representation", "surface"))
+                view.show_edges = bool(state.get("show_edges", False))
+                if state.get("color") is not None:
+                    view.color = tuple(float(v) for v in state["color"])
+        for gname, vis in preset.get("groups", {}).items():
+            if gname in self.display_groups:
+                self.display_groups[gname].visible = bool(vis)
+        self._emit("view", self.active)
+
+    def preview_visible_subset(self, document: Optional[str] = None) -> dict:
+        from .layers import preview_visible_subset
+
+        return preview_visible_subset(self, document)
+
+    def promote_group_to_region(
+        self, group_name: str, region_name: Optional[str] = None
+    ) -> dict:
+        from .layers import promote_group_to_region
+
+        return promote_group_to_region(self, group_name, region_name)
+
+    def export_visible_subset(
+        self, path: str, document: Optional[str] = None, **write_kwargs
+    ) -> dict:
+        from .layers import export_visible_subset
+
+        return export_visible_subset(self, path, document, **write_kwargs)
+
+    # -- 18.1.3 reusable selection sets ---------------------------------------
+    def define_selection(
+        self,
+        name: str,
+        *,
+        target: str = "element",
+        mode: str = "fixed",
+        ids=(),
+        source_ids=(),
+        query: Optional[dict] = None,
+        document: Optional[str] = None,
+    ):
+        """Store a named fixed-ID or parametric-query :class:`SelectionSet`."""
+        from .selections import SelectionSet
+
+        doc = self._require(document)
+        sel = SelectionSet(
+            name=name,
+            target=target,
+            mode=mode,
+            ids=set(ids),
+            source_ids=set(source_ids),
+            query=dict(query or {}),
+            document=doc.name,
+        )
+        self.selection_sets[name] = sel
+        self._emit("selection", doc.name)
+        return sel
+
+    def evaluate_selection(self, name: str, document: Optional[str] = None):
+        from .selections import evaluate_selection
+
+        if name not in self.selection_sets:
+            raise KeyError(f"no selection set {name!r}")
+        sel = self.selection_sets[name]
+        doc = self._require(document or sel.document)
+        return evaluate_selection(doc.mesh, sel)
+
+    def combine_selections(
+        self,
+        name: str,
+        sel_a: str,
+        sel_b: Optional[str] = None,
+        op: str = "union",
+        *,
+        document: Optional[str] = None,
+    ):
+        from .selections import combine_selections
+
+        doc = self._require(document or self.selection_sets[sel_a].document)
+        ids_a = self.evaluate_selection(sel_a, doc.name)
+        ids_b = self.evaluate_selection(sel_b, doc.name) if sel_b is not None else ()
+        target = self.selection_sets[sel_a].target
+        univ = (
+            len(doc.mesh.points)
+            if target == "node"
+            else sum(len(b) for b in doc.mesh.cells)
+        )
+        combined = combine_selections(
+            name,
+            ids_a,
+            ids_b,
+            op=op,
+            universe_size=univ,
+            target=target,
+            document=doc.name,
+        )
+        self.selection_sets[name] = combined
+        self._emit("selection", doc.name)
+        return combined
+
+    def delete_selection(self, name: str) -> None:
+        """Forget selection set ``name`` (the mesh is untouched)."""
+        if name not in self.selection_sets:
+            raise KeyError(f"no selection set {name!r}")
+        document = self.selection_sets.pop(name).document
+        self._emit("selection", document)
+
+    def selection_cells(self, name: str, document: Optional[str] = None):
+        """Global cell ids of a selection set: its elements, or for a node set
+        the cells that use any of its nodes."""
+        ids = self.evaluate_selection(name, document)
+        sel = self.selection_sets[name]
+        if sel.target != "node":
+            return ids
+        mesh = self._require(document or sel.document).mesh
+        wanted = np.zeros(len(mesh.points), dtype=bool)
+        wanted[ids] = True
+        hits, offset = [], 0
+        for block in mesh.cells:
+            try:
+                data = np.asarray(block.data, dtype=np.int64)
+                rows = np.flatnonzero(wanted[data].reshape(len(data), -1).any(axis=1))
+            except ValueError:  # ragged polygons and polyhedra
+                rows = np.array(
+                    [
+                        i
+                        for i, row in enumerate(block.data)
+                        if wanted[
+                            np.concatenate([np.ravel(f) for f in row]).astype(np.int64)
+                        ].any()
+                    ],
+                    dtype=np.int64,
+                )
+            hits.append(rows + offset)
+            offset += len(block)
+        return np.concatenate(hits) if hits else np.zeros(0, dtype=np.int64)
+
+    def promote_selection_to_region(
+        self,
+        name: str,
+        region_name: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Make an element selection set a model region (and ``cell_set``) of
+        its document, undoably, so sections and conditions can use it."""
+        from .layers import promote_cells_to_region
+
+        sel = self.selection_sets.get(name)
+        if sel is None:
+            raise KeyError(f"no selection set {name!r}")
+        if sel.target == "node":
+            raise ValueError(f"{name!r} selects nodes; a region needs elements")
+        doc = self._require(document or sel.document)
+        cells = self.evaluate_selection(name, doc.name)
+        return promote_cells_to_region(self, doc.name, cells, region_name or name)
+
+    # -- 18.1.4 preview, checkpoints, branching & transactions ----------------
+    def checkpoint(self, name: str, document: Optional[str] = None):
+        """Name the current revision of ``document`` so it can be branched or diffed."""
+        doc = self._require(document)
+        return doc.history.checkpoint(name)
+
+    def branch_from(self, rev_or_checkpoint: str, document: Optional[str] = None):
+        """Switch ``document`` to a prior revision or checkpoint, preserving prior branches."""
+        doc = self._require(document)
+        mesh = doc.history.checkout(rev_or_checkpoint)
+        doc.undo.append(doc.mesh)
+        doc.redo.clear()
+        doc.mesh = mesh
+        self._emit("changed", doc.name)
+        return doc.history.current
+
+    def history_entries(self, document: Optional[str] = None) -> list[dict]:
+        return self._require(document).history.entries()
+
+    def diff_revisions(self, rev_a: str, rev_b: str, document: Optional[str] = None):
+        return self._require(document).history.diff(rev_a, rev_b)
+
+    def preview_operation(
+        self,
+        operation: str,
+        /,
+        *args,
+        document: Optional[str] = None,
+        **kwargs,
+    ):
+        """Run ``operation`` on a disposable copy without altering the document."""
+        from .history import PreviewResult, _mesh_bytes, diff_meshes
+
+        doc = self._require(document)
+        func = getattr(mio, operation, None)
+        if func is None or not callable(func):
+            raise AttributeError(f"meshioplusplus has no operation {operation!r}")
+        result = self._run(func, doc.mesh, *args, **kwargs)
+        mesh = result[0] if isinstance(result, tuple) else result
+        if not isinstance(mesh, mio.Mesh):
+            raise TypeError(f"{operation!r} did not return a Mesh to preview")
+        diff = diff_meshes(doc.mesh, mesh)
+        warnings = []
+        if diff.removed_regions:
+            warnings.append(f"regions removed: {diff.removed_regions}")
+        if diff.removed_fields:
+            warnings.append(f"fields removed: {diff.removed_fields}")
+        preview = PreviewResult(
+            document=doc.name,
+            operation=operation,
+            params=dict(kwargs),
+            mesh=mesh,
+            diff=diff,
+            estimated_bytes=_mesh_bytes(mesh),
+            warnings=warnings,
+        )
+        self._preview = preview
+        return preview
+
+    def apply_preview(self) -> None:
+        """Commit the active disposable preview to its document."""
+        if self._preview is None:
+            raise RuntimeError("no active preview to apply")
+        prev = self._preview
+        self._preview = None
+        doc = self._require(prev.document)
+        self._replace(
+            doc,
+            prev.mesh,
+            label=prev.operation,
+            operation=prev.operation,
+            params=prev.params,
+        )
+
+    def cancel_preview(self) -> None:
+        """Discard the active disposable preview without changing the document."""
+        self._preview = None
+
+    def begin_transaction(
+        self, label: str = "transaction", document: Optional[str] = None
+    ) -> None:
+        """Group subsequent edits on ``document`` into a single undo/redo step."""
+        doc = self._require(document)
+        self._tx_stack.append(
+            {"document": doc.name, "label": label, "before_mesh": doc.mesh}
+        )
+
+    def commit_transaction(self) -> None:
+        if not self._tx_stack:
+            raise RuntimeError("no open transaction")
+        tx = self._tx_stack.pop()
+        doc = self._require(tx["document"])
+        if doc.mesh is not tx["before_mesh"]:
+            doc.undo.append(tx["before_mesh"])
+            del doc.undo[:-UNDO_DEPTH]
+            doc.redo.clear()
+            if doc.history is not None:
+                doc.history.push(doc.mesh, label=tx["label"], operation="transaction")
+            self._emit("changed", doc.name)
+
+    def rollback_transaction(self) -> None:
+        if not self._tx_stack:
+            raise RuntimeError("no open transaction")
+        tx = self._tx_stack.pop()
+        doc = self._require(tx["document"])
+        doc.mesh = tx["before_mesh"]
+        self._emit("changed", doc.name)
+
+    # -- 18.1.5 named cameras -------------------------------------------------
+    def store_camera(self, name: str, state: dict) -> None:
+        self.cameras[name] = dict(state)
+
+    def recall_camera(self, name: str) -> dict:
+        if name not in self.cameras:
+            raise KeyError(f"no saved camera named {name!r}")
+        return dict(self.cameras[name])
+
+    # -- 18.2.4 measurements --------------------------------------------------
+    def measure_nodes(
+        self, kind, indices, *, label="", unit="m", tolerance_band=None, document=None
+    ):
+        """Pin a reference-geometry dimension to zero-based mesh point indices."""
+        from .measurements import measure_angle, measure_distance, measure_radius
+
+        doc = self._require(document)
+        functions = {
+            "distance": measure_distance,
+            "angle": measure_angle,
+            "radius": measure_radius,
+        }
+        count = 2 if kind == "distance" else 3
+        if kind not in functions or len(indices) != count or len(set(indices)) != count:
+            raise ValueError(f"Choose {count} distinct nodes for {kind}")
+        if any(i < 0 or i >= len(doc.mesh.points) for i in indices):
+            raise ValueError("Point index outside the active mesh")
+        if tolerance_band is not None:
+            lo, hi = tolerance_band
+            if not np.isfinite([lo, hi]).all() or lo > hi:
+                raise ValueError("Enter finite tolerance limits in ascending order")
+        points = np.asarray(doc.mesh.points)[list(indices)]
+        dim = functions[kind](
+            *points,
+            label=label or kind.title(),
+            document=doc.name,
+            tolerance_band=tolerance_band,
+            **({} if kind == "angle" else {"unit": unit}),
+        )
+        dim.anchors.update(node_ids=list(indices), reference_points=points.tolist())
+        self.add_dimension(dim)
+        self._emit("dimensions", doc.name)
+        return dim
+
+    def clear_dimensions(self, document=None):
+        """Clear dimensions belonging to a single document."""
+        doc = self._require(document)
+        self.dimensions[:] = [d for d in self.dimensions if d.document != doc.name]
+        self._emit("dimensions", doc.name)
+
+    def add_dimension(self, dim):
+        self.dimensions.append(dim)
+        return dim
+
+    def validate_dimensions(self, document: Optional[str] = None):
+        from .measurements import validate_dimensions
+
+        doc = self._require(document)
+        doc_dims = [d for d in self.dimensions if d.document in (None, doc.name)]
+        return validate_dimensions(doc.mesh, doc_dims)
+
+    # -- 18.3.4 quality review ------------------------------------------------
+    def review_quality(
+        self, profile="structural", document: Optional[str] = None, **kwargs
+    ):
+        from .quality import review_quality
+
+        doc = self._require(document)
+        return review_quality(doc.mesh, profile=profile, **kwargs)
+
+    # -- 18.4 problem & Kratos export -----------------------------------------
+    def set_problem(self, problem) -> None:
+        self.problem = problem
+        if self.problem is not None:
+            self.problem.stale = False
+        self._emit("problem", self.active)
+
+    def _require_problem(self):
+        if self.problem is None:
+            raise RuntimeError(
+                "no problem definition: start one with session.new_problem(...)"
+            )
+        return self.problem
+
+    def new_problem(
+        self,
+        problem_type: str = "linear_elasticity",
+        *,
+        name: str = "Study",
+        length_unit: str = "m",
+        force_unit: str = "N",
+        time_unit: str = "s",
+    ):
+        """Start a problem definition (replacing any), with its default stages."""
+        from .problem import ProblemDefinition
+
+        problem = ProblemDefinition(
+            name=name,
+            problem_type=problem_type,
+            length_unit=length_unit,
+            force_unit=force_unit,
+            time_unit=time_unit,
+        )
+        self.set_problem(problem)
+        return problem
+
+    def add_material(self, name: str, properties: Optional[dict] = None, **kwargs):
+        """Add a case material: a copy of the library's ``name`` when
+        ``properties`` is omitted, otherwise a user material with them."""
+        from .problem import Material, MaterialLibrary
+
+        problem = self._require_problem()
+        if properties is None:
+            material = problem.add_material_from_library(MaterialLibrary(), name)
+        else:
+            material = Material(
+                name=name,
+                provenance=kwargs.pop("provenance", "user"),
+                properties={k: float(v) for k, v in properties.items()},
+                **kwargs,
+            )
+            errors = material.validate()
+            if errors:
+                raise ValueError("; ".join(errors))
+            problem.materials[name] = material
+        self._emit("problem", self.active)
+        return material
+
+    def assign_section(
+        self,
+        region: str,
+        material: str,
+        *,
+        section_type: str = "solid",
+        thickness: Optional[float] = None,
+        property_id: Optional[int] = None,
+        priority: int = 0,
+    ):
+        """Assign ``material`` (a case material) to the cells of ``region``."""
+        from .problem import SectionAssignment
+
+        problem = self._require_problem()
+        if not region:
+            raise ValueError("a section needs a region")
+        if material not in problem.materials:
+            raise KeyError(f"no case material {material!r}: add it first")
+        if section_type not in ("solid", "shell", "beam"):
+            raise ValueError("section_type must be 'solid', 'shell' or 'beam'")
+        if property_id is None:
+            property_id = 1 + max((s.property_id for s in problem.sections), default=0)
+        section = SectionAssignment(
+            property_id=int(property_id),
+            region=region,
+            material=material,
+            section_type=section_type,
+            thickness=None if thickness is None else float(thickness),
+            priority=int(priority),
+        )
+        problem.assign_section(section)
+        self._emit("problem", self.active)
+        return section
+
+    def add_condition(
+        self,
+        name: str,
+        kind: str,
+        region: str,
+        value,
+        *,
+        distribution: str = "traction",
+        stage: Optional[str] = None,
+        unit: str = "",
+    ):
+        """Add a boundary condition or load on ``region`` (replacing one of
+        the same ``name``)."""
+        from .problem import BUILTIN_PROBLEM_TYPES, BoundaryCondition
+
+        problem = self._require_problem()
+        if not name or not region:
+            raise ValueError("a condition needs a name and a region")
+        supported = BUILTIN_PROBLEM_TYPES[problem.problem_type].supported_conditions
+        if kind not in supported:
+            raise ValueError(
+                f"{problem.problem_type} takes conditions {supported}, not {kind!r}"
+            )
+        if distribution not in ("traction", "total_force"):
+            raise ValueError("distribution must be 'traction' or 'total_force'")
+        bc = BoundaryCondition(
+            name=name,
+            kind=kind,
+            region=region,
+            value=list(value) if isinstance(value, tuple) else value,
+            stage=stage,
+            distribution=distribution,
+            unit=unit,
+        )
+        problem.conditions = [c for c in problem.conditions if c.name != name]
+        problem.add_condition(bc)
+        self._emit("problem", self.active)
+        return bc
+
+    def remove_problem_item(self, kind: str, name) -> None:
+        """Remove a ``"material"``, ``"section"`` (by property id) or
+        ``"condition"`` from the problem definition."""
+        problem = self._require_problem()
+        if kind == "material":
+            if name not in problem.materials:
+                raise KeyError(f"no case material {name!r}")
+            del problem.materials[name]
+        elif kind == "section":
+            before = len(problem.sections)
+            problem.sections = [
+                s for s in problem.sections if s.property_id != int(name)
+            ]
+            if len(problem.sections) == before:
+                raise KeyError(f"no section with property id {name!r}")
+        elif kind == "condition":
+            before = len(problem.conditions)
+            problem.conditions = [c for c in problem.conditions if c.name != name]
+            if len(problem.conditions) == before:
+                raise KeyError(f"no condition named {name!r}")
+        else:
+            raise ValueError("kind must be 'material', 'section' or 'condition'")
+        self._emit("problem", self.active)
+
+    def region_names(self, document: Optional[str] = None) -> list[str]:
+        """Named regions, cell sets and point sets of a document: the names
+        sections and conditions can refer to."""
+        from .history import _region_names
+
+        mesh = self._require(document).mesh
+        names = _region_names(mesh)
+        names.update((getattr(mesh, "point_sets", None) or {}).keys())
+        return sorted(names)
+
+    def export_case(
+        self, solver: str, output_dir: str, document: Optional[str] = None, **kwargs
+    ):
+        """Validate and write a solver case for the problem and a document
+        (``solver``: kratos, calculix, abaqus, openfoam, elmer, su2 or febio).
+        Returns the :class:`~.solver_export.ExportReport`."""
+        from .multi_solver_export import export_solver_case
+
+        problem = self._require_problem()
+        doc = self._require(document)
+        report = export_solver_case(solver, doc.mesh, problem, output_dir, **kwargs)
+        self.last_result = report
+        return report
+
+    def import_case(self, path: str, solver: Optional[str] = None, name=None):
+        """Read a Kratos case (folder or ``ProjectParameters.json``) or a
+        CalculiX/Abaqus ``.inp`` back: its mesh becomes a new document and its
+        setup the problem definition. Returns the import's warnings."""
+        from .solver_import import import_calculix_case, import_kratos_case
+
+        if solver is None:
+            solver = "calculix" if str(path).lower().endswith(".inp") else "kratos"
+        importers = {
+            "kratos": import_kratos_case,
+            "calculix": import_calculix_case,
+            "abaqus": import_calculix_case,
+        }
+        if solver not in importers:
+            raise ValueError(
+                f"cannot import {solver!r} cases; choose from {sorted(importers)}"
+            )
+        case = importers[solver](path)
+        self.add(case.mesh, name or Path(str(path)).stem or solver, source=None)
+        self.set_problem(case.problem)
+        if case.warnings:
+            self.last_result = list(case.warnings)
+            self._emit("result", self.active)
+        return list(case.warnings)
+
+    def preflight(self, document: Optional[str] = None, **kwargs):
+        from .solver_export import preflight_case
+
+        if self.problem is None:
+            raise RuntimeError("no problem definition attached to session")
+        doc = self._require(document)
+        return preflight_case(doc.mesh, self.problem, **kwargs)
+
+    def export_kratos(self, output_dir: str, document: Optional[str] = None, **kwargs):
+        from .solver_export import export_kratos_case
+
+        if self.problem is None:
+            raise RuntimeError("no problem definition attached to session")
+        doc = self._require(document)
+        return export_kratos_case(doc.mesh, self.problem, output_dir, **kwargs)
+
+    # -- 18.6.3 & 18.6.6 calculator & comparison ------------------------------
+    def calculate_field(
+        self,
+        expression: str,
+        output_name: str,
+        *,
+        document: Optional[str] = None,
+        attach: bool = True,
+        units: Optional[dict] = None,
+    ):
+        from .calculator import attach_field, evaluate_formula
+
+        doc = self._require(document)
+        res = evaluate_formula(
+            doc.mesh, expression, output_name=output_name, units=units
+        )
+        if attach:
+            updated = attach_field(doc.mesh, output_name, res.values, res.association)
+            self._replace(
+                doc,
+                updated,
+                label=f"calculate:{output_name}",
+                operation="calculate_field",
+                params={"expression": expression, "output_name": output_name},
+            )
+        return res
+
+    def reduce_field(
+        self,
+        field_name: str,
+        *,
+        region: Optional[str] = None,
+        document: Optional[str] = None,
+        origin=(0.0, 0.0, 0.0),
+    ) -> dict:
+        from .calculator import reduce_field
+
+        doc = self._require(document)
+        return reduce_field(doc.mesh, field_name, region=region, origin=origin)
+
+    def compare_documents(
+        self, baseline: str, candidate: str, field_name: str, **kwargs
+    ):
+        from .reports import compare_results
+
+        base_doc = self._require(baseline)
+        cand_doc = self._require(candidate)
+        return compare_results(base_doc.mesh, cand_doc.mesh, field_name, **kwargs)

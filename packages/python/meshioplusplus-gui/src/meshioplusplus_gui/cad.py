@@ -101,6 +101,8 @@ def edge_overlay(mesh):
     """The B-rep edges of a CAD read that has no edge cells of its own, as a
     ``line`` mesh with ``cad:kind``/``cad:index``; ``None`` otherwise.
     Cached per mesh object."""
+    if hasattr(mesh, "_solid_model"):
+        return mesh._solid_model.edges
     if not is_cad(mesh):
         return None
     ids = entity_ids(mesh)

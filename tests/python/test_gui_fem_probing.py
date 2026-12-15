@@ -1,0 +1,251 @@
+"""Probing and extraction in the desktop GUI: time histories at a node or
+cell, the plot CSV export, the slice plane and the per-part results table."""
+
+from __future__ import annotations
+
+import csv
+
+import numpy as np
+import pytest
+
+import meshioplusplus as mio
+
+from .helpers_gl import needs_qtbot
+
+pytest.importorskip("vtkmodules")
+pytest.importorskip("meshioplusplus_gui")
+
+
+def _bar():
+    """A hex bar of two regions with a node vector and a cell Voigt stress."""
+    mesh = mio.box(dims=(6, 2, 2), size=(3.0, 1.0, 1.0), cell_type="hexahedron")
+    x = np.asarray(mesh.points, dtype=float)[:, 0]
+    mesh.point_data["displacement"] = np.column_stack(
+        [np.zeros_like(x), -0.01 * x**2, np.zeros_like(x)]
+    )
+    n = sum(len(b) for b in mesh.cells)
+    stress = np.zeros((n, 6))
+    stress[:, 0] = np.arange(n, dtype=float) + 1.0
+    mesh.cell_data["S"] = [stress]
+    centres = np.array(
+        [np.asarray(mesh.points)[c].mean(axis=0)[0] for c in mesh.cells[0].data]
+    )
+    mesh.cell_sets = {
+        "Root": [np.flatnonzero(centres < 1.5)],
+        "Tip": [np.flatnonzero(centres >= 1.5)],
+    }
+    return mesh
+
+
+def _series(tmp_path, steps=3):
+    paths = []
+    for step in range(steps):
+        mesh = _bar()
+        mesh.point_data["displacement"] *= step + 1
+        mesh.cell_data["S"] = [mesh.cell_data["S"][0] * (step + 1)]
+        mesh.cell_sets = {}
+        path = tmp_path / f"bar_{step}.vtu"
+        mio.write(path, mesh)
+        paths.append(str(path))
+    return sorted(paths)
+
+
+# -- session -------------------------------------------------------------------------
+def test_time_history_node_and_cell(tmp_path):
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.open_series(_series(tmp_path), name="bar")
+    events = []
+    s.subscribe(lambda event, name: events.append(event))
+    doc = s.document()
+    tip = int(np.argmax(np.asarray(doc.mesh.points)[:, 0]))
+    curve = s.time_history("node", tip + 1, "point:displacement", "y")
+    base = -0.01 * 3.0**2
+    np.testing.assert_allclose(curve["values"], [base, 2 * base, 3 * base])
+    assert curve["times"] == [float(t) for t in doc.series.times]
+    assert curve["label"] == "node %d: displacement · y" % (tip + 1)
+    assert "probe" in events and "progress" in events
+    assert doc.histories == [curve]
+    assert doc.step == 0  # reading the steps does not move the document
+
+    cell = s.time_history("cell", 3, "cell:S", "xx")
+    assert cell["values"] == [3.0, 6.0, 9.0]
+    with pytest.raises(ValueError):
+        s.time_history("node", 1, "cell:S")  # a cell field at a node
+    with pytest.raises(KeyError):
+        s.time_history("cell", 10_000, "cell:S")
+    s.clear_probes()
+    assert doc.histories == []
+
+
+def test_time_history_needs_a_series_and_can_be_cancelled(tmp_path):
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.add(_bar(), "bar")
+    with pytest.raises(RuntimeError):
+        s.time_history("node", 1, "point:displacement")
+    s.open_series(_series(tmp_path), name="series")
+    s.cancel()  # a stale request is dropped when the read starts
+    assert len(s.time_history("node", 1, "point:displacement")["values"]) == 3
+
+    def cancel_on_progress(event, name):
+        if event == "progress" and s.progress[0] > 0:
+            s.cancel()
+
+    s.subscribe(cancel_on_progress)
+    with pytest.raises(mio.CancelledError):
+        s.time_history("node", 1, "point:displacement")
+    assert len(s.document().histories) == 1
+
+
+def test_export_plot_csv(tmp_path):
+    from meshioplusplus_gui.session import Session, call_text
+
+    s = Session()
+    s.open_series(_series(tmp_path), name="bar")
+    s.probe((0, 0.5, 0.5), (3, 0.5, 0.5), n=5, field="displacement")
+    s.time_history("cell", 1, "cell:S", "von_mises")
+    out = tmp_path / "plot.csv"
+    s.execute(call_text("session", "export_plot_csv", str(out)))
+    rows = list(csv.reader(out.open()))
+    assert rows[0] == ["plot", "label", "x", "y"]
+    kinds = [r[0] for r in rows[1:]]
+    assert (
+        kinds.count("probe") == 6
+    )  # n segments, n + 1 samples and kinds.count("history") == 3
+    assert rows[-1][1] == "cell 1: S · von Mises"
+    assert float(rows[-1][3]) == pytest.approx(3.0)
+
+
+def test_results_table_matches_the_field(tmp_path):
+    from meshioplusplus_gui import results_display as rd
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.add(_bar(), "bar")
+    rows = s.results_table("cell:S", "xx")
+    by = {r["group"]: r for r in rows}
+    assert set(by) == {"Root", "Tip", "(all)"}
+    values = np.arange(24, dtype=float) + 1.0
+    total = by["(all)"]
+    assert total["count"] == 24 and total["entity"] == "cell"
+    assert (total["min"], total["max"]) == (1.0, 24.0)
+    assert total["max_id"] == 24 and total["min_id"] == 1
+    assert total["sum"] == pytest.approx(values.sum())
+    assert by["Root"]["count"] + by["Tip"]["count"] == 24
+    assert by["Tip"]["max"] == 24.0
+
+    s.set_view(color_by="point:displacement", component="y")
+    rows = s.results_table(group="block")  # the coloured field by default
+    assert rows[-1]["entity"] == "node"
+    assert rows[-1]["min"] == pytest.approx(-0.09)
+    with pytest.raises(ValueError):
+        s.results_table(group="nonsense")
+    s.set_view(color_by="part:block")
+    with pytest.raises(ValueError):
+        s.results_table()
+
+    target = tmp_path / "results.csv"
+    s.results_table("cell:S", "xx", path=str(target))
+    lines = list(csv.reader(target.open()))
+    assert lines[0] == ["entity", *rd.TABLE_COLUMNS]
+    assert len(lines) == 4
+
+
+def test_slice_plane_colours_the_section():
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindow
+
+    s = Session()
+    s.add(_bar(), "bar")
+    s.set_view(color_by="cell:S", component="xx")
+    win = vtkRenderWindow()
+    win.SetOffScreenRendering(True)
+    renderer = vtkRenderer()
+    win.AddRenderer(renderer)
+    scene = Scene(s, renderer)
+    scene.sync()
+    entry = scene._entries["bar"]
+    state = scene.set_clip_plane((1.5, 0.5, 0.5), (1, 0, 0), mode="slice")
+    assert state["mode"] == "slice"
+    assert entry.slice.GetVisibility() and entry.slice_cells > 0
+    assert entry.slice_mapper.GetArrayName() == entry.mapper.GetArrayName()
+    assert entry.actor.GetProperty().GetOpacity() == pytest.approx(0.12)
+    s.set_view(component="von_mises")  # the slice follows the view
+    assert entry.slice_mapper.GetArrayName() == entry.mapper.GetArrayName()
+    assert entry.slice.GetVisibility()
+    with pytest.raises(ValueError):
+        scene.set_clip_plane((0, 0, 0), (1, 0, 0), mode="other")
+    scene.clear_clip_plane()
+    assert not entry.slice.GetVisibility()
+    assert entry.actor.GetProperty().GetOpacity() == pytest.approx(1.0)
+    win.Finalize()
+
+
+# -- window --------------------------------------------------------------------------
+@needs_qtbot
+def test_window_history_table_and_slice(qtbot, tmp_path, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.session.open_series(_series(tmp_path), name="bar")
+    qtbot.waitUntil(lambda: win.doc_list.count() == 1)
+    assert not win.commands["history"].isEnabled()  # nothing coloured
+    win.field_box.setCurrentText("cell:S")
+    assert win.commands["history"].isEnabled()
+
+    monkeypatch.setattr(
+        QInputDialog, "getText", staticmethod(lambda *a, **k: ("cell 4", True))
+    )
+    win.commands["history"].trigger()
+    qtbot.waitUntil(lambda: not win._busy, timeout=10000)
+    doc = win.session.document()
+    assert win.session.log[-1] == (
+        "session.time_history('cell', 4, 'cell:S', component='von_mises')"
+    )
+    assert len(doc.histories) == 1
+    qtbot.waitUntil(lambda: win.plot_dock.history_lines == 1)
+    assert win.plot_dock.csv_button.isEnabled()
+    out = tmp_path / "curves.csv"
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda *a, **k: (str(out), "CSV (*.csv)")),
+    )
+    win.plot_dock.csv_button.click()
+    assert out.exists() and "export_plot_csv" in win.session.log[-1]
+
+    win.commands["results_table"].trigger()
+    dock = win.results_table_dock
+    assert not dock.isHidden()
+    assert dock.field_box.currentData() == "cell:S"
+    assert dock.component_box.currentData() == "von_mises"
+    assert dock.table.rowCount() == len(dock.rows) >= 1
+    assert dock.text().splitlines()[0].startswith("entity\tgroup")
+    dock._find_max(dock.table.rowCount() - 1)
+    assert win.session.log[-1].startswith("session.find('cell', ")
+
+    win.clip_dock.mode_box.setCurrentIndex(win.clip_dock.mode_box.findData("slice"))
+    state = win.clip_dock.apply_clip()
+    assert state["mode"] == "slice"
+    assert "slice" in win.clip_dock.status_label.text().lower()
+    win.clip_dock.clear_clip()
+    win.close()
+
+
+def test_histories_are_saved_with_the_project(tmp_path):
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.open_series(_series(tmp_path), name="bar")
+    curve = s.time_history("node", 2, "point:displacement", "y")
+    path = tmp_path / "proj"
+    s.save_project(str(path))
+    t = Session()
+    t.open_project(str(path))
+    assert t.documents["bar"].histories == [curve]

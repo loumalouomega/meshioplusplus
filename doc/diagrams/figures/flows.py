@@ -1176,6 +1176,20 @@ def roadmap_map():
             ],
             [],
         ),
+        (
+            "§20 desktop review",
+            [
+                ("units and frames", "M"),
+                ("CAD change map", "L"),
+                ("boundary coverage", "M"),
+                ("governing cases", "L"),
+                ("section resultants", "L"),
+                ("result layers", "M"),
+                ("mesh convergence", "L"),
+                ("review packages", "M"),
+            ],
+            [(1, 2), (6, 7)],
+        ),
     ]
     per_row = 4
     col_w = 176

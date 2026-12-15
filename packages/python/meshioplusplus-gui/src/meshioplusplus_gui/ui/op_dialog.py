@@ -59,11 +59,13 @@ class ParamForm(QWidget):
             box = QCheckBox()
             box.setChecked(bool(p.default))
             return box
-        if p.kind == "choice":
+        if p.kind in ("choice", "suggest"):
+            # "suggest": the choices are hints; any text can be typed.
             box = QComboBox()
+            box.setEditable(p.kind == "suggest")
             box.addItems(list(p.choices))
-            if p.default in p.choices:
-                box.setCurrentText(p.default)
+            if p.default in p.choices or (p.kind == "suggest" and p.default):
+                box.setCurrentText(str(p.default))
             return box
         edit = QLineEdit(_text(p.default))
         if p.required:

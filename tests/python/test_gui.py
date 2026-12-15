@@ -1,8 +1,6 @@
 """The meshioplusplus-gui package: session/macros (no Qt, no VTK), the zero-copy
 VTK adapter (VTK only) and the window (PySide6 + pytest-qt, offscreen)."""
 
-import functools
-import subprocess
 import sys
 from pathlib import Path
 
@@ -10,6 +8,8 @@ import numpy as np
 import pytest
 
 import meshioplusplus as mio
+
+from .helpers_gl import require_offscreen_gl
 
 _SRC = (
     Path(__file__).resolve().parents[2]
@@ -52,26 +52,6 @@ def _mixed():
     return mio.Mesh(points, cells, cell_data={"c": [np.array([1.0]), np.array([2.0])]})
 
 
-@functools.lru_cache(maxsize=None)
-def _offscreen_gl_status():
-    """Offscreen OpenGL can segfault natively (no GL on a headless runner), which
-    no ``except`` catches: probe it once in a child process."""
-    probe = (
-        "import vtkmodules.vtkRenderingOpenGL2;"
-        "from vtkmodules.vtkRenderingCore import vtkRenderWindow;"
-        "w = vtkRenderWindow(); w.SetOffScreenRendering(1); w.SetSize(8, 8);"
-        "w.Render()"
-    )
-    res = subprocess.run([sys.executable, "-c", probe], capture_output=True)
-    return res.returncode
-
-
-def _require_offscreen_gl():
-    code = _offscreen_gl_status()
-    if code != 0:
-        pytest.skip(f"no offscreen OpenGL (probe exit {code})")
-
-
 # -- session -------------------------------------------------------------------------
 def test_call_text_round_trips():
     assert (
@@ -85,7 +65,7 @@ def test_commands_are_logged_and_replay(tmp_path):
     mio.write(src, _two_tets())
     s = Session()
     s.execute(call_text("session", "open", str(src)))
-    s.execute("session.set_view(color_by='point:T', show_edges=True)")
+    s.execute("session.set_view(color_by='point:T', show_edges=False)")
     s.execute("mesh = mio.extract_surface(mesh)")
     assert s.document().mesh.cells[0].type == "triangle"
     assert len(s.document().undo) == 1
@@ -98,7 +78,7 @@ def test_commands_are_logged_and_replay(tmp_path):
     np.testing.assert_array_equal(
         t.document().mesh.cells[0].data, s.document().mesh.cells[0].data
     )
-    assert t.document().view.show_edges
+    assert not t.document().view.show_edges  # the replayed choice, not the default
 
 
 def test_view_validation_and_undo():
@@ -214,7 +194,7 @@ def test_headless_screenshot(tmp_path):
     scene = Scene(s)
     assert scene.scalar_bar.GetVisibility()
     out = tmp_path / "shot.png"
-    _require_offscreen_gl()
+    require_offscreen_gl()
     try:
         screenshot(s, out, size=(160, 120))
     except Exception as exc:  # no offscreen OpenGL in this environment
@@ -427,7 +407,7 @@ def test_picking_returns_the_face_under_the_cursor():
     from meshioplusplus_gui.render import Scene
     from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
-    _require_offscreen_gl()
+    require_offscreen_gl()
     model = mio.read(_CAD)
     s = Session()
     s.add(model, "cad")
@@ -529,7 +509,7 @@ def test_window_forms_pick_time_and_plot(qtbot, tmp_path):
     from meshioplusplus_gui.ui.main_window import MainWindow
     from meshioplusplus_gui.ui.op_dialog import CommandDialog, OperationDialog
 
-    _require_offscreen_gl()
+    require_offscreen_gl()
     window = MainWindow()
     qtbot.addWidget(window)
     window.session.add(_two_tets(), "m")
@@ -584,3 +564,322 @@ def test_window_forms_pick_time_and_plot(qtbot, tmp_path):
     assert hits and window.session.document("cad").selection["faces"]
     assert window.session.log[-1].startswith("session.select(faces=[")
     window.close()
+
+
+def test_display_modes_and_layer_visibility():
+    session = Session()
+    first = session.add(_two_tets(), "first")
+    second = session.add(_two_tets(), "second")
+    session.execute("session.show_layers(isolate=True)")
+    assert not first.view.visible and second.view.visible
+    session.execute("session.show_layers()")
+    assert first.view.visible and second.view.visible
+    session.execute("session.set_view(representation='wireframe', opacity=0.35)")
+    assert second.view.representation == "wireframe" and second.view.opacity == 0.35
+    for changes in (
+        {"representation": "invalid"},
+        {"opacity": 1.1},
+        {"opacity": float("nan")},
+    ):
+        with pytest.raises(ValueError):
+            session.set_view(**changes)
+    from meshioplusplus_gui.operations import pipeline_document
+
+    assert pipeline_document(session.log, "a.vtu", "b.vtu")
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_desktop_menus(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtWidgets import QMessageBox, QToolButton
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._confirm_discard = lambda: True
+    menus = window.menuBar().actions()
+    assert [a.text().replace("&", "") for a in menus] == [
+        "File",
+        "Edit",
+        "View",
+        "Window",
+        "Help",
+    ]
+    commands = window.commands
+    assert window.macro_menu.menuAction() in menus[0].menu().actions()
+    window._fill_macro_menu()
+    assert commands["run"] in window.macro_menu.actions()
+    assert commands["cad_model"] in menus[3].menu().actions()
+    buttons = window.ribbon.stack.findChildren(QToolButton)
+    button = next(b for b in buttons if b.defaultAction() is commands["range"])
+    assert button.menu().actions() == [
+        commands["range"],
+        commands["range_data"],
+        commands["range_visible"],
+    ]
+    window._fill_switch_menu()
+    assert not window.switch_menu.actions()[0].isEnabled()
+    window.session.add(_two_tets(), "A&B")
+    window.session.add(_two_tets(), "B")
+    window._fill_switch_menu()
+    first, second = window.switch_menu.actions()
+    assert second.isChecked()
+    first.trigger()
+    assert window.session.active == "A&B"
+
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda parent, title, body: messages.append(body)
+    )
+    window.ribbon.fold.trigger()
+    window._show_shortcuts()
+    for key in ("operation", "probe"):
+        action = commands[key]
+        assert action in window.actions()
+        assert action.shortcut().toString(QKeySequence.NativeText) in messages[0]
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_ribbon_and_view_sync(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ribbon = window.ribbon
+    actions = window.commands
+    assert [ribbon.tabs.tabText(i) for i in range(ribbon.tabs.count())] == [
+        "Home",
+        "CAD",
+        "Mesh",
+        "Solve",
+        "Results",
+        "Inspect",
+        "Tools",
+    ]
+    assert not actions["edges"].isEnabled()
+    buttons = ribbon.stack.findChildren(QToolButton)
+    assert buttons and all(not b.icon().isNull() for b in buttons)
+    ribbon.compact.trigger()
+    assert all(b.toolButtonStyle() == Qt.ToolButtonIconOnly for b in buttons)
+    ribbon.fold.trigger()
+    assert ribbon.scroll.isHidden()
+    ribbon.fold.trigger()
+    window.session.add(_two_tets(), "a")
+    doc = window.session.add(_two_tets(), "b")
+    assert window.edges_box.isChecked()  # a small mesh opens with its edges
+    actions["edges"].trigger()
+    assert not window.edges_box.isChecked() and not doc.view.show_edges
+    actions["edges"].trigger()
+    assert window.edges_box.isChecked()
+    actions["wire"].trigger()
+    prop = window.scene._entries["b"].actor.GetProperty()
+    assert prop.GetRepresentationAsString() == "Wireframe"
+    actions["points"].trigger()
+    assert (
+        not actions["wire"].isChecked() and prop.GetRepresentationAsString() == "Points"
+    )
+    window.run_command("session.set_view(representation='surface', opacity=0.4)")
+    assert not actions["points"].isChecked() and prop.GetOpacity() == 0.4
+    actions["isolate"].trigger()
+    assert window.doc_list.item(0).checkState() == Qt.Unchecked
+    window.doc_list.item(0).setCheckState(Qt.Checked)
+    assert window.session.document("a").view.visible
+    assert window.session.document() is doc
+    actions["front"].trigger()
+    actions["bookmark"].trigger()
+    actions["top"].trigger()
+    actions["ortho"].trigger()
+    actions["restore"].trigger()
+    camera = window.scene.renderer.GetActiveCamera()
+    assert not camera.GetParallelProjection()
+    assert camera.GetDirectionOfProjection() == pytest.approx((0, 0, -1))
+    actions["faces"].trigger()
+    assert window.pick_mode == "faces"
+    window.close()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_ribbon_open_multiple(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    monkeypatch.setattr(mio, "read", lambda path: _two_tets())
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._open_paths(["left.vtu", "right.vtu"])
+    qtbot.waitUntil(lambda: not window._busy, timeout=10000)
+    assert list(window.session.documents) == ["left", "right"]
+    assert window.session.log == [
+        "session.open('left.vtu')",
+        "session.open('right.vtu')",
+    ]
+    window.close()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_command_search(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QLineEdit
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.session.add(_two_tets(), "m")
+
+    def search():
+        dialog = QApplication.activeModalWidget()
+        dialog.findChild(QLineEdit).setText("wireframe")
+        dialog.accept()
+
+    QTimer.singleShot(0, search)
+    window.ribbon.find_command()
+    assert window.session.document().view.representation == "wireframe"
+    assert window.session.log == ["session.set_view(representation='wireframe')"]
+    window.close()
+
+
+def test_saved_scene_round_trip(tmp_path):
+    session = Session()
+    layer = session.add(_two_tets(), "beam")
+    session.set_view(
+        color_by="point:T", range=(0, 5), opacity=0.4, field_filter=("iso", 1.5)
+    )
+    session.add(_two_tets(), "fixture")
+    session.set_view(visible=False, color=(1, 0, 0))
+    session.activate(layer.name)
+    session.save_scene("Hot spot")
+    assert session.scenes_modified
+    with pytest.raises(ValueError):
+        session.save_scene("Hot spot")
+    session.rename_scene("Hot spot", "Detail")
+    session.set_view(color_by=None, range=None, opacity=1.0)
+    session.activate("fixture")
+    session.show_layers()
+    path = str(tmp_path / "study")
+    session.save_project(path, portable=True)
+    assert not session.scenes_modified
+    restored = Session()
+    restored.open_project(path)
+    restored.apply_view_preset("Detail")
+    assert restored.active == "beam"
+    view = restored.document().view
+    assert view.color_by == "point:T" and view.opacity == 0.4
+    assert view.range == (0, 5) and view.field_filter == ("iso", 1.5)
+    assert not restored.documents["fixture"].view.visible
+    restored.delete_scene("Detail")
+    assert not restored.view_presets and restored.scenes_modified
+
+
+def test_saved_scene_validates_all_sources_before_restore():
+    class Series:
+        times = [0.0, 0.25]
+
+        def __getitem__(self, index):
+            return self.times[index], _two_tets()
+
+        def __len__(self):
+            return len(self.times)
+
+    session = Session()
+    doc = session.add(_two_tets(), "series", source="run")
+    doc.series = Series()
+    session.set_step(1)
+    session.add(_two_tets(), "mesh")
+    session.save_scene("Peak")
+    session.set_step(0, document="series")
+    session.apply_view_preset("Peak")
+    assert doc.step == 1 and doc.time == 0.25 and not doc.modified
+    session.set_step(0, document="series")
+    session.close("mesh")
+    session.add(_two_tets(), "mesh")
+    with pytest.raises(ValueError, match="replaced"):
+        session.apply_view_preset("Peak")
+    assert doc.step == 0
+    session.save_scene("Peak", replace=True)
+    session.set_step(1, document="series")
+    doc.saved = None
+    with pytest.raises(ValueError, match="Save edits"):
+        session.apply_view_preset("Peak")
+    with pytest.raises(ValueError, match="RGB"):
+        session.set_view(color=(1, 0, 2))
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_scene_controls(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QColorDialog, QInputDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    dock = window.model_tree_dock
+    session = window.session
+    first = session.add(_two_tets(), "first")
+    session.add(_two_tets(), "second")
+    window.commands["scenes"].trigger()
+    assert not dock.isHidden()
+    root = dock.tree.topLevelItem(0)
+    root.setExpanded(False)
+    root.setCheckState(0, Qt.Unchecked)
+    assert not first.view.visible
+    dock.tree.setCurrentItem(root)
+    assert session.active == "first"
+    window.commands["frame"].trigger()
+    assert first.view.visible and not root.isExpanded()
+    dock.opacity.setValue(52)
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *args: QColor("red"))
+    dock.colours["color"].click()
+    assert window.scene._entries["first"].actor.GetProperty().GetColor() == (1, 0, 0)
+    window.commands["front"].trigger()
+    state = window.scene.camera_state()
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Front", True))
+    window.clip_dock.mode_box.setCurrentIndex(1)
+    window.clip_dock.ox.setValue(0.25)
+    window.clip_dock.show_plane_cb.setChecked(False)
+    plane = window.clip_dock.apply_clip()
+    dock.save.click()
+    window.clip_dock.clear_clip()
+    window.clip_dock.mode_box.setCurrentIndex(0)
+    assert dock.scenes.currentItem().text() == "Front"
+    window.commands["right"].trigger()
+    dock.opacity.setValue(82)
+    dock.camera_only.click()
+    assert window.scene.clip_plane_state() is None
+    assert first.view.opacity == 0.82
+    assert window.scene.camera_state() == state
+    session.activate("second")
+    dock.restore.click()
+    assert window.scene.clip_plane_state() == plane
+    assert window.clip_dock.mode_box.currentData() == "slice"
+    assert first.view.opacity == 0.52 and session.active == "first"
+    assert session.log[-1] == "session.apply_view_preset('Front')"
+    session.close("second")
+    assert not dock.restore.isEnabled()
+    assert "second" in dock.details.text()
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_responsive_home_ribbon(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ribbon = window.ribbon
+    window.session.add(_two_tets(), "beam")
+    assert "Frame active" in window.commands["frame"].toolTip()
+    ribbon.resize(750, 100)
+    ribbon._fit()
+    assert not ribbon.views.isHidden()
+    assert all(button.isHidden() for button in ribbon.directions)
+    assert ribbon.views.menu().actions() == [
+        button.defaultAction() for button in ribbon.directions
+    ]
+    original = window.commands["frame"].icon().pixmap(24, 24).toImage()
+    window.set_theme("light")
+    assert window.commands["frame"].icon().pixmap(24, 24).toImage() != original
+    ribbon.resize(4000, 100)
+    ribbon._fit()
+    assert ribbon.views.isHidden()
+    assert all(not button.isHidden() for button in ribbon.directions)

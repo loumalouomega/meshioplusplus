@@ -1,0 +1,4 @@
+CAD operation icons from CAD-Preview, icons/svg-ops at db93bcb865b4849d72bb67da3c52e9d312743aaa
+https://github.com/loumalouomega/CAD-Preview
+Copyright (C) 2026 Vicente Mataix Ferrándiz
+Included in meshio++ with permission of the author.

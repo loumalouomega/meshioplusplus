@@ -1,0 +1,390 @@
+"""Named selection sets: build them from queries, combine them, see them,
+and promote them to regions.
+
+A selection set (:class:`~.selections.SelectionSet`) names a group of elements
+or nodes without touching the mesh: a box, a field range, a material, a
+region, the cells connected to a seed or within a feature angle of it, or the
+CAD faces picked on the Inspect tab. Each change is a logged ``session.*``
+line (``define_selection``, ``combine_selections``, ``delete_selection``,
+``promote_selection_to_region``); highlighting a set only draws.
+"""
+
+from __future__ import annotations
+
+import ast
+from typing import Callable, Optional
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDockWidget,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..session import Session, call_text
+
+#: How a set is built, with the query keys it takes.
+KINDS = {
+    "bbox": "cells (or nodes) whose centre lies in a box",
+    "field_range": "values of a field between lo and hi",
+    "material": "cells whose material id equals a value",
+    "region": "the cells of a named region or cell set",
+    "block": "every cell of a block (by index or cell type)",
+    "connected": "cells connected to a seed cell",
+    "adjacent_ring": "rings of neighbours around seed cells",
+    "feature_angle": "the smooth patch around a seed, up to an angle",
+    "picked": "the CAD faces and edges picked on the Inspect tab",
+}
+
+#: Boolean operations of *Combine*.
+OPERATIONS = ("union", "intersection", "subtract", "invert")
+
+
+class SelectionSetsDock(QDockWidget):
+    """The selection sets of the session, with the commands that make them."""
+
+    def __init__(
+        self,
+        session: Session,
+        scene=None,
+        *,
+        run: Optional[Callable[[str], None]] = None,
+        seed: Optional[Callable[[], Optional[int]]] = None,
+        on_render: Optional[Callable[[], None]] = None,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__("Selection Sets", parent)
+        self.setObjectName("selection_dock")
+        self.session = session
+        self.scene = scene
+        self._run_command = run
+        self._seed = seed
+        self._on_render = on_render
+        self._suggested_for: Optional[str] = None
+
+        body = QWidget(self)
+        root = QVBoxLayout(body)
+
+        form = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("name of the new set")
+        self.target_box = QComboBox()
+        self.target_box.addItems(["element", "node"])
+        self.kind_box = QComboBox()
+        for kind, help_text in KINDS.items():
+            self.kind_box.addItem(kind)
+            self.kind_box.setItemData(
+                self.kind_box.count() - 1, help_text, Qt.ToolTipRole
+            )
+        self.kind_box.currentTextChanged.connect(self.suggest_query)
+        self.query_edit = QLineEdit()
+        self.query_edit.setToolTip("The query's keys, as a Python dict")
+        self.kind_help = QLabel()
+        self.kind_help.setWordWrap(True)
+        form.addRow("Name", self.name_edit)
+        form.addRow("Selects", self.target_box)
+        form.addRow("From", self.kind_box)
+        form.addRow("", self.kind_help)
+        form.addRow("Query", self.query_edit)
+        root.addLayout(form)
+        create_row = QHBoxLayout()
+        self.suggest_btn = QPushButton("Fill from view")
+        self.suggest_btn.setToolTip(
+            "Fill the query from the active document (its bounds, first field, "
+            "last queried cell)"
+        )
+        self.suggest_btn.clicked.connect(lambda: self.suggest_query())
+        self.create_btn = QPushButton("Create")
+        self.create_btn.clicked.connect(self.create_from_form)
+        create_row.addWidget(self.suggest_btn)
+        create_row.addStretch()
+        create_row.addWidget(self.create_btn)
+        root.addLayout(create_row)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["Set", "Selects", "From", "Count"])
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setAccessibleName("Selection sets")
+        self.table.itemSelectionChanged.connect(self.highlight_selected)
+        root.addWidget(self.table, 1)
+
+        combine_row = QHBoxLayout()
+        self.op_box = QComboBox()
+        self.op_box.addItems(OPERATIONS)
+        self.other_box = QComboBox()
+        self.other_box.setToolTip("Second set (unused by invert)")
+        self.combine_btn = QPushButton("Combine")
+        self.combine_btn.setToolTip("Selected set <op> second set, as a new set")
+        self.combine_btn.clicked.connect(self.combine_selected)
+        combine_row.addWidget(self.op_box)
+        combine_row.addWidget(self.other_box, 1)
+        combine_row.addWidget(self.combine_btn)
+        root.addLayout(combine_row)
+
+        action_row = QHBoxLayout()
+        self.promote_btn = QPushButton("Make region")
+        self.promote_btn.setToolTip(
+            "Write the selected element set into the mesh as a region (undoable)"
+        )
+        self.promote_btn.clicked.connect(self.promote_selected)
+        self.delete_btn = QPushButton("Delete")
+        self.delete_btn.clicked.connect(self.delete_selected)
+        action_row.addStretch()
+        action_row.addWidget(self.promote_btn)
+        action_row.addWidget(self.delete_btn)
+        root.addLayout(action_row)
+
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        root.addWidget(self.status)
+        self.setWidget(body)
+        self.suggest_query(self.kind_box.currentText())
+        self.refresh()
+
+    # -- form -------------------------------------------------------------------
+    def _run(self, code: str) -> None:
+        if self._run_command is not None:
+            self._run_command(code)
+        else:
+            self.session.execute(code)
+
+    def suggest_query(self, kind: Optional[str] = None) -> dict:
+        """Fill the query box with sensible keys for ``kind`` from the active
+        document; returns the query."""
+        kind = kind or self.kind_box.currentText()
+        self.kind_help.setText(KINDS.get(kind, ""))
+        doc = self.session.document()
+        self._suggested_for = None if doc is None else doc.name
+        query: dict = {}
+        seed = self._seed() if self._seed is not None else None
+        seed = 0 if seed is None else int(seed)
+        if doc is not None and kind == "bbox":
+            pts = np.asarray(doc.mesh.points, dtype=float)
+            if len(pts):
+                lo = np.pad(pts.min(0), (0, max(0, 3 - pts.shape[1])))[:3]
+                hi = np.pad(pts.max(0), (0, max(0, 3 - pts.shape[1])))[:3]
+                mid = 0.5 * (lo + hi)
+                # The lower half along x: a box the user then edits.
+                query["bbox"] = [
+                    round(float(v), 6) for v in (*lo, mid[0], hi[1], hi[2])
+                ]
+        elif kind == "field_range":
+            fields = []
+            if doc is not None:
+                target = self.target_box.currentText()
+                fields = sorted(
+                    doc.mesh.point_data if target == "node" else doc.mesh.cell_data
+                )
+            name = fields[0] if fields else ""
+            query = {"field": name, "lo": 0.0, "hi": 1.0}
+            if name and doc is not None:
+                values = (
+                    np.asarray(doc.mesh.point_data[name], dtype=float)
+                    if self.target_box.currentText() == "node"
+                    else np.concatenate(
+                        [np.asarray(b, dtype=float) for b in doc.mesh.cell_data[name]]
+                    )
+                )
+                if values.ndim > 1:
+                    values = np.linalg.norm(values, axis=1)
+                if values.size:
+                    query["lo"] = round(float(np.median(values)), 6)
+                    query["hi"] = round(float(values.max()), 6)
+        elif kind == "material":
+            query = {"material": 1}
+        elif kind == "region":
+            names = self.session.region_names() if doc is not None else []
+            query = {"name": names[0] if names else ""}
+        elif kind == "block":
+            query = {"index": 0}
+        elif kind in ("connected", "feature_angle"):
+            query = {"seed": seed}
+            if kind == "feature_angle":
+                query["angle_deg"] = 30.0
+        elif kind == "adjacent_ring":
+            query = {"seeds": [seed], "rings": 1}
+        self.query_edit.setText("" if kind == "picked" else repr(query))
+        self.query_edit.setEnabled(kind != "picked")
+        if not self.name_edit.text():
+            self.name_edit.setText(self._fresh_name(kind))
+        return query
+
+    def _fresh_name(self, stem: str) -> str:
+        i = 1
+        while f"{stem}_{i}" in self.session.selection_sets:
+            i += 1
+        return f"{stem}_{i}"
+
+    def build_command(self) -> str:
+        """The ``session.define_selection(...)`` line the form describes."""
+        name = self.name_edit.text().strip()
+        if not name:
+            raise ValueError("give the set a name")
+        kind = self.kind_box.currentText()
+        target = self.target_box.currentText()
+        options = {} if target == "element" else {"target": target}
+        if kind == "picked":
+            from .. import cad
+
+            doc = self.session.document()
+            if doc is None or not any(doc.selection.values()):
+                raise ValueError("pick CAD faces or edges on the Inspect tab first")
+            cells = cad.cells_of(
+                doc.mesh, doc.selection["faces"], doc.selection["edges"]
+            )
+            return call_text(
+                "session",
+                "define_selection",
+                name,
+                ids=sorted(int(c) for c in cells),
+                **options,
+            )
+        try:
+            query = ast.literal_eval(self.query_edit.text() or "{}")
+        except (ValueError, SyntaxError) as exc:
+            raise ValueError(f"the query is not a Python dict: {exc}") from None
+        if not isinstance(query, dict):
+            raise ValueError("the query must be a dict, such as {'seed': 0}")
+        return call_text(
+            "session",
+            "define_selection",
+            name,
+            mode="query",
+            query={"kind": kind, **query},
+            **options,
+        )
+
+    def create_from_form(self) -> Optional[str]:
+        try:
+            code = self.build_command()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Selection set", str(exc))
+            return None
+        self._run(code)
+        self.name_edit.clear()
+        self.name_edit.setText(self._fresh_name(self.kind_box.currentText()))
+        return code
+
+    # -- list -------------------------------------------------------------------
+    def selected_name(self) -> Optional[str]:
+        rows = (
+            self.table.selectionModel().selectedRows()
+            if self.table.selectionModel()
+            else []
+        )
+        if not rows:
+            return None
+        item = self.table.item(rows[0].row(), 0)
+        return item.text() if item is not None else None
+
+    def select(self, name: str) -> None:
+        """Select set ``name`` in the list (and highlight it)."""
+        for row in range(self.table.rowCount()):
+            if self.table.item(row, 0).text() == name:
+                self.table.selectRow(row)
+                return
+
+    def refresh(self) -> None:
+        doc = self.session.document()
+        if (None if doc is None else doc.name) != self._suggested_for:
+            self.suggest_query()  # the query keys follow the active document
+        current = self.selected_name()
+        self.table.blockSignals(True)
+        sets = self.session.selection_sets
+        self.table.setRowCount(len(sets))
+        for row, (name, sel) in enumerate(sets.items()):
+            try:
+                count = str(len(self.session.evaluate_selection(name)))
+            except Exception as exc:  # a stale query (field or region gone)
+                count = f"error: {exc}"
+            source = sel.query.get("kind", "query") if sel.mode == "query" else "ids"
+            for col, text in enumerate((name, sel.target, source, count)):
+                item = QTableWidgetItem(text)
+                item.setToolTip(repr(sel.query) if sel.mode == "query" else text)
+                self.table.setItem(row, col, item)
+        self.table.blockSignals(False)
+        self.other_box.clear()
+        self.other_box.addItems(list(sets))
+        if current in sets:
+            self.select(current)
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        name = self.selected_name()
+        for button in (self.combine_btn, self.delete_btn, self.promote_btn):
+            button.setEnabled(name is not None)
+        if name is not None:
+            self.promote_btn.setEnabled(
+                self.session.selection_sets[name].target != "node"
+            )
+        self.create_btn.setEnabled(self.session.document() is not None)
+
+    def highlight_selected(self) -> int:
+        """Draw the selected set on its document; returns the cells drawn."""
+        self._sync_buttons()
+        name = self.selected_name()
+        if self.scene is None:
+            return 0
+        if name is None:
+            self.scene.clear_cell_highlight()
+            count = 0
+        else:
+            sel = self.session.selection_sets[name]
+            try:
+                cells = self.session.selection_cells(name)
+            except Exception as exc:
+                self.status.setText(f"{name}: {exc}")
+                return 0
+            count = self.scene.highlight_cells(
+                cells, color=(1.0, 0.0, 1.0), document=sel.document
+            )
+            self.status.setText(f"{name}: {len(cells)} cell(s) on {sel.document}")
+        if self._on_render is not None:
+            self._on_render()
+        return count
+
+    def combine_selected(self) -> Optional[str]:
+        name = self.selected_name()
+        if name is None:
+            return None
+        op = self.op_box.currentText()
+        other = None if op == "invert" else self.other_box.currentText() or None
+        if op != "invert" and other is None:
+            QMessageBox.warning(self, "Combine", "choose the second set")
+            return None
+        result = f"{name}_{op}" + (f"_{other}" if other else "")
+        code = call_text("session", "combine_selections", result, name, other, op=op)
+        self._run(code)
+        return code
+
+    def delete_selected(self) -> Optional[str]:
+        name = self.selected_name()
+        if name is None:
+            return None
+        code = call_text("session", "delete_selection", name)
+        self._run(code)
+        return code
+
+    def promote_selected(self) -> Optional[str]:
+        name = self.selected_name()
+        if name is None:
+            return None
+        code = call_text("session", "promote_selection_to_region", name)
+        self._run(code)
+        return code

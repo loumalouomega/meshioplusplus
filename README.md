@@ -1189,7 +1189,7 @@ meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
 ```
 
-For a full desktop application, with a VTK viewport, operations on the open meshes, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) (`pip install "meshioplusplus[gui]"`, then `meshioplusplus-gui part.vtu`).
+For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) section below.
 
 The **desktop** backend is [Polyscope](https://polyscope.run), an optional Python-only extra (`pip install meshioplusplus[viewer]`). It draws solids you can slice into, colours by any point or cell array, and renders headless screenshots for CI and docs:
 
@@ -1217,6 +1217,49 @@ meshioplusplus screenshot part.msh part.png --size 1600 1200
 ```
 
 See [the viewer docs](https://loumalouomega.github.io/meshioplusplus/viewer.html) for how volume meshes are handled and what each backend can and cannot do.
+
+</details>
+
+<details>
+<summary><b>Desktop GUI</b> — a PySide6 + VTK application with FEM post-processing, model inspection, result comparison, split views, problem set-up, selection sets, solver-case export and an assistant (click to expand)</summary>
+
+`meshioplusplus-gui` is a desktop application over the Python API. Every action it takes is a logged `session.*` line, so a session can be replayed as a macro or run without a window.
+
+```sh
+pip install "meshioplusplus[gui]"                 # or: pip install meshioplusplus-gui
+meshioplusplus-gui part.vtu result.vtu
+```
+
+<img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
+
+- **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents and show panels from Window. Find commands and keyboard shortcuts under Help.
+- **[Saved scenes and layers](doc/gui.md#saved-scenes-and-layers)**. Open Home → Scenes to isolate a part, adjust opacity and colours, or save a section view with its result field and time step. Press F to frame the active document or CAD selection.
+- **[CAD modeling](doc/gui.md#cad-modeling)** in the native ribbon. Install `meshioplusplus-gui[cad]` for primitives, sketch extrusion and revolution, Boolean operations, fillets, chamfers, patterns and editable STEP or BREP imports. Save the feature history as `.mppcad` or export a solid to STEP.
+- **Post-processing:** colour by any field (rainbow by default), a vector component, or von Mises and principal values of a tensor; the deformed shape with its undeformed outline, min / max markers with IDs, and colour ranges fitted over every step. Black edges are drawn by default on meshes of up to 20,000 cells, and screenshots render at any scale.
+- **[Result envelopes](doc/gui.md#result-envelopes):** find the worst load case or time step at each node or element, inspect the ten most extreme locations, jump to the governing source and measure time above a limit.
+- **[Field explorer](doc/gui.md#field-explorer):** click a histogram interval, isolate cells by value, preview several isotherms and extract them as a new mesh. Pick nodes to check distances, angles and radii against tolerances saved with the project.
+- **Model inspection:** colour by block, cell type, region or material with a legend, node and element ID labels in the file's own numbering, find by ID, shrunk cells and free-edge checks.
+- **Probing and comparison:** time histories at a node or cell with CSV export, a slice plane coloured by the field, a per-part results table, and A − B comparisons of two results or two steps in four linked panes with a shared colour range.
+- **Split view:** 1, 2 or 4 linked VTK panes, each limited to one document or showing every visible one.
+- **Problem set-up and solver cases:** materials, sections and conditions on regions; a preflight *Check*; and export to Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio.
+- **Selection sets:** queries by box, field range, material, region or feature angle. Sets combine with boolean algebra, highlight in the viewport and promote to regions.
+- **Assistant:** it proposes `session.*` lines to preview, edit and apply. It runs on an offline rules engine or, with the `assistant` extra, on Claude.
+- **Workflow:** a start page and recent files, portable `.zip` projects, autosave and an unsaved-changes guard, a persisted layout, a command queue, an IPython console and replayable macros.
+
+| | |
+| --- | --- |
+| <img alt="Two linked panes: a temperature field on a hexahedral bar beside a tetrahedral cube" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-split2.png"> | <img alt="Four linked panes" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-split4.png"> |
+| *Split view, 2 panes* | *Split view, 4 panes* |
+| <img alt="The Problem and Selection Sets docks, with the hot set highlighted on the bar" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-selection-problem.png"> | <img alt="The Assistant dock proposing a clean-up" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-assistant.png"> |
+| *Problem and Selection Sets docks* | *Assistant* |
+| <img alt="A deformed cantilever coloured by von Mises stress with min / max markers" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-results.png"> | <img alt="Two parts coloured by region with element IDs" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-inspection.png"> |
+| *Deformed shape, von Mises, min / max* | *Colour by region, element IDs* |
+| <img alt="A slice, the results table and time histories" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-probing.png"> | <img alt="Four linked panes comparing two results" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-compare.png"> |
+| *Slice, results table, time histories* | *Compare: A, B, A − B and relative difference* |
+| <img alt="The Export solver case dialog after Check" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-solver-case.png"> | |
+| *Export solver case, after Check* | |
+
+See [the desktop GUI docs](https://loumalouomega.github.io/meshioplusplus/gui.html) for every dock and command.
 
 </details>
 

@@ -9,16 +9,47 @@ meshioplusplus-gui part.vtu result.vtu
 
 It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
 
+![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
+
+## Desktop workspace
+
+Open one or more files with **Ctrl+O** or drop them into the window. The application reads them in order. Click a document name to make it active. Its checkbox controls visibility independently. The panel lists the most common cell types, with the full breakdown in the tooltip. The status bar counts points, cells and fields in the active document.
+
+| Ribbon tab | Tasks |
+| --- | --- |
+| **Home** | Fit an isometric view with **Reset** (`R`), align to Front, Right or Top, switch projection with **Ortho**, toggle axes and edges, isolate the active document, show all layers or save a PNG. **Scenes** opens the [Model Tree and saved views](#saved-scenes-and-layers). **Store** remembers one camera for the window and **Recall** restores it, including projection. |
+| **CAD** | Build a new part or edit a STEP or BREP solid. Draw profiles, combine solids, edit the feature history and detach the surface for meshing. Requires the [CAD extra](#cad-modeling). |
+| **Mesh** | Clean, extract a surface or skin, flip normals, mesh CAD selections or open **All tools** for parameter forms. Use Undo to restore the previous mesh. |
+| **Solve** | Define materials, sections and conditions, check the problem, exchange solver cases and monitor runs. |
+| **Results** | Open a series, restore solid colour, set or reset the field range, create line probes and show plots. Choose a field and colour map in Documents. |
+| **Inspect** | Switch between rotation, face picks and edge picks. **Quality** runs `compute_quality` and shows its report in the console. |
+| **Tools** | Open, save or close documents, run or record macros, export a pipeline and reopen hidden panels. |
+
+Use **File → Macros** to run a saved macro, **Edit** for undo and redo, and **View** for display and ribbon settings. **Window → Switch document** lists open documents and marks the active one. The **Window** menu also switches viewport layouts and reopens hidden panels. **Help** includes command search, keyboard shortcuts, the desktop guide and version information.
+
+**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. The grid button switches to icons only. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
+
+**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches opacity between 35% and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
+
+```python
+session.set_view(representation="wireframe", opacity=0.35)
+session.show_layers(isolate=True)
+session.show_layers()
+session.set_view(representation="surface", opacity=1.0)
+```
+
+See the [desktop display notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/80_desktop_display.ipynb) for a comparison of the three representations.
+
 ## A shell over commands
 
-The window never changes a mesh itself. Each action is one line of Python, run in the console's namespace and appended to the session log:
+The window never changes a mesh itself. Each document command runs in the console namespace and is appended to the session log.
 
 | You do | The window runs |
 | --- | --- |
 | File → Open | `session.open('part.vtu')` |
 | pick a field in *Colour by* | `session.set_view(color_by='point:T')` |
-| Operations → extract_surface | `session.apply('extract_surface')` |
-| Operations → Run operation… → `remesh, target_edge_length=0.05` | `session.apply('remesh', target_edge_length=0.05)` |
+| Mesh → Surface | `session.apply('extract_surface')` |
+| Mesh → All tools → `remesh, target_edge_length=0.05` | `session.apply('remesh', target_edge_length=0.05)` |
 | Edit → Undo | `session.undo()` |
 
 The console sees the same objects: `session`, `mio` (the `meshioplusplus` module), `np`, and `mesh`, the active document's mesh. Typing works like clicking, and rebinding `mesh` replaces the active document's mesh (undoably):
@@ -27,7 +58,7 @@ The console sees the same objects: `session`, `mio` (the `meshioplusplus` module
 mesh = mio.clean(mesh)                       # the viewport updates
 session.apply("remesh", target_edge_length=0.02)
 session.apply("extract_skin", as_new="skin")  # a new document instead
-mio.quality(mesh)                             # anything that is not a Mesh is just returned
+mio.compute_quality(mesh)                             # anything that is not a Mesh is just returned
 ```
 
 `session.apply(op, ...)` calls `mio.<op>(mesh, ...)` on the active document (or `document=`): every public meshio++ operation is available without the GUI knowing about it. A returned `Mesh` replaces the document's mesh, or becomes a new document with `as_new=` (and the source document is hidden, since both draw in the same place); any other result is returned and the document is left alone.
@@ -51,7 +82,7 @@ session.set_view(color_by=None, show_edges=True)
 | `%macro run clean_and_skin` | run a named macro, or a file path |
 | `%macro save session.py` | write the session log as a macro |
 | `%mio info part.vtu` | a [`meshioplusplus` CLI](./cli.md) verb, on files (`session.cli([...])`) |
-| Macros menu | the same list, *Run file…* and *Save session as macro…* |
+| File → Macros | the same list, *Run file…* and *Save session as macro…* |
 
 Named macros are the `*.py` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order; the first folder wins on a name clash. Magics are logged as the Python call they stand for, never as `%...`, so a saved macro is always plain Python.
 
@@ -99,7 +130,7 @@ Polyscope stays as the legacy desktop backend of `view()`; nothing about it chan
 
 ## Operation forms
 
-*Operations → Operation…* (Ctrl+R) lists every public function whose first parameter is a mesh, with a search box. The form is generated from the function's signature and docstring: booleans become check boxes, numbers spin boxes, values the help quotes as alternatives (``"laplacian"`` or ``"taubin"``) a drop-down, and anything else a text field read as a Python literal. Only the fields that differ from the defaults are written, so the logged line stays short: `session.apply('smooth', method='taubin', iterations=5)`. *Result as new document* adds `as_new=`.
+*Mesh → All tools* (Ctrl+R) lists every public function whose first parameter is a mesh, with a search box. The form is generated from the function's signature and docstring: booleans become check boxes, numbers spin boxes, values the help quotes as alternatives (``"laplacian"`` or ``"taubin"``) a drop-down, and anything else a text field read as a Python literal. Only the fields that differ from the defaults are written, so the logged line stays short: `session.apply('smooth', method='taubin', iterations=5)`. *Result as new document* adds `as_new=`.
 
 ## Progress and cancellation
 
@@ -107,17 +138,49 @@ Operations run inside `mio.progress_context`, so the status bar shows the core's
 
 ## Export as a pipeline
 
-*Operations → Export session as pipeline…* (or `session.export_pipeline("steps.json", input_path="part.vtu", output_path="out.vtu")`) writes the logged `session.apply(...)` lines as a [pipeline](./pipeline.md) settings file, mapping each operation and keyword to the pipeline's step and key names. `mio.run_pipeline` and the CLI then replay the session without the GUI. View changes are skipped; a line with no pipeline step (a CAD command, an operation the pipeline does not offer) raises an error that names it.
+*Tools → Pipeline* (or `session.export_pipeline("steps.json", input_path="part.vtu", output_path="out.vtu")`) writes the logged `session.apply(...)` lines as a [pipeline](./pipeline.md) settings file, mapping each operation and keyword to the pipeline's step and key names. `mio.run_pipeline` and the CLI then replay the session without the GUI. View changes are skipped; a line with no pipeline step (a CAD command, an operation the pipeline does not offer) raises an error that names it.
+
+## CAD modeling
+
+Install the optional solid modeler with `pip install "meshioplusplus-gui[cad]"` and restart the desktop. It loads CadQuery and OpenCASCADE when you build or import a solid. The standard mesh viewer and existing CAD pre-processing commands remain available without this extra.
+
+![CAD ribbon and feature history for a mounting plate with a raised boss and four counterbores](/images/desktop-gui-cad-model.png)
+
+### Build a part
+
+1. Choose **CAD → New**. The first form proposes a box. Enter length 80, width 52 and height 10, then **Apply box**. Coordinates and lengths use millimetres. The bottom face is centred on X and Y at the given Z.
+2. Select **Cylinder**, choose **Union**, set radius 16, height 17 and Z to 10. Apply the feature. Choose **Hole** with diameter 19 along Z to drill through the boss and plate.
+3. Use the arrow beside **Hole** for **Counterbore**. Place one at X = 30 and Y = 16. The drill cuts through the part. The larger recess starts at the first surface below the drill along negative Z.
+4. Double-click the cylinder in the feature list, change its height and choose **Update feature**. The remaining operations rebuild in order. **On/off** suppresses or restores a feature. The arrows change its order. **Delete**, **Undo** and **Redo** let you revise the design. A failed rebuild leaves the previous geometry intact.
+
+The [mounting plate notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/85_desktop_cad.ipynb) constructs the illustrated model with rounded corners and four counterbores. The small arrows on the ribbon and the dock’s operation list expose the additional tools.
+
+### Sketch and edit
+
+- **Sketch** extrudes a closed XY polygon. **Revolve** uses radius and height pairs around the local Z axis. Open *Draw profile* to click vertices on a millimetre grid. Drag to move, right-click to remove or type precise pairs such as `0,0; 30,0; 30,10; 10,10; 10,25; 0,25`. The last segment closes automatically.
+- **Extrude** uses a planar face picked in the view. Positive distances add material and negative distances cut into the solid. **Fillet** and **Chamfer** use edge picks. Hold Shift to extend a selection, or type zero-based edge indices separated by commas. The default `all` applies to every edge. Check indices after upstream changes because those changes can renumber topology.
+- **New**, **Union**, **Subtract** and **Intersect** control how a primitive or profile affects the active part. **Combine** takes a snapshot of a second open CAD document. Later edits to the tool document leave that snapshot unchanged.
+- **Move**, **Rotate**, **Mirror**, **Scale** and the linear and circular patterns act on the whole part. Pattern counts include the original. Angles use degrees.
+
+![Snap grid with an editable L-shaped profile](/images/desktop-gui-cad-sketch.png)
+
+### Exchange and meshing
+
+Use **CAD → Import** for a STEP, BREP or editable `.mppcad` file. An imported solid is the base of a new feature sequence. The originating application’s construction history is unavailable. For a STEP file already open through the standard reader, choose *Edit a copy of the STEP source* in the CAD dock.
+
+**Save CAD** offers an editable `.mppcad` model or a STEP or BREP export of the current shape. An editable model embeds the imported base, Boolean operands and ordered feature parameters. Projects also store this editable representation and need the CAD extra to reopen it. Exporting an exchange file leaves the editable design marked unsaved.
+
+Use **CAD → Surface** to create an independent triangle mesh of the displayed boundary. The original solid remains in Documents. For prescribed surface sizes, export STEP and reopen it through the normal STEP reader with the CAD meshing provider described below.
 
 ## CAD pre-processing
 
-A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The pick toolbar switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
+A STEP or IGES read (through [OpenCASCADE](./formats/step.md)) or a CAD JSON model opens as a tessellation whose cells carry their B-rep face and edge ids, with the model in `mesh.info["brep"]`; models without edge cells get their edges sampled from the B-rep and drawn on top. The Picking group on the Inspect tab switches the left mouse button between rotating, picking faces and picking edges: a click selects the entity under the cursor, shift-click adds and ctrl-click removes, each logged as `session.select(faces=[2], mode='add')`. The selection is highlighted in orange.
 
 | Command | What it runs |
 | --- | --- |
-| CAD → Mesh surface… | `session.mesh_surface(0.1, face_size=0.02)`: `mesh_cad_surface`, the selected faces and edges sized by `face_size` / `edge_size` |
-| CAD → Mesh volume… | `session.mesh_volume()`: `tetrahedralize` on the surface mesh |
-| CAD → Boundary layer… | `session.boundary_layer(0.01, num_layers=3)`: `boundary_layer` on the selected faces, or the whole surface |
+| Mesh → CAD meshing → Surface | `session.mesh_surface(0.1, face_size=0.02)`: `mesh_cad_surface`, the selected faces and edges sized by `face_size` / `edge_size` |
+| Mesh → CAD meshing → Volume | `session.mesh_volume()`: `tetrahedralize` on the surface mesh |
+| Mesh → CAD meshing → Layers | `session.boundary_layer(0.01, num_layers=3)`: `boundary_layer` on the selected faces, or the whole surface |
 
 A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable after meshing. Each command makes a new document (`as_new=`) and hides its source. STEP and IGES need a meshio++ built with OpenCASCADE; CAD JSON models need no kernel.
 
@@ -125,4 +188,165 @@ A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable a
 
 *File → Open series…* (or `--series 'run/*.vtu'`, or `session.open_series(...)`) opens a [time series](./sequences.md) as one document; steps are read on demand. The time toolbar steps through it with a slider and *Play*; a step change is logged once (`session.set_step(12)`), not every frame of playback. The colour field is kept across steps, and *Post → Fixed colour range* (`session.set_view(range=(0.0, 1.0))`) holds the colour bar still while the field changes.
 
-*Post → Probe line…* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
+*Results → Probe* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
+
+## Results post-processing
+
+The *Results* ribbon tab and the display panel hold what an analyst looks at first on a result file. Every control is a logged line, so a post-processing session replays as a macro.
+
+- **Components.** A vector field is coloured by its magnitude or by `x`, `y` or `z`; a tensor of six (Voigt `xx yy zz xy yz xz`) or nine components by von Mises (the default), the maximum, middle or minimum principal value, or any entry: `session.set_view(color_by='cell:S', component='von_mises')`. The colour bar is titled `S · von Mises`.
+- **Deformed shape.** *Deform* warps the drawing by a node vector field named like a displacement (`displacement`, `U`, `DISP`…) at a scale that makes the largest displacement a tenth of the model size, rounded to two figures: `session.deform()`, or `session.deform('U', scale=1.0)` for the true shape (*×1*). *Undeformed* draws the original outline in grey. The warp follows the time step and never changes the mesh.
+- **Min / max.** *Min/Max* marks the smallest and largest value of the coloured field, labelled with the node or cell ID (`max 100.4 @ cell 90`), over the deformed shape; `session.extrema()` returns them with their locations.
+- **Colour range.** *Auto* follows the data, *Results → Set range → Lock colour range to current values* fixes the current one, *Results → Set range → Fit colour range to visible documents* spans every document drawn, and *All steps* scans a series once for the range of every step so the colour bar holds still through an animation: `session.fit_range('all_steps')`.
+
+![A cantilever drawn deformed by its displacement, coloured by von Mises stress, with the undeformed outline and min / max markers](/images/desktop-gui-results.png)
+
+### Field explorer
+
+Choose a numeric field and component under *Documents → Colour by*, then open **Results → Explore**. The histogram counts finite field samples over the active mesh. For example, the top tenth of the temperatures in a block can occupy a small volume inside an otherwise cool exterior.
+
+![Thermal block with three temperature contours, the Results ribbon and the field histogram](/images/desktop-gui-field-explorer.png)
+
+1. Click a histogram bar, type both bounds or choose *Top 10%* or *P5 – P95*. The count includes both endpoints. Ties at a percentile can increase the sample count. *Fit colours* maps the colour scale to these limits.
+2. Choose *Threshold* to show whole cells. A cell field gives one test per cell. For point data, one matching node suffices unless *Require every node of a cell* is checked. The preview count reports output cells. The faint source mesh still receives picks. *Save interval as element set* stores the component, limits and node rule as a query. It evaluates on the full mesh at the current time step, even when the preview shows only a surface. Open *Inspect → Sets* to highlight, combine or promote it to a region.
+3. For a varying, finite point field, release the slider for a single contour or enter up to 32 comma-separated levels and press Enter. *Space in interval* fills the requested number of levels strictly inside the bounds. Use *Preview* to see the surfaces on the displayed geometry.
+4. *Extract mesh* creates a separate document on the **undeformed** mesh. It retains parent IDs and colours by `cell:iso:value`. Named source regions may have no equivalent on the new cells. Show the original document again to resume the study.
+
+*Clear filter* removes the overlay. Switching field or component clears it too. Projects remember the active filter. See [the executable thermal example](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/83_desktop_field_explorer.ipynb).
+
+### Result envelopes
+
+A peak can move during a run. **Results → Envelope** finds the extreme at each node or cell independently. In the [three-heater example](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/84_desktop_envelopes.ipynb), each heater governs a different part of the plate. The combined map shows temperatures that need never occur simultaneously.
+
+![Native result envelope with three hot spots, the ranked node list and the governing outlet case](/images/desktop-gui-envelope.png)
+
+1. Choose a numeric field and component under *Documents*. Open **Results → Envelope** and choose all steps of a series or check at least two open cases. Cases contribute their currently displayed frame. The active document supplies the reference mesh.
+2. Select *Maximum*, *Minimum* or *Largest magnitude (signed)*. The last choice keeps the sign of the value with the greatest absolute magnitude. Optionally enter an upper limit, then choose *Compute envelope*. Cancel during a long scan to leave the inputs unchanged.
+3. The new document contains all three extremes, the span, the finite sample count and a one-based source number for each extreme. Ties use the first source in list order. Non-finite samples are ignored. A location with no finite observations has source zero and undefined extremes. Switch *Colour by* to inspect any output or use *Explore* to save a threshold set.
+4. Click a ranked location, enter a file ID or use *Inspect → Query*. *Open governing source* isolates the original case, selects the corresponding step and focuses the entity. Use *Back to envelope* to return. Project files retain the source list and result fields. A saved time-series snapshot cannot reopen other frames, so rebuild from the original series to navigate them.
+
+**Reading limit statistics.** The count includes only values strictly above the limit. For a time series with a limit, use finite, strictly increasing times. The desktop interpolates linearly between consecutive finite samples for the first crossing and duration above the limit. A first observation already above the limit counts from its sample time. Missing intervals contribute to neither exposure nor observed duration. Check observed duration before interpreting a zero exposure.
+
+**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Map changed meshes separately before evaluating an envelope.
+
+```python
+result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Outlet"], limit=75)
+source = session.governing_source(905, "maximum", open_source=True)
+```
+
+### Measure reference geometry
+
+Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.
+
+Give the measurement a label and optionally enter both tolerance limits. The length unit labels the mesh coordinates without rescaling them. Angles use degrees. A measurement outside the inclusive limits is flagged in the table. Moving or removing a reference node marks its measurement stale and hides the annotation. Undo restores it when the anchors match again. Save the project to keep dimensions, export the active document’s table as CSV or use *Clear All* to clear its measurements.
+
+## Model inspection
+
+The *Inspect* ribbon tab checks a model before it is solved.
+
+- **Colour by part.** *Colour by* also offers `part:block`, `part:cell_type`, `part:region` (from the regions or cell sets of the file) and `part:material` (from the problem's section assignments), each with a legend in place of the colour bar.
+- **IDs.** *Node IDs* and *Elem IDs* label the visible nodes or element faces on meshes of up to 5,000 of them; on a larger mesh only highlighted cells (a selection set) and their nodes are labelled. IDs are the file's own numbers when the reader keeps them (Nastran, Abaqus, Kratos MDPA, LS-DYNA, Radioss, MED, libMesh), else numbers from 1; the query readout, the results table and the markers use the same numbering.
+- **Find ID.** *Find ID* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
+- **Shrink and mesh checks.** *Shrink* draws each cell apart (`session.set_view(shrink=0.8)`); *Free edges* and *Non-manif.* draw the boundary and non-manifold edges in red, with their count in the display panel.
+
+![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)
+
+## Probing, tables and comparison
+
+- **Time history.** With a series coloured by a node or cell field, *History* plots that value at the last queried node or cell (or one typed in) over every step, beside the line probes in the plot dock, with a dashed line at the current time: `session.time_history('cell', 24, 'cell:S', component='xx')`. The read shows progress and can be cancelled; the curves are saved with the project. The plot dock's *CSV…* writes every curve in long form (`plot,label,x,y`) through `session.export_plot_csv(path)`.
+- **Slice.** The clip dock's *Mode* chooses *Clip* or *Slice*: a slice draws the section through the volume, coloured by the current field and component, with the model faint behind it. It follows the field, component and step.
+- **Results table.** *Table* opens a dock with one row per region, block, cell type or material: count, minimum and maximum with their IDs, mean and sum of the chosen field and component (`session.results_table('cell:S', 'von_mises', 'region')`; the sum is a plain sum of the values, not a volume integral). *Copy* puts the table on the clipboard, *CSV…* writes it, and a double-click finds the row's maximum.
+- **Compare.** *Compare* takes a result A, a reference B (or two steps of one series), a field and a component, and adds a document on B's mesh with `<field>_diff` (A − B) and `<field>_rel` (|A − B| / |B|). Matching meshes are compared entity by entity; otherwise A is interpolated onto B (node fields). The signed difference uses a diverging colour map on a symmetric range. The dialog shows A, B and both differences in four linked panes and reports max |A − B| with its ID and the RMS: `session.compare('candidate', 'reference', 'cell:S', component='xx')`.
+- **Linked range.** The split view's *Link range* gives panes colouring by the same field one colour range, the union of theirs; a document with a fixed range keeps it.
+
+The [FEM post-processing notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) runs these lines headless on a cantilever series: von Mises, the deformed shape and its extrema, two time histories, a results table per region and a step-to-step comparison.
+
+![A slice through a bar coloured by stress, the results table per block, and two time histories in the plot dock](/images/desktop-gui-probing.png)
+
+![Four linked panes: a candidate and a reference sharing one colour range, their signed difference on a diverging map, and the relative difference](/images/desktop-gui-compare.png)
+
+## Saved scenes and layers
+
+Open **Home → Scenes** (`Ctrl+Shift+B`) to work in the Model Tree. A scene records how to display the open documents. Several scenes can share the same meshes.
+
+![A translucent mounting plate reveals the shaft and collar. The Model Tree shows layer colours, opacity and three saved scenes.](/images/desktop-gui-scenes.png)
+
+1. Select a document or one of its fields in the tree. Checkboxes toggle visibility. **Solo** isolates the active document and **Show all** brings the others back. Double-click a document or press **F** to show and frame it, or frame its selected CAD entities. When the ribbon is narrow, the six camera directions share a **Views** menu.
+2. Use **Solid** to replace field colouring with a uniform colour, **Edges** to choose a line colour and **Opacity** to see through the outer part. **Defaults** resets both colours and opacity. Use **Home → Clip** to inspect a cut or slice.
+3. Choose **Save scene** and enter a name. Save the project to keep the scenes. The **•••** menu replaces, renames or deletes the selected scene.
+4. Double-click a scene or press Enter to restore the primary camera, projection, section plane, active document and each recorded layer's visibility, style, field, component, range, deformation, filter and time step. **Camera only** keeps the current layers and section plane in place.
+
+A scene uses each document's current geometry. It records source IDs and revision information without duplicating mesh data. A missing or replaced document is identified by name, and documents opened later keep their display settings. Time navigation requires the original open series. A portable project stores the mesh at the step saved with the project, so a scene that needs another step cannot restore that frame from the archive alone.
+
+The [display notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/80_desktop_display.ipynb) compares two scenes. In the console, use `session.save_scene("Assembly")` for the layer settings, or pass `camera=scene.camera_state()` and `clip=scene.clip_plane_state()` when working with a renderer named `scene`. Use `session.apply_view_preset("Assembly")` to restore the saved scene.
+
+## Projects, layers, selections and history
+
+`session.save_project(path, portable=True)` writes a versioned declarative manifest (`project.mioproj.json`, or a `.zip` portable archive) with stable IDs, relative paths and SHA-256 checksums using atomic writes and optional `.autosave.json` recovery copies (`session.autosave_project`). Opening a project (`session.open_project`) leaves embedded scripts inert and reports missing or modified companions through `session.inspect_project` and `relinks=`.
+
+The **Model Tree** dock (`session.model_tree(search=...)`) shows documents, element blocks, nested `/` regions, fields, time steps and display groups with counts and breadcrumbs. Overlapping display groups (`session.add_display_group`, `session.solo_group`, `session.save_view_preset`, `session.apply_view_preset`) and per-layer colours never mutate solver regions or IDs until an explicit `session.promote_group_to_region` or `session.export_visible_subset`. Reusable `SelectionSet` objects (`session.define_selection`, `session.combine_selections`, `preview_selection_remap`) support fixed source IDs, parametric queries (`bbox`, `material`, `field_range`, `connected`, `adjacent_ring`, `feature_angle`), boolean algebra, visible-only vs through-selection picking (`Scene.pick_elements(through=...)`), and remesh/renumbering remap previews.
+
+Document edits support disposable previews (`session.preview_operation`, `apply_preview`, `cancel_preview`), single-step transactions (`begin_transaction` / `commit_transaction` / `rollback_transaction`), full **Undo** / **Redo**, named checkpoints (`session.checkpoint`), branching (`session.branch_from`), disk spillover for bounded memory, and revision diffing (`session.diff_revisions`) that marks dependent problem setups and anchored dimensions stale. The **Home** tab adds rear (`Back`), `Left` and `Bottom` orientations, named camera persistence (`store_named_camera` / `recall_named_camera`), presentation mode, and **dark**, **light** and **high-contrast** palettes for the window (`set_theme`). A new document of at most 20,000 cells opens with its edges drawn (`session.EDGES_MAX_CELLS`); a larger one opens without them, since its edges would darken the surface, and *Edges* toggles them either way (saved projects keep each document's own setting). The viewport draws on plain white with black edges and text in every palette but high contrast, which draws on black with white text; fields are coloured with the classic blue-to-red `rainbow` map by default (`rainbow_r` reverses it, and meshio++'s named maps such as `viridis` and `turbo` stay in *Colour map*). The colour bar sits in a strip of fixed width at the right of each view (or at the bottom, horizontal), and the scene is framed in the rest, so the bar never covers the model however narrow a split-view pane is.
+
+## Preparation, problem setup, solver runs and reports
+
+The headless `meshioplusplus_gui` modules cover the complete pre- and post-processing workflow from geometry preparation to verified engineering reports:
+
+- **Diagnostics, measurements and quality:** `diagnostics.diagnose_mesh` and `preview_stitch_repair` group free edges, non-manifold edges, duplicates, slivers and normal flips while protecting named openings (ports); `measurements` provides anchored dimensions (distance, projected distance, angle, radius, path length, clearance), section properties, mass/inertia properties (refusing solid mass on open shells) and SVG/DXF/CSV export; `quality.review_quality` and `preview_local_edit` build quality histograms, sortable failure lists with original IDs and discipline `AcceptanceProfile`s, and protected repairs that preserve locked nodes and regions.
+- **Geometry preparation and meshing:** `import_review` inspects files before loading, converts or relabels units and manages repeated `AssemblyManager` instances and parts lists; `construction` builds datum planes/points/axes, validates closed loops (rejecting open loops with highlighted endpoints), meshes perforated plates and extrudes surfaces; `design_handoff` compares geometry revisions, builds `CorrespondenceTable`s blocking ambiguous splits/ties and writes preparation manifests; `meshing`, `structured_mesh`, `boundary_layers` and `adaptation` add provider-aware recipes, pre-checked mapped quad/hex blocks, geometric boundary-layer stacks with throat collision checks, error-driven size fields, conservative transfer audits and partition round-trips.
+- **Problem setup and multi-solver export/import:** `problem` and `ui/problem_dock.py` define versioned problem types (`linear_elasticity`, `steady_heat`, `transient_heat`, `modal`, `thermal_expansion`), a copy-into-case `MaterialLibrary`, solid/beam/shell `SectionAssignment`s with rotatable `LocalFrame`s, typed `BoundaryCondition`s with facet-normal load resultant integration, viewport BC glyph overlays (`Scene.sync_bc_glyphs`) and `TimeFunction`s, and `interfaces` adds tie/periodic/contact pairing previews and MPC dependency-cycle checks. `solver_export.export_kratos_case` and `multi_solver_export.export_solver_case` run preflight checks, stage deterministic cases for Kratos Multiphysics, CalculiX/Abaqus (`.inp`), OpenFOAM (`constant/polyMesh` + `0/` + `system/`), Elmer FEM (`.sif`), SU2 (`.su2`/`.cfg`), and FEBio (`.feb`) with `case_manifest.json`, diff against prior exports, and preserve unrelated user files. `solver_import.import_kratos_case` and `import_calculix_case` parse existing cases back into `ProblemDefinition` while preserving unrecognized solver sections.
+- **Runs, remote jobs, automation, studies and reports:** `runner.LocalRunManager` executes solver profiles against immutable input snapshots with separate stdout/stderr logs, cancellation, persistent state, expected-output validation, segmented convergence parsing and completed-frame watching; `remote_runner` adds opt-in scheduler profiles, reconnect without resubmission and checksum-verified download resume; `automation` adds multi-document `OperationQueue`s, versioned `ExtensionRegistry` safe mode and headless study validation; `studies.ParameterStudy` and `mesh_convergence_estimate` run sweeps with independent failed-row retries and monotonic-only Richardson/GCI estimates.
+- **Results, linked viewports, flow and reliability:** `result_catalogue` indexes frames, groups GiD/VTK/XDMF companions, disambiguates restart segments and preserves material-interface discontinuities when averaging is off; `viewports` provides linked 1/2/4-pane layouts, physical-time alignment and non-mutating clip/warp overlays; `calculator` evaluates typed expressions with unit compatibility and division-by-zero checks plus region reductions; `inspection` adds filterable/sortable `EntityTable`s and bent-path, circular and moving-mesh spatial vs material probes; `flow_vis` integrates RK4 streamlines and transient pathlines with explicit stopping reasons; `reports` aligns baseline/candidate results and composes self-contained HTML reports; `reliability` provides decimated full-ID proxies, strict LRU `BoundedFrameCache`s and `system_diagnostics`.
+
+## Interactive studio docks
+
+Use the ribbon, **Window** menu or **Find command** (`Ctrl+Shift+P`) to access the following panels and viewport controls.
+
+- **Multi-viewport split canvas (`ui/viewport_grid.py`):** **Home → Split** cycles between 1-, 2- and 4-pane layouts backed by `ViewportLayout`. Every pane is a VTK view of its own; its *Show* box limits it to one document (new panes start on the open documents in order) without changing that document's visibility. With *Link cameras*, turning, panning or zooming any pane moves the others; with *Link time*, stepping the active series moves the series shown in other panes to the step nearest in physical time.
+- **Clip Plane dock (`ui/viewport_grid.py`):** **Home → Clip** opens a non-mutating display clip plane controller with origin/normal spinboxes, X/Y/Z presets, invert, crinkle (whole-cell) mode, and a 3D plane gizmo in `Scene` that leaves the source mesh untouched.
+- **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and runs `diagnose_mesh` with one-click stitch-repair preview and undoable apply.
+- **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles and radii, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
+- **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and provides a filterable/sortable node and element spreadsheet with viewport cell highlighting and CSV export.
+- **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
+- **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).
+- **Pipeline Graph editor (`ui/pipeline_graph_dock.py`):** **Tools → Graph** builds a visual operation DAG over `pipeline_steps.json` with non-mutating intermediate node previews, undoable full-graph execution through `session.apply`, and export to JSON pipelines or Python macros.
+- **Assistant (`assistant.py`, `ui/assistant_dock.py`):** **Tools → Assistant** answers a request in words with an explanation and `session.*` lines to preview, edit and apply. Its *Engine* box picks Claude, or the offline rules, a keyword matcher with no AI that recognises quality checks, clean or repair, smoothing, surface or skin extraction and normal flipping; each answer is tagged with the engine that gave it. See [the assistant](#the-assistant).
+- **Studies & Reports studio (`ui/study_report_dock.py`):** **Tools → Studies** displays `ParameterStudy` sweep matrices with failed-row retry and monotonic Richardson/GCI convergence readouts, and composes `EngineeringReport` HTML documents with live preview and export.
+- **Local Mesh Edit dock (`local_edit.py`, `ui/mesh_edit_dock.py`):** **Mesh → Local edit** performs undoable vertex dragging (with optional surface snap and locked-node protection), triangle edge swap/split, bad-cell removal with fan hole-capping, and 3D spherical brush painting of sizing fields or region tags.
+
+![Two linked panes: a temperature field on a hexahedral bar beside a tetrahedral cube](/images/desktop-gui-split2.png)
+
+![Four linked panes, two limited to one document and two showing every visible document](/images/desktop-gui-split4.png)
+
+## Problem setup and solver cases
+
+The **Solve** tab holds the problem definition. *New* starts one (`session.new_problem('linear_elasticity', name='Beam')`); *Material*, *Section* and *Condition* add to it (`session.add_material('Steel_S355')`, `session.assign_section('solid', 'Steel_S355')`, `session.add_condition('clamp', 'displacement', 'fixed', [0, 0, 0])`), offering the document's regions, cell sets, point sets and selection sets by name; *Remove* in the Problem dock runs `session.remove_problem_item(...)`. Each is a logged line, so a set-up replays from a macro. *Show load glyphs* draws the conditions on the active document and *Preflight* lists blocking errors and warnings.
+
+*Export* opens a dialog that picks the solver (Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio) and the folder, runs the same preflight with *Check*, and then runs `session.export_case('kratos', 'case/')` on the worker thread; a summary lists the files written, the changes since the previous export and anything the target cannot carry. *Import* reads a Kratos `ProjectParameters.json` or a CalculiX/Abaqus `.inp` back with `session.import_case(path)`: its mesh becomes a new document and its set-up the problem.
+
+![The Export solver case dialog after Check, ready to write a Kratos case](/images/desktop-gui-solver-case.png)
+
+## Selection sets
+
+**Inspect → Sets** opens the Selection Sets dock over the session's `SelectionSet`s. A set is built *From* a query (`bbox`, `field_range`, `material`, `region`, `block`, `connected`, `adjacent_ring`, `feature_angle`) whose keys the dock fills from the active document (its bounds, its first field and that field's upper half, the cell last read with *Query* as the seed) or from the CAD faces and edges picked on the Inspect tab, and selects elements or nodes. *Create* runs `session.define_selection('hot', mode='query', query={'kind': 'field_range', 'field': 'T', 'lo': 2.5, 'hi': 4.0})`. The list shows each set's size, re-evaluated as the mesh changes; selecting a set outlines its cells in the viewport (a node set outlines the cells using its nodes, and a volume drawn as a surface outlines the boundary faces of the selected cells). *Combine* makes a new set from the selected one and a second (`session.combine_selections(name, a, b, op='union')`, also `intersection`, `subtract` and `invert`), *Make region* writes an element set into the mesh as a region and cell set, undoably (`session.promote_selection_to_region(name)`), so sections and conditions can use it, and *Delete* forgets it (`session.delete_selection(name)`). Selection sets are offered by name wherever the Problem dock asks for a region. The [selection sets and problem set-up notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/81_desktop_selections_and_problem.ipynb) runs the same lines headless, through a CalculiX export and the assistant's command check.
+
+![The Problem and Selection Sets docks, with the hot set highlighted on the bar](/images/desktop-gui-selection-problem.png)
+
+## The assistant
+
+The Claude engine needs the `assistant` extra (`pip install "meshioplusplus-gui[assistant]"`, which installs the `anthropic` SDK) and credentials: run `ant auth login`, or set `ANTHROPIC_API_KEY`. Without the SDK the dock offers only the offline rules, and it starts on them unless credentials look set up. Each question goes with a summary of the session: document names, point and cell counts, cell types, field, region and selection-set names, and the problem's items; never coordinates or field values. Claude is asked on a worker thread and keeps the conversation (*New chat* forgets it). Requests use `claude-opus-5-5` (`MESHIOPLUSPLUS_GUI_ASSISTANT_MODEL` overrides it), structured JSON output, and the API's refusal fallback: a request the model declines is retried on the fallback model the API picks, inside the same call.
+
+Nothing runs until *Apply*, and then only lines that pass `assistant.check_command`: one call of an allowed session method (operations through `session.apply` or `session.preview_operation`, views, selections, the problem, undo and redo; not files, projects, macros or the CLI) with literal arguments, naming an operation the forms offer that takes no file path. A proposed line that fails the check is shown as refused; an edited preview with any failing line runs nothing. Applied lines go through the window's command path, so they are logged, undoable and replay from a macro like any other action.
+
+![The Assistant dock proposing a clean-up with the offline rules engine](/images/desktop-gui-assistant.png)
+
+## Everyday workflow
+
+- **Start page and recent files.** With no file on the command line the window opens on a start page with *Open mesh*, *Open series*, *Open project* and the recent projects (*File → Start page* reopens it; its check box turns it off). *File → Open recent* lists recent projects and meshes.
+- **Projects.** *Save project* writes a portable `.zip` archive or a project folder (pick the filter); *Open project* takes either. Opening offers a newer autosave and, when assets moved or changed, a dialog to point each at its new file. While a project folder is open and documents have unsaved changes, the window autosaves a recovery copy every five minutes.
+- **Unsaved changes.** A document is modified when its mesh differs from the one last read or written (`session.modified_documents()`; undoing back to that mesh clears it). Closing the window with modified documents offers to save them as a project, discard them or cancel.
+- **Workspace.** The window's size, dock layout, theme, recent meshes and the start-page choice are kept in `$XDG_CONFIG_HOME/meshioplusplus-gui/workspace_prefs.json`; `meshioplusplus-gui --fresh` ignores and keeps them.
+- **Command queue.** A command given while another runs waits and runs next; if the running one fails, the waiting ones are dropped and the error says how many.
+- **Query.** *Inspect → Query* makes a click read the cell under the cursor into the status bar: its document, cell, block and type, the cell's point nearest the click, and every point and cell field there (the tooltip lists them all). A boundary drawn for a volume mesh reports the volume cell. Nothing is logged.
+- **Screenshots.** *Snapshot* asks for a resolution multiplier and a transparent background and runs `session.screenshot('view.png', scale=2, transparent=True)`; without a window (`--headless`, a macro in Python) the same line renders off screen.
+

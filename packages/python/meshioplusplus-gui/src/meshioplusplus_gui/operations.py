@@ -53,7 +53,8 @@ _CHOICE = re.compile(r'``"([A-Za-z0-9_+\-.]+)"``')
 class ParamSpec:
     """One form field.
 
-    ``kind`` is ``"bool"``, ``"int"``, ``"float"``, ``"str"``, ``"choice"`` or
+    ``kind`` is ``"bool"``, ``"int"``, ``"float"``, ``"str"``, ``"choice"``,
+    ``"suggest"`` (text, with ``choices`` offered as suggestions) or
     ``"literal"`` (any Python literal: tuples, lists, ``None``, dicts).
     """
 
@@ -67,7 +68,7 @@ class ParamSpec:
     def parse(self, text: str):
         """Turn a form's text into a value of this parameter's kind."""
         text = text.strip()
-        if self.kind == "str" or self.kind == "choice":
+        if self.kind in ("str", "choice", "suggest"):
             return text
         if text == "":
             if self.required:
@@ -228,7 +229,21 @@ def pipeline_steps() -> dict:
 
 
 #: Session commands that only change how things look; a pipeline skips them.
-_VIEW_ONLY = {"set_view", "color_by", "activate", "select", "clear_selection", "probe"}
+_VIEW_ONLY = {
+    "set_view",
+    "show_layers",
+    "color_by",
+    "activate",
+    "select",
+    "clear_selection",
+    "probe",
+    "store_camera",
+    "recall_camera",
+    "save_view_preset",
+    "apply_view_preset",
+    "set_group_visibility",
+    "solo_group",
+}
 
 
 def _call_of(line: str):

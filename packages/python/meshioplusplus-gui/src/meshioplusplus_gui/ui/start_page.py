@@ -1,0 +1,184 @@
+"""Start page, recent projects and missing-file resolver dialogs (18.1.1.2)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+)
+
+from ..project import MissingFileIssue, recent_projects
+
+
+class MissingFileResolverDialog(QDialog):
+    """Interactive resolver mapping missing/corrupt asset IDs to replacement paths."""
+
+    def __init__(self, issues: list[MissingFileIssue], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Resolve missing project files")
+        self.resize(680, 340)
+        self.issues = list(issues)
+        self.relinks: dict[str, str] = {}
+
+        layout = QVBoxLayout(self)
+        note = QLabel(
+            "One or more study files are missing or changed. "
+            "Select a replacement file for each entry, or continue without relinking."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        self.table = QTableWidget(len(self.issues), 4)
+        self.table.setHorizontalHeaderLabels(
+            ["Name", "Reason", "Expected path", "Replacement"]
+        )
+        self.table.setAccessibleName("Missing project files")
+        for row, iss in enumerate(self.issues):
+            self.table.setItem(row, 0, QTableWidgetItem(f"{iss.name} ({iss.kind})"))
+            self.table.setItem(row, 1, QTableWidgetItem(iss.reason))
+            self.table.setItem(row, 2, QTableWidgetItem(iss.expected_path))
+            btn = QPushButton("Browse...")
+            btn.clicked.connect(
+                lambda _=False, r=row, aid=iss.asset_id: self._browse(r, aid)
+            )
+            self.table.setCellWidget(row, 3, btn)
+        self.table.resizeColumnsToContents()
+        layout.addWidget(self.table, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _browse(self, row: int, asset_id: str) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Locate missing file")
+        if path:
+            self.set_relink(asset_id, path, row=row)
+
+    def set_relink(
+        self, asset_id: str, path: str, *, row: Optional[int] = None
+    ) -> None:
+        self.relinks[asset_id] = str(path)
+        if row is None:
+            for i, iss in enumerate(self.issues):
+                if iss.asset_id == asset_id:
+                    row = i
+                    break
+        if row is not None:
+            widget = self.table.cellWidget(row, 3)
+            if isinstance(widget, QPushButton):
+                widget.setText(Path(path).name)
+                widget.setToolTip(str(path))
+
+
+TUTORIALS = (
+    (
+        "Two-material cantilever",
+        "Build, validate, export to Kratos MDPA and compare tip displacement.",
+    ),
+    (
+        "Hollow cylinder measurements",
+        "Measure radii, section area and mass properties with open-shell checks.",
+    ),
+    (
+        "Transient time series & probes",
+        "Step through a VTU sequence and plot line probes.",
+    ),
+)
+
+
+class StartPageDialog(QDialog):
+    """Start page: recent projects and the ways to begin. Opening a project
+    leaves its embedded scripts inert.
+
+    The *Open mesh*, *Open series* and *Open project* buttons close the page
+    and emit their signal, so the window runs its own dialog for them.
+    """
+
+    project_chosen = Signal(str)
+    open_mesh_requested = Signal()
+    open_series_requested = Signal()
+    open_project_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("meshio++ — Start")
+        self.resize(640, 420)
+        self.selected_project: Optional[str] = None
+
+        layout = QVBoxLayout(self)
+        begin = QHBoxLayout()
+        for text, signal in (
+            ("Open mesh...", self.open_mesh_requested),
+            ("Open series...", self.open_series_requested),
+            ("Open project...", self.open_project_requested),
+        ):
+            button = QPushButton(text)
+            button.clicked.connect(lambda _=False, sig=signal: self._begin(sig))
+            begin.addWidget(button)
+        begin.addStretch()
+        layout.addLayout(begin)
+
+        title = QLabel("Recent projects")
+        title.setObjectName("section")
+        layout.addWidget(title)
+
+        self.recent_list = QListWidget()
+        self.recent_list.setAccessibleName("Recent projects")
+        for item in recent_projects():
+            entry = QListWidgetItem(
+                f"{item.get('title', '')}  —  {item.get('path', '')}"
+            )
+            entry.setData(Qt.UserRole, item.get("path", ""))
+            self.recent_list.addItem(entry)
+        self.recent_list.itemDoubleClicked.connect(self._accept_selected)
+        layout.addWidget(self.recent_list, 2)
+
+        tut_title = QLabel("Tutorials")
+        tut_title.setObjectName("section")
+        layout.addWidget(tut_title)
+        self.tutorial_list = QListWidget()
+        self.tutorial_list.setAccessibleName("Tutorials")
+        for name, desc in TUTORIALS:
+            self.tutorial_list.addItem(f"{name} — {desc}")
+        layout.addWidget(self.tutorial_list, 1)
+
+        self.show_at_startup = QCheckBox("Show this page at startup")
+        self.show_at_startup.setChecked(True)
+
+        row = QHBoxLayout()
+        row.addWidget(self.show_at_startup)
+        open_btn = QPushButton("Open selected project")
+        open_btn.clicked.connect(self._accept_selected)
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.reject)
+        row.addStretch()
+        row.addWidget(open_btn)
+        row.addWidget(close_btn)
+        layout.addLayout(row)
+
+    def _begin(self, signal) -> None:
+        # Close first: the window's file dialog must not open over this one.
+        self.reject()
+        signal.emit()
+
+    def _accept_selected(self) -> None:
+        item = self.recent_list.currentItem()
+        if item is not None:
+            self.selected_project = str(item.data(Qt.UserRole))
+            self.project_chosen.emit(self.selected_project)
+            self.accept()
