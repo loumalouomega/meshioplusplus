@@ -723,6 +723,11 @@ class MainWindow(QMainWindow):
             self._history_here,
         )
         add("results_table", "Results table per part", self._show_results_table)
+        add(
+            "compare",
+            "Compare a field of two results or two steps...",
+            self._compare_dialog,
+        )
         add("find", "Find a node or cell by ID... (Ctrl+G)", self._find_dialog)
         actions["find"].setShortcut(QKeySequence("Ctrl+G"))
         self.addAction(actions["find"])
@@ -822,6 +827,7 @@ class MainWindow(QMainWindow):
             "find": "Find ID",
             "history": "History",
             "results_table": "Table",
+            "compare": "Compare",
             "node_ids": "Node IDs",
             "cell_ids": "Elem IDs",
             "shrink": "Shrink",
@@ -974,6 +980,7 @@ class MainWindow(QMainWindow):
         actions["range_steps"].setEnabled(bool(fielded and doc.series is not None))
         actions["history"].setEnabled(bool(fielded and doc.series is not None))
         actions["results_table"].setEnabled(bool(doc))
+        actions["compare"].setEnabled(bool(doc))
         self.deform_box.setEnabled(bool(warp_fields))
         for control in (
             self.scale_box,
@@ -1477,6 +1484,48 @@ class MainWindow(QMainWindow):
             background=True,
         )
 
+    def _compare_dialog(self) -> None:
+        if self.session.document() is None:
+            return
+        from .compare_dialog import CompareDialog
+
+        dialog = CompareDialog(self.session, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.compare(dialog.commands(), side_by_side=dialog.side_by_side)
+
+    def compare(self, commands: list[str], side_by_side: bool = True) -> list[str]:
+        """Run :meth:`Session.compare` lines; with ``side_by_side`` show A,
+        B and the new documents in split panes with linked ranges. Returns
+        the names of the documents added."""
+        before = set(self.session.documents)
+        for line in commands:
+            self.run_command(line)
+        added = [n for n in self.session.documents if n not in before]
+        summary = self.session.last_result
+        if added and isinstance(summary, dict) and "max_abs_diff" in summary:
+            self.statusBar().showMessage(
+                f"max |A − B| = {rd.format_value(summary['max_abs_diff'])} at "
+                f"{summary['entity']} {summary['max_id']}; RMS "
+                f"{rd.format_value(summary['rms_diff'])} ({summary['alignment']})",
+                15000,
+            )
+        if not added or not side_by_side:
+            return added
+        shown = list(
+            dict.fromkeys([summary["document_a"], summary["document_b"], *added])
+        )
+        mode = "2_pane" if len(shown) <= 2 else "4_pane"
+        while mode == "4_pane" and len(shown) < 4:
+            shown.append(added[0])
+        self.viewport_grid.set_link_range(True)
+        self.viewport_grid.set_mode(mode)
+        for pane, name in zip(self.viewport_grid.panes.values(), shown):
+            pane.show_document(name)
+        self.viewport_grid.update_linked_ranges()
+        self._render()
+        return added
+
     def _export_plot(self) -> None:
         doc = self.session.document()
         if doc is None or not (doc.probes or doc.histories):
@@ -1568,6 +1617,8 @@ class MainWindow(QMainWindow):
             self._refresh_plot()
             self.viewport_grid.refresh()
             self.presentation_dock.refresh_fields()
+        elif event == "view":
+            self.viewport_grid.refresh()  # the other panes, shared ranges
         self._render()
 
     def _refresh_plot(self):

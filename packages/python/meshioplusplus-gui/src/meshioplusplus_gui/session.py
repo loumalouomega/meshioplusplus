@@ -160,6 +160,43 @@ def _default_edges(doc: "Document") -> None:
     doc.view.show_edges = sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
 
 
+def _with_component(mesh, field: str, component: str, derived: str):
+    """A shallow copy of ``mesh`` with one more array: ``component`` of
+    ``field`` (one value per entity) as ``derived``."""
+    from . import results_display as rd
+
+    assoc, values = rd.field_values(mesh, field, component)
+    out = mio.Mesh(
+        mesh.points,
+        mesh.cells,
+        point_data=dict(mesh.point_data),
+        cell_data=dict(mesh.cell_data),
+    )
+    _put(out, assoc, derived, values)
+    return out
+
+
+def _bare_copy(mesh, rd):
+    """``mesh``'s points and cells with its ID arrays only (they number the
+    entities of a comparison as in the file)."""
+    return mio.Mesh(
+        mesh.points,
+        mesh.cells,
+        point_data={k: v for k, v in mesh.point_data.items() if k in rd.NODE_ID_KEYS},
+        cell_data={k: v for k, v in mesh.cell_data.items() if k in rd.CELL_ID_KEYS},
+    )
+
+
+def _put(mesh, assoc: str, name: str, values) -> None:
+    """Store per-entity ``values`` as a point array, or split into the cell
+    blocks of a cell array."""
+    if assoc == "point":
+        mesh.point_data[name] = values
+        return
+    sizes = np.cumsum([len(b) for b in mesh.cells])[:-1]
+    mesh.cell_data[name] = list(np.split(np.asarray(values), sizes))
+
+
 def _revalidate_view(doc) -> None:
     """Drop view settings the document's current mesh no longer supports
     (after an edit or another time step)."""
@@ -1025,6 +1062,97 @@ class Session:
         if path is not None:
             rd.write_rows_csv(path, rows)
         return rows
+
+    def compare(
+        self,
+        a: str,
+        b: str,
+        field: str,
+        component: Optional[str] = None,
+        mode: str = "difference",
+        step_a: Optional[int] = None,
+        step_b: Optional[int] = None,
+        name: Optional[str] = None,
+    ) -> dict:
+        """Compare ``field`` of document ``a`` against reference ``b``, or
+        two steps of one series (``step_a``/``step_b``), as a new document
+        on ``b``'s mesh: ``<field>_diff`` (A − B) and ``<field>_rel`` (|A −
+        B| / |B|), coloured by the first (``mode="difference"``, diverging
+        symmetric range for a scalar) or the second (``"relative"``). Aligns
+        by ID when the meshes match, else interpolates A onto B (a node
+        field). Returns max |A − B| with its ID and location, the RMS, the
+        largest relative difference and the new document's name."""
+        from . import results_display as rd
+        from .reports import compare_results
+
+        if mode not in ("difference", "relative"):
+            raise ValueError("mode must be 'difference' or 'relative'")
+        if rd.is_part(field) or ":" not in field:
+            raise ValueError("compare a point:<name> or cell:<name> field")
+        mesh_a, label_a = self._compare_mesh(a, step_a)
+        mesh_b, label_b = self._compare_mesh(b, step_b)
+        assoc, bare = field.split(":", 1)
+        compared = field
+        if component is not None:
+            derived = f"{bare}_{component}"
+            mesh_a = _with_component(mesh_a, field, component, derived)
+            mesh_b = _with_component(mesh_b, field, component, derived)
+            compared, bare = f"{assoc}:{derived}", derived
+        result = compare_results(mesh_b, mesh_a, compared)
+        out = _bare_copy(mesh_b, rd)
+        diff = np.asarray(result.signed_diff, dtype=float)
+        _put(out, assoc, f"{bare}_diff", diff)
+        _put(out, assoc, f"{bare}_rel", np.asarray(result.relative_diff, float))
+        title = f"{label_a} - {label_b}"
+        doc = self.add(
+            out, name or (title if mode == "difference" else f"{title} (relative)")
+        )
+        entity = "node" if assoc == "point" else "cell"
+        mag = np.abs(diff) if diff.ndim == 1 else np.linalg.norm(diff, axis=1)
+        finite = np.isfinite(mag)
+        index = int(np.nanargmax(np.where(finite, mag, np.nan))) if finite.any() else 0
+        view = doc.view
+        if mode == "difference":
+            view.color_by = f"{assoc}:{bare}_diff"
+            if diff.ndim == 1 and np.isfinite(result.max_abs_diff):
+                bound = result.max_abs_diff or 1.0
+                view.range = (-bound, bound)
+                view.cmap = "coolwarm"
+        else:
+            view.color_by = f"{assoc}:{bare}_rel"
+        _revalidate_view(doc)
+        self._emit("view", doc.name)
+        summary = {
+            "document": doc.name,
+            "a": label_a,
+            "b": label_b,
+            "document_a": self._require(a).name,
+            "document_b": self._require(b).name,
+            "field": field,
+            "component": component,
+            "alignment": result.alignment,
+            "max_abs_diff": result.max_abs_diff,
+            "rms_diff": result.rms_diff,
+            "max_rel_diff": result.max_rel_diff,
+            "coverage": result.coverage_fraction,
+            "entity": entity,
+            "max_id": int(rd.entity_ids(out, entity)[index]),
+            "max_location": tuple(
+                float(v) for v in rd.entity_location(out, entity, index)
+            ),
+        }
+        self.last_result = summary
+        self._emit("result", doc.name)
+        return summary
+
+    def _compare_mesh(self, name: str, step: Optional[int]):
+        doc = self._require(name)
+        if step is None:
+            return doc.mesh, doc.name
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        _, mesh = doc.series[step]
+        return mesh, f"{doc.name}@{step % len(doc.series)}"
 
     # -- pipeline export ----------------------------------------------------------
     def export_pipeline(self, path: str, input_path=None, output_path=None) -> dict:

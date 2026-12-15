@@ -369,6 +369,10 @@ class Scene:
         self._bc_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
+        #: Colour ranges shared between panes (split view's *Link range*):
+        #: ``{(color_by, component): (lo, hi)}``, used where a document has
+        #: no fixed range of its own.
+        self.shared_ranges: dict = {}
         self._clip_plane_actor: Optional[vtkActor] = None
         self._clip_widget = None
         self._measurement_actors: list = []
@@ -625,7 +629,8 @@ class Scene:
             if array.GetNumberOfComponents() > 1
             else array.GetRange(0)
         )
-        rng = view.range if view.range is not None else rng_raw
+        shared = self.shared_ranges.get((view.color_by, view.component))
+        rng = view.range or shared or rng_raw
         use_log = bool(cfg["log_scale"]) and rng[0] > 0.0 and rng[1] > 0.0
         lut = lookup_table(
             view.cmap,

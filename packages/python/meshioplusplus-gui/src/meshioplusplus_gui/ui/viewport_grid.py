@@ -183,6 +183,11 @@ class ViewportGrid(QWidget):
         self.link_cam_cb.toggled.connect(self.set_link_camera)
         self.link_time_cb = QCheckBox("Link time")
         self.link_time_cb.toggled.connect(self.set_link_time)
+        self.link_range_cb = QCheckBox("Link range")
+        self.link_range_cb.setToolTip(
+            "Panes colouring by the same field share one colour range"
+        )
+        self.link_range_cb.toggled.connect(self.set_link_range)
         self.sync_btn = QPushButton("Sync now")
         self.sync_btn.clicked.connect(lambda: self.sync_cameras("pane_1", force=True))
 
@@ -190,6 +195,7 @@ class ViewportGrid(QWidget):
         bar.addWidget(self.mode_combo)
         bar.addWidget(self.link_cam_cb)
         bar.addWidget(self.link_time_cb)
+        bar.addWidget(self.link_range_cb)
         bar.addWidget(self.sync_btn)
         bar.addStretch(1)
         root.addWidget(self.bar)
@@ -207,9 +213,11 @@ class ViewportGrid(QWidget):
             raise ValueError("mode must be '1_pane', '2_pane' or '4_pane'")
         link_cam = self.layout_model.link_camera
         link_time = self.layout_model.link_time
+        link_range = self.layout_model.link_range
         self.layout_model = ViewportLayout(mode)
         self.layout_model.link_camera = link_cam
         self.layout_model.link_time = link_time
+        self.layout_model.link_range = link_range
 
         self.mode_combo.blockSignals(True)
         self.mode_combo.setCurrentText(mode)
@@ -290,6 +298,7 @@ class ViewportGrid(QWidget):
             if pid != "pane_1" and not self.layout_model.link_camera:
                 pane.scene.reset_camera()
         self.sync_cameras("pane_1")
+        self.update_linked_ranges()
         # Pane 1 kept the camera framed for its old size; refit it (same
         # viewing direction) once the panes have their new sizes.
         QTimer.singleShot(0, self.refit_primary)
@@ -326,6 +335,56 @@ class ViewportGrid(QWidget):
         self.link_time_cb.blockSignals(True)
         self.link_time_cb.setChecked(bool(enabled))
         self.link_time_cb.blockSignals(False)
+
+    def set_link_range(self, enabled: bool) -> None:
+        self.layout_model.link_range = bool(enabled)
+        self.link_range_cb.blockSignals(True)
+        self.link_range_cb.setChecked(bool(enabled))
+        self.link_range_cb.blockSignals(False)
+        self.update_linked_ranges()
+
+    def linked_ranges(self) -> dict:
+        """``{(color_by, component): (lo, hi)}``: the union of the ranges of
+        every document shown in a pane that colours by that field without a
+        fixed range of its own (empty with *Link range* off or one pane)."""
+        from .. import results_display as rd
+
+        if not self.layout_model.link_range or len(self.panes) < 2:
+            return {}
+        names = set()
+        for pane in self.panes.values():
+            if pane.document is None:
+                names.update(
+                    n for n, d in self.session.documents.items() if d.view.visible
+                )
+            else:
+                names.add(pane.document)
+        ranges: dict = {}
+        for name in sorted(names):
+            doc = self.session.documents.get(name)
+            if doc is None or doc.view.range is not None:
+                continue
+            color_by = doc.view.color_by
+            if not color_by or rd.is_part(color_by):
+                continue
+            try:
+                lo, hi = rd.field_range(doc.mesh, color_by, doc.view.component)
+            except (KeyError, ValueError):
+                continue
+            key = (color_by, doc.view.component)
+            if key in ranges:
+                lo, hi = min(lo, ranges[key][0]), max(hi, ranges[key][1])
+            ranges[key] = (lo, hi)
+        return ranges
+
+    def update_linked_ranges(self) -> None:
+        """Give every pane the shared ranges and redraw the panes."""
+        ranges = self.linked_ranges()
+        for pane in self.panes.values():
+            if pane.scene.shared_ranges != ranges:
+                pane.scene.shared_ranges = dict(ranges)
+                pane.scene.sync()
+                pane.render()
 
     def _on_camera_modified(self, pane_id: str) -> None:
         if not self._syncing and self.layout_model.link_camera:
@@ -385,6 +444,7 @@ class ViewportGrid(QWidget):
             if pid != "pane_1":
                 pane.scene.sync()
                 pane.render()
+        self.update_linked_ranges()
 
     def shutdown(self) -> None:
         """Release the VTK windows of the added panes (the window is closing)."""
