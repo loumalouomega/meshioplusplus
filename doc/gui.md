@@ -188,21 +188,31 @@ The main window exposes the headless Tier 18 engines through five additional tog
 - **Studies & Reports studio (`ui/study_report_dock.py`):** **Tools → Studies** displays `ParameterStudy` sweep matrices with failed-row retry and monotonic Richardson/GCI convergence readouts, and composes `EngineeringReport` HTML documents with live preview and export.
 - **Local Mesh Edit dock (`local_edit.py`, `ui/mesh_edit_dock.py`):** **Mesh → Local edit** performs undoable vertex dragging (with optional surface snap and locked-node protection), triangle edge swap/split, bad-cell removal with fan hole-capping, and 3D spherical brush painting of sizing fields or region tags.
 
+![Two linked panes: a temperature field on a hexahedral bar beside a tetrahedral cube](/images/desktop-gui-split2.png)
+
+![Four linked panes, two limited to one document and two showing every visible document](/images/desktop-gui-split4.png)
+
 ## Problem setup and solver cases
 
 The **Solve** tab and menu hold the problem definition. *New* starts one (`session.new_problem('linear_elasticity', name='Beam')`); *Material*, *Section* and *Condition* add to it (`session.add_material('Steel_S355')`, `session.assign_section('solid', 'Steel_S355')`, `session.add_condition('clamp', 'displacement', 'fixed', [0, 0, 0])`), offering the document's regions, cell sets, point sets and selection sets by name; *Remove* in the Problem dock runs `session.remove_problem_item(...)`. Each is a logged line, so a set-up replays from a macro. *Show load glyphs* draws the conditions on the active document and *Preflight* lists blocking errors and warnings.
 
 *Export* opens a dialog that picks the solver (Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio) and the folder, runs the same preflight with *Check*, and then runs `session.export_case('kratos', 'case/')` on the worker thread; a summary lists the files written, the changes since the previous export and anything the target cannot carry. *Import* reads a Kratos `ProjectParameters.json` or a CalculiX/Abaqus `.inp` back with `session.import_case(path)`: its mesh becomes a new document and its set-up the problem.
 
+![The Export solver case dialog after Check, ready to write a Kratos case](/images/desktop-gui-solver-case.png)
+
 ## Selection sets
 
 **Inspect → Sets** opens the Selection Sets dock over the session's `SelectionSet`s. A set is built *From* a query (`bbox`, `field_range`, `material`, `region`, `block`, `connected`, `adjacent_ring`, `feature_angle`) whose keys the dock fills from the active document (its bounds, its first field and that field's upper half, the cell last read with *Query* as the seed) or from the CAD faces and edges picked on the Inspect tab, and selects elements or nodes. *Create* runs `session.define_selection('hot', mode='query', query={'kind': 'field_range', 'field': 'T', 'lo': 2.5, 'hi': 4.0})`. The list shows each set's size, re-evaluated as the mesh changes; selecting a set outlines its cells in the viewport (a node set outlines the cells using its nodes, and a volume drawn as a surface outlines the boundary faces of the selected cells). *Combine* makes a new set from the selected one and a second (`session.combine_selections(name, a, b, op='union')`, also `intersection`, `subtract` and `invert`), *Make region* writes an element set into the mesh as a region and cell set, undoably (`session.promote_selection_to_region(name)`), so sections and conditions can use it, and *Delete* forgets it (`session.delete_selection(name)`). Selection sets are offered by name wherever the Problem dock asks for a region. The [selection sets and problem set-up notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/81_desktop_selections_and_problem.ipynb) runs the same lines headless, through a CalculiX export and the assistant's command check.
+
+![The Problem and Selection Sets docks, with the hot set highlighted on the bar](/images/desktop-gui-selection-problem.png)
 
 ## The assistant
 
 The Claude engine needs the `assistant` extra (`pip install "meshioplusplus-gui[assistant]"`, which installs the `anthropic` SDK) and credentials: run `ant auth login`, or set `ANTHROPIC_API_KEY`. Without the SDK the dock offers only the offline rules, and it starts on them unless credentials look set up. Each question goes with a summary of the session: document names, point and cell counts, cell types, field, region and selection-set names, and the problem's items; never coordinates or field values. Claude is asked on a worker thread and keeps the conversation (*New chat* forgets it). Requests use `claude-opus-5-5` (`MESHIOPLUSPLUS_GUI_ASSISTANT_MODEL` overrides it), structured JSON output, and the API's refusal fallback: a request the model declines is retried on the fallback model the API picks, inside the same call.
 
 Nothing runs until *Apply*, and then only lines that pass `assistant.check_command`: one call of an allowed session method (operations through `session.apply` or `session.preview_operation`, views, selections, the problem, undo and redo; not files, projects, macros or the CLI) with literal arguments, naming an operation the forms offer that takes no file path. A proposed line that fails the check is shown as refused; an edited preview with any failing line runs nothing. Applied lines go through the window's command path, so they are logged, undoable and replay from a macro like any other action.
+
+![The Assistant dock proposing a clean-up with the offline rules engine](/images/desktop-gui-assistant.png)
 
 ## Everyday workflow
 
