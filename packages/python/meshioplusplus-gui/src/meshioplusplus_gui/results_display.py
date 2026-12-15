@@ -13,12 +13,7 @@ import numpy as np
 
 import meshioplusplus as mio
 
-from .calculator import (
-    _as_3x3_tensors,
-    field_array,
-    principal_values,
-    von_mises_stress,
-)
+from .calculator import _as_3x3_tensors, field_array, principal_values, von_mises_stress
 
 #: Point-data keys readers use for original node IDs, in order of preference.
 NODE_ID_KEYS = (

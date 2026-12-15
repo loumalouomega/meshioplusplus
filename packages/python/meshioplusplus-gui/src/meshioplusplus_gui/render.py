@@ -14,12 +14,7 @@ from typing import Optional
 import numpy as np
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
-from vtkmodules.vtkCommonCore import (
-    vtkIdList,
-    vtkLookupTable,
-    vtkPoints,
-    vtkVariant,
-)
+from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable, vtkPoints, vtkVariant
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkFiltersCore import vtkExtractCells, vtkFeatureEdges
 from vtkmodules.vtkFiltersGeneral import vtkShrinkFilter
@@ -1738,10 +1733,7 @@ class Scene:
             self.renderer.SetPass(None)
             return False
         try:
-            from vtkmodules.vtkRenderingOpenGL2 import (
-                vtkRenderStepsPass,
-                vtkSSAOPass,
-            )
+            from vtkmodules.vtkRenderingOpenGL2 import vtkRenderStepsPass, vtkSSAOPass
 
             basic = vtkRenderStepsPass()
             ssao = vtkSSAOPass()

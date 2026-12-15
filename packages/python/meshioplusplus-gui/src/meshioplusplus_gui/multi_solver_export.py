@@ -22,12 +22,7 @@ import meshioplusplus as mio
 from .interfaces import InterfacePair
 from .problem import ProblemDefinition
 from .project import atomic_write_text, sha256_file
-from .solver_export import (
-    ExportReport,
-    _diff_dirs,
-    export_kratos_case,
-    preflight_case,
-)
+from .solver_export import ExportReport, _diff_dirs, export_kratos_case, preflight_case
 
 
 def _check_preflight(mesh, problem: ProblemDefinition, *, check_mesh_quality: bool):
@@ -419,7 +414,7 @@ def export_elmer_case(
             "  Coordinate System = Cartesian 3D\n"
             f"  Simulation Type = {sim_type}\n"
             f"  Timestep Sizes = {stage_cfg.time_step:g}\n"
-            f"  Steady State Max Iterations = {getattr(stage_cfg, "max_iterations", 100)}\n"
+            f"  Steady State Max Iterations = {getattr(stage_cfg, 'max_iterations', 100)}\n"
             "End\n",
             "Equation 1\n  Active Solvers(1) = 1\nEnd\n",
             "Solver 1\n"
@@ -542,7 +537,7 @@ def export_su2_case(
             f"SOLVER= {solver_name}",
             f"MESH_FILENAME= {mesh_file}",
             "MESH_FORMAT= SU2",
-            f"ITER= {getattr(stage_cfg, "max_iterations", 100)}",
+            f"ITER= {getattr(stage_cfg, 'max_iterations', 100)}",
             f"CONV_RESIDUAL_MINVAL= {np.log10(max(stage_cfg.convergence_tolerance, 1e-16)):.2f}",
             f"MARKER_PLOTTING= ( {', '.join(markers)} )",
             f"MARKER_MONITORING= ( {', '.join(markers)} )",

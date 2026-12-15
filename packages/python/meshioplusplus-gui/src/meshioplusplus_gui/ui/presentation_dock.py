@@ -23,11 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..animation import (
-    assemble_video,
-    export_modal_frames,
-    export_turntable_frames,
-)
+from ..animation import assemble_video, export_modal_frames, export_turntable_frames
 from ..flow_vis import integrate_streamlines, seed_line
 from ..render import Scene
 from ..session import Session

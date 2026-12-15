@@ -62,10 +62,7 @@ from meshioplusplus_gui.quality import (  # noqa: E402
     preview_local_edit,
     review_quality,
 )
-from meshioplusplus_gui.reports import (  # noqa: E402
-    EngineeringReport,
-    compare_results,
-)
+from meshioplusplus_gui.reports import EngineeringReport, compare_results  # noqa: E402
 from meshioplusplus_gui.runner import (  # noqa: E402
     LocalRunManager,
     SolverProfile,
