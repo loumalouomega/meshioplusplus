@@ -65,6 +65,7 @@ _PATHS = {
     "free_edges": "M3 20V4h12 M21 9v11H9 M18 4l3 3",
     "compare": "M3 4h7v16H3z M14 4h7v16h-7z M12 2v20",
     "table": "M3 4h18v16H3z M3 9h18M3 14h18M9 4v16",
+    "envelope": "M3 3v18h18M5 10l5-6 5 4 6-5M5 18l5-5 5 4 6-6M10 4v9M15 8v9",
     "history": "M3 3v18h18M6 17c3-8 5-8 7-3s4 1 7-9M13 3v18",
     "slice": "M3 7l9-5 9 5-9 5z M3 7v10l9 5 9-5V7 M2 14l10-4 10 4",
 }

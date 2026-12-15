@@ -379,6 +379,7 @@ def save_project(
                 # Curves already read: reopening does not re-read every step.
                 "histories": [dict(h) for h in doc.histories],
                 "step": doc.step,
+                "envelope": doc.envelope_info,
             }
         )
 
@@ -636,6 +637,7 @@ def load_project(
         sel = doc_entry.get("selection") or {}
         doc.selection["faces"] = {int(i) for i in sel.get("faces", ())}
         doc.selection["edges"] = {int(i) for i in sel.get("edges", ())}
+        doc.envelope_info = doc_entry.get("envelope")
         doc.step = int(doc_entry.get("step", 0))
         if doc_entry.get("probes"):
             from .probe import ProbeSpec

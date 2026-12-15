@@ -96,6 +96,7 @@ class Document:
     #: A transient dataset (``meshioplusplus.TimeSeries``) and its current step.
     series: Any = None
     step: int = 0
+    envelope_info: Optional[dict] = None
     #: Line probes (:class:`~.probe.ProbeSpec`), re-evaluated on each step.
     probes: list = field(default_factory=list)
     #: Time histories (:meth:`Session.time_history`) drawn in the plot dock.
@@ -971,6 +972,133 @@ class Session:
         doc.probes.clear()
         doc.histories.clear()
         self._emit("probe", doc.name)
+
+    def envelope(
+        self,
+        field,
+        *,
+        component=None,
+        documents=None,
+        document=None,
+        show="maximum",
+        limit=None,
+    ):
+        """Reduce a series or an ordered list of open cases into a new document."""
+        from . import results_display as rd
+        from .envelope import EXTREMES, reduce_frames
+
+        if documents is not None:
+            documents = list(documents)
+            if document is None and documents:
+                document = documents[0]
+        reference = self._require(document)
+        if show not in EXTREMES or not field.startswith(("point:", "cell:")):
+            raise ValueError("Choose a numeric field and an envelope extreme")
+        series = documents is None
+        if series:
+            if reference.series is None:
+                raise ValueError("Open a time series or select two cases")
+            total = len(reference.series)
+            cases = [reference]
+        else:
+            cases = [self._require(name) for name in documents]
+            total = len(cases)
+            if len(set(documents)) != total:
+                raise ValueError("Select distinct cases")
+        if total < 2:
+            raise ValueError("An envelope needs at least two sources")
+
+        def frames():
+            for i in range(total):
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("Envelope cancelled")
+                case = reference if series else cases[i]
+                source = {"name": case.name, "id": case.doc_id}
+                if series:
+                    time, mesh = case.series[i]
+                    source.update(step=i, time=float(time))
+                else:
+                    mesh = case.mesh
+                    if case.series is not None:
+                        source.update(step=case.step, time=float(case.time))
+                yield source, mesh
+
+        values, sources = self._run(
+            reduce_frames,
+            reference.mesh,
+            frames(),
+            field,
+            component,
+            limit,
+            series,
+            lambda i, name: self._on_progress(
+                i / total, f"Envelope {i}/{total} · {name}"
+            ),
+            lambda: self._cancel.is_cancelled,
+        )
+        mesh = _bare_copy(reference.mesh, rd)
+        assoc, bare = field.split(":", 1)
+        prefix = bare + ("_" + component if component else "") + "_"
+        for key, array in values.items():
+            _put(mesh, assoc, prefix + key, array)
+        result = self.add(mesh, f"{reference.name}-envelope")
+        result.envelope_info = dict(
+            field=field,
+            component=component,
+            prefix=prefix,
+            sources=sources,
+            limit=limit,
+        )
+        for case in cases:
+            case.view.visible = False
+        self.set_view(color_by=f"{assoc}:{prefix}{show}", show_edges=False)
+        return result
+
+    def governing_source(
+        self, entity_id, extreme="maximum", document=None, *, open_source=False
+    ):
+        """Look up a governing case and optionally focus the original result."""
+        from . import results_display as rd
+        from .envelope import EXTREMES, aligned_values
+
+        doc = self._require(document)
+        info = doc.envelope_info
+        if not info or extreme not in EXTREMES:
+            raise ValueError("Select an envelope and an extreme")
+        field = info["field"]
+        entity = "node" if field.startswith("point:") else "cell"
+        idx = rd.index_of_id(doc.mesh, entity, entity_id)
+        key = field.split(":", 1)[0] + ":" + info["prefix"] + extreme
+        number = int(rd.field_values(doc.mesh, key + "_source")[1][idx])
+        if not 1 <= number <= len(info["sources"]):
+            raise ValueError("No governing source for this entity")
+        source = info["sources"][number - 1]
+        value = float(rd.field_values(doc.mesh, key)[1][idx])
+        if open_source:
+            case = self.documents.get(source["name"])
+            if case is None or case.doc_id != source["id"]:
+                raise ValueError("The original document is no longer open")
+            mesh = case.mesh
+            if "step" in source:
+                if case.series is None:
+                    raise ValueError(
+                        "This project stores a snapshot. Rebuild the envelope from the original series."
+                    )
+                time, mesh = case.series[source["step"]]
+                if float(time) != source["time"]:
+                    raise ValueError("The source time changed")
+            current = aligned_values(doc.mesh, mesh, field, info["component"])[idx]
+            if current != value:
+                raise ValueError("The source value changed. Rebuild the envelope.")
+            if "step" in source:
+                self.set_step(source["step"], document=case.name)
+            self.activate(case.name)
+            self.show_layers(isolate=True)
+            self.set_view(
+                color_by=field, component=info["component"], field_filter=None
+            )
+            self.find(entity, entity_id)
+        return dict(source, number=number, value=value)
 
     def time_history(
         self,

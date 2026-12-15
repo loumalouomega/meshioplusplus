@@ -81,6 +81,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`81_desktop_selections_and_problem.ipynb`](81_desktop_selections_and_problem.ipynb) | Build, combine, render and promote selection sets, set up a problem and export a CalculiX case, and check assistant proposals with the desktop session. Requires the `gui` extra. |
 | [`82_desktop_fem_postprocessing.ipynb`](82_desktop_fem_postprocessing.ipynb) | Colour a stress tensor by von Mises and principal values, draw the deformed shape with min / max markers, plot time histories, tabulate results per region and compare two steps of a series with the desktop session. Requires the `gui` extra. |
 | [`83_desktop_field_explorer.ipynb`](83_desktop_field_explorer.ipynb) | Find a hot spot, compare cell thresholds, extract two isotherms and check grid spacing against a tolerance. Requires the `gui` extra. |
+| [`84_desktop_envelopes.ipynb`](84_desktop_envelopes.ipynb) | Compare three heaters, display peak temperatures and trace the hottest node to the governing load case. Requires the `gui` extra. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

@@ -34,7 +34,7 @@ PAGES = {
         "Time series": "series",
         "Colour": "explore solid range auto range_steps style",
         "Shape": "deform ghost extrema",
-        "Extract": "history results_table compare",
+        "Extract": "history envelope results_table compare",
         "Line samples": "probe clear_probes plots calculator",
         "Solver": "runs",
         "Output": "capture save",

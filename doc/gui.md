@@ -178,6 +178,26 @@ Choose a numeric field and component under *Documents → Colour by*, then open 
 
 *Clear filter* removes the overlay. Switching field or component clears it too. Projects remember the active filter. See [the executable thermal example](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/83_desktop_field_explorer.ipynb).
 
+### Result envelopes
+
+A peak can move during a run. **Results → Envelope** finds the extreme at each node or cell independently. In the [three-heater example](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/84_desktop_envelopes.ipynb), each heater governs a different part of the plate. The combined map shows temperatures that need never occur simultaneously.
+
+![Native result envelope with three hot spots, the ranked node list and the governing outlet case](/images/desktop-gui-envelope.png)
+
+1. Choose a numeric field and component under *Documents*. Open **Results → Envelope** and choose all steps of a series or check at least two open cases. Cases contribute their currently displayed frame. The active document supplies the reference mesh.
+2. Select *Maximum*, *Minimum* or *Largest magnitude (signed)*. The last choice keeps the sign of the value with the greatest absolute magnitude. Optionally enter an upper limit, then choose *Compute envelope*. Cancel during a long scan to leave the inputs unchanged.
+3. The new document contains all three extremes, the span, the finite sample count and a one-based source number for each extreme. Ties use the first source in list order. Non-finite samples are ignored. A location with no finite observations has source zero and undefined extremes. Switch *Colour by* to inspect any output or use *Explore* to save a threshold set.
+4. Click a ranked location, enter a file ID or use *Inspect → Query*. *Open governing source* isolates the original case, selects the corresponding step and focuses the entity. Use *Back to envelope* to return. Project files retain the source list and result fields. A saved time-series snapshot cannot reopen other frames, so rebuild from the original series to navigate them.
+
+**Reading limit statistics.** The count includes only values strictly above the limit. For a time series with a limit, use finite, strictly increasing times. The desktop interpolates linearly between consecutive finite samples for the first crossing and duration above the limit. A first observation already above the limit counts from its sample time. Missing intervals contribute to neither exposure nor observed duration. Check observed duration before interpreting a zero exposure.
+
+**Matching cases.** Use consistent units and a common mesh. The tool aligns unique imported IDs, falling back to positional order when both inputs lack IDs. Coordinates, fixed-width cell blocks and connectivity must agree after alignment. Map changed meshes separately before evaluating an envelope.
+
+```python
+result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Outlet"], limit=75)
+source = session.governing_source(905, "maximum", open_source=True)
+```
+
 ### Measure reference geometry
 
 Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.

@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
 
         from .assistant_dock import AssistantDock
         from .calculator_dock import CalculatorTableDock
+        from .envelope_dock import EnvelopeDock
         from .field_dock import FieldDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
@@ -273,6 +274,10 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
         self.quality_dock.hide()
+
+        self.envelope_dock = EnvelopeDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.envelope_dock)
+        self.envelope_dock.hide()
 
         self.field_dock = FieldDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
@@ -788,6 +793,7 @@ class MainWindow(QMainWindow):
             ("measure", self.measurement_dock),
             ("calculator", self.calculator_dock),
             ("style", self.presentation_dock),
+            ("envelope", self.envelope_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
@@ -848,6 +854,7 @@ class MainWindow(QMainWindow):
             "measure": "Measure",
             "calculator": "Calc",
             "style": "Style",
+            "envelope": "Envelope",
             "explore": "Explore",
             "runs": "Runs",
             "graph": "Graph",
@@ -904,6 +911,7 @@ class MainWindow(QMainWindow):
             "measure",
             "calculator",
             "style",
+            "envelope",
             "explore",
             "runs",
             "graph",
@@ -1292,6 +1300,7 @@ class MainWindow(QMainWindow):
         hit = self.scene.query(x, y)
         self._last_query_cell = None if hit is None else hit.cell
         self._last_hit = hit
+        self.envelope_dock.pick(hit)
         if hit is None:
             self.readout.setText("Nothing under the cursor")
             self.readout.setToolTip("")
@@ -1355,6 +1364,7 @@ class MainWindow(QMainWindow):
         self.documents_dock.setEnabled(False)
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
+        self.envelope_dock.setEnabled(False)
         self.field_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
@@ -1369,6 +1379,7 @@ class MainWindow(QMainWindow):
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
+        self.envelope_dock.setEnabled(True)
         self.field_dock.setEnabled(True)
         self.progress_bar.hide()
         self.cancel_button.hide()
@@ -1633,6 +1644,7 @@ class MainWindow(QMainWindow):
         self.scene.on_event(event, name)
         self._refresh_panel()
         self.field_dock.refresh()
+        self.envelope_dock.refresh()
         if event in ("changed", "added", "removed", "active"):
             self.measurement_dock.cancel_pick()
         if event in ("changed", "added", "removed", "active", "dimensions", "view"):

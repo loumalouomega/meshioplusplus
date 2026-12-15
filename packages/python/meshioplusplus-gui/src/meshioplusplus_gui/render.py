@@ -1007,7 +1007,10 @@ class Scene:
             default_title = rd.display_array_name(doc.view.color_by, doc.view.component)
         base_title = cfg["title"] if cfg["title"] is not None else default_title
         unit = (cfg["unit"] or "").strip()
-        self.scalar_bar.SetTitle(f"{base_title} [{unit}]" if unit else base_title)
+        title = f"{base_title} [{unit}]" if unit else base_title
+        if cfg["orientation"] != "horizontal" and len(title) > 15 and "_" in title:
+            title = title.replace("_", "\n")
+        self.scalar_bar.SetTitle(title)
         self.scalar_bar.SetNumberOfLabels(max(2, int(cfg["n_labels"])))
         self.scalar_bar.SetLabelFormat(str(cfg["label_format"]))
         if cfg["orientation"] == "horizontal":

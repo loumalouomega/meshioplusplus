@@ -1445,13 +1445,12 @@ Take a revised CAD part through boundary checks, refinement and verification of 
   - **20.3.2** Overlay paired contact normals, gaps, penetrations and unmatched area in a section view. Let a row create a named selection for repair and rerun checks after remeshing.
 - **Done when.** A unit cube with one unassigned side reports area 1, selecting that row highlights only that side, and flipping one contact partner identifies the reversed normal.
 
-### 20.4 Time and load case envelopes **L**
+### 20.4 Envelopes across restarts and remeshing **M**
 
-- **State today.** `Session.time_history` follows a single entity. A moving hot spot can reach its maximum at a different location on every frame.
+- **State today.** [Result envelopes](./gui.md#result-envelopes) stream matching meshes, track governing frames and exposure, and open the original source. `envelope.aligned_values` rejects mesh changes and exposure requires increasing times.
 - **Steps.**
-  - **20.4.1** Stream frames through a cancellable reducer keyed by stable entity IDs. Retain the minimum, maximum, absolute peak, governing case and time, first crossing and duration above a limit. Mark missing samples.
-  - **20.4.2** Open the governing frame from a picked peak, show its trace and export the envelope fields. Require explicit mapping across remeshed segments and preserve tie ordering on restart.
-- **Done when.** A travelling pulse with shuffled IDs gives the analytic peak time at every node. Interrupting midway leaves no partial result document.
+  - **20.4.2** Require an explicit transfer map across remeshed segments. Record unmatched entities and interpolation error. Resolve duplicate restart times with a saved ordering rule, preserve tie ordering and show the governing trace across segments with gaps at unmapped samples.
+- **Done when.** A travelling pulse on two mesh resolutions with an overlapping restart reproduces the peak time at mapped nodes, flags unsupported nodes and counts the overlapping interval once.
 
 ### 20.5 Section loads and equilibrium **L**
 
