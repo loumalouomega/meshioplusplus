@@ -7,6 +7,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import needs_qtbot
+
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
 
@@ -98,6 +100,7 @@ def test_project_round_trip(tmp_path):
     assert not restored.validate_dimensions()
 
 
+@needs_qtbot
 def test_explorer_and_pick_sequence(qtbot, tmp_path, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
 

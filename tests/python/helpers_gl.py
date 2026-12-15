@@ -6,6 +6,7 @@ once, in a child process, before a test draws.
 """
 
 import functools
+import importlib.util
 import subprocess
 import sys
 
@@ -32,3 +33,9 @@ def require_offscreen_gl() -> None:
     code = offscreen_gl_status()
     if code != 0:
         pytest.skip(f"no offscreen OpenGL (probe exit {code})")
+
+
+needs_qtbot = pytest.mark.skipif(
+    importlib.util.find_spec("pytestqt") is None,
+    reason="pytest-qt is not installed",
+)

@@ -9,6 +9,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import needs_qtbot
+
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
 
@@ -216,6 +218,7 @@ def test_fit_range_modes(tmp_path):
 
 
 # -- window --------------------------------------------------------------------------
+@needs_qtbot
 def test_window_component_deform_and_markers(qtbot):
     from meshioplusplus_gui.ui.main_window import MainWindow
 

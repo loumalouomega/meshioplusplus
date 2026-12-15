@@ -9,6 +9,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import needs_qtbot
+
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
 
@@ -182,6 +184,7 @@ def test_shrink_and_mesh_checks():
 
 
 # -- window --------------------------------------------------------------------------
+@needs_qtbot
 def test_window_parts_find_and_inspection_toggles(qtbot, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
 

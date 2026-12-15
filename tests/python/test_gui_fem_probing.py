@@ -10,6 +10,8 @@ import pytest
 
 import meshioplusplus as mio
 
+from .helpers_gl import needs_qtbot
+
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
 
@@ -184,6 +186,7 @@ def test_slice_plane_colours_the_section():
 
 
 # -- window --------------------------------------------------------------------------
+@needs_qtbot
 def test_window_history_table_and_slice(qtbot, tmp_path, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
     from PySide6.QtWidgets import QFileDialog, QInputDialog

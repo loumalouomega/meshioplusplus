@@ -12,6 +12,7 @@ import meshioplusplus as mio
 pytest.importorskip("vtkmodules")
 pytest.importorskip("meshioplusplus_gui")
 
+from .helpers_gl import needs_qtbot  # noqa: E402
 from .test_gui_fem_probing import _bar, _series  # noqa: E402
 
 
@@ -97,6 +98,7 @@ def test_compare_two_steps_of_a_series(tmp_path):
 
 
 # -- window --------------------------------------------------------------------------
+@needs_qtbot
 def test_linked_range_spans_the_panes(qtbot):
     from meshioplusplus_gui.ui.main_window import MainWindow
 
@@ -128,6 +130,7 @@ def test_linked_range_spans_the_panes(qtbot):
     win.close()
 
 
+@needs_qtbot
 def test_window_compare_dialog_and_panes(qtbot):
     from meshioplusplus_gui.ui.compare_dialog import CompareDialog
     from meshioplusplus_gui.ui.main_window import MainWindow
