@@ -68,6 +68,13 @@ class ViewState:
     warp_scale: float = 1.0
     show_undeformed: bool = False
     show_extrema: bool = False
+    # Model inspection: node or cell ID labels ("nodes", "cells"), shrunk
+    # cells (1.0: off) and a mesh-check overlay ("free_edges",
+    # "non_manifold"). ``color_by="part:<mode>"`` colours by block, cell type,
+    # region or material.
+    labels: Optional[str] = None
+    shrink: float = 1.0
+    mesh_check: Optional[str] = None
 
 
 @dataclass
@@ -158,8 +165,10 @@ def _revalidate_view(doc) -> None:
 
     view = doc.view
     names = doc.field_names()
-    if view.color_by and view.color_by not in names:
+    if view.color_by and not rd.is_part(view.color_by) and view.color_by not in names:
         view.color_by = None
+    if rd.is_part(view.color_by):
+        view.component = None
     if view.component is not None:
         options = (
             rd.component_options(rd.field_components(doc.mesh, view.color_by))
@@ -517,7 +526,7 @@ class Session:
         if "color_by" in changes and "component" not in changes:
             new = changes["color_by"]
             keep = doc.view.component
-            if new is None:
+            if new is None or rd.is_part(new):
                 changes["component"] = None
             elif new in doc.field_names():
                 n = rd.field_components(doc.mesh, new)
@@ -532,10 +541,11 @@ class Session:
             if (
                 key == "color_by"
                 and value is not None
-                and value not in doc.field_names()
+                and value not in self.color_options(doc.name)
             ):
                 raise ValueError(
-                    f"{doc.name!r} has no field {value!r} (have {doc.field_names()})"
+                    f"{doc.name!r} has no field {value!r} "
+                    f"(have {self.color_options(doc.name)})"
                 )
             if key == "representation" and value not in (
                 "surface",
@@ -556,7 +566,7 @@ class Session:
                 value = (lo, hi)
             if key == "component" and value is not None:
                 field_name = changes.get("color_by", doc.view.color_by)
-                if not field_name:
+                if not field_name or rd.is_part(field_name):
                     raise ValueError("a component needs a color_by field")
                 options = rd.component_options(
                     rd.field_components(doc.mesh, field_name)
@@ -576,10 +586,95 @@ class Session:
                 value = float(value)
             if key in ("show_undeformed", "show_extrema"):
                 value = bool(value)
+            if key == "labels" and value not in (None, "nodes", "cells"):
+                raise ValueError("labels must be None, 'nodes' or 'cells'")
+            if key == "shrink":
+                value = float(value)
+                if not 0.0 < value <= 1.0:
+                    raise ValueError("shrink must be in (0, 1]; 1 is off")
+            if key == "mesh_check" and value not in (
+                None,
+                "free_edges",
+                "non_manifold",
+            ):
+                raise ValueError(
+                    "mesh_check must be None, 'free_edges' or 'non_manifold'"
+                )
             setattr(doc.view, key, value)
         self._emit("view", doc.name)
 
     # -- results display -------------------------------------------------------
+    def _sections(self) -> list:
+        problem = self.problem
+        if problem is None:
+            return []
+        return [(s.region, s.material) for s in getattr(problem, "sections", [])]
+
+    def color_options(self, document: Optional[str] = None) -> list[str]:
+        """What a document can be coloured by: its fields, then the part
+        colourings (``part:block``, ``part:cell_type``, ``part:region`` when
+        it has regions, ``part:material`` when the problem assigns some)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        modes = rd.part_modes(doc.mesh, self._sections())
+        return doc.field_names() + [f"part:{m}" for m in modes]
+
+    def part_values(self, mode: str, document: Optional[str] = None):
+        """``(codes, names)`` of a part colouring (see
+        :func:`results_display.part_values`)."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        return rd.part_values(doc.mesh, mode, self._sections())
+
+    def find(self, entity: str, entity_id: int, document: Optional[str] = None):
+        """Find node or cell ``entity_id`` (its original ID when the mesh has
+        them, else its 1-based number): returns its index, location (on the
+        drawn, possibly deformed shape), its nodes (a cell) and every field
+        value there."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        if entity not in ("node", "cell"):
+            raise ValueError("entity must be 'node' or 'cell'")
+        index = rd.index_of_id(doc.mesh, entity, entity_id)
+        points = None
+        if doc.view.warp_field:
+            points = rd.warped_points(
+                doc.mesh, doc.view.warp_field, doc.view.warp_scale
+            )
+        location = rd.entity_location(doc.mesh, entity, index, points)
+        values = {}
+        if entity == "node":
+            for name, data in sorted(doc.mesh.point_data.items()):
+                values[f"point:{name}"] = np.asarray(data)[index].tolist()
+            nodes = [int(entity_id)]
+            cell_type = None
+        else:
+            from .readout import _locate
+
+            block, local = _locate(doc.mesh, index)
+            for name, blocks in sorted(doc.mesh.cell_data.items()):
+                if len(blocks) == len(doc.mesh.cells):
+                    values[f"cell:{name}"] = np.asarray(blocks[block])[local].tolist()
+            node_ids = rd.entity_ids(doc.mesh, "node")
+            nodes = [int(node_ids[i]) for i in rd.cell_nodes(doc.mesh, index)]
+            cell_type = str(doc.mesh.cells[block].type)
+        result = {
+            "document": doc.name,
+            "entity": entity,
+            "id": int(entity_id),
+            "index": index,
+            "location": [float(v) for v in location],
+            "nodes": nodes,
+            "cell_type": cell_type,
+            "values": values,
+        }
+        self.last_result = result
+        self._emit("find", doc.name)
+        return result
+
     def deform(
         self,
         field: Optional[str] = None,
@@ -621,7 +716,7 @@ class Session:
         from . import results_display as rd
 
         doc = self._require(document)
-        if not doc.view.color_by:
+        if not doc.view.color_by or rd.is_part(doc.view.color_by):
             raise ValueError(f"{doc.name!r} is not coloured by a field")
         points = None
         if doc.view.warp_field:
@@ -643,7 +738,7 @@ class Session:
         if mode == "auto":
             self.set_view(doc.name, range=None)
             return None
-        if not view.color_by:
+        if not view.color_by or rd.is_part(view.color_by):
             raise ValueError(f"{doc.name!r} is not coloured by a field")
         if mode == "data":
             ranges = [rd.field_range(doc.mesh, view.color_by, view.component)]

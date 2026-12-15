@@ -107,7 +107,9 @@ def test_readout_describes_cell_point_and_values():
     assert hit.point == int(conn[2]) and hit.block == 0 and hit.local == cell
     assert hit.point_values["T"] == pytest.approx(target[0] * 10.0)
     assert hit.cell_values["id"] == cell
-    assert "cell 3" in hit.summary()
+    assert hit.cell_id == cell + 1 and hit.point_id == hit.point + 1  # 1-based
+    assert f"cell {cell + 1} " in hit.summary()
+    assert f"node {hit.point + 1} " in hit.summary()
 
 
 def test_headless_screenshot_scale_and_transparency(tmp_path):

@@ -14,9 +14,15 @@ from typing import Optional
 import numpy as np
 import vtkmodules.vtkInteractionStyle  # noqa: F401
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401  (registers the OpenGL backend)
-from vtkmodules.vtkCommonCore import vtkIdList, vtkLookupTable, vtkPoints
+from vtkmodules.vtkCommonCore import (
+    vtkIdList,
+    vtkLookupTable,
+    vtkPoints,
+    vtkVariant,
+)
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkFiltersCore import vtkExtractCells, vtkFeatureEdges
+from vtkmodules.vtkFiltersGeneral import vtkShrinkFilter
 from vtkmodules.vtkFiltersGeometry import vtkDataSetSurfaceFilter
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
@@ -29,9 +35,11 @@ from vtkmodules.vtkRenderingCore import (
     vtkPolyDataMapper2D,
     vtkRenderer,
     vtkRenderWindow,
+    vtkSelectVisiblePoints,
     vtkTextActor,
     vtkWindowToImageFilter,
 )
+from vtkmodules.vtkRenderingLabel import vtkLabeledDataMapper
 
 from meshioplusplus._colormap import COLORMAP_SIZE, NAMES, colormap_table
 
@@ -54,6 +62,71 @@ EDGE_COLOR = (0.0, 0.0, 0.0)
 GHOST_COLOR = (0.55, 0.55, 0.55)
 #: Min / max markers: blue and red, the ends of the rainbow map.
 EXTREMA_COLORS = {"min": (0.0, 0.25, 1.0), "max": (0.9, 0.0, 0.0)}
+#: Mesh-check overlays (free or non-manifold edges).
+CHECK_COLOR = (0.9, 0.0, 0.0)
+#: The marker of an entity found by ID.
+FIND_COLOR = (0.55, 0.0, 0.75)
+
+
+def _marker_pair(color):
+    """A point marker and a framed label, 2D overlays anchored at a world
+    position: drawn over the model, so a point inside a solid still shows."""
+    anchor = vtkCoordinate()
+    anchor.SetCoordinateSystemToWorld()
+    marker_mapper = vtkPolyDataMapper2D()
+    marker_mapper.SetTransformCoordinate(anchor)
+    marker = vtkActor2D()
+    marker.SetMapper(marker_mapper)
+    marker.PickableOff()
+    marker.VisibilityOff()
+    mprop = marker.GetProperty()
+    mprop.SetColor(*color)
+    mprop.SetPointSize(11)
+    label = vtkTextActor()
+    label.PickableOff()
+    label.VisibilityOff()
+    label.GetPositionCoordinate().SetCoordinateSystemToWorld()
+    text = label.GetTextProperty()
+    text.SetFontSize(15)
+    text.SetBold(True)
+    text.SetColor(*color)
+    text.SetBackgroundColor(1.0, 1.0, 1.0)
+    text.SetBackgroundOpacity(0.85)
+    text.SetFrame(True)
+    text.SetFrameColor(*color)
+    text.SetVerticalJustificationToCentered()
+    return marker, label
+
+
+def _place_marker(pair, location, text: str) -> None:
+    marker, label = pair
+    points = vtkPoints()
+    points.InsertNextPoint(*location)
+    verts = vtkCellArray()
+    verts.InsertNextCell(1)
+    verts.InsertCellPoint(0)
+    poly = vtkPolyData()
+    poly.SetPoints(points)
+    poly.SetVerts(verts)
+    marker.GetMapper().SetInputData(poly)
+    label.GetPositionCoordinate().SetValue(*location)
+    label.SetInput("  " + text)
+
+
+def _points_poly(coords, ids) -> vtkPolyData:
+    """Vertices at ``coords`` carrying integer ``ids`` (for labels)."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+
+    coords = np.ascontiguousarray(coords, dtype=float).reshape(-1, 3)
+    points = vtkPoints()
+    points.SetData(numpy_to_vtk(coords, deep=True))
+    poly = vtkPolyData()
+    poly.SetPoints(points)
+    array = numpy_to_vtk(np.ascontiguousarray(ids, dtype=np.int64), deep=True)
+    array.SetName("ids")
+    poly.GetPointData().AddArray(array)
+    return poly
+
 
 #: Room the colour bar takes at the side (vertical) or bottom (horizontal) of
 #: a view, in pixels; the scene is framed in the rest.
@@ -174,36 +247,47 @@ class _Entry:
         gprop.SetColor(*GHOST_COLOR)
         gprop.SetLineWidth(1.5)
         self.ghost_key = None
-        # Min / max markers and their labels: 2D overlays anchored at a world
-        # position, so a value inside a solid (a cell centroid) still shows.
-        self.extrema = {}
-        for kind in ("min", "max"):
-            anchor = vtkCoordinate()
-            anchor.SetCoordinateSystemToWorld()
-            marker_mapper = vtkPolyDataMapper2D()
-            marker_mapper.SetTransformCoordinate(anchor)
-            marker = vtkActor2D()
-            marker.SetMapper(marker_mapper)
-            marker.PickableOff()
-            marker.VisibilityOff()
-            mprop = marker.GetProperty()
-            mprop.SetColor(*EXTREMA_COLORS[kind])
-            mprop.SetPointSize(11)
-            label = vtkTextActor()
-            label.PickableOff()
-            label.VisibilityOff()
-            label.GetPositionCoordinate().SetCoordinateSystemToWorld()
-            text = label.GetTextProperty()
-            text.SetFontSize(15)
-            text.SetBold(True)
-            text.SetColor(*EXTREMA_COLORS[kind])
-            text.SetBackgroundColor(1.0, 1.0, 1.0)
-            text.SetBackgroundOpacity(0.85)
-            text.SetFrame(True)
-            text.SetFrameColor(*EXTREMA_COLORS[kind])
-            text.SetVerticalJustificationToCentered()
-            self.extrema[kind] = (marker, label)
+        # Min / max markers and their labels.
+        self.extrema = {
+            kind: _marker_pair(EXTREMA_COLORS[kind]) for kind in EXTREMA_COLORS
+        }
         self.extrema_key = None
+        #: Names of the parts a ``part:*`` colouring draws (legend order).
+        self.part_names: list[str] = []
+        # Node / cell ID labels.
+        self.labels_mapper = vtkLabeledDataMapper()
+        self.labels_mapper.SetLabelModeToLabelFieldData()
+        self.labels_mapper.SetFieldDataName("ids")
+        self.labels_mapper.SetLabelFormat("%d")
+        ltext = self.labels_mapper.GetLabelTextProperty()
+        ltext.SetFontSize(12)
+        ltext.SetColor(0.0, 0.0, 0.0)
+        ltext.SetBackgroundColor(1.0, 1.0, 1.0)
+        ltext.SetBackgroundOpacity(0.7)
+        ltext.SetJustificationToCentered()
+        ltext.SetVerticalJustificationToCentered()
+        ltext.ShadowOff()
+        ltext.BoldOff()
+        ltext.ItalicOff()
+        self.labels = vtkActor2D()
+        self.labels.SetMapper(self.labels_mapper)
+        self.labels.PickableOff()
+        self.labels.VisibilityOff()
+        self.labels_key = None
+        #: How many labels were drawn, or why none (``labels_note``).
+        self.labels_count = 0
+        self.labels_note = ""
+        # Mesh-check overlay.
+        self.check, check_mapper = _actor()
+        check_mapper.ScalarVisibilityOff()
+        self.check.PickableOff()
+        self.check.VisibilityOff()
+        cprop = self.check.GetProperty()
+        cprop.SetColor(*CHECK_COLOR)
+        cprop.SetLineWidth(4.0)
+        cprop.SetPointSize(6)
+        self.check_key = None
+        self.check_count = 0
         #: The last :meth:`Session.extrema` result drawn (``None``: none).
         self.extrema_info: Optional[dict] = None
 
@@ -233,6 +317,8 @@ class _Entry:
             self.highlight,
             self.highlight_edges,
             self.ghost,
+            self.check,
+            self.labels,
             *(a for pair in self.extrema.values() for a in pair),
         )
 
@@ -255,6 +341,7 @@ class Scene:
         for text in (
             self.scalar_bar.GetTitleTextProperty(),
             self.scalar_bar.GetLabelTextProperty(),
+            self.scalar_bar.GetAnnotationTextProperty(),
         ):
             text.SetFontSize(14)
             text.BoldOff()
@@ -281,6 +368,12 @@ class Scene:
         self._cell_highlight_actor = _Entry._highlight_actor()
         self._cell_highlight_actor.GetProperty().SetColor(1.0, 0.25, 0.2)
         self.renderer.AddActor(self._cell_highlight_actor)
+        #: Highlighted cells per document (:meth:`highlight_cells`).
+        self._highlighted: dict[str, tuple] = {}
+        #: The entity found by :meth:`Session.find`.
+        self._found = _marker_pair(FIND_COLOR)
+        for actor in self._found:
+            self.renderer.AddActor(actor)
         self._scalar_bar_cfg: dict = {
             "title": None,
             "unit": "",
@@ -319,13 +412,13 @@ class Scene:
                 doc,
                 rebuild=entry.grid is None
                 or entry.kind != doc.view.kind
-                or entry.display_key != self._display_key(doc),
+                or entry.display_key != (self._display_key(doc), self._part_key(doc)),
             )
         self._update_scalar_bar()
 
     def on_event(self, event: str, name: Optional[str]) -> None:
         """Session listener; call it on the rendering thread."""
-        if event in ("progress", "result", "probe", "problem"):
+        if event in ("progress", "result", "probe", "find"):
             return  # nothing drawn changes
         if event == "changed" and name in self._entries:
             self._entries[name].grid = None
@@ -352,6 +445,7 @@ class Scene:
         for text in (
             self.scalar_bar.GetTitleTextProperty(),
             self.scalar_bar.GetLabelTextProperty(),
+            self.scalar_bar.GetAnnotationTextProperty(),
         ):
             text.SetColor(*ink)
 
@@ -437,15 +531,32 @@ class Scene:
             if view.color_by and view.component not in (None, "magnitude")
             else None
         )
-        return (id(doc.mesh), warp, derived)
+        return (id(doc.mesh), warp, derived, view.shrink)
+
+    def _part_key(self, doc: Document):
+        if not rd.is_part(doc.view.color_by):
+            return None
+        sections = (
+            tuple(self.session._sections())
+            if doc.view.color_by == "part:material"
+            else ()
+        )
+        return (doc.view.color_by, sections)
 
     def _update(self, entry: _Entry, doc: Document, rebuild: bool) -> None:
         if rebuild:
-            shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view)
+            part = None
+            if rd.is_part(doc.view.color_by):
+                part = self.session.part_values(
+                    doc.view.color_by.split(":", 1)[1], doc.name
+                )
+            entry.part_names = part[1] if part else []
+            shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view, part)
             entry.grid = mesh_to_vtk(shown_mesh, kind=doc.view.kind)
             entry.kind = doc.view.kind
             entry.mesh = doc.mesh
-            entry.display_key = self._display_key(doc)
+            entry.shrink = doc.view.shrink
+            entry.display_key = (self._display_key(doc), self._part_key(doc))
             self._bind_entry_grid(entry)
             entry.edges_mesh = cad.edge_overlay(shown_mesh)
             entry.edges_grid = (
@@ -474,7 +585,12 @@ class Scene:
         self._update_highlight(entry, doc)
         self._update_ghost(entry, doc, shown)
         self._update_extrema(entry, doc, shown)
+        self._update_labels(entry, doc, shown)
+        self._update_check(entry, doc, shown)
         mapper = entry.mapper
+        if rd.is_part(view.color_by) and entry.derived:
+            self._color_parts(entry)
+            return
         if view.color_by:
             where, field = view.color_by.split(":", 1)
             if entry.derived:
@@ -537,10 +653,141 @@ class Scene:
             entry.ghost_key = id(doc.mesh)
         entry.ghost.SetVisibility(wanted)
 
+    def _color_parts(self, entry: _Entry) -> None:
+        """Colour cells by part: an indexed lookup table whose annotations
+        turn the colour bar into a legend."""
+        mapper = entry.mapper
+        names = entry.part_names
+        lut = vtkLookupTable()
+        lut.SetNumberOfTableValues(max(1, len(names)))
+        for i, colour in enumerate(rd.part_colors(names)):
+            lut.SetTableValue(i, *colour, 1.0)
+            lut.SetAnnotation(vtkVariant(i), names[i])
+        lut.IndexedLookupOn()
+        mapper.SetScalarModeToUseCellFieldData()
+        mapper.SelectColorArray(rd.PART_ARRAY)
+        mapper.SetLookupTable(lut)
+        mapper.SetScalarRange(0, max(1, len(names) - 1))
+        mapper.ScalarVisibilityOn()
+
+    def _update_labels(self, entry: _Entry, doc: Document, shown: bool) -> None:
+        """Node or cell ID labels on the visible surface. Past
+        :data:`results_display.LABEL_LIMIT` entities only the highlighted
+        cells (and their nodes) are labelled."""
+        view = doc.view
+        wanted = shown and view.labels is not None and entry.grid is not None
+        highlighted = self._highlighted.get(doc.name)
+        key = (entry.display_key, view.labels, highlighted) if wanted else None
+        if wanted and key != entry.labels_key:
+            entry.labels_key = key
+            entity = "node" if view.labels == "nodes" else "cell"
+            count = (
+                len(doc.mesh.points)
+                if entity == "node"
+                else sum(len(b) for b in doc.mesh.cells)
+            )
+            subset = None
+            entry.labels_note = ""
+            if count > rd.LABEL_LIMIT:
+                if highlighted is None:
+                    entry.labels_note = (
+                        f"{count:,} {view.labels}: too many to label; highlight "
+                        "cells (a selection set) to label them"
+                    )
+                    subset = np.zeros(0, dtype=np.int64)
+                else:
+                    subset = np.asarray(highlighted, dtype=np.int64)
+            poly = self._label_anchors(entry, doc, entity, subset)
+            entry.labels_count = poly.GetNumberOfPoints()
+            visible = vtkSelectVisiblePoints()
+            visible.SetInputData(poly)
+            visible.SetRenderer(self.renderer)
+            visible.SetTolerance(1e-3)
+            entry.labels_mapper.SetInputConnection(visible.GetOutputPort())
+        entry.labels.SetVisibility(wanted and entry.labels_count > 0)
+
+    def _label_anchors(self, entry, doc, entity: str, cells=None) -> vtkPolyData:
+        """Where ID labels go: nodes at their (drawn) position; cells at the
+        centre of each face of theirs on the drawn surface. ``cells``: only
+        these cells (and, for nodes, their nodes)."""
+        from vtkmodules.util.numpy_support import vtk_to_numpy
+        from vtkmodules.vtkFiltersCore import vtkCellCenters
+
+        from .vtk_adapter import PARENT_CELL
+
+        ids = rd.entity_ids(doc.mesh, entity)
+        if entity == "node":
+            points = (
+                rd.warped_points(doc.mesh, doc.view.warp_field, doc.view.warp_scale)
+                if doc.view.warp_field
+                else np.asarray(doc.mesh.points, dtype=float)
+            )
+            if points.shape[1] < 3:
+                points = np.hstack(
+                    [points, np.zeros((len(points), 3 - points.shape[1]))]
+                )
+            index = np.arange(len(points))
+            if cells is not None:
+                index = (
+                    np.unique(
+                        np.concatenate([rd.cell_nodes(doc.mesh, c) for c in cells])
+                    )
+                    if len(cells)
+                    else np.zeros(0, dtype=np.int64)
+                )
+            return _points_poly(points[index], ids[index])
+        surface = vtkDataSetSurfaceFilter()
+        surface.SetInputData(entry.grid)
+        surface.PassThroughCellIdsOn()
+        centers = vtkCellCenters()
+        centers.SetInputConnection(surface.GetOutputPort())
+        centers.Update()
+        out = centers.GetOutput()
+        if out.GetNumberOfPoints() == 0:
+            return _points_poly(np.zeros((0, 3)), np.zeros(0))
+        coords = vtk_to_numpy(out.GetPoints().GetData())
+        data = out.GetPointData()
+        parent = data.GetArray(PARENT_CELL)
+        if parent is None:
+            parent = data.GetArray(surface.GetOriginalCellIdsName())
+        owner = vtk_to_numpy(parent).astype(np.int64)
+        keep = np.ones(len(owner), dtype=bool)
+        if cells is not None:
+            keep = np.isin(owner, np.asarray(cells, dtype=np.int64))
+        return _points_poly(coords[keep], ids[owner[keep]])
+
+    def _update_check(self, entry: _Entry, doc: Document, shown: bool) -> None:
+        """Free or non-manifold edges of the drawn surface, in red."""
+        mode = doc.view.mesh_check
+        wanted = shown and mode is not None and entry.grid is not None
+        key = (entry.display_key, mode) if wanted else None
+        if wanted and key != entry.check_key:
+            entry.check_key = key
+            surface = vtkDataSetSurfaceFilter()
+            surface.SetInputData(entry.grid)
+            edges = vtkFeatureEdges()
+            edges.SetInputConnection(surface.GetOutputPort())
+            edges.FeatureEdgesOff()
+            edges.ManifoldEdgesOff()
+            edges.SetBoundaryEdges(mode == "free_edges")
+            edges.SetNonManifoldEdges(mode == "non_manifold")
+            edges.ColoringOff()
+            edges.Update()
+            entry.check_count = edges.GetOutput().GetNumberOfCells()
+            entry.check.GetMapper().SetInputData(edges.GetOutput())
+        if not wanted:
+            entry.check_count = 0
+        entry.check.SetVisibility(wanted and entry.check_count > 0)
+
     def _update_extrema(self, entry: _Entry, doc: Document, shown: bool) -> None:
         """Markers and labels where the coloured value is smallest and largest."""
         view = doc.view
-        wanted = shown and view.show_extrema and bool(view.color_by)
+        wanted = (
+            shown
+            and view.show_extrema
+            and bool(view.color_by)
+            and not rd.is_part(view.color_by)
+        )
         key = (entry.display_key, view.color_by, view.component) if wanted else None
         if wanted and key != entry.extrema_key:
             try:
@@ -548,21 +795,10 @@ class Scene:
             except (KeyError, ValueError):
                 entry.extrema_info = None
             entry.extrema_key = key
-            for kind, (marker, label) in entry.extrema.items():
+            for kind, pair in entry.extrema.items():
                 info = (entry.extrema_info or {}).get(kind)
-                if info is None:
-                    continue
-                points = vtkPoints()
-                points.InsertNextPoint(*info["location"])
-                verts = vtkCellArray()
-                verts.InsertNextCell(1)
-                verts.InsertCellPoint(0)
-                poly = vtkPolyData()
-                poly.SetPoints(points)
-                poly.SetVerts(verts)
-                marker.GetMapper().SetInputData(poly)
-                label.GetPositionCoordinate().SetValue(*info["location"])
-                label.SetInput("  " + rd.extremum_label(kind, info))
+                if info is not None:
+                    _place_marker(pair, info["location"], rd.extremum_label(kind, info))
         visible = wanted and entry.extrema_info is not None
         for marker, label in entry.extrema.values():
             marker.SetVisibility(visible)
@@ -676,11 +912,11 @@ class Scene:
             self.scalar_bar.VisibilityOff()
             return
         self.scalar_bar.SetLookupTable(entry.mapper.GetLookupTable())
-        base_title = (
-            cfg["title"]
-            if cfg["title"] is not None
-            else rd.display_array_name(doc.view.color_by, doc.view.component)
-        )
+        if rd.is_part(doc.view.color_by):
+            default_title = rd.part_label(doc.view.color_by.split(":", 1)[1])
+        else:
+            default_title = rd.display_array_name(doc.view.color_by, doc.view.component)
+        base_title = cfg["title"] if cfg["title"] is not None else default_title
         unit = (cfg["unit"] or "").strip()
         self.scalar_bar.SetTitle(f"{base_title} [{unit}]" if unit else base_title)
         self.scalar_bar.SetNumberOfLabels(max(2, int(cfg["n_labels"])))
@@ -1179,6 +1415,7 @@ class Scene:
             return 0
         entry = self._entries[doc.name]
         ids = [int(i) for i in cell_indices if int(i) >= 0]
+        self._highlighted = {doc.name: tuple(ids)} if ids else {}
         if entry.grid is None or not ids:
             self._cell_highlight_actor.VisibilityOff()
             return 0
@@ -1216,6 +1453,27 @@ class Scene:
 
     def clear_cell_highlight(self) -> None:
         self._cell_highlight_actor.VisibilityOff()
+        self._highlighted = {}
+
+    def mark_found(self, result: Optional[dict]) -> None:
+        """Mark an entity :meth:`Session.find` returned (``None`` clears)."""
+        if not result:
+            for actor in self._found:
+                actor.VisibilityOff()
+            return
+        text = f"{result['entity']} {result['id']}"
+        _place_marker(self._found, result["location"], text)
+        for actor in self._found:
+            actor.VisibilityOn()
+
+    def focus_point(self, location, fraction: float = 0.15) -> None:
+        """Zoom to a box ``fraction`` of the scene's size around ``location``,
+        keeping the view direction."""
+        bounds = self.renderer.ComputeVisiblePropBounds()
+        size = max(bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4])
+        half = max(size * fraction, 1e-9) / 2
+        x, y, z = (float(v) for v in location)
+        self.fit_camera(x - half, x + half, y - half, y + half, z - half, z + half)
 
     def focus_cells(self, cell_indices, document: Optional[str] = None) -> bool:
         """Frame the camera around the bounding box of ``cell_indices``."""
@@ -1305,14 +1563,22 @@ class Scene:
     def _bind_entry_grid(self, entry: _Entry) -> None:
         if entry.grid is None:
             return
+        source = entry.grid
+        shrink = getattr(entry, "shrink", 1.0)
+        if shrink < 1.0:
+            shrunk = vtkShrinkFilter()
+            shrunk.SetInputData(entry.grid)
+            shrunk.SetShrinkFactor(shrink)
+            shrunk.Update()
+            source = shrunk.GetOutput()
         if self._subdivision_level > 0:
             surf = vtkDataSetSurfaceFilter()
-            surf.SetInputData(entry.grid)
+            surf.SetInputData(source)
             surf.SetNonlinearSubdivisionLevel(self._subdivision_level)
             surf.Update()
             entry.mapper.SetInputData(surf.GetOutput())
         else:
-            entry.mapper.SetInputData(entry.grid)
+            entry.mapper.SetInputData(source)
 
     def _apply_shading_to_property(self, prop) -> None:
         preset = self._shading_preset

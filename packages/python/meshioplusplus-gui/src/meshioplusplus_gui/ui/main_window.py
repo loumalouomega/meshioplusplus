@@ -105,6 +105,17 @@ class _Job(QRunnable):
             self.bridge.finished.emit(self.code, None)
 
 
+def _short(value) -> str:
+    """A field value for a status line: numbers to 4 significant figures."""
+    if isinstance(value, (list, tuple)):
+        if len(value) > 6:
+            return f"<{len(value)} values>"
+        return "(" + ", ".join(_short(v) for v in value) + ")"
+    if isinstance(value, float):
+        return f"{value:.4g}"
+    return str(value)
+
+
 class MainWindow(QMainWindow):
     """The desktop window over a :class:`Session`.
 
@@ -685,6 +696,39 @@ class MainWindow(QMainWindow):
             lambda on: self._set_view(show_extrema=on),
             True,
         )
+        add("find", "Find a node or cell by ID... (Ctrl+G)", self._find_dialog)
+        actions["find"].setShortcut(QKeySequence("Ctrl+G"))
+        self.addAction(actions["find"])
+        add(
+            "node_ids",
+            "Label node IDs",
+            lambda on: self._set_view(labels="nodes" if on else None),
+            True,
+        )
+        add(
+            "cell_ids",
+            "Label element IDs",
+            lambda on: self._set_view(labels="cells" if on else None),
+            True,
+        )
+        add(
+            "shrink",
+            "Shrink elements (show each cell apart)",
+            lambda on: self._set_view(shrink=0.8 if on else 1.0),
+            True,
+        )
+        add(
+            "free_edges",
+            "Mesh check: free edges",
+            lambda on: self._set_view(mesh_check="free_edges" if on else None),
+            True,
+        )
+        add(
+            "non_manifold",
+            "Mesh check: non-manifold edges",
+            lambda on: self._set_view(mesh_check="non_manifold" if on else None),
+            True,
+        )
         self.post_menu.addSeparator()
         for key in ("deform", "ghost", "extrema"):
             self.post_menu.addAction(actions[key])
@@ -748,6 +792,12 @@ class MainWindow(QMainWindow):
             "range_data": "Lock",
             "range_steps": "All steps",
             "deform": "Deform",
+            "find": "Find ID",
+            "node_ids": "Node IDs",
+            "cell_ids": "Elem IDs",
+            "shrink": "Shrink",
+            "free_edges": "Free edges",
+            "non_manifold": "Non-manif.",
             "ghost": "Undeformed",
             "extrema": "Min/Max",
             "probe": "Probe",
@@ -883,6 +933,7 @@ class MainWindow(QMainWindow):
         warp_fields = rd.displacement_fields(doc.mesh) if doc else []
         warped = bool(doc and doc.view.warp_field)
         coloured = bool(doc and doc.view.color_by)
+        fielded = coloured and not rd.is_part(doc.view.color_by)
         actions["deform"].setEnabled(bool(warp_fields))
         actions["deform"].setChecked(warped)
         actions["ghost"].setEnabled(warped)
@@ -890,8 +941,8 @@ class MainWindow(QMainWindow):
         actions["extrema"].setEnabled(coloured)
         actions["extrema"].setChecked(bool(coloured and doc.view.show_extrema))
         for key in ("range_data", "range_visible", "auto"):
-            actions[key].setEnabled(coloured)
-        actions["range_steps"].setEnabled(bool(coloured and doc.series is not None))
+            actions[key].setEnabled(fielded)
+        actions["range_steps"].setEnabled(bool(fielded and doc.series is not None))
         self.deform_box.setEnabled(bool(warp_fields))
         for control in (
             self.scale_box,
@@ -900,7 +951,26 @@ class MainWindow(QMainWindow):
             self.ghost_box,
         ):
             control.setEnabled(warped)
-        self.extrema_box.setEnabled(coloured)
+        self.extrema_box.setEnabled(coloured and not rd.is_part(doc.view.color_by))
+        actions["extrema"].setEnabled(coloured and not rd.is_part(doc.view.color_by))
+        for key in (
+            "find",
+            "node_ids",
+            "cell_ids",
+            "shrink",
+            "free_edges",
+            "non_manifold",
+        ):
+            actions[key].setEnabled(doc is not None)
+        actions["node_ids"].setChecked(bool(doc and doc.view.labels == "nodes"))
+        actions["cell_ids"].setChecked(bool(doc and doc.view.labels == "cells"))
+        actions["shrink"].setChecked(bool(doc and doc.view.shrink < 1.0))
+        actions["free_edges"].setChecked(
+            bool(doc and doc.view.mesh_check == "free_edges")
+        )
+        actions["non_manifold"].setChecked(
+            bool(doc and doc.view.mesh_check == "non_manifold")
+        )
         if doc:
             self.setWindowTitle(f"{doc.name} — meshio++")
             counts = Counter()
@@ -1268,7 +1338,7 @@ class MainWindow(QMainWindow):
         view = doc.view
         options = (
             rd.component_options(rd.field_components(doc.mesh, view.color_by))
-            if view.color_by
+            if view.color_by and not rd.is_part(view.color_by)
             else []
         )
         self.component_box.clear()
@@ -1302,12 +1372,71 @@ class MainWindow(QMainWindow):
                 text = "\n".join(
                     rd.extremum_label(kind, ext[kind]) for kind in ("max", "min")
                 )
+        notes = []
         if view.range is not None:
             lo, hi = view.range
-            text = (text + "\n" if text else "") + (
-                f"range fixed: {rd.format_value(lo)} … {rd.format_value(hi)}"
+            notes.append(f"range fixed: {rd.format_value(lo)} … {rd.format_value(hi)}")
+        entry = self.scene._entries.get(doc.name)
+        if entry is not None:
+            if view.mesh_check:
+                what = view.mesh_check.replace("_", " ").replace(
+                    "non manifold", "non-manifold"
+                )
+                notes.append(f"{entry.check_count:,} {what}")
+            if view.labels and entry.labels_note:
+                notes.append(entry.labels_note)
+        self.extrema_label.setText("\n".join(([text] if text else []) + notes))
+
+    def _find_dialog(self) -> None:
+        doc = self.session.document()
+        if doc is None:
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            "Find by ID",
+            "node <ID> or cell <ID> (original IDs when the file has them):",
+            text="node 1",
+        )
+        if not ok or not text.strip():
+            return
+        words = text.replace(",", " ").split()
+        try:
+            entity = {"node": "node", "n": "node", "point": "node"}.get(
+                words[0].lower(), "cell"
             )
-        self.extrema_label.setText(text)
+            if words[0].lower() not in (
+                "node",
+                "n",
+                "point",
+                "cell",
+                "c",
+                "element",
+                "e",
+            ):
+                raise ValueError
+            entity_id = int(words[1])
+        except (ValueError, IndexError):
+            QMessageBox.warning(self, "Find by ID", "Type e.g. node 412 or cell 17.")
+            return
+        self.run_command(call_text("session", "find", entity, entity_id))
+
+    def _show_found(self, result) -> None:
+        """Mark, zoom to and describe what :meth:`Session.find` returned."""
+        if not isinstance(result, dict) or "location" not in result:
+            return
+        self.scene.mark_found(result)
+        if result["entity"] == "cell":
+            self.scene.highlight_cells([result["index"]], document=result["document"])
+        self.scene.focus_point(result["location"])
+        x, y, z = result["location"]
+        values = "  •  ".join(
+            f"{k.split(':', 1)[1]}={_short(v)}" for k, v in result["values"].items()
+        )
+        head = f"{result['document']}: {result['entity']} {result['id']}"
+        if result["cell_type"]:
+            head += f" ({result['cell_type']}, nodes {result['nodes']})"
+        self.readout.setText(f"{head} at ({x:.4g}, {y:.4g}, {z:.4g})  •  {values}")
+        self.readout.show()
 
     def _component_chosen(self, index: int) -> None:
         if index < 0 or self.component_box.count() == 0:
@@ -1360,6 +1489,8 @@ class MainWindow(QMainWindow):
             self.console_dock.show()
             self.console.echo(f"-> {text}")
             return
+        if event == "find":
+            self._show_found(self.session.last_result)
         if event == "added" and name in self.session.documents:
             source = self.session.documents[name].source
             if source and self.session.documents[name].series is None:
@@ -1443,7 +1574,7 @@ class MainWindow(QMainWindow):
                     f"Selected faces: {faces or '-'}\nSelected edges: {edges or '-'}"
                 )
             self.doc_list.setCurrentRow(list(self.session.documents).index(doc.name))
-            self.field_box.addItems(doc.field_names())
+            self.field_box.addItems(self.session.color_options(doc.name))
             self.field_box.setCurrentText(doc.view.color_by or "(solid)")
             self.kind_box.setCurrentText(doc.view.kind)
             self.cmap_box.setCurrentText(doc.view.cmap)

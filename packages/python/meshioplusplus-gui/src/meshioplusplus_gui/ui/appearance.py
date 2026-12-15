@@ -59,6 +59,9 @@ _PATHS = {
     "deform": "M2 4h20v4H2z M2 13q10 7 20 0 M2 13v4q10 7 20 0v-4",
     "ghost": "M3 5h4M10 5h4M17 5h4M3 19h4M10 19h4M17 19h4M3 9v2M3 13v2M21 9v2M21 13v2",
     "extrema": "M12 2l5 7H7z M12 22l-5-7h10z M12 10v4",
+    "ids": "M9 3L7 21M17 3l-2 18M4 9h17M3 15h17",
+    "shrink": "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "free_edges": "M3 20V4h12 M21 9v11H9 M18 4l3 3",
 }
 
 THEMES = ("dark", "light", "high_contrast")

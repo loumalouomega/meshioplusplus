@@ -41,6 +41,7 @@ PAGES = {
     "Inspect": {
         "Picking": "off faces pick_edges query clear_selection",
         "Sets": "selections",
+        "Model": "find node_ids cell_ids shrink free_edges non_manifold",
         "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree isolate show_all",
     },
@@ -85,6 +86,10 @@ _SYMBOLS = {
     "studies": "plots",
     "local_edit": "operation",
     "range_steps": "range",
+    "find": "search",
+    "node_ids": "ids",
+    "cell_ids": "ids",
+    "non_manifold": "free_edges",
     "documents": "layers",
     "mesh_surface": "surface",
     "macro": "save",

@@ -199,6 +199,9 @@ _RESULT_VIEW_KEYS = (
     "warp_scale",
     "show_undeformed",
     "show_extrema",
+    "labels",
+    "shrink",
+    "mesh_check",
 )
 
 
@@ -222,7 +225,7 @@ def _apply_view_dict(doc, data: dict[str, Any]) -> None:
     if data.get("edge_color") is not None and hasattr(view, "edge_color"):
         view.edge_color = tuple(float(v) for v in data["edge_color"])
     color_by = data.get("color_by")
-    if color_by and color_by in doc.field_names():
+    if color_by and (color_by in doc.field_names() or color_by.startswith("part:")):
         view.color_by = color_by
     for key in _RESULT_VIEW_KEYS:
         if key in data and hasattr(view, key):

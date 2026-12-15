@@ -220,13 +220,21 @@ def warped_points(mesh, field: str, scale: float) -> np.ndarray:
     return pts
 
 
-def display_mesh(mesh, view):
+#: Cell array holding the part codes of a ``part:*`` colouring.
+PART_ARRAY = "part"
+
+
+def display_mesh(mesh, view, part=None):
     """The mesh a view draws: warped by ``view.warp_field`` and carrying the
-    chosen component as its own array. Returns ``(mesh, array_name)``;
-    ``array_name`` is ``None`` when the field itself is drawn."""
+    chosen component (or, with ``part=(codes, names)``, the part codes) as an
+    array of its own. Returns ``(mesh, array_name)``; ``array_name`` is
+    ``None`` when the field itself is drawn."""
     warp = getattr(view, "warp_field", None)
     component = getattr(view, "component", None)
-    derived = bool(view.color_by) and component not in (None, "magnitude")
+    if is_part(view.color_by):
+        derived = part is not None
+    else:
+        derived = bool(view.color_by) and component not in (None, "magnitude")
     if not warp and not derived:
         return mesh, None
     points = mesh.points
@@ -240,6 +248,11 @@ def display_mesh(mesh, view):
     )
     if not derived:
         return out, None
+    if is_part(view.color_by):
+        sizes = [len(b) for b in mesh.cells]
+        codes = np.asarray(part[0], dtype=float)
+        out.cell_data[PART_ARRAY] = list(np.split(codes, np.cumsum(sizes)[:-1]))
+        return out, PART_ARRAY
     name = display_array_name(view.color_by, component)
     assoc, values = field_values(mesh, view.color_by, component)
     if assoc == "point":
@@ -305,14 +318,10 @@ def index_of_id(mesh, entity: str, entity_id: int) -> int:
 
 def cell_nodes(mesh, cell: int) -> np.ndarray:
     """Node indices of global cell ``cell`` (block order)."""
-    offset = 0
-    for block in mesh.cells:
-        n = len(block)
-        if cell < offset + n:
-            row = block.data[cell - offset]
-            return np.asarray(row, dtype=np.int64).ravel()
-        offset += n
-    raise IndexError(f"cell {cell} outside 0..{offset - 1}")
+    from .readout import _cell_points, _locate
+
+    block, local = _locate(mesh, int(cell))
+    return _cell_points(mesh.cells[block].data[local])
 
 
 def entity_location(mesh, entity: str, index: int, points=None) -> np.ndarray:
@@ -357,3 +366,98 @@ def format_value(value: float) -> str:
 
 def extremum_label(kind: str, ext: dict) -> str:
     return f"{kind} {format_value(ext['value'])} @ {ext['entity']} {ext['id']}"
+
+
+# -- colour by part -----------------------------------------------------------
+#: What ``color_by="part:<mode>"`` colours cells by.
+PART_MODES = ("block", "cell_type", "region", "material")
+#: A qualitative palette for parts (distinct in hue and lightness).
+PART_PALETTE = (
+    (0.122, 0.467, 0.706),
+    (1.000, 0.498, 0.055),
+    (0.173, 0.627, 0.173),
+    (0.839, 0.153, 0.157),
+    (0.580, 0.404, 0.741),
+    (0.549, 0.337, 0.294),
+    (0.890, 0.467, 0.761),
+    (0.498, 0.498, 0.498),
+    (0.737, 0.741, 0.133),
+    (0.090, 0.745, 0.812),
+    (0.682, 0.780, 0.910),
+    (1.000, 0.733, 0.471),
+)
+#: Colour of cells outside every region or material.
+UNASSIGNED_COLOR = (0.82, 0.82, 0.82)
+UNASSIGNED = "(none)"
+
+
+def part_label(mode: str) -> str:
+    return mode.replace("_", " ").capitalize()
+
+
+def is_part(color_by: Optional[str]) -> bool:
+    return bool(color_by) and color_by.startswith("part:")
+
+
+def part_modes(mesh, sections=()) -> list[str]:
+    """The part colourings a mesh offers: blocks and cell types always,
+    regions when it has any, materials when ``sections`` assign some."""
+    from .history import _region_names
+
+    modes = ["block", "cell_type"]
+    if _region_names(mesh):
+        modes.append("region")
+    if sections:
+        modes.append("material")
+    return modes
+
+
+def part_values(mesh, mode: str, sections=()) -> tuple[np.ndarray, list[str]]:
+    """``(codes, names)``: one code per cell (block order) indexing ``names``.
+    ``sections`` are ``(region, material)`` pairs for ``mode="material"``;
+    a cell in several regions takes the first (sorted by name, or the first
+    section)."""
+    from .history import _region_names
+    from .layers import _region_cell_indices
+
+    sizes = [len(b) for b in mesh.cells]
+    n = sum(sizes)
+    if mode == "block":
+        codes = np.repeat(np.arange(len(sizes)), sizes)
+        return codes, [f"{i}: {b.type}" for i, b in enumerate(mesh.cells)]
+    if mode == "cell_type":
+        names = list(dict.fromkeys(b.type for b in mesh.cells))
+        codes = np.repeat([names.index(b.type) for b in mesh.cells], sizes)
+        return codes.astype(np.int64), names
+    if mode == "region":
+        groups = [(name, name) for name in sorted(_region_names(mesh))]
+    elif mode == "material":
+        groups = [(region, material) for region, material in sections]
+    else:
+        raise ValueError(f"mode must be one of {PART_MODES}")
+    names: list[str] = []
+    codes = np.full(n, -1, dtype=np.int64)
+    for region, label in groups:
+        cells = _region_cell_indices(mesh, region)
+        if label not in names:
+            names.append(label)
+        free = cells[codes[cells] < 0]
+        codes[free] = names.index(label)
+    if (codes < 0).any():
+        codes[codes < 0] = len(names)
+        names.append(UNASSIGNED)
+    return codes, names
+
+
+def part_colors(names: list[str]) -> list[tuple]:
+    colours = []
+    for i, name in enumerate(names):
+        if name == UNASSIGNED:
+            colours.append(UNASSIGNED_COLOR)
+        else:
+            colours.append(PART_PALETTE[i % len(PART_PALETTE)])
+    return colours
+
+
+#: More nodes or cells than this are only labelled where cells are highlighted.
+LABEL_LIMIT = 5000

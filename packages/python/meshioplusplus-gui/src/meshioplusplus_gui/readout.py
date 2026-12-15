@@ -26,13 +26,19 @@ class EntityReadout:
     position: tuple[float, float, float]
     point_values: dict[str, Any] = field(default_factory=dict)
     cell_values: dict[str, Any] = field(default_factory=dict)
+    #: The IDs shown for the cell and point: the reader's original IDs when
+    #: the mesh carries them, else 1-based numbers (see results_display).
+    cell_id: Optional[int] = None
+    point_id: Optional[int] = None
 
     def summary(self, limit: int = 4) -> str:
         """One line for a status bar: ids first, then up to ``limit`` values."""
         x, y, z = self.position
+        cell_id = self.cell + 1 if self.cell_id is None else self.cell_id
+        point_id = self.point + 1 if self.point_id is None else self.point_id
         parts = [
-            f"{self.document}: cell {self.cell} ({self.cell_type}, block {self.block})",
-            f"point {self.point}",
+            f"{self.document}: cell {cell_id} ({self.cell_type}, block {self.block})",
+            f"node {point_id}",
             f"at ({x:.4g}, {y:.4g}, {z:.4g})",
         ]
         values = [
@@ -109,7 +115,11 @@ def describe(
     for name, blocks in sorted(mesh.cell_data.items()):
         if len(blocks) == len(mesh.cells):
             cell_values[name] = np.asarray(blocks[block_index])[local]
+    from .results_display import entity_ids
+
     return EntityReadout(
+        cell_id=int(entity_ids(mesh, "cell")[int(cell)]),
+        point_id=int(entity_ids(mesh, "node")[point]) if point >= 0 else None,
         document=document,
         cell=int(cell),
         block=block_index,
