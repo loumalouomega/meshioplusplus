@@ -50,6 +50,7 @@ class ModelTreeDock(QDockWidget):
         for node in nodes:
             self.tree.addTopLevelItem(self._make_item(node))
         self.tree.expandToDepth(1)
+        self.tree.resizeColumnToContents(0)  # names, not "Cla..."
 
     def _make_item(self, node) -> QTreeWidgetItem:
         item = QTreeWidgetItem([node.label, f"{node.count:,}" if node.count else ""])

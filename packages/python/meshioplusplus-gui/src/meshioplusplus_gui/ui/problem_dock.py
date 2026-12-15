@@ -478,6 +478,7 @@ class ProblemTreeDock(QDockWidget):
                 )
             self.tree.addTopLevelItem(iss_root)
         self.tree.expandAll()
+        self.tree.resizeColumnToContents(0)
         self._sync_buttons()
         if self.glyphs_box.isChecked():
             self.sync_glyphs()

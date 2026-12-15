@@ -186,6 +186,9 @@ class Scene:
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetNumberOfLabels(5)
         self.scalar_bar.SetMaximumWidthInPixels(90)
+        # Room between the title and the bar, whose end labels stand half a
+        # line above it: without it the title runs into the top label.
+        self.scalar_bar.SetVerticalTitleSeparation(10)
         self.scalar_bar.UnconstrainedFontSizeOn()
         for text in (
             self.scalar_bar.GetTitleTextProperty(),
