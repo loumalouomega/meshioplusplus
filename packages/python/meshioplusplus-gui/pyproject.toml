@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+cad = ["cadquery>=2.6,<3"]
 # The assistant dock's Claude engine; without it the dock offers its offline rules.
 assistant = ["anthropic>=2.21"]
 
@@ -31,4 +32,4 @@ where = ["src"]
 # A copy of tools/pipeline_steps.json (the pipeline vocabulary used to export
 # a session as a pipeline); tests/python/test_gui.py keeps it identical.
 [tool.setuptools.package-data]
-meshioplusplus_gui = ["pipeline_steps.json"]
+meshioplusplus_gui = ["pipeline_steps.json", "ui/cad_icons/*.svg", "ui/cad_icons/NOTICE.txt"]

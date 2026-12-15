@@ -20,6 +20,7 @@ Open one or more files with **Ctrl+O** or drop them into the window. The applica
 | **View** | Fit an isometric view with **Reset** (`R`), align to Front, Right or Top, switch projection with **Ortho**, toggle axes and edges, isolate the active document, show all layers or save a PNG. **Store** remembers one camera for the window and **Recall** restores it, including projection. |
 | **Results** | Open a series, restore solid colour, set or reset the field range, create line probes and show plots. Choose a field and colour map in Documents. |
 | **Inspect** | Switch between rotation, face picks and edge picks. **Quality** runs `compute_quality` and shows its report in the console. |
+| **CAD** | Build a new part or edit a STEP or BREP solid. Draw profiles, combine solids, edit the feature history and detach the surface for meshing. Requires the [CAD extra](#cad-modeling). |
 | **Mesh** | Clean, extract a surface or skin, flip normals, mesh CAD selections or open **All tools** for parameter forms. Use Undo to restore the previous mesh. |
 | **Tools** | Open, save or close documents, run or record macros, export a pipeline and reopen hidden panels. |
 
@@ -135,6 +136,38 @@ Operations run inside `mio.progress_context`, so the status bar shows the core's
 ## Export as a pipeline
 
 *Operations → Export session as pipeline…* (or `session.export_pipeline("steps.json", input_path="part.vtu", output_path="out.vtu")`) writes the logged `session.apply(...)` lines as a [pipeline](./pipeline.md) settings file, mapping each operation and keyword to the pipeline's step and key names. `mio.run_pipeline` and the CLI then replay the session without the GUI. View changes are skipped; a line with no pipeline step (a CAD command, an operation the pipeline does not offer) raises an error that names it.
+
+## CAD modeling
+
+Install the optional solid modeler with `pip install "meshioplusplus-gui[cad]"` and restart the desktop. It loads CadQuery and OpenCASCADE when you build or import a solid. The standard mesh viewer and existing CAD pre-processing commands remain available without this extra.
+
+![CAD ribbon and feature history for a mounting plate with a raised boss and four counterbores](/images/desktop-gui-cad-model.png)
+
+### Build a part
+
+1. Choose **CAD → New**. The first form proposes a box. Enter length 80, width 52 and height 10, then **Apply box**. Coordinates and lengths use millimetres. The bottom face is centred on X and Y at the given Z.
+2. Select **Cylinder**, choose **Union**, set radius 16, height 17 and Z to 10. Apply the feature. Choose **Hole** with diameter 19 along Z to drill through the boss and plate.
+3. Use the arrow beside **Hole** for **Counterbore**. Place one at X = 30 and Y = 16. The drill cuts through the part. The larger recess starts at the first surface below the drill along negative Z.
+4. Double-click the cylinder in the feature list, change its height and choose **Update feature**. The remaining operations rebuild in order. **On/off** suppresses or restores a feature. The arrows change its order. **Delete**, **Undo** and **Redo** let you revise the design. A failed rebuild leaves the previous geometry intact.
+
+The [mounting plate notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/85_desktop_cad.ipynb) constructs the illustrated model with rounded corners and four counterbores. The small arrows on the ribbon and the dock’s operation list expose the additional tools.
+
+### Sketch and edit
+
+- **Sketch** extrudes a closed XY polygon. **Revolve** uses radius and height pairs around the local Z axis. Open *Draw profile* to click vertices on a millimetre grid. Drag to move, right-click to remove or type precise pairs such as `0,0; 30,0; 30,10; 10,10; 10,25; 0,25`. The last segment closes automatically.
+- **Extrude** uses a planar face picked in the view. Positive distances add material and negative distances cut into the solid. **Fillet** and **Chamfer** use edge picks. Hold Shift to extend a selection, or type zero-based edge indices separated by commas. The default `all` applies to every edge. Check indices after upstream changes because those changes can renumber topology.
+- **New**, **Union**, **Subtract** and **Intersect** control how a primitive or profile affects the active part. **Combine** takes a snapshot of a second open CAD document. Later edits to the tool document leave that snapshot unchanged.
+- **Move**, **Rotate**, **Mirror**, **Scale** and the linear and circular patterns act on the whole part. Pattern counts include the original. Angles use degrees.
+
+![Snap grid with an editable L-shaped profile](/images/desktop-gui-cad-sketch.png)
+
+### Exchange and meshing
+
+Use **CAD → Import** for a STEP, BREP or editable `.mppcad` file. An imported solid is the base of a new feature sequence. The originating application’s construction history is unavailable. For a STEP file already open through the standard reader, choose *Edit a copy of the STEP source* in the CAD dock.
+
+**Save CAD** offers an editable `.mppcad` model or a STEP or BREP export of the current shape. An editable model embeds the imported base, Boolean operands and ordered feature parameters. Projects also store this editable representation and need the CAD extra to reopen it. Exporting an exchange file leaves the editable design marked unsaved.
+
+Use **CAD → Surface** to create an independent triangle mesh of the displayed boundary. The original solid remains in Documents. For prescribed surface sizes, export STEP and reopen it through the normal STEP reader with the CAD meshing provider described below.
 
 ## CAD pre-processing
 

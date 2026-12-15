@@ -82,6 +82,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`82_desktop_fem_postprocessing.ipynb`](82_desktop_fem_postprocessing.ipynb) | Colour a stress tensor by von Mises and principal values, draw the deformed shape with min / max markers, plot time histories, tabulate results per region and compare two steps of a series with the desktop session. Requires the `gui` extra. |
 | [`83_desktop_field_explorer.ipynb`](83_desktop_field_explorer.ipynb) | Find a hot spot, compare cell thresholds, extract two isotherms and check grid spacing against a tolerance. Requires the `gui` extra. |
 | [`84_desktop_envelopes.ipynb`](84_desktop_envelopes.ipynb) | Compare three heaters, display peak temperatures and trace the hottest node to the governing load case. Requires the `gui` extra. |
+| [`85_desktop_cad.ipynb`](85_desktop_cad.ipynb) | Create a mounting plate, resize its boss, save the feature list and exchange the solid through STEP. Requires `meshioplusplus-gui[cad]`. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

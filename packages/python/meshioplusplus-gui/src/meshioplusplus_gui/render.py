@@ -934,10 +934,19 @@ class Scene:
         extract.Update()
         return extract.GetOutput()
 
-    def pick(self, x: float, y: float):
+    def pick(self, x: float, y: float, kind=None):
         """The CAD entity under display position ``(x, y)`` (pixels from the
         bottom left), as ``(document, "face"|"edge", index)``, or ``None``."""
         picker = vtkCellPicker()
+        if kind is not None:
+            # For an editable solid the edge overlay and the face triangulation
+            # coincide. Restrict picking to the requested geometry.
+            picker.PickFromListOn()
+            for entry in self._entries.values():
+                if kind == "edge" and entry.edges_mesh is not None:
+                    picker.AddPickList(entry.edges_actor)
+                else:
+                    picker.AddPickList(entry.actor)
         picker.SetTolerance(0.005)
         if not picker.Pick(x, y, 0.0, self.renderer):
             return None

@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-import meshioplusplus as mio
+from . import solid
 
 SCHEMA_VERSION = 1
 MANIFEST_FILENAME = "project.mioproj.json"
@@ -330,7 +330,8 @@ def save_project(
         did = _doc_id(doc)
         slug = _sanitize_slug(name)
         use_linked = (
-            not portable
+            solid.model(doc.mesh) is None
+            and not portable
             and doc.source is not None
             and Path(doc.source).is_file()
             and doc.series is None
@@ -350,7 +351,7 @@ def save_project(
                 if src_ext in (".vtu", ".msh", ".mdpa", ".vtk", ".obj", ".stl"):
                     ext = src_ext
             asset_file = assets_dir / f"{did}_{slug}{ext}"
-            mio.write(asset_file, doc.mesh)
+            asset_file = solid.write_asset(asset_file, doc.mesh)
             rel_path = asset_file.relative_to(root).as_posix()
             digest = sha256_file(asset_file)
             linked = False
@@ -630,7 +631,7 @@ def load_project(
                     f"missing mesh asset {doc_entry['name']!r}: {file_path}"
                 )
             continue
-        mesh = mio.read(str(file_path))
+        mesh = solid.read_asset(file_path)
         doc = session.add(mesh, doc_entry["name"], source=str(file_path))
         doc.doc_id = did
         _apply_view_dict(doc, doc_entry.get("view") or {})

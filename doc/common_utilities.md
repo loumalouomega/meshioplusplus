@@ -149,6 +149,8 @@ The C API's `capi_require_arg`, `capi_result_*`, `capi_take_mesh_maps`, `capi_gr
 
 ## Python
 
+The desktop package keeps optional CadQuery imports in `meshioplusplus_gui.solid.kernel`. Use `solid.build` to validate and tessellate a feature sequence, `solid.model(mesh)` to check for an editable solid and `solid.read_asset` / `write_asset` to preserve exact CAD history in projects and disk-backed revisions. The Qt form and the rebuild share `solid.TOOLS`, `parameters` and `profile_points`.
+
 For desktop comparisons on matching fixed-width blocks, `meshioplusplus_gui.envelope.aligned_values` checks IDs, coordinates and connectivity before returning a scalar component in reference order. Use `envelope.reduce_frames` for streaming extrema with source tracking and missing samples. The simpler `calculator.time_envelope` operates on already aligned arrays.
 
 In the optional desktop package, `meshioplusplus_gui.results_display.field_filter_spec` validates the interval or contour levels shared by view commands, the field explorer and project loading. Its `extract_contours` passes the displayed point component to `meshioplusplus.isosurface`. Use `measurements.validate_dimensions` after geometry changes to check stored reference coordinates and anchor IDs.

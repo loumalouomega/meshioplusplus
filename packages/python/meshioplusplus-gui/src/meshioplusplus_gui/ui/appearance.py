@@ -134,7 +134,19 @@ _THEME_TOKENS = {
 
 
 def icon(name, stroke: str = "#bce0ff"):
-    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    if name.startswith("cad_"):
+        from pathlib import Path
+
+        from ..solid import ICONS
+
+        path = Path(__file__).with_name("cad_icons") / (ICONS[name[4:]] + ".svg")
+        svg = (
+            path.read_text(encoding="utf-8")
+            .replace("rgb(0%, 0%, 0%)", stroke)
+            .replace("rgb(0%, 0%, 100%)", "#338bdb")
+        )
+    else:
+        svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
     <path d="{_PATHS[name]}" fill="none" stroke="{stroke}" stroke-width="1.65"
           stroke-linejoin="round" stroke-linecap="round"/></svg>"""
     pixmap = QPixmap(64, 64)

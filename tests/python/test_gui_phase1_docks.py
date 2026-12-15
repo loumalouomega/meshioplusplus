@@ -199,7 +199,7 @@ def test_viewport_grid_and_main_window_phase1_wiring(qtbot):
     win = MainWindow(session)
     qtbot.addWidget(win)
 
-    assert win.ribbon.tabs.count() == 6
+    assert win.ribbon.tabs.count() == 7
     for key in ("clip", "split_view", "quality_dock", "measure", "calculator", "runs"):
         assert key in win.commands
 

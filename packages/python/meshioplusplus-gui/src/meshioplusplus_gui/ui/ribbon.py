@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -46,6 +47,17 @@ PAGES = {
         "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree isolate show_all",
     },
+    "CAD": {
+        "Model": "cad_new cad_open cad_save",
+        "Create": "cad_Box cad_Cylinder cad_Sphere",
+        "Profile": "cad_Sketch cad_Revolve",
+        "Features": "cad_Combine cad_Hole cad_Extrude cad_Fillet",
+        "Transform": "cad_Move cad_Rotate",
+        "Pattern": "cad_Linear",
+        "Pick": "off faces pick_edges",
+        "History": "undo redo",
+        "Mesh": "cad_surface",
+    },
     "Mesh": {
         "History": "undo redo",
         "Edit": "clean surface skin flip local_edit operation",
@@ -66,7 +78,23 @@ PAGES = {
     },
 }
 
+_CAD_MENUS = {
+    "cad_Box": ("cad_Prism",),
+    "cad_Cylinder": ("cad_Cone",),
+    "cad_Sphere": ("cad_Torus",),
+    "cad_Sketch": ("cad_Slot",),
+    "cad_Hole": ("cad_Counterbore",),
+    "cad_Fillet": ("cad_Chamfer",),
+    "cad_Move": ("cad_Scale", "cad_Mirror"),
+    "cad_Linear": ("cad_Circular",),
+}
+
 _SYMBOLS = {
+    "cad_new": "project",
+    "cad_model": "tree",
+    "cad_open": "open",
+    "cad_save": "save",
+    "cad_surface": "surface",
     "restore": "bookmark",
     "translucent": "layers",
     "show_all": "layers",
@@ -180,6 +208,14 @@ class Ribbon(QWidget):
                     action.setIcon(icon(_SYMBOLS.get(key, key)))
                     button = QToolButton()
                     button.setDefaultAction(action)
+                    if key in _CAD_MENUS:
+                        menu = QMenu(button)
+                        menu.addAction(action)
+                        for extra in _CAD_MENUS[key]:
+                            actions[extra].setIcon(icon(extra))
+                            menu.addAction(actions[extra])
+                        button.setMenu(menu)
+                        button.setPopupMode(QToolButton.MenuButtonPopup)
                     button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
                     button.setIconSize(QSize(23, 23))
                     button.setMinimumWidth(54)

@@ -18,7 +18,7 @@ from typing import Any, Optional
 
 import numpy as np
 
-import meshioplusplus as mio
+from . import solid
 
 
 def _utc_now() -> str:
@@ -166,7 +166,7 @@ class RevisionRecord:
         if self._mesh is not None:
             return self._mesh
         if self._disk_path is not None and self._disk_path.is_file():
-            return mio.read(str(self._disk_path))
+            return solid.read_asset(self._disk_path)
         raise RuntimeError(f"revision {self.rev_id!r} snapshot is no longer available")
 
 
@@ -237,7 +237,7 @@ class DocumentHistory:
                 self._spill_dir = Path(tempfile.mkdtemp(prefix="miogui_hist_"))
             spill_path = self._spill_dir / f"{victim.rev_id}.vtu"
             try:
-                mio.write(spill_path, victim._mesh)
+                spill_path = solid.write_asset(spill_path, victim._mesh)
                 victim._disk_path = spill_path
                 victim._mesh = None
             except Exception:

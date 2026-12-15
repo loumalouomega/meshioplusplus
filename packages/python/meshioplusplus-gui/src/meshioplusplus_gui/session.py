@@ -159,7 +159,10 @@ def call_text(target: str, method: str, /, *args, **kwargs) -> str:
 
 def _default_edges(doc: "Document") -> None:
     """Draw the edges of a new document when it is small enough to read them."""
-    doc.view.show_edges = sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
+    doc.view.show_edges = (
+        not hasattr(doc.mesh, "_solid_model")
+        and sum(len(b) for b in doc.mesh.cells) <= EDGES_MAX_CELLS
+    )
 
 
 def _with_component(mesh, field: str, component: str, derived: str):
@@ -285,6 +288,8 @@ class Session:
         if event in ("added", "changed", "removed", "active"):
             self._sync_namespace()
         if event == "changed" and name in self.documents:
+            if hasattr(self.documents[name].mesh, "_solid_model"):
+                self.documents[name].selection = {"faces": set(), "edges": set()}
             _revalidate_view(self.documents[name])
             if self.dimensions:
                 self.validate_dimensions(name)
@@ -362,12 +367,24 @@ class Session:
 
     def open(self, path: str, name: Optional[str] = None, **read_kwargs) -> Document:
         """Read ``path`` with :func:`meshioplusplus.read` into a new document."""
+        if Path(path).suffix.lower() in (".mppcad", ".brep"):
+            return self.open_cad(path, name)
         mesh = mio.read(path, **read_kwargs)
         return self.add(mesh, name or Path(path).stem, source=str(path))
 
     def save(self, path: str, document: Optional[str] = None, **write_kwargs) -> None:
         """Write a document with :func:`meshioplusplus.write`."""
         doc = self._require(document)
+        from . import solid
+
+        if solid.model(doc.mesh):
+            if Path(path).suffix.lower() in solid.EXTENSIONS:
+                solid.write(path, doc.mesh)
+                if Path(path).suffix.lower() == ".mppcad":
+                    doc.saved = doc.mesh
+                return
+            mio.write(path, doc.mesh, **write_kwargs)
+            return
         mio.write(path, doc.mesh, **write_kwargs)
         doc.saved = doc.mesh
 
@@ -858,6 +875,110 @@ class Session:
 
     def clear_selection(self, document: Optional[str] = None) -> None:
         self.select(mode="replace", document=document)
+
+    def open_cad(self, path, name=None):
+        """Open an editable STEP, BREP or desktop model."""
+        from . import solid
+
+        mesh = self._run(solid.read, path)
+        return self.add(mesh, name or Path(path).stem, source=str(path))
+
+    def cad_feature(
+        self, tool, *, mode=None, index=None, document=None, name="Part", **params
+    ):
+        """Create a solid or append/replace a feature on the active solid."""
+        from . import solid
+
+        doc = self.document(document)
+        part = solid.model(doc.mesh) if doc else None
+        if mode is None and index is not None and part:
+            mode = part.features[index]["mode"]
+        if mode is None:
+            mode = (
+                ("Union" if part else "New")
+                if tool in solid.PROFILES or tool == "Combine"
+                else "Edit"
+            )
+        if index is None and mode == "New" and tool in solid.PROFILES:
+            part = None
+        elif not part:
+            raise ValueError("Create or import a CAD model first")
+        features = list(part.features) if part else []
+        if index is not None and features[index]["tool"] == tool:
+            params = {**features[index]["parameters"], **params}
+        feature = dict(tool=tool, mode=mode, parameters=solid.parameters(tool, params))
+        operand = None
+        if tool == "Combine":
+            source = params.get("source")
+            if index is not None and source == features[index]["parameters"].get(
+                "source"
+            ):
+                feature["operand"] = features[index]["operand"]
+            else:
+                if not source or source == doc.name:
+                    raise ValueError("Select another CAD model")
+                operand = self._require(source)
+                other = solid.model(operand.mesh)
+                if not other:
+                    raise ValueError("The operand must be a CAD solid")
+                feature["operand"] = solid.snapshot(other.shape)
+        if index is None:
+            features.append(feature)
+        else:
+            features[index] = feature
+        mesh = self._run(
+            solid.build,
+            features,
+            part.base if part else "",
+            lambda: self._cancel.is_cancelled,
+        )
+        if not part:
+            return self.add(mesh, name)
+        if operand is not None:
+            operand.view.visible = False
+        self._replace(doc, mesh, label=tool, operation="cad_feature", params=feature)
+        return doc
+
+    def cad_history(self, index, action, document=None):
+        """Suppress, restore, remove or move one feature and rebuild the solid."""
+        from . import solid
+
+        doc = self._require(document)
+        part = solid.model(doc.mesh)
+        if part is None:
+            raise ValueError("Choose an editable CAD model")
+        features = list(part.features)
+        if action == "delete":
+            features.pop(index)
+        elif action == "toggle":
+            feature = features[index]
+            features[index] = dict(
+                feature, suppressed=not feature.get("suppressed", False)
+            )
+        elif action in ("up", "down"):
+            new = index + (-1 if action == "up" else 1)
+            if not 0 <= new < len(features):
+                raise ValueError("Cannot move beyond the feature list")
+            features.insert(new, features.pop(index))
+        else:
+            raise ValueError("Unknown feature action")
+        mesh = self._run(
+            solid.build, features, part.base, lambda: self._cancel.is_cancelled
+        )
+        self._replace(doc, mesh, label=action + " feature")
+        return doc
+
+    def cad_surface(self, document=None):
+        """Detach the triangulated boundary for mesh operations."""
+        doc = self._require(document)
+        if not hasattr(doc.mesh, "_solid_model"):
+            raise ValueError("Choose an editable CAD model")
+        mesh = mio.Mesh(
+            doc.mesh.points.copy(),
+            [(b.type, b.data.copy()) for b in doc.mesh.cells],
+            cell_data={"cad:face": [doc.mesh.cell_data["cad:face"][0].copy()]},
+        )
+        return self._take(doc, mesh, doc.name + "-surface")
 
     def mesh_surface(
         self,

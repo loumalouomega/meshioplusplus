@@ -192,6 +192,7 @@ class MainWindow(QMainWindow):
         self.axes.InteractiveOff()
 
         from .assistant_dock import AssistantDock
+        from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
         from .envelope_dock import EnvelopeDock
         from .field_dock import FieldDock
@@ -274,6 +275,10 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.quality_dock)
         self.quality_dock.hide()
+
+        self.cad_dock = CadDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.cad_dock)
+        self.cad_dock.hide()
 
         self.envelope_dock = EnvelopeDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.envelope_dock)
@@ -523,7 +528,35 @@ class MainWindow(QMainWindow):
             self._export_pipeline_dialog,
         )
 
+        from ..solid import TOOLS
+
         cad_menu = self.menuBar().addMenu("&CAD")
+        self.commands["cad_model"] = self.cad_dock.toggleViewAction()
+        self.commands["cad_model"].setIconText("Model")
+        cad_menu.addAction(self.commands["cad_model"])
+        action(cad_menu, "cad_new", "New CAD part", self.cad_dock.new_part).setIconText(
+            "New"
+        )
+        action(
+            cad_menu, "cad_open", "Import editable CAD...", self.cad_dock.open_model
+        ).setIconText("Import")
+        action(
+            cad_menu, "cad_save", "Save CAD model...", self.cad_dock.save_model
+        ).setIconText("Save CAD")
+        for tool in TOOLS:
+            action(
+                cad_menu,
+                "cad_" + tool,
+                tool,
+                lambda checked=False, t=tool: self.cad_dock.choose(t),
+            )
+        action(
+            cad_menu,
+            "cad_surface",
+            "Detach CAD surface",
+            lambda: self.run_command("session.cad_surface()"),
+        ).setIconText("Surface")
+        cad_menu.addSeparator()
         action(
             cad_menu,
             "mesh_surface",
@@ -925,6 +958,11 @@ class MainWindow(QMainWindow):
         ):
             self.view_menu.addAction(actions[key])
         self.ribbon = Ribbon(actions, self)
+        from .ribbon import PAGES
+
+        self.ribbon.tabs.currentChanged.connect(
+            lambda i: self.cad_dock.show() if list(PAGES)[i] == "CAD" else None
+        )
         self.ribbon.operation_requested.connect(self._operation_dialog)
         self.setAcceptDrops(True)
         bar = QToolBar("Ribbon", self)
@@ -958,8 +996,17 @@ class MainWindow(QMainWindow):
             if key not in always:
                 enabled = doc is not None
                 action.setEnabled(enabled)
-                if not enabled:
+                if not enabled and not key.startswith("cad_"):
                     action.setToolTip("Open a document to use this command")
+        from ..solid import PROFILES, TOOLS, model
+
+        editable = bool(doc and model(doc.mesh))
+        for tool in TOOLS:
+            actions["cad_" + tool].setEnabled(editable or tool in PROFILES)
+        for key in ("cad_model", "cad_open", "cad_new"):
+            actions[key].setEnabled(True)
+        for key in ("cad_save", "cad_surface"):
+            actions[key].setEnabled(editable)
         actions["restore"].setEnabled(doc is not None and self.bookmark is not None)
         if not actions["restore"].isEnabled():
             actions["restore"].setToolTip("Store a camera first to restore it")
@@ -1281,8 +1328,8 @@ class MainWindow(QMainWindow):
 
     def pick_at(self, x, y, mode: str = "replace"):
         """Pick at display ``(x, y)`` in the current pick mode; returns the hit."""
-        hit = self.scene.pick(x, y)
         wanted = "face" if self.pick_mode == "faces" else "edge"
+        hit = self.scene.pick(x, y, kind=wanted)
         if hit is None or hit[1] != wanted:
             if mode == "replace" and hit is None:
                 self.statusBar().showMessage("Nothing to pick there", 2000)
@@ -1364,6 +1411,7 @@ class MainWindow(QMainWindow):
         self.documents_dock.setEnabled(False)
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
+        self.cad_dock.setEnabled(False)
         self.envelope_dock.setEnabled(False)
         self.field_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
@@ -1379,6 +1427,7 @@ class MainWindow(QMainWindow):
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
+        self.cad_dock.setEnabled(True)
         self.envelope_dock.setEnabled(True)
         self.field_dock.setEnabled(True)
         self.progress_bar.hide()
@@ -1644,6 +1693,10 @@ class MainWindow(QMainWindow):
         self.scene.on_event(event, name)
         self._refresh_panel()
         self.field_dock.refresh()
+        self.cad_dock.refresh()
+        if event == "added" and self.cad_dock.part():
+            self.cad_dock.show()
+            self.cad_dock.raise_()
         self.envelope_dock.refresh()
         if event in ("changed", "added", "removed", "active"):
             self.measurement_dock.cancel_pick()
@@ -1775,6 +1828,9 @@ class MainWindow(QMainWindow):
             self.run_command(*self._queue.popleft())
 
     def _save_dialog(self):
+        if self.cad_dock.part():
+            self.cad_dock.save_model()
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Save mesh")
         if path:
             self.run_command(call_text("session", "save", path), True)
