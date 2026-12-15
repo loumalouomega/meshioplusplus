@@ -73,7 +73,6 @@ namespace fs = std::filesystem;
 namespace meshioplusplus {
 
 using namespace detail::openfoam_detail;
-using face_cells::reconstruct_cell;
 using face_cells::unique_node_count;
 
 Mesh read_openfoam(const std::string& rPathIn, OpenFoamInfo& rInfo) {
