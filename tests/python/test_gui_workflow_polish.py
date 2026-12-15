@@ -160,6 +160,30 @@ def test_split_view_draws_real_panes_with_their_own_documents(qtbot):
     win.close()
 
 
+def test_split_view_refits_pane_one_keeping_the_view_direction(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.session.add(_box(), "a")
+    win.session.add(_box(3), "b")
+    grid = win.viewport_grid
+    grid.set_mode("2_pane")
+    pane1, pane2 = grid.panes["pane_1"], grid.panes["pane_2"]
+    camera = pane1.scene.renderer.GetActiveCamera()
+    camera.SetFocalPoint(0.0, 0.0, 0.0)
+    camera.SetPosition(100.0, 0.0, 0.0)  # far off, looking along -x
+    grid.refit_primary()
+    state = pane1.scene.camera_state()
+    direction = np.subtract(state["focal_point"], state["position"])
+    assert direction / np.linalg.norm(direction) == pytest.approx([-1.0, 0.0, 0.0])
+    assert np.linalg.norm(direction) < 100.0  # brought in to fit
+    # The linked pane follows.
+    assert pane2.scene.camera_state()["position"] == pytest.approx(state["position"])
+    win.close()
+
+
 def test_commands_queue_while_busy_and_failures_drop_the_rest(qtbot, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
 

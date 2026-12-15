@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -291,7 +291,20 @@ class ViewportGrid(QWidget):
             if pid != "pane_1" and not self.layout_model.link_camera:
                 pane.scene.reset_camera()
         self.sync_cameras("pane_1")
+        # Pane 1 kept the camera framed for its old size; refit it (same
+        # viewing direction) once the panes have their new sizes.
+        QTimer.singleShot(0, self.refit_primary)
         self.layout_changed.emit(mode)
+
+    def refit_primary(self) -> None:
+        """Fit pane 1's documents in its viewport, keeping the view direction,
+        and pass the camera on to linked panes."""
+        pane = self.panes.get("pane_1")
+        if pane is None:
+            return
+        pane.scene.renderer.ResetCamera()
+        pane.render()
+        self.sync_cameras("pane_1")
 
     def set_background(self, rgb: tuple) -> None:
         """Use ``rgb`` behind the panes the split view adds (the theme's colour)."""
