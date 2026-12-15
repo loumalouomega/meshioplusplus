@@ -51,6 +51,10 @@ features:
     title: Viewers, Blender, ParaView
     details: A browser viewer and dataset manager on the WebAssembly build, a Polyscope desktop viewer, a Blender 4.2+ add-on and a ParaView reader plugin.
     link: /viewer
+  - icon: 🖥️
+    title: Desktop GUI
+    details: A PySide6 + VTK application with a ribbon, linked split views, problem set-up and solver-case export, selection sets, an assistant and an IPython console. Every action is a replayable session line.
+    link: /gui
   - icon: 🤖
     title: Built for agents and ML
     details: An MCP server exposing every operation as a file-path-based tool, zero-copy interop with PyVista, trimesh, Arrow and pandas, DLPack and CuPy handoff, graph and feature-matrix export, and a PhysicsNeMo adapter.

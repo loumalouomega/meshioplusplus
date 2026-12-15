@@ -1189,7 +1189,7 @@ meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
 ```
 
-For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) (`pip install "meshioplusplus[gui]"`, then `meshioplusplus-gui part.vtu`).
+For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) section below.
 
 The **desktop** backend is [Polyscope](https://polyscope.run), an optional Python-only extra (`pip install meshioplusplus[viewer]`). It draws solids you can slice into, colours by any point or cell array, and renders headless screenshots for CI and docs:
 
@@ -1217,6 +1217,38 @@ meshioplusplus screenshot part.msh part.png --size 1600 1200
 ```
 
 See [the viewer docs](https://loumalouomega.github.io/meshioplusplus/viewer.html) for how volume meshes are handled and what each backend can and cannot do.
+
+</details>
+
+<details>
+<summary><b>Desktop GUI</b> — a PySide6 + VTK application with a ribbon, split views, problem set-up, selection sets, solver-case export and an assistant (click to expand)</summary>
+
+`meshioplusplus-gui` is a desktop application over the Python API. Every action it takes is a logged `session.*` line, so a session can be replayed as a macro or run without a window.
+
+```sh
+pip install "meshioplusplus[gui]"                 # or: pip install meshioplusplus-gui
+meshioplusplus-gui part.vtu result.vtu
+```
+
+<img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
+
+- **Post-processing:** colour by any field (rainbow by default), volume or boundary drawing, and black edges, drawn by default on meshes of up to 20,000 cells. A colour bar that keeps clear of the model, cell and point queries, and screenshots at any scale.
+- **Split view:** 1, 2 or 4 linked VTK panes, each limited to one document or showing every visible one.
+- **Problem set-up and solver cases:** materials, sections and conditions on regions; a preflight *Check*; and export to Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio.
+- **Selection sets:** queries by box, field range, material, region or feature angle. Sets combine with boolean algebra, highlight in the viewport and promote to regions.
+- **Assistant:** it proposes `session.*` lines to preview, edit and apply. It runs on an offline rules engine or, with the `assistant` extra, on Claude.
+- **Workflow:** a start page and recent files, portable `.zip` projects, autosave and an unsaved-changes guard, a persisted layout, a command queue, an IPython console and replayable macros.
+
+| | |
+| --- | --- |
+| <img alt="Two linked panes: a temperature field on a hexahedral bar beside a tetrahedral cube" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-split2.png"> | <img alt="Four linked panes" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-split4.png"> |
+| *Split view, 2 panes* | *Split view, 4 panes* |
+| <img alt="The Problem and Selection Sets docks, with the hot set highlighted on the bar" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-selection-problem.png"> | <img alt="The Assistant dock proposing a clean-up" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-assistant.png"> |
+| *Problem and Selection Sets docks* | *Assistant* |
+| <img alt="The Export solver case dialog after Check" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui-solver-case.png"> | |
+| *Export solver case, after Check* | |
+
+See [the desktop GUI docs](https://loumalouomega.github.io/meshioplusplus/gui.html) for every dock and command.
 
 </details>
 
