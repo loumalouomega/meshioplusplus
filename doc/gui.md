@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The presentation plan dock also takes a Callouts box of `start end text` lines; each label is drawn at the top left of every frame whose time falls within the range, and it takes part in the frame key so resuming re-renders only changed frames.
+
 With "Faces do not match" ticked, midsurface extraction pairs each top node with the nearest node of the bottom face instead of requiring identical connectivity. The thickness is the distance between the paired nodes, so it overestimates where the bottom face is coarse; the result keeps the top face's cells.
 
 The laminate dock's fibre direction takes a reference vector and an angle. For each surface cell the vector is projected into the cell's plane and rotated about the normal by the angle (right-hand rule); the result is the cell data `fibre_direction`. A cell whose normal is parallel to the reference uses its first edge instead and is counted in the status. The direction is uniform in space, not a field that follows curvature.

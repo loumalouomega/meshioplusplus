@@ -157,3 +157,25 @@ def test_dock_assembles(qtbot, tmp_path):
     dock.height_box.setValue(24)
     dock.render()
     assert dock.assemble() == tmp_path / "clip.gif" and (tmp_path / "clip.gif").exists()
+
+
+def test_parse_callouts():
+    from meshioplusplus_gui.presentation_render import parse_callouts
+
+    assert parse_callouts("0 1 Hello world") == [(0.0, 1.0, "Hello world")]
+    assert parse_callouts("") == []
+    for bad in ("0 1", "a 1 x", "2 1 x"):
+        with pytest.raises(ValueError):
+            parse_callouts(bad)
+
+
+def test_render_plan_draws_callouts(tmp_path):
+    from meshioplusplus_gui import presentation_render as pr
+
+    tracks = px.parse_tracks("zoom\n0 1\n1 2")
+    base = {"callouts": pr.parse_callouts("0 0.5 first half")}
+    plan = pt.plan_frames(tracks, px.output_times(0, 1, 2), base)
+    out = pr.render_plan(_session(), plan, str(tmp_path), (48, 32))
+    assert len(out) == len(plan)
+    plain = pt.plan_frames(tracks, px.output_times(0, 1, 2))
+    assert [p["key"] for p in plan] != [p["key"] for p in plain]

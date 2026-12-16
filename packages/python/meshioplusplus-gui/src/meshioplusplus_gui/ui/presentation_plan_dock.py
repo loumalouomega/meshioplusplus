@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from .. import presentation_text
 from .. import presentation_tracks as pt
+from ..presentation_render import parse_callouts
 
 
 class PresentationPlanDock(QDockWidget):
@@ -40,6 +41,11 @@ class PresentationPlanDock(QDockWidget):
         layout.addWidget(self.tracks)
         form = QFormLayout()
         layout.addLayout(form)
+        layout.addWidget(QLabel("Callouts: start end text"))
+        self.callouts = QPlainTextEdit()
+        self.callouts.setMaximumHeight(60)
+        self.callouts.setAccessibleName("Callouts")
+        layout.addWidget(self.callouts)
         self.start = QDoubleSpinBox()
         self.start.setRange(-1e9, 1e9)
         self.end = QDoubleSpinBox()
@@ -96,7 +102,8 @@ class PresentationPlanDock(QDockWidget):
             times = presentation_text.output_times(
                 self.start.value(), self.end.value(), self.fps.value()
             )
-            self.manifest = pt.plan_frames(tracks, times)
+            base = {"callouts": parse_callouts(self.callouts.toPlainText())}
+            self.manifest = pt.plan_frames(tracks, times, base)
         except ValueError as exc:
             self.manifest = None
             self.status.setText(f"Cannot plan: {exc}")
