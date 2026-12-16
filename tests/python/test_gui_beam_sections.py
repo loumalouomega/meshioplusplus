@@ -95,3 +95,31 @@ def test_chain_frames_transport_and_flag_twists():
     assert (0, "zero-length member") in r["flags"]
     with pytest.raises(ValueError):
         bs.chain_frames([[0, 0, 0]], None)
+
+
+def test_shell_surfaces_follow_the_offset_and_thickness():
+    pts = [[0, 0, 0], [1, 0, 0]]
+    nrm = [[0, 0, 1], [0, 0, 1]]
+    mid = bs.shell_surfaces(pts, nrm, 0.2)
+    assert mid["top"][0][2] == pytest.approx(0.1)
+    assert mid["bottom"][1][2] == pytest.approx(-0.1)
+    top = bs.shell_surfaces(pts, nrm, [0.2, 0.4], "top")
+    # reference on top: the mid-plane sits half a thickness below it
+    assert top["middle"][:, 2] == pytest.approx([-0.1, -0.2])
+    assert top["top"][:, 2] == pytest.approx([0.0, 0.0])
+    assert bs.shell_surfaces(pts, nrm, 1.0, 0.25)["shift"] == pytest.approx(
+        [0.25, 0.25]
+    )
+    for bad in (
+        {"thickness": 0.0},
+        {"thickness": 1, "offset": "side"},
+        {"thickness": 1, "offset": 0.9},
+    ):
+        with pytest.raises(ValueError):
+            bs.shell_surfaces(pts, nrm, **bad)
+
+
+def test_reverse_patch_stops_at_disconnected_cells():
+    cells = [(0, 1, 2), (1, 2, 3), (10, 11, 12)]
+    assert bs.reverse_patch(cells, 0) == [0, 1]
+    assert bs.reverse_patch(cells, 2) == [2]

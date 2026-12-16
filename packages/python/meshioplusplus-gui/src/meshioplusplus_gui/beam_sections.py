@@ -211,3 +211,57 @@ def chain_frames(points, ups, start_up=None, twist_limit=30.0):
 def _rotate(v, axis, angle):
     c, s = math.cos(angle), math.sin(angle)
     return v * c + np.cross(axis, v) * s + axis * (axis @ v) * (1 - c)
+
+
+OFFSETS = {"bottom": -0.5, "middle": 0.0, "top": 0.5}
+
+
+def shell_surfaces(points, normals, thickness, offset="middle"):
+    """Top and bottom surface points of a shell at its physical thickness.
+
+    ``points`` are the reference-surface nodes, ``normals`` the unit shell
+    normals (one per node), ``thickness`` a number or one value per node.
+    ``offset`` places the reference surface: ``"bottom"``, ``"middle"``,
+    ``"top"`` or a fraction of the thickness in ``[-0.5, 0.5]`` that the
+    reference sits above the mid-plane.  Returns ``dict(top, bottom, middle)``
+    and ``shift``, the distance from the reference surface to the mid-plane.
+    """
+    p = np.asarray(points, float)
+    n = np.asarray(normals, float)
+    if p.shape != n.shape or p.ndim != 2 or p.shape[1] != 3:
+        raise ValueError("points and normals must both be (n, 3)")
+    t = np.broadcast_to(np.asarray(thickness, float), (len(p),))
+    if np.any(t <= 0):
+        raise ValueError("the thickness must be positive")
+    if isinstance(offset, str) and offset not in OFFSETS:
+        raise ValueError(f"unknown offset {offset!r}")
+    frac = OFFSETS[offset] if isinstance(offset, str) else float(offset)
+    if not -0.5 <= frac <= 0.5:
+        raise ValueError("an offset fraction lies between -0.5 and 0.5")
+    # the reference surface at ``frac`` above the mid-plane: mid-plane sits
+    # ``frac * t`` below it along the normal
+    mid = p - (frac * t)[:, None] * n
+    half = (t / 2)[:, None] * n
+    return {"top": mid + half, "bottom": mid - half, "middle": mid, "shift": frac * t}
+
+
+def reverse_patch(cells, seed_cell):
+    """Cells reachable from ``seed_cell`` across shared edges (a connected
+    patch); reversing their normals is previewed by the caller.  ``cells``
+    are index tuples; returns the sorted list of member cell indices."""
+    edges = {}
+    for ci, c in enumerate(cells):
+        for k in range(len(c)):
+            e = tuple(sorted((c[k], c[(k + 1) % len(c)])))
+            edges.setdefault(e, []).append(ci)
+    seen, stack = {int(seed_cell)}, [int(seed_cell)]
+    while stack:
+        ci = stack.pop()
+        c = cells[ci]
+        for k in range(len(c)):
+            e = tuple(sorted((c[k], c[(k + 1) % len(c)])))
+            for nb in edges[e]:
+                if nb not in seen:
+                    seen.add(nb)
+                    stack.append(nb)
+    return sorted(seen)
