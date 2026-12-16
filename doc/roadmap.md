@@ -1520,7 +1520,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.2 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
-- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots.
+- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain.
 - **Steps.**
   - **21.2.1** Give ribbon groups predictable arrow-key travel, mnemonic hints and a visible focus ring. Return focus to the invoking control after a dialog closes.
   - **21.2.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
@@ -1630,7 +1630,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.12 Mesh size field editor **L** {#gui-mesh-size-field-editor}
 
-- **State today.** `meshing.py` — MeshingRecipe and cell-count estimates provide a starting point for interactive spatial sizing.
+- **State today.** `meshing.py` — MeshingRecipe and cell-count estimates provide a starting point for interactive spatial sizing. `size_field.py` already evaluates point and line size sources with gradation checks; the editor and meshing hand-off remain.
 - **Steps.**
   - **21.12.1** Paint target lengths on faces and volumes, place distance sources around points and curves, and define boxes or cylinders of influence.
   - **21.12.2** Derive candidate sizes from curvature, gap width and requested elements across a thickness. Expose lower bounds and growth limits.
@@ -1674,7 +1674,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.16 Mesh acceptance and adaptation cycles **L** {#gui-mesh-acceptance-and-adaptation-cycles}
 
-- **State today.** `quality.py` — Quality profiles and adaptation helpers exist. Extend inspection across successive meshes without taking over the convergence estimates in §20.7.
+- **State today.** `quality.py` — Quality profiles and adaptation helpers exist. Extend inspection across successive meshes without taking over the convergence estimates in §20.7. `acceptance.py` already checks criteria and runs a bounded adaptation loop; the dashboard and remesh integration remain.
 - **Steps.**
   - **21.16.1** Build a pass matrix by element family, region and metric. Distinguish missing metrics from passing cells and compare several acceptance profiles side by side.
   - **21.16.2** Cluster failed cells by shared faces and classify isolated outliers, thin bands and interface concentrations. Jump between clusters in severity order.
@@ -1773,7 +1773,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.25 Design exploration and uncertainty **XL** {#gui-design-exploration-and-uncertainty}
 
-- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7.
+- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7. `design_exploration.py` already provides factorial and Latin hypercube plans, summaries, sensitivities and selective reruns; the study UI and solver orchestration remain.
 - **Steps.**
   - **21.25.1** Bind parameters to sketch dimensions, material entries, mesh settings and solver controls with declared ranges, categorical choices and feasibility rules.
   - **21.25.2** Generate factorial, Latin hypercube and seeded random designs. Show projected sample coverage, repeated points and resource estimates before submission.
@@ -1882,7 +1882,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.35 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 
-- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable.
+- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable. `large_models.py` already provides memory estimates, a budgeted cache with eviction reasons and stale-read handling; the resolution badge, progressive refinement and benchmark panel remain.
 - **Steps.**
   - **21.35.1** Show a pre-open estimate for geometry, connectivity, fields, GPU copies and transient caches. Let users request a subset of blocks, fields and time steps where the reader supports it.
   - **21.35.2** Display coarse geometry first with a persistent resolution badge. Refine visible blocks after camera motion and retain source IDs for precise picking.
@@ -1915,7 +1915,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.38 Learning paths and release verification **M** {#gui-learning-paths-and-release-verification}
 
-- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures.
+- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures. `diagnostics_bundle.py` already builds redacted, model-free bundles; tutorials, the gallery and Qt replay tests remain.
 - **Steps.**
   - **21.38.1** Offer short offline tutorials for sketching a plate, repairing a mesh, setting up a heat case and comparing a sensor. Start each in a disposable project.
   - **21.38.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
