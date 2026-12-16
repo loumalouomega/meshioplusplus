@@ -132,7 +132,7 @@ def project(vectors, tangent, component="tangent", normal=None):
     raise ValueError("component is 'tangent', 'normal' or 'magnitude'")
 
 
-def sample_positions(path, mode="samples", value=50, keep_corners=False):
+def sample_positions(path, mode="samples", value=50, keep_corners=False, centre=None):
     """Arc lengths at which to sample a path.
 
     ``mode="samples"`` spreads ``value`` samples evenly over the length;
@@ -140,7 +140,10 @@ def sample_positions(path, mode="samples", value=50, keep_corners=False):
     ``"segment"`` puts ``value`` samples in each segment, with the vertices
     themselves among them. ``keep_corners`` adds every interior vertex to the
     list so a corner is sampled exactly whatever the mode. Positions are
-    sorted and de-duplicated. Returns ``(s, corner_flags)`` where the flag
+    sorted and de-duplicated. ``"angle"`` places one every ``value`` degrees of
+    swept angle about ``centre`` (default: the mean of the vertices), measured
+    in the plane of the path's first two segments, which suits arcs and
+    circles; the angle must grow steadily along the path. Returns ``(s, corner_flags)`` where the flag
     marks samples that sit on a vertex."""
     length = path.length
     if mode == "samples":
@@ -162,8 +165,31 @@ def sample_positions(path, mode="samples", value=50, keep_corners=False):
             for i in range(len(path.s) - 1)
         ]
         s = np.append(np.concatenate(pieces), length)
+    elif mode == "angle":
+        step = np.radians(float(value))
+        if not step > 0:
+            raise ValueError("the angle step must be positive")
+        pts = path.points
+        origin = pts.mean(axis=0) if centre is None else np.asarray(centre, float)
+        rel = pts - origin
+        first = rel[0]
+        if np.linalg.norm(first) < 1e-300:
+            raise ValueError("the centre coincides with the path start")
+        normal = np.cross(rel[0], rel[1] if len(rel) < 3 else rel[len(rel) // 2])
+        if np.linalg.norm(normal) < 1e-12:
+            raise ValueError("the path does not turn about the centre")
+        u = first / np.linalg.norm(first)
+        w = np.cross(normal / np.linalg.norm(normal), u)
+        theta = np.unwrap(np.arctan2(rel @ w, rel @ u))
+        if theta[-1] < theta[0]:
+            theta = -theta
+        if np.any(np.diff(theta) < -1e-9):
+            raise ValueError("the angle about the centre does not grow steadily")
+        swept = theta - theta[0]
+        marks = np.append(np.arange(0.0, swept[-1], step), swept[-1])
+        s = np.interp(marks, swept, path.s)
     else:
-        raise ValueError("mode is 'samples', 'spacing' or 'segment'")
+        raise ValueError("mode is 'samples', 'spacing', 'segment' or 'angle'")
     if keep_corners:
         s = np.concatenate([s, path.s[1:-1]])
     s = np.unique(np.round(s, 12))

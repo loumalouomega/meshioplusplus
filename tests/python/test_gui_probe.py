@@ -465,3 +465,50 @@ def test_circle_through_three_points(qtbot):
     out = dock.fit_circle()
     assert out["radius"] == pytest.approx(1.0)
     assert len(dock._vertices()) == 9 and "radius 1" in dock.status.text()
+
+
+def test_sampling_by_angle_on_an_arc():
+    from meshioplusplus_gui.paths import Path, circle_through, sample_positions
+
+    arc, centre, _ = circle_through([1, 0, 0], [0, 1, 0], [-1, 0, 0], 181)
+    path = Path(arc)
+    s, c = sample_positions(path, "angle", 30, centre=[0, 0, 0])
+    assert len(s) == 7  # 0, 30, ... 180 degrees
+    assert s[-1] == pytest.approx(path.length) and s[3] == pytest.approx(
+        path.length / 2
+    )
+    pts = path.at(s)
+    ang = np.degrees(np.arctan2(pts[:, 1], pts[:, 0]))
+    assert ang == pytest.approx([0, 30, 60, 90, 120, 150, 180], abs=1e-6)
+    s2, _ = sample_positions(path, "angle", 50)  # centre defaults to the mean
+    assert len(s2) >= 3
+    with pytest.raises(ValueError):
+        sample_positions(path, "angle", 0)
+    with pytest.raises(ValueError):
+        sample_positions(Path([[0, 0, 0], [1, 0, 0]]), "angle", 10, centre=[0, 0, 0])
+    with pytest.raises(ValueError):
+        sample_positions(
+            Path([[1, 0, 0], [2, 0, 0], [3, 0, 0]]), "angle", 10, centre=[0, 0, 0]
+        )
+    sess = Session()
+    sess.add(_flow_mesh(), "flow")
+    out = sess.probe_path(arc.tolist(), "p", 45, mode="angle", centre=[0, 0, 0])
+    assert len(out["s"]) >= 2
+
+
+def test_dock_angle_sampling(qtbot):
+    from meshioplusplus_gui.paths import circle_through
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow_mesh(), "flow")
+    dock = ProbeDock(win)
+    arc, _, _ = circle_through([1, 0, 0], [0, 1, 0], [-1, 0, 0], 91)
+    dock.vertices.setPlainText("\n".join(" ".join(map(str, p)) for p in arc))
+    dock.mode.setCurrentText("angle")
+    dock.spacing.setValue(45.0)
+    res = dock.probe()
+    assert len(res["s"]) == 5

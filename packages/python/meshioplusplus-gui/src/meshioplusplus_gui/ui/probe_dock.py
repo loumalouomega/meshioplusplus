@@ -47,14 +47,16 @@ class ProbeDock(QDockWidget):
         self.samples.setAccessibleName("Samples")
         layout.addWidget(self.samples)
         self.mode = QComboBox()
-        self.mode.addItems(("samples", "spacing", "segment"))
+        self.mode.addItems(("samples", "spacing", "segment", "angle"))
         self.mode.setAccessibleName("Sampling")
         layout.addWidget(self.mode)
         self.spacing = QDoubleSpinBox()
         self.spacing.setDecimals(6)
         self.spacing.setRange(1e-9, 1e9)
         self.spacing.setValue(0.1)
-        self.spacing.setAccessibleName("Spacing")
+        self.spacing.setAccessibleName(
+            "Spacing (length, or degrees for angle sampling)"
+        )
         layout.addWidget(self.spacing)
         self.corners = QCheckBox("Sample every vertex exactly")
         layout.addWidget(self.corners)
@@ -313,7 +315,11 @@ class ProbeDock(QDockWidget):
             res = self.window.session.probe_path(
                 self._vertices(),
                 name,
-                self.spacing.value() if mode == "spacing" else self.samples.value(),
+                (
+                    self.spacing.value()
+                    if mode in ("spacing", "angle")
+                    else self.samples.value()
+                ),
                 mode=mode,
                 keep_corners=self.corners.isChecked(),
             )

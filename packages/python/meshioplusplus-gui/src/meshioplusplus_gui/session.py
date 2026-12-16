@@ -2819,6 +2819,7 @@ class Session:
         document: Optional[str] = None,
         mode: str = "samples",
         keep_corners: bool = False,
+        centre=None,
     ) -> dict:
         """Sample a scalar point field along a polyline.
 
@@ -2829,7 +2830,8 @@ class Session:
 
         ``mode`` picks how ``samples`` is read: ``"samples"`` (that many, evenly
         spread), ``"spacing"`` (one every ``samples`` length units) or
-        ``"segment"`` (that many per segment); ``keep_corners`` also samples
+        ``"segment"`` (that many per segment) or ``"angle"`` (one every ``samples``
+        degrees about ``centre``); ``keep_corners`` also samples
         every vertex exactly. ``corner`` flags the samples on a vertex."""
         from .paths import Path, sample_positions
 
@@ -2844,7 +2846,7 @@ class Session:
         pts3 = np.zeros((len(pts), 3))
         pts3[:, : pts.shape[1]] = pts
         path = Path(np.asarray(path_points, float))
-        arc, corner = sample_positions(path, mode, samples, keep_corners)
+        arc, corner = sample_positions(path, mode, samples, keep_corners, centre)
         xs = path.at(arc)
         samples = len(arc)
         out, gap = np.empty(samples), np.empty(samples)
