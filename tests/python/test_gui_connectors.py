@@ -45,3 +45,24 @@ def test_conflicts_trace_to_their_source():
     out = cn.conflicts(cs[:1], fixed)
     assert out == [("restraint conflict", ["r1"], ["uy"])]
     assert cn.dof_graph(cs[:1]) == [(1, 2, "r1")]
+
+
+def test_connector_dock_lists_conflicts_and_cards():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.connector_dock import ConnectorDock, parse_connectors
+
+    QApplication.instance() or QApplication([])
+    dock = ConnectorDock(QMainWindow())
+    assert dock.check() == []
+    assert "SPRING2" in dock.report.toPlainText()
+    dock.text.setPlainText("a rigid 1 2\nb rigid 2 1")
+    assert dock.check()
+    assert "duplicate" in dock.report.toPlainText()
+    dock.text.setPlainText("a weld 1 2")
+    assert dock.check() is None and "Cannot check" in dock.report.toPlainText()
+    with pytest.raises(ValueError):
+        parse_connectors("only three words")

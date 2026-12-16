@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         from .calculator_dock import CalculatorTableDock
         from .capability_dock import CapabilityDock
         from .composition_dock import CompositionDock
+        from .connector_dock import ConnectorDock
         from .curve_dock import CurveDock
         from .deck_dock import DeckDock
         from .derived_field_dock import DerivedFieldDock
@@ -453,6 +454,9 @@ class MainWindow(QMainWindow):
         self.beam_section_dock = BeamSectionDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.beam_section_dock)
         self.beam_section_dock.hide()
+        self.connector_dock = ConnectorDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.connector_dock)
+        self.connector_dock.hide()
 
         self.load_dock = LoadDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.load_dock)
@@ -1092,6 +1096,7 @@ class MainWindow(QMainWindow):
             ("load functions", self.load_dock),
             ("laminate", self.layup_dock),
             ("beam section", self.beam_section_dock),
+            ("connectors", self.connector_dock),
             ("linked plots", self.composition_dock),
             ("case readiness", self.capability_dock),
             ("modal", self.modal_dock),
