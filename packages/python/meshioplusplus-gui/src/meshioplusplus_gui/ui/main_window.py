@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
 
         from .analysis_dock import AnalysisDock
         from .assembly_dock import AssemblyDock
+        from .blocking_dock import BlockingDock
         from .deck_dock import DeckDock
         from .surgery_dock import SurgeryDock
         from .tutorial_dock import TutorialDock
@@ -350,6 +351,10 @@ class MainWindow(QMainWindow):
         self.assembly_dock = AssemblyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.assembly_dock)
         self.assembly_dock.hide()
+
+        self.blocking_dock = BlockingDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.blocking_dock)
+        self.blocking_dock.hide()
         self.assembly_dock.visibilityChanged.connect(
             lambda v: v and self.assembly_dock.refresh()
         )
@@ -943,6 +948,7 @@ class MainWindow(QMainWindow):
             ("deck", self.deck_dock),
             ("surgery", self.surgery_dock),
             ("assembly", self.assembly_dock),
+            ("blocking", self.blocking_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),

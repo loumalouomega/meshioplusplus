@@ -1641,7 +1641,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.13 Structured blocking and swept mesh setup **XL** {#gui-structured-blocking-and-swept-mesh-setup}
 
-- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available. `blocking.py` already provides division checks and propagation and sweep layers; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available. `blocking.py` and the Window → Blocking dock already edit block divisions and linked edges, check and propagate them and plan sweep layers; block geometry, association to CAD vertices and edges, O-grids and the resulting mesh remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.13.1** Create a block from corners, opposite faces or a section stack. Split, merge and collapse blocks with a live connectivity diagram.
   - **21.13.2** Assign edge counts, one-sided bias, symmetric bias or spacing tables. Propagate equality constraints and show the shortest chain behind a count conflict.
