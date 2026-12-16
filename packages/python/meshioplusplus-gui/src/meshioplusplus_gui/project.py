@@ -23,6 +23,7 @@ from typing import Any, Optional
 from . import solid
 
 SCHEMA_VERSION = 1
+OPERATION_LIMIT = 500
 MANIFEST_FILENAME = "project.mioproj.json"
 AUTOSAVE_SUFFIX = ".autosave.json"
 
@@ -454,6 +455,9 @@ def save_project(
         ],
         # Embedded scripts are stored purely as inert text; load_project never executes them.
         "embedded_scripts": scripts,
+        # The commands run so far, so an autosave can show what a recovery
+        # would bring back beyond the last complete save. Text only; never run.
+        "operations": [str(c) for c in getattr(session, "log", [])][-OPERATION_LIMIT:],
     }
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"

@@ -118,6 +118,7 @@ def compare_recovery(manifest_path):
         saved_at=saved.get("saved_at"),
         autosave_at=None,
         newer=False,
+        operations=dict(new=[], diverged=False),
         added=[],
         removed=[],
         changed=[],
@@ -136,7 +137,19 @@ def compare_recovery(manifest_path):
     out["removed"] = sorted(set(old) - set(new))
     for name in sorted(set(old) & set(new)):
         (out["unchanged"] if old[name] == new[name] else out["changed"]).append(name)
+    out["operations"] = _recoverable_operations(
+        saved.get("operations") or [], recovered.get("operations") or []
+    )
     return out
+
+
+def _recoverable_operations(saved, recovered):
+    """Commands the autosave holds beyond the last complete save. When the
+    autosave's log does not start with the saved one the two diverged and
+    every command of the autosave is offered."""
+    if recovered[: len(saved)] == saved:
+        return dict(new=list(recovered[len(saved) :]), diverged=False)
+    return dict(new=list(recovered), diverged=True)
 
 
 def pending_recoveries(paths):

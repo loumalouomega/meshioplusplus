@@ -34,6 +34,23 @@ def describe(cmp):
     ):
         if cmp[key]:
             lines.append(f"{title}: {', '.join(cmp[key])}")
+    ops = cmp.get("operations") or {}
+    if ops.get("new"):
+        head = (
+            "Commands in the autosave (its log differs from the save)"
+            if ops.get("diverged")
+            else "Commands the autosave would bring back"
+        )
+        shown = ops["new"][-10:]
+        lines.append(
+            f"{head}: {len(ops['new'])}"
+            + "".join(f"\n  {c.splitlines()[0][:100]}" for c in shown)
+            + (
+                f"\n  ... {len(ops['new']) - 10} earlier"
+                if len(ops["new"]) > 10
+                else ""
+            )
+        )
     return "\n".join(lines)
 
 

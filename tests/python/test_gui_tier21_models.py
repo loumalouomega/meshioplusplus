@@ -717,3 +717,54 @@ def test_a_newer_project_opens_read_only_and_only_a_copy_can_be_saved(tmp_path):
     # a normal open clears the flag
     s.open_project(str(copy))
     assert s.read_only_project is None
+
+
+def test_recovery_lists_the_commands_an_autosave_would_bring_back(tmp_path):
+    import json
+
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.ui.project_recovery_dock import describe
+
+    man = tmp_path / "p.mioproj.json"
+    auto = tmp_path / "p.mioproj.autosave.json"
+    man.write_text(
+        json.dumps(dict(saved_at="a", documents=[], operations=["x = 1", "y = 2"]))
+    )
+    auto.write_text(
+        json.dumps(
+            dict(
+                saved_at="b", documents=[], operations=["x = 1", "y = 2", "z = 3\nmore"]
+            )
+        )
+    )
+    cmp = pr.compare_recovery(man)
+    assert cmp["operations"] == dict(new=["z = 3\nmore"], diverged=False)
+    text = describe(cmp)
+    assert "would bring back: 1" in text and "z = 3" in text and "more" not in text
+    auto.write_text(json.dumps(dict(saved_at="b", documents=[], operations=["q = 9"])))
+    assert pr.compare_recovery(man)["operations"] == dict(new=["q = 9"], diverged=True)
+    assert "differs from the save" in describe(pr.compare_recovery(man))
+    auto.write_text(json.dumps(dict(saved_at="b", documents=[])))  # an older autosave
+    assert pr.compare_recovery(man)["operations"]["new"] == []
+    man.write_text(json.dumps(dict(saved_at="a", documents=[])))  # an older save
+    assert pr.compare_recovery(man)["operations"]["new"] == []
+
+
+def test_save_project_keeps_the_command_log_as_inert_text(tmp_path):
+    import json
+
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.record("a = 1")
+    s.record("b = 2")
+    man = pj.save_project(s, tmp_path / "proj", _record=False)
+    assert man["operations"] == ["a = 1", "b = 2"]
+    on_disk = json.loads((tmp_path / "proj" / "project.mioproj.json").read_text())
+    assert on_disk["operations"] == ["a = 1", "b = 2"]
+    s.log.extend(f"c{i} = 1" for i in range(pj.OPERATION_LIMIT + 10))
+    assert (
+        len(pj.save_project(s, tmp_path / "proj", _record=False)["operations"])
+        == pj.OPERATION_LIMIT
+    )
