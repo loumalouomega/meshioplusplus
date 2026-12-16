@@ -314,7 +314,8 @@ class BoundaryLayerDock(QDockWidget):
             for c, t in enumerate(
                 (
                     name,
-                    f"{r['nodes']} node(s), {r['missing']} without a layer",
+                    f"{r['nodes']} node(s), {r['missing']} without a layer "
+                    + f"({r['survival']:.0%} survive)",
                     mean + span + share,
                 )
             ):

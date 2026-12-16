@@ -268,7 +268,7 @@ def test_measure_the_achieved_first_height(qtbot):
 
     res = measure_first_height(_layered_wall(), ["Wall"], requested=0.1)
     row = res["Wall"]
-    assert row["nodes"] == 4 and row["missing"] == 0
+    assert row["nodes"] == 4 and row["missing"] == 0 and row["survival"] == 1.0
     assert row["mean"] == pytest.approx(0.1) and row["within_10pct"] == 1.0
     uneven = measure_first_height(
         _layered_wall((0.1, 0.1, 0.2, 0.2)), ["Wall"], requested=0.1
@@ -288,6 +288,7 @@ def test_measure_the_achieved_first_height(qtbot):
     dock.first_height.setValue(0.1)
     out = dock.measure()
     assert "Wall" in out and "100% within 10%" in dock.table.item(0, 2).text()
+    assert "100% survive" in dock.table.item(0, 1).text()
     assert "y+" in dock.table.item(0, 2).text() and out["Wall"]["y_plus"]["mean"] > 0
     dock.wall.setText("Nope")
     assert dock.measure() is None and "Cannot measure" in dock.status.text()

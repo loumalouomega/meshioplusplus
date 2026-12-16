@@ -310,7 +310,8 @@ def measure_first_height(mesh, patches, requested=None) -> dict[str, Any]:
     ``requested`` each row also carries ``ratio`` (mean over requested) and
     ``within_10pct``, the share of nodes within 10 % of it. Returns
     ``{patch: row}`` with ``nodes``, ``missing``, ``minimum``, ``mean``,
-    ``maximum``, and ``heights`` (node index -> achieved height)."""
+    ``maximum``, ``survival`` (share of the patch's nodes with a layer) and ``heights`` (node index -> achieved height).
+    """
     pts = np.asarray(mesh.points, dtype=float)
     top = max((b.dim for b in mesh.cells), default=0)
     wall_nodes: dict[str, set] = {}
@@ -349,6 +350,7 @@ def measure_first_height(mesh, patches, requested=None) -> dict[str, Any]:
         row: dict[str, Any] = dict(
             nodes=len(nodes),
             missing=len(nodes) - len(vals),
+            survival=len(vals) / len(nodes),
             minimum=float(vals.min()) if len(vals) else None,
             mean=float(vals.mean()) if len(vals) else None,
             maximum=float(vals.max()) if len(vals) else None,
