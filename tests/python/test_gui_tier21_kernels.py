@@ -100,3 +100,20 @@ def test_cache_reruns_only_downstream():
     assert calls == ["e"] and r["mesh"] == "cached" and r["export"] == "params changed"
     _, r = cache.run([("mesh", {}, "v2", step("m")), steps(2)[1]], "")
     assert r["mesh"] == "provider changed" and r["export"] == "upstream step reran"
+
+
+def test_command_search_keeps_unavailable_commands_last():
+    entries = [
+        ("open", "&Open file", True),
+        ("probe", "Probe a point", False),
+        ("op_clean", "Clean_mesh", True),
+        ("op_probe", "Probe over time", True),
+    ]
+    got = ws.search_commands(entries, "probe")
+    assert [k for k, _, _ in got] == ["op_probe", "probe"]
+    assert got[1][2] is False  # kept, marked unavailable
+    assert ws.search_commands(entries, "")[0][0] == "open"
+    assert len(ws.search_commands(entries, "")) == 4
+    assert ws.search_commands(entries, "clean mesh")[0][1] == "Clean mesh"
+    assert ws.search_commands(entries, "open file")[0][1] == "Open file"
+    assert ws.search_commands(entries, "zzz") == []

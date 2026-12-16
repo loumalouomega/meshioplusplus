@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..operations import catalogue
+from ..workspace import search_commands
 from .appearance import themed_icon
 
 # Each group lists action keys. Repeated commands share state across pages.
@@ -335,15 +336,24 @@ class Ribbon(QWidget):
         def filter_commands(query):
             query = query.casefold().replace("_", " ").strip()
             results.clear()
-            for key, action in self.actions_by_key.items():
+            entries = [
+                (key, f"{a.text()} {a.iconText()}", a.isEnabled())
+                for key, a in self.actions_by_key.items()
+            ]
+            for key, _label, enabled in search_commands(entries, query):
+                action = self.actions_by_key[key]
                 label = action.text().replace("&", "").replace("_", " ")
-                terms = f"{label} {action.iconText()}".casefold()
-                if not action.isEnabled() or query not in terms:
-                    continue
-                if not action.shortcut().isEmpty():
+                if enabled and not action.shortcut().isEmpty():
                     label += "    " + action.shortcut().toString()
+                if not enabled:
+                    label += "  (unavailable)"
                 item = QListWidgetItem(action.icon(), label)
                 item.setData(Qt.UserRole, key)
+                if not enabled:
+                    item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
+                    item.setToolTip(
+                        action.statusTip() or "Not available with the current state"
+                    )
                 results.addItem(item)
             for name in operations:
                 if query in name.replace("_", " "):

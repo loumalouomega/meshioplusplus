@@ -129,3 +129,22 @@ def preset_visibility(preset, all_docks):
         raise KeyError(f"unknown preset {preset!r}")
     shown = set(PRESET_DOCKS[preset])
     return {d: d in shown for d in all_docks}
+
+
+def search_commands(entries, query):
+    """Command-search results with the unavailable ones kept.
+
+    ``entries`` are ``(key, label, enabled)`` triples; a command matches when
+    the query appears in its label (case, underscores and ``&`` ignored).
+    Available commands come first, then the unavailable ones, each group in
+    the order given, so a command that cannot run is still found and can be
+    explained instead of silently missing. Returns ``(key, label, enabled)``
+    triples."""
+    words = query.casefold().replace("_", " ").split()
+    hits = []
+    for key, label, enabled in entries:
+        text = label.replace("&", "").replace("_", " ")
+        folded = text.casefold()
+        if all(w in folded for w in words):
+            hits.append((key, text, bool(enabled)))
+    return [h for h in hits if h[2]] + [h for h in hits if not h[2]]
