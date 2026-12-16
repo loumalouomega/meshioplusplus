@@ -57,6 +57,7 @@ class ConnectorDock(QDockWidget):
         self.solver = QComboBox()
         self.solver.addItems(["calculix", "abaqus"])
         self.solver.setAccessibleName("Solver")
+        layout.addWidget(QLabel("Solver for the cards"))
         layout.addWidget(self.solver)
         self.button = QPushButton("Check and show the solver cards")
         self.button.clicked.connect(self.check)
@@ -66,6 +67,7 @@ class ConnectorDock(QDockWidget):
         layout.addWidget(self.draw_button)
         self.field = QLineEdit("displacement")
         self.field.setAccessibleName("Displacement field")
+        layout.addWidget(QLabel("Displacement field of the open model"))
         layout.addWidget(self.field)
         self.motion_button = QPushButton("Report axial and shear motion from the field")
         self.motion_button.clicked.connect(self.motion)
@@ -75,6 +77,7 @@ class ConnectorDock(QDockWidget):
             "displacement fields over the run, comma separated"
         )
         self.series.setAccessibleName("Series fields")
+        layout.addWidget(QLabel("Fields over an opened run (one per time)"))
         layout.addWidget(self.series)
         self.series_button = QPushButton("Plot axial and shear motion over the run")
         self.series_button.clicked.connect(self.plot_series)
