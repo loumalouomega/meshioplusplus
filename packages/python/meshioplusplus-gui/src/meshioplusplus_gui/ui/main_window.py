@@ -384,6 +384,7 @@ class MainWindow(QMainWindow):
         self._build_ribbon()
         self._refresh_panel()
         self._name_dock_objects()
+        self._default_state = self.saveState()
         self.session.screenshot_provider = self._capture
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.autosave)
@@ -878,6 +879,8 @@ class MainWindow(QMainWindow):
         self.switch_menu = panels.addMenu("&Switch document")
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
+        self.workspace_menu = panels.addMenu("&Workspaces")
+        self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
         for key, dock in (
             ("cad_model", self.cad_dock),
@@ -2349,6 +2352,78 @@ class MainWindow(QMainWindow):
         for bar in self.findChildren(QToolBar):
             if not bar.objectName():
                 bar.setObjectName(bar.windowTitle().lower().replace(" ", "_"))
+
+    def _dock_widgets(self) -> dict:
+        return {a: v for a, v in vars(self).items() if isinstance(v, QDockWidget)}
+
+    def apply_workspace_preset(self, preset: str) -> list:
+        """Show only the docks a preset lists; returns the visible dock names.
+        The Window menu (with *Reset layout*) is always reachable."""
+        from ..workspace import preset_visibility
+
+        docks = self._dock_widgets()
+        vis = preset_visibility(preset, docks)
+        for name, dock in docks.items():
+            dock.setVisible(vis[name])
+        return sorted(n for n, v in vis.items() if v)
+
+    def reset_layout(self) -> None:
+        """Restore the layout the window started with, leaving the model alone."""
+        self.restoreState(self._default_state)
+        self.statusBar().showMessage("Layout reset", 3000)
+
+    def save_named_workspace(self, name: str) -> None:
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+
+        name = name.strip()
+        if not name:
+            raise ValueError("Name the workspace")
+        prefs = load_workspace_prefs()
+        prefs.setdefault("workspaces", {})[name] = bytes(
+            self.saveState().toBase64()
+        ).decode("ascii")
+        save_workspace_prefs(prefs)
+
+    def load_named_workspace(self, name: str) -> bool:
+        from .i18n import load_workspace_prefs
+
+        data = load_workspace_prefs().get("workspaces", {}).get(name)
+        if not data:
+            self.statusBar().showMessage(f"Workspace {name!r} not found", 3000)
+            return False
+        return self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+
+    def _fill_workspace_menu(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        from ..workspace import PRESET_DOCKS
+        from .i18n import load_workspace_prefs
+
+        menu = self.workspace_menu
+        menu.clear()
+        for preset in PRESET_DOCKS:
+            menu.addAction(
+                preset.capitalize(),
+                lambda checked=False, p=preset: self.apply_workspace_preset(p),
+            )
+        menu.addSeparator()
+        for name in sorted(load_workspace_prefs().get("workspaces", {})):
+            menu.addAction(
+                name, lambda checked=False, n=name: self.load_named_workspace(n)
+            )
+        menu.addAction(
+            "Save current layout…",
+            lambda: self._ask_save_workspace(QInputDialog),
+        )
+        menu.addAction("Reset layout", self.reset_layout)
+
+    def _ask_save_workspace(self, dialog) -> None:
+        name, ok = dialog.getText(self, "Save workspace", "Name")
+        if ok and name.strip():
+            try:
+                self.save_named_workspace(name)
+            except (ValueError, OSError) as exc:
+                self.statusBar().showMessage(str(exc), 3000)
 
     def workspace_state(self) -> dict:
         """The window's layout, theme and recent files, as stored on close."""

@@ -97,3 +97,35 @@ def reachable_after_hiding(workspace: Workspace, recovery="reset_workspace"):
     return list(workspace.groups) + (
         [recovery] if recovery not in workspace.groups else []
     )
+
+
+# Dock attribute names shown by each preset; every other dock is hidden.
+PRESET_DOCKS = {
+    "compact": ("documents_dock",),
+    "cad": ("cad_dock", "documents_dock", "model_tree_dock", "measurement_dock"),
+    "meshing": (
+        "documents_dock",
+        "model_tree_dock",
+        "quality_dock",
+        "mesh_edit_dock",
+        "selection_dock",
+        "workflow_dock",
+    ),
+    "results": (
+        "documents_dock",
+        "plot_dock",
+        "results_table_dock",
+        "field_dock",
+        "envelope_dock",
+        "events_dock",
+        "analysis_dock",
+    ),
+}
+
+
+def preset_visibility(preset, all_docks):
+    """``{dock: visible}`` for a preset; unknown docks are hidden."""
+    if preset not in PRESET_DOCKS:
+        raise KeyError(f"unknown preset {preset!r}")
+    shown = set(PRESET_DOCKS[preset])
+    return {d: d in shown for d in all_docks}
