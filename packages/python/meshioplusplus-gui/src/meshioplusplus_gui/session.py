@@ -2026,7 +2026,8 @@ class Session:
 
         Nodes closer than ``tolerance`` are merged across documents, then every
         2-D cell is a face keyed by its merged nodes. ``interfaces`` maps each
-        document pair to the faces they have in common, ``shared_cells`` lists
+        document pair to the faces they have in common, ``leaks`` groups the edges used by one face only (one entry per
+        hole in the combined shell), ``shared_cells`` lists
         each document's cells (block-major indices) on a shared face, ``outer`` counts each
         document's faces used by no other face anywhere, and ``merged_nodes``
         is how many nodes were identified."""
@@ -2065,7 +2066,9 @@ class Session:
             ]
             for n in names
         }
+        leaks = st.leak_groups(st.open_edges(faces, maps))
         return dict(
+            leaks=[dict(edges=len(g["edges"]), nodes=g["nodes"]) for g in leaks],
             interfaces={k: v for k, v in sorted(pairs.items())},
             shared_cells=shared_cells,
             outer=counts,

@@ -95,3 +95,27 @@ def test_select_shared_cells(qtbot):
     assert (
         dock.select_shared() == [] and "no cell on a shared face" in dock.status.text()
     )
+
+
+def test_leaks_are_the_holes_of_the_shell(qtbot):
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    s.add(_box_faces(0.0), "closed")
+    assert s.shared_interfaces()["leaks"] == []
+    open_box = _box_faces(5.0)
+    box = mio.Mesh(open_box.points, [("quad", np.array(open_box.cells[0].data[:5]))])
+    s.add(box, "open")
+    leaks = s.shared_interfaces()["leaks"]
+    assert len(leaks) == 1 and leaks[0]["edges"] == 4 and len(leaks[0]["nodes"]) == 4
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    dock = TopologyDock(win)
+    dock.analyse()
+    assert dock.leaks.rowCount() == 1 and "1 leak(s)" in dock.status.text()
+    from meshioplusplus_gui import shared_topology as st
+
+    groups = st.leak_groups([(0, 1), (1, 2), (5, 6)])
+    assert [len(g["edges"]) for g in groups] == [2, 1]

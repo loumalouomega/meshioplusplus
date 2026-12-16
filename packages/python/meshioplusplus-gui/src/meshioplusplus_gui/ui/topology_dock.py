@@ -46,6 +46,10 @@ class TopologyDock(QDockWidget):
         self.outer.setHorizontalHeaderLabels(("Part", "Outer faces"))
         self.outer.setAccessibleName("Outer faces")
         layout.addWidget(self.outer)
+        self.leaks = QTableWidget(0, 2)
+        self.leaks.setHorizontalHeaderLabels(("Leak (open edges)", "Nodes"))
+        self.leaks.setAccessibleName("Leaks")
+        layout.addWidget(self.leaks)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -86,7 +90,14 @@ class TopologyDock(QDockWidget):
         for r, (name, n) in enumerate(report["outer"].items()):
             self.outer.setItem(r, 0, QTableWidgetItem(name))
             self.outer.setItem(r, 1, QTableWidgetItem(str(n)))
+        self.leaks.setRowCount(len(report["leaks"]))
+        for r, g in enumerate(report["leaks"]):
+            nodes = ", ".join(str(n) for n in g["nodes"][:8])
+            more = " ..." if len(g["nodes"]) > 8 else ""
+            self.leaks.setItem(r, 0, QTableWidgetItem(str(g["edges"])))
+            self.leaks.setItem(r, 1, QTableWidgetItem(nodes + more))
         self.status.setText(
+            f"{len(report['leaks'])} leak(s); "
             f"{len(report['interfaces'])} interface(s); "
             f"{report['merged_nodes']} node(s) identified across parts"
         )
