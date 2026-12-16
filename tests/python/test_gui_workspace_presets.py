@@ -137,3 +137,34 @@ def test_quick_access_strip_pins_reorders_resets_and_persists(window):
     assert names() == ["save", "open"]
     window._fill_quick_menu()
     assert any(a.isChecked() for a in window.quick_menu.actions())
+
+
+def test_shortcut_conflicts_depend_on_the_focus_context(window):
+    from meshioplusplus_gui.ui.i18n import load_workspace_prefs
+
+    ed = window.edit_shortcuts(show=False)
+    rows = {ed.table.item(r, 0).text(): r for r in range(ed.table.rowCount())}
+    a, b = "reset", "frame"
+    for cmd in (a, b):
+        ed.table.item(rows[cmd], 2).setText("Ctrl+Alt+7")
+    ed.table.item(rows[a], 3).setText("viewport")
+    ed.table.item(rows[b], 3).setText("text")
+    assert ed.conflicts() == []  # a viewport key and a text key never meet
+    assert ed.apply()
+    ed.table.item(rows[b], 3).setText("global")  # a global key meets every context
+    clash = ed.conflicts()
+    assert clash and {clash[0][1][1], clash[0][2][1]} == {a, b}
+    assert not ed.apply() and "(global)" in ed.notice.text()
+    ed.table.item(rows[b], 3).setText("viewport")  # same context, same key
+    assert ed.conflicts()
+    ed.table.item(rows[b], 3).setText("text")
+    ed.table.item(rows[b], 2).setText(ed.defaults[b])
+    ed.table.item(rows[a], 2).setText(ed.defaults[a])
+    ed.table.item(rows[a], 3).setText("sketch")
+    assert ed.apply()
+    ed.accept()
+    assert load_workspace_prefs()["shortcut_contexts"] == {
+        "reset": "sketch",
+        "frame": "text",
+    }
+    ed.restore()

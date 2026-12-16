@@ -2619,17 +2619,22 @@ class MainWindow(QMainWindow):
         from .shortcut_editor import ShortcutEditor
 
         prefs = load_workspace_prefs()
-        editor = ShortcutEditor(self, prefs.get("shortcuts", {}))
-        editor.finished.connect(lambda *_: self._store_shortcuts(editor.saved))
+        editor = ShortcutEditor(
+            self, prefs.get("shortcuts", {}), prefs.get("shortcut_contexts", {})
+        )
+        editor.finished.connect(
+            lambda *_: self._store_shortcuts(editor.saved, editor.contexts)
+        )
         if show:
             editor.exec()
         return editor
 
-    def _store_shortcuts(self, saved: dict) -> None:
+    def _store_shortcuts(self, saved: dict, contexts: Optional[dict] = None) -> None:
         from .i18n import load_workspace_prefs, save_workspace_prefs
 
         prefs = load_workspace_prefs()
         prefs["shortcuts"] = dict(saved)
+        prefs["shortcut_contexts"] = dict(contexts or {})
         try:
             save_workspace_prefs(prefs)
         except OSError as exc:

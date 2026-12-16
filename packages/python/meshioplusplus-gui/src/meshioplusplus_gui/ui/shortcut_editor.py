@@ -12,20 +12,28 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..workspace import CONTEXTS, shortcut_conflicts
+
 
 class ShortcutEditor(QDialog):
     """Rows are command identifiers, so labels may change without breaking
-    a saved shortcut. Only the global context is edited here; text entry and
-    sketch capture keep their own keys."""
+    a saved shortcut. Each command has a focus context (global, viewport,
+    text or sketch); two commands clash when they share a key in contexts that
+    can overlap, so a viewport key and a text-entry key may match."""
 
-    def __init__(self, window, saved=None):
+    def __init__(self, window, saved=None, contexts=None):
         super().__init__(window)
         self.setWindowTitle("Keyboard shortcuts")
         self.window = window
         self.saved = dict(saved or {})
+        self.contexts = {
+            k: v for k, v in (contexts or {}).items() if v in CONTEXTS and v != "global"
+        }
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(("Command", "Label", "Shortcut"))
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ("Command", "Label", "Shortcut", "Context")
+        )
         self.table.setAccessibleName("Command shortcuts")
         layout.addWidget(self.table)
         self.notice = QLabel()
@@ -50,7 +58,12 @@ class ShortcutEditor(QDialog):
             row = self.table.rowCount()
             self.table.insertRow(row)
             for col, text in enumerate(
-                (key, act.text().replace("&", ""), act.shortcut().toString())
+                (
+                    key,
+                    act.text().replace("&", ""),
+                    act.shortcut().toString(),
+                    self.contexts.get(key, "global"),
+                )
             ):
                 item = QTableWidgetItem(text)
                 if col < 2:
@@ -64,20 +77,37 @@ class ShortcutEditor(QDialog):
             for r in range(self.table.rowCount())
         }
 
-    def conflicts(self, entries=None):
+    def row_contexts(self):
+        """``{command: context}`` of the current table (unknown text counts
+        as global)."""
+        out = {}
+        for r in range(self.table.rowCount()):
+            ctx = self.table.item(r, 3).text().strip().lower()
+            out[self.table.item(r, 0).text()] = ctx if ctx in CONTEXTS else "global"
+        return out
+
+    def conflicts(self, entries=None, contexts=None):
         """``(key, (context, a), (context, b))`` for every pair of commands
-        sharing a key; all rows are in the global context."""
+        sharing a key in contexts that can overlap."""
         entries = self.entries() if entries is None else entries
-        by_key = {}
+        contexts = self.row_contexts() if contexts is None else contexts
+        bound = {}
         for cmd, text in sorted(entries.items()):
             key = QKeySequence(text).toString()
             if key:
-                by_key.setdefault(key, []).append(cmd)
+                bound[(contexts.get(cmd, "global"), key)] = cmd
+        # two commands on one (context, key) cannot both be kept in the dict
+        dup = {}
+        for cmd, text in sorted(entries.items()):
+            key = QKeySequence(text).toString()
+            if key:
+                dup.setdefault((contexts.get(cmd, "global"), key), []).append(cmd)
         out = []
-        for key, cmds in sorted(by_key.items()):
+        for (ctx, key), cmds in sorted(dup.items()):
             for i, a in enumerate(cmds):
                 for b in cmds[i + 1 :]:
-                    out.append((key, ("global", a), ("global", b)))
+                    out.append((key, (ctx, a), (ctx, b)))
+        out += shortcut_conflicts(bound)
         return out
 
     def invalid(self, entries=None):
@@ -95,12 +125,16 @@ class ShortcutEditor(QDialog):
         clash = self.conflicts(entries)
         if clash:
             self.notice.setText(
-                "; ".join(f"{k} is used by {a[1]} and {b[1]}" for k, a, b in clash)
+                "; ".join(
+                    f"{k} is used by {a[1]} ({a[0]}) and {b[1]} ({b[0]})"
+                    for k, a, b in clash
+                )
             )
             return False
         for cmd, text in entries.items():
             self.window.commands[cmd].setShortcut(QKeySequence(text))
         self.saved = {c: t for c, t in entries.items() if t != self.defaults[c]}
+        self.contexts = {c: x for c, x in self.row_contexts().items() if x != "global"}
         self.notice.setText(f"{len(self.saved)} shortcut(s) changed")
         return True
 
