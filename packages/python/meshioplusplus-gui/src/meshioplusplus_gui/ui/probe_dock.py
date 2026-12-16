@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -12,6 +13,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -44,6 +46,10 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.samples)
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
+        self.position = QSlider(Qt.Horizontal)
+        self.position.setRange(0, 1000)
+        self.position.setAccessibleName("Probe position along the path")
+        self.position.valueChanged.connect(lambda v: self.move_probe(v / 1000.0))
         self.probe_button = QPushButton("Probe")
         self.probe_button.clicked.connect(self.probe)
         self.pick_button = QPushButton("Append the last picked point")
@@ -54,6 +60,8 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.pick_button)
         layout.addWidget(self.show_button)
         layout.addWidget(self.probe_button)
+        layout.addWidget(QLabel("Move the probe along the path"))
+        layout.addWidget(self.position)
         self.plot = _Plot()
         layout.addWidget(self.plot)
         self.path = QLineEdit()
@@ -123,6 +131,33 @@ class ProbeDock(QDockWidget):
         except ValueError as exc:
             self.status.setText(f"Cannot show path: {exc}")
             return None
+
+    def move_probe(self, fraction):
+        """Place a moving probe at ``fraction`` (0..1) of the probed path:
+        a cross is drawn there in the viewport and its value is reported."""
+        res = self.result
+        if res is None:
+            self.status.setText("Probe a path first")
+            return None
+        i = int(round(min(max(fraction, 0.0), 1.0) * (len(res["s"]) - 1)))
+        at = np.asarray(res["points"][i], float)
+        scene = getattr(self.window, "scene", None)
+        if scene is not None:
+            path = np.asarray(res["points"], float)
+            size = 0.02 * max(float(res["length"]), 1e-9)
+            cross = np.array(
+                [at + e * size for e in np.vstack([np.eye(3), -np.eye(3)])]
+            )
+            pts = np.vstack([path, cross])
+            segs = [[k, k + 1] for k in range(len(path) - 1)]
+            n = len(path)
+            segs += [[n, n + 3], [n + 1, n + 4], [n + 2, n + 5]]
+            scene.show_overlay_lines(pts, segs, color=(1.0, 0.4, 0.8))
+        self.status.setText(
+            f"s = {res['s'][i]:.6g}: {self.field.currentText()} = "
+            f"{res['value'][i]:.6g} at ({at[0]:.4g}, {at[1]:.4g}, {at[2]:.4g})"
+        )
+        return dict(index=i, s=float(res["s"][i]), value=float(res["value"][i]))
 
     def probe(self):
         name = self.field.currentText()

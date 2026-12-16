@@ -84,3 +84,30 @@ def test_pick_and_show_path(qtbot):
     assert dock.show_path() == 2 and len(win.scene._overlay_actors) == 1
     dock.vertices.setPlainText("0 0 0")
     assert dock.show_path() == 0 and win.scene._overlay_actors == []
+
+
+def test_moving_probe(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.scene = Scene(win.session)
+    win.session.add(_mesh(), "m")
+    dock = ProbeDock(win)
+    assert dock.move_probe(0.5) is None and "Probe a path first" in dock.status.text()
+    dock.vertices.setPlainText("0 0 0\n2 0 0")
+    dock.samples.setValue(5)
+    dock.field.setCurrentText("x")
+    dock.probe()
+    assert dock.result["points"][-1] == pytest.approx([2, 0, 0])
+    mid = dock.move_probe(0.5)
+    assert mid["index"] == 2 and mid["value"] == pytest.approx(1.0)
+    assert "x = 1" in dock.status.text() and len(win.scene._overlay_actors) == 1
+    assert dock.move_probe(7)["index"] == 4
+    dock.position.setValue(500)
+    assert dock.status.text().startswith("s = 1:")
+    dock.position.setValue(0)
+    assert dock.status.text().startswith("s = 0:")

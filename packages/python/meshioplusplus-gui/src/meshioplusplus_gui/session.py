@@ -2632,6 +2632,7 @@ class Session:
                 out[i] = float((w * values[near]).sum() / w.sum())
         return dict(
             s=np.linspace(0.0, path.length, samples),
+            points=np.asarray(xs, float),
             value=out,
             distance=gap,
             length=path.length,

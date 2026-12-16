@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Path probe has a slider that moves a probe along the probed path, marks it in the viewport and reports the value there (roadmap 21.28).
 - GUI: Window → Laminate can circle the fibre direction about an axis, so it varies from cell to cell (`orientation.circumferential_reference`; roadmap 21.18).
 - GUI: Window → Path probe appends the last viewport click as a path vertex and draws the path over the model (roadmap 21.28).
 - GUI: Window → Sketch previews the solved outline in the viewport without creating a document (`Scene.show_overlay_lines`) (roadmap 21.5, 21.6).

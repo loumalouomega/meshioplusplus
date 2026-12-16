@@ -1806,7 +1806,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.28 Interactive paths and moving probes **L** {#gui-interactive-paths-and-moving-probes}
 
-- **State today.** `inspection.py` — Bent paths, circular sections and moving-mesh probes are available as helpers. The Plot panel currently exposes fixed straight segments and entity histories. `paths.py` already provides arc-length paths and moving probes, and Window → Path probe samples a scalar point field along a typed polyline with a plot and CSV export; the last click in the viewport can be appended as a path vertex and the path is drawn over the model; moving probes remain.
+- **State today.** `inspection.py` — Bent paths, circular sections and moving-mesh probes are available as helpers. The Plot panel currently exposes fixed straight segments and entity histories. `paths.py` already provides arc-length paths and moving probes, and Window → Path probe samples a scalar point field along a typed polyline with a plot and CSV export; the last click in the viewport can be appended as a path vertex and the path is drawn over the model, and a slider moves a probe along the probed path, marking it in the viewport and reading its value; probes moving through recorded time steps remain.
 - **Steps.**
   - **21.28.1** Create a path by picking vertices, following a feature edge chain, intersecting a plane or fitting a circle through three points. Edit handles in the viewport.
   - **21.28.2** Choose arc length, angle, spacing or samples per segment. Keep exact corners, expose duplicate positions and report unsupported portions of a path.
