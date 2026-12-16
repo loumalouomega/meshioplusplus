@@ -92,6 +92,9 @@ class SizeFieldDock(QDockWidget):
         self.evaluate_button = QPushButton("Evaluate on mesh")
         self.evaluate_button.clicked.connect(self.evaluate)
         layout.addWidget(self.evaluate_button)
+        self.refine_button = QPushButton("Refine cells longer than the field")
+        self.refine_button.clicked.connect(self.refine)
+        layout.addWidget(self.refine_button)
         self.show_button = QPushButton("Show sources in viewport")
         self.show_button.clicked.connect(self.show_sources)
         layout.addWidget(self.show_button)
@@ -143,6 +146,24 @@ class SizeFieldDock(QDockWidget):
                 (kind, f"{s.size:g}", f"{s.radius:g}", f"{s.growth:g}")
             ):
                 self.table.setItem(r, c, QTableWidgetItem(t))
+
+    def refine(self):
+        """Refine the cells that are longer than the field asks for."""
+        try:
+            rep = self.window.session.refine_to_size_field(
+                self.sources, self.background.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot refine: {exc}")
+            return None
+        if not rep["history"]:
+            self.status.setText("Every cell already meets the size field")
+        else:
+            self.status.setText(
+                f"Refined {rep['before']} -> {rep['after']} cell(s) in "
+                + f"{len(rep['history'])} cycle(s)"
+            )
+        return rep
 
     def evaluate(self):
         try:

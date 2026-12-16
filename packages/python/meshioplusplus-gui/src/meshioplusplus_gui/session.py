@@ -2898,6 +2898,59 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
+    def refine_to_size_field(
+        self,
+        sources,
+        background: float,
+        max_cycles: int = 3,
+        max_cells: int = 2_000_000,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Refine the cells longer than the size field asks for.
+
+        Each cycle compares a cell's mean edge length with the field at its
+        centroid and refines the larger ones (``mio.refine(cells=...)``). It
+        stops when no cell is too long, after ``max_cycles`` or before the mesh
+        would pass ``max_cells``; the whole run is one undoable edit. Returns
+        the per-cycle ``history`` of ``(cells refined, cells after)``."""
+        import meshioplusplus as mio
+
+        from . import size_field as sf
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        start = sum(len(b.data) for b in mesh.cells)
+        history = []
+        for _ in range(int(max_cycles)):
+            flat, wanted = 0, []
+            for block in mesh.cells:
+                data = np.asarray(block.data)
+                if data.ndim != 2 or data.shape[1] < 2:
+                    flat += len(data)
+                    continue
+                pts = np.asarray(mesh.points, float)
+                pts3 = np.zeros((len(pts), 3))
+                pts3[:, : pts.shape[1]] = pts
+                corners = pts3[data]
+                length = np.linalg.norm(
+                    corners - np.roll(corners, -1, axis=1), axis=2
+                ).mean(axis=1)
+                size = sf.evaluate(sources, corners.mean(axis=1), background)
+                wanted.extend((flat + np.nonzero(length > size * 1.0001)[0]).tolist())
+                flat += len(data)
+            total = sum(len(b.data) for b in mesh.cells)
+            if not wanted or total * 2 > max_cells:
+                break
+            mesh = mio.refine(mesh, cells=np.asarray(wanted, int))
+            history.append((len(wanted), sum(len(b.data) for b in mesh.cells)))
+        if history:
+            self._replace(doc, mesh, label="refine to size field")
+        return dict(
+            before=start,
+            after=sum(len(b.data) for b in mesh.cells),
+            history=history,
+        )
+
     def assign_fibre_directions(
         self,
         reference,

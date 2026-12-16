@@ -76,3 +76,36 @@ def test_sources_are_marked_in_the_viewport(qtbot):
     dock.a.setText("0 0 0")
     dock.add_source()
     assert dock.show_sources() == 3 and len(win.scene._overlay_actors) == 1
+
+
+def test_refine_to_the_size_field(qtbot):
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    s.add(_mesh(), "m")
+    near = [Source([0, 0, 0], 0.3, radius=0.5, growth=1.5)]
+    rep = s.refine_to_size_field(near, 3.0, max_cycles=2)
+    assert rep["after"] > rep["before"] == 2 and rep["history"]
+    assert len(s.documents["m"].mesh.cells[0].data) == rep["after"]
+    s.undo()
+    assert len(s.documents["m"].mesh.cells[0].data) == 2
+    # A field coarser than the mesh refines nothing and leaves no edit.
+    none = s.refine_to_size_field([Source([0, 0, 0], 9.0)], 9.0)
+    assert none["history"] == [] and none["after"] == 2
+    # The cell cap stops the loop.
+    capped = s.refine_to_size_field(near, 3.0, max_cells=3)
+    assert capped["history"] == []
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SizeFieldDock(win)
+    assert dock.refine() is None and "Cannot refine" in dock.status.text()
+    win.session.add(_mesh(), "m")
+    dock.sources.append(Source([0, 0, 0], 0.3, radius=0.5, growth=1.5))
+    dock.background.setValue(3.0)
+    assert dock.refine()["after"] > 2 and "Refined 2 ->" in dock.status.text()
+    dock.sources[:] = [Source([0, 0, 0], 99.0)]
+    dock.background.setValue(99.0)
+    assert dock.refine()["history"] == []
+    assert "already meets" in dock.status.text()

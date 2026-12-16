@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Size field gets "Refine cells longer than the field": cells whose mean edge length exceeds the field at their centroid are refined for up to three cycles within a cell budget (`Session.refine_to_size_field`).
 - GUI: Window → Acceptance can retetrahedralise the volume at a chosen cell size (`Session.remesh_volume`, undoable) and the surface remesh takes a gradation.
 - GUI: the Memory tab's benchmark reports the application's peak memory.
 - GUI: the Memory tab records benchmark times as a JSON baseline with the machine's description and compares later runs with it, marking each step slower, faster or new.
