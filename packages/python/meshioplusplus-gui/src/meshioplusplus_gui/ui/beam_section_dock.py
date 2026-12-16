@@ -40,6 +40,21 @@ def parse_dimensions(text):
     return out
 
 
+def parse_members(text):
+    """``name node_a node_b released_a released_b`` per line; a release list
+    is comma separated DOF names or ``-`` for none."""
+    out = {}
+    for n, line in enumerate(text.splitlines(), 1):
+        w = line.split()
+        if not w or w[0].startswith("#"):
+            continue
+        if len(w) != 5:
+            raise ValueError(f"line {n}: expected name a b released_a released_b")
+        rel = [set() if x == "-" else set(x.split(",")) for x in w[3:]]
+        out[w[0]] = (int(w[1]), int(w[2]), rel[0], rel[1])
+    return out
+
+
 class _Outline(QWidget):
     def __init__(self):
         super().__init__()
@@ -104,6 +119,14 @@ class BeamSectionDock(QDockWidget):
         layout.addWidget(self.button)
         self.outline = _Outline()
         layout.addWidget(self.outline)
+        layout.addWidget(QLabel("Releases: name node_a node_b released_a released_b"))
+        self.members = QPlainTextEdit("m1 1 2 - rz\nm2 2 3 rz -")
+        self.members.setMaximumHeight(60)
+        self.members.setAccessibleName("Members with releases")
+        layout.addWidget(self.members)
+        self.release_button = QPushButton("Check the releases")
+        self.release_button.clicked.connect(self.check_releases)
+        layout.addWidget(self.release_button)
         self.report = QLabel("")
         self.report.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.report.setWordWrap(True)
@@ -140,3 +163,16 @@ class BeamSectionDock(QDockWidget):
             f"{r['principal_angle']:.2f} deg"
         )
         return r
+
+    def check_releases(self):
+        try:
+            rows = beam_sections.check_releases(
+                parse_members(self.members.toPlainText())
+            )
+        except ValueError as exc:
+            self.report.setText(f"Cannot check: {exc}")
+            return None
+        self.report.setText(
+            "\n".join(f"{who}: {why}" for who, why in rows) or "No mechanism found"
+        )
+        return rows

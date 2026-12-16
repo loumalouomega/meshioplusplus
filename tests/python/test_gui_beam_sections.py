@@ -146,3 +146,23 @@ def test_release_checks_find_mechanisms():
 
 
 DOFS_ALL = bs.DOFS
+
+
+def test_beam_dock_checks_releases():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    host = QMainWindow()
+    dock = BeamSectionDock(host)
+    rows = dock.check_releases()
+    assert rows == [(2, "every member releases rz: hinge mechanism")]
+    assert "hinge mechanism" in dock.report.text()
+    dock.members.setPlainText("m1 1 2 - qq")
+    assert dock.check_releases() is None and "Cannot check" in dock.report.text()
+    dock.members.setPlainText("bad line")
+    assert dock.check_releases() is None
