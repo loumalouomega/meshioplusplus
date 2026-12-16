@@ -177,3 +177,40 @@ def test_dock_nearest_option(qtbot):
     assert dock.extract() is None and "matching points" in dock.status.text()
     dock.nearest.setChecked(True)
     assert dock.extract() is not None
+    dock.nearest.setChecked(False)
+    dock.to_surface.setChecked(True)
+    res = dock.extract()
+    assert res is not None and res["minimum"] >= 0.0
+
+
+def test_closest_point_on_a_surface_beats_the_closest_node():
+    from meshioplusplus_gui.idealisation import closest_on_triangles
+
+    tri = np.array([[[0, 0, 0], [10, 0, 0], [0, 10, 0.0]]])
+    pts = np.array([[2, 2, 1], [-1, -1, 0], [12, 0, 0], [5, 6, 3.0]])
+    near, dist = closest_on_triangles(pts, tri)
+    assert near[0].tolist() == pytest.approx([2, 2, 0]) and dist[0] == pytest.approx(1)
+    assert near[1].tolist() == pytest.approx([0, 0, 0])  # a vertex
+    assert near[2].tolist() == pytest.approx([10, 0, 0])
+    assert near[3].tolist() == pytest.approx([4.5, 5.5, 0])  # the hypotenuse
+    with pytest.raises(ValueError):
+        closest_on_triangles(pts, np.zeros((0, 3, 3)))
+
+
+def test_midsurface_thickness_to_the_other_surface():
+    big = mio.Mesh(
+        np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0.0]]),
+        [("triangle", np.array([[0, 1, 2]]))],
+    )
+    small = mio.Mesh(
+        np.array([[2, 2, 1], [3, 2, 1], [2, 3, 1.0]]),
+        [("triangle", np.array([[0, 1, 2]]))],
+    )
+    s = Session()
+    s.add(small, "top")
+    s.add(big, "bottom")
+    by_node = s.extract_midsurface("top", "bottom", name="n", nearest=True)
+    by_surface = s.extract_midsurface("top", "bottom", name="s", surface=True)
+    assert by_surface["minimum"] == pytest.approx(1.0)
+    assert by_surface["maximum"] == pytest.approx(1.0)
+    assert by_node["mean"] > 2.0  # the nearest node is a corner far away

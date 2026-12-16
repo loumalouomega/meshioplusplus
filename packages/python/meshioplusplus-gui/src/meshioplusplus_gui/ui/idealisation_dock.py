@@ -68,6 +68,10 @@ class IdealisationDock(QDockWidget):
             "Faces do not match: pair each top node with the nearest bottom node"
         )
         layout.addWidget(self.nearest)
+        self.to_surface = QCheckBox(
+            "Measure to the other face's surface, not to its nodes"
+        )
+        layout.addWidget(self.to_surface)
         self.refresh_button = QPushButton("Refresh documents")
         self.refresh_button.clicked.connect(self.refresh)
         self.mid_button = QPushButton("Extract midsurface")
@@ -101,6 +105,7 @@ class IdealisationDock(QDockWidget):
                 self.top.currentText(),
                 self.bottom.currentText(),
                 nearest=self.nearest.isChecked(),
+                surface=self.to_surface.isChecked(),
             )
         except Exception as exc:
             self.status.setText(f"Cannot extract: {exc}")

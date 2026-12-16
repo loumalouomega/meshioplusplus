@@ -3281,7 +3281,12 @@ class Session:
         return dict(merged=merged, dropped_cells=dropped, nodes=len(keep))
 
     def extract_midsurface(
-        self, top: str, bottom: str, name: str = "midsurface", nearest: bool = False
+        self,
+        top: str,
+        bottom: str,
+        name: str = "midsurface",
+        nearest: bool = False,
+        surface: bool = False,
     ) -> dict:
         """Midsurface of two matched faces (same node count and connectivity).
 
@@ -3289,14 +3294,34 @@ class Session:
         the local thickness as point data ``thickness``. With ``nearest`` the
         bottom face may differ in nodes and connectivity: each top node is
         paired with the closest bottom node (the thickness is then a distance
-        to the other face's nodes, not to its surface)."""
+        to the other face's nodes, not to its surface). With ``surface`` the
+        partner of each top node is the closest point on the bottom face's
+        triangles (quads are split), so the thickness is the true distance to
+        the other surface; it needs triangle or quad cells on the bottom."""
         import copy
 
         from .idealisation import midsurface
 
         a, b = self._require(top).mesh, self._require(bottom).mesh
         pa, pb = np.asarray(a.points, float), np.asarray(b.points, float)
-        if nearest:
+        if surface:
+            from .idealisation import closest_on_triangles
+
+            if pa.shape[1] != 3 or pb.shape[1] != 3:
+                raise ValueError("surface pairing needs 3-D points")
+            tris = []
+            for block in b.cells:
+                data = np.asarray(block.data, dtype=np.int64)
+                if block.type == "triangle":
+                    tris.extend(pb[data])
+                elif block.type == "quad":
+                    tris.extend(pb[data[:, [0, 1, 2]]])
+                    tris.extend(pb[data[:, [0, 2, 3]]])
+            if not tris:
+                raise ValueError("the bottom face needs triangle or quad cells")
+            pb, _ = closest_on_triangles(pa, np.array(tris))
+            nearest = True
+        elif nearest:
             if pa.shape[1] != pb.shape[1] or not len(pb):
                 raise ValueError("faces need points of the same dimension")
             pb = pb[
