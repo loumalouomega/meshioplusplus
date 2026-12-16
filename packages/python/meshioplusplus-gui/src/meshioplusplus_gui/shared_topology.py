@@ -273,3 +273,20 @@ def cavity_shells(points, triangles, seeds):
                 found.append((k, float(np.prod(np.ptp(box, axis=0) + 1e-12))))
         out.append(sorted(found, key=lambda e: -e[1]))
     return out
+
+
+def nested_shells(points, triangles):
+    """``(inner, outer)`` label pairs: shell ``inner`` lies inside shell
+    ``outer`` (one of its nodes is inside the other closed shell)."""
+    p = np.asarray(points, float)
+    tri = np.asarray(triangles, int).reshape(-1, 3)
+    labels = shell_components(tri)
+    n = int(labels.max()) + 1 if len(labels) else 0
+    subs = [tri[labels == k] for k in range(n)]
+    pairs = []
+    for i in range(n):
+        probe = p[int(subs[i][0][0])]
+        for j in range(n):
+            if i != j and point_in_shell(p, subs[j], probe):
+                pairs.append((i, j))
+    return pairs

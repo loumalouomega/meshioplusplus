@@ -230,6 +230,7 @@ class TopologyDock(QDockWidget):
             f"{kept} of {len(seeds)} seed(s) lie inside a closed shell; "
             + f"{len(set(k for k in res['kept'] if k is not None))} of "
             + f"{res['shells']} shell(s) kept"
+            + (f"; {len(res['voids'])} trapped void(s)" if res["voids"] else "")
         )
         scene = getattr(self.window, "scene", None)
         if scene is not None and res["edges"]:

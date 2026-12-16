@@ -313,3 +313,15 @@ def test_cavity_preview_keeps_innermost_shell(qtbot):
     dock.seeds.setPlainText("0.5 0.5 0.5\n0.1 0.1 0.1")
     out = dock.preview_cavities()
     assert out["kept"][0] is not None and "2 of 2 seed(s)" in dock.status.text()
+
+
+def test_trapped_void_is_reported():
+    outer = _box_faces(0.0)
+    inner = mio.Mesh(outer.points * 0.2 + 0.4, outer.cells)
+    s = Session()
+    s.add(outer, "outer")
+    s.add(inner, "inner")
+    res = s.preview_cavities([[0.1, 0.1, 0.1]])
+    assert len(res["nested"]) == 1 and len(res["voids"]) == 1
+    reached = s.preview_cavities([[0.5, 0.5, 0.5]])
+    assert reached["voids"] == [] and reached["nested"] == res["nested"]

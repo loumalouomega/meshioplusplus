@@ -3082,7 +3082,8 @@ class Session:
 
         Returns ``shells`` (shell count), ``kept`` (per seed the label of its
         innermost shell, ``None`` outside everything), ``enclosing`` (every
-        shell around it) and ``edges``/``points`` to draw the kept shells."""
+        shell around it), ``voids`` (shells inside another that no seed
+        reaches: trapped) and ``edges``/``points`` to draw the kept shells."""
         from . import shared_topology as st
 
         names = sorted(documents or self.documents)
@@ -3110,6 +3111,10 @@ class Session:
         labels = st.shell_components(tris)
         found = st.cavity_shells(pts3, tris, seeds)
         kept = [f[-1][0] if f else None for f in found]
+        nested = st.nested_shells(pts3, tris)
+        reached = {e[0] for f in found for e in f}
+        # A shell inside another that no seed reaches is a trapped void.
+        voids = sorted({i for i, _ in nested if i not in reached})
         keep = sorted({k for k in kept if k is not None})
         edges = set()
         for k in keep:
@@ -3120,6 +3125,8 @@ class Session:
         index = {n: k for k, n in enumerate(used)}
         return dict(
             shells=int(labels.max()) + 1,
+            nested=[list(e) for e in nested],
+            voids=voids,
             kept=kept,
             enclosing=[[e[0] for e in f] for f in found],
             points=pts3[used].tolist(),
