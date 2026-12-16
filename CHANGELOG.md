@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop derived fields](doc/gui.md#remaining-workflow-building-blocks).** Window → Derived fields defines point-data fields from arithmetic expressions over other fields (`sqrt`, `abs`, `exp`, `log`, `sin`, `cos`, `maximum`, `minimum`), rejects circular definitions, marks fields stale when the mesh changes and recomputes them in dependency order; a field that cannot be computed is reported while independent ones still are.
 - **[Desktop parameter study](doc/gui.md#remaining-workflow-building-blocks).** Window → Study builds a seeded Latin hypercube or factorial plan from `name low high` lines, exports it as CSV and, given the response of each run (blank for a failed one), reports the mean, spread, failed runs, the fit quality and each parameter's standardised influence.
 - **[Desktop solver log](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver log parses a solver log into errors, warnings and notes with the elements, nodes and materials each mentions, filters by level and selects the mentioned elements in the active document (numbering from 0 or 1, out-of-range numbers reported).
 - **[Desktop material curve editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Material curve takes a stress-strain table (pasted or from a file), names unusable curves and the offending line, and plots the fitted bilinear law with its modulus, offset yield stress and hardening slope.

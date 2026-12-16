@@ -1784,7 +1784,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.26 Field expressions and derived data dependencies **L** {#gui-field-expressions-and-derived-data-dependencies}
 
-- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from. `field_graph.py` already tracks derived-field dependencies and stale sets; the expression editor integration remains. The Tools dock already exposes a calculator for it.
+- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from. `field_graph.py` already tracks derived-field dependencies and stale sets, and Window → Derived fields defines point fields from safe array expressions (`sqrt(ux**2 + uy**2)`), shows which are stale and why, and recomputes them as one undoable edit; sample provenance and cell fields remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.26.1** Build an expression editor with field completion, tensor component hints, dimensional checks and a preview for the picked entity.
   - **21.26.2** Display the association and frame of each operand. Require an explicit projection or averaging rule when mixing nodes, cells and integration points.

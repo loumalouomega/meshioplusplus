@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Derived fields defines a point-data field from an expression over existing fields. Expressions allow arithmetic, `**` and the functions `sqrt abs exp log sin cos maximum minimum`; nothing else is evaluated. Definitions that would depend on themselves are refused. Any mesh edit marks the derived fields stale; Recompute writes them in dependency order as a single undoable edit, and skips only the fields that read one that failed.
+
 Window → Study takes `name low high` lines and generates either a Latin hypercube (one sample per stratum of every parameter, reproducible from the seed) or a full factorial (capped at 100000 runs). Export plan CSV writes `run,<parameters>`. After running the cases elsewhere, paste one response per line (a blank line marks a failed run); the dock reports the summary, the failed count, R² of the linear fit and the standardised sensitivity of each parameter, ranked.
 
 Window → Solver log reads a log from a file or the text box. A line containing error, warning or note becomes a diagnostic; element, node and material references in it are listed. Select mentioned elements turns the shown diagnostics' element numbers into cells of the active document (the checkbox says whether the solver counts from 1) and tells you how many numbers fall outside the mesh.
