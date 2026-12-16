@@ -433,3 +433,35 @@ def test_dock_element_probe(qtbot):
     res = dock.probe_history()
     assert res["value"].tolist() == pytest.approx([3.0, 6.0, 9.0])
     assert "in element 0" in dock.status.text()
+
+
+def test_circle_through_three_points(qtbot):
+    from meshioplusplus_gui.paths import circle_through
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts, centre, r = circle_through([1, 0, 0], [0, 1, 0], [-1, 0, 0], 9)
+    assert centre.tolist() == pytest.approx([0, 0, 0]) and r == pytest.approx(1.0)
+    assert np.linalg.norm(pts, axis=1) == pytest.approx(1.0)
+    assert pts[0].tolist() == pytest.approx([1, 0, 0])
+    assert pts[-1].tolist() == pytest.approx([-1, 0, 0])
+    assert pts[4].tolist() == pytest.approx([0, 1, 0], abs=1e-12)  # passes b
+    # The other way round: b below, so the arc goes through y = -1.
+    low, _, _ = circle_through([1, 0, 0], [0, -1, 0], [-1, 0, 0], 9)
+    assert low[4].tolist() == pytest.approx([0, -1, 0], abs=1e-12)
+    full, c3, r3 = circle_through([2, 0, 5], [0, 2, 5], [-2, 0, 5], 5, full=True)
+    assert c3.tolist() == pytest.approx([0, 0, 5]) and r3 == pytest.approx(2.0)
+    assert full[-1].tolist() == pytest.approx(full[0].tolist(), abs=1e-9)
+    with pytest.raises(ValueError):
+        circle_through([0, 0, 0], [1, 0, 0], [2, 0, 0])
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = ProbeDock(win)
+    dock.vertices.setPlainText("1 0 0\n0 1 0")
+    assert dock.fit_circle() is None and "three vertices" in dock.status.text()
+    dock.vertices.setPlainText("1 0 0\n0 1 0\n-1 0 0")
+    dock.samples.setValue(9)
+    out = dock.fit_circle()
+    assert out["radius"] == pytest.approx(1.0)
+    assert len(dock._vertices()) == 9 and "radius 1" in dock.status.text()

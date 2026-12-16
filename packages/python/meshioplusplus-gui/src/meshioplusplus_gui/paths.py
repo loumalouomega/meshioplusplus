@@ -209,3 +209,37 @@ def locate_in_simplices(points, cells, x, tolerance=1e-9):
         return None
     i = int(hits[0])
     return i, bary[i]
+
+
+def circle_through(a, b, c, n=32, full=False):
+    """Points on the circle through three points.
+
+    By default the arc runs from ``a`` through ``b`` to ``c`` (so ``b`` lies
+    on it); ``full`` returns the whole closed circle starting at ``a``. Returns
+    ``(points, centre, radius)``. Collinear points raise ``ValueError``."""
+    a, b, c = (np.asarray(v, float) for v in (a, b, c))
+    ab, ac = b - a, c - a
+    normal = np.cross(ab, ac)
+    area2 = float(normal @ normal)
+    if area2 < 1e-24 * max(float(ab @ ab), float(ac @ ac), 1.0) ** 2:
+        raise ValueError("the three points are collinear")
+    centre = a + (
+        np.cross(normal, ab) * float(ac @ ac) + np.cross(ac, normal) * float(ab @ ab)
+    ) / (2.0 * area2)
+    radius = float(np.linalg.norm(a - centre))
+    u = (a - centre) / radius
+    w = np.cross(normal / np.sqrt(area2), u)
+
+    def angle(p):
+        d = p - centre
+        return float(np.arctan2(d @ w, d @ u)) % (2 * np.pi)
+
+    if full:
+        sweep = 2 * np.pi
+    else:
+        tb, tc = angle(b), angle(c)
+        # Go the way that meets b before c.
+        sweep = tc if tb < tc else tc - 2 * np.pi
+    t = np.linspace(0.0, sweep, int(n))
+    pts = centre + radius * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * w)
+    return pts, centre, radius

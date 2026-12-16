@@ -68,10 +68,17 @@ class ProbeDock(QDockWidget):
         self.probe_button.clicked.connect(self.probe)
         self.pick_button = QPushButton("Append the last picked point")
         self.pick_button.clicked.connect(self.append_picked)
+        self.circle_button = QPushButton(
+            "Replace the vertices by a circle through the first three"
+        )
+        self.circle_button.clicked.connect(self.fit_circle)
+        self.circle_full = QCheckBox("Closed circle")
         self.show_button = QPushButton("Show path in viewport")
         self.show_button.clicked.connect(self.show_path)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.pick_button)
+        layout.addWidget(self.circle_full)
+        layout.addWidget(self.circle_button)
         layout.addWidget(self.show_button)
         layout.addWidget(self.probe_button)
         layout.addWidget(QLabel("Move the probe along the path"))
@@ -173,6 +180,35 @@ class ProbeDock(QDockWidget):
         self.vertices.setPlainText(f"{text}\n{row}" if text else row)
         self.status.setText(f"Added vertex {row}")
         return list(pos)
+
+    def fit_circle(self):
+        """Replace the vertex list by points on the circle through its first
+        three vertices (an arc through the middle one, or the closed circle)."""
+        from ..paths import circle_through
+
+        try:
+            rows = self._vertices()
+            if len(rows) < 3:
+                raise ValueError("a circle needs three vertices")
+            pts, centre, radius = circle_through(
+                rows[0],
+                rows[1],
+                rows[2],
+                self.samples.value(),
+                self.circle_full.isChecked(),
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot fit a circle: {exc}")
+            return None
+        self.vertices.setPlainText(
+            "\n".join(" ".join(f"{float(c):.9g}" for c in p) for p in pts)
+        )
+        self.status.setText(
+            f"Circle of radius {radius:.6g} about "
+            f"({centre[0]:.4g}, {centre[1]:.4g}, {centre[2]:.4g}); "
+            f"{len(pts)} vertices"
+        )
+        return dict(points=pts, centre=centre, radius=radius)
 
     def show_path(self):
         """Draw the path over the model; an empty path clears it."""
