@@ -319,3 +319,62 @@ def arrow_marks(points, cells, spacing, size=None):
             segs.extend([[base, base + 1], [base + 2, base + 1]])
             tips.append(tip)
     return np.array(verts).reshape(-1, 3), segs, np.array(tips).reshape(-1, 3)
+
+
+def ribbon_mesh(points, cells, width, hint=None):
+    """Flat ribbons along traced lines, as triangles.
+
+    Each polyline (see :func:`split_lines`) becomes a strip ``width`` wide.
+    The strip's side direction is carried along the line without twisting
+    (parallel transport) from a start perpendicular to the first segment, or,
+    where ``hint`` (one vector per point, for example the vorticity) is given,
+    follows its part perpendicular to the line, so the ribbon turns with the
+    flow's rotation. Returns ``(vertices, triangles, source)``: the strip
+    corners, ``(k, 3)`` triangle indices and, per vertex, the index of the line
+    point it was made from (to carry point data over)."""
+    if not width > 0:
+        raise ValueError("the ribbon width must be positive")
+    pts = np.asarray(points, float)
+    hints = None if hint is None else np.asarray(hint, float)
+    if hints is not None and hints.shape != pts.shape:
+        raise ValueError("give one hint vector per point")
+    verts, tris, source = [], [], []
+    for line in split_lines(cells):
+        xs = pts[line]
+        tang = np.gradient(xs, axis=0) if len(xs) > 2 else np.diff(xs, axis=0)
+        if len(xs) == 2:
+            tang = np.vstack([tang[0], tang[0]])
+        norm = np.linalg.norm(tang, axis=1)
+        if np.any(norm == 0):
+            continue
+        tang = tang / norm[:, None]
+        ref = (
+            np.array([0.0, 0.0, 1.0])
+            if abs(tang[0, 2]) < 0.9
+            else np.array([1.0, 0.0, 0.0])
+        )
+        side = np.cross(tang[0], ref)
+        side /= np.linalg.norm(side)
+        sides = []
+        for i, t in enumerate(tang):
+            if i:  # parallel transport: drop the part along the new tangent
+                side = side - np.dot(side, t) * t
+                if np.linalg.norm(side) < 1e-12:
+                    side = np.cross(t, ref)
+            if hints is not None:
+                h = hints[line[i]]
+                h = h - np.dot(h, t) * t
+                if np.linalg.norm(h) > 1e-12:
+                    side = np.cross(t, h)
+            side = side / np.linalg.norm(side)
+            sides.append(side)
+        base = len(verts)
+        for i, p in enumerate(line):
+            verts.append(xs[i] - 0.5 * width * sides[i])
+            verts.append(xs[i] + 0.5 * width * sides[i])
+            source.extend([p, p])
+        for i in range(len(line) - 1):
+            a = base + 2 * i
+            tris.append([a, a + 1, a + 2])
+            tris.append([a + 1, a + 3, a + 2])
+    return np.array(verts).reshape(-1, 3), np.array(tris, int).reshape(-1, 3), source

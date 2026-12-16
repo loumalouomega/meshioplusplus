@@ -125,6 +125,8 @@ class StreamlineDock(QDockWidget):
         self.tube_radius.setRange(1e-9, 1e9)
         self.tube_radius.setValue(0.03)
         self.tube_radius.setAccessibleName("Tube radius")
+        self.ribbon_button = QPushButton("Add the lines as flat ribbons")
+        self.ribbon_button.clicked.connect(self.make_ribbons)
         self.tube_button = QPushButton("Show the lines as coloured tubes")
         self.tube_button.clicked.connect(self.show_tubes)
         self.vortex_method = QComboBox()
@@ -161,6 +163,7 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.tube_colour)
         layout.addWidget(self.tube_radius)
         layout.addWidget(self.tube_button)
+        layout.addWidget(self.ribbon_button)
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
         layout.addWidget(self.streak_button)
@@ -290,6 +293,34 @@ class StreamlineDock(QDockWidget):
             f"{len(tips)} arrow(s) every {self.arrow_spacing.value():g}"
         )
         return len(tips)
+
+    def make_ribbons(self):
+        """Add the last traced lines as a triangle-strip document of ribbons
+        (as wide as the tube diameter) that carries the lines' point data."""
+        import meshioplusplus as mio
+
+        from ..streamlines import ribbon_mesh
+
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None:
+            self.status.setText("Trace some lines first")
+            return None
+        try:
+            verts, tris, src = ribbon_mesh(
+                doc.mesh.points, doc.mesh.cells[0].data, 2 * self.tube_radius.value()
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot make ribbons: {exc}")
+            return None
+        if not len(tris):
+            self.status.setText("No line is long enough for a ribbon")
+            return None
+        data = {k: np.asarray(v)[src] for k, v in doc.mesh.point_data.items()}
+        added = self.window.session.add(
+            mio.Mesh(verts, [("triangle", tris)], point_data=data), "ribbons"
+        )
+        self.status.setText(f"Added {len(tris)} ribbon triangle(s) as {added.name}")
+        return len(tris)
 
     def show_tubes(self):
         """Draw the last traced lines as tubes coloured by speed, residence

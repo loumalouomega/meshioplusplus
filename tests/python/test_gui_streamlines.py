@@ -488,3 +488,46 @@ def test_arrows_at_physical_distances(qtbot):
     assert len(win.scene._overlay_actors) == 1
     dock.arrow_spacing.setValue(1000.0)
     assert dock.show_arrows() == 0 and "shorter than" in dock.status.text()
+
+
+def test_ribbon_mesh_is_flat_and_follows_the_hint():
+    from meshioplusplus_gui.streamlines import ribbon_mesh
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0.0]])
+    cells = [[0, 1], [1, 2], [2, 3]]
+    verts, tris, src = ribbon_mesh(pts, cells, 0.4)
+    assert len(verts) == 8 and len(tris) == 6 and src[:2] == [0, 0]
+    # Each pair of corners is 0.4 apart and square to the line.
+    gap = verts[1::2] - verts[::2]
+    assert np.linalg.norm(gap, axis=1) == pytest.approx(0.4)
+    assert abs(gap[0] @ np.array([1.0, 0, 0])) < 1e-9
+    # A hint along z keeps the strip's side perpendicular to it (in the xy plane).
+    hint = np.tile([0.0, 0.0, 1.0], (4, 1))
+    _, _, _ = ribbon_mesh(pts, cells, 0.4, hint=hint)
+    v2, _, _ = ribbon_mesh(pts, cells, 0.4, hint=hint)
+    assert np.allclose((v2[1::2] - v2[::2])[:, 2], 0.0)
+    with pytest.raises(ValueError):
+        ribbon_mesh(pts, cells, 0.0)
+    with pytest.raises(ValueError):
+        ribbon_mesh(pts, cells, 1.0, hint=hint[:2])
+    assert len(ribbon_mesh(pts, [], 1.0)[1]) == 0
+
+
+def test_dock_adds_ribbons(qtbot):
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series_session()
+    dock = StreamlineDock(win)
+    assert dock.make_ribbons() is None and "Trace some lines" in dock.status.text()
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.count.setValue(2)
+    dock.step.setValue(0.25)
+    dock.trace_pathlines()
+    n = dock.make_ribbons()
+    assert n > 0 and "ribbon triangle" in dock.status.text()
+    doc = win.session.documents["ribbons"]
+    assert len(doc.mesh.cells[0].data) == n and "time" in doc.mesh.point_data
