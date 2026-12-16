@@ -531,3 +531,41 @@ def test_dock_adds_ribbons(qtbot):
     assert n > 0 and "ribbon triangle" in dock.status.text()
     doc = win.session.documents["ribbons"]
     assert len(doc.mesh.cells[0].data) == n and "time" in doc.mesh.point_data
+
+
+def test_clip_seeds_to_a_box_or_a_region(qtbot):
+    from meshioplusplus_gui.streamlines import clip_seeds_to_box, clip_seeds_to_region
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    seeds = np.array([[0.5, 0.5, 0], [3, 3, 0], [0, 0, 0.0]])
+    kept, mask = clip_seeds_to_box(seeds, [1, 1, 1], [-1, -1, -1])
+    assert mask.tolist() == [True, False, True] and len(kept) == 2
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 9, 9], [9, 8, 9], [8, 9, 9.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("triangle", np.array([[0, 1, 2], [3, 4, 5]]))],
+        cell_sets={"Near": [np.array([0])]},
+    )
+    _, mask = clip_seeds_to_region(
+        np.array([[0.2, 0.2, 0], [9, 9, 9.0]]), mesh, "Near", within=1.0
+    )
+    assert mask.tolist() == [True, False]
+    with pytest.raises(ValueError):
+        clip_seeds_to_region(seeds, mesh, "Nope")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mesh, "m")
+    dock = StreamlineDock(win)
+    dock.start.setText("-1 0 0")
+    dock.end.setText("10 0 0")
+    dock.count.setValue(12)
+    assert len(dock.seed_points()) == 12
+    dock.clip_to.setText("box 0 -1 -1 5 1 1")
+    assert 0 < len(dock.seed_points()) < 12
+    dock.clip_to.setText("box 1 2")
+    with pytest.raises(ValueError):
+        dock.seed_points()
+    dock.clip_to.setText("Near")
+    assert len(dock.seed_points()) < 12

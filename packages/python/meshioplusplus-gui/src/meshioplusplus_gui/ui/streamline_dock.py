@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 from ..streamlines import (
     arrow_marks,
     clip_seeds,
+    clip_seeds_to_box,
+    clip_seeds_to_region,
     exit_patches,
     group_trajectories,
     patch_centres,
@@ -107,6 +109,10 @@ class StreamlineDock(QDockWidget):
         form.addRow("Seed shape", self.shape)
         self.clip = QCheckBox("Keep only seeds near the mesh")
         form.addRow("", self.clip)
+        self.clip_to = QLineEdit()
+        self.clip_to.setAccessibleName("Clip seeds to")
+        self.clip_to.setPlaceholderText("region name, or box x0 y0 z0 x1 y1 z1")
+        form.addRow("Clip seeds to", self.clip_to)
         self.ring_radius = QDoubleSpinBox()
         self.ring_radius.setRange(1e-9, 1e9)
         self.ring_radius.setDecimals(6)
@@ -373,19 +379,29 @@ class StreamlineDock(QDockWidget):
         shape = self.shape.currentText()
         n = self.count.value()
         if shape == "ring":
-            return seeds_on_ring(a, np.subtract(b, a), self.ring_radius.value(), n)
-        if shape == "patch":
+            pts = seeds_on_ring(a, np.subtract(b, a), self.ring_radius.value(), n)
+        elif shape == "patch":
             pts = seeds_on_patch(a, b, n)
         elif shape == "grid":
             pts = seeds_in_grid(a, b, n)
         else:
-            return seeds_on_line(a, b, n)
-        if self.clip.isChecked():
-            doc = self.window.session.document()
-            if doc is not None:
-                pts, _ = clip_seeds(pts, doc.mesh.points)
-            if not len(pts):
-                raise ValueError("every seed was clipped away from the mesh")
+            pts = seeds_on_line(a, b, n)
+        pts = np.asarray(pts, float).reshape(-1, 3)
+        doc = self.window.session.document()
+        if self.clip.isChecked() and doc is not None:
+            pts, _ = clip_seeds(pts, doc.mesh.points)
+        spec = self.clip_to.text().strip()
+        if spec and doc is not None:
+            words = spec.split()
+            if words[0] == "box":
+                if len(words) != 7:
+                    raise ValueError("box needs six numbers: x0 y0 z0 x1 y1 z1")
+                nums = [float(w) for w in words[1:]]
+                pts, _ = clip_seeds_to_box(pts, nums[:3], nums[3:])
+            else:
+                pts, _ = clip_seeds_to_region(pts, doc.mesh, spec)
+        if not len(pts):
+            raise ValueError("every seed was clipped away")
         return pts
 
     def use_picked(self, edit):

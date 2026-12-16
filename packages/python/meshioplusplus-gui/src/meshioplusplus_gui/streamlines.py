@@ -281,6 +281,38 @@ def clip_seeds(seeds, points, within=None):
     return seeds[keep], keep
 
 
+def clip_seeds_to_box(seeds, lo, hi):
+    """Keep the seeds inside the box ``lo`` to ``hi`` (corners in any order).
+
+    Returns the kept seeds and a boolean mask over the input."""
+    seeds = np.asarray(seeds, float).reshape(-1, 3)
+    a, c = np.asarray(lo, float), np.asarray(hi, float)
+    low, high = np.minimum(a, c), np.maximum(a, c)
+    keep = np.all((seeds >= low) & (seeds <= high), axis=1)
+    return seeds[keep], keep
+
+
+def clip_seeds_to_region(seeds, mesh, region, within=None):
+    """Keep the seeds within ``within`` of a node of the named region.
+
+    ``within`` defaults to the typical node spacing of the region's nodes (as
+    in :func:`clip_seeds`). Raises ``ValueError`` for a region with no cells.
+    Returns the kept seeds and a boolean mask over the input."""
+    from .layers import _region_cell_indices
+
+    ids = {int(c) for c in _region_cell_indices(mesh, region)}
+    if not ids:
+        raise ValueError(f"region {region!r} has no cells")
+    nodes, offset = set(), 0
+    for block in mesh.cells:
+        for k, row in enumerate(np.asarray(block.data, dtype=np.int64)):
+            if offset + k in ids:
+                nodes.update(int(v) for v in row)
+        offset += len(block)
+    pts = np.asarray(mesh.points, float)[sorted(nodes)]
+    return clip_seeds(seeds, pts, within)
+
+
 def arrow_marks(points, cells, spacing, size=None):
     """Arrowheads at equal arc-length steps along traced lines.
 
