@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: a test now cuts a project save at the final rename while branch meshes are stored and checks the last complete save still opens with its other branch switchable (roadmap 21.4).
 - GUI: a saved project writes the meshes of the other branches' checkpoints under `branch_assets/`, so switching to a branch works after reopening; an asset whose SHA-256 differs is left out and its document is reported missing (roadmap 21.4).
 - GUI: the Beam section dock takes the frame chain from the active model's line cells, ordered along one open path, and says why a branched, looped or split model is not a chain (roadmap 21.19).
 - GUI: the Load functions dock takes output intervals (`name start end every`) beside stages and motions, lists the times each produces and flags an interval that is not positive or lies outside the stages (roadmap 21.20).

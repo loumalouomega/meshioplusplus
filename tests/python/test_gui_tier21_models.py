@@ -1013,3 +1013,54 @@ def test_other_branches_meshes_are_stored_with_the_project(tmp_path):
     u = Session()
     pj.load_project(u, root)
     assert u.switch_branch("main")["missing"] == ["part"]
+
+
+def test_an_interrupted_save_with_branch_assets_keeps_the_last_save_openable(
+    tmp_path, monkeypatch
+):
+    import copy
+    import os
+
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
+
+    root = tmp_path / "proj"
+    s = Session()
+    s.add(
+        mio.Mesh(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+            [("triangle", np.array([[0, 1, 2]]))],
+        ),
+        "part",
+    )
+    s.fork_branch("alt")
+    m = copy.deepcopy(s.documents["part"].mesh)
+    m.points = m.points * 2
+    s._replace(s.documents["part"], m, label="edit")
+    s.commit_checkpoint()
+    pj.save_project(s, root, title="good", _record=False)
+    manifest = root / "project.mioproj.json"
+    good = manifest.read_text()
+    # a third version is made, then the save is cut at the final rename
+    m3 = copy.deepcopy(s.documents["part"].mesh)
+    m3.points = m3.points + 1
+    s._replace(s.documents["part"], m3, label="more")
+    s.commit_checkpoint()
+    real_replace = os.replace
+
+    def cut(src, dst, *a, **k):
+        if str(dst).endswith(".mioproj.json"):
+            raise OSError("power lost")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(pj.os, "replace", cut)
+    with pytest.raises(OSError, match="power lost"):
+        pj.save_project(s, root, title="half written", _record=False)
+    monkeypatch.undo()
+    assert manifest.read_text() == good
+    t = Session()
+    pj.load_project(t, root)
+    assert t.switch_branch("main")["missing"] == []  # its asset is still intact
+    assert np.allclose(t.documents["part"].mesh.points[1], [1, 0, 0])
