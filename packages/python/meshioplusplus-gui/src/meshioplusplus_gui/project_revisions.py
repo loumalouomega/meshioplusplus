@@ -218,3 +218,48 @@ def directory_substitution(issues, old_dir, new_dir):
         else:
             absent.append(issue.asset_id)
     return found, absent
+
+
+def preview_migration(manifest_path):
+    """What opening a project would do to its manifest, without changing the
+    file. Returns ``dict(version, supported, status, added, readable)``:
+    ``status`` is ``current``, ``upgrade`` (an older manifest gains the keys
+    in ``added`` when opened) or ``newer`` (written by a later version, which
+    this one must not rewrite: open it read-only and save a recovered copy
+    under another name). Raises ``ValueError`` for a manifest that is not
+    valid JSON."""
+    from pathlib import Path
+
+    from .project import SCHEMA_VERSION, migrate_manifest
+
+    path = Path(manifest_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path.name} is not valid JSON: {exc}") from None
+    version = int(data.get("schema_version", 0))
+    out = dict(version=version, supported=SCHEMA_VERSION, added=[], readable=True)
+    if version > SCHEMA_VERSION:
+        out.update(status="newer", readable=False)
+        return out
+    migrated = migrate_manifest(data)
+    out["added"] = sorted(set(migrated) - set(data))
+    out["status"] = "upgrade" if version < SCHEMA_VERSION or out["added"] else "current"
+    return out
+
+
+def recovered_copy_path(manifest_path):
+    """Name for the save-as copy of a project that must not be overwritten:
+    ``<name>.recovered.mioproj.json`` beside it, numbered if it exists."""
+    from pathlib import Path
+
+    p = Path(manifest_path)
+    base = (
+        p.name[: -len(".mioproj.json")] if p.name.endswith(".mioproj.json") else p.stem
+    )
+    cand = p.with_name(f"{base}.recovered.mioproj.json")
+    n = 2
+    while cand.exists():
+        cand = p.with_name(f"{base}.recovered{n}.mioproj.json")
+        n += 1
+    return cand

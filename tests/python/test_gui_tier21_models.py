@@ -425,3 +425,88 @@ def test_resolver_dialog_applies_only_exact_matches(tmp_path, qtbot):
         and "not applied: case" in text
         and "not found: lost" in text
     )
+
+
+def test_migration_preview_and_recovered_copy_name(tmp_path):
+    import json
+
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.project import SCHEMA_VERSION
+
+    def write(name, **d):
+        p = tmp_path / name
+        p.write_text(json.dumps(d))
+        return p
+
+    old = write("old.mioproj.json", documents=[])
+    prev = pr.preview_migration(old)
+    assert (
+        prev["status"] == "upgrade"
+        and prev["version"] == 0
+        and "project_id" in prev["added"]
+    )
+    assert json.loads(old.read_text()) == {"documents": []}  # the file is untouched
+    new = write("new.mioproj.json", schema_version=SCHEMA_VERSION + 1)
+    assert pr.preview_migration(new) == dict(
+        version=SCHEMA_VERSION + 1,
+        supported=SCHEMA_VERSION,
+        added=[],
+        readable=False,
+        status="newer",
+    )
+    full = write(
+        "full.mioproj.json",
+        schema_version=SCHEMA_VERSION,
+        companions=[],
+        view_presets={},
+        cameras={},
+        embedded_scripts={},
+        problem=None,
+        runs=[],
+    )
+    assert pr.preview_migration(full)["status"] == "current"
+    (tmp_path / "bad.mioproj.json").write_text("{")
+    with pytest.raises(ValueError):
+        pr.preview_migration(tmp_path / "bad.mioproj.json")
+    first = pr.recovered_copy_path(new)
+    assert first.name == "new.recovered.mioproj.json"
+    first.write_text("{}")
+    assert pr.recovered_copy_path(new).name == "new.recovered2.mioproj.json"
+
+
+def test_recovery_dock_explains_migration(tmp_path):
+    import json
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+
+    QApplication.instance() or QApplication([])
+    host = QMainWindow()
+    dock = ProjectRecoveryDock(host)
+    dock.window = type(
+        "W",
+        (),
+        {
+            "session": type(
+                "S",
+                (),
+                {
+                    "compare_recovery": staticmethod(
+                        lambda p: dict(has_autosave=False, saved_at=None)
+                    )
+                },
+            )()
+        },
+    )()
+    man = tmp_path / "x.mioproj.json"
+    man.write_text(json.dumps(dict(schema_version=99)))
+    dock.path.setText(str(man))
+    dock.compare()
+    text = dock.report.toPlainText()
+    assert "newer version" in text and "x.recovered.mioproj.json" in text
+    man.write_text(json.dumps(dict(documents=[])))
+    dock.compare()
+    assert "upgrades schema 0" in dock.report.toPlainText()

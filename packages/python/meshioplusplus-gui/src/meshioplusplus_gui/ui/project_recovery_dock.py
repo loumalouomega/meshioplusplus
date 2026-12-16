@@ -81,9 +81,30 @@ class ProjectRecoveryDock(QDockWidget):
             self.comparison = None
             self.report.setPlainText(f"Cannot compare: {exc}")
             return None
-        self.report.setPlainText(describe(self.comparison))
+        self.report.setPlainText(describe(self.comparison) + self._migration_note())
         self._show_thumbnails()
         return self.comparison
+
+    def _migration_note(self):
+        from ..project_revisions import preview_migration, recovered_copy_path
+
+        try:
+            prev = preview_migration(self.path.text())
+        except (OSError, ValueError):
+            return ""
+        if prev["status"] == "newer":
+            return (
+                f"\n\nThis project was written by a newer version (schema "
+                f"{prev['version']}, supported {prev['supported']}). Do not "
+                f"overwrite it; save a recovered copy as "
+                f"{recovered_copy_path(self.path.text()).name}."
+            )
+        if prev["status"] == "upgrade":
+            return (
+                f"\n\nOpening upgrades schema {prev['version']} to "
+                f"{prev['supported']}, adding: {', '.join(prev['added']) or 'nothing'}."
+            )
+        return ""
 
     def _show_thumbnails(self):
         """Show the thumbnails kept beside the save and the autosave (empty
