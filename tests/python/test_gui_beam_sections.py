@@ -123,3 +123,26 @@ def test_reverse_patch_stops_at_disconnected_cells():
     cells = [(0, 1, 2), (1, 2, 3), (10, 11, 12)]
     assert bs.reverse_patch(cells, 0) == [0, 1]
     assert bs.reverse_patch(cells, 2) == [2]
+
+
+def test_release_checks_find_mechanisms():
+    members = {
+        "m1": (1, 2, set(), {"rz"}),
+        "m2": (2, 3, {"rz"}, set()),
+        "m3": (3, 4, set(), {"ux"}),
+        "m4": (4, 5, {"ux"}, {"ux"}),
+        "m5": (5, 6, set(DOFS_ALL), set()),
+    }
+    rows = bs.check_releases(members)
+    assert (2, "every member releases rz: hinge mechanism") in rows
+    assert ("m4", "both ends release ux") in rows
+    assert ("m5", "an end releases every degree of freedom") in rows
+    assert not any(r[0] == 3 for r in rows)
+    assert (2, "every member releases rz: hinge mechanism") not in bs.check_releases(
+        members, {2: {"rz"}}
+    )
+    with pytest.raises(ValueError):
+        bs.check_releases({"x": (1, 2, {"qq"}, set())})
+
+
+DOFS_ALL = bs.DOFS

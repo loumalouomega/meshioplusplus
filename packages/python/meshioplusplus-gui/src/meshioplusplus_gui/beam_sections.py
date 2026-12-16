@@ -213,6 +213,7 @@ def _rotate(v, axis, angle):
     return v * c + np.cross(axis, v) * s + axis * (axis @ v) * (1 - c)
 
 
+DOFS = ("ux", "uy", "uz", "rx", "ry", "rz")
 OFFSETS = {"bottom": -0.5, "middle": 0.0, "top": 0.5}
 
 
@@ -265,3 +266,39 @@ def reverse_patch(cells, seed_cell):
                     seen.add(nb)
                     stack.append(nb)
     return sorted(seen)
+
+
+def check_releases(members, restrained=None):
+    """Find mechanisms caused by end releases along beam chains.
+
+    ``members`` maps a name to ``(node_a, node_b, released_a, released_b)``
+    where the released sets name DOFs (``ux`` .. ``rz``) freed at each end.
+    ``restrained`` maps node -> set of fixed DOFs.  Returns
+    ``(member or node, reason)`` rows: a member that releases every
+    translation at both ends or all of its end DOFs at one end, a node whose
+    members all release the same rotation with no restraint of it (a
+    hinge mechanism) and a member whose two ends release the same
+    translation (it carries nothing along it).
+    """
+    restrained = restrained or {}
+    rows = []
+    at_node = {}
+    for name, (a, b, ra, rb) in sorted(members.items()):
+        ra, rb = set(ra), set(rb)
+        bad = (ra | rb) - set(DOFS)
+        if bad:
+            raise ValueError(f"member {name!r} releases unknown {sorted(bad)[0]!r}")
+        if ra >= set(DOFS) or rb >= set(DOFS):
+            rows.append((name, "an end releases every degree of freedom"))
+        for dof in ("ux", "uy", "uz"):
+            if dof in ra and dof in rb:
+                rows.append((name, f"both ends release {dof}"))
+        at_node.setdefault(a, []).append(ra)
+        at_node.setdefault(b, []).append(rb)
+    for node in sorted(at_node):
+        for dof in ("rx", "ry", "rz"):
+            if dof in restrained.get(node, ()):
+                continue
+            if len(at_node[node]) > 1 and all(dof in r for r in at_node[node]):
+                rows.append((node, f"every member releases {dof}: hinge mechanism"))
+    return rows
