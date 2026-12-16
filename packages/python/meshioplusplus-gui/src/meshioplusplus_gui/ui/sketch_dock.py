@@ -69,7 +69,9 @@ class SketchDock(QDockWidget):
         layout.addWidget(self.status)
 
     def _box(self, layout, label, text):
-        layout.addWidget(QLabel(label))
+        caption = QLabel(label)
+        caption.setWordWrap(True)
+        layout.addWidget(caption)
         edit = QPlainTextEdit(text)
         edit.setMaximumHeight(80)
         edit.setAccessibleName(label.split(" (")[0].split(":")[0])

@@ -238,3 +238,32 @@ def test_keyboard_ribbon_travel(window, qtbot):
     assert window.focusWidget() != first
     qtbot.keyClick(window.focusWidget(), Qt.Key_Up)
     assert window.focusWidget() == tabs
+
+
+def test_last_workspace_restores_groups_and_compact_mode(window):
+    ribbon = window.ribbon
+    key = next(iter(ribbon.groups))
+    ribbon.set_hidden_groups([key])
+    ribbon.tabs.setCurrentIndex(2)
+    ribbon.compact.setChecked(True)
+    prefs = window.workspace_state()
+    window.reset_layout()
+    window.restore_workspace(prefs)
+    assert ribbon.compact.isChecked()
+    assert ribbon.tabs.currentIndex() == 2 and ribbon.groups[key].isHidden()
+    assert ribbon.prerequisites["save"] == "open"
+
+
+def test_quick_editor_reorders_without_mutating_the_window(window):
+    from meshioplusplus_gui.ui.workspace_profiles import QuickEditor
+
+    window.quick_workspace.quick_access = ["open", "missing"]
+    dialog = QuickEditor(window)
+    dialog.search.setText("series")
+    dialog.pin()
+    dialog.pin()
+    dialog.move(-1)
+    assert dialog.keys() == ["open", "series", "missing"]
+    dialog.unpin()
+    assert dialog.keys() == ["open", "missing"]
+    assert window.quick_workspace.quick_access == ["open", "missing"]

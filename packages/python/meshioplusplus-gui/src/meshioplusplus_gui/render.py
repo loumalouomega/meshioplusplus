@@ -373,6 +373,7 @@ class Scene:
         self._grid_actor: Optional[vtkActor] = None
         self._bc_actors: list[vtkActor] = []
         self._vector_actors: list[vtkActor] = []
+        self.overlay_changed = None
         self._overlay_actors: list[vtkActor] = []
         self._tube_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
@@ -1489,10 +1490,8 @@ class Scene:
         from vtkmodules.vtkCommonCore import vtkPoints
         from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 
-        for actor in self._overlay_actors:
-            self.renderer.RemoveActor(actor)
-        self._overlay_actors.clear()
         if points is None:
+            self._replace_overlay(None)
             return 0
         pts = np.asarray(points, float)
         segs = np.asarray(cells, int).reshape(-1, 2)
@@ -1517,9 +1516,19 @@ class Scene:
         actor.PickableOff()
         actor.GetProperty().SetColor(*color)
         actor.GetProperty().SetLineWidth(3)
-        self.renderer.AddActor(actor)
-        self._overlay_actors.append(actor)
+        self._replace_overlay(actor)
         return len(segs)
+
+    def _replace_overlay(self, actor):
+        """Schedule one redraw after replacing or clearing a preview."""
+        for old in self._overlay_actors:
+            self.renderer.RemoveActor(old)
+        self._overlay_actors.clear()
+        if actor is not None:
+            self.renderer.AddActor(actor)
+            self._overlay_actors.append(actor)
+        if self.overlay_changed is not None:
+            self.overlay_changed()
 
     def set_bc_glyphs_visible(self, visible: bool) -> None:
         self._bc_glyphs_visible = bool(visible)

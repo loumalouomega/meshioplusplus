@@ -9,10 +9,13 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPushButton,
     QVBoxLayout,
 )
 
@@ -176,3 +179,92 @@ class GroupEditor(QDialog):
             for i in range(self.groups.count())
             if self.groups.item(i).checkState() == Qt.Unchecked
         ]
+
+
+class QuickEditor(QDialog):
+    """Edit a copy of the strip, keeping commands from absent providers."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setWindowTitle("Customise quick access")
+        self.resize(540, 570)
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search by command or identifier…")
+        self.search.setAccessibleName("Find a command to pin")
+        layout.addWidget(self.search)
+        self.available = QListWidget()
+        self.available.setAccessibleName("Available commands")
+        layout.addWidget(self.available)
+        self.pins = QListWidget()
+        self.pins.setAccessibleName("Pinned commands in toolbar order")
+        controls = QHBoxLayout()
+        layout.addLayout(controls)
+        for label, slot in (
+            ("Pin", self.pin),
+            ("Unpin", self.unpin),
+            ("Move up", lambda: self.move(-1)),
+            ("Move down", lambda: self.move(1)),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(slot)
+            controls.addWidget(button)
+        layout.addWidget(self.pins)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel | QDialogButtonBox.Reset
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.Reset).clicked.connect(
+            lambda: self.populate(window.QUICK_ACCESS_DEFAULTS)
+        )
+        layout.addWidget(buttons)
+        for key in sorted(window.commands):
+            self.add_item(self.available, key)
+        self.populate(window.quick_workspace.quick_access)
+        self.available.itemActivated.connect(self.pin)
+        self.search.textChanged.connect(self.filter_items)
+
+    def add_item(self, box, key):
+        action = self.parent().commands.get(key)
+        if action is None:
+            item = QListWidgetItem("Unavailable · " + key, box)
+        else:
+            item = QListWidgetItem(
+                action.icon(), action.text().replace("&", "") + "    ·    " + key, box
+            )
+        item.setData(Qt.UserRole, key)
+
+    def populate(self, keys):
+        self.pins.clear()
+        for key in keys:
+            self.add_item(self.pins, key)
+        self.pins.setCurrentRow(0)
+
+    def filter_items(self, query):
+        self.available.setCurrentRow(-1)
+        for i in range(self.available.count()):
+            item = self.available.item(i)
+            item.setHidden(query.casefold() not in item.text().casefold())
+            if not item.isHidden() and self.available.currentRow() < 0:
+                self.available.setCurrentRow(i)
+
+    def keys(self):
+        return [self.pins.item(i).data(Qt.UserRole) for i in range(self.pins.count())]
+
+    def pin(self, *_):
+        item = self.available.currentItem()
+        if item and not item.isHidden():
+            key = item.data(Qt.UserRole)
+            if key not in self.keys():
+                self.add_item(self.pins, key)
+            self.pins.setCurrentRow(self.keys().index(key))
+
+    def unpin(self):
+        self.pins.takeItem(self.pins.currentRow())
+
+    def move(self, delta):
+        row = self.pins.currentRow()
+        if row >= 0 and 0 <= row + delta < self.pins.count():
+            self.pins.insertItem(row + delta, self.pins.takeItem(row))
+            self.pins.setCurrentRow(row + delta)

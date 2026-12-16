@@ -152,6 +152,7 @@ class Ribbon(QWidget):
         self.setObjectName("ribbon")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.actions_by_key = actions
+        self.prerequisites = {}
         self.theme = "dark"
         self._icons = {}
         self.directions = []
@@ -392,6 +393,7 @@ class Ribbon(QWidget):
                 (key, f"{a.text()} {a.iconText()}", a.isEnabled())
                 for key, a in self.actions_by_key.items()
             ]
+            offered = set()
             for key, _label, enabled in search_commands(entries, query):
                 action = self.actions_by_key[key]
                 label = action.text().replace("&", "").replace("_", " ")
@@ -412,14 +414,10 @@ class Ribbon(QWidget):
                     )
                 results.addItem(item)
                 if not enabled and query:
-                    fix = {
-                        "Open a document to use this command": "open",
-                        "Open a time series": "series",
-                        "Enable deformation first": "deform",
-                        "Store a camera first to restore it": "bookmark",
-                    }.get(action.toolTip())
+                    fix = self.prerequisites.get(key)
                     other = self.actions_by_key.get(fix)
-                    if other and other.isEnabled():
+                    if other and other.isEnabled() and fix not in offered:
+                        offered.add(fix)
                         link = QListWidgetItem(
                             other.icon(), "    → " + other.text().replace("&", "")
                         )
