@@ -70,6 +70,14 @@ class BoundaryLayerDock(QDockWidget):
         self.wall.setAccessibleName("Wall region")
         self.wall.setPlaceholderText("wall region name")
         form.addRow("Wall region", self.wall)
+        self.symmetry_plane = QLineEdit()
+        self.symmetry_plane.setPlaceholderText("px py pz  nx ny nz (optional)")
+        self.symmetry_plane.setAccessibleName("Symmetry plane")
+        self.symmetry_plane.setToolTip(
+            "A plane (point, then normal) that the layers must not leave: the "
+            "layer points above wall points lying on it are projected back."
+        )
+        form.addRow("Symmetry plane", self.symmetry_plane)
         self.inward = QCheckBox("Extrude against the facet normal")
         self.inward.setAccessibleName("Extrude against the normal")
         form.addRow("", self.inward)
@@ -285,6 +293,19 @@ class BoundaryLayerDock(QDockWidget):
         except (ValueError, KeyError, RuntimeError, AttributeError) as exc:
             self.status.setText(f"Cannot grow the layers: {exc}")
             return None
+        held = 0
+        text = self.symmetry_plane.text().replace(",", " ").split()
+        if text:
+            from ..boundary_layers import hold_on_plane
+
+            try:
+                nums = [float(t) for t in text]
+                if len(nums) != 6:
+                    raise ValueError("give a point and a normal, six numbers")
+                result, held = hold_on_plane(result, surface.points, nums[:3], nums[3:])
+            except ValueError as exc:
+                self.status.setText(f"Cannot use the symmetry plane: {exc}")
+                return None
         name = f"{doc.name}-layers"
         if name in session.documents:
             session.close(name)
@@ -296,6 +317,7 @@ class BoundaryLayerDock(QDockWidget):
             f"{report['num_hexahedra']} hexahedron) as {name}; worst scaled "
             f"Jacobian {report['min_scaled_jacobian']:.3g}; "
             f"{report['num_collapsed']} collapsed point(s)"
+            + (f"; {held} point(s) held on the symmetry plane" if held else "")
         )
         return report
 

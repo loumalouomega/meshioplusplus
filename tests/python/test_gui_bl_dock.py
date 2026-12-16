@@ -562,3 +562,53 @@ def test_dock_grows_layers_from_the_wall_facets(qtbot):
         again["num_cells"] == 12
         and len([n for n in win.session.documents if n.endswith("-layers")]) == 1
     )
+
+
+def test_layers_over_a_symmetry_plane_are_held_in_it():
+    import numpy as np
+    from meshioplusplus_gui.boundary_layers import hold_on_plane
+
+    import meshioplusplus as mio
+
+    # half a roof: the ridge sits on x = 0, the slope tilts the layer normals there
+    pts = np.array(
+        [[-1, 0, 0], [0, 0, 1], [1, 0, 0], [-1, 1, 0], [0, 1, 1], [1, 1, 0]], float
+    )
+    pts = pts[[1, 2, 4, 5]]  # the right slope only; the ridge is points 0 and 2
+    quads = np.array([[0, 1, 3, 2]])
+    surface = mio.Mesh(pts, [("quad", quads)])
+    grown = mio.boundary_layer(surface, 0.1, num_layers=2)
+    n = len(pts)
+    held, moved = hold_on_plane(grown, pts, [0, 0, 0], [1, 0, 0])
+    ridge = [0, 2]
+    for k in (1, 2):
+        for i in ridge:
+            assert held.points[k * n + i][0] == 0.0
+    assert np.allclose(held.points[:n], pts)
+    assert moved > 0
+    assert moved == sum(
+        abs(grown.points[k * n + i][0]) > 0 for k in (1, 2) for i in ridge
+    )
+    # a layout that does not follow k * n + i is returned as it was
+    same, none = hold_on_plane(grown, pts[:1].repeat(5, 0), [0, 0, 0], [1, 0, 0])
+    assert none == 0 and same is grown
+    with pytest.raises(ValueError):
+        hold_on_plane(grown, pts, [0, 0, 0], [0, 0, 0])
+
+
+def test_dock_reads_the_symmetry_plane_field(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_patches(), "m")
+    dock = BoundaryLayerDock(win)
+    dock.wall.setText("Floor")
+    dock.first_height.setValue(0.01)
+    dock.symmetry_plane.setText("0 0 0")
+    assert dock.grow() is None and "six numbers" in dock.status.text()
+    dock.symmetry_plane.setText("0 0 0  1 0 0")
+    assert dock.grow()["num_cells"] > 0

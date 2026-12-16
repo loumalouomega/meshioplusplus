@@ -590,3 +590,39 @@ def wall_surface(mesh, facets):
     ]
     pts = np.asarray(mesh.points, dtype=float)[used]
     return mio.Mesh(pts, cells)
+
+
+def hold_on_plane(result, base_points, point, normal, tol: float = 1e-9):
+    """Keep layers that start on a symmetry plane in that plane.
+
+    ``meshioplusplus.boundary_layer`` stores layer ``k`` of base point ``i``
+    at index ``k * n + i`` (``n`` the number of base points), so each base
+    point within ``tol`` of the plane has its layer copies projected onto it.
+    Returns ``(mesh, moved)`` with the number of points that moved; the
+    result is returned unchanged (``moved = 0``) when its point count does not
+    follow that layout (for example after collapsed points were merged)."""
+    import meshioplusplus as mio
+
+    base = np.asarray(base_points, dtype=float)
+    n = len(base)
+    pts = np.asarray(result.points, dtype=float)
+    nrm = np.asarray(normal, dtype=float)
+    length = float(np.linalg.norm(nrm))
+    if length == 0.0:
+        raise ValueError("the symmetry plane normal must not be zero")
+    nrm = nrm / length
+    org = np.asarray(point, dtype=float)
+    if n == 0 or len(pts) % n or len(pts) == n:
+        return result, 0
+    on = np.abs((base - org) @ nrm) <= tol
+    new = pts.copy()
+    moved = 0
+    for k in range(1, len(pts) // n):
+        rows = k * n + np.flatnonzero(on)
+        dist = (new[rows] - org) @ nrm
+        new[rows] -= np.outer(dist, nrm)
+        moved += int(np.count_nonzero(np.abs(dist) > 0.0))
+    out = mio.Mesh(new, result.cells)
+    for attr in ("point_data", "cell_data", "field_data"):
+        setattr(out, attr, getattr(result, attr))
+    return out, moved
