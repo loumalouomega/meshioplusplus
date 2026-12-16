@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop sketch editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Sketch takes named parameters (`h = w / 2`), points and constraints (distance, horizontal, vertical, perpendicular, fix) as text, solves them with degree-of-freedom and conflict reports and creates a line-outline document on a chosen plane.
 - **[Desktop section drawing](doc/gui.md#remaining-workflow-building-blocks).** Window → Section drawing cuts the active surface with a plane (origin and normal), lists the section segments and exports them with a title block as an SVG that is identical on every run (`session.section_view`).
 - **[Desktop size-field editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Size field edits point and line size sources, evaluates the field at the open mesh's nodes (range, worst gradation, cell estimate) and can store it as the undoable point data `size_field` (`session.evaluate_size_field`).
 - **[Desktop acceptance dashboard](doc/gui.md#remaining-workflow-building-blocks).** Window → Acceptance takes criteria such as `aspect_ratio <= 5` with an allowed violating fraction, reports pass/fail per criterion and selects the violating cells (`session.check_acceptance`).
