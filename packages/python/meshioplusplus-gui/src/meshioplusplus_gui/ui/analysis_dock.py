@@ -184,7 +184,13 @@ class AnalysisDock(QDockWidget):
             label = f"{a['label']} {sign}{sigma:g}"
             if any(c.get("label") == label for c in doc.histories):
                 continue
-            curve = dict(a, label=label, values=[float(x) for x in values])
+            curve = dict(
+                a,
+                label=label,
+                values=[float(x) for x in values],
+                band="lo" if sign == "-" else "hi",
+                band_of=a["label"],
+            )
             curve.pop("observed", None)
             doc.histories.append(curve)
             added.append(label)

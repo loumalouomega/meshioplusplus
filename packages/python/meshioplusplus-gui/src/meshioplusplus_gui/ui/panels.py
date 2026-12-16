@@ -440,6 +440,24 @@ class PlotDock(QDockWidget):
         if doc is not None and doc.series is not None:
             ax.set_title(f"Line profiles   ·   t = {doc.time:g}", fontsize=11)
 
+    @staticmethod
+    def _shade_bands(ax, histories) -> None:
+        """Shade between the ``-`` and ``+`` curves added as an uncertainty
+        band (they share a ``band_of`` key)."""
+        pairs = {}
+        for curve in histories:
+            if curve.get("band_of") and curve.get("band") in ("lo", "hi"):
+                pairs.setdefault(curve["band_of"], {})[curve["band"]] = curve
+        for pair in pairs.values():
+            if len(pair) == 2 and len(pair["lo"]["times"]) == len(pair["hi"]["times"]):
+                ax.fill_between(
+                    pair["lo"]["times"],
+                    pair["lo"]["values"],
+                    pair["hi"]["values"],
+                    alpha=0.2,
+                    linewidth=0,
+                )
+
     def _plot_histories(self, doc, histories, ax) -> None:
         ax.tick_params(labelsize=10)
         for index, curve in enumerate(histories):
@@ -451,6 +469,7 @@ class PlotDock(QDockWidget):
             )
             self.history_indices[line] = index
             self.history_lines += 1
+        self._shade_bands(ax, histories)
         if doc is not None and doc.series is not None:
             ax.axvline(doc.time, color=self._ink, linestyle="--", linewidth=1)
             ax.set_title("Click a time to jump to the nearest step", fontsize=11)

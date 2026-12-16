@@ -199,3 +199,16 @@ def test_uncertainty_band_histories(qtbot):
     assert doc.histories[1]["values"] == [0.5, 1.5]
     assert doc.histories[2]["values"] == [1.5, 2.5]
     assert dock.add_band() == []
+
+
+def test_band_curves_are_shaded(qtbot):
+    from matplotlib.figure import Figure
+    from meshioplusplus_gui.ui.panels import PlotDock
+
+    ax = Figure().subplots()
+    lo = dict(label="a -1", times=[0, 1], values=[0, 1], band="lo", band_of="a")
+    hi = dict(label="a +1", times=[0, 1], values=[2, 3], band="hi", band_of="a")
+    PlotDock._shade_bands(ax, [lo, hi])
+    assert len(ax.collections) == 1
+    PlotDock._shade_bands(ax := Figure().subplots(), [lo])
+    assert len(ax.collections) == 0
