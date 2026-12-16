@@ -2780,6 +2780,76 @@ class Session:
             length=path.length,
         )
 
+    def probe_over_time(
+        self,
+        point,
+        field: str,
+        mode: str = "spatial",
+        displacement: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Follow one probe through the steps of a series document.
+
+        ``mode="spatial"`` reads the field at the fixed position ``point`` at
+        every step. ``mode="material"`` locks on the node nearest to ``point``
+        in the first step and reads that node on, so the probe moves with the
+        material; ``displacement`` (a vector point field) then gives its
+        current position beside the reference one. Returns ``time``, ``value``,
+        ``reference`` and ``current`` positions (one row per step) and the
+        ``node`` for a material probe. Steps with a different node count are an
+        error because the node would not mean the same thing."""
+        doc = self._require(document)
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        if mode not in ("spatial", "material"):
+            raise ValueError("mode is 'spatial' or 'material'")
+        x = np.asarray(point, float)
+        times, values, reference, current = [], [], [], []
+        node = None
+        for i in range(len(doc.series)):
+            t, mesh = doc.series[i]
+            if field not in mesh.point_data:
+                raise KeyError(f"no point field {field!r} at step {i}")
+            val = np.asarray(mesh.point_data[field], float)
+            if val.ndim != 1:
+                raise ValueError("only scalar point fields can be probed")
+            pts = np.asarray(mesh.points, float)
+            pts3 = np.zeros((len(pts), 3))
+            pts3[:, : pts.shape[1]] = pts
+            if mode == "spatial":
+                d = np.linalg.norm(pts3 - x, axis=1)
+                k = min(4, len(pts3))
+                near = np.argpartition(d, k - 1)[:k]
+                if d[near].min() < 1e-12:
+                    v = val[near[np.argmin(d[near])]]
+                else:
+                    w = 1.0 / d[near]
+                    v = float((w * val[near]).sum() / w.sum())
+                ref = cur = x
+            else:
+                if node is None:
+                    node = int(np.argmin(np.linalg.norm(pts3 - x, axis=1)))
+                    first = len(pts3)
+                elif len(pts3) != first:
+                    raise ValueError("the steps must share their nodes")
+                v = val[node]
+                ref = pts3[node]
+                cur = ref
+                if displacement is not None:
+                    disp = np.asarray(mesh.point_data[displacement], float)
+                    cur = ref + np.pad(disp[node], (0, 3 - disp.shape[1]))
+            times.append(float(t))
+            values.append(float(v))
+            reference.append(np.asarray(ref, float).tolist())
+            current.append(np.asarray(cur, float).tolist())
+        return dict(
+            time=np.array(times),
+            value=np.array(values),
+            reference=np.array(reference),
+            current=np.array(current),
+            node=node,
+        )
+
     # -- recovered nodal fields (roadmap 21.27) ----------------------------------
     def recover_field(self, field: str, document: Optional[str] = None) -> dict:
         """Average a scalar cell field to the nodes.

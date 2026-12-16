@@ -62,6 +62,16 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.probe_button)
         layout.addWidget(QLabel("Move the probe along the path"))
         layout.addWidget(self.position)
+        self.history_point = QLineEdit("0 0 0")
+        self.history_point.setAccessibleName("History point")
+        layout.addWidget(self.history_point)
+        self.history_mode = QComboBox()
+        self.history_mode.addItems(("spatial", "material"))
+        self.history_mode.setAccessibleName("History probe kind")
+        layout.addWidget(self.history_mode)
+        self.history_button = QPushButton("Probe through the time steps")
+        self.history_button.clicked.connect(self.probe_history)
+        layout.addWidget(self.history_button)
         self.plot = _Plot()
         layout.addWidget(self.plot)
         self.path = QLineEdit()
@@ -181,6 +191,33 @@ class ProbeDock(QDockWidget):
             f"{name}: {res['value'].min():.6g} to {res['value'].max():.6g} over "
             f"length {res['length']:.6g}; farthest sample {res['distance'].max():.3g} "
             "from a node"
+        )
+        return res
+
+    def probe_history(self):
+        """Follow one point (fixed or riding on its node) through a series."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No scalar point field in the active document")
+            return None
+        try:
+            words = self.history_point.text().replace(",", " ").split()
+            point = [float(w) for w in words] + [0.0] * (3 - len(words))
+            res = self.window.session.probe_over_time(
+                point[:3], name, self.history_mode.currentText()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot probe over time: {exc}")
+            return None
+        self.history = res
+        lo = float(res["value"].min())
+        self.plot.curves = [(res["time"], res["value"] - lo, Qt.darkGreen)]
+        self.plot.update()
+        where = "" if res["node"] is None else f" at node {res['node']}"
+        self.status.setText(
+            f"{name}{where}: {res['value'][0]:.6g} at t={res['time'][0]:.6g} to "
+            f"{res['value'][-1]:.6g} at t={res['time'][-1]:.6g}; "
+            f"{len(res['time'])} step(s)"
         )
         return res
 

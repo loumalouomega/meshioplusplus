@@ -111,3 +111,70 @@ def test_moving_probe(qtbot):
     assert dock.status.text().startswith("s = 1:")
     dock.position.setValue(0)
     assert dock.status.text().startswith("s = 0:")
+
+
+class _Steps:
+    """Three steps: nodes drift right by 0.5 per step; the field is x*time."""
+
+    times = [0.0, 1.0, 2.0]
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, i):
+        pts = self.base.points + np.array([0.5 * i, 0, 0])
+        m = mio.Mesh(pts, self.base.cells)
+        m.point_data["f"] = pts[:, 0] * self.times[i]
+        m.point_data["u"] = np.tile([0.5 * i, 0.0, 0.0], (len(pts), 1))
+        return self.times[i], m
+
+
+def _series():
+    s = Session()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    doc = s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "m")
+    doc.series = _Steps(doc.mesh)
+    doc.mesh = doc.series[0][1]
+    return s
+
+
+def test_probe_over_time_fixed_and_material():
+    s = _series()
+    mat = s.probe_over_time([1, 0, 0], "f", "material", displacement="u")
+    assert mat["node"] == 1 and mat["time"].tolist() == [0.0, 1.0, 2.0]
+    # The node's x is 1, 1.5, 2 and the field x * t.
+    assert mat["value"].tolist() == pytest.approx([0.0, 1.5, 4.0])
+    assert mat["reference"][2][0] == pytest.approx(2.0)
+    assert mat["current"][2][0] == pytest.approx(3.0)
+    fixed = s.probe_over_time([1, 0, 0], "f", "spatial")
+    assert fixed["node"] is None and fixed["reference"][1].tolist() == [1, 0, 0]
+    assert fixed["value"].shape == (3,)
+    with pytest.raises(ValueError):
+        s.probe_over_time([0, 0, 0], "f", "other")
+    plain = Session()
+    plain.add(mio.Mesh(np.zeros((3, 3)), [("triangle", np.array([[0, 1, 2]]))]), "p")
+    with pytest.raises(RuntimeError):
+        plain.probe_over_time([0, 0, 0], "f")
+
+
+def test_probe_dock_history(qtbot):
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series()
+    dock = ProbeDock(win)
+    dock.field.clear()
+    assert dock.probe_history() is None and "No scalar" in dock.status.text()
+    dock.refresh()
+    dock.history_point.setText("1 0")
+    dock.history_mode.setCurrentText("material")
+    res = dock.probe_history()
+    assert res["node"] == 1 and "at node 1" in dock.status.text()
+    dock.history_point.setText("x")
+    assert dock.probe_history() is None
+    assert "Cannot probe over time" in dock.status.text()
