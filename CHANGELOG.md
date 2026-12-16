@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Shared topology selects the active document's cells on a shared face so the viewport highlights them (roadmap 21.10).
 - GUI: Window → Modal correlation shows a selected mode as a deformed shape whose scale follows a phase slider, so sweeping it animates the mode (roadmap 21.30).
 - GUI: Window → Path probe has a slider that moves a probe along the probed path, marks it in the viewport and reports the value there (roadmap 21.28).
 - GUI: Window → Laminate can circle the fibre direction about an axis, so it varies from cell to cell (`orientation.circumferential_reference`; roadmap 21.18).

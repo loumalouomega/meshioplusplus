@@ -2026,7 +2026,8 @@ class Session:
 
         Nodes closer than ``tolerance`` are merged across documents, then every
         2-D cell is a face keyed by its merged nodes. ``interfaces`` maps each
-        document pair to the faces they have in common, ``outer`` counts each
+        document pair to the faces they have in common, ``shared_cells`` lists
+        each document's cells (block-major indices) on a shared face, ``outer`` counts each
         document's faces used by no other face anywhere, and ``merged_nodes``
         is how many nodes were identified."""
         from . import shared_topology as st
@@ -2034,15 +2035,17 @@ class Session:
         names = sorted(documents or self.documents)
         parts = {n: np.asarray(self.documents[n].mesh.points, float) for n in names}
         points, maps = st.merge_nodes(parts, tolerance)
-        faces = {}
+        faces, cell_ids = {}, {}
         for n in names:
-            rows = []
+            rows, ids, offset = [], [], 0
             for block in self.documents[n].mesh.cells:
                 if block.dim == 2:
                     rows.extend(
                         tuple(int(i) for i in r) for r in np.asarray(block.data)
                     )
-            faces[n] = rows
+                    ids.extend(range(offset, offset + len(block.data)))
+                offset += len(block.data)
+            faces[n], cell_ids[n] = rows, ids
         shared = st.shared_faces(faces, maps)
         pairs = {}
         for owners in shared.values():
@@ -2054,8 +2057,17 @@ class Session:
             for n in names
         }
         total = sum(len(v) for v in parts.values())
+        shared_cells = {
+            n: [
+                c
+                for f, c in zip(faces[n], cell_ids[n])
+                if st.face_key(maps[n][list(f)]) in shared
+            ]
+            for n in names
+        }
         return dict(
             interfaces={k: v for k, v in sorted(pairs.items())},
+            shared_cells=shared_cells,
             outer=counts,
             merged_nodes=total - len(points),
         )

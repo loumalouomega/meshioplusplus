@@ -72,3 +72,26 @@ def test_dock(qtbot):
     assert dock.interfaces.rowCount() == 1 and dock.interfaces.item(0, 2).text() == "1"
     assert dock.outer.rowCount() == 2 and "1 interface" in dock.status.text()
     assert rep["merged_nodes"] == 4
+
+
+def test_select_shared_cells(qtbot):
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = TopologyDock(win)
+    assert dock.select_shared() is None and "Find shared faces" in dock.status.text()
+    win.session.add(_box_faces(0.0), "left")
+    win.session.add(_box_faces(1.0), "right")
+    win.session.add(_box_faces(10.0), "far")
+    rep = dock.analyse()
+    assert len(rep["shared_cells"]["left"]) == 1 and rep["shared_cells"]["far"] == []
+    win.session.document("left")
+    win.session.active = "left"
+    assert dock.select_shared() == rep["shared_cells"]["left"]
+    win.session.active = "far"
+    assert (
+        dock.select_shared() == [] and "no cell on a shared face" in dock.status.text()
+    )

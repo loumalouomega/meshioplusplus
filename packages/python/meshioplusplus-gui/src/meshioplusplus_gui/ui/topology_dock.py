@@ -35,6 +35,9 @@ class TopologyDock(QDockWidget):
         self.button = QPushButton("Find shared faces")
         self.button.clicked.connect(self.analyse)
         layout.addWidget(self.button)
+        self.select_button = QPushButton("Select shared cells of the active document")
+        self.select_button.clicked.connect(self.select_shared)
+        layout.addWidget(self.select_button)
         self.interfaces = QTableWidget(0, 3)
         self.interfaces.setHorizontalHeaderLabels(("Part", "Part", "Shared faces"))
         self.interfaces.setAccessibleName("Interfaces")
@@ -48,12 +51,33 @@ class TopologyDock(QDockWidget):
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
 
+    def select_shared(self):
+        """Put the active document's cells on a shared face into the working
+        selection, which the viewport highlights."""
+        report = getattr(self, "report", None)
+        if report is None:
+            self.status.setText("Find shared faces first")
+            return None
+        try:
+            name = self.window.session._require(None).name
+        except Exception as exc:
+            self.status.setText(f"Cannot select: {exc}")
+            return None
+        cells = report["shared_cells"].get(name, [])
+        if not cells:
+            self.status.setText(f"{name} has no cell on a shared face")
+            return []
+        self.window.session.select_cells(cells)
+        self.status.setText(f"Selected {len(cells)} shared cell(s) of {name}")
+        return cells
+
     def analyse(self):
         s = self.window.session
         if len(s.documents) < 1:
             self.status.setText("Open at least one surface document")
             return None
         report = s.shared_interfaces(tolerance=self.tolerance.value())
+        self.report = report
         self.interfaces.setRowCount(len(report["interfaces"]))
         for r, (pair, n) in enumerate(report["interfaces"].items()):
             for c, text in enumerate((pair[0], pair[1], str(n))):
