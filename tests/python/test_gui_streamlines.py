@@ -38,6 +38,11 @@ def test_lines_follow_the_flow_and_stop_at_the_boundary():
     assert pts[:, 1] == pytest.approx(1.0) and np.all(np.diff(pts[:, 0]) > 0)
     assert pts[:, 0].max() <= 4.0
     assert s.active == doc.name
+    # A uniform flow of speed 1: speed 1 everywhere, residence time = distance.
+    pd = doc.mesh.point_data
+    assert pd["speed"] == pytest.approx(1.0)
+    assert pd["residence_time"][0] == 0.0
+    assert pd["residence_time"] == pytest.approx(pts[:, 0] - pts[0, 0])
 
 
 def test_stagnation_and_errors():
@@ -338,3 +343,38 @@ def test_group_lines_by_exit_patch(qtbot):
     d2.table.setRowCount(1)
     assert d2.group_by_exit_patch() == {}
     assert "no named boundary patch" in d2.status.text()
+
+
+def test_tubes_coloured_by_speed(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow(), "flow")
+    dock = StreamlineDock(win)
+    assert dock.show_tubes() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.show_tubes() is None and "Trace some lines" in dock.status.text()
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.count.setValue(2)
+    dock.step.setValue(0.5)
+    dock.trace()
+    n = dock.show_tubes()
+    assert n > 0 and "coloured by speed" in dock.status.text()
+    assert len(win.scene._tube_actors) == 1
+    dock.tube_colour.setCurrentText("time")
+    assert dock.show_tubes() is None and "no 'time'" in dock.status.text()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0.0]])
+    assert win.scene.show_tubes(pts, [[0, 1], [1, 2]], 0.1, [1, 2, 3]) == 2
+    assert len(win.scene._tube_actors) == 1  # the earlier tubes were replaced
+    with pytest.raises(ValueError):
+        win.scene.show_tubes(pts, [[0, 1]], 0.0)
+    with pytest.raises(ValueError):
+        win.scene.show_tubes(pts, [[0, 5]], 0.1)
+    with pytest.raises(ValueError):
+        win.scene.show_tubes(pts, [[0, 1]], 0.1, [1, 2])
+    assert win.scene.show_tubes(None) == 0 and not win.scene._tube_actors

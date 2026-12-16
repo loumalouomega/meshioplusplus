@@ -20,6 +20,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Boundary layer previews the layer rays of a wall region in the viewport, with the gap and clearance to the facing wall and the colliding rays in red (`boundary_layers.collision_rays`).
 - GUI: Window → Boundary layer solves the stack for first height, growth ratio, layer count or thickness from the other three (`bl_design.solve_stack`) and shows the assumptions behind the y+ estimate.
 - GUI: Window → Job graph shows a live State column fed by the runs bound to each stage, with waiting, ready, running, complete, failed or blocked states and the share complete (`job_graph.live_status`).
+- GUI: Window → Streamlines adds `speed` and `residence_time` point data to the traced lines and draws them as tubes coloured by either (`Scene.show_tubes`).
 - GUI: Window → Streamlines groups the traced lines by the named boundary patch they end nearest to (`streamlines.patch_centres`, `exit_patches`).
 - GUI: Window → Streamlines lists every traced line with its length, duration and stop reason; selecting a row draws that line over the model, and the lines can be grouped by stop reason (`trajectory_stats`, `group_trajectories`).
 - GUI: Window → Streamlines seeds on a line, a ring or a rectangular patch (`seeds_on_ring`, `seeds_on_patch`).

@@ -2598,7 +2598,9 @@ class Session:
         The field at a point is the inverse-distance average of the four
         nearest nodes; integration stops on leaving the mesh bounding box, at
         stagnation or after ``max_steps``. Adds the lines as a new document
-        and returns ``(document, reasons)``."""
+        and returns ``(document, reasons)``. The lines carry the point data
+        ``speed`` and ``residence_time`` (distance over mean speed since the
+        seed), ready to colour them."""
         import meshioplusplus as mio
 
         from .streamlines import rk4
@@ -2628,7 +2630,7 @@ class Session:
             return (w[:, None] * v3[near]).sum(axis=0) / w.sum()
 
         bounds = (pts3.min(axis=0), pts3.max(axis=0))
-        points, cells, reasons = [], [], []
+        points, cells, reasons, speeds, resid = [], [], [], [], []
         for seed in np.atleast_2d(np.asarray(seeds, float)):
             line, why = rk4(sample, seed, step, max_steps, bounds)
             reasons.append(why)
@@ -2637,11 +2639,20 @@ class Session:
             base = len(points)
             points.extend(line.tolist())
             cells.extend([base + i, base + i + 1] for i in range(len(line) - 1))
+            speed = np.array([np.linalg.norm(sample(x)) for x in line])
+            seg = np.linalg.norm(np.diff(line, axis=0), axis=1)
+            mean = 0.5 * (speed[:-1] + speed[1:])
+            # Residence time: time the flow takes to carry a particle along
+            # the line from the seed (distance over the mean speed).
+            clock = np.concatenate([[0.0], np.cumsum(seg / np.maximum(mean, 1e-300))])
+            speeds.extend(speed.tolist())
+            resid.extend(clock.tolist())
         if not cells:
             raise ValueError("no streamline could leave its seed")
-        out = self.add(
-            mio.Mesh(np.array(points), [("line", np.array(cells, int))]), name
-        )
+        out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
+        out_mesh.point_data["speed"] = np.array(speeds)
+        out_mesh.point_data["residence_time"] = np.array(resid)
+        out = self.add(out_mesh, name)
         return out, reasons
 
     def _transient_velocity(self, doc, field: str):

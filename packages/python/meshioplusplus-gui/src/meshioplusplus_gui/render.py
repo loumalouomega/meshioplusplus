@@ -374,6 +374,7 @@ class Scene:
         self._bc_actors: list[vtkActor] = []
         self._vector_actors: list[vtkActor] = []
         self._overlay_actors: list[vtkActor] = []
+        self._tube_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
         #: Colour ranges shared between panes (split view's *Link range*):
@@ -1419,6 +1420,66 @@ class Scene:
         self.renderer.AddActor(actor)
         self._vector_actors.append(actor)
         return len(centres)
+
+    def show_tubes(self, points=None, cells=None, radius=0.02, scalar=None):
+        """Draw line segments as tubes of ``radius``, coloured by ``scalar``
+        (one value per point) with a blue-to-red ramp, without adding a
+        document; ``points=None`` clears them. Returns the segment count."""
+        import numpy as np
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+        from vtkmodules.vtkFiltersCore import vtkTubeFilter
+
+        for actor in self._tube_actors:
+            self.renderer.RemoveActor(actor)
+        self._tube_actors.clear()
+        if points is None:
+            return 0
+        pts = np.asarray(points, float)
+        segs = np.asarray(cells, int).reshape(-1, 2)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError("tube points must be 3-D")
+        if not radius > 0:
+            raise ValueError("the tube radius must be positive")
+        if len(segs) and (segs.min() < 0 or segs.max() >= len(pts)):
+            raise ValueError("a tube segment refers to a missing point")
+        vtk_pts, lines = vtkPoints(), vtkCellArray()
+        for q in pts:
+            vtk_pts.InsertNextPoint(*map(float, q))
+        for a, c in segs:
+            lines.InsertNextCell(2)
+            lines.InsertCellPoint(int(a))
+            lines.InsertCellPoint(int(c))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.SetLines(lines)
+        lo = hi = 0.0
+        if scalar is not None:
+            values = np.asarray(scalar, float)
+            if values.shape != (len(pts),):
+                raise ValueError("give one scalar per tube point")
+            poly.GetPointData().SetScalars(numpy_to_vtk(values, deep=True))
+            lo, hi = float(values.min()), float(values.max())
+        tube = vtkTubeFilter()
+        tube.SetInputData(poly)
+        tube.SetRadius(float(radius))
+        tube.SetNumberOfSides(8)
+        tube.Update()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(tube.GetOutputPort())
+        if scalar is not None:
+            table = vtkLookupTable()
+            table.SetHueRange(0.667, 0.0)
+            table.SetRange(lo, hi if hi > lo else lo + 1.0)
+            table.Build()
+            mapper.SetLookupTable(table)
+            mapper.SetScalarRange(lo, hi if hi > lo else lo + 1.0)
+            mapper.ScalarVisibilityOn()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        self.renderer.AddActor(actor)
+        self._tube_actors.append(actor)
+        return len(segs)
 
     def show_overlay_lines(self, points=None, cells=None, color=(0.1, 0.8, 0.9)):
         """Draw line segments over the model (a sketch preview) without

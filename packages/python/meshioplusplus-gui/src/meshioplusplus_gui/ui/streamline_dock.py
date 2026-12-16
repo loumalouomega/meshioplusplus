@@ -112,6 +112,16 @@ class StreamlineDock(QDockWidget):
         self.pick_start.clicked.connect(lambda: self.use_picked(self.start))
         self.pick_end = QPushButton("Seed end = last picked point")
         self.pick_end.clicked.connect(lambda: self.use_picked(self.end))
+        self.tube_colour = QComboBox()
+        self.tube_colour.addItems(("speed", "residence_time", "time"))
+        self.tube_colour.setAccessibleName("Tube colour")
+        self.tube_radius = QDoubleSpinBox()
+        self.tube_radius.setDecimals(6)
+        self.tube_radius.setRange(1e-9, 1e9)
+        self.tube_radius.setValue(0.03)
+        self.tube_radius.setAccessibleName("Tube radius")
+        self.tube_button = QPushButton("Show the lines as coloured tubes")
+        self.tube_button.clicked.connect(self.show_tubes)
         self.exit_button = QPushButton("Group the lines by exit patch")
         self.exit_button.clicked.connect(self.group_by_exit_patch)
         self.preview_button = QPushButton("Preview the seeds in the viewport")
@@ -125,6 +135,9 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
         layout.addWidget(self.exit_button)
+        layout.addWidget(self.tube_colour)
+        layout.addWidget(self.tube_radius)
+        layout.addWidget(self.tube_button)
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
         layout.addWidget(self.streak_button)
@@ -210,6 +223,31 @@ class StreamlineDock(QDockWidget):
             "; ".join(f"{p}: {len(v)}" for p, v in sorted(groups.items()))
         )
         return groups
+
+    def show_tubes(self):
+        """Draw the last traced lines as tubes coloured by speed, residence
+        time or release time (whichever the lines carry)."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None:
+            self.status.setText("Trace some lines first")
+            return None
+        name = self.tube_colour.currentText()
+        data = doc.mesh.point_data.get(name)
+        if data is None:
+            self.status.setText(f"The lines carry no '{name}' to colour by")
+            return None
+        n = scene.show_tubes(
+            doc.mesh.points,
+            doc.mesh.cells[0].data,
+            self.tube_radius.value(),
+            data,
+        )
+        self.status.setText(f"{n} tube segment(s) coloured by {name}")
+        return n
 
     def highlight(self, row):
         """Draw one listed line in red over the model."""
