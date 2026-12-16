@@ -239,3 +239,54 @@ def test_compare_strategies_for_a_narrow_channel(qtbot):
     )
     dock.gap.setValue(0.0)
     assert dock.compare() is None and "Cannot compare" in dock.status.text()
+
+
+def _layered_wall(heights=(0.1, 0.1, 0.1, 0.1)):
+    """A unit square wall on z = 0 split into two wedge columns, one layer
+    each, with the layer top at the given heights (one per node)."""
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    base = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    top = base + np.column_stack([np.zeros(4), np.zeros(4), heights])
+    pts = np.vstack([base, top])
+    tris = np.array([[0, 1, 2], [1, 3, 2]])
+    wedges = np.array([[0, 1, 2, 4, 5, 6], [1, 3, 2, 5, 7, 6]])
+    return mio.Mesh(
+        pts,
+        [("triangle", tris), ("wedge", wedges)],
+        cell_sets={"Wall": [np.arange(2), np.array([], dtype=int)]},
+    )
+
+
+def test_measure_the_achieved_first_height(qtbot):
+    from meshioplusplus_gui.boundary_layers import measure_first_height
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    res = measure_first_height(_layered_wall(), ["Wall"], requested=0.1)
+    row = res["Wall"]
+    assert row["nodes"] == 4 and row["missing"] == 0
+    assert row["mean"] == pytest.approx(0.1) and row["within_10pct"] == 1.0
+    uneven = measure_first_height(
+        _layered_wall((0.1, 0.1, 0.2, 0.2)), ["Wall"], requested=0.1
+    )["Wall"]
+    assert uneven["minimum"] == pytest.approx(0.1)
+    assert uneven["maximum"] == pytest.approx(0.2)
+    assert uneven["within_10pct"] == pytest.approx(0.5)
+    with pytest.raises(ValueError):
+        measure_first_height(_layered_wall(), ["Missing"])
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_layered_wall(), "w")
+    dock = BoundaryLayerDock(win)
+    assert dock.measure() is None and "Name the wall" in dock.status.text()
+    dock.wall.setText("Wall")
+    dock.first_height.setValue(0.1)
+    out = dock.measure()
+    assert "Wall" in out and "100% within 10%" in dock.table.item(0, 2).text()
+    dock.wall.setText("Nope")
+    assert dock.measure() is None and "Cannot measure" in dock.status.text()

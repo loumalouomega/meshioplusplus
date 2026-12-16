@@ -291,3 +291,63 @@ def facet_normals(mesh, wall_region: str, length: float | None = None):
         normal=normal,
         end=centre + length * normal,
     )
+
+
+def measure_first_height(mesh, patches, requested=None) -> dict[str, Any]:
+    """Achieved first-layer height at the nodes of each wall patch.
+
+    For every node of a patch's facets, the height is the shortest distance
+    to a node of the same volume cell that is not on any measured patch (the
+    first layer's top). Nodes with no such neighbour (no layer grew there)
+    are counted as ``missing``. ``patches`` is a list of region names; with
+    ``requested`` each row also carries ``ratio`` (mean over requested) and
+    ``within_10pct``, the share of nodes within 10 % of it. Returns
+    ``{patch: row}`` with ``nodes``, ``missing``, ``minimum``, ``mean``,
+    ``maximum``."""
+    pts = np.asarray(mesh.points, dtype=float)
+    top = max((b.dim for b in mesh.cells), default=0)
+    wall_nodes: dict[str, set] = {}
+    offset = 0
+    owned: dict[int, str] = {}
+    for name in patches:
+        for g in _region_cell_indices(mesh, name):
+            owned[int(g)] = name
+    volume = []
+    for block in mesh.cells:
+        data = np.asarray(block.data, dtype=np.int64)
+        if block.dim == top and top >= 3:
+            volume.extend(data.tolist())
+        elif block.dim < top:
+            for k, row in enumerate(data):
+                name = owned.get(offset + k)
+                if name is not None:
+                    wall_nodes.setdefault(name, set()).update(int(i) for i in row)
+        offset += len(block)
+    if not wall_nodes:
+        raise ValueError("none of the patches has surface facets")
+    on_wall = set().union(*wall_nodes.values())
+    best: dict[int, float] = {}
+    for cell in volume:
+        walls = [n for n in cell if n in on_wall]
+        free = [n for n in cell if n not in on_wall]
+        if not walls or not free:
+            continue
+        for w in walls:
+            d = float(np.linalg.norm(pts[free] - pts[w], axis=1).min())
+            if w not in best or d < best[w]:
+                best[w] = d
+    out: dict[str, Any] = {}
+    for name, nodes in wall_nodes.items():
+        vals = np.array([best[n] for n in nodes if n in best])
+        row: dict[str, Any] = dict(
+            nodes=len(nodes),
+            missing=len(nodes) - len(vals),
+            minimum=float(vals.min()) if len(vals) else None,
+            mean=float(vals.mean()) if len(vals) else None,
+            maximum=float(vals.max()) if len(vals) else None,
+        )
+        if requested and len(vals):
+            row["ratio"] = float(vals.mean() / requested)
+            row["within_10pct"] = float(np.mean(np.abs(vals / requested - 1.0) <= 0.1))
+        out[name] = row
+    return out

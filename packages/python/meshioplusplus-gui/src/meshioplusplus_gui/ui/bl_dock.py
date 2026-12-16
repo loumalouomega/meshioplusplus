@@ -85,12 +85,15 @@ class BoundaryLayerDock(QDockWidget):
         form.addRow("Channel gap (m)", self.gap)
         self.compare_button = QPushButton("Compare strategies for this gap")
         self.compare_button.clicked.connect(self.compare)
+        self.measure_button = QPushButton("Measure the first layer on these walls")
+        self.measure_button.clicked.connect(self.measure)
         self.solve_button = QPushButton("Solve the stack")
         self.solve_button.clicked.connect(self.solve)
         self.button = QPushButton("Design stack")
         self.button.clicked.connect(self.design)
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
+        layout.addWidget(self.measure_button)
         layout.addWidget(self.compare_button)
         layout.addWidget(self.rays_button)
         layout.addWidget(self.normals_button)
@@ -181,6 +184,46 @@ class BoundaryLayerDock(QDockWidget):
                 [[2 * i, 2 * i + 1] for i in range(len(keep))],
                 color=(1.0, 0.2, 0.2) if pick else (0.2, 0.8, 0.3),
             )
+        return res
+
+    def measure(self):
+        """After generation, measure the achieved first-layer height on the
+        named walls (comma-separated region names) against the first-height
+        field; shows one row per wall."""
+        from ..boundary_layers import measure_first_height
+
+        names = [w.strip() for w in self.wall.text().split(",") if w.strip()]
+        if not names:
+            self.status.setText("Name the wall region(s) first")
+            return None
+        try:
+            mesh = self.window.session._require(None).mesh
+            res = measure_first_height(mesh, names, self.first_height.value() or None)
+        except Exception as exc:
+            self.status.setText(f"Cannot measure: {exc}")
+            return None
+        self.table.setRowCount(len(res))
+        for i, (name, r) in enumerate(sorted(res.items())):
+            mean = "none grew" if r["mean"] is None else f"{r['mean']:.5g}"
+            span = (
+                ""
+                if r["mean"] is None
+                else f" ({r['minimum']:.4g} to {r['maximum']:.4g})"
+            )
+            share = (
+                f", {r['within_10pct']:.0%} within 10% of the target"
+                if "within_10pct" in r
+                else ""
+            )
+            for c, t in enumerate(
+                (
+                    name,
+                    f"{r['nodes']} node(s), {r['missing']} without a layer",
+                    mean + span + share,
+                )
+            ):
+                self.table.setItem(i, c, QTableWidgetItem(t))
+        self.status.setText(f"Measured {len(res)} wall patch(es)")
         return res
 
     def compare(self):
