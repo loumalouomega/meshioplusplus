@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: `signal_analysis` gains uncertainty-weighted, censor-aware fit metrics, uncertainty bands and a sampling report (roadmap 21.31).
 - GUI: presentation plan tracks can animate camera `roll` (roadmap 21.34).
 - GUI: the presentation plan dock draws timed text callouts (`start end text` lines) on rendered frames (roadmap 21.34).
 - **[Desktop unmatched midsurfaces](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation can extract a midsurface from faces whose nodes and connectivity differ, pairing each top node with the closest bottom node.

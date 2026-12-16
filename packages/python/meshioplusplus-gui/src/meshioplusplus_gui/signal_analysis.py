@@ -61,3 +61,63 @@ def fit_metrics(measured, predicted):
         bias=float(r.mean()),
         r2=float(1 - np.sum(r**2) / ss) if ss else float("nan"),
     )
+
+
+def weighted_fit_metrics(measured, predicted, sigma=None, censored=None):
+    """Fit metrics weighted by ``1/sigma**2`` that skip censored samples.
+
+    ``sigma`` is the per-sample standard uncertainty of the measurement (a
+    scalar or an array); ``censored`` flags samples to leave out. Returns the
+    metrics plus ``used`` (the indices that contributed) and ``chi2``, the
+    mean squared residual in units of ``sigma``."""
+    m, p = np.asarray(measured, float), np.asarray(predicted, float)
+    if m.shape != p.shape:
+        raise ValueError("measured and predicted need the same length")
+    s = np.ones_like(m) if sigma is None else np.broadcast_to(sigma, m.shape)
+    if np.any(np.asarray(s) <= 0):
+        raise ValueError("uncertainties must be positive")
+    keep = np.ones(m.shape, bool)
+    if censored is not None:
+        keep = ~np.asarray(censored, bool)
+    keep &= np.isfinite(m) & np.isfinite(p)
+    if not keep.any():
+        raise ValueError("no samples left after censoring")
+    w = 1.0 / np.asarray(s, float)[keep] ** 2
+    r = (p - m)[keep]
+    return dict(
+        rmse=float(np.sqrt(np.sum(w * r**2) / w.sum())),
+        bias=float(np.sum(w * r) / w.sum()),
+        chi2=float(np.mean(w * r**2)),
+        used=[int(i) for i in np.flatnonzero(keep)],
+    )
+
+
+def uncertainty_band(values, sigma, k=1.0):
+    """Lower and upper curves ``values -/+ k*sigma``."""
+    v = np.asarray(values, float)
+    s = np.broadcast_to(np.asarray(sigma, float), v.shape)
+    return v - k * s, v + k * s
+
+
+def sampling_report(times, tolerance=1e-6):
+    """Describe the sampling of ``times``: step range, gaps and whether an
+    FFT can be used without resampling."""
+    t = np.asarray(times, float)
+    if len(t) < 2:
+        raise ValueError("need at least two samples")
+    dt = np.diff(t)
+    if np.any(dt <= 0):
+        raise ValueError("times must increase")
+    median = float(np.median(dt))
+    gaps = [int(i) for i in np.flatnonzero(dt > 1.5 * median)]
+    uniform = bool(np.allclose(dt, dt[0], rtol=tolerance))
+    return dict(
+        samples=len(t),
+        step_min=float(dt.min()),
+        step_max=float(dt.max()),
+        step_median=median,
+        gaps=gaps,
+        uniform=uniform,
+        fft_ready=uniform,
+        nyquist=0.5 / median,
+    )
