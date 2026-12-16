@@ -193,3 +193,60 @@ def detect_layer_collisions(
         "preserved_boundaries": preserved,
         "boundary_roles": dict(boundary_roles or {}),
     }
+
+
+def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
+    """Rays from each wall facet towards the wall facing it, for a viewport
+    preview of where a stack of ``thickness`` would close the channel.
+
+    A facet's ray starts at its centre, points at the centre of the nearest
+    facet whose normal opposes its own and is ``thickness`` long. ``gap`` is
+    the distance between the two centres, ``clearance`` the gap left between
+    the two fronts (``gap - 2 * thickness``; negative where they collide) and
+    ``opposite`` the facing facet. Facets with nothing facing them have no ray.
+    Returns ``cells`` (global facet ids), ``start``, ``end``, ``gap``,
+    ``clearance``, ``opposite`` and ``colliding``, all in matching order."""
+    if not thickness > 0:
+        raise ValueError("thickness must be positive")
+    pts = np.asarray(mesh.points, dtype=float)
+    if pts.shape[1] < 3:
+        pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+    wanted = {int(c) for c in _region_cell_indices(mesh, wall_region)}
+    if not wanted:
+        raise ValueError(f"wall region {wall_region!r} has no cells")
+    centres, normals, ids = [], [], []
+    offset = 0
+    for block in mesh.cells:
+        if block.dim == 2:
+            for k, row in enumerate(np.asarray(block.data, dtype=np.int64)):
+                if offset + k not in wanted:
+                    continue
+                p = pts[row]
+                n = np.cross(p[1] - p[0], p[2] - p[0])
+                length = float(np.linalg.norm(n))
+                if length > 0.0:
+                    centres.append(p.mean(axis=0))
+                    normals.append(n / length)
+                    ids.append(offset + k)
+        offset += len(block)
+    c, nrm = np.asarray(centres), np.asarray(normals)
+    out: dict[str, Any] = {
+        k: [] for k in ("cells", "start", "end", "gap", "clearance", "opposite")
+    }
+    for i in range(len(c)):
+        facing = np.flatnonzero(nrm @ nrm[i] < -0.5)
+        if not len(facing):
+            continue
+        dist = np.linalg.norm(c[facing] - c[i], axis=1)
+        j = int(np.argmin(dist))
+        direction = (c[facing[j]] - c[i]) / dist[j] if dist[j] > 0 else -nrm[i]
+        out["cells"].append(ids[i])
+        out["start"].append(c[i].tolist())
+        out["end"].append((c[i] + direction * thickness).tolist())
+        out["gap"].append(float(dist[j]))
+        out["clearance"].append(float(dist[j] - 2.0 * thickness))
+        out["opposite"].append(ids[int(facing[j])])
+    out["colliding"] = [
+        cell for cell, cl in zip(out["cells"], out["clearance"]) if cl < 0
+    ]
+    return out

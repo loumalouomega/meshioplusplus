@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -64,12 +65,19 @@ class BoundaryLayerDock(QDockWidget):
         self.first_height.setValue(1e-4)
         self.first_height.setAccessibleName("First height")
         form.addRow("First height (m)", self.first_height)
+        self.wall = QLineEdit()
+        self.wall.setAccessibleName("Wall region")
+        self.wall.setPlaceholderText("wall region name")
+        form.addRow("Wall region", self.wall)
+        self.rays_button = QPushButton("Preview the layer rays in the viewport")
+        self.rays_button.clicked.connect(self.preview_rays)
         self.solve_button = QPushButton("Solve the stack")
         self.solve_button.clicked.connect(self.solve)
         self.button = QPushButton("Design stack")
         self.button.clicked.connect(self.design)
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
+        layout.addWidget(self.rays_button)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(("Layer", "Height", "Distance from wall"))
         self.table.setAccessibleName("Layers")
@@ -78,6 +86,44 @@ class BoundaryLayerDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def preview_rays(self):
+        """Draw a ray of the stack thickness from each facet of the wall
+        region towards the wall facing it; red ones close the channel."""
+        import numpy as np
+
+        from ..boundary_layers import collision_rays
+
+        name = self.wall.text().strip()
+        if not name:
+            self.status.setText("Name the wall region first")
+            return None
+        try:
+            mesh = self.window.session._require(None).mesh
+            res = collision_rays(mesh, name, self.fields["thickness"].value())
+        except Exception as exc:
+            self.status.setText(f"Cannot preview: {exc}")
+            return None
+        self.rays = res
+        hit = len(res["colliding"])
+        worst = min(res["clearance"]) if res["clearance"] else None
+        self.status.setText(
+            f"{len(res['cells'])} ray(s) from '{name}'; {hit} would collide"
+            + ("" if worst is None else f"; least clearance {worst:.4g}")
+        )
+        scene = getattr(self.window, "scene", None)
+        if scene is not None and res["cells"]:
+            pick = [k for k, c in enumerate(res["cells"]) if c in set(res["colliding"])]
+            keep = pick or list(range(len(res["cells"])))
+            pts = np.array(
+                [res[e][k] for k in keep for e in ("start", "end")], float
+            ).reshape(-1, 3)
+            scene.show_overlay_lines(
+                pts,
+                [[2 * i, 2 * i + 1] for i in range(len(keep))],
+                color=(1.0, 0.2, 0.2) if pick else (0.2, 0.8, 0.3),
+            )
+        return res
 
     def solve(self):
         """Solve first height, ratio, count or thickness from the other three

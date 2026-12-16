@@ -104,3 +104,59 @@ def test_dock_solves_and_states_assumptions(qtbot):
     dock.solve_for.setCurrentText("count")
     dock.fields["ratio"].setValue(0.5)
     assert dock.solve() is None and "Cannot solve" in dock.status.text()
+
+
+def _channel(gap):
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    # Two facing walls ``gap`` apart: normals +z (lower) and -z (upper).
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, gap], [1, 0, gap], [0, 1, gap]],
+        float,
+    )
+    tris = np.array([[0, 1, 2], [3, 5, 4]])
+    return mio.Mesh(pts, [("triangle", tris)], cell_sets={"Wall": [np.arange(2)]})
+
+
+def test_collision_rays_report_clearance():
+    from meshioplusplus_gui.boundary_layers import collision_rays
+
+    r = collision_rays(_channel(0.5), "Wall", 0.2)
+    assert r["cells"] == [0, 1] and r["opposite"] == [1, 0]
+    assert r["gap"][0] == pytest.approx(0.5)
+    assert r["clearance"][0] == pytest.approx(0.1) and r["colliding"] == []
+    assert r["end"][0][2] == pytest.approx(0.2)
+    tight = collision_rays(_channel(0.5), "Wall", 0.3)
+    assert tight["colliding"] == [0, 1]
+    assert tight["clearance"][0] == pytest.approx(-0.1)
+    with pytest.raises(ValueError):
+        collision_rays(_channel(0.5), "Missing", 0.2)
+    with pytest.raises(ValueError):
+        collision_rays(_channel(0.5), "Wall", 0.0)
+
+
+def test_dock_previews_the_rays(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_channel(0.5), "ch")
+    win.scene = Scene(win.session)
+    dock = BoundaryLayerDock(win)
+    assert dock.preview_rays() is None and "Name the wall" in dock.status.text()
+    dock.wall.setText("Wall")
+    dock.fields["thickness"].setValue(0.3)
+    res = dock.preview_rays()
+    assert len(res["colliding"]) == 2 and "2 would collide" in dock.status.text()
+    assert len(win.scene._overlay_actors) == 1
+    dock.fields["thickness"].setValue(0.1)
+    dock.preview_rays()
+    assert "0 would collide" in dock.status.text()
+    dock.wall.setText("Nope")
+    assert dock.preview_rays() is None and "Cannot preview" in dock.status.text()
