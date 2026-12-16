@@ -353,3 +353,75 @@ def test_thumbnails_are_written_beside_manifests_and_shown_by_the_recovery_dock(
     dock.compare()
     assert dock._show_thumbnails() == ["Last save"]
     assert dock.auto_thumb.pixmap().isNull()
+
+
+def test_relink_proposals_are_exact_and_directory_substitution_is_previewed(tmp_path):
+    import hashlib
+
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.project import MissingFileIssue
+
+    new = tmp_path / "moved"
+    (new / "sub").mkdir(parents=True)
+    good = new / "sub" / "bar.vtu"
+    good.write_bytes(b"geometry v1")
+    renamed = new / "other_name.dat"
+    renamed.write_bytes(b"solver deck")
+    same_name = new / "case.msh"
+    same_name.write_bytes(b"CHANGED content")
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    old = tmp_path / "old"
+    issues = [
+        MissingFileIssue(
+            "a",
+            "bar",
+            "mesh",
+            str(old / "sub" / "bar.vtu"),
+            "missing",
+            sha(b"geometry v1"),
+        ),
+        MissingFileIssue(
+            "b", "deck", "solver", str(old / "deck.dat"), "missing", sha(b"solver deck")
+        ),
+        MissingFileIssue(
+            "c", "case", "mesh", str(old / "case.msh"), "missing", sha(b"original")
+        ),
+        MissingFileIssue("d", "gone", "mesh", str(old / "gone.vtk"), "missing", None),
+    ]
+    got = pr.propose_relinks(issues, [new])
+    assert got["proposals"] == {
+        "a": str(good),
+        "b": str(renamed),
+    }  # b found by checksum
+    assert got["candidates"] == {"c": [str(same_name)]}  # same name, other content
+    assert got["unmatched"] == ["d"]
+    found, absent = pr.directory_substitution(issues, old, new)
+    assert found == {"a": str(good), "c": str(same_name)}
+    assert absent == ["b", "d"]
+    assert pr.directory_substitution(issues, tmp_path / "elsewhere", new) == ({}, [])
+
+
+def test_resolver_dialog_applies_only_exact_matches(tmp_path, qtbot):
+    import hashlib
+
+    from meshioplusplus_gui.project import MissingFileIssue
+    from meshioplusplus_gui.ui.start_page import MissingFileResolverDialog
+
+    (tmp_path / "bar.vtu").write_bytes(b"one")
+    (tmp_path / "case.msh").write_bytes(b"changed")
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    issues = [
+        MissingFileIssue("a", "bar", "mesh", "/old/bar.vtu", "missing", sha(b"one")),
+        MissingFileIssue("c", "case", "mesh", "/old/case.msh", "missing", sha(b"orig")),
+        MissingFileIssue("d", "lost", "mesh", "/old/lost.vtk", "missing", None),
+    ]
+    dlg = MissingFileResolverDialog(issues)
+    qtbot.addWidget(dlg)
+    dlg.propose(str(tmp_path))
+    assert dlg.relinks == {"a": str(tmp_path / "bar.vtu")}
+    text = dlg.note.text()
+    assert (
+        "1 exact match" in text
+        and "not applied: case" in text
+        and "not found: lost" in text
+    )

@@ -141,3 +141,80 @@ def pending_recoveries(paths):
         if cmp["has_autosave"] and cmp["newer"]:
             out.append((str(path), cmp["autosave_at"]))
     return out
+
+
+def _sha256(path):
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def propose_relinks(issues, folders, max_files=5000):
+    """Find replacements for missing project files without opening them.
+
+    ``issues`` are ``MissingFileIssue`` records and ``folders`` the places to
+    look (searched recursively, at most ``max_files`` files). A file whose
+    SHA-256 equals the expected one is an exact match and goes to
+    ``proposals``; a file that only shares the name goes to ``candidates``
+    and is never proposed on its own, as it may be a different revision.
+    Returns ``dict(proposals={asset_id: path}, candidates={asset_id: [paths]},
+    unmatched=[asset_id])``."""
+    from pathlib import Path
+
+    files = []
+    for folder in folders:
+        for path in sorted(Path(folder).rglob("*")):
+            if path.is_file():
+                files.append(path)
+                if len(files) >= max_files:
+                    break
+    by_name = {}
+    for path in files:
+        by_name.setdefault(path.name, []).append(path)
+    proposals, candidates, unmatched = {}, {}, []
+    for issue in issues:
+        wanted = Path(issue.expected_path).name or issue.name
+        named = by_name.get(wanted, [])
+        exact = None
+        if issue.expected_sha256:
+            pool = named + [p for p in files if p not in named]
+            for path in pool:
+                try:
+                    if _sha256(path) == issue.expected_sha256:
+                        exact = path
+                        break
+                except OSError:
+                    continue
+        if exact is not None:
+            proposals[issue.asset_id] = str(exact)
+        elif named:
+            candidates[issue.asset_id] = [str(p) for p in named]
+        else:
+            unmatched.append(issue.asset_id)
+    return dict(proposals=proposals, candidates=candidates, unmatched=unmatched)
+
+
+def directory_substitution(issues, old_dir, new_dir):
+    """Preview moving a whole directory: each missing file whose expected
+    path lies under ``old_dir`` is mapped to the same relative path under
+    ``new_dir``. Returns ``(found, absent)`` as ``{asset_id: path}`` for those
+    that exist at the new place and the list of asset ids that do not."""
+    from pathlib import Path
+
+    old, new = Path(old_dir), Path(new_dir)
+    found, absent = {}, []
+    for issue in issues:
+        try:
+            rel = Path(issue.expected_path).relative_to(old)
+        except ValueError:
+            continue
+        target = new / rel
+        if target.is_file():
+            found[issue.asset_id] = str(target)
+        else:
+            absent.append(issue.asset_id)
+    return found, absent

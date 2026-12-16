@@ -60,10 +60,44 @@ class MissingFileResolverDialog(QDialog):
         self.table.resizeColumnsToContents()
         layout.addWidget(self.table, 1)
 
+        find = QPushButton("Find exact matches in a folder...")
+        find.clicked.connect(lambda: self.propose())
+        layout.addWidget(find)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def propose(self, folder=None):
+        """Search ``folder`` (asked for when omitted) for files whose checksum
+        equals the expected one and use only those; files that merely share
+        a name are listed, not applied."""
+        from ..project_revisions import propose_relinks
+
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(self, "Search folder")
+            if not folder:
+                return None
+        found = propose_relinks(self.issues, [folder])
+        for asset_id, path in found["proposals"].items():
+            self.set_relink(asset_id, path)
+        names = {i.asset_id: i.name for i in self.issues}
+        parts = [f"{len(found['proposals'])} exact match(es) applied"]
+        if found["candidates"]:
+            parts.append(
+                "same name but different content, not applied: "
+                + ", ".join(names[a] for a in found["candidates"])
+            )
+        if found["unmatched"]:
+            parts.append(
+                "not found: " + ", ".join(names[a] for a in found["unmatched"])
+            )
+        self.note.setText("; ".join(parts))
+        return found
 
     def _browse(self, row: int, asset_id: str) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Locate missing file")
