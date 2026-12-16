@@ -1707,7 +1707,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.19 Beams, shells and laminate layups **L** {#gui-beams-shells-and-laminate-layups}
 
-- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order. `laminate.py` already builds ABD matrices, ply stresses and Tsai-Wu indices; Window → Laminate edits a ply table with material and strength values and reports the ABD coupling, per-ply stresses and Tsai-Wu indices; beam sections, shell offsets and a stacking-order picture remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order. `laminate.py` already builds ABD matrices, ply stresses and Tsai-Wu indices; Window → Laminate edits a ply table with material and strength values and reports the ABD coupling, per-ply stresses and Tsai-Wu indices; `beam_sections.py` computes the area, centroid, second moments and principal axis of common and custom profiles (hollow ones too) and a ply stack-up report (z levels, mass per area, local drops); a dock for them, shell offsets and a drawn stacking picture remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.19.1** Edit common and custom beam profiles with a scaled cross-section preview, centroid, principal axes and section properties from the existing geometry helpers.
   - **21.19.2** Show beam roll, insertion points, releases and offsets along chains. Propagate a start frame and flag abrupt twists or reversed members.

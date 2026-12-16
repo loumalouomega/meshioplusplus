@@ -1,0 +1,140 @@
+"""Beam cross-section profiles and ply stack-up reports (Qt-free)."""
+
+import math
+
+import numpy as np
+
+
+def profile(kind, **d):
+    """Outline ``(n, 2)`` of a common section, counter-clockwise.
+
+    Kinds: ``rect(b, h)``, ``circle(d)``, ``tube(d, t)``, ``box(b, h, t)``,
+    ``i(b, h, tf, tw)`` and ``custom(points)``.  A hollow section returns the
+    outer outline and carries the inner one under ``hole``; use
+    ``section_properties`` on the pair.
+    """
+    outer, hole = _outline(kind, d)
+    return outer if hole is None else (outer, hole)
+
+
+def _circle(r, n=64):
+    a = np.linspace(0, 2 * math.pi, n, endpoint=False)
+    return np.c_[r * np.cos(a), r * np.sin(a)]
+
+
+def _rect(b, h):
+    return np.array(
+        [[-b / 2, -h / 2], [b / 2, -h / 2], [b / 2, h / 2], [-b / 2, h / 2]]
+    )
+
+
+def _outline(kind, d):
+    if kind == "rect":
+        return _rect(d["b"], d["h"]), None
+    if kind == "circle":
+        return _circle(d["d"] / 2), None
+    if kind == "tube":
+        if d["t"] <= 0 or 2 * d["t"] >= d["d"]:
+            raise ValueError("the wall must be thinner than the radius")
+        return _circle(d["d"] / 2), _circle(d["d"] / 2 - d["t"])
+    if kind == "box":
+        if 2 * d["t"] >= min(d["b"], d["h"]) or d["t"] <= 0:
+            raise ValueError("the wall is thicker than the box")
+        return _rect(d["b"], d["h"]), _rect(d["b"] - 2 * d["t"], d["h"] - 2 * d["t"])
+    if kind == "i":
+        b, h, tf, tw = d["b"], d["h"], d["tf"], d["tw"]
+        if 2 * tf >= h or tw >= b:
+            raise ValueError("the flanges or web do not fit the section")
+        x, y = b / 2, h / 2
+        w = tw / 2
+        pts = [(-x, -y), (x, -y), (x, -y + tf), (w, -y + tf), (w, y - tf), (x, y - tf)]
+        pts += [
+            (x, y),
+            (-x, y),
+            (-x, y - tf),
+            (-w, y - tf),
+            (-w, -y + tf),
+            (-x, -y + tf),
+        ]
+        return np.array(pts, float), None
+    if kind == "custom":
+        p = np.asarray(d["points"], float)
+        if p.ndim != 2 or p.shape[1] != 2 or len(p) < 3:
+            raise ValueError("a custom profile needs at least three (y, z) points")
+        return p, None
+    raise ValueError(f"unknown profile kind {kind!r}")
+
+
+def _poly(p):
+    x, y = p[:, 0], p[:, 1]
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    c = x * y1 - x1 * y
+    a = c.sum() / 2
+    cx = ((x + x1) * c).sum() / 6
+    cy = ((y + y1) * c).sum() / 6
+    ixx = ((y * y + y * y1 + y1 * y1) * c).sum() / 12
+    iyy = ((x * x + x * x1 + x1 * x1) * c).sum() / 12
+    ixy = ((x * y1 + 2 * x * y + 2 * x1 * y1 + x1 * y) * c).sum() / 24
+    return a, cx, cy, ixx, iyy, ixy
+
+
+def section_properties(outer, hole=None):
+    """Area, centroid, second moments about the centroid, principal angle.
+
+    Returns ``dict(area, centroid, iyy, izz, iyz, principal_angle, i1, i2)``
+    where ``iyy`` is the moment about the horizontal axis.  Angles are in
+    degrees.
+    """
+    parts = [(np.asarray(outer, float), 1.0)]
+    if hole is not None:
+        parts.append((np.asarray(hole, float), -1.0))
+    area = sx = sy = ixx = iyy = ixy = 0.0
+    for p, sign in parts:
+        a, cx, cy, xx, yy, xy = _poly(p)
+        if a < 0:  # clockwise: flip every signed moment
+            a, cx, cy, xx, yy, xy = -a, -cx, -cy, -xx, -yy, -xy
+        # _poly returns first moments already divided by 6 (= area * centroid)
+        area += sign * a
+        sx += sign * cx
+        sy += sign * cy
+        ixx += sign * xx
+        iyy += sign * yy
+        ixy += sign * xy
+    if area <= 0:
+        raise ValueError("the section has no area")
+    cx, cy = sx / area, sy / area
+    ixx_c, iyy_c, ixy_c = ixx - area * cy**2, iyy - area * cx**2, ixy - area * cx * cy
+    mean, diff = (ixx_c + iyy_c) / 2, math.hypot((ixx_c - iyy_c) / 2, ixy_c)
+    return {
+        "area": float(area),
+        "centroid": (float(cx), float(cy)),
+        "iyy": float(ixx_c),
+        "izz": float(iyy_c),
+        "iyz": float(ixy_c),
+        "principal_angle": math.degrees(0.5 * math.atan2(-2 * ixy_c, ixx_c - iyy_c)),
+        "i1": float(mean + diff),
+        "i2": float(mean - diff),
+    }
+
+
+def stack_report(layup, density=None, drops=None):
+    """Stacking picture of a laminate: one row per ply, bottom to top.
+
+    Rows hold ``(index, angle, thickness, z_bottom, z_top)``.  ``density``
+    (mass per volume) adds ``mass_per_area``; ``drops`` is a list of ply
+    indices removed locally and gives the thickness of the dropped region.
+    """
+    z = layup.z_levels()
+    rows = [(k, a, t, z[k], z[k + 1]) for k, (a, t) in enumerate(layup.plies)]
+    out = {"rows": rows, "thickness": layup.thickness}
+    if density is not None:
+        out["mass_per_area"] = float(density) * layup.thickness
+    if drops:
+        drop = {int(i) for i in drops}
+        if any(i < 0 or i >= len(rows) for i in drop):
+            raise ValueError("a dropped ply does not exist")
+        out["thickness_after_drop"] = layup.thickness - sum(
+            t for k, (_, t) in enumerate(layup.plies) if k in drop
+        )
+        out["dropped_plies"] = sorted(drop)
+    return out

@@ -1,0 +1,60 @@
+import math
+
+import pytest
+from meshioplusplus_gui import beam_sections as bs
+from meshioplusplus_gui.laminate import Layup
+
+
+def test_rectangle_and_circle_match_closed_forms():
+    p = bs.section_properties(bs.profile("rect", b=2.0, h=6.0))
+    assert p["area"] == pytest.approx(12)
+    assert p["iyy"] == pytest.approx(2 * 6**3 / 12)
+    assert p["izz"] == pytest.approx(6 * 2**3 / 12)
+    c = bs.section_properties(bs.profile("circle", d=2.0))
+    assert c["iyy"] == pytest.approx(math.pi / 4, rel=5e-3)
+
+
+def test_hollow_sections_subtract_the_hole():
+    o, h = bs.profile("box", b=4.0, h=4.0, t=0.5)
+    p = bs.section_properties(o, h)
+    assert p["area"] == pytest.approx(16 - 9)
+    assert p["iyy"] == pytest.approx((4**4 - 3**4) / 12)
+    o, h = bs.profile("tube", d=4.0, t=0.5)
+    assert bs.section_properties(o, h)["area"] == pytest.approx(
+        math.pi * (4 - 2.25), rel=5e-3
+    )
+
+
+def test_i_beam_centroid_and_offset_shape():
+    p = bs.section_properties(bs.profile("i", b=2.0, h=4.0, tf=0.5, tw=0.4))
+    assert p["area"] == pytest.approx(2 * 2 * 0.5 + 3 * 0.4)
+    assert p["centroid"] == pytest.approx((0, 0), abs=1e-12)
+    # an L-shape has a tilted principal axis and a clockwise outline works too
+    ell = [(0, 0), (3, 0), (3, 1), (1, 1), (1, 3), (0, 3)]
+    a = bs.section_properties(bs.profile("custom", points=ell))
+    b = bs.section_properties(bs.profile("custom", points=ell[::-1]))
+    assert a["area"] == pytest.approx(5) and b["area"] == pytest.approx(5)
+    assert abs(a["principal_angle"]) == pytest.approx(45, abs=1e-6)
+    assert a["i1"] > a["i2"]
+
+
+def test_bad_profiles_raise():
+    with pytest.raises(ValueError):
+        bs.profile("tube", d=2.0, t=1.5)
+    with pytest.raises(ValueError):
+        bs.profile("custom", points=[(0, 0), (1, 1)])
+    with pytest.raises(ValueError):
+        bs.profile("nope")
+
+
+def test_stack_report_rows_mass_and_drops():
+    lay = Layup([(0, 0.1), (45, 0.2), (90, 0.1)], dict(E1=100, E2=10, G12=5, nu12=0.3))
+    r = bs.stack_report(lay, density=2.0, drops=[1])
+    assert r["thickness"] == pytest.approx(0.4)
+    assert r["mass_per_area"] == pytest.approx(0.8)
+    assert r["rows"][0][3] == pytest.approx(-0.2) and r["rows"][2][4] == pytest.approx(
+        0.2
+    )
+    assert r["thickness_after_drop"] == pytest.approx(0.2)
+    with pytest.raises(ValueError):
+        bs.stack_report(lay, drops=[5])
