@@ -339,3 +339,30 @@ def test_probe_reports_owners_weights_and_gap_reasons():
     far = s.probe_path([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]], "p", 5)
     assert "outside the mesh bounds" in far["reason"]
     assert far["reason"][0] == "on node"
+
+
+def test_interval_highlight_follows_the_chart(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow_mesh(), "flow")
+    win.scene = Scene(win.session)
+    dock = ProbeDock(win)
+    assert dock.highlight_interval() is None and "Probe a path" in dock.status.text()
+    dock.vertices.setPlainText("0.5 0 0\n2.5 0 0\n2.5 1 0")
+    dock.samples.setValue(7)
+    dock.probe()
+    dock.interval_from.setValue(1.5)
+    dock.interval_to.setValue(2.5)
+    iv = dock.highlight_interval()
+    # The corner at s = 2 lies inside the interval, so it is a vertex of the line.
+    assert iv["points"].tolist() == [[2.0, 0, 0], [2.5, 0, 0], [2.5, 0.5, 0]]
+    assert iv["samples"] >= 2 and iv["minimum"] <= iv["mean"] <= iv["maximum"]
+    assert len(win.scene._overlay_actors) == 1
+    dock.interval_from.setValue(2.5)
+    dock.interval_to.setValue(2.5)
+    assert dock.highlight_interval() is None and "empty" in dock.status.text()

@@ -92,6 +92,20 @@ class ProbeDock(QDockWidget):
         self.vector_button = QPushButton("Probe the vector component along the path")
         self.vector_button.clicked.connect(self.probe_vector)
         layout.addWidget(self.vector_button)
+        self.interval_from = QDoubleSpinBox()
+        self.interval_from.setDecimals(6)
+        self.interval_from.setRange(0.0, 1e9)
+        self.interval_from.setAccessibleName("Interval start")
+        self.interval_to = QDoubleSpinBox()
+        self.interval_to.setDecimals(6)
+        self.interval_to.setRange(0.0, 1e9)
+        self.interval_to.setValue(1.0)
+        self.interval_to.setAccessibleName("Interval end")
+        layout.addWidget(self.interval_from)
+        layout.addWidget(self.interval_to)
+        self.interval_button = QPushButton("Highlight the chart interval on the path")
+        self.interval_button.clicked.connect(self.highlight_interval)
+        layout.addWidget(self.interval_button)
         self.history_point = QLineEdit("0 0 0")
         self.history_point.setAccessibleName("History point")
         layout.addWidget(self.history_point)
@@ -177,6 +191,54 @@ class ProbeDock(QDockWidget):
         except ValueError as exc:
             self.status.setText(f"Cannot show path: {exc}")
             return None
+
+    def highlight_interval(self):
+        """Draw the part of the path between two arc lengths in yellow and
+        summarise the probed values inside it."""
+        from ..paths import Path
+
+        if self.result is None or "points" not in self.result:
+            self.status.setText("Probe a path first")
+            return None
+        r = self.result
+        lo, hi = sorted((self.interval_from.value(), self.interval_to.value()))
+        hi = min(hi, float(r["s"][-1]))
+        if not lo < hi:
+            self.status.setText("The interval is empty or beyond the path")
+            return None
+        inside = (r["s"] >= lo - 1e-12) & (r["s"] <= hi + 1e-12)
+        # The interval follows the polyline, so the vertices inside it are kept.
+        path = Path(self._vertices())
+        knots = np.unique(
+            np.concatenate([[lo, hi], path.s[(path.s > lo) & (path.s < hi)]])
+        )
+        line = path.at(knots)
+        scene = getattr(self.window, "scene", None)
+        if scene is not None:
+            scene.show_overlay_lines(
+                line, [[i, i + 1] for i in range(len(line) - 1)], color=(1.0, 0.9, 0.1)
+            )
+        vals = r["value"][inside]
+        self.interval = dict(
+            start=lo,
+            end=hi,
+            samples=int(inside.sum()),
+            points=line,
+            minimum=float(vals.min()) if len(vals) else None,
+            maximum=float(vals.max()) if len(vals) else None,
+            mean=float(vals.mean()) if len(vals) else None,
+        )
+        iv = self.interval
+        self.status.setText(
+            f"s {lo:.6g} to {hi:.6g}: {iv['samples']} sample(s)"
+            + (
+                ""
+                if iv["mean"] is None
+                else f", value {iv['minimum']:.6g} to {iv['maximum']:.6g}, "
+                f"mean {iv['mean']:.6g}"
+            )
+        )
+        return self.interval
 
     def move_probe(self, fraction):
         """Place a moving probe at ``fraction`` (0..1) of the probed path:
