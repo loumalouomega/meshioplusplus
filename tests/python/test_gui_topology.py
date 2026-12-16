@@ -1,0 +1,74 @@
+"""Conformal interfaces between surface documents."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np
+import pytest
+
+import meshioplusplus as mio
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+
+def _quad(x0, nodes_shift=0.0):
+    pts = np.array([[x0, 0, 0], [x0 + 1, 0, 0], [x0 + 1, 1, 0], [x0, 1, 0.0]])
+    pts[:, 2] += nodes_shift
+    return mio.Mesh(pts, [("quad", np.array([[0, 1, 2, 3]]))])
+
+
+def _box_faces(x0):
+    """A closed unit cube made of quads, from x0 to x0 + 1."""
+    p = np.array(
+        [[x0 + i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], float
+    )
+    q = [
+        [0, 1, 3, 2],
+        [4, 6, 7, 5],
+        [0, 4, 5, 1],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 5, 7, 3],
+    ]
+    return mio.Mesh(p, [("quad", np.array(q))])
+
+
+def test_touching_cubes_share_one_interface():
+    s = Session()
+    s.add(_box_faces(0.0), "left")
+    s.add(_box_faces(1.0), "right")
+    s.add(_box_faces(10.0), "far")
+    rep = s.shared_interfaces()
+    assert rep["interfaces"] == {("left", "right"): 1}
+    assert rep["merged_nodes"] == 4
+    # each touching cube's shared face is not outer; the far cube keeps all six
+    assert rep["outer"]["left"] == 5 and rep["outer"]["far"] == 6
+    assert rep["outer"]["right"] == 5
+
+
+def test_tolerance_decides_what_is_the_same_node():
+    s = Session()
+    s.add(_quad(0.0), "a")
+    s.add(_quad(0.0, nodes_shift=1e-6), "b")
+    assert s.shared_interfaces(tolerance=1e-9)["interfaces"] == {}
+    assert s.shared_interfaces(tolerance=1e-3)["interfaces"] == {("a", "b"): 1}
+    assert s.shared_interfaces(documents=["a"])["interfaces"] == {}
+
+
+def test_dock(qtbot):
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = TopologyDock(win)
+    assert dock.analyse() is None and "Open at least one" in dock.status.text()
+    win.session.add(_box_faces(0.0), "left")
+    win.session.add(_box_faces(1.0), "right")
+    rep = dock.analyse()
+    assert dock.interfaces.rowCount() == 1 and dock.interfaces.item(0, 2).text() == "1"
+    assert dock.outer.rowCount() == 2 and "1 interface" in dock.status.text()
+    assert rep["merged_nodes"] == 4

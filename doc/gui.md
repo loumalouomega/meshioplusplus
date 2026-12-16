@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Shared topology merges nodes of the open documents within a tolerance, then reports the faces each pair of documents has in common and each document's outer faces. Faces are compared by their merged node set.
+
 **Window → Blocking** edits a table of hexahedral blocks with their i, j and k divisions and a list of linked edges (`block, axis, block, axis`). *Check links* names every pair whose divisions differ, *Propagate larger divisions* raises linked edges to the larger value until stable and reports the total cell count, and *Plan sweep layers* gives the geometric layer thicknesses that fill a sweep length exactly. Blocks are numbers only: there is no block geometry, vertex association to CAD or O-grid creation yet.
 
 **Window → Assembly** moves a document rigidly (a translation, optionally after a rotation about the X, Y or Z axis through the origin) and lists interfering pairs. Placement leaves connectivity and data untouched and is undoable (`session.place_document`). Interference compares axis-aligned bounding boxes only (`session.interference(tolerance)`), so it can report a pair that does not touch, for example two diagonal parts. Exact solid interference, mates and constraints between parts, and placement by picking faces are not built yet.

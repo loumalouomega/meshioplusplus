@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop shared topology](doc/gui.md#remaining-workflow-building-blocks).** Window → Shared topology merges nodes across open documents within a tolerance and lists the faces each pair shares and each part's outer faces (`session.shared_interfaces`).
 - **[Desktop blocking editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Blocking edits block divisions and linked edges, reports mismatches, propagates the larger division and plans sweep layers.
 - **[Desktop assembly placement](doc/gui.md#remaining-workflow-building-blocks).** Window → Assembly moves a document rigidly and lists parts whose bounding boxes overlap (`session.place_document`, `session.interference`). Placement is undoable and leaves connectivity and data untouched.
 - **[Desktop mesh surgery](doc/gui.md#remaining-workflow-building-blocks).** Window → Mesh surgery lists open boundary loops and caps them with consistently oriented triangle fans appended as a new block, so cell numbers and named sets are preserved. Repairs are logged and undoable (`session.boundary_loops`, `fill_holes`, `repair_log`).

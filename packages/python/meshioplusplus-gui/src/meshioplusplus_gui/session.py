@@ -2020,6 +2020,46 @@ class Session:
             for a, b, d in interference.pairs(parts, tolerance)
         ]
 
+    # -- shared topology between documents (roadmap 21.10) ----------------------
+    def shared_interfaces(self, documents=None, tolerance: float = 1e-9) -> dict:
+        """Conformal faces shared by several surface documents.
+
+        Nodes closer than ``tolerance`` are merged across documents, then every
+        2-D cell is a face keyed by its merged nodes. ``interfaces`` maps each
+        document pair to the faces they have in common, ``outer`` counts each
+        document's faces used by no other face anywhere, and ``merged_nodes``
+        is how many nodes were identified."""
+        from . import shared_topology as st
+
+        names = sorted(documents or self.documents)
+        parts = {n: np.asarray(self.documents[n].mesh.points, float) for n in names}
+        points, maps = st.merge_nodes(parts, tolerance)
+        faces = {}
+        for n in names:
+            rows = []
+            for block in self.documents[n].mesh.cells:
+                if block.dim == 2:
+                    rows.extend(
+                        tuple(int(i) for i in r) for r in np.asarray(block.data)
+                    )
+            faces[n] = rows
+        shared = st.shared_faces(faces, maps)
+        pairs = {}
+        for owners in shared.values():
+            key = tuple(sorted(set(owners)))
+            pairs[key] = pairs.get(key, 0) + 1
+        outer = set(st.outer_faces(faces, maps))
+        counts = {
+            n: sum(1 for f in faces[n] if st.face_key(maps[n][list(f)]) in outer)
+            for n in names
+        }
+        total = sum(len(v) for v in parts.values())
+        return dict(
+            interfaces={k: v for k, v in sorted(pairs.items())},
+            outer=counts,
+            merged_nodes=total - len(points),
+        )
+
     # -- mesh surgery: hole filling with a repair log (roadmap 21.15) -----------
     def _surface_rows(self, doc):
         rows = []
