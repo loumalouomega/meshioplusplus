@@ -1542,7 +1542,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.4 Project recovery and revision branches **L** {#gui-project-recovery-and-revision-branches}
 
-- **State today.** `project.py` — Portable projects, autosaves and history checkpoints exist. Recovery should make competing edits and missing dependencies understandable before replacing a working model.
+- **State today.** `project.py` — Portable projects, autosaves and history checkpoints exist. Recovery should make competing edits and missing dependencies understandable before replacing a working model. `project_revisions.py` already holds branches, head comparison and a missing-file check; the recovery dialog and autosave integration remain.
 - **Steps.**
   - **21.4.1** Show the last complete save, autosave and recoverable operations in a startup comparison with thumbnails, timestamps and affected documents.
   - **21.4.2** Fork a checkpoint into a named branch using shared immutable mesh data. Show branch ancestry and the commands that first diverged.
@@ -1564,7 +1564,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.6 Constraint solving and design parameters **XL** {#gui-constraint-solving-and-design-parameters}
 
-- **State today.** `solid.py` — Numeric feature parameters and ordered rebuilds already work. Driving dimensions need a dependency model and diagnostics when a system cannot be solved.
+- **State today.** `solid.py` — Numeric feature parameters and ordered rebuilds already work. Driving dimensions need a dependency model and diagnostics when a system cannot be solved. `constraint_solver.py` already resolves parameter expressions and solves distance, horizontal, vertical, fixed and perpendicular sketch constraints with degree-of-freedom and conflict reports; the sketch editor remains.
 - **Steps.**
   - **21.6.1** Add named variables, expressions and a dimension table that distinguishes driving values from measured references. Reuse the quantity rules of §20.1.
   - **21.6.2** Implement coincidence, horizontal, vertical, parallel, perpendicular, equal length, concentricity, tangency, symmetry and dimensional constraints in small tested increments.
@@ -1597,7 +1597,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.9 Assembly placement and interference **XL** {#gui-assembly-placement-and-interference}
 
-- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances.
+- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances. `interference.py` already places parts and finds bounding-box interference; exact solid interference and the assembly UI remain.
 - **Steps.**
   - **21.9.1** Add a component browser for definitions, occurrences, local transforms, visibility and suppression. Distinguish editing one instance from changing every copy.
   - **21.9.2** Provide a translation and rotation manipulator with numeric increments, datum snapping and a selectable pivot.
@@ -1696,7 +1696,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.18 Material curves and orientation fields **L** {#gui-material-curves-and-orientation-fields}
 
-- **State today.** `problem.py` — MaterialLibrary copies properties into cases and LocalFrame stores directions. Extend assignment to experimentally tabulated laws and spatially varying orientations.
+- **State today.** `problem.py` — MaterialLibrary copies properties into cases and LocalFrame stores directions. Extend assignment to experimentally tabulated laws and spatially varying orientations. `material_curves.py` already validates curves, measures modulus and offset yield and fits a bilinear law; orientation fields and the editor remain.
 - **Steps.**
   - **21.18.1** Import temperature, strain or frequency tables with named axes, unit mapping, source revision and validity limits. Plot raw data beside the interpolation rule.
   - **21.18.2** Detect duplicate abscissae, gaps and extrapolation. Let users choose rejection, clamping or an explicitly supported extension and record the choice.
@@ -1707,7 +1707,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.19 Beams, shells and laminate layups **L** {#gui-beams-shells-and-laminate-layups}
 
-- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order.
+- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order. `laminate.py` already builds ABD matrices, ply stresses and Tsai-Wu indices; beam sections, shell offsets and the layup editor remain.
 - **Steps.**
   - **21.19.1** Edit common and custom beam profiles with a scaled cross-section preview, centroid, principal axes and section properties from the existing geometry helpers.
   - **21.19.2** Show beam roll, insertion points, releases and offsets along chains. Propagate a start frame and flag abrupt twists or reversed members.
@@ -1762,7 +1762,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.24 Run orchestration and diagnostic navigation **L** {#gui-run-orchestration-and-diagnostic-navigation}
 
-- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages.
+- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages. `solver_log.py` already links log lines to model objects and selects cases to retry; the run table and navigation remain.
 - **Steps.**
   - **21.24.1** Represent mesh generation, validation, solver stages, transfer and report generation as a directed job graph. Show required inputs and declared outputs for every edge.
   - **21.24.2** Schedule independent cases within CPU, memory, scratch space and optional licence limits. Explain the resource or dependency holding a queued job.
@@ -1784,7 +1784,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.26 Field expressions and derived data dependencies **L** {#gui-field-expressions-and-derived-data-dependencies}
 
-- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from.
+- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from. `field_graph.py` already tracks derived-field dependencies and stale sets; the expression editor integration remains.
 - **Steps.**
   - **21.26.1** Build an expression editor with field completion, tensor component hints, dimensional checks and a preview for the picked entity.
   - **21.26.2** Display the association and frame of each operand. Require an explicit projection or averaging rule when mixing nodes, cells and integration points.
@@ -1795,7 +1795,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.27 Integration points and stress recovery **L** {#gui-integration-points-and-stress-recovery}
 
-- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities.
+- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities. `stress_recovery.py` already averages nodal values with spread and computes von Mises and principal values; integration-point readers and the discontinuity display remain.
 - **Steps.**
   - **21.27.1** Show quadrature points at their mapped locations with parent element, local coordinates, weights, section point and original component conventions.
   - **21.27.2** Compare raw, element-averaged, extrapolated and nodally averaged values in linked panes. Identify the selected method on legends and exports.
@@ -1817,7 +1817,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.29 Flow exploration and transport **L** {#gui-flow-exploration-and-transport}
 
-- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection.
+- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; sampling on meshes, pathlines and the dock remain.
 - **Steps.**
   - **21.29.1** Place seed points on a rake, ring, patch or clipped grid. Drag handles with a coarse preview before requesting a full integration.
   - **21.29.2** Separate steady streamlines from time-dependent pathlines and streaklines. Configure release times, forward or backward integration and termination bounds.

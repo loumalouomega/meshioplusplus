@@ -1,0 +1,155 @@
+"""Sketch constraints, laminates, interference, recovery, graphs, curves."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("meshioplusplus_gui")
+cs = pytest.importorskip("meshioplusplus_gui.constraint_solver")
+lam = pytest.importorskip("meshioplusplus_gui.laminate")
+itf = pytest.importorskip("meshioplusplus_gui.interference")
+sr = pytest.importorskip("meshioplusplus_gui.stress_recovery")
+fg = pytest.importorskip("meshioplusplus_gui.field_graph")
+mc = pytest.importorskip("meshioplusplus_gui.material_curves")
+sl = pytest.importorskip("meshioplusplus_gui.solver_log")
+st = pytest.importorskip("meshioplusplus_gui.streamlines")
+rv = pytest.importorskip("meshioplusplus_gui.project_revisions")
+
+
+def test_parameters():
+    v = cs.resolve({"w": 10, "h": "w / 2", "area": "w * h"})
+    assert v["area"] == 50.0
+    with pytest.raises(ValueError):
+        cs.resolve({"a": "b", "b": "a"})
+    with pytest.raises(ValueError):
+        cs.evaluate("__import__('os')", {})
+
+
+def test_sketch_rectangle_changes_with_parameter():
+    pts = [[0, 0], [9, 1], [9, 4], [1, 4]]
+    s = cs.Sketch(pts)
+    s.fix(0, (0, 0))
+    s.horizontal(0, 1)
+    s.vertical(1, 2)
+    s.horizontal(2, 3)
+    s.vertical(3, 0)
+    s.distance(0, 1, 12.0)
+    s.distance(1, 2, 5.0)
+    info = s.solve()
+    assert info["converged"] and info["dof"] == 0
+    assert np.allclose(s.points, [[0, 0], [12, 0], [12, 5], [0, 5]], atol=1e-6)
+    t = cs.Sketch(pts)
+    t.fix(0, (0, 0))
+    assert t.solve()["dof"] == 6
+    c = cs.Sketch([[0, 0], [1, 0]])
+    c.distance(0, 1, 2.0)
+    c.distance(0, 1, 3.0)
+    c.solve()
+    assert c.conflicting()
+
+
+STEEL_CFRP = dict(E1=140e9, E2=10e9, G12=5e9, nu12=0.3)
+
+
+def test_laminate():
+    quasi = lam.Layup(
+        [(0, 1e-3), (45, 1e-3), (-45, 1e-3), (90, 1e-3)], STEEL_CFRP, symmetric=True
+    )
+    assert quasi.is_symmetric()
+    abd = quasi.abd()
+    assert abd[0, 0] == pytest.approx(abd[1, 1], rel=0.05)  # quasi-isotropic
+    unsym = lam.Layup([(0, 1e-3), (90, 1e-3)], STEEL_CFRP)
+    assert not unsym.is_symmetric()
+    ply = lam.Layup([(0, 1e-3)], STEEL_CFRP).ply_stresses([1e-3, 0, 0])
+    assert ply[0, 0] == pytest.approx(140e6, rel=0.01)
+    assert lam.tsai_wu([1.6e9, 0, 0], 1500e6, 1200e6, 50e6, 200e6, 70e6) > 1
+    assert lam.tsai_wu([100e6, 0, 0], 1500e6, 1200e6, 50e6, 200e6, 70e6) < 1
+    with pytest.raises(ValueError):
+        lam.Layup([], STEEL_CFRP)
+
+
+def test_interference():
+    cube = np.array([[0, 0, 0], [1, 1, 1.0]])
+    parts = {"a": cube, "b": cube + [0.5, 0, 0], "c": cube + [5, 0, 0]}
+    assert itf.pairs(parts) == [("a", "b", 0.5)]
+    assert itf.clearance(itf.aabb(cube), itf.aabb(parts["c"])) == pytest.approx(4.0)
+    moved = itf.place(cube, itf.rotation([0, 0, 1], 90), [1, 0, 0])
+    assert np.allclose(moved[1], [0, 1, 1])
+    assert list(itf.penetrating_points(parts["b"], itf.aabb(cube))) == [0]
+
+
+def test_stress_recovery():
+    conn = [[0, 1], [1, 2]]
+    node, spread = sr.nodal_average(conn, [10.0, 30.0], 4)
+    assert node[1] == 20 and spread[1] == 20 and np.isnan(node[3])
+    a, b = sr.extrapolate_gauss_line(1.0, 1.0)
+    assert (a, b) == (pytest.approx(1.0), pytest.approx(1.0))
+    assert sr.von_mises([[100, 0, 0, 0, 0, 0]])[0] == pytest.approx(100)
+    assert sr.principal([[0, 0, 0, 5, 0, 0]])[0].tolist() == pytest.approx([5, 0, -5])
+
+
+def test_field_graph():
+    g = fg.FieldGraph()
+    g.define("sum", ["T", "P"])
+    g.define("ratio", ["sum", "P"])
+    for n in ("sum", "ratio"):
+        g.computed(n)
+    assert g.changed("T") == ["ratio", "sum"]
+    assert g.order() == ["sum", "ratio"] and g.explain("ratio") == ["sum"]
+    g.computed("sum")
+    assert g.changed("Q") == []
+    with pytest.raises(ValueError):
+        g.define("sum", ["ratio"])
+
+
+def test_material_curves():
+    e = np.linspace(0, 0.02, 21)
+    s = np.minimum(200e9 * e, 300e6 + 2e9 * (e - 0.0015))
+    assert mc.validate(e, s) == []
+    assert "strain must increase strictly" in mc.validate([0, 0, 1], [0, 1, 2])
+    E, sy, H = mc.bilinear(e, s)
+    assert E == pytest.approx(200e9, rel=1e-6) and 300e6 < sy < 320e6
+    assert H == pytest.approx(2e9, rel=0.05)
+    with pytest.raises(ValueError):
+        mc.bilinear(e, 1e9 * e)
+
+
+def test_solver_log():
+    log = "ok\n*** WARNING: negative jacobian in element 12 near node 7\nERROR material 'steel' has no density\n"
+    d = sl.parse(log)
+    assert sl.summary(d) == {"error": 1, "warning": 1, "note": 0}
+    assert d[0]["objects"] == {"element": ["12"], "node": ["7"]}
+    cases = {
+        "c1": {"element": {12}},
+        "c2": {"element": {3}},
+        "c3": {"material": {"steel"}},
+    }
+    assert sl.affected_cases(d, cases) == ["c1", "c3"]
+
+
+def test_streamlines():
+    rot = lambda x: np.array([-x[1], x[0]])
+    pts, why = st.rk4(rot, [1, 0], 0.01, 629)
+    assert why == "max_steps" and np.allclose(np.linalg.norm(pts, axis=1), 1, atol=1e-6)
+    assert st.length(pts) == pytest.approx(2 * np.pi, rel=1e-2)
+    _, why = st.rk4(
+        lambda x: np.array([1.0, 0]), [0, 0], 0.5, 100, bounds=([-1, -1], [2, 1])
+    )
+    assert why == "left domain"
+    assert st.rk4(lambda x: np.zeros(2), [0, 0], 0.1)[1] == "stagnation"
+    assert st.divergence_free_error(rot, [[1, 2]]) < 1e-6
+    assert len(st.seeds_on_line([0, 0], [1, 0], 5)) == 5
+
+
+def test_revisions():
+    r = rv.Revisions({"a": 1, "b": 2})
+    r.commit({"a": 1, "b": 3})
+    r.branch("alt")
+    r.commit({"a": 5, "c": 0})
+    assert r.diff("main", "alt") == {"added": ["c"], "removed": ["b"], "changed": ["a"]}
+    assert r.switch("main") == {"a": 1, "b": 3}
+    assert len(r.history("alt")) == 3
+    with pytest.raises(ValueError):
+        r.branch("alt")
+    assert rv.missing_dependencies({"files": ["x.step", "y.msh"]}, ["x.step"]) == [
+        "y.msh"
+    ]
