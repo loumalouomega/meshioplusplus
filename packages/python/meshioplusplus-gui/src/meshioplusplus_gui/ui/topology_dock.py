@@ -46,6 +46,9 @@ class TopologyDock(QDockWidget):
         self.outer.setHorizontalHeaderLabels(("Part", "Outer faces"))
         self.outer.setAccessibleName("Outer faces")
         layout.addWidget(self.outer)
+        self.show_leaks_button = QPushButton("Show leaks in viewport")
+        self.show_leaks_button.clicked.connect(self.show_leaks)
+        layout.addWidget(self.show_leaks_button)
         self.leaks = QTableWidget(0, 2)
         self.leaks.setHorizontalHeaderLabels(("Leak (open edges)", "Nodes"))
         self.leaks.setAccessibleName("Leaks")
@@ -54,6 +57,26 @@ class TopologyDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def show_leaks(self):
+        """Draw the open edges of the combined shell over the model."""
+        report = getattr(self, "report", None)
+        scene = getattr(self.window, "scene", None)
+        if report is None:
+            self.status.setText("Find shared faces first")
+            return None
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        if not report["leak_edges"]:
+            scene.show_overlay_lines(None)
+            self.status.setText("The shell has no leak")
+            return 0
+        n = scene.show_overlay_lines(
+            report["leak_points"], report["leak_edges"], color=(1.0, 0.2, 0.2)
+        )
+        self.status.setText(f"Drew {n} leak edge(s)")
+        return n
 
     def select_shared(self):
         """Put the active document's cells on a shared face into the working

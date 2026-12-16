@@ -2067,7 +2067,12 @@ class Session:
             for n in names
         }
         leaks = st.leak_groups(st.open_edges(faces, maps))
+        pts3 = np.zeros((len(points), 3))
+        pts3[:, : np.asarray(points).shape[1]] = points
+        leak_edges = [e for g in leaks for e in g["edges"]]
         return dict(
+            leak_points=pts3,
+            leak_edges=leak_edges,
             leaks=[dict(edges=len(g["edges"]), nodes=g["nodes"]) for g in leaks],
             interfaces={k: v for k, v in sorted(pairs.items())},
             shared_cells=shared_cells,

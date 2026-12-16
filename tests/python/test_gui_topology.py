@@ -119,3 +119,25 @@ def test_leaks_are_the_holes_of_the_shell(qtbot):
 
     groups = st.leak_groups([(0, 1), (1, 2), (5, 6)])
     assert [len(g["edges"]) for g in groups] == [2, 1]
+
+
+def test_show_leaks_in_the_viewport(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = TopologyDock(win)
+    assert dock.show_leaks() is None and "Find shared faces" in dock.status.text()
+    box = _box_faces(0.0)
+    win.session.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    dock.analyse()
+    assert dock.show_leaks() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.show_leaks() == 4 and len(win.scene._overlay_actors) == 1
+    win.session.close("open")
+    win.session.add(_box_faces(5.0), "closed")
+    dock.analyse()
+    assert dock.show_leaks() == 0 and win.scene._overlay_actors == []
