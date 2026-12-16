@@ -67,3 +67,59 @@ def test_licence_and_scratch_limits():
     assert [r["start"] for r in rows] == [0.0, 0.0]
     rows, waits = jg.schedule(jobs, {"scratch": 5})
     assert waits["b"] == "waits for scratch"
+
+
+def test_live_status_follows_the_runs():
+    jobs = jg.parse_jobs(TEXT)
+    st = jg.live_status(jobs, {})
+    assert st["mesh"] == "ready" and st["check"] == "waiting"
+    assert st["report"] == "waiting"
+    st = jg.live_status(jobs, {"mesh": "complete", "check": "running"})
+    assert st["a"] == "waiting" and st["check"] == "running"
+    st = jg.live_status(jobs, {"mesh": "complete", "check": "complete"})
+    assert st["a"] == st["b"] == "ready"
+    st = jg.live_status(jobs, {"mesh": "failed"})
+    assert st["check"] == st["a"] == st["report"] == "blocked"
+    done, counts = jg.progress(
+        jg.live_status(jobs, {"mesh": "complete", "check": "running"})
+    )
+    assert done == pytest.approx(0.2) and counts["complete"] == 1
+    assert jg.progress({}) == (0.0, {})
+
+
+def test_dock_state_column_tracks_the_manager(qtbot):
+    import os
+    from types import SimpleNamespace
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.job_graph_dock import JobGraphDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    runs = {}
+    win.run_monitor_dock = SimpleNamespace(run_manager=SimpleNamespace(runs=runs))
+    dock = JobGraphDock(win)
+    dock.text.setPlainText(TEXT)
+    dock.plan()
+
+    def column():
+        return {
+            dock.table.item(r, 0).text(): dock.table.item(r, 4).text()
+            for r in range(dock.table.rowCount())
+        }
+
+    assert column()["mesh"] == "ready" and "0% complete" in dock.state_label.text()
+    runs["mesh_1"] = SimpleNamespace(run_id="mesh_1", status="complete")
+    runs["check"] = SimpleNamespace(run_id="check", status="running")
+    dock.refresh_state()
+    assert column()["mesh"] == "complete" and column()["check"] == "running"
+    assert column()["a"] == "waiting" and "20% complete" in dock.state_label.text()
+    runs["check"].status = "failed"
+    dock.refresh_state()
+    assert column()["report"] == "blocked"
+    win.run_monitor_dock = None
+    assert dock.run_statuses() == {}

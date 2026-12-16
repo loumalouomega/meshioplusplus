@@ -114,3 +114,36 @@ def schedule(jobs, limits=None):
             raise ValueError("nothing can start")
         t = min(later) if later else t
     return [rows[j["name"]] for j in jobs], waits
+
+
+def live_status(jobs, run_status):
+    """Where every job stands, given the status of the runs bound to them.
+
+    ``run_status`` maps a job name to its run's status (``queued``, ``running``,
+    ``complete``, ``incomplete``, ``failed``, ``cancelled``); a job with no run
+    is ``waiting`` while an input is unfinished, ``ready`` once all its inputs
+    are ``complete``, and ``blocked`` when an input failed, was cancelled or is
+    itself blocked. Returns ``{name: status}`` in dependency order."""
+    out = {}
+    for job in order(jobs):
+        own = run_status.get(job["name"])
+        if own is not None:
+            out[job["name"]] = own
+            continue
+        needs = [out[d] for d in job["needs"]]
+        if any(s in ("failed", "cancelled", "incomplete", "blocked") for s in needs):
+            out[job["name"]] = "blocked"
+        elif all(s == "complete" for s in needs):
+            out[job["name"]] = "ready"
+        else:
+            out[job["name"]] = "waiting"
+    return out
+
+
+def progress(statuses):
+    """Fraction of jobs complete, and the count per status."""
+    counts = {}
+    for s in statuses.values():
+        counts[s] = counts.get(s, 0) + 1
+    total = len(statuses)
+    return (counts.get("complete", 0) / total if total else 0.0), counts
