@@ -145,3 +145,32 @@ def test_session_distributes_a_load_over_a_region():
     assert "distributed_load" not in s.documents["beam"].mesh.point_data
     with pytest.raises(ValueError, match="no line cells"):
         s.distribute_load("Nope", [0, 1, 0])
+
+
+def test_dock_distributes_a_force(qtbot):
+    import numpy as np
+
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    mesh = mio.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0.0]]),
+        [("line", np.array([[0, 1], [1, 2]]))],
+        cell_sets={"Top": [np.arange(2)]},
+    )
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mesh, "beam")
+    dock = LoadDock(win)
+    assert dock.distribute() is None and "name the region" in dock.status.text()
+    dock.dist_region.setText("Top")
+    dock.dist_force.setText("0 -50")
+    assert dock.distribute() is None and "three numbers" in dock.status.text()
+    dock.dist_force.setText("0 -50 0")
+    dock.dist_profile.setCurrentText("parabolic")
+    rep = dock.distribute()
+    assert rep["total"][1] == pytest.approx(-50) and "recovered total" in (
+        dock.status.text()
+    )

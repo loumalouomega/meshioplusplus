@@ -27,6 +27,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder binds an interactive pick step to a saved selection set.
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
+- GUI: Window → Load functions distributes a resultant over a region's edges with a chosen profile.
 - GUI: `Session.distribute_load` spreads a resultant force over a region's line cells with a uniform, linear or parabolic profile and reports the recovered total.
 - GUI: Window → Derived fields defines cell fields as well as point fields and can explain where one sample came from.
 - GUI: Workflow builder sets a required result type per step.

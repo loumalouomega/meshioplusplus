@@ -78,10 +78,48 @@ class LoadDock(QDockWidget):
         self.apply_button = QPushButton("Combine into point data")
         self.apply_button.clicked.connect(self.combine)
         layout.addWidget(self.apply_button)
+        layout.addWidget(QLabel("Distribute a force over the edges of a region"))
+        form3 = QFormLayout()
+        layout.addLayout(form3)
+        self.dist_region = QLineEdit()
+        self.dist_region.setAccessibleName("Edge region")
+        self.dist_force = QLineEdit("0 -100 0")
+        self.dist_force.setAccessibleName("Resultant force")
+        self.dist_profile = QComboBox()
+        self.dist_profile.addItems(("uniform", "linear", "parabolic"))
+        self.dist_profile.setAccessibleName("Load profile")
+        form3.addRow("Region of line cells", self.dist_region)
+        form3.addRow("Resultant (fx fy fz)", self.dist_force)
+        form3.addRow("Profile", self.dist_profile)
+        self.dist_button = QPushButton("Distribute into nodal loads")
+        self.dist_button.clicked.connect(self.distribute)
+        layout.addWidget(self.dist_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def distribute(self):
+        """Spread the resultant over the region's edges as the point field
+        ``distributed_load`` and report the recovered total."""
+        try:
+            force = [float(w) for w in self.dist_force.text().replace(",", " ").split()]
+            if len(force) != 3:
+                raise ValueError("the resultant needs three numbers")
+            if not self.dist_region.text().strip():
+                raise ValueError("name the region of line cells")
+            rep = self.window.session.distribute_load(
+                self.dist_region.text().strip(), force, self.dist_profile.currentText()
+            )
+        except (ValueError, KeyError) as exc:
+            self.status.setText(f"Cannot distribute: {exc}")
+            return None
+        t = rep["total"]
+        self.status.setText(
+            f"{rep['nodes']} node(s) loaded in 'distributed_load'; recovered total "
+            + f"({t[0]:.6g}, {t[1]:.6g}, {t[2]:.6g}), error {rep['error']:.2g}"
+        )
+        return rep
 
     def save(self):
         name = self.fname.text().strip()
