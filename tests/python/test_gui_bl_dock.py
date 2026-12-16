@@ -192,3 +192,50 @@ def test_facet_normals_and_growth_side(qtbot):
     out = dock.show_normals()
     assert "against" in dock.status.text() and out["growth"][0][2] < 0
     assert len(win.scene._overlay_actors) == 1
+
+
+def test_compare_strategies_for_a_narrow_channel(qtbot):
+    from meshioplusplus_gui import bl_design as bl
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    # 10 layers of 1 mm at ratio 1.2 are 25.96 mm thick: too much for a 40 mm gap.
+    rows = bl.compare_strategies(1e-3, 1.2, 10, 0.04, core_size=0.01)
+    by = {r["strategy"]: r for r in rows}
+    assert [r["strategy"] for r in rows] == [
+        "full",
+        "truncate",
+        "reduce growth",
+        "exclude",
+    ]
+    assert not by["full"]["fits"] and by["full"]["thickness"] == pytest.approx(
+        0.02596, rel=1e-3
+    )
+    assert by["truncate"]["count"] < 10 and by["truncate"]["fits"]
+    assert by["truncate"]["thickness"] <= 0.02
+    assert by["reduce growth"]["count"] == 10 and by["reduce growth"]["fits"]
+    assert by["reduce growth"]["ratio"] < 1.2
+    assert by["reduce growth"]["thickness"] == pytest.approx(0.02)
+    assert by["exclude"]["count"] == 0 and by["exclude"]["jump"] is None
+    assert by["truncate"]["jump"] == pytest.approx(0.01 / by["truncate"]["last"])
+    roomy = {r["strategy"]: r for r in bl.compare_strategies(1e-3, 1.2, 10, 0.2)}
+    assert roomy["full"]["fits"] and roomy["truncate"]["count"] == 10
+    assert roomy["reduce growth"]["note"] == "no reduction needed"
+    tight = {r["strategy"]: r for r in bl.compare_strategies(1e-3, 1.2, 10, 0.01)}
+    assert "not possible" in tight["reduce growth"]["note"]
+    with pytest.raises(ValueError):
+        bl.compare_strategies(1e-3, 1.2, 10, 0.0)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = BoundaryLayerDock(win)
+    dock.first_height.setValue(1e-3)
+    dock.count.setValue(10)
+    dock.fields["ratio"].setValue(1.2)
+    dock.gap.setValue(0.04)
+    out = dock.compare()
+    assert len(out) == 4 and dock.table.rowCount() == 4
+    assert (
+        "truncate" in dock.status.text() and "collides" in dock.table.item(0, 2).text()
+    )
+    dock.gap.setValue(0.0)
+    assert dock.compare() is None and "Cannot compare" in dock.status.text()

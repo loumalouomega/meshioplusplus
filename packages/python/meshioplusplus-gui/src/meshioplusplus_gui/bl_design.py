@@ -159,3 +159,62 @@ def assumptions(y_plus, velocity, length, nu):
         model="flat plate, Cf = 0.026 Re^(-1/7)",
         y_plus=y_plus,
     )
+
+
+def compare_strategies(first, ratio, count, gap, core_size=None):
+    """How each way of handling a narrow channel changes a layer stack.
+
+    Each wall of a channel ``gap`` wide may use at most ``gap / 2`` of it
+    (the fronts must not meet). Strategies: ``full`` (the planned stack, kept
+    for reference, ``fits`` says whether it respects the limit), ``truncate``
+    (drop outer layers until the stack fits), ``reduce growth`` (the same
+    count with the growth ratio lowered until the stack fits; not possible
+    when even ratio 1 does not fit) and ``exclude`` (no layers). Every row has
+    ``count``, ``ratio``, ``thickness``, ``last`` layer height and, given
+    ``core_size``, the ``jump`` from the last layer to the core size."""
+    if not gap > 0:
+        raise ValueError("the gap must be positive")
+    room = gap / 2.0
+
+    def row(name, n, r, note):
+        n = int(n)
+        if n < 1:
+            thick = last = 0.0
+        else:
+            thick = stack_thickness(first, r, n)
+            last = first * r ** (n - 1)
+        jump = None
+        if core_size is not None and last > 0:
+            jump = float(core_size / last)
+        return dict(
+            strategy=name,
+            count=n,
+            ratio=float(r),
+            thickness=float(thick),
+            last=float(last),
+            jump=jump,
+            note=note,
+        )
+
+    full = row("full", count, ratio, "")
+    full["fits"] = full["thickness"] <= room + 1e-15
+    rows = [full]
+    n = 0
+    while n < count and stack_thickness(first, ratio, n + 1) <= room + 1e-15:
+        n += 1
+    rows.append(row("truncate", n, ratio, f"drops {int(count) - n} outer layer(s)"))
+    if full["fits"]:
+        rows.append(row("reduce growth", count, ratio, "no reduction needed"))
+    elif first * count <= room + 1e-15:
+        solved = solve_stack(first=first, count=count, thickness=room)
+        rows.append(
+            row("reduce growth", count, solved["ratio"], "lowered to fit the gap")
+        )
+    else:
+        rows.append(
+            row("reduce growth", 0, 1.0, "not possible: even constant layers overfill")
+        )
+    rows.append(row("exclude", 0, 1.0, "no layers on this wall"))
+    for r in rows:
+        r["fits"] = r["thickness"] <= room + 1e-15
+    return rows

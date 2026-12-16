@@ -77,12 +77,21 @@ class BoundaryLayerDock(QDockWidget):
         self.normals_button.clicked.connect(self.show_normals)
         self.rays_button = QPushButton("Preview the layer rays in the viewport")
         self.rays_button.clicked.connect(self.preview_rays)
+        self.gap = QDoubleSpinBox()
+        self.gap.setDecimals(8)
+        self.gap.setRange(0.0, 1e9)
+        self.gap.setValue(0.02)
+        self.gap.setAccessibleName("Channel gap")
+        form.addRow("Channel gap (m)", self.gap)
+        self.compare_button = QPushButton("Compare strategies for this gap")
+        self.compare_button.clicked.connect(self.compare)
         self.solve_button = QPushButton("Solve the stack")
         self.solve_button.clicked.connect(self.solve)
         self.button = QPushButton("Design stack")
         self.button.clicked.connect(self.design)
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
+        layout.addWidget(self.compare_button)
         layout.addWidget(self.rays_button)
         layout.addWidget(self.normals_button)
         self.table = QTableWidget(0, 3)
@@ -173,6 +182,41 @@ class BoundaryLayerDock(QDockWidget):
                 color=(1.0, 0.2, 0.2) if pick else (0.2, 0.8, 0.3),
             )
         return res
+
+    def compare(self):
+        """Compare truncation, reduced growth and exclusion for the gap,
+        starting from the solved first height, ratio and count fields."""
+        try:
+            rows = bl_design.compare_strategies(
+                self.first_height.value(),
+                self.fields["ratio"].value(),
+                int(self.count.value()),
+                self.gap.value(),
+                self.fields["core_size"].value() or None,
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot compare: {exc}")
+            return None
+        self.table.setRowCount(len(rows))
+        self.table.setColumnCount(max(self.table.columnCount(), 3))
+        for i, r in enumerate(rows):
+            jump = "" if r["jump"] is None else f", core/last {r['jump']:.3g}"
+            for c, t in enumerate(
+                (
+                    r["strategy"],
+                    f"{r['count']} layer(s), ratio {r['ratio']:.4g}",
+                    f"{r['thickness']:.5g}{jump}"
+                    + ("" if r["fits"] else " (collides)")
+                    + (f" - {r['note']}" if r["note"] else ""),
+                )
+            ):
+                self.table.setItem(i, c, QTableWidgetItem(t))
+        ok = [r["strategy"] for r in rows if r["fits"] and r["strategy"] != "exclude"]
+        self.status.setText(
+            "Strategies that keep the fronts apart: "
+            + (", ".join(ok) if ok else "only excluding the wall")
+        )
+        return rows
 
     def solve(self):
         """Solve first height, ratio, count or thickness from the other three
