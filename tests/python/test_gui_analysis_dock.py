@@ -240,3 +240,30 @@ def test_resolution_badge(qtbot):
     assert "Decimated: 10 of 40" in text
     dock.proxy_cells.setValue(100)
     assert "Full resolution" in dock.resolution()
+
+
+def test_progressive_refinement(qtbot):
+    from meshioplusplus_gui import large_models
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    assert large_models.refinement_levels(100, 10, 4) == [10, 40, 100]
+    assert large_models.refinement_levels(5, 10) == [5]
+    assert large_models.next_level(100, 40, 10, 4) == 100
+    assert large_models.next_level(100, 100, 10, 4) is None
+    with pytest.raises(ValueError):
+        large_models.refinement_levels(10, 0)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.refine() is None and "Cannot refine" in dock.badge_out.text()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    win.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]] * 2000))]), "m")
+    dock.proxy_cells.setValue(500)
+    assert dock.refine() == 2000
+    assert "Full resolution" in dock.badge_out.text()
+    assert dock.refine() is None

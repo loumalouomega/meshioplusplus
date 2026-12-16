@@ -373,6 +373,9 @@ class AnalysisDock(QDockWidget):
         self.badge_button = QPushButton("Resolution of the active document")
         self.badge_button.clicked.connect(self.resolution)
         layout.addWidget(self.badge_button)
+        self.refine_button = QPushButton("Refine one level")
+        self.refine_button.clicked.connect(self.refine)
+        layout.addWidget(self.refine_button)
         self.badge_out = _label()
         layout.addWidget(self.badge_out)
 
@@ -407,6 +410,23 @@ class AnalysisDock(QDockWidget):
             text = f"Cannot assess resolution: {exc}"
         self.badge_out.setText(text)
         return text
+
+    def refine(self):
+        """Raise the proxy budget to the next progressive level (x4) and
+        update the badge; returns the new budget or ``None`` at full detail."""
+        try:
+            doc = self.window.session._require(None)
+            n = sum(len(b.data) for b in doc.mesh.cells)
+        except Exception as exc:
+            self.badge_out.setText(f"Cannot refine: {exc}")
+            return None
+        level = large_models.next_level(n, self.proxy_cells.value())
+        if level is None:
+            self.resolution()
+            return None
+        self.proxy_cells.setValue(level)
+        self.resolution()
+        return level
 
     # -- size field ------------------------------------------------------
     def _size_tab(self):

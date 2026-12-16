@@ -109,3 +109,25 @@ def resolution_badge(n_cells, shown_cells, n_points=0, nodes_per_cell=4):
         f"{100 * shown_cells / n_cells:.1f}%), {shown / 2**20:.1f} of "
         f"{full / 2**20:.1f} MiB; picks resolve to the original cells"
     )
+
+
+def refinement_levels(n_cells, start=500, factor=4):
+    """Cell budgets of a progressive load: ``start``, then ``factor`` times
+    more each step, ending at the full ``n_cells``."""
+    if start < 1 or factor < 2:
+        raise ValueError("start must be at least 1 and factor at least 2")
+    levels = []
+    level = start
+    while level < n_cells:
+        levels.append(level)
+        level *= factor
+    levels.append(max(n_cells, 1))
+    return levels
+
+
+def next_level(n_cells, current, start=500, factor=4):
+    """The first level above ``current`` cells, or ``None`` at full detail."""
+    for level in refinement_levels(n_cells, start, factor):
+        if level > current:
+            return level
+    return None
