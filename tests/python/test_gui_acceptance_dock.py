@@ -98,3 +98,30 @@ def test_dock_trend(qtbot):
     result = dock.show_trend()
     assert result["aspect_ratio"]["direction"] == "flat"
     assert "aspect_ratio: flat" in dock.status.text()
+
+
+def test_adapt_refines_until_accepted(qtbot):
+    from meshioplusplus_gui.ui.acceptance_dock import AcceptanceDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AcceptanceDock(win)
+    assert dock.adapt() is None and "Add a criterion" in dock.status.text()
+    win.session.add(_mesh(), "m")
+    metrics = win.session.acceptance_metrics()
+    if "aspect_ratio" not in metrics:
+        pytest.skip("no aspect_ratio metric")
+    dock.add_criterion(Criterion("aspect_ratio", "<=", 1e9))
+    result = dock.adapt()
+    assert result["accepted"] and len(result["history"]) == 1
+    assert len(win.session.documents["m"].mesh.cells[0].data) == 3  # unchanged
+    dock.criteria.clear()
+    worst = float(metrics["aspect_ratio"].max())
+    dock.add_criterion(Criterion("aspect_ratio", "<=", worst * 0.9))
+    result = dock.adapt(max_cycles=2)
+    assert len(result["history"]) >= 2
+    assert len(win.session.documents["m"].mesh.cells[0].data) > 3
+    win.session.undo()
+    assert len(win.session.documents["m"].mesh.cells[0].data) == 3

@@ -2982,6 +2982,40 @@ class Session:
 
         return check(criteria, self.acceptance_metrics(document))
 
+    def adapt_to_criteria(
+        self, criteria, max_cycles: int = 3, document: Optional[str] = None
+    ) -> dict:
+        """Refine the cells that break ``criteria`` until the mesh is accepted,
+        stops improving or ``max_cycles`` is reached (one undoable edit).
+
+        Returns the per-cycle ``history`` and the final ``accepted`` flag."""
+        import meshioplusplus as mio
+
+        from .acceptance import adapt_loop
+
+        doc = self._require(document)
+
+        def measure(mesh):
+            overlay = mio.attach_quality(mesh)
+            return {
+                key.split(":", 1)[1]: np.concatenate(
+                    [np.asarray(b, float).reshape(-1) for b in blocks]
+                )
+                for key, blocks in overlay.cell_data.items()
+                if key.startswith("quality:") and len(blocks) == len(overlay.cells)
+            }
+
+        mesh, history = adapt_loop(
+            doc.mesh,
+            criteria,
+            measure,
+            lambda m, cells: mio.refine(m, cells=cells),
+            max_cycles=max_cycles,
+        )
+        if len(history) > 1:
+            self._replace(doc, mesh, label="adapt to acceptance criteria")
+        return dict(history=history, accepted=history[-1]["accepted"])
+
     # -- 18.4 problem & Kratos export -----------------------------------------
     def set_problem(self, problem) -> None:
         self.problem = problem

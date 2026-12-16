@@ -63,6 +63,9 @@ class AcceptanceDock(QDockWidget):
         self.trend_button = QPushButton("Trend over the checks so far")
         self.trend_button.clicked.connect(self.show_trend)
         layout.addWidget(self.trend_button)
+        self.adapt_button = QPushButton("Refine the violating cells until accepted")
+        self.adapt_button.clicked.connect(self.adapt)
+        layout.addWidget(self.adapt_button)
         self.select_button = QPushButton("Select violating cells")
         self.select_button.clicked.connect(self.select_violations)
         layout.addWidget(self.check_button)
@@ -116,6 +119,27 @@ class AcceptanceDock(QDockWidget):
             "Mesh accepted" if ok else f"Not accepted: {failed} criterion(s) failed"
         )
         return ok
+
+    def adapt(self, max_cycles=3):
+        """Refine around violating cells in up to ``max_cycles`` cycles."""
+        if not self.criteria:
+            self.status.setText("Add a criterion first")
+            return None
+        try:
+            result = self.window.session.adapt_to_criteria(
+                self.criteria, max_cycles=max_cycles
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot adapt: {exc}")
+            return None
+        h = result["history"]
+        self.status.setText(
+            ("Accepted" if result["accepted"] else "Not accepted")
+            + f" after {len(h) - 1} refinement(s); violating cells "
+            + " -> ".join(str(c["violating"]) for c in h)
+        )
+        self.check()
+        return result
 
     def show_trend(self):
         """Compare the violating fractions of every check made so far."""
