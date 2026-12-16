@@ -245,3 +245,19 @@ def test_samples_load_from_a_file(qtbot, tmp_path):
     bad.write_text("0 0 0 1 0\n")
     dock.samples_file.setText(str(bad))
     assert dock.load_samples() is None and "expected 6" in dock.status.text()
+
+
+def test_dock_draws_the_stacking_order(qtbot):
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LayupDock(win)
+    dock.plies.setPlainText("0 0.1\n45 0.2")
+    dock.symmetric.setChecked(True)
+    assert dock.analyse() is not None
+    assert [a for a, _ in dock.stack.plies] == [0.0, 45.0, 45.0, 0.0]
+    assert dock.stack.grab().width() > 0  # paints without error
+    dock.plies.setPlainText("oops")
+    dock.analyse()

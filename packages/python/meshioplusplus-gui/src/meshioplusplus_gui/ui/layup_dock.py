@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
@@ -34,6 +35,44 @@ STRENGTH = (
     ("Yc", "Yc (Pa)", 250e6),
     ("S", "S (Pa)", 70e6),
 )
+
+
+class StackPicture(QWidget):
+    """Plies drawn bottom to top at their relative thickness, labelled with
+    the fibre angle; failed plies are outlined red."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(120)
+        self.setAccessibleName("Stacking order")
+        self.plies = []
+        self.failed = set()
+
+    def set_plies(self, plies, failed=()):
+        self.plies, self.failed = list(plies), set(failed)
+        self.update()
+
+    def paintEvent(self, _event):
+        if not self.plies:
+            return
+        p = QPainter(self)
+        total = sum(t for _, t in self.plies)
+        h = self.height() - 10
+        y = self.height() - 5
+        for i, (angle, t) in enumerate(self.plies):
+            ph = max(h * t / total, 1.0)
+            y -= ph
+            hue = int(abs(angle) % 180) * 2
+            p.setBrush(QColor.fromHsv(hue, 90, 230))
+            p.setPen(QPen(QColor("#c1121f") if i in self.failed else QColor("#555"), 2))
+            p.drawRect(QRectF(10, y, self.width() - 20, ph))
+            if ph >= 12:
+                p.setPen(QColor("#222"))
+                p.drawText(
+                    QRectF(10, y, self.width() - 20, ph),
+                    Qt.AlignCenter,
+                    f"{i + 1}: {angle:g} deg",
+                )
 
 
 class LayupDock(QDockWidget):
@@ -107,6 +146,8 @@ class LayupDock(QDockWidget):
         self.table.setHorizontalHeaderLabels(("Ply", "Angle", "s1", "s2", "Tsai-Wu"))
         self.table.setAccessibleName("Ply results")
         layout.addWidget(self.table)
+        self.stack = StackPicture()
+        layout.addWidget(self.stack)
         self.hide_button = QPushButton("Hide fibre arrows")
         self.hide_button.clicked.connect(self.hide_directions)
         layout.addWidget(self.hide_button)
@@ -132,6 +173,10 @@ class LayupDock(QDockWidget):
             self.status.setText(f"Cannot analyse: {exc}")
             return None
         self.result = res
+        plies = layup_text.parse_plies(self.plies.toPlainText())
+        if self.symmetric.isChecked():
+            plies = list(plies) + list(plies)[::-1]
+        self.stack.set_plies(plies, res["failed"])
         self.table.setRowCount(res["ply_count"])
         for i in range(res["ply_count"]):
             s = res["stresses"][i]
