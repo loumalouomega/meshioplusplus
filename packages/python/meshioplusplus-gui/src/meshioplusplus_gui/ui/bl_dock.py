@@ -256,6 +256,18 @@ class BoundaryLayerDock(QDockWidget):
                 if "within_10pct" in r
                 else ""
             )
+            if r["mean"] is not None:
+                yp = [
+                    bl_design.achieved_y_plus(
+                        r[k],
+                        self.fields["velocity"].value(),
+                        self.fields["length"].value(),
+                        self.fields["nu"].value(),
+                    )
+                    for k in ("minimum", "mean", "maximum")
+                ]
+                share += f", y+ {yp[0]:.3g} / {yp[1]:.3g} / {yp[2]:.3g}"
+                r["y_plus"] = dict(zip(("minimum", "mean", "maximum"), yp))
             for c, t in enumerate(
                 (
                     name,

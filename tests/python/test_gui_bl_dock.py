@@ -288,6 +288,7 @@ def test_measure_the_achieved_first_height(qtbot):
     dock.first_height.setValue(0.1)
     out = dock.measure()
     assert "Wall" in out and "100% within 10%" in dock.table.item(0, 2).text()
+    assert "y+" in dock.table.item(0, 2).text() and out["Wall"]["y_plus"]["mean"] > 0
     dock.wall.setText("Nope")
     assert dock.measure() is None and "Cannot measure" in dock.status.text()
 
@@ -341,3 +342,10 @@ def test_dock_assigns_roles(qtbot):
     dock.fields["thickness"].setValue(0.1)
     res = dock.preview_rays()
     assert res is None or res["cells"] == []
+
+
+def test_achieved_y_plus_inverts_the_first_height():
+    h = bl.first_height(30.0, 10.0, 1.0, 1.5e-5)
+    assert bl.achieved_y_plus(h, 10.0, 1.0, 1.5e-5) == pytest.approx(30.0)
+    arr = bl.achieved_y_plus([h, 2 * h], 10.0, 1.0, 1.5e-5)
+    assert arr.tolist() == pytest.approx([30.0, 60.0])

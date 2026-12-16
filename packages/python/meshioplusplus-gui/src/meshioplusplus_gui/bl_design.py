@@ -218,3 +218,17 @@ def compare_strategies(first, ratio, count, gap, core_size=None):
     for r in rows:
         r["fits"] = r["thickness"] <= room + 1e-15
     return rows
+
+
+def achieved_y_plus(height, velocity, length, nu):
+    """The y+ a first-layer ``height`` gives under the same flat-plate
+    estimate as :func:`first_height` (the inverse of that function). Works on
+    numbers and arrays."""
+    re = velocity * length / nu
+    cf = 0.026 * re ** (-1 / 7)
+    u_tau = velocity * np.sqrt(cf / 2)
+    return (
+        np.asarray(height, float) * u_tau / nu
+        if np.ndim(height)
+        else float(height * u_tau / nu)
+    )
