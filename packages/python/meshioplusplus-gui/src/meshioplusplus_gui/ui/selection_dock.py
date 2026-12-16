@@ -356,11 +356,19 @@ class SelectionSetsDock(QDockWidget):
         self.create_btn.setEnabled(self.session.document() is not None)
 
     def pick_in_view(
-        self, shape: str, geometry, *, crossing=False, add=False, size=None
+        self,
+        shape: str,
+        geometry,
+        *,
+        crossing=False,
+        add=False,
+        size=None,
+        preview=False,
     ):
         """Select cells by their screen position: ``"rect"`` with
         ``(x0, y0, x1, y1)``, ``"lasso"`` with a polygon or ``"brush"`` with
-        ``(x, y, radius)``. ``add`` extends the working set. Returns the count."""
+        ``(x, y, radius)``. ``add`` extends the working set; ``preview`` only counts and highlights the cells
+        the gesture would pick, leaving the working set alone. Returns the count."""
         from .. import selection_ops as ops
 
         if self.scene is None:
@@ -392,8 +400,12 @@ class SelectionSetsDock(QDockWidget):
             chosen = set(ops.filter_cell_types(sorted(chosen), blocks, types))
         if add:
             chosen |= set(self.session.working_selection())
-        cells = self.session.select_cells(sorted(chosen))
-        self.status.setText(f"Picked {len(cells)} cell(s)")
+        if preview:
+            cells = sorted(chosen)
+            self.status.setText(f"Would pick {len(cells)} cell(s)")
+        else:
+            cells = self.session.select_cells(sorted(chosen))
+            self.status.setText(f"Picked {len(cells)} cell(s)")
         if self.scene is not None:
             self.scene.highlight_cells(cells, color=(1.0, 0.6, 0.0))
             if self._on_render is not None:

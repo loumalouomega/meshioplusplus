@@ -185,3 +185,16 @@ def test_pick_filters_by_cell_type(qtbot):
     assert dock.pick_in_view("rect", (0, 0, mid, size[1]), size=size) == 0
     dock.type_filter.setText("quad")
     assert dock.pick_in_view("rect", (0, 0, mid, size[1]), size=size) == 2
+
+
+def test_pick_preview_counts_without_committing(qtbot):
+    s, scene, dock = _flat_scene(qtbot)
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    mid = (pos[1, 0] + pos[2, 0]) / 2
+    rect = (0, 0, mid, size[1])
+    assert dock.pick_in_view("rect", rect, size=size, preview=True) == 2
+    assert "Would pick 2" in dock.status.text()
+    assert s.working_selection() == []
+    assert dock.pick_in_view("rect", rect, size=size) == 2
+    assert s.working_selection() == [0, 1]

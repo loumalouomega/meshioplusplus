@@ -22,6 +22,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
+- GUI: Selection Sets can preview a screen pick's cell count without committing it.
 - GUI: Selection Sets limits screen picks (window, lasso, brush) to typed cell types.
 - GUI: Window → Laminate loads fibre-direction samples from a text or CSV file.
 - GUI: `Session.compare_recovery` compares a project's autosave with its last complete save (documents added, removed and changed) without loading meshes.
