@@ -429,6 +429,37 @@ class Session:
             self.active = next(reversed(self.documents), None)
         self._emit("removed", doc.name)
 
+    def show_proxy(self, max_cells: int, document: Optional[str] = None) -> dict:
+        """Display a decimated stand-in for a large document.
+
+        Hides the document and adds ``<name> [proxy]`` holding at most
+        ``max_cells`` cells (replacing an earlier proxy). With a budget that
+        covers every cell, the proxy is removed and the document shown again.
+        The document's own data is never changed. Returns the cells drawn and
+        the document's total."""
+        from . import reliability
+
+        doc = self._require(document)
+        total = sum(len(b.data) for b in doc.mesh.cells)
+        proxy_name = f"{doc.name} [proxy]"
+        if proxy_name in self.documents:
+            self.close(proxy_name)
+            self.activate(doc.name)
+        if max_cells >= total:
+            doc.view.visible = True
+            self._emit("view", doc.name)
+            return dict(drawn=total, total=total, proxy=None)
+        proxy = reliability.build_decimated_proxy(doc.mesh, int(max_cells))
+        shown = self.add(proxy.proxy_mesh, proxy_name)
+        self.documents.pop(shown.name)
+        shown.name = proxy_name
+        self.documents[proxy_name] = shown
+        doc.view.visible = False
+        self.activate(doc.name)
+        self._emit("view", doc.name)
+        drawn = sum(len(b.data) for b in proxy.proxy_mesh.cells)
+        return dict(drawn=drawn, total=total, proxy=proxy_name)
+
     def activate(self, name: str) -> None:
         self._require(name)
         self.active = name

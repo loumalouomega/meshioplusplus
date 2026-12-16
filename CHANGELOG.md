@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Memory tab shows the decimated proxy of a large document in the viewport and Refine steps it up to full detail, swapping the real document back in at the end (`session.show_proxy`; roadmap 21.35).
 - GUI: Window → Section drawing can snap typed dimension points to the nearest section corner (roadmap 21.11).
 - GUI: Window → Acceptance can remesh the surface to a chosen vertex count as one undoable edit and recheck the criteria (`session.remesh_surface`; roadmap 21.16).
 - GUI: the Solver Runs dock has a checkbox that retries failed runs automatically on each refresh, up to three attempts per original run (roadmap 21.24).

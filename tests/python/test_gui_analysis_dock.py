@@ -296,3 +296,30 @@ def test_benchmark_panel(qtbot):
         "Point bounds",
     ]
     assert dock.bench_table.rowCount() == 4
+
+
+def test_progressive_proxy_in_the_viewport(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    s = win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.apply_proxy() is None and "Cannot show" in dock.badge_out.text()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]] * 2000))]), "big")
+    dock.proxy_cells.setValue(100)
+    rep = dock.apply_proxy()
+    assert rep["drawn"] <= 100 and rep["total"] == 2000
+    assert s.documents["big"].view.visible is False and "big [proxy]" in s.documents
+    assert s.active == "big" and len(s.documents) == 2
+    assert dock.refine() == 500  # the first level above 100
+    assert len(s.documents["big"].mesh.cells[0].data) == 2000  # never altered
+    assert len(s.documents) == 2 and "big [proxy]" in s.documents
+    assert len(s.documents["big [proxy]"].mesh.cells[0].data) <= 500
+    assert dock.refine() == 2000  # full detail: the proxy goes away
+    assert s.documents["big"].view.visible and list(s.documents) == ["big"]

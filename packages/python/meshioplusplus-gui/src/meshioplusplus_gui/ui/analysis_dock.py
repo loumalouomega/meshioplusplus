@@ -378,6 +378,9 @@ class AnalysisDock(QDockWidget):
         self.refine_button = QPushButton("Refine one level")
         self.refine_button.clicked.connect(self.refine)
         layout.addWidget(self.refine_button)
+        self.proxy_button = QPushButton("Show the proxy in the viewport")
+        self.proxy_button.clicked.connect(self.apply_proxy)
+        layout.addWidget(self.proxy_button)
         self.bench_button = QPushButton("Benchmark the active document")
         self.bench_button.clicked.connect(self.benchmark)
         layout.addWidget(self.bench_button)
@@ -420,6 +423,16 @@ class AnalysisDock(QDockWidget):
         self.badge_out.setText(text)
         return text
 
+    def apply_proxy(self):
+        """Show the decimated proxy at the chosen budget in the viewport (the
+        full document once the budget covers every cell)."""
+        try:
+            rep = self.window.session.show_proxy(self.proxy_cells.value())
+        except Exception as exc:
+            self.badge_out.setText(f"Cannot show the proxy: {exc}")
+            return None
+        return rep
+
     def refine(self):
         """Raise the proxy budget to the next progressive level (x4) and
         update the badge; returns the new budget or ``None`` at full detail."""
@@ -435,6 +448,7 @@ class AnalysisDock(QDockWidget):
             return None
         self.proxy_cells.setValue(level)
         self.resolution()
+        self.apply_proxy()
         return level
 
     def benchmark(self, repeats=3):
