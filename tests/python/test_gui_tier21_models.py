@@ -913,6 +913,10 @@ def test_recovery_dock_copies_a_view_and_a_material():
     dock.field_name.setText("alu")
     assert dock.copy_setup("material")["used_by"] == ["Skin"]
     assert "Skin are not copied" in dock.report.toPlainText()
+    dock.copy_assignments.setChecked(True)
+    assert dock.copy_setup("material")["skipped"] == ["Skin"]
+    assert "no such region here: Skin" in dock.report.toPlainText()
+    dock.copy_assignments.setChecked(False)
     dock.field_name.setText("nope")
     assert (
         dock.copy_setup("material") is None
@@ -1064,3 +1068,41 @@ def test_an_interrupted_save_with_branch_assets_keeps_the_last_save_openable(
     pj.load_project(t, root)
     assert t.switch_branch("main")["missing"] == []  # its asset is still intact
     assert np.allclose(t.documents["part"].mesh.points[1], [1, 0, 0])
+
+
+def test_copying_a_material_can_bring_its_assignments_to_matching_regions():
+    from meshioplusplus_gui.problem import (
+        Material,
+        ProblemDefinition,
+        SectionAssignment,
+    )
+    from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
+
+    s = Session()
+    mesh = mio.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]]),
+        [("triangle", np.array([[0, 1, 2], [1, 3, 2]]))],
+    )
+    mesh.cell_sets = {"Skin": [np.array([0])], "Web": [np.array([1])]}
+    s.add(mesh, "part")
+    s.problem = ProblemDefinition()
+    s.problem.materials["steel"] = Material("steel", properties={"E": 2e11})
+    s.problem.sections.append(SectionAssignment(1, "Web", "steel"))
+    s.fork_branch("alt")
+    s.problem.materials["alu"] = Material("alu", properties={"E": 7e10})
+    for i, region in enumerate(["Skin", "Web", "Ghost"], start=2):
+        s.problem.sections.append(SectionAssignment(i, region, "alu", priority=3))
+    s.commit_checkpoint()
+    s.switch_branch("main")
+    n = len(s.problem.sections)
+    info = s.copy_material_from_branch("alt", "alu", preview=True, assignments=True)
+    assert info["assigned"] == ["Skin"] and info["kept"] == ["Web"]
+    assert info["skipped"] == ["Ghost"] and len(s.problem.sections) == n
+    s.copy_material_from_branch("alt", "alu", assignments=True)
+    new = s.problem.sections[-1]
+    assert (new.region, new.material, new.priority) == ("Skin", "alu", 3)
+    assert new.property_id == 2 and len(s.problem.sections) == n + 1
+    plain = s.copy_material_from_branch("alt", "alu", preview=True)
+    assert "assigned" not in plain  # the default keeps the earlier behaviour

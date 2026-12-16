@@ -2134,7 +2134,7 @@ class Session:
         return info
 
     def copy_material_from_branch(
-        self, branch: str, name: str, preview: bool = False
+        self, branch: str, name: str, preview: bool = False, assignments: bool = False
     ) -> dict:
         """Copy a case material from another branch's last checkpoint.
 
@@ -2143,7 +2143,13 @@ class Session:
         ``unused_here`` when nothing in this case's sections names it. Returns
         ``overwrites``, ``used_by`` and ``unused_here``; raises ``ValueError``
         when this study has no case setup and ``KeyError`` for an unknown
-        branch or material."""
+        branch or material.
+
+        With ``assignments`` the sections that used the material there are
+        copied too, each to a region of the same name in an open document and
+        with a fresh property id; ``assigned`` lists the regions that gain a
+        section, ``skipped`` those with no such region here and ``kept`` those
+        that already have a section (left alone)."""
         import copy
 
         if self.problem is None:
@@ -2156,8 +2162,29 @@ class Session:
             used_by=sorted(sec.region for sec in src.sections if sec.material == name),
             unused_here=not any(sec.material == name for sec in self.problem.sections),
         )
+        todo = []
+        if assignments:
+            here = {r for doc in self.documents for r in self.region_names(doc)}
+            have = {sec.region for sec in self.problem.sections}
+            info.update(assigned=[], skipped=[], kept=[])
+            for sec in src.sections:
+                if sec.material != name:
+                    continue
+                if sec.region not in here:
+                    info["skipped"].append(sec.region)
+                elif sec.region in have:
+                    info["kept"].append(sec.region)
+                else:
+                    info["assigned"].append(sec.region)
+                    todo.append(sec)
         if not preview:
             self.problem.materials[name] = copy.deepcopy(src.materials[name])
+            next_id = max([s.property_id for s in self.problem.sections] + [0]) + 1
+            for sec in todo:
+                new = copy.deepcopy(sec)
+                new.property_id = next_id
+                next_id += 1
+                self.problem.sections.append(new)
             self.problem.stale = True
         return info
 

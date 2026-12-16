@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: copying a material from another branch can also copy the sections that used it onto regions of the same name here, reporting regions that are missing or already assigned (roadmap 21.4).
 - GUI: with the start page switched off, launching offers to open the newest recent project's autosave when it is newer than the last save (roadmap 21.4).
 - GUI: a test now cuts a project save at the final rename while branch meshes are stored and checks the last complete save still opens with its other branch switchable (roadmap 21.4).
 - GUI: a saved project writes the meshes of the other branches' checkpoints under `branch_assets/`, so switching to a branch works after reopening; an asset whose SHA-256 differs is left out and its document is reported missing (roadmap 21.4).

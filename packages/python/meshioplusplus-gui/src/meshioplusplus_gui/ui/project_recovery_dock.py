@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDockWidget,
     QHBoxLayout,
     QLabel,
@@ -111,10 +112,13 @@ class ProjectRecoveryDock(QDockWidget):
         crow.addWidget(self.copy_button)
         self.copy_view_button = QPushButton("Copy the view of that name")
         self.copy_view_button.clicked.connect(lambda: self.copy_setup("view"))
+        self.copy_assignments = QCheckBox("Also copy the regions it was assigned to")
+        self.copy_assignments.setAccessibleName("Copy the assignments too")
         self.copy_material_button = QPushButton("Copy the material of that name")
         self.copy_material_button.clicked.connect(lambda: self.copy_setup("material"))
         crow.addWidget(self.copy_view_button)
         crow.addWidget(self.copy_material_button)
+        layout.addWidget(self.copy_assignments)
         thumbs = QHBoxLayout()
         layout.addLayout(thumbs)
         self.saved_thumb = QLabel("")
@@ -303,13 +307,30 @@ class ProjectRecoveryDock(QDockWidget):
             if what == "view"
             else session.copy_material_from_branch
         )
+        extra = {}
+        if what == "material" and self.copy_assignments.isChecked():
+            extra["assignments"] = True
         try:
-            info = copy(branch, name)
+            info = copy(branch, name, **extra)
         except (KeyError, ValueError) as exc:
             self.report.setPlainText(f"Cannot copy: {exc}")
             return None
         note = "; it replaces the one here" if info["overwrites"] else ""
-        if what == "material" and info["used_by"]:
+        if what == "material" and "assigned" in info:
+            note += (
+                f"; assigned to {', '.join(info['assigned']) or 'no region'}"
+                + (
+                    f"; no such region here: {', '.join(info['skipped'])}"
+                    if info["skipped"]
+                    else ""
+                )
+                + (
+                    f"; already has a section: {', '.join(info['kept'])}"
+                    if info["kept"]
+                    else ""
+                )
+            )
+        elif what == "material" and info["used_by"]:
             note += (
                 "; its assignments to " + ", ".join(info["used_by"]) + " are not copied"
             )
