@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop mesh surgery](doc/gui.md#remaining-workflow-building-blocks).** Window → Mesh surgery lists open boundary loops and caps them with consistently oriented triangle fans appended as a new block, so cell numbers and named sets are preserved. Repairs are logged and undoable (`session.boundary_loops`, `fill_holes`, `repair_log`).
 - **[Desktop solver deck inspector](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver deck lists the keyword blocks of a deck, shows their data, flags undefined material references, checks the normalised round trip and saves a canonical copy.
 - **[Desktop tutorials](doc/gui.md#remaining-workflow-building-blocks).** A Tutorials dock offers four offline exercises on disposable documents. Steps complete from the model's state, so ribbon, keyboard and console actions all count, with prerequisite hints and removal of the tutorial data. Help → Diagnostic bundle… previews and saves a redacted, model-free zip. `Session.subscribe_log` reports each command appended to the log.
 - **[Desktop workflow builder](doc/gui.md#remaining-workflow-building-blocks).** Promote recorded commands into a workflow, replay it on many files with per-file failure isolation and a checksum cache that explains why a step reruns, and export a headless recipe that names the steps still needing the desktop.

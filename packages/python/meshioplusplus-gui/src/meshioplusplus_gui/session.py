@@ -1980,6 +1980,67 @@ class Session:
         document = self.selection_sets.pop(name).document
         self._emit("selection", document)
 
+    # -- mesh surgery: hole filling with a repair log (roadmap 21.15) -----------
+    def _surface_rows(self, doc):
+        rows = []
+        for block in doc.mesh.cells:
+            if block.dim == 2:
+                rows.extend(np.asarray(r).tolist() for r in block.data)
+        return rows
+
+    def boundary_loops(self, document: Optional[str] = None) -> list[list[int]]:
+        """Closed free-edge loops of the surface cells (node index lists)."""
+        from .repair_history import boundary_loops
+
+        return boundary_loops(self._surface_rows(self._require(document)))
+
+    def fill_holes(self, loops=None, document: Optional[str] = None) -> dict:
+        """Cap the chosen free-edge loops (default all) with triangle fans in a
+        new last block, so existing cell numbers, and therefore selection sets,
+        keep their meaning. The edit is undoable and recorded in the repair
+        log; the report lists any set that changed."""
+        from .repair_history import RepairLog, fill_hole, preserved
+
+        doc = self._require(document)
+        found = self.boundary_loops(doc.name)
+        chosen = list(range(len(found))) if loops is None else [int(i) for i in loops]
+        if not found:
+            raise ValueError("The surface has no open boundary loop")
+        if any(i < 0 or i >= len(found) for i in chosen):
+            raise ValueError("loop index out of range")
+        before = {
+            n: set(map(int, self.evaluate_selection(n, doc.name)))
+            for n, sel in self.selection_sets.items()
+            if sel.document == doc.name
+        }
+        tris = []
+        for i in chosen:
+            tris.extend(fill_hole(found[i][::-1]))  # opposite to the neighbours
+        cells = list(doc.mesh.cells) + [mio.CellBlock("triangle", np.array(tris))]
+        mesh = mio.Mesh(
+            doc.mesh.points,
+            cells,
+            point_data=doc.mesh.point_data,
+            field_data=doc.mesh.field_data,
+        )
+        self._replace(doc, mesh, label="fill holes", operation="fill_holes")
+        after = {n: set(map(int, self.evaluate_selection(n, doc.name))) for n in before}
+        log = self.__dict__.setdefault("repair_logs", {}).setdefault(
+            doc.name, RepairLog()
+        )
+        log.record("fill_holes", loops=chosen, added=len(tris))
+        return dict(
+            filled=len(chosen),
+            added_cells=len(tris),
+            remaining=len(self.boundary_loops(doc.name)),
+            changed_sets=preserved(before, after),
+        )
+
+    def repair_log(self, document: Optional[str] = None) -> list[dict]:
+        doc = self._require(document)
+        log = self.__dict__.get("repair_logs", {}).get(doc.name)
+        return list(log.steps) if log else []
+
     # -- working selection: grow, shrink, invert, undo (roadmap 21.3) ----------
     def _working_history(self, doc):
         from .selection_ops import SelectionHistory

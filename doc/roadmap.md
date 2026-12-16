@@ -1663,7 +1663,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.15 Mesh surgery and repair history **L** {#gui-mesh-surgery-and-repair-history}
 
-- **State today.** `local_edit.py` — Vertex moves, edge swaps, splits, capping and brush operations run individually. Multi-step repairs need local previews and a traceable change record. `repair_history.py` already provides boundary loops, hole fill, set-preservation checks and replay; the interface and viewport integration remain.
+- **State today.** `local_edit.py` — Vertex moves, edge swaps, splits, capping and brush operations run individually. Multi-step repairs need local previews and a traceable change record. `repair_history.py` and the Window → Mesh surgery dock already find open loops, cap them with oriented fans that keep cell numbers and named sets, log each repair and undo it; sliver collapse, non-manifold repair, curvature-aware fills, patch re-meshing and viewport picking of a loop remain.
 - **Steps.**
   - **21.15.1** Create a repair patch from a quality failure, seed element or free-edge loop. Lock its perimeter, CAD projections and assigned features independently.
   - **21.15.2** Drag vertices along a surface, an edge or a custom axis with a local Jacobian and minimum-angle preview. Offer tangent-plane smoothing for the selected ring.
