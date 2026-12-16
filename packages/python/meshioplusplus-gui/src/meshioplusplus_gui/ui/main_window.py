@@ -880,6 +880,7 @@ class MainWindow(QMainWindow):
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
         self.workspace_menu = panels.addMenu("&Workspaces")
+        panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
         self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
         for key, dock in (
@@ -2352,6 +2353,29 @@ class MainWindow(QMainWindow):
         for bar in self.findChildren(QToolBar):
             if not bar.objectName():
                 bar.setObjectName(bar.windowTitle().lower().replace(" ", "_"))
+
+    def edit_shortcuts(self, show: bool = True):
+        """Open the shortcut editor; applied changes persist with the
+        workspace preferences, keyed by command identifier."""
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+        from .shortcut_editor import ShortcutEditor
+
+        prefs = load_workspace_prefs()
+        editor = ShortcutEditor(self, prefs.get("shortcuts", {}))
+        editor.finished.connect(lambda *_: self._store_shortcuts(editor.saved))
+        if show:
+            editor.exec()
+        return editor
+
+    def _store_shortcuts(self, saved: dict) -> None:
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+
+        prefs = load_workspace_prefs()
+        prefs["shortcuts"] = dict(saved)
+        try:
+            save_workspace_prefs(prefs)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Shortcuts not saved: {exc}", 3000)
 
     def _dock_widgets(self) -> dict:
         return {a: v for a, v in vars(self).items() if isinstance(v, QDockWidget)}

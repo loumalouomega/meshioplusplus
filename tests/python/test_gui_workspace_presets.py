@@ -66,3 +66,26 @@ def test_named_workspace_round_trip_and_menu(window):
     assert {"Compact", "Cad", "Meshing", "Results", "review", "Reset layout"} <= set(
         labels
     )
+
+
+def test_shortcut_editor_reports_conflicts_and_persists(window):
+    from meshioplusplus_gui.ui.i18n import load_workspace_prefs
+
+    ed = window.edit_shortcuts(show=False)
+    rows = {ed.table.item(r, 0).text(): r for r in range(ed.table.rowCount())}
+    a, b = "reset", "frame"
+    ed.table.item(rows[a], 2).setText("Ctrl+Alt+7")
+    ed.table.item(rows[b], 2).setText("Ctrl+Alt+7")
+    assert not ed.apply() and "Ctrl+Alt+7" in ed.notice.text()
+    assert window.commands[a].shortcut().toString() != "Ctrl+Alt+7"
+    ed.table.item(rows[b], 2).setText("Ctrl+Alt+8")
+    assert ed.apply() and window.commands[b].shortcut().toString() == "Ctrl+Alt+8"
+    ed.table.item(rows[a], 2).setText("Ctrl+Bogus+")
+    assert not ed.apply() and "valid" in ed.notice.text()
+    ed.table.item(rows[a], 2).setText(ed.defaults[a])
+    ed.accept()
+    assert load_workspace_prefs()["shortcuts"]["frame"] == "Ctrl+Alt+8"
+    again = window.edit_shortcuts(show=False)
+    assert window.commands["frame"].shortcut().toString() == "Ctrl+Alt+8"
+    again.restore()
+    assert window.commands["frame"].shortcut().toString() == again.defaults["frame"]
