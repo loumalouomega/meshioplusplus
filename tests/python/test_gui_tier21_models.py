@@ -584,3 +584,89 @@ def test_recovery_dock_forks_switches_and_lists_branches():
     )
     dock.branch_name.setText("zzz")
     assert dock.switch() is None and "no such branch" in dock.report.toPlainText()
+
+
+def test_branch_comparison_and_copying_a_field_between_branches():
+    import copy
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.session import Session
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    s = Session()
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "part")
+    s.fork_branch("alt")
+    m = copy.deepcopy(s.documents["part"].mesh)
+    m.point_data["temp"] = np.array([1.0, 2.0, 3.0])
+    m.cell_data["mat"] = [np.array([7])]
+    m.points = m.points * 2
+    s._replace(s.documents["part"], m, label="edit")
+    s.commit_checkpoint()
+    s.switch_branch("main")
+    diff = s.compare_branches("main", "alt")
+    assert diff["fields"]["point"]["added"] == ["temp"]
+    assert diff["fields"]["cell"]["added"] == ["mat[0]"]
+    assert (
+        diff["geometry"]["same_points"] is False
+        and diff["geometry"]["same_connectivity"]
+    )
+    assert diff["sets"]["cell_sets"] == dict(added=[], removed=[], changed=[])
+    assert pr.compare_meshes(m, m)["geometry"]["same_points"]
+    assert s.copy_field_from_branch("alt", "temp", preview=True) == dict(
+        kind="point", length=3, overwrites=False
+    )
+    assert "temp" not in s.documents["part"].mesh.point_data
+    assert s.copy_field_from_branch("alt", "mat")["kind"] == "cell"
+    assert s.documents["part"].mesh.cell_data["mat"][0].tolist() == [7]
+    s.copy_field_from_branch("alt", "temp")
+    assert s.documents["part"].mesh.point_data["temp"].tolist() == [1.0, 2.0, 3.0]
+    s.undo()
+    assert "temp" not in s.documents["part"].mesh.point_data
+    with pytest.raises(KeyError):
+        s.copy_field_from_branch("alt", "nope")
+    with pytest.raises(KeyError):
+        s.compare_branches("main", "zzz")
+
+
+def test_recovery_dock_compares_a_branch_and_copies_a_field():
+    import copy
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    QApplication.instance() or QApplication([])
+
+    class Host(QMainWindow):
+        session = Session()
+
+        def _refresh_panel(self):
+            pass
+
+    host = Host()
+    s = host.session
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "part")
+    dock = ProjectRecoveryDock(host)
+    dock.branch_name.setText("alt")
+    dock.fork()
+    m = copy.deepcopy(s.documents["part"].mesh)
+    m.point_data["temp"] = np.array([1.0, 2.0, 3.0])
+    s._replace(s.documents["part"], m, label="edit")
+    s.commit_checkpoint()
+    s.switch_branch("main")
+    assert dock.compare_branch()["fields"]["point"]["added"] == ["temp"]
+    assert "point: added temp" in dock.report.toPlainText()
+    dock.field_name.setText("temp")
+    assert dock.copy_field(True)["kind"] == "point"
+    assert "Would copy temp" in dock.report.toPlainText()
+    dock.copy_field(False)
+    assert "temp" in s.documents["part"].mesh.point_data
+    dock.field_name.setText("nope")
+    assert dock.copy_field(True) is None and "Cannot copy" in dock.report.toPlainText()
+    dock.branch_name.setText("zzz")
+    assert dock.compare_branch() is None

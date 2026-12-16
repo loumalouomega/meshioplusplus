@@ -72,10 +72,23 @@ class ProjectRecoveryDock(QDockWidget):
             ("Fork a branch", self.fork),
             ("Switch to the branch", self.switch),
             ("Show the branches", self.show_branches),
+            ("Compare with the branch", self.compare_branch),
         ):
             button = QPushButton(text)
             button.clicked.connect(slot)
             brow.addWidget(button)
+        self.field_name = QLineEdit()
+        self.field_name.setPlaceholderText("Field to copy from the branch")
+        self.field_name.setAccessibleName("Field to copy")
+        layout.addWidget(self.field_name)
+        crow = QHBoxLayout()
+        layout.addLayout(crow)
+        self.copy_preview = QPushButton("Preview the copy")
+        self.copy_preview.clicked.connect(lambda: self.copy_field(True))
+        self.copy_button = QPushButton("Copy the field")
+        self.copy_button.clicked.connect(lambda: self.copy_field(False))
+        crow.addWidget(self.copy_preview)
+        crow.addWidget(self.copy_button)
         thumbs = QHBoxLayout()
         layout.addLayout(thumbs)
         self.saved_thumb = QLabel("")
@@ -200,3 +213,49 @@ class ProjectRecoveryDock(QDockWidget):
             lines.append(line)
         self.report.setPlainText("\n".join(lines))
         return rows
+
+    def compare_branch(self):
+        """Compare the active document on the typed branch with the first
+        branch, by geometry, fields and sets."""
+        session = self.window.session
+        try:
+            first = session.branch_report()[0][0]
+            diff = session.compare_branches(first, self.branch_name.text().strip())
+        except (KeyError, ValueError) as exc:
+            self.report.setPlainText(f"Cannot compare: {exc}")
+            return None
+        g = diff["geometry"]
+        lines = [
+            f"Points {g['points'][0]} -> {g['points'][1]}, cells "
+            f"{g['cells'][0]} -> {g['cells'][1]}; points "
+            + ("identical" if g["same_points"] else "differ")
+            + ", connectivity "
+            + ("identical" if g["same_connectivity"] else "differs")
+        ]
+        for area in ("fields", "sets"):
+            for kind, d in diff[area].items():
+                parts = [f"{k} {', '.join(v)}" for k, v in d.items() if v]
+                if parts:
+                    lines.append(f"{kind}: " + "; ".join(parts))
+        self.report.setPlainText("\n".join(lines))
+        return diff
+
+    def copy_field(self, preview=True):
+        try:
+            rep = self.window.session.copy_field_from_branch(
+                self.branch_name.text().strip(),
+                self.field_name.text().strip(),
+                preview=preview,
+            )
+        except (KeyError, ValueError) as exc:
+            self.report.setPlainText(f"Cannot copy: {exc}")
+            return None
+        if not preview:
+            self.window._refresh_panel()
+        self.report.setPlainText(
+            ("Would copy " if preview else "Copied ")
+            + f"{self.field_name.text().strip()} ({rep['kind']} field of "
+            f"{rep['length']} value(s))"
+            + ("; it replaces the existing field" if rep["overwrites"] else "")
+        )
+        return rep

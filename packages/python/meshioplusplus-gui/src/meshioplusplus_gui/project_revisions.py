@@ -274,3 +274,60 @@ def recovered_copy_path(manifest_path):
         cand = p.with_name(f"{base}.recovered{n}.mioproj.json")
         n += 1
     return cand
+
+
+def compare_meshes(a, b):
+    """What differs between two versions of a mesh, by area (no Qt):
+    ``geometry`` (point and cell counts, bounding boxes, whether the points
+    match), ``fields`` (point, cell and field data names added, removed or
+    changed) and ``sets`` (regions and cell sets added, removed or changed).
+    Everything is read against ``a``: ``added`` exists only in ``b``."""
+    import numpy as np
+
+    def box(m):
+        p = np.asarray(m.points, float)
+        return (p.min(axis=0).tolist(), p.max(axis=0).tolist()) if len(p) else None
+
+    def cells(m):
+        return sum(len(c.data) for c in m.cells)
+
+    same_points = np.shape(a.points) == np.shape(b.points) and np.array_equal(
+        a.points, b.points
+    )
+    out = dict(
+        geometry=dict(
+            points=(len(a.points), len(b.points)),
+            cells=(cells(a), cells(b)),
+            box=(box(a), box(b)),
+            same_points=bool(same_points),
+            same_connectivity=[(c.type, np.asarray(c.data).tolist()) for c in a.cells]
+            == [(c.type, np.asarray(c.data).tolist()) for c in b.cells],
+        )
+    )
+
+    def diff(da, db):
+        da, db = dict(da or {}), dict(db or {})
+        changed = [
+            k
+            for k in sorted(set(da) & set(db))
+            if not np.array_equal(np.asarray(da[k]), np.asarray(db[k]))
+        ]
+        return dict(
+            added=sorted(set(db) - set(da)),
+            removed=sorted(set(da) - set(db)),
+            changed=changed,
+        )
+
+    def flat(d):
+        return {f"{k}[{i}]": v for k, vs in (d or {}).items() for i, v in enumerate(vs)}
+
+    out["fields"] = dict(
+        point=diff(a.point_data, b.point_data),
+        cell=diff(flat(a.cell_data), flat(b.cell_data)),
+        field=diff(a.field_data, b.field_data),
+    )
+    out["sets"] = dict(
+        point_sets=diff(a.point_sets, b.point_sets),
+        cell_sets=diff(flat(a.cell_sets), flat(b.cell_sets)),
+    )
+    return out

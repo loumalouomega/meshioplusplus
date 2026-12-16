@@ -1891,18 +1891,40 @@ class Session:
             self._store_branch_meshes()
         return self._revisions
 
-    def _branch_state(self) -> dict:
+    @staticmethod
+    def _branch_digest(mesh) -> str:
+        """Identity of a mesh for checkpoints: geometry plus every field and
+        set, so two versions that differ only in data stay distinct."""
+        import hashlib
+
         from .workflow import mesh_digest
 
-        return {n: mesh_digest(d.mesh) for n, d in sorted(self.documents.items())}
+        h = hashlib.sha256(mesh_digest(mesh).encode())
+        for label, group in (
+            ("p", mesh.point_data),
+            ("c", mesh.cell_data),
+            ("f", mesh.field_data),
+            ("ps", mesh.point_sets),
+            ("cs", mesh.cell_sets),
+        ):
+            for key in sorted(group or {}):
+                h.update(f"{label}:{key}".encode())
+                value = group[key]
+                parts = value if isinstance(value, (list, tuple)) else [value]
+                for part in parts:
+                    h.update(np.ascontiguousarray(np.asarray(part)).tobytes())
+        return h.hexdigest()[:16]
+
+    def _branch_state(self) -> dict:
+        return {
+            n: self._branch_digest(d.mesh) for n, d in sorted(self.documents.items())
+        }
 
     def _store_branch_meshes(self) -> None:
         # Meshes are replaced, never edited in place, so a checkpoint shares
         # them with the live documents instead of copying.
-        from .workflow import mesh_digest
-
         for d in self.documents.values():
-            self._branch_meshes.setdefault(mesh_digest(d.mesh), d.mesh)
+            self._branch_meshes.setdefault(self._branch_digest(d.mesh), d.mesh)
 
     def commit_checkpoint(self) -> str:
         """Record the documents as they are on the current branch."""
@@ -1932,6 +1954,70 @@ class Session:
                 self._replace(doc, mesh, label=f"switch to branch {name}")
                 changed.append(doc_name)
         return dict(branch=name, changed=changed, missing=missing)
+
+    def _branch_mesh(self, branch: str, document: str):
+        rev = self._branches()
+        if branch not in rev.heads:
+            raise KeyError(branch)
+        digest = rev.nodes[rev.heads[branch]]["state"].get(document)
+        mesh = self._branch_meshes.get(digest)
+        if mesh is None:
+            raise ValueError(f"branch {branch!r} has no document {document!r}")
+        return mesh
+
+    def compare_branches(self, a: str, b: str, document: Optional[str] = None) -> dict:
+        """Compare one document at the heads of two branches by geometry,
+        fields and sets; see :func:`project_revisions.compare_meshes`."""
+        from .project_revisions import compare_meshes
+
+        name = document or self.active
+        self._store_branch_meshes()
+        return compare_meshes(self._branch_mesh(a, name), self._branch_mesh(b, name))
+
+    def copy_field_from_branch(
+        self,
+        branch: str,
+        field: str,
+        document: Optional[str] = None,
+        preview: bool = False,
+    ) -> dict:
+        """Copy a point or cell field from another branch's version of the
+        document into the current one (one undoable edit), under the same
+        name. The dependency preview names what the copy needs and refuses a
+        field whose length does not fit this version's points or cells.
+        Returns ``kind``, ``length`` and ``overwrites``."""
+        import copy
+
+        doc = self._require(document)
+        src = self._branch_mesh(branch, doc.name)
+        n_cells = sum(len(c.data) for c in doc.mesh.cells)
+        if field in src.point_data:
+            kind, values = "point", np.asarray(src.point_data[field])
+            fits = len(values) == len(doc.mesh.points)
+            existing = field in doc.mesh.point_data
+        elif field in src.cell_data:
+            kind = "cell"
+            values = [np.asarray(v) for v in src.cell_data[field]]
+            fits = [len(v) for v in values] == [len(c.data) for c in doc.mesh.cells]
+            existing = field in doc.mesh.cell_data
+        else:
+            raise KeyError(f"branch {branch!r} has no field {field!r}")
+        length = len(doc.mesh.points) if kind == "point" else n_cells
+        info = dict(kind=kind, length=length, overwrites=bool(existing))
+        if not fits:
+            raise ValueError(
+                f"{field!r} does not fit this version of {doc.name!r}: the mesh "
+                "changed shape between the branches"
+            )
+        if preview:
+            return info
+        out = copy.deepcopy(doc.mesh)
+        if kind == "point":
+            out.point_data[field] = values.copy()
+        else:
+            out.cell_data[field] = [v.copy() for v in values]
+        self._replace(doc, out, label=f"copy {field} from {branch}")
+        return info
 
     def branch_report(self) -> list:
         """One row per branch: ``(branch, head, ancestry, base against the
