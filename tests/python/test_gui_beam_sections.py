@@ -273,3 +273,59 @@ def test_beam_dock_draws_the_shell_on_the_active_model():
     assert dock.draw_shell() == 12 and seen == [(8, 12)]
     dock.shell_text.setText("-1 middle")
     assert dock.draw_shell() is None and "Cannot draw the shell" in dock.report.text()
+
+
+def test_session_reverses_a_connected_shell_patch_and_previews_it():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [5, 5, 0], [6, 5, 0], [5, 6, 0.0]]
+    )
+    mesh = mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6]]))])
+    s = Session()
+    s.add(mesh, "shell")
+    assert s.reverse_shell_patch(0, preview=True) == dict(cells=[0, 1], count=2)
+    assert s.documents["shell"].mesh.cells[0].data.tolist()[0] == [0, 1, 2]
+    rep = s.reverse_shell_patch(1)
+    assert rep["count"] == 2
+    data = s.documents["shell"].mesh.cells[0].data.tolist()
+    assert data == [[2, 1, 0], [3, 2, 0], [4, 5, 6]]
+    s.undo()
+    assert s.documents["shell"].mesh.cells[0].data.tolist()[0] == [0, 1, 2]
+    with pytest.raises(ValueError):
+        s.reverse_shell_patch(99)
+
+
+def test_beam_dock_previews_and_reverses_a_patch():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import numpy as np
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+
+    class Host(QMainWindow):
+        session = Session()
+
+    host = Host()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0.0]])
+    host.session.add(
+        mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [0, 2, 3]]))]), "p"
+    )
+    dock = BeamSectionDock(host)
+    assert (
+        dock.reverse_patch(True)["count"] == 2 and "Would reverse" in dock.report.text()
+    )
+    assert dock.reverse_patch(False)["count"] == 2 and "Reversed" in dock.report.text()
+    dock.seed.setText("7")
+    assert dock.reverse_patch(True) is None and "Cannot reverse" in dock.report.text()
+    dock.seed.setText("x")
+    assert dock.reverse_patch(True) is None

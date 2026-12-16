@@ -1821,6 +1821,44 @@ class Session:
         error = float(np.linalg.norm(total - np.asarray(resultant, float)))
         return dict(nodes=len(nodes), total=total.tolist(), error=error)
 
+    def reverse_shell_patch(
+        self, seed_cell: int, preview: bool = False, document: Optional[str] = None
+    ) -> dict:
+        """Reverse the normals of the connected patch of triangles and
+        quadrilaterals around ``seed_cell`` (a global, block-major cell
+        number) by flipping their winding, as one undoable edit.
+
+        With ``preview=True`` nothing changes and the cells that would flip
+        are returned. Returns ``cells`` (global numbers) and ``count``.
+        Raises ``ValueError`` if the seed is not a surface cell."""
+        import copy
+
+        from .beam_sections import reverse_patch
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        faces, where, offset = [], [], 0
+        for bi, block in enumerate(mesh.cells):
+            if block.type in ("triangle", "quad"):
+                for k, row in enumerate(np.asarray(block.data)):
+                    faces.append([int(i) for i in row])
+                    where.append((bi, k, offset + k))
+            offset += len(block.data)
+        glob = {g: n for n, (_, _, g) in enumerate(where)}
+        if int(seed_cell) not in glob:
+            raise ValueError(f"cell {seed_cell} is not a triangle or quadrilateral")
+        patch = reverse_patch(faces, glob[int(seed_cell)])
+        cells = [where[n][2] for n in patch]
+        if preview:
+            return dict(cells=cells, count=len(cells))
+        out = copy.deepcopy(mesh)
+        for n in patch:
+            bi, k, _ = where[n]
+            row = np.asarray(out.cells[bi].data)[k]
+            out.cells[bi].data[k] = row[::-1]
+        self._replace(doc, out, label="reverse shell normals")
+        return dict(cells=cells, count=len(cells))
+
     def integration_samples(
         self, field: str, cell: int, document: Optional[str] = None
     ) -> dict:

@@ -150,6 +150,15 @@ class BeamSectionDock(QDockWidget):
         self.shell_draw = QPushButton("Draw the shell thickness on the active model")
         self.shell_draw.clicked.connect(self.draw_shell)
         layout.addWidget(self.shell_draw)
+        self.seed = QLineEdit("0")
+        self.seed.setAccessibleName("Seed cell")
+        form.addRow("Shell patch: seed cell", self.seed)
+        self.flip_preview = QPushButton("Preview the patch to reverse")
+        self.flip_preview.clicked.connect(lambda: self.reverse_patch(True))
+        layout.addWidget(self.flip_preview)
+        self.flip_button = QPushButton("Reverse the normals of the patch")
+        self.flip_button.clicked.connect(lambda: self.reverse_patch(False))
+        layout.addWidget(self.flip_button)
         self.report = QLabel("")
         self.report.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.report.setWordWrap(True)
@@ -288,3 +297,19 @@ class BeamSectionDock(QDockWidget):
         drawn = scene.show_overlay_lines(verts, segs, color=(0.2, 0.7, 0.4))
         self.report.setText(f"Drew {len(faces)} face(s) at thickness {word[0]}")
         return drawn
+
+    def reverse_patch(self, preview=True):
+        try:
+            rep = self.window.session.reverse_shell_patch(
+                int(self.seed.text()), preview=preview
+            )
+        except (ValueError, KeyError) as exc:
+            self.report.setText(f"Cannot reverse: {exc}")
+            return None
+        self.report.setText(
+            ("Would reverse " if preview else "Reversed ")
+            + f"{rep['count']} cell(s): "
+            + ", ".join(str(c) for c in rep["cells"][:20])
+            + (" ..." if rep["count"] > 20 else "")
+        )
+        return rep
