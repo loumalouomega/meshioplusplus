@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPlainTextEdit,
     QPushButton,
@@ -35,6 +36,10 @@ class WorkflowBuilderDock(QDockWidget):
         self.log_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.log_list.setAccessibleName("Logged commands")
         layout.addWidget(self.log_list)
+        self.per_part = QLineEdit()
+        self.per_part.setAccessibleName("Per-part steps")
+        self.per_part.setPlaceholderText("steps to repeat for every part, e.g. 2, 3")
+        layout.addWidget(self.per_part)
         self.promote_button = QPushButton("Promote selected")
         self.promote_button.clicked.connect(self.promote)
         layout.addWidget(self.promote_button)
@@ -73,11 +78,26 @@ class WorkflowBuilderDock(QDockWidget):
             return None
         s = self.window.session
         self.flow = wf.Workflow.from_log(s.log, rows, list(s.documents))
+        try:
+            repeated = {int(w) for w in self.per_part.text().replace(",", " ").split()}
+            for n in repeated:
+                if not 1 <= n <= len(self.flow.steps):
+                    raise ValueError(f"step {n} does not exist")
+        except ValueError as exc:
+            self.flow = None
+            self.summary.setText(f"Cannot promote: {exc}")
+            return None
+        for n in repeated:
+            step = self.flow.steps[n - 1]
+            step.each = True
+            step.template = step.template.replace("{doc1}", "{part}")
         notes = self.flow.validate()
+        order = self.flow.dry_run(parts=list(s.documents))["order"]
         self.summary.setText(
-            f"{len(rows)} step(s)."
+            f"{len(rows)} step(s), {len(order)} command(s) in the resolved order."
             + ("".join(f"\n{n}" for n in notes) if notes else " Ready.")
         )
+        self.order = order
         return self.flow
 
     def paths(self):

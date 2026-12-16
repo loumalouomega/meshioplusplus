@@ -152,3 +152,31 @@ def test_recipe_loops_over_the_parts():
     assert desktop == [] and "for part in list(session.documents):" in text
     assert "replace('__PART__', part)" in text
     compile(text, "recipe", "exec")
+
+
+def test_builder_marks_per_part_steps_and_previews_the_order(qtbot):
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.ui.workflow_builder_dock import WorkflowBuilderDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_box(2), "plate")
+    win.session.add(_box(3), "lid")
+    win.session.execute("session.set_view(color_by=None)")
+    win.session.execute("x = session.document('plate').mesh")
+    dock = WorkflowBuilderDock(win)
+    dock.refresh()
+    dock.log_list.selectAll()
+    dock.per_part.setText("5")
+    assert dock.promote() is None and "does not exist" in dock.summary.text()
+    dock.per_part.setText("2")
+    flow = dock.promote()
+    assert flow.steps[1].each and "{part}" in flow.steps[1].template
+    assert "3 command(s) in the resolved order" in dock.summary.text()
+    assert "Ready" in dock.summary.text()
+    assert dock.order[1:] == [
+        "x = session.document('plate').mesh",
+        "x = session.document('lid').mesh",
+    ]

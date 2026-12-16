@@ -92,6 +92,8 @@ class Workflow:
                     f"step {i + 1} needs an interactive pick; bind a saved selection"
                 )
             for role in re.findall(r"\{(\w+)\}", s.template):
+                if role == "part" and s.each:
+                    continue
                 if role not in self.roles and role not in (available_roles or ()):
                     out.append(f"step {i + 1} uses unbound role {role!r}")
         return out
