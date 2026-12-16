@@ -290,6 +290,21 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Limit episodes and events
+
+A history that hovers around a limit is easier to review as episodes than as raw samples. `session.history_events` scans the plotted simulated histories (never measured curves) for stretches beyond an upper, lower or band limit. Hysteresis keeps a noisy pulse as one episode: it ends only after the value returns by that distance inside the limit. A minimum duration drops short episodes. Linear interpolation places entry and exit between samples, while hold uses the sample times.
+
+An episode reports its entry, exit, peak time and value, and recovery time (peak to exit). An episode already active at the first sample, or still active at the last, is marked unresolved and has no recovery time. A non-finite sample or a spacing above the maximum gap splits an episode there and lists the interval as unresolved, so missing data is never filled.
+
+Combine channels with `any` (overlap merged), `all` (simultaneous) or `sequence` (each next channel starts within a given time of the previous one). Each occurrence names its earliest contributor and the governing source with the largest excess. Navigate with `next_occurrence`, `previous_occurrence` and `playback_window` (lead-in and follow-up, clamped to the series). The CSV export lists thresholds, durations, source IDs, evidence frames and the unresolved intervals.
+
+```python
+from meshioplusplus_gui.events import Limit
+out = session.history_events(Limit(upper=75, hysteresis=2, min_duration=0.5), rule="any", path="events.csv")
+```
+
+The calculations live in `meshioplusplus_gui.events`, which needs neither Qt nor VTK. The event strips under the timeline and the §20.8 hand-off are still to come ([roadmap 21.33](./roadmap.md#gui-transient-events-and-acceptance-limits)).
+
 ### Measure reference geometry
 
 Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.

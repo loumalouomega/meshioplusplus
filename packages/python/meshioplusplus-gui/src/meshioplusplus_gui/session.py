@@ -1443,6 +1443,50 @@ class Session:
         self._emit("probe", doc.name)
         return curves
 
+    def history_events(
+        self,
+        limit,
+        indices=None,
+        document: Optional[str] = None,
+        rule: str = "any",
+        window=None,
+        within=None,
+        path=None,
+    ) -> dict:
+        """Find limit episodes in the document's plotted histories.
+
+        ``limit`` is an :class:`events.Limit` or its dict. ``indices`` picks
+        histories (default: all simulated ones, never measured curves). Returns
+        ``{"episodes", "gaps", "occurrences", "rows"}``; ``path`` also writes
+        the occurrence table as CSV."""
+        from . import events
+
+        doc = self._require(document)
+        if isinstance(limit, dict):
+            limit = events.Limit.from_dict(limit)
+        chosen = (
+            [i for i, c in enumerate(doc.histories) if not c.get("observed")]
+            if indices is None
+            else list(indices)
+        )
+        if not chosen:
+            raise ValueError("Plot at least one history first")
+        episodes, gaps = {}, {}
+        for i in chosen:
+            curve = doc.histories[i]
+            name = curve.get("label", f"history {i}")
+            eps, g = events.detect_episodes(
+                curve["times"], curve["values"], limit, name
+            )
+            episodes[name] = eps
+            if g:
+                gaps[name] = g
+        occurrences = events.combine(episodes, rule, window, within)
+        rows = events.occurrence_table(occurrences, limit, gaps)
+        if path is not None:
+            events.write_occurrences(path, occurrences, limit, gaps)
+        return dict(episodes=episodes, gaps=gaps, occurrences=occurrences, rows=rows)
+
     def remove_history(self, index: int, document: Optional[str] = None) -> None:
         """Remove one history, leaving line probes and pinned profiles intact."""
         doc = self._require(document)

@@ -1861,13 +1861,12 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.33 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
 
-- **State today.** `envelope.py` — Envelopes track governing steps and exposure. A reviewer also needs individual episodes, recovery times and cross-channel ordering.
+- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist ([guide](./gui.md#limit-episodes-and-events)). Envelopes (`envelope.py`) track governing steps and exposure.
 - **Steps.**
-  - **21.33.1** Define upper, lower and band limits on an entity, group history or derived quantity. Save hysteresis, minimum duration and interpolation convention.
-  - **21.33.2** Detect entry, exit, peak and recovery times. Split episodes at data gaps and mark events already active at the first recorded frame.
-  - **21.33.3** Combine triggers with logical rules and time windows. Show the earliest contributing sample and the governing entity for each occurrence.
-  - **21.33.4** Draw event strips below the timeline and add next, previous and loop-event controls with adjustable lead-in and follow-up periods.
-  - **21.33.5** Export an occurrence table with thresholds, durations, source IDs, evidence frames and unresolved intervals. Feed selected failures into §20.8.
+  - **21.33.1** Let users define limits on a selected entity, group history or derived quantity from a dialog instead of the session call.
+  - **21.33.2** Draw event strips below the timeline and add next, previous and loop-event controls to the playback toolbar, using `next_occurrence` and `playback_window`.
+  - **21.33.3** Seek each occurrence to its recorded source frame and entity. Save limits with the project.
+  - **21.33.4** Feed selected failures into §20.8.
 - **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
 
 ### 21.34 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
