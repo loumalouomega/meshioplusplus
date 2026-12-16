@@ -3524,11 +3524,13 @@ class Session:
         document: Optional[str] = None,
         axis=None,
         expressions=None,
+        samples=None,
     ) -> dict:
         """Store a material direction on every surface cell (undoable).
 
         ``expressions`` (three, in the centroid coordinates x, y, z) give a
-        spatially varying reference instead.
+        spatially varying reference instead, and ``samples`` (rows of x y z dx
+        dy dz) interpolate sampled directions.
 
         ``axis`` (point, direction) makes the field circle that axis instead
         of using the single ``reference`` vector.
@@ -3542,6 +3544,7 @@ class Session:
             circumferential_reference,
             expression_reference,
             fibre_directions,
+            table_reference,
         )
 
         doc = self._require(document)
@@ -3553,7 +3556,9 @@ class Session:
         for block in out.cells:
             data = np.asarray(block.data)
             if block.dim == 2 and data.ndim == 2 and data.shape[1] >= 3:
-                if expressions is not None:
+                if samples is not None:
+                    ref = table_reference(pts, data, samples)
+                elif expressions is not None:
                     ref = expression_reference(pts, data, expressions)
                 elif axis is None:
                     ref = reference

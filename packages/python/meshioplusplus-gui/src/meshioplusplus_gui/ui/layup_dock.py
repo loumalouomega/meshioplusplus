@@ -86,6 +86,11 @@ class LayupDock(QDockWidget):
         self.field_expr.setAccessibleName("Direction expressions")
         self.field_expr.setPlaceholderText("-y, x, 0  (in the centroid x, y, z)")
         orient.addRow("Direction from expressions", self.field_expr)
+        self.samples = QPlainTextEdit()
+        self.samples.setAccessibleName("Direction samples")
+        self.samples.setPlaceholderText("x y z dx dy dz per line (interpolated)")
+        self.samples.setFixedHeight(70)
+        orient.addRow("Direction samples", self.samples)
         orient.addRow("Fibre angle (deg)", self.offset)
         layout.addLayout(orient)
         self.orient_button = QPushButton("Assign fibre directions to the surface cells")
@@ -162,6 +167,11 @@ class LayupDock(QDockWidget):
         try:
             ref = [float(x) for x in self.reference.text().replace(",", " ").split()]
             axis = None
+            rows = [
+                [float(w) for w in line.replace(",", " ").split()]
+                for line in self.samples.toPlainText().splitlines()
+                if line.strip()
+            ]
             exprs = [e.strip() for e in self.field_expr.text().split(",") if e.strip()]
             words = self.axis.text().replace(",", " ").split()
             if words:
@@ -170,7 +180,11 @@ class LayupDock(QDockWidget):
                 nums = [float(w) for w in words]
                 axis = (nums[:3], nums[3:])
             rep = self.window.session.assign_fibre_directions(
-                ref, self.offset.value(), axis=axis, expressions=exprs or None
+                ref,
+                self.offset.value(),
+                axis=axis,
+                expressions=exprs or None,
+                samples=rows or None,
             )
         except Exception as exc:
             self.status.setText(f"Cannot assign: {exc}")

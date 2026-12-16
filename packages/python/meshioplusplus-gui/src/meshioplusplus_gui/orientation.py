@@ -83,3 +83,25 @@ def expression_reference(points, cells, expressions):
         except KeyError as exc:
             raise ValueError(f"{exc.args[0]}: use only x, y and z") from None
     return out
+
+
+def table_reference(points, cells, samples, power=2.0):
+    """Per-cell reference interpolated from sampled directions.
+
+    ``samples`` is a list of ``(x, y, z, dx, dy, dz)`` rows. Each cell takes
+    the inverse-distance-weighted (``power``) mean of the sampled vectors at
+    its centroid; a centroid on a sample takes that sample exactly. Raises
+    ``ValueError`` for no samples or a row that is not six numbers."""
+    rows = np.asarray(samples, float)
+    if rows.ndim != 2 or rows.shape[1] != 6 or not len(rows):
+        raise ValueError("give samples as rows of x y z dx dy dz")
+    centroid = np.asarray(points, float)[np.asarray(cells)].mean(axis=1)
+    out = np.zeros((len(centroid), 3))
+    for i, c in enumerate(centroid):
+        dist = np.linalg.norm(rows[:, :3] - c, axis=1)
+        if dist.min() < 1e-12:
+            out[i] = rows[int(dist.argmin()), 3:]
+            continue
+        w = dist**-power
+        out[i] = (w[:, None] * rows[:, 3:]).sum(axis=0) / w.sum()
+    return out

@@ -194,3 +194,35 @@ def test_direction_field_from_expressions(qtbot):
     assert got == pytest.approx(d)
     dock.field_expr.setText("x, y")
     assert dock.orient() is None and "three expressions" in dock.status.text()
+
+
+def test_direction_field_from_samples(qtbot):
+    import meshioplusplus as mio
+    from meshioplusplus_gui import orientation as ori
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 0, 0], [10, 0, 0], [9, 1, 0.0]]
+    )
+    cells = np.array([[0, 1, 2], [3, 4, 5]])
+    rows = [[0, 0, 0, 1, 0, 0], [10, 0, 0, 0, 1, 0]]
+    ref = ori.table_reference(pts, cells, rows)
+    assert ref[0] == pytest.approx([1, 0, 0], abs=0.05)
+    assert ref[1] == pytest.approx([0, 1, 0], abs=0.05)
+    exact = ori.table_reference(pts, cells[:1], [[1 / 3, 1 / 3, 0, 0, 0, 1]])
+    assert exact[0].tolist() == [0, 0, 1]
+    with pytest.raises(ValueError):
+        ori.table_reference(pts, cells, [[1, 2, 3]])
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mio.Mesh(pts, [("triangle", cells)]), "p")
+    dock = LayupDock(win)
+    dock.samples.setPlainText("0 0 0 1 0 0\n10 0 0 0 1 0")
+    assert dock.orient()["cells"] == 2
+    got = win.session.documents["p"].mesh.cell_data["fibre_direction"][0]
+    assert got[0][0] > 0.9 and got[1][1] > 0.9
+    dock.samples.setPlainText("1 2 3")
+    assert dock.orient() is None and "Cannot assign" in dock.status.text()
