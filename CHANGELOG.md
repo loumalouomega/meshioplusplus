@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Memory tab has a benchmark table timing the proxy build and point bounds of the active document (roadmap 21.35).
 - GUI: the Memory tab can refine the proxy resolution one progressive level at a time up to full detail (roadmap 21.35).
 - GUI: the Analysis dock's Memory tab shows a resolution badge for the active document: cells drawn by the decimated proxy, the stride and the memory of both (roadmap 21.35).
 - GUI: the Plot dock shades the area between the two curves of an uncertainty band (roadmap 21.31).

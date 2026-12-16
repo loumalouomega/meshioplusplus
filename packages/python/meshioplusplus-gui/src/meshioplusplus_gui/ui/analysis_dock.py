@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -376,6 +378,13 @@ class AnalysisDock(QDockWidget):
         self.refine_button = QPushButton("Refine one level")
         self.refine_button.clicked.connect(self.refine)
         layout.addWidget(self.refine_button)
+        self.bench_button = QPushButton("Benchmark the active document")
+        self.bench_button.clicked.connect(self.benchmark)
+        layout.addWidget(self.bench_button)
+        self.bench_table = QTableWidget(0, 3)
+        self.bench_table.setHorizontalHeaderLabels(("Step", "Best (ms)", "Mean (ms)"))
+        self.bench_table.setAccessibleName("Benchmark")
+        layout.addWidget(self.bench_table)
         self.badge_out = _label()
         layout.addWidget(self.badge_out)
 
@@ -427,6 +436,42 @@ class AnalysisDock(QDockWidget):
         self.proxy_cells.setValue(level)
         self.resolution()
         return level
+
+    def benchmark(self, repeats=3):
+        """Time the proxy build and the bounds of the active document."""
+        from .. import reliability
+
+        try:
+            doc = self.window.session._require(None)
+            mesh = doc.mesh
+            rows = [
+                (
+                    "Build the interaction proxy",
+                    large_models.time_operation(
+                        lambda: reliability.build_decimated_proxy(
+                            mesh, self.proxy_cells.value()
+                        ),
+                        repeats,
+                    ),
+                ),
+                (
+                    "Point bounds",
+                    large_models.time_operation(
+                        lambda: (mesh.points.min(axis=0), mesh.points.max(axis=0)),
+                        repeats,
+                    ),
+                ),
+            ]
+        except Exception as exc:
+            self.badge_out.setText(f"Cannot benchmark: {exc}")
+            return []
+        self.bench_table.setRowCount(len(rows))
+        for r, (name, t) in enumerate(rows):
+            for c, text in enumerate(
+                (name, f"{t['best'] * 1e3:.3f}", f"{t['mean'] * 1e3:.3f}")
+            ):
+                self.bench_table.setItem(r, c, QTableWidgetItem(text))
+        return rows
 
     # -- size field ------------------------------------------------------
     def _size_tab(self):

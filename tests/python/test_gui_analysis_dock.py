@@ -267,3 +267,25 @@ def test_progressive_refinement(qtbot):
     assert dock.refine() == 2000
     assert "Full resolution" in dock.badge_out.text()
     assert dock.refine() is None
+
+
+def test_benchmark_panel(qtbot):
+    from meshioplusplus_gui import large_models
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    t = large_models.time_operation(lambda: sum(range(100)), 4)
+    assert t["runs"] == 4 and t["best"] <= t["mean"] <= t["worst"]
+    with pytest.raises(ValueError):
+        large_models.time_operation(lambda: None, 0)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.benchmark() == [] and "Cannot benchmark" in dock.badge_out.text()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    win.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]] * 50))]), "m")
+    assert len(dock.benchmark(2)) == 2 and dock.bench_table.rowCount() == 2

@@ -131,3 +131,20 @@ def next_level(n_cells, current, start=500, factor=4):
         if level > current:
             return level
     return None
+
+
+def time_operation(fn, repeats=3):
+    """Wall-clock seconds of ``fn()`` over ``repeats`` runs: best, mean and
+    worst, so a benchmark row is not one noisy sample."""
+    import time
+
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1")
+    spans = []
+    for _ in range(repeats):
+        start = time.perf_counter()
+        fn()
+        spans.append(time.perf_counter() - start)
+    return dict(
+        best=min(spans), mean=sum(spans) / len(spans), worst=max(spans), runs=repeats
+    )
