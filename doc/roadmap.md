@@ -1904,7 +1904,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.37 Extension development and distribution **M** {#gui-extension-development-and-distribution}
 
-- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock. `extension_check.py` already detects shortcut conflicts, previews enabling and keeps absent settings; the manager UI, example generator and test kit remain. The Tools dock also exposes a calculator for it.
+- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock. `extension_check.py` already detects shortcut conflicts, previews enabling and keeps absent settings, and Window → Extensions lists registered extensions with their state and shortcuts, previews the conflicts of enabling one, toggles safe mode and names the plugins whose settings are kept while absent; the example generator, test kit and ownership of commands and docks remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.37.1** Display extension identity, version, compatibility, declared dependencies, contributed actions and installation location in one manager.
   - **21.37.2** Generate a small example extension with a typed operation form, icon, translated label, deterministic fixture and headless test.

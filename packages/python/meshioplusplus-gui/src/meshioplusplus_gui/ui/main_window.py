@@ -215,6 +215,7 @@ class MainWindow(QMainWindow):
         from .load_dock import LoadDock
         from .fastener_dock import FastenerDock
         from .bl_dock import BoundaryLayerDock
+        from .extension_dock import ExtensionDock
         from .size_field_dock import SizeFieldDock
         from .thermal_dock import ThermalDock
         from .streamline_dock import StreamlineDock
@@ -461,6 +462,10 @@ class MainWindow(QMainWindow):
         self.boundary_layer_dock = BoundaryLayerDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.boundary_layer_dock)
         self.boundary_layer_dock.hide()
+
+        self.extension_dock = ExtensionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.extension_dock)
+        self.extension_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -1060,6 +1065,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("extensions", self.extension_dock),
             ("boundary layer", self.boundary_layer_dock),
             ("thermal setup", self.thermal_dock),
             ("fasteners", self.fastener_dock),

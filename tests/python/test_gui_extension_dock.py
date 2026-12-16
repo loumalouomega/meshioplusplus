@@ -1,0 +1,50 @@
+"""Extension manager: conflicts, safe mode and absent plugins."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.automation import DesktopExtension  # noqa: E402
+
+
+def _ext(name, keys, enabled=True):
+    e = DesktopExtension(name, "1.0", enabled=enabled)
+    e.shortcuts = keys
+    return e
+
+
+def test_dock(qtbot):
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = ExtensionDock(win)
+    assert "No conflicts" in dock.status.text()
+    reg = win.extensions
+    reg.register(_ext("alpha", {"Ctrl+K": "run"}))
+    reg.register(_ext("beta", {"Ctrl+K": "stop"}, enabled=False))
+    reg.load_project_plugin_settings({"gone": {"x": 1}, "alpha": {}})
+    dock.refresh()
+    assert dock.table.rowCount() == 2
+    assert "absent extension(s): gone" in dock.status.text()
+    assert (
+        dock.set_enabled(True) is None and "Select an extension" in dock.status.text()
+    )
+    dock.table.selectRow(1)  # beta
+    clash = dock.set_enabled(True)
+    assert clash and clash[0][0] == "Ctrl+K"
+    assert "Enabled beta, which claims keys already used: Ctrl+K (alpha, beta)" in (
+        dock.status.text()
+    )
+    assert dock.table.item(1, 2).text() == "running"
+    dock.set_enabled(False)
+    assert dock.table.item(1, 2).text() == "disabled"
+    dock.safe.setChecked(True)
+    assert dock.table.item(0, 2).text() == "held by safe mode"
+    assert reg.active_extensions() == []
+    dock.safe.setChecked(False)
+    assert dock.table.item(0, 2).text() == "running"
