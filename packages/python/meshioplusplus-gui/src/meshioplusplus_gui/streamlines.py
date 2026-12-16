@@ -140,3 +140,54 @@ def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
             continue
         break
     return np.array(pts), np.array(times), reason
+
+
+def split_lines(cells):
+    """Group consecutive ``[a, b]`` segments into polylines: a new line starts
+    where a segment does not begin at the previous one's end. Returns lists of
+    point indices."""
+    lines = []
+    for a, b in np.asarray(cells, int).reshape(-1, 2):
+        if lines and lines[-1][-1] == a:
+            lines[-1].append(int(b))
+        else:
+            lines.append([int(a), int(b)])
+    return lines
+
+
+def trajectory_stats(points, cells, reasons=None, times=None):
+    """One row per traced line: ``points``, travelled ``length``, ``duration``
+    (``None`` without ``times``), the stop ``reason`` and the ``end`` position.
+
+    ``reasons`` lists the stop reasons of the seeds in order; seeds that
+    produced no line have no row, so the reasons are matched only when their
+    number equals the line count, and left out (``None``) otherwise."""
+    pts = np.asarray(points, float)
+    lines = split_lines(cells)
+    match = reasons is not None and len(reasons) == len(lines)
+    rows = []
+    for k, line in enumerate(lines):
+        xs = pts[line]
+        rows.append(
+            dict(
+                index=k,
+                points=len(line),
+                length=length(xs),
+                duration=(
+                    None
+                    if times is None
+                    else float(abs(times[line[-1]] - times[line[0]]))
+                ),
+                reason=reasons[k] if match else None,
+                end=xs[-1].tolist(),
+            )
+        )
+    return rows
+
+
+def group_trajectories(rows):
+    """Count lines per stop reason, as ``{reason: [line indices]}``."""
+    out = {}
+    for r in rows:
+        out.setdefault(r["reason"] or "unknown", []).append(r["index"])
+    return out

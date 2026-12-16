@@ -253,3 +253,38 @@ def test_ring_and_patch_seeds(qtbot):
     assert dock.seed_points().shape == (16, 3)
     doc = dock.trace()
     assert doc is not None and "16 streamline(s)" in dock.status.text()
+
+
+def test_trajectory_table_and_groups(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.streamlines import (
+        group_trajectories,
+        split_lines,
+        trajectory_stats,
+    )
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    cells = [[0, 1], [1, 2], [3, 4]]
+    assert split_lines(cells) == [[0, 1, 2], [3, 4]]
+    pts = np.array([[0, 0, 0], [1, 0, 0], [3, 0, 0], [0, 1, 0], [0, 2, 0.0]])
+    rows = trajectory_stats(pts, cells, ["left domain", "stagnation"], np.arange(5.0))
+    assert [r["length"] for r in rows] == [3.0, 1.0]
+    assert [r["duration"] for r in rows] == [2.0, 1.0]
+    assert group_trajectories(rows) == {"left domain": [0], "stagnation": [1]}
+    assert trajectory_stats(pts, cells, ["x"])[0]["reason"] is None
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series_session()
+    win.scene = Scene(win.session)
+    dock = StreamlineDock(win)
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.step.setValue(0.5)
+    dock.trace_pathlines()
+    assert dock.table.rowCount() == 5
+    assert dock.table.item(0, 3).text() != ""  # a pathline has a duration
+    assert sum(len(v) for v in dock.groups().values()) == 5
+    line = dock.highlight(2)
+    assert len(line) >= 2 and len(win.scene._overlay_actors) >= 1
+    assert dock.highlight(99) is None

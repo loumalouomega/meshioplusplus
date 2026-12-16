@@ -12,6 +12,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 ## Unreleased
 
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
+- GUI: Window → Streamlines lists every traced line with its length, duration and stop reason; selecting a row draws that line over the model, and the lines can be grouped by stop reason (`trajectory_stats`, `group_trajectories`).
 - GUI: Window → Streamlines seeds on a line, a ring or a rectangular patch (`seeds_on_ring`, `seeds_on_patch`).
 - GUI: Window → Streamlines sets the seed rake's ends from the last click in the viewport and previews the seeds there before tracing.
 - GUI: Window → Streamlines traces streaklines for a transient series: particles released at evenly spaced times from each seed are followed to an observation time and joined in release order (`Session.trace_streaklines`).

@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDockWidget,
@@ -14,11 +15,19 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ..streamlines import seeds_on_line, seeds_on_patch, seeds_on_ring
+from ..streamlines import (
+    group_trajectories,
+    seeds_on_line,
+    seeds_on_patch,
+    seeds_on_ring,
+    trajectory_stats,
+)
 
 
 def _vec(text):
@@ -114,6 +123,18 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
         layout.addWidget(self.streak_button)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            ("Line", "Points", "Length", "Duration", "Stopped")
+        )
+        self.table.setAccessibleName("Trajectories")
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.itemSelectionChanged.connect(
+            lambda: self.highlight(self.table.currentRow())
+        )
+        layout.addWidget(self.table)
+        self.rows = []
+        self.lines_doc = None
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -130,6 +151,49 @@ class StreamlineDock(QDockWidget):
         )
         self.field.addItems(names)
         return names
+
+    def inspect(self, doc, reasons=None):
+        """List each traced line with its length, duration and stop reason."""
+        mesh = doc.mesh
+        times = mesh.point_data.get("time")
+        self.lines_doc = doc.name
+        self.rows = trajectory_stats(mesh.points, mesh.cells[0].data, reasons, times)
+        self.table.setRowCount(len(self.rows))
+        for r, row in enumerate(self.rows):
+            dur = "" if row["duration"] is None else f"{row['duration']:.6g}"
+            for c, text in enumerate(
+                (
+                    str(row["index"] + 1),
+                    str(row["points"]),
+                    f"{row['length']:.6g}",
+                    dur,
+                    row["reason"] or "",
+                )
+            ):
+                self.table.setItem(r, c, QTableWidgetItem(text))
+        return self.rows
+
+    def groups(self):
+        """The trajectories grouped by their stop reason."""
+        return group_trajectories(self.rows)
+
+    def highlight(self, row):
+        """Draw one listed line in red over the model."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None or not 0 <= row < len(self.rows):
+            return None
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None:
+            return None
+        from ..streamlines import split_lines
+
+        line = split_lines(doc.mesh.cells[0].data)[row]
+        scene.show_overlay_lines(
+            np.asarray(doc.mesh.points, float)[line],
+            [[i, i + 1] for i in range(len(line) - 1)],
+            color=(1.0, 0.1, 0.1),
+        )
+        return line
 
     def seed_points(self):
         """The seeds of the chosen shape: a line from start to end, a ring
@@ -229,6 +293,7 @@ class StreamlineDock(QDockWidget):
             f"{len(reasons)} pathline(s) in {doc.name}: "
             + ", ".join(f"{n} {r}" for r, n in kinds.items())
         )
+        self.inspect(doc, reasons)
         return doc
 
     def trace(self):
@@ -249,4 +314,5 @@ class StreamlineDock(QDockWidget):
             f"{len(reasons)} streamline(s) in {doc.name}: "
             + ", ".join(f"{n} {r}" for r, n in kinds.items())
         )
+        self.inspect(doc, reasons)
         return doc
