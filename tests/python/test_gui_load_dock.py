@@ -174,3 +174,30 @@ def test_dock_distributes_a_force(qtbot):
     assert rep["total"][1] == pytest.approx(-50) and "recovered total" in (
         dock.status.text()
     )
+
+
+def test_audit_table_samples_the_effective_factors(qtbot, tmp_path):
+    from meshioplusplus_gui.load_functions import TimeFunction, audit_table
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    ramp = TimeFunction("ramp", start=0.0, end=1.0, value=100.0)
+    step = TimeFunction("step", at=2.0, value=1.0)
+    header, rows = audit_table({"wind": step, "load": ramp}, [0, 0.5, 2], {"load": 2})
+    assert header == ["time", "load", "wind"]
+    assert rows == [[0.0, 0.0, 0.0], [0.5, 100.0, 0.0], [2.0, 200.0, 1.0]]
+    with pytest.raises(ValueError):
+        audit_table({}, [0.0])
+    with pytest.raises(ValueError):
+        audit_table({"a": step}, [])
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LoadDock(win)
+    assert dock.write_audit() is None and "at least one function" in dock.status.text()
+    dock.functions["load"] = ramp
+    assert dock.write_audit() is None and "name the audit file" in dock.status.text()
+    out = tmp_path / "a.csv"
+    dock.audit_path.setText(str(out))
+    dock.audit_times.setText("0, 1")
+    assert dock.write_audit()[1] == [[0.0, 0.0], [1.0, 100.0]]
+    assert out.read_text().splitlines() == ["time,load", "0,0", "1,100"]

@@ -94,6 +94,16 @@ class LoadDock(QDockWidget):
         self.dist_button = QPushButton("Distribute into nodal loads")
         self.dist_button.clicked.connect(self.distribute)
         layout.addWidget(self.dist_button)
+        self.audit_times = QLineEdit("0, 1, 2")
+        self.audit_times.setAccessibleName("Audit times")
+        self.audit_path = QLineEdit()
+        self.audit_path.setAccessibleName("Audit file")
+        self.audit_path.setPlaceholderText("audit.csv")
+        form3.addRow("Audit at times", self.audit_times)
+        form3.addRow("Audit file", self.audit_path)
+        self.audit_button = QPushButton("Write the time-sampled audit table")
+        self.audit_button.clicked.connect(self.write_audit)
+        layout.addWidget(self.audit_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -120,6 +130,31 @@ class LoadDock(QDockWidget):
             + f"({t[0]:.6g}, {t[1]:.6g}, {t[2]:.6g}), error {rep['error']:.2g}"
         )
         return rep
+
+    def write_audit(self):
+        """Write each saved function's effective factor at the typed times as
+        a CSV for comparison with the generated deck."""
+        from ..load_functions import audit_table
+
+        try:
+            times = [
+                float(w) for w in self.audit_times.text().replace(",", " ").split()
+            ]
+            header, rows = audit_table(self.functions, times)
+            path = self.audit_path.text().strip()
+            if not path:
+                raise ValueError("name the audit file")
+            with open(path, "w", encoding="utf-8", newline="") as handle:
+                handle.write(",".join(header) + "\n")
+                for row in rows:
+                    handle.write(",".join(f"{v:.9g}" for v in row) + "\n")
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"Cannot write the audit: {exc}")
+            return None
+        self.status.setText(
+            f"Wrote {len(rows)} row(s) for {len(header) - 1} function(s)"
+        )
+        return header, rows
 
     def save(self):
         name = self.fname.text().strip()

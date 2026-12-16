@@ -116,3 +116,24 @@ def distribute_resultant(points, segments, resultant, profile="uniform", axis=No
         loads[index[int(a)]] += 0.5 * f * force
         loads[index[int(b)]] += 0.5 * f * force
     return nodes, loads, loads.sum(axis=0)
+
+
+def audit_table(functions, times, factors=None):
+    """Time-sampled audit of the load scale factors.
+
+    ``functions`` maps a load name to its :class:`TimeFunction`, ``factors``
+    (optional) to a constant multiplier. Returns ``(header, rows)``: the
+    header is ``["time", *names]`` and every row holds the time and each
+    load's effective factor (function value times multiplier) in sorted name
+    order, so it can be written as a CSV and compared with the generated deck.
+    Raises ``ValueError`` for no times or no functions."""
+    names = sorted(functions)
+    ts = [float(t) for t in times]
+    if not names or not ts:
+        raise ValueError("give at least one function and one time")
+    mult = factors or {}
+    rows = [
+        [t] + [float(functions[n](t)) * float(mult.get(n, 1.0)) for n in names]
+        for t in ts
+    ]
+    return ["time", *names], rows
