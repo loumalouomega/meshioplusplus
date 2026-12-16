@@ -1685,7 +1685,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.17 Problem type and solver capability editor **L** {#gui-problem-type-and-solver-capability-editor}
 
-- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter. `solver_capability.py` already provides missing and unsupported requirements per problem type; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter. `solver_capability.py` already provides missing and unsupported requirements per problem type, and Window → Case readiness lists what the chosen problem needs, what is still missing, what a declared solver feature set lacks and what the case produces; reading the definitions from the open case and exporter validation remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.17.1** Define typed inputs, defaults, ranges, enumerations, conditional visibility and help text in a versioned declarative schema.
   - **21.17.2** Preview the generated form on a small model. Explain why a control is hidden or disabled and link each required field to the relevant entity type.

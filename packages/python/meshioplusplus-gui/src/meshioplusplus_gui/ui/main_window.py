@@ -209,6 +209,7 @@ class MainWindow(QMainWindow):
         from .recovery_dock import RecoveryDock
         from .probe_dock import ProbeDock
         from .modal_dock import ModalDock
+        from .capability_dock import CapabilityDock
         from .size_field_dock import SizeFieldDock
         from .streamline_dock import StreamlineDock
         from .study_dock import StudyDock
@@ -426,6 +427,10 @@ class MainWindow(QMainWindow):
         self.modal_dock = ModalDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.modal_dock)
         self.modal_dock.hide()
+
+        self.capability_dock = CapabilityDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.capability_dock)
+        self.capability_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -1025,6 +1030,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("case readiness", self.capability_dock),
             ("modal", self.modal_dock),
             ("streamlines", self.streamline_dock),
             ("path probe", self.probe_dock),

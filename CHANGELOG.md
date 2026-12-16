@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop case readiness](doc/gui.md#remaining-workflow-building-blocks).** Window → Case readiness takes a problem type (static structural, modal, heat transfer, transient thermal, flow), lists what it requires, shows what is still missing and which required features a declared solver does not handle, and names the result fields the case produces.
 - **[Desktop modal correlation](doc/gui.md#remaining-workflow-building-blocks).** Window → Modal correlation takes mode shapes stored as point fields in two documents, shows the modal assurance criterion matrix and lists the best matches above a threshold; ordering, scale and sign do not matter (`session.mode_correlation`).
 - **[Desktop streamlines](doc/gui.md#remaining-workflow-building-blocks).** Window → Streamlines seeds along a line, integrates streamlines through a vector point field with RK4 and adds them as a line document; each line reports why it stopped (left domain, stagnation or step limit) (`session.trace_streamlines`).
 - **[Desktop path probe](doc/gui.md#remaining-workflow-building-blocks).** Window → Path probe samples a scalar point field at evenly spaced arc lengths along a polyline (inverse-distance average of the four nearest nodes), plots it, reports how far samples lie from the mesh nodes and exports `s,value,distance_to_node` as CSV (`session.probe_path`).
