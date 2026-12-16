@@ -3523,8 +3523,12 @@ class Session:
         name: str = "fibre_direction",
         document: Optional[str] = None,
         axis=None,
+        expressions=None,
     ) -> dict:
         """Store a material direction on every surface cell (undoable).
+
+        ``expressions`` (three, in the centroid coordinates x, y, z) give a
+        spatially varying reference instead.
 
         ``axis`` (point, direction) makes the field circle that axis instead
         of using the single ``reference`` vector.
@@ -3534,7 +3538,11 @@ class Session:
         cell, zero on blocks without surface cells)."""
         import copy
 
-        from .orientation import circumferential_reference, fibre_directions
+        from .orientation import (
+            circumferential_reference,
+            expression_reference,
+            fibre_directions,
+        )
 
         doc = self._require(document)
         out = copy.deepcopy(doc.mesh)
@@ -3545,11 +3553,12 @@ class Session:
         for block in out.cells:
             data = np.asarray(block.data)
             if block.dim == 2 and data.ndim == 2 and data.shape[1] >= 3:
-                ref = (
-                    reference
-                    if axis is None
-                    else circumferential_reference(pts, data, axis[0], axis[1])
-                )
+                if expressions is not None:
+                    ref = expression_reference(pts, data, expressions)
+                elif axis is None:
+                    ref = reference
+                else:
+                    ref = circumferential_reference(pts, data, axis[0], axis[1])
                 d, n_fallback = fibre_directions(pts, data, ref, angle_deg)
                 fallback += n_fallback
                 covered += len(d)

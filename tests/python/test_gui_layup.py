@@ -160,3 +160,37 @@ def test_circumferential_fibre_field(qtbot):
     assert dock.orient()["cells"] == 2
     got = win.session.documents["p"].mesh.cell_data["fibre_direction"][0]
     assert got == pytest.approx(d)
+
+
+def test_direction_field_from_expressions(qtbot):
+    import meshioplusplus as mio
+    from meshioplusplus_gui import orientation as ori
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array(
+        [[1, 0, 0], [3, 0, 0], [2, 1, 0], [0, 1, 0], [0, 3, 0], [-1, 2, 0]], float
+    )
+    cells = np.array([[0, 1, 2], [3, 4, 5]])
+    swirl = ori.expression_reference(pts, cells, ("-y", "x", "0"))
+    circ = ori.circumferential_reference(pts, cells, [0, 0, 0], [0, 0, 1])
+    assert swirl == pytest.approx(circ)
+    scaled = ori.expression_reference(pts, cells, ("2*x + 1", "0", "-z"))
+    assert scaled[0][0] == pytest.approx(2 * pts[cells[0]].mean(axis=0)[0] + 1)
+    with pytest.raises(ValueError):
+        ori.expression_reference(pts, cells, ("x", "y"))
+    with pytest.raises(ValueError, match="use only x, y and z"):
+        ori.expression_reference(pts, cells, ("x", "y", "w"))
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mio.Mesh(pts, [("triangle", cells)]), "p")
+    dock = LayupDock(win)
+    dock.field_expr.setText("-y, x, 0")
+    assert dock.orient()["cells"] == 2
+    got = win.session.documents["p"].mesh.cell_data["fibre_direction"][0]
+    d, _ = ori.fibre_directions(pts, cells, circ)
+    assert got == pytest.approx(d)
+    dock.field_expr.setText("x, y")
+    assert dock.orient() is None and "three expressions" in dock.status.text()

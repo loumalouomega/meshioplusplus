@@ -63,3 +63,23 @@ def circumferential_reference(points, cells, axis_point, axis_direction):
     centroid = p[c].mean(axis=1) - np.asarray(axis_point, float)
     radial = centroid - np.outer(centroid @ axis, axis)
     return np.cross(axis, radial)
+
+
+def expression_reference(points, cells, expressions):
+    """Per-cell reference given by three expressions in the centroid
+    coordinates ``x``, ``y`` and ``z`` (arithmetic only), for example
+    ``("-y", "x", "0")`` for a swirl about the z axis. Raises ``ValueError``
+    for the wrong number of expressions or one that uses another name."""
+    from .constraint_solver import evaluate
+
+    if len(expressions) != 3:
+        raise ValueError("give three expressions, one per component")
+    centroid = np.asarray(points, float)[np.asarray(cells)].mean(axis=1)
+    out = np.zeros((len(centroid), 3))
+    for i, (x, y, z) in enumerate(centroid):
+        env = {"x": x, "y": y, "z": z}
+        try:
+            out[i] = [evaluate(e, env) for e in expressions]
+        except KeyError as exc:
+            raise ValueError(f"{exc.args[0]}: use only x, y and z") from None
+    return out

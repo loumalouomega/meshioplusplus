@@ -22,6 +22,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
+- GUI: Window → Laminate assigns fibre directions from three expressions in the cell centroid's x, y and z.
 - GUI: Window → Boundary layer reports the layer count and total thickness of the stacks on each wall patch.
 - GUI: Window → Boundary layer reports the share of each wall patch's nodes that kept a layer.
 - GUI: Window → Boundary layer stores the y+ of each wall node's first layer as the point field `first_layer_y_plus`.
