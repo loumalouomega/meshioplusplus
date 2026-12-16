@@ -2825,6 +2825,43 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
+    def assign_fibre_directions(
+        self,
+        reference,
+        angle_deg: float = 0.0,
+        name: str = "fibre_direction",
+        document: Optional[str] = None,
+    ) -> dict:
+        """Store a material direction on every surface cell (undoable).
+
+        The reference vector is projected into each cell's plane and rotated
+        by ``angle_deg``; the result is cell data ``name`` (one 3-vector per
+        cell, zero on blocks without surface cells)."""
+        import copy
+
+        from .orientation import fibre_directions
+
+        doc = self._require(document)
+        out = copy.deepcopy(doc.mesh)
+        pts = np.asarray(out.points, float)
+        if pts.shape[1] != 3:
+            raise ValueError("fibre directions need 3-D points")
+        blocks, fallback, covered = [], 0, 0
+        for block in out.cells:
+            data = np.asarray(block.data)
+            if block.dim == 2 and data.ndim == 2 and data.shape[1] >= 3:
+                d, n_fallback = fibre_directions(pts, data, reference, angle_deg)
+                fallback += n_fallback
+                covered += len(d)
+            else:
+                d = np.zeros((len(data), 3))
+            blocks.append(d)
+        if not covered:
+            raise ValueError("the document has no surface cells")
+        out.cell_data[name] = blocks
+        self._replace(doc, out, label="assign fibre directions")
+        return dict(cells=covered, fallback=fallback)
+
     # -- fitted materials (roadmap 21.18) ---------------------------------------------
     def add_fitted_material(
         self,

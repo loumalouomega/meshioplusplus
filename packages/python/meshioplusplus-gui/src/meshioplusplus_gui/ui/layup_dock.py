@@ -71,6 +71,18 @@ class LayupDock(QDockWidget):
         self.button = QPushButton("Analyse")
         self.button.clicked.connect(self.analyse)
         layout.addWidget(self.button)
+        self.reference = QLineEdit("1 0 0")
+        self.reference.setAccessibleName("Reference direction")
+        self.offset = QDoubleSpinBox()
+        self.offset.setRange(-360.0, 360.0)
+        self.offset.setAccessibleName("Fibre angle")
+        orient = QFormLayout()
+        orient.addRow("Reference direction", self.reference)
+        orient.addRow("Fibre angle (deg)", self.offset)
+        layout.addLayout(orient)
+        self.orient_button = QPushButton("Assign fibre directions to the surface cells")
+        self.orient_button.clicked.connect(self.orient)
+        layout.addWidget(self.orient_button)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(("Ply", "Angle", "s1", "s2", "Tsai-Wu"))
         self.table.setAccessibleName("Ply results")
@@ -122,3 +134,20 @@ class LayupDock(QDockWidget):
             f"{res['worst'] + 1}; {verdict}"
         )
         return res
+
+    def orient(self):
+        try:
+            ref = [float(x) for x in self.reference.text().replace(",", " ").split()]
+            rep = self.window.session.assign_fibre_directions(ref, self.offset.value())
+        except Exception as exc:
+            self.status.setText(f"Cannot assign: {exc}")
+            return None
+        note = (
+            f"; {rep['fallback']} cell(s) used their first edge"
+            if rep["fallback"]
+            else ""
+        )
+        self.status.setText(
+            f"Fibre directions stored for {rep['cells']} cell(s) as 'fibre_direction'{note}"
+        )
+        return rep

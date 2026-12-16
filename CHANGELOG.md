@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop fibre directions](doc/gui.md#remaining-workflow-building-blocks).** Window → Laminate assigns a material direction to every surface cell: a reference vector projected into each cell's plane and rotated by a fibre angle, stored as the undoable cell data `fibre_direction` (`session.assign_fibre_directions`).
 - **[Desktop seam selection](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation can put the cells that use seam nodes into the working selection, so the gaps are visible in the viewport before sewing.
 - **[Desktop history alignment](doc/gui.md#remaining-workflow-building-blocks).** The Analysis dock's Signals tab adds a copy of the reference history shifted by the measured lag, so a measurement and a simulation can be overlaid on the same event.
 - **[Desktop presentation video](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan assembles the rendered frames into a GIF, MP4 or WebM at the plan's frame rate, and refuses while any planned frame is missing or stale (`presentation_render.assemble`).

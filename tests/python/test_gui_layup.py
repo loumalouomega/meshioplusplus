@@ -55,3 +55,50 @@ def test_dock(qtbot):
     dock.strain.setText("0.001 0 0")
     dock.plies.setPlainText("0 0")
     assert dock.analyse() is None and "positive" in dock.status.text()
+
+
+def _plate():
+    import meshioplusplus as mio
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1.0]])
+    tri = np.array([[0, 1, 2], [0, 2, 3]])
+    return mio.Mesh(pts, [("triangle", tri)])
+
+
+def test_fibre_directions_project_and_rotate():
+    from meshioplusplus_gui import orientation as ori
+
+    m = _plate()
+    d, fb = ori.fibre_directions(m.points, m.cells[0].data, [1, 0, 0])
+    assert d == pytest.approx(np.tile([1.0, 0, 0], (2, 1))) and fb == 0
+    d, _ = ori.fibre_directions(m.points, m.cells[0].data, [1, 0, 0], 90)
+    assert d == pytest.approx(np.tile([0, 1.0, 0], (2, 1)), abs=1e-12)
+    # a reference along the normal has no in-plane part: use the first edge
+    d, fb = ori.fibre_directions(m.points, m.cells[0].data, [0, 0, 1])
+    assert fb == 2 and d[0] == pytest.approx([1, 0, 0])
+    with pytest.raises(ValueError):
+        ori.fibre_directions(m.points, m.cells[0].data, [0, 0, 0])
+
+
+def test_session_and_dock_assign(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = LayupDock(win)
+    assert dock.orient() is None and "Cannot assign" in dock.status.text()
+    win.session.add(_plate(), "p")
+    dock.offset.setValue(45)
+    rep = dock.orient()
+    assert (
+        rep == dict(cells=2, fallback=0) and "'fibre_direction'" in dock.status.text()
+    )
+    d = win.session.documents["p"].mesh.cell_data["fibre_direction"][0]
+    assert d[0] == pytest.approx([2**-0.5, 2**-0.5, 0])
+    win.session.undo()
+    assert "fibre_direction" not in win.session.documents["p"].mesh.cell_data
+    dock.reference.setText("1 0")
+    assert dock.orient() is None

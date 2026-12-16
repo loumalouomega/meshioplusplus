@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The laminate dock's fibre direction takes a reference vector and an angle. For each surface cell the vector is projected into the cell's plane and rotated about the normal by the angle (right-hand rule); the result is the cell data `fibre_direction`. A cell whose normal is parallel to the reference uses its first edge instead and is counted in the status. The direction is uniform in space, not a field that follows curvature.
+
 "Select cells at seams" in the surface preparation dock runs the seam search and selects every cell that uses a node of a seam pair, which the viewport draws as a selection. It replaces the working selection.
 
 "Add reference aligned in time" in the Signals tab measures the lag of the Compare-with history against the chosen one (peak of the cross-correlation, on the finer of the two time steps) and adds the reference with its times shifted by that lag, labelled with the shift. The original is untouched; the shift is one number for the whole curve, so it will not fix a drifting clock.
