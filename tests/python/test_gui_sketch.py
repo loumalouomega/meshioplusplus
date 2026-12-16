@@ -54,3 +54,53 @@ def test_dock_solves_and_creates(qtbot):
     assert pts.shape == (4, 3) and pts[2] == pytest.approx([4.0, 2.0, 0.0], abs=1e-6)
     dock.constraints.setPlainText("bogus")
     assert dock.solve() is None and "Invalid sketch" in dock.status.text()
+
+
+def test_arc_passes_through_its_points():
+    pts = ss.arc_points([1, 0], [0, 1], [-1, 0], segments=8)
+    assert (
+        len(pts) == 9
+        and pts[0] == pytest.approx([1, 0])
+        and pts[-1] == pytest.approx([-1, 0])
+    )
+    assert np.linalg.norm(pts, axis=1) == pytest.approx([1.0] * 9)
+    assert pts[4] == pytest.approx([0, 1], abs=1e-12)
+    # the other way round the circle when the middle point is on that side
+    low = ss.arc_points([1, 0], [0, -1], [-1, 0], segments=8)
+    assert low[4] == pytest.approx([0, -1], abs=1e-12)
+    # a short arc does not take the long way
+    short = ss.arc_points(
+        [1, 0], [np.cos(0.1), np.sin(0.1)], [np.cos(0.2), np.sin(0.2)], 4
+    )
+    assert short[:, 1].max() == pytest.approx(np.sin(0.2))
+    with pytest.raises(ValueError, match="collinear"):
+        ss.arc_points([0, 0], [1, 0], [2, 0])
+
+
+def test_arc_text_and_geometry():
+    assert ss.parse_arcs("arc 0 1 2 # c\n", 3) == [(0, 1, 2)]
+    for bad in ("arc 0 1", "line 0 1 2", "arc 0 1 x", "arc 0 1 5", "arc 0 0 1"):
+        with pytest.raises(ValueError):
+            ss.parse_arcs(bad, 3)
+    pts = np.array([[1.0, 0], [0, 1.0], [-1.0, 0]])
+    world, cells = ss.to_geometry(pts, [(0, 1, 2)], segments=4, closed=False)
+    assert len(world) == 3 + 5 and len(cells) == 2 + 4
+    assert cells.max() == len(world) - 1
+
+
+def test_dock_creates_arcs(qtbot):
+    from meshioplusplus_gui.ui.sketch_dock import SketchDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SketchDock(win)
+    dock.points.setPlainText("1 0\n0 1\n-1 0")
+    dock.constraints.setPlainText("fix 0")
+    dock.solve()
+    dock.arcs.setPlainText("arc 0 1 9")
+    assert dock.create() is None and "Cannot create" in dock.status.text()
+    dock.arcs.setPlainText("arc 0 1 2")
+    doc = dock.create()
+    assert len(doc.mesh.points) == 3 + 17 and len(doc.mesh.cells[0].data) == 3 + 16

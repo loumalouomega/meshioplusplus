@@ -39,6 +39,9 @@ class SketchDock(QDockWidget):
             "fix 0\nhorizontal 0 1\nvertical 1 2\nhorizontal 2 3\ndistance 0 1 w\n"
             "distance 1 2 h",
         )
+        self.arcs = self._box(
+            layout, "Arcs: arc start middle end (point numbers from 0)", ""
+        )
         self.normal = QLineEdit("0 0 1")
         self.normal.setAccessibleName("Sketch plane normal")
         layout.addWidget(self.normal)
@@ -97,7 +100,14 @@ class SketchDock(QDockWidget):
             return None
         import meshioplusplus as mio
 
-        pts, cells = sketch_script.to_polyline(self.sketch.points, plane)
+        try:
+            arcs = sketch_script.parse_arcs(
+                self.arcs.toPlainText(), len(self.sketch.points)
+            )
+            pts, cells = sketch_script.to_geometry(self.sketch.points, arcs, plane)
+        except ValueError as exc:
+            self.status.setText(f"Cannot create: {exc}")
+            return None
         doc = self.window.session.add(mio.Mesh(pts, [("line", cells)]), "sketch")
         self.status.setText(f"Created {doc.name} with {len(cells)} line(s)")
         return doc

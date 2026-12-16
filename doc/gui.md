@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The sketch dock's arcs box takes `arc i j k`: the circle through points i, j and k, drawn from i to k on the side that passes through j. Arcs are added to the created document as extra open polylines of 16 segments; they are not constraints and do not move when the sketch is re-solved after creation.
+
 Render pending frames in the presentation plan dock writes `frame_00000.png`, `frame_00001.png` and so on for the frames the folder's manifest has not verified. Tracks may drive `zoom` (multiplies the fitted view), `azimuth` and `elevation` (degrees of orbit from it); any other track name is refused before anything is drawn, and so is a non-positive zoom. A frame is recorded after its file is written, so re-running after an interruption renders only what is missing.
 
 The Signals tab of the Analysis dock can also add derived histories: a centred moving average of the chosen width (odd; edges are held) or a linear detrend. Each becomes a new curve labelled with its source and operation, so it is plotted next to the raw one; a history with fewer samples than the width, or a repeated operation, is refused.
