@@ -118,3 +118,21 @@ def test_dock_inspects_integration_samples(qtbot):
     assert "Cell 1: 3 sample(s)" in dock.status.text()
     dock.sample_cell.setValue(9)
     assert dock.inspect_samples() is None and "Cannot inspect" in dock.status.text()
+
+
+def test_dock_colours_the_model_by_the_jump_index(qtbot):
+    from meshioplusplus_gui.ui.recovery_dock import RecoveryDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = RecoveryDock(win)
+    assert dock.show_jump() is None and "No scalar" in dock.status.text()
+    win.session.add(_mesh(), "m")
+    dock.refresh()
+    assert dock.show_jump() == "s:jump"  # averages first
+    view = win.session.documents["m"].view
+    assert view.color_by == "point:s:jump" and tuple(view.range) == (0.0, 1.0)
+    assert "from 0 (smooth) to 1" in dock.status.text()
+    assert dock.show_jump() == "s:jump"  # already averaged: no second edit

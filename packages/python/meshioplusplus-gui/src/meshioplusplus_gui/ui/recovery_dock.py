@@ -34,7 +34,10 @@ class RecoveryDock(QDockWidget):
         self.recover_button.clicked.connect(self.recover)
         self.select_button = QPushButton("Select cells at flagged nodes")
         self.select_button.clicked.connect(self.select_flagged)
+        self.show_button = QPushButton("Colour the model by the jump index")
+        self.show_button.clicked.connect(self.show_jump)
         layout.addWidget(self.recover_button)
+        layout.addWidget(self.show_button)
         layout.addWidget(self.select_button)
         self.sample_field = QComboBox()
         self.sample_field.setAccessibleName("Integration-point field")
@@ -94,6 +97,31 @@ class RecoveryDock(QDockWidget):
             f"{len(r['flagged'])} node(s) above 0.5 where averaging hides a jump"
         )
         return r
+
+    def show_jump(self):
+        """Colour the active document by the jump index of the chosen field,
+        so the places where averaging hides a jump stand out in the viewport.
+        Averages first when the field has not been averaged yet."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No scalar cell field in the active document")
+            return None
+        session = self.window.session
+        point_name = f"{name}:jump"
+        doc = session.document()
+        if point_name not in doc.mesh.point_data and self.recover() is None:
+            return None
+        try:
+            session.set_view(
+                color_by=f"point:{point_name}", cmap="viridis", range=(0.0, 1.0)
+            )
+        except (KeyError, ValueError) as exc:
+            self.status.setText(f"Cannot colour by the jump: {exc}")
+            return None
+        self.status.setText(
+            f"Coloured by {point_name} from 0 (smooth) to 1 (a jump the average hides)"
+        )
+        return point_name
 
     def select_flagged(self):
         if not self.report or not self.report["flagged"]:
