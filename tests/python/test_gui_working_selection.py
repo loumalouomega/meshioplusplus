@@ -252,6 +252,52 @@ def test_dragging_the_brush_paints_cells_into_the_selection(
     assert w.session.working_selection() == [0, 1, 2]
 
 
+def test_a_dragged_lasso_selects_the_cells_inside_its_outline(
+    qtbot, tmp_path, monkeypatch
+):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    w.session.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    w.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    cam = w.scene.renderer.GetActiveCamera()
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    pos = w.scene.cell_screen_positions()
+    w.PREVIEW_INTERVAL = 0.0
+    w.set_pick_mode("lasso")
+    x0, x1 = int(pos[1, 0]) - 20, int(pos[2, 0]) + 20  # round cells 1 and 2
+    y0, y1 = int(pos[1, 1]) - 40, int(pos[1, 1]) + 40
+    outline = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    w.vtk_widget.SetEventInformation(*outline[0])
+    w._on_left_press(None, None)
+    for point in outline[1:]:
+        w.vtk_widget.SetEventInformation(*point)
+        w._on_mouse_move(None, None)
+    assert "Would pick 2 cell" in w.statusBar().currentMessage()
+    assert w.session.working_selection() == []  # still only a preview
+    w._on_left_release(None, None)
+    assert w.session.working_selection() == [1, 2]
+    # a click without an outline picks nothing and leaves the selection alone
+    w.vtk_widget.SetEventInformation(5, 5)
+    w._on_left_press(None, None)
+    w._on_left_release(None, None)
+    assert w.session.working_selection() == [1, 2]
+    # changing the mode mid-outline drops it
+    w._on_left_press(None, None)
+    w.set_pick_mode("off")
+    assert w._lasso is None
+
+
 def test_pick_filters_by_cell_type(qtbot):
     from meshioplusplus_gui import selection_ops as ops
 

@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: a lasso pick mode takes a free outline dragged with the button held (a point every 4 pixels), previews the cells whose centres lie inside it at most ten times a second and picks them on release; a click without an outline picks nothing and changing the mode cancels it (roadmap 21.3).
 - GUI: a brush pick keeps adding the cells under the cursor while the mouse button is held (at most ten times a second), so a stroke paints a selection; releasing ends the stroke and changing the pick mode cancels it (roadmap 21.3).
 - GUI: dragging a window pick previews the cells the box would select, counted in the status bar and highlighted at most ten times a second, and the working selection changes only on release; changing the pick mode mid-drag abandons the box (roadmap 21.3).
 - GUI: Window → Boundary layer grows the designed stack from the wall facets with `meshioplusplus.boundary_layer` into a new `<name>-layers` document, using the assigned or painted wall roles (excluded and symmetry facets get no layers) and the chosen growth side, and reports the cell counts, worst scaled Jacobian and collapsed points (roadmap 21.14).

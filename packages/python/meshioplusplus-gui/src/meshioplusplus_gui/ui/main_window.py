@@ -65,7 +65,10 @@ from .ribbon import Ribbon
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
-PICK_MODES = ("off", "faces", "edges", "query", "window", "brush")
+PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso")
+
+#: Smallest distance in pixels between two points of a lasso outline.
+LASSO_STEP = 4
 
 #: Pixel radius of the brush pick mode.
 BRUSH_RADIUS = 20
@@ -189,6 +192,7 @@ class MainWindow(QMainWindow):
         self.pick_mode = "off"
         self._window_start = None
         self._brushing = False
+        self._lasso = None
         self._last_preview = 0.0
         self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
@@ -903,6 +907,10 @@ class MainWindow(QMainWindow):
                         "for cells touched; shift adds"
                     ),
                     "brush": "click selects cells within a radius; shift adds",
+                    "lasso": (
+                        "drag a free outline to select the cells whose centres "
+                        "lie inside; shift adds"
+                    ),
                 }.get(mode, "click selects; shift-click adds, ctrl-click removes")
             )
             act.triggered.connect(lambda _=False, m=mode: self.set_pick_mode(m))
@@ -1758,6 +1766,9 @@ class MainWindow(QMainWindow):
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
         self._brushing = False
+        if getattr(self, "_lasso", None) is not None:
+            self._lasso = None
+            self._restore_highlight()
         if getattr(self, "_window_start", None) is not None:
             self._window_start = None  # a half-dragged box is abandoned
             self._restore_highlight()
@@ -1781,6 +1792,9 @@ class MainWindow(QMainWindow):
         if self.pick_mode == "window":
             self._window_start = (x, y)
             return
+        if self.pick_mode == "lasso":
+            self._lasso = [(x, y)]
+            return
         if self.pick_mode == "brush":
             self._brushing = True
             self.pick_region(
@@ -1802,6 +1816,26 @@ class MainWindow(QMainWindow):
         would pick (at most every ``PREVIEW_INTERVAL`` seconds); otherwise the
         camera style handles the move as before."""
         start = getattr(self, "_window_start", None)
+        if self.pick_mode == "lasso" and getattr(self, "_lasso", None) is not None:
+            x, y = self.vtk_widget.GetEventPosition()
+            lx, ly = self._lasso[-1]
+            if (x - lx) ** 2 + (y - ly) ** 2 >= LASSO_STEP**2:
+                self._lasso.append((x, y))
+                import time
+
+                now = time.monotonic()
+                if len(self._lasso) >= 3 and now - self._last_preview >= (
+                    self.PREVIEW_INTERVAL
+                ):
+                    self._last_preview = now
+                    n = self.selection_dock.pick_in_view(
+                        "lasso",
+                        list(self._lasso),
+                        add=bool(self.vtk_widget.GetShiftKey()),
+                        preview=True,
+                    )
+                    self.statusBar().showMessage(f"Would pick {n} cell(s)")
+            return
         if self.pick_mode == "brush" and getattr(self, "_brushing", False):
             import time
 
@@ -1848,6 +1882,14 @@ class MainWindow(QMainWindow):
     def _on_left_release(self, obj, event):
         if getattr(self, "_brushing", False):
             self._brushing = False  # the strokes are already in the selection
+            return
+        outline = getattr(self, "_lasso", None)
+        if self.pick_mode == "lasso" and outline is not None:
+            self._lasso = None
+            if len(outline) < 3:  # a click, not an outline
+                self._restore_highlight()
+                return
+            self.pick_region("lasso", outline, add=bool(self.vtk_widget.GetShiftKey()))
             return
         start = getattr(self, "_window_start", None)
         if self.pick_mode != "window" or start is None:
