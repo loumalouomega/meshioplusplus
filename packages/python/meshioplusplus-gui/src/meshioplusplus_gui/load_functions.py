@@ -118,6 +118,66 @@ def distribute_resultant(points, segments, resultant, profile="uniform", axis=No
     return nodes, loads, loads.sum(axis=0)
 
 
+def distribute_over_faces(points, faces, resultant, profile="uniform", axis=None):
+    """Spread a resultant force over triangles and quadrilaterals (no Qt).
+
+    Quadrilaterals are split into two triangles. Each triangle carries
+    ``area * weight`` of the total and gives a third to each corner. The
+    profile is evaluated at the triangle centroid along ``axis`` (default the
+    longest side of the patch's bounding box), running from 0 to 1 across the
+    patch: ``uniform``, ``linear`` or ``parabolic`` as in
+    :func:`distribute_resultant`. Returns ``(nodes, loads, total)``; raises
+    ``ValueError`` for an unknown profile, no faces or a zero-area patch."""
+    if profile not in PROFILES:
+        raise ValueError(f"profile must be one of {', '.join(PROFILES)}")
+    pts = np.asarray(points, float)
+    pts3 = np.zeros((len(pts), 3))
+    pts3[:, : pts.shape[1]] = pts
+    tris = []
+    for f in faces:
+        f = [int(i) for i in f]
+        if len(f) == 3:
+            tris.append(f)
+        elif len(f) == 4:
+            tris += [[f[0], f[1], f[2]], [f[0], f[2], f[3]]]
+        else:
+            raise ValueError("faces must be triangles or quadrilaterals")
+    if not tris:
+        raise ValueError("give at least one face")
+    tri = np.asarray(tris)
+    corners = pts3[tri]
+    area = 0.5 * np.linalg.norm(
+        np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1
+    )
+    if not area.sum() > 0:
+        raise ValueError("the patch has no area")
+    force = np.asarray(resultant, float).reshape(3)
+    nodes = sorted({int(n) for n in tri.ravel()})
+    used = pts3[nodes]
+    if axis is None:
+        axis = np.eye(3)[int(np.argmax(used.max(axis=0) - used.min(axis=0)))]
+    axis = np.asarray(axis, float)
+    unit = axis / np.linalg.norm(axis)
+    proj = used @ unit
+    lo, span = proj.min(), proj.max() - proj.min()
+    centre = corners.mean(axis=1) @ unit
+    s = np.clip((centre - lo) / span, 0.0, 1.0) if span > 0 else np.full(len(tri), 0.5)
+    if profile == "uniform":
+        weight = np.ones(len(tri))
+    elif profile == "linear":
+        weight = s + 0.05
+    else:
+        weight = 4 * s * (1 - s) + 0.05
+    share = area * weight
+    share = share / share.sum()
+    index = {n: i for i, n in enumerate(nodes)}
+    loads = np.zeros((len(nodes), 3))
+    for t, f in zip(tri, share):
+        for n in t:
+            loads[index[int(n)]] += f * force / 3.0
+    return nodes, loads, loads.sum(axis=0)
+
+
 def audit_table(functions, times, factors=None):
     """Time-sampled audit of the load scale factors.
 

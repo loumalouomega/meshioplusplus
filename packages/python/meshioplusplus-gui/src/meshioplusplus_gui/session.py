@@ -1788,23 +1788,31 @@ class Session:
         import copy
 
         from .layers import _region_cell_indices
-        from .load_functions import distribute_resultant
+        from .load_functions import distribute_over_faces, distribute_resultant
 
         doc = self._require(document)
         mesh = doc.mesh
         wanted = {int(c) for c in _region_cell_indices(mesh, region)}
-        segments, offset = [], 0
+        segments, faces, offset = [], [], 0
         for block in mesh.cells:
-            if block.type == "line":
-                for k, row in enumerate(np.asarray(block.data)):
-                    if offset + k in wanted:
-                        segments.append([int(row[0]), int(row[1])])
+            for k, row in enumerate(np.asarray(block.data)):
+                if offset + k not in wanted:
+                    continue
+                if block.type == "line":
+                    segments.append([int(row[0]), int(row[1])])
+                elif block.type in ("triangle", "quad"):
+                    faces.append([int(i) for i in row])
             offset += len(block.data)
-        if not segments:
-            raise ValueError(f"region {region!r} has no line cells")
-        nodes, loads, total = distribute_resultant(
-            mesh.points, segments, resultant, profile
-        )
+        if segments:
+            nodes, loads, total = distribute_resultant(
+                mesh.points, segments, resultant, profile
+            )
+        elif faces:
+            nodes, loads, total = distribute_over_faces(
+                mesh.points, faces, resultant, profile
+            )
+        else:
+            raise ValueError(f"region {region!r} has no line or surface cells")
         field = np.zeros((len(mesh.points), 3))
         field[nodes] = loads
         out = copy.deepcopy(mesh)

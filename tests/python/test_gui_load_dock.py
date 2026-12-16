@@ -143,7 +143,7 @@ def test_session_distributes_a_load_over_a_region():
     assert field[3].tolist() == [0, 0, 0] and field.sum(axis=0)[1] == pytest.approx(-90)
     s.undo()
     assert "distributed_load" not in s.documents["beam"].mesh.point_data
-    with pytest.raises(ValueError, match="no line cells"):
+    with pytest.raises(ValueError, match="no line or surface cells"):
         s.distribute_load("Nope", [0, 1, 0])
 
 
@@ -201,3 +201,37 @@ def test_audit_table_samples_the_effective_factors(qtbot, tmp_path):
     dock.audit_times.setText("0, 1")
     assert dock.write_audit()[1] == [[0.0, 0.0], [1.0, 100.0]]
     assert out.read_text().splitlines() == ["time,load", "0,0", "1,100"]
+
+
+def test_a_surface_region_takes_a_pressure_like_resultant():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.load_functions import distribute_over_faces
+    from meshioplusplus_gui.session import Session
+
+    pts = np.array([[0, 0, 0], [2, 0, 0], [4, 0, 0], [0, 1, 0], [2, 1, 0], [4, 1, 0.0]])
+    quads = [[0, 1, 4, 3], [1, 2, 5, 4]]
+    force = [0, 0, -80.0]
+    for profile in ("uniform", "linear", "parabolic"):
+        nodes, loads, total = distribute_over_faces(pts, quads, force, profile)
+        assert total == pytest.approx(force) and nodes == list(range(6))
+    _, uni, _ = distribute_over_faces(pts, quads, force, "uniform")
+    assert uni[0, 2] == pytest.approx(-40 / 3) and uni[1, 2] == pytest.approx(-20.0)
+    _, lin, _ = distribute_over_faces(pts, quads, force, "linear")
+    assert abs(lin[2, 2]) > abs(lin[0, 2])
+    for bad in (
+        lambda: distribute_over_faces(pts, quads, force, "blob"),
+        lambda: distribute_over_faces(pts, [], force),
+        lambda: distribute_over_faces(pts, [[0, 1]], force),
+        lambda: distribute_over_faces(pts, [[0, 1, 1]], force),
+    ):
+        with pytest.raises(ValueError):
+            bad()
+    mesh = mio.Mesh(
+        pts, [("quad", np.array(quads))], cell_sets={"Face": [np.array([0, 1])]}
+    )
+    s = Session()
+    s.add(mesh, "plate")
+    rep = s.distribute_load("Face", force, "uniform")
+    assert rep["error"] < 1e-9 and rep["nodes"] == 6
