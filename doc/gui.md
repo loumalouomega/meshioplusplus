@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Path probe takes polyline vertices (`x y [z]` per line), a scalar point field and a sample count. Samples are evenly spaced in arc length; the value is the inverse-distance average of the four nearest nodes (the node value itself on a node), so it is a nodal estimate, not an element interpolation. The reported distance to the nearest node shows how far a sample is from real data. Export CSV writes `s,value,distance_to_node`.
+
 Window → Nodal recovery averages a scalar cell field over the cells that share each node and stores `<field>:nodal` and `<field>:jump` as point data in one undoable edit. The jump index is the spread of the contributing cells relative to the local scale; nodes above 0.5 are flagged, because averaging hides a real jump there (a material interface or a singular corner). Nodes used by no cell are NaN. Vector and tensor cell fields are not averaged.
 
 Window → Derived fields defines a point-data field from an expression over existing fields. Expressions allow arithmetic, `**` and the functions `sqrt abs exp log sin cos maximum minimum`; nothing else is evaluated. Definitions that would depend on themselves are refused. Any mesh edit marks the derived fields stale; Recompute writes them in dependency order as a single undoable edit, and skips only the fields that read one that failed.

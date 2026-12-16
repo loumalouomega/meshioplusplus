@@ -1,0 +1,64 @@
+"""Probing a point field along a path."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+
+def _mesh():
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1, 0], [1, 1, 0], [2, 1, 0.0]])
+    tri = np.array([[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4]])
+    m = mio.Mesh(pts, [("triangle", tri)])
+    m.point_data["x"] = pts[:, 0].copy()
+    m.point_data["vec"] = pts.copy()
+    return m
+
+
+def test_probe_hits_node_values_exactly():
+    s = Session()
+    s.add(_mesh(), "m")
+    r = s.probe_path([[0, 0, 0], [2, 0, 0]], "x", samples=3)
+    assert r["s"] == pytest.approx([0, 1, 2]) and r["length"] == pytest.approx(2)
+    assert r["value"] == pytest.approx([0, 1, 2])
+    assert r["distance"] == pytest.approx([0, 0, 0])
+    far = s.probe_path([[0, 0, 0], [0, 0, 5]], "x", samples=3)
+    assert far["distance"].max() == pytest.approx(5.0)
+    for args, exc in (
+        (([[0, 0, 0], [1, 0, 0]], "nope"), KeyError),
+        (([[0, 0, 0], [1, 0, 0]], "vec"), ValueError),
+        (([[0, 0, 0]], "x"), ValueError),
+        (([[0, 0, 0], [1, 0, 0]], "x", 1), ValueError),
+    ):
+        with pytest.raises(exc):
+            s.probe_path(*args)
+
+
+def test_dock(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = ProbeDock(win)
+    assert dock.probe() is None and "No scalar" in dock.status.text()
+    assert dock.export() is None and "Probe a path" in dock.status.text()
+    win.session.add(_mesh(), "m")
+    assert dock.refresh() == ["x"]
+    dock.vertices.setPlainText("0 0\n2 0")
+    r = dock.probe()
+    assert r["value"][-1] == pytest.approx(2.0) and "length 2" in dock.status.text()
+    dock.plot.grab()
+    assert dock.export() is None and "output file" in dock.status.text()
+    dock.path.setText(str(tmp_path / "p.csv"))
+    assert dock.export().read_text().splitlines()[0] == "s,value,distance_to_node"
+    dock.vertices.setPlainText("1 2 3 4")
+    assert dock.probe() is None and "Cannot probe" in dock.status.text()

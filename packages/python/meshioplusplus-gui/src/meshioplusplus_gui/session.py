@@ -2449,6 +2449,50 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- probing along a path (roadmap 21.28) ------------------------------------
+    def probe_path(
+        self, path_points, field: str, samples: int = 50, document: Optional[str] = None
+    ) -> dict:
+        """Sample a scalar point field along a polyline.
+
+        The value at a sample is the inverse-distance average of the four
+        nearest nodes (the node value itself when a sample lands on one);
+        ``distance`` is the gap to the nearest node, a measure of how far the
+        sample is from the mesh data."""
+        from .paths import Path
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.point_data:
+            raise KeyError(f"no point field {field!r}")
+        values = np.asarray(mesh.point_data[field], float)
+        if values.ndim != 1:
+            raise ValueError("only scalar point fields can be probed")
+        pts = np.asarray(mesh.points, float)
+        pts3 = np.zeros((len(pts), 3))
+        pts3[:, : pts.shape[1]] = pts
+        path = Path(np.asarray(path_points, float))
+        if samples < 2:
+            raise ValueError("at least two samples")
+        xs = path.resample(samples)
+        out, gap = np.empty(samples), np.empty(samples)
+        k = min(4, len(pts3))
+        for i, x in enumerate(xs):
+            d = np.linalg.norm(pts3 - x, axis=1)
+            near = np.argpartition(d, k - 1)[:k]
+            gap[i] = d[near].min()
+            if gap[i] < 1e-12:
+                out[i] = values[near[np.argmin(d[near])]]
+            else:
+                w = 1.0 / d[near]
+                out[i] = float((w * values[near]).sum() / w.sum())
+        return dict(
+            s=np.linspace(0.0, path.length, samples),
+            value=out,
+            distance=gap,
+            length=path.length,
+        )
+
     # -- recovered nodal fields (roadmap 21.27) ----------------------------------
     def recover_field(self, field: str, document: Optional[str] = None) -> dict:
         """Average a scalar cell field to the nodes.

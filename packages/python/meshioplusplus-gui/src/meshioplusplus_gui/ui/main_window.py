@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         from .curve_dock import CurveDock
         from .derived_field_dock import DerivedFieldDock
         from .recovery_dock import RecoveryDock
+        from .probe_dock import ProbeDock
         from .size_field_dock import SizeFieldDock
         from .study_dock import StudyDock
         from .solver_log_dock import SolverLogDock
@@ -411,6 +412,10 @@ class MainWindow(QMainWindow):
         self.recovery_dock = RecoveryDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.recovery_dock)
         self.recovery_dock.hide()
+
+        self.probe_dock = ProbeDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.probe_dock)
+        self.probe_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -1010,6 +1015,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("path probe", self.probe_dock),
             ("nodal recovery", self.recovery_dock),
             ("derived fields", self.derived_field_dock),
             ("study", self.study_dock),
