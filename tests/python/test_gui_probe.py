@@ -366,3 +366,70 @@ def test_interval_highlight_follows_the_chart(qtbot):
     dock.interval_from.setValue(2.5)
     dock.interval_to.setValue(2.5)
     assert dock.highlight_interval() is None and "empty" in dock.status.text()
+
+
+class _Moving:
+    """A triangle whose nodes translate by (i, 0, 0) at step i; f = node x."""
+
+    times = [0.0, 1.0, 2.0]
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, i):
+        pts = self.base.points + np.array([float(i), 0, 0])
+        m = mio.Mesh(pts, self.base.cells)
+        m.point_data["f"] = np.array([0.0, 3.0, 6.0]) * (1 + i)
+        m.point_data["u"] = np.tile([float(i), 0.0, 0.0], (3, 1))
+        return self.times[i], m
+
+
+def test_element_probe_keeps_its_barycentric_place():
+    from meshioplusplus_gui.paths import locate_in_simplices
+
+    pts = np.array([[0, 0, 0], [3, 0, 0], [0, 3, 0.0]])
+    tri = np.array([[0, 1, 2]])
+    owner, bary = locate_in_simplices(pts, tri, [1, 1, 0])
+    assert owner == 0 and bary.tolist() == pytest.approx([1 / 3, 1 / 3, 1 / 3])
+    assert locate_in_simplices(pts, tri, [3, 3, 0]) is None
+    assert locate_in_simplices(pts, tri, [1, 1, 1]) is None
+    tet = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1.0]])
+    o, b = locate_in_simplices(tet, np.array([[0, 1, 2, 3]]), [0.25, 0.25, 0.25])
+    assert b.tolist() == pytest.approx([0.25] * 4)
+    with pytest.raises(ValueError):
+        locate_in_simplices(pts, np.array([[0, 1]]), [0, 0, 0])
+    s = Session()
+    doc = s.add(mio.Mesh(pts, [("triangle", tri)]), "m")
+    doc.series = _Moving(doc.mesh)
+    doc.mesh = doc.series[0][1]
+    res = s.probe_over_time([1, 1, 0], "f", "element", displacement="u")
+    # The field scales by (1 + i) and the point's weights are 1/3 each:
+    # value = (1 + i) * (0 + 3 + 6) / 3.
+    assert res["value"].tolist() == pytest.approx([3.0, 6.0, 9.0])
+    assert res["reference"][2].tolist() == pytest.approx([1, 1, 0])
+    # At step 2 the nodes sit 2 to the right, plus the displacement field's 2.
+    assert res["current"][2].tolist() == pytest.approx([5, 1, 0])
+    with pytest.raises(ValueError):
+        s.probe_over_time([9, 9, 0], "f", "element")
+
+
+def test_dock_element_probe(qtbot):
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array([[0, 0, 0], [3, 0, 0], [0, 3, 0.0]])
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    doc = win.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "m")
+    doc.series = _Moving(doc.mesh)
+    doc.mesh = doc.series[0][1]
+    dock = ProbeDock(win)
+    dock.history_point.setText("1 1 0")
+    dock.history_mode.setCurrentText("element")
+    res = dock.probe_history()
+    assert res["value"].tolist() == pytest.approx([3.0, 6.0, 9.0])
+    assert "in element 0" in dock.status.text()

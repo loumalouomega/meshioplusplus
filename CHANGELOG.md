@@ -15,6 +15,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Path probe highlights an arc-length interval of the path in the viewport and summarises the values inside it.
 - GUI: Window → Path probe samples by count, by spacing or per segment, can sample every vertex exactly and flags the samples that sit on a corner (`paths.sample_positions`).
 - GUI: Window → Path probe probes an array of gauges at lateral offsets (`Session.probe_gauges`) and projects a vector field onto the path tangent or normal with a documented sign convention (`Session.probe_path_vector`).
+- GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
 - GUI: Window → Boundary layer measures the achieved first-layer height on named walls of a generated volume mesh (`boundary_layers.measure_first_height`).

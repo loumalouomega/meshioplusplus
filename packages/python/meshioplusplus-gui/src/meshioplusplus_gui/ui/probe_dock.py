@@ -110,7 +110,7 @@ class ProbeDock(QDockWidget):
         self.history_point.setAccessibleName("History point")
         layout.addWidget(self.history_point)
         self.history_mode = QComboBox()
-        self.history_mode.addItems(("spatial", "material"))
+        self.history_mode.addItems(("spatial", "material", "element"))
         self.history_mode.setAccessibleName("History probe kind")
         layout.addWidget(self.history_mode)
         self.history_button = QPushButton("Probe through the time steps")
@@ -371,7 +371,12 @@ class ProbeDock(QDockWidget):
         lo = float(res["value"].min())
         self.plot.curves = [(res["time"], res["value"] - lo, Qt.darkGreen)]
         self.plot.update()
-        where = "" if res["node"] is None else f" at node {res['node']}"
+        if res["node"] is None:
+            where = ""
+        elif isinstance(res["node"], tuple):
+            where = f" in element {res['node'][0]}"
+        else:
+            where = f" at node {res['node']}"
         self.status.setText(
             f"{name}{where}: {res['value'][0]:.6g} at t={res['time'][0]:.6g} to "
             f"{res['value'][-1]:.6g} at t={res['time'][-1]:.6g}; "

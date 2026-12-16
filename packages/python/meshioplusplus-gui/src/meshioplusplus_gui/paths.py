@@ -169,3 +169,43 @@ def sample_positions(path, mode="samples", value=50, keep_corners=False):
     s = np.unique(np.round(s, 12))
     corner = np.isin(s, np.round(path.s, 12))
     return s, corner
+
+
+def locate_in_simplices(points, cells, x, tolerance=1e-9):
+    """The simplex (triangle or tetrahedron) of ``cells`` containing ``x`` and
+    the barycentric coordinates of ``x`` in it, or ``None``.
+
+    ``points`` is ``(n, 3)`` and ``cells`` ``(m, 3)`` or ``(m, 4)`` node
+    indices. A point on a shared face belongs to the first cell found; a point
+    in no cell (outside the mesh, or off the plane of a triangle by more than
+    ``tolerance`` of the cell size) gives ``None``."""
+    p = np.asarray(points, float)
+    c = np.asarray(cells, int)
+    x = np.asarray(x, float)
+    k = c.shape[1]
+    if k not in (3, 4):
+        raise ValueError("only triangles and tetrahedra are supported")
+    corners = p[c]  # (m, k, 3)
+    origin = corners[:, 0]
+    edges = (corners[:, 1:] - origin[:, None, :]).transpose(0, 2, 1)  # (m, 3, k-1)
+    rhs = x - origin
+    if k == 4:
+        det = np.linalg.det(edges)
+        ok = np.abs(det) > 1e-300
+        weights = np.full((len(c), 3), np.nan)
+        weights[ok] = np.linalg.solve(edges[ok], rhs[ok][..., None])[..., 0]
+    else:
+        weights = np.full((len(c), 2), np.nan)
+        for i in range(len(c)):
+            sol, *_ = np.linalg.lstsq(edges[i], rhs[i], rcond=None)
+            resid = np.linalg.norm(edges[i] @ sol - rhs[i])
+            size = np.linalg.norm(edges[i], axis=0).max()
+            if resid <= tolerance * max(size, 1e-300) + 1e-12:
+                weights[i] = sol
+    bary = np.column_stack([1.0 - weights.sum(axis=1), weights])
+    inside = np.all(bary >= -tolerance, axis=1) & ~np.isnan(bary).any(axis=1)
+    hits = np.flatnonzero(inside)
+    if not len(hits):
+        return None
+    i = int(hits[0])
+    return i, bary[i]

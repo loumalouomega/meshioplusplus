@@ -2980,7 +2980,10 @@ class Session:
         ``mode="spatial"`` reads the field at the fixed position ``point`` at
         every step. ``mode="material"`` locks on the node nearest to ``point``
         in the first step and reads that node on, so the probe moves with the
-        material; ``displacement`` (a vector point field) then gives its
+        material; ``mode="element"`` finds the triangle or tetrahedron holding
+        ``point`` in the first step and keeps its barycentric coordinates, so
+        the probe stays at the same place of the same element (``node`` then
+        holds ``(element, barycentric)``); ``displacement`` (a vector point field) then gives its
         current position beside the reference one. Returns ``time``, ``value``,
         ``reference`` and ``current`` positions (one row per step) and the
         ``node`` for a material probe. Steps with a different node count are an
@@ -2988,11 +2991,12 @@ class Session:
         doc = self._require(document)
         if doc.series is None:
             raise RuntimeError(f"{doc.name!r} is not a series")
-        if mode not in ("spatial", "material"):
-            raise ValueError("mode is 'spatial' or 'material'")
+        if mode not in ("spatial", "material", "element"):
+            raise ValueError("mode is 'spatial', 'material' or 'element'")
         x = np.asarray(point, float)
         times, values, reference, current = [], [], [], []
         node = None
+        first_pos = None
         for i in range(len(doc.series)):
             t, mesh = doc.series[i]
             if field not in mesh.point_data:
@@ -3003,7 +3007,48 @@ class Session:
             pts = np.asarray(mesh.points, float)
             pts3 = np.zeros((len(pts), 3))
             pts3[:, : pts.shape[1]] = pts
-            if mode == "spatial":
+            if mode == "element":
+                from .paths import locate_in_simplices
+
+                if node is None:
+                    node = ()
+                    tri = [
+                        np.asarray(b.data)
+                        for b in mesh.cells
+                        if b.type in ("triangle", "tetra")
+                    ]
+                    if not tri or len({t.shape[1] for t in tri}) != 1:
+                        raise ValueError("element probes need triangles or tetrahedra")
+                    allcells = np.vstack(tri)
+                    found = locate_in_simplices(pts3, allcells, x)
+                    if found is None:
+                        raise ValueError("the point is outside every element")
+                    owner, bary = found
+                    node = (owner, bary)
+                    first = len(pts3)
+                elif len(pts3) != first:
+                    raise ValueError("the steps must share their nodes")
+                owner, bary = node
+                tri = np.vstack(
+                    [
+                        np.asarray(b.data)
+                        for b in mesh.cells
+                        if b.type in ("triangle", "tetra")
+                    ]
+                )
+                corners = tri[owner]
+                v = float(bary @ val[corners])
+                at = bary @ pts3[corners]
+                if i == 0:
+                    first_pos = at
+                ref = first_pos
+                cur = at
+                if displacement is not None:
+                    disp = np.asarray(mesh.point_data[displacement], float)
+                    d3 = np.zeros((len(disp), 3))
+                    d3[:, : disp.shape[1]] = disp
+                    cur = at + bary @ d3[corners]
+            elif mode == "spatial":
                 d = np.linalg.norm(pts3 - x, axis=1)
                 k = min(4, len(pts3))
                 near = np.argpartition(d, k - 1)[:k]
