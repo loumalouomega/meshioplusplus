@@ -269,3 +269,68 @@ def circle_through(a, b, c, n=32, full=False):
     t = np.linspace(0.0, sweep, int(n))
     pts = centre + radius * (np.cos(t)[:, None] * u + np.sin(t)[:, None] * w)
     return pts, centre, radius
+
+
+def chain_segments(segments, tol=1e-9):
+    """Join 3-D ``(n, 2, 3)`` segments end to end into polylines.
+
+    A chain that returns to its start is closed (its last point repeats the
+    first). Returns the polylines longest first, each an ``(m, 3)`` array."""
+    segs = np.asarray(segments, float).reshape(-1, 2, 3)
+
+    def key(p):
+        return tuple(np.round(p / tol).astype(np.int64))
+
+    ends = {}
+    for i, (a, b) in enumerate(segs):
+        ends.setdefault(key(a), []).append((i, 0))
+        ends.setdefault(key(b), []).append((i, 1))
+    used, out = set(), []
+
+    def extend(chain, backward=False):
+        while True:
+            here = key(chain[0] if backward else chain[-1])
+            nxt = next(((j, e) for j, e in ends.get(here, ()) if j not in used), None)
+            if nxt is None:
+                return
+            j, e = nxt
+            used.add(j)
+            point = segs[j][1 - e]
+            if backward:
+                chain.insert(0, point)
+            else:
+                chain.append(point)
+
+    for i in range(len(segs)):
+        if i in used:
+            continue
+        used.add(i)
+        chain = [segs[i][0], segs[i][1]]
+        extend(chain)
+        extend(chain, backward=True)
+        out.append(np.array(chain))
+    out.sort(key=lambda c: -float(np.linalg.norm(np.diff(c, axis=0), axis=1).sum()))
+    return out
+
+
+def plane_cut_paths(points, cells, origin, normal, tol=1e-12):
+    """Polylines where the plane through ``origin`` with ``normal`` cuts the
+    surface ``cells`` (rings of node indices), in 3-D, longest first."""
+    from .section_drawing import section_edges
+
+    p = np.asarray(points, float)
+    if p.shape[1] < 3:
+        p = np.hstack([p, np.zeros((len(p), 3 - p.shape[1]))])
+    segs = []
+    for ring in cells:
+        ring = [int(i) for i in ring]
+        edges = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+        hits = []
+        for _, x in section_edges(p, edges, origin, normal, tol):
+            if not any(np.linalg.norm(x - h) <= 1e-9 for h in hits):
+                hits.append(x)
+        if len(hits) == 2:
+            segs.append(hits)
+    if not segs:
+        return []
+    return chain_segments(np.array(segs))

@@ -76,6 +76,12 @@ class ProbeDock(QDockWidget):
         self.probe_button.clicked.connect(self.probe)
         self.pick_button = QPushButton("Append the last picked point")
         self.pick_button.clicked.connect(self.append_picked)
+        self.cut_origin = QLineEdit("0 0 0")
+        self.cut_origin.setAccessibleName("Cut plane origin")
+        self.cut_normal = QLineEdit("0 0 1")
+        self.cut_normal.setAccessibleName("Cut plane normal")
+        self.cut_button = QPushButton("Take the path from the plane cut of the surface")
+        self.cut_button.clicked.connect(self.path_from_cut)
         self.circle_button = QPushButton(
             "Replace the vertices by a circle through the first three"
         )
@@ -85,6 +91,9 @@ class ProbeDock(QDockWidget):
         self.show_button.clicked.connect(self.show_path)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.pick_button)
+        layout.addWidget(self.cut_origin)
+        layout.addWidget(self.cut_normal)
+        layout.addWidget(self.cut_button)
         layout.addWidget(self.circle_full)
         layout.addWidget(self.circle_button)
         layout.addWidget(self.show_button)
@@ -188,6 +197,46 @@ class ProbeDock(QDockWidget):
         self.vertices.setPlainText(f"{text}\n{row}" if text else row)
         self.status.setText(f"Added vertex {row}")
         return list(pos)
+
+    def path_from_cut(self, rank=0):
+        """Load the vertices from the ``rank``-th longest line in which the
+        plane cuts the active document's surface cells."""
+        from ..paths import plane_cut_paths
+
+        try:
+
+            def vec(text):
+                w = [float(x) for x in text.replace(",", " ").split()]
+                if len(w) != 3:
+                    raise ValueError("the plane needs three numbers per vector")
+                return w
+
+            mesh = self.window.session._require(None).mesh
+            rings = [
+                r for b in mesh.cells if b.dim == 2 for r in np.asarray(b.data).tolist()
+            ]
+            lines = plane_cut_paths(
+                mesh.points,
+                rings,
+                vec(self.cut_origin.text()),
+                vec(self.cut_normal.text()),
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot cut: {exc}")
+            return None
+        if not lines or rank >= len(lines):
+            self.status.setText("The plane does not cut the surface")
+            return None
+        line = lines[rank]
+        self.vertices.setPlainText(
+            "\n".join(" ".join(f"{float(c):.9g}" for c in p) for p in line)
+        )
+        closed = bool(np.allclose(line[0], line[-1]))
+        self.status.setText(
+            f"Path of {len(line)} vertices from the cut "
+            f"({len(lines)} line(s) found, {'closed' if closed else 'open'})"
+        )
+        return line
 
     def fit_circle(self):
         """Replace the vertex list by points on the circle through its first

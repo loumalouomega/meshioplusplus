@@ -515,3 +515,48 @@ def test_dock_angle_sampling(qtbot):
     assert len(res["s"]) == 5
     dock.centre.setText("1")
     assert dock.probe() is None and "angle centre" in dock.status.text()
+
+
+def _box_surface():
+    pts = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1)], float)
+    quads = np.array(
+        [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ]
+    )
+    return mio.Mesh(pts, [("quad", quads)])
+
+
+def test_path_from_a_plane_cut(qtbot):
+    from meshioplusplus_gui.paths import chain_segments, plane_cut_paths
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    chain = chain_segments(
+        [[[0, 0, 0], [1, 0, 0]], [[2, 0, 0], [1, 0, 0]], [[5, 5, 5], [6, 5, 5]]]
+    )
+    assert [len(c) for c in chain] == [3, 2]
+    assert chain[0][:, 0].tolist() in ([0, 1, 2], [2, 1, 0])
+    box = _box_surface()
+    rings = box.cells[0].data.tolist()
+    cut = plane_cut_paths(box.points, rings, [0, 0, 0.5], [0, 0, 1])
+    assert len(cut) == 1 and np.allclose(cut[0][0], cut[0][-1])
+    assert cut[0][:, 2] == pytest.approx(0.5) and len(cut[0]) == 5
+    assert plane_cut_paths(box.points, rings, [0, 0, 5], [0, 0, 1]) == []
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(box, "box")
+    dock = ProbeDock(win)
+    line = dock.path_from_cut()
+    assert len(line) == 5 and "closed" in dock.status.text()
+    assert len(dock._vertices()) == 5
+    dock.cut_origin.setText("0 0 9")
+    assert dock.path_from_cut() is None and "does not cut" in dock.status.text()
+    dock.cut_normal.setText("1 0")
+    assert dock.path_from_cut() is None and "Cannot cut" in dock.status.text()
