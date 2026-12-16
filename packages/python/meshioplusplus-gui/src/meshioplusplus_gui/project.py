@@ -457,11 +457,34 @@ def save_project(
         else manifest_path
     )
     atomic_write_text(out_path, text)
+    write_thumbnail(session, out_path)
     if not autosave:
         session.project_path = str(root)
         if _record:
             record_recent_project(root, title=manifest["title"])
     return manifest
+
+
+def thumbnail_path(manifest_path: str | Path) -> Path:
+    """Where the thumbnail of a manifest or autosave file is kept: the same
+    name with ``.thumb.png`` in place of ``.json``."""
+    p = Path(manifest_path)
+    return p.with_name(p.stem + ".thumb.png")
+
+
+def write_thumbnail(session, manifest_path: str | Path) -> bool:
+    """Save the window's current view beside a manifest so recovery and the
+    start page can show it. Best effort: without a window (no screenshot
+    provider) or when the capture fails, nothing is written and False is
+    returned; saving a project never fails because of it."""
+    if getattr(session, "screenshot_provider", None) is None:
+        return False
+    target = thumbnail_path(manifest_path)
+    try:
+        session.screenshot(str(target))
+    except (RuntimeError, OSError, ValueError):
+        return False
+    return target.is_file()
 
 
 def _check_asset(

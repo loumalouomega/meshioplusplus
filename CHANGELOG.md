@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: Saving a project or autosave from the window keeps a thumbnail of the view beside the manifest, and Window → Project recovery shows the thumbnails of the last save and the autosave.
 - GUI: Window → Beam section can take the shell patch's seed cell from the face nearest the last click in the viewport.
 - GUI: Window → Connectors plots connector motion over an opened result series (against its times) when no fields are named.
 - GUI: Window → Extensions can run the compatibility kit on the selected extension and the background-cancellation check.

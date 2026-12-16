@@ -292,3 +292,64 @@ def test_start_page_flags_projects_with_a_newer_autosave(tmp_path, monkeypatch, 
     assert "a.mioproj.json" in page.recovery_note.text()
     assert "[newer autosave]" in page.recent_list.item(0).text()
     assert "[newer autosave]" not in page.recent_list.item(1).text()
+
+
+def test_thumbnails_are_written_beside_manifests_and_shown_by_the_recovery_dock(
+    tmp_path,
+):
+    import json
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+
+    QApplication.instance() or QApplication([])
+    man = tmp_path / "p.mioproj.json"
+    assert pj.thumbnail_path(man).name == "p.mioproj.thumb.png"
+
+    class Quiet:
+        screenshot_provider = None
+
+    assert pj.write_thumbnail(Quiet(), man) is False
+
+    class Shot:
+        screenshot_provider = object()
+
+        def __init__(self, fail=False):
+            self.fail = fail
+
+        def screenshot(self, path, **kw):
+            if self.fail:
+                raise RuntimeError("not shown")
+            img = QImage(40, 30, QImage.Format_RGB32)
+            img.fill(QColor("red"))
+            img.save(path)
+
+    assert pj.write_thumbnail(Shot(True), man) is False
+    assert pj.write_thumbnail(Shot(), man) is True
+    man.write_text(json.dumps(dict(saved_at="a", documents=[])))
+    host = QMainWindow()
+    dock = ProjectRecoveryDock(host)
+    dock.window = type(
+        "W",
+        (),
+        {
+            "session": type(
+                "S",
+                (),
+                {
+                    "compare_recovery": staticmethod(
+                        lambda p: dict(has_autosave=False, saved_at="a")
+                    )
+                },
+            )()
+        },
+    )()
+    dock.path.setText(str(man))
+    dock.compare()
+    assert dock._show_thumbnails() == ["Last save"]
+    assert dock.auto_thumb.pixmap().isNull()

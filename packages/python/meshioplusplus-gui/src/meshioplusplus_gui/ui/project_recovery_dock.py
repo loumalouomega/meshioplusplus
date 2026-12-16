@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QDockWidget,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
@@ -57,6 +61,14 @@ class ProjectRecoveryDock(QDockWidget):
         self.open_auto = QPushButton("Open the autosave")
         self.open_auto.clicked.connect(lambda: self.open(True))
         row.addWidget(self.open_auto)
+        thumbs = QHBoxLayout()
+        layout.addLayout(thumbs)
+        self.saved_thumb = QLabel("")
+        self.saved_thumb.setAccessibleName("Last save thumbnail")
+        self.auto_thumb = QLabel("")
+        self.auto_thumb.setAccessibleName("Autosave thumbnail")
+        thumbs.addWidget(self.saved_thumb)
+        thumbs.addWidget(self.auto_thumb)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setAccessibleName("Recovery report")
@@ -70,7 +82,30 @@ class ProjectRecoveryDock(QDockWidget):
             self.report.setPlainText(f"Cannot compare: {exc}")
             return None
         self.report.setPlainText(describe(self.comparison))
+        self._show_thumbnails()
         return self.comparison
+
+    def _show_thumbnails(self):
+        """Show the thumbnails kept beside the save and the autosave (empty
+        when none was written, as for a project saved without a window)."""
+        from ..project import AUTOSAVE_SUFFIX, thumbnail_path
+
+        manifest = Path(self.path.text())
+        auto = manifest.with_name(manifest.stem + AUTOSAVE_SUFFIX)
+        shown = []
+        for label, source, caption in (
+            (self.saved_thumb, manifest, "Last save"),
+            (self.auto_thumb, auto, "Autosave"),
+        ):
+            pix = QPixmap(str(thumbnail_path(source)))
+            if pix.isNull():
+                label.clear()
+                label.setToolTip(f"{caption}: no thumbnail")
+            else:
+                label.setPixmap(pix.scaledToWidth(160))
+                label.setToolTip(caption)
+                shown.append(caption)
+        return shown
 
     def open(self, use_autosave):
         try:
