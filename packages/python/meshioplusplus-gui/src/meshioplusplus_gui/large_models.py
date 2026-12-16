@@ -225,3 +225,81 @@ def peak_memory_mib():
         return None
     # Linux reports kibibytes, macOS bytes.
     return peak / (1024 * 1024 if sys.platform == "darwin" else 1024)
+
+
+class BackgroundLoader:
+    """Read several files on one worker thread while the interface stays
+    usable: finished files are handed over one at a time, in request order,
+    so the first can be shown while the others are still being read.
+
+    ``reader(path)`` returns the mesh (default :func:`meshioplusplus.read`).
+    :meth:`poll` returns what finished since the last call as
+    ``(path, mesh, error)`` tuples; :meth:`cancel` stops the files not yet
+    started and drops the result of a read still in flight, so nothing from a
+    cancelled batch ever arrives. A new :meth:`start` cancels the old batch."""
+
+    def __init__(self, reader=None):
+        import threading
+
+        self._reader = reader
+        self._lock = threading.Lock()
+        self._done = []
+        self._generation = 0
+        self.total = 0
+        self.finished = 0
+        self._thread = None
+
+    def start(self, paths):
+        import threading
+
+        paths = list(paths)
+        with self._lock:
+            self._generation += 1
+            generation = self._generation
+            self._done = []
+            self.total, self.finished = len(paths), 0
+        self._thread = threading.Thread(
+            target=self._run, args=(generation, paths), daemon=True
+        )
+        self._thread.start()
+        return generation
+
+    def _run(self, generation, paths):
+        reader = self._reader
+        if reader is None:
+            import meshioplusplus as mio
+
+            reader = mio.read
+        for path in paths:
+            with self._lock:
+                if generation != self._generation:
+                    return
+            try:
+                mesh, error = reader(path), None
+            except Exception as exc:
+                mesh, error = None, str(exc)
+            with self._lock:
+                if generation != self._generation:
+                    return
+                self._done.append((path, mesh, error))
+                self.finished += 1
+
+    def poll(self):
+        with self._lock:
+            out, self._done = self._done, []
+        return out
+
+    def cancel(self):
+        with self._lock:
+            self._generation += 1
+            self._done = []
+            self.total = self.finished = 0
+
+    def wait(self, timeout=None):
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    @property
+    def busy(self):
+        with self._lock:
+            return self.finished < self.total

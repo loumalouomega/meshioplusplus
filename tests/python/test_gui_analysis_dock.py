@@ -400,3 +400,70 @@ def test_baseline_record_and_compare(qtbot, tmp_path):
     dock.baseline_path.setText(str(tmp_path / "missing.json"))
     assert dock.compare_baseline() is None
     assert "Cannot read" in dock.badge_out.text()
+
+
+def test_background_loader_orders_and_cancels():
+    import threading
+
+    from meshioplusplus_gui.large_models import BackgroundLoader
+
+    gate = threading.Event()
+
+    def reader(path):
+        if path == "slow":
+            gate.wait(5)
+        if path == "bad":
+            raise OSError("unreadable")
+        return path.upper()
+
+    loader = BackgroundLoader(reader)
+    loader.start(["a", "bad", "slow", "b"])
+    for _ in range(200):
+        if loader.finished >= 2:
+            break
+        threading.Event().wait(0.01)
+    got = loader.poll()
+    assert [g[0] for g in got] == ["a", "bad"]  # first files arrive while slow reads
+    assert got[0][1] == "A" and "unreadable" in got[1][2]
+    assert loader.busy
+    loader.cancel()
+    gate.set()
+    loader.wait(2)
+    assert loader.poll() == [] and not loader.busy  # nothing from the old batch
+    loader.start(["x"])
+    loader.wait(2)
+    assert loader.poll() == [("x", "X", None)]
+
+
+def test_dock_loads_in_the_background(qtbot):
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    from meshioplusplus_gui.large_models import BackgroundLoader
+    from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
+    import numpy as np
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    mesh = mio.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+        [("triangle", np.array([[0, 1, 2]]))],
+    )
+    dock.loader = BackgroundLoader(lambda p: mesh)
+    assert (
+        dock.load_in_background() is None and "List the files" in dock.load_out.text()
+    )
+    dock.load_paths.setText("one.vtu, two.vtu")
+    assert dock.load_in_background() == 2
+    dock.loader.wait(2)
+    opened, errors = dock.collect_loaded()
+    assert opened == ["one", "two"] and not errors
+    assert {"one", "two"} <= set(win.session.documents) and "Loaded 2/2" in (
+        dock.load_out.text()
+    )
+    dock.cancel_loading()
+    assert "cancelled" in dock.load_out.text()

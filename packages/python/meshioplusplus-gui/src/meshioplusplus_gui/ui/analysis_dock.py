@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -381,6 +381,22 @@ class AnalysisDock(QDockWidget):
         self.proxy_button = QPushButton("Show the proxy in the viewport")
         self.proxy_button.clicked.connect(self.apply_proxy)
         layout.addWidget(self.proxy_button)
+        self.load_paths = QLineEdit()
+        self.load_paths.setAccessibleName("Files to load")
+        self.load_paths.setPlaceholderText("a.vtu, b.vtu, c.vtu")
+        layout.addWidget(self.load_paths)
+        self.load_button = QPushButton("Load the files in the background")
+        self.load_button.clicked.connect(self.load_in_background)
+        layout.addWidget(self.load_button)
+        self.cancel_load_button = QPushButton("Cancel the loading")
+        self.cancel_load_button.clicked.connect(self.cancel_loading)
+        layout.addWidget(self.cancel_load_button)
+        self.load_out = _label()
+        layout.addWidget(self.load_out)
+        self.loader = large_models.BackgroundLoader()
+        self._load_timer = QTimer(self)
+        self._load_timer.setInterval(300)
+        self._load_timer.timeout.connect(self.collect_loaded)
         self.bench_button = QPushButton("Benchmark the active document")
         self.bench_button.clicked.connect(self.benchmark)
         layout.addWidget(self.bench_button)
@@ -550,6 +566,45 @@ class AnalysisDock(QDockWidget):
             + ("" if res["same_machine"] else "; recorded on a different machine")
         )
         return res
+
+    def load_in_background(self):
+        """Read the listed files on a worker thread; each one that finishes
+        opens as a document while the rest are still being read."""
+        paths = [p.strip() for p in self.load_paths.text().split(",") if p.strip()]
+        if not paths:
+            self.load_out.setText("List the files to load, separated by commas")
+            return None
+        self.loader.start(paths)
+        self._load_timer.start()
+        self.load_out.setText(f"Reading {len(paths)} file(s) in the background")
+        return len(paths)
+
+    def collect_loaded(self):
+        """Open what the worker has finished; runs on a timer."""
+        from pathlib import Path
+
+        opened, errors = [], []
+        for path, mesh, error in self.loader.poll():
+            if error is not None:
+                errors.append(f"{Path(path).name}: {error}")
+                continue
+            self.window.session.add(mesh, Path(path).stem, source=str(path))
+            opened.append(Path(path).stem)
+        if not self.loader.busy:
+            self._load_timer.stop()
+        done = f"{self.loader.finished}/{self.loader.total}"
+        text = f"Loaded {done}"
+        if opened:
+            text += ": opened " + ", ".join(opened)
+        if errors:
+            text += "; failed " + "; ".join(errors)
+        self.load_out.setText(text)
+        return opened, errors
+
+    def cancel_loading(self):
+        self.loader.cancel()
+        self._load_timer.stop()
+        self.load_out.setText("Loading cancelled")
 
     def benchmark(self, repeats=3):
         """Time the proxy build and the bounds of the active document."""
