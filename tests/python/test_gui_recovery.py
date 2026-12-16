@@ -136,3 +136,91 @@ def test_dock_colours_the_model_by_the_jump_index(qtbot):
     assert view.color_by == "point:s:jump" and tuple(view.range) == (0.0, 1.0)
     assert "from 0 (smooth) to 1" in dock.status.text()
     assert dock.show_jump() == "s:jump"  # already averaged: no second edit
+
+
+_DAT = """
+ displacements (vx,vy,vz) for set NALL and time  0.1000000E+01
+
+         1  1.0E+00  0.0E+00  0.0E+00
+
+ stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.1000000E+01
+
+         1   1  1.000000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         1   2  1.200000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         2   1  2.000000E+02  1.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         2   2  2.200000E+02  1.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+
+ stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set EALL and time  0.2000000E+01
+
+         1   1  3.000000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         1   2  3.200000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         2   1  4.000000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+         2   2  4.200000E+02  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00  0.000000E+00
+
+ total force (fx,fy,fz) for set EALL and time  0.2000000E+01
+
+            1.0E+00  2.0E+00  3.0E+00
+"""
+
+
+def test_calculix_dat_tables_parse_and_arrange_by_cell():
+    from meshioplusplus_gui.solver_samples import parse_calculix_dat, to_cell_field
+
+    tables = parse_calculix_dat(_DAT)
+    assert [(t["name"], t["time"]) for t in tables] == [
+        ("stresses", 1.0),
+        ("stresses", 2.0),
+    ]
+    assert tables[0]["columns"][:2] == ["sxx", "syy"]
+    field = to_cell_field(tables[0], 3)  # a third cell the table never mentions
+    assert field.shape == (3, 2, 6) and field[1, 1, 0] == 220.0
+    assert np.isnan(field[2]).all()
+    swapped = to_cell_field(tables[0], 2, element_ids=[2, 1])
+    assert swapped[0, 0, 0] == 200.0
+    with pytest.raises(ValueError, match="does not match any cell"):
+        to_cell_field(tables[0], 1)
+    with pytest.raises(ValueError, match="expected 8"):
+        parse_calculix_dat(
+            " stresses (elem, integ.pnt.,sxx,syy,szz,sxy,sxz,syz) for set E and time 1\n 1 1 5 6\n"
+        )
+    with pytest.raises(ValueError, match="no rows"):
+        parse_calculix_dat(" stresses (elem, integ.pnt.,sxx) for set E and time 1\n\n")
+
+
+def test_session_and_dock_read_solver_integration_points(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.recovery_dock import RecoveryDock
+    from PySide6.QtWidgets import QMainWindow
+
+    dat = tmp_path / "run.dat"
+    dat.write_text(_DAT)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("triangle", np.array([[0, 1, 2]])), ("triangle", np.array([[1, 3, 2]]))],
+    )
+    s = Session()
+    s.add(mesh, "m")
+    rep = s.load_solver_samples(str(dat), time=1.0)
+    assert rep["field"] == "stresses@1" and rep["cells"] == 2 and rep["samples"] == 2
+    assert s.integration_samples("stresses@1", 1)["mean"][0] == pytest.approx(210.0)
+    s.undo()
+    assert "stresses@1" not in s.documents["m"].mesh.cell_data
+    last = s.load_solver_samples(str(dat))
+    assert last["field"] == "stresses@2"
+    with pytest.raises(ValueError, match="at time 5"):
+        s.load_solver_samples(str(dat), time=5.0)
+    with pytest.raises(ValueError, match="no 'strains' table"):
+        s.load_solver_samples(str(dat), "strains")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mesh, "m")
+    dock = RecoveryDock(win)
+    assert dock.read_dat() is None and "Name the .dat" in dock.status.text()
+    dock.dat_path.setText(str(tmp_path / "missing.dat"))
+    assert dock.read_dat() is None and "Cannot read" in dock.status.text()
+    dock.dat_path.setText(str(dat))
+    assert dock.read_dat()["field"] == "stresses@2"
+    assert dock.sample_field.currentText() == "stresses@2"
+    dock.sample_cell.setValue(0)
+    assert dock.inspect_samples()["mean"][0] == pytest.approx(310.0)

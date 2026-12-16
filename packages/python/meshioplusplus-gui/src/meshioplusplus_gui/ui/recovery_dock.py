@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -39,6 +40,13 @@ class RecoveryDock(QDockWidget):
         layout.addWidget(self.recover_button)
         layout.addWidget(self.show_button)
         layout.addWidget(self.select_button)
+        self.dat_path = QLineEdit()
+        self.dat_path.setAccessibleName("Solver results file")
+        self.dat_path.setPlaceholderText("CalculiX .dat file with *EL PRINT stresses")
+        layout.addWidget(self.dat_path)
+        self.dat_button = QPushButton("Read the integration-point stresses")
+        self.dat_button.clicked.connect(self.read_dat)
+        layout.addWidget(self.dat_button)
         self.sample_field = QComboBox()
         self.sample_field.setAccessibleName("Integration-point field")
         layout.addWidget(self.sample_field)
@@ -138,6 +146,28 @@ class RecoveryDock(QDockWidget):
         self.window.session.select_cells(cells)
         self.status.setText(f"Selected {len(cells)} cell(s) around flagged nodes")
         return cells
+
+    def read_dat(self):
+        """Read the stress table of a CalculiX ``.dat`` file as a cell field of
+        integration-point samples and select it in the inspector."""
+        path = self.dat_path.text().strip()
+        if not path:
+            self.status.setText("Name the .dat file to read")
+            return None
+        try:
+            rep = self.window.session.load_solver_samples(path)
+        except (OSError, ValueError, KeyError) as exc:
+            self.status.setText(f"Cannot read the results: {exc}")
+            return None
+        self.refresh()
+        index = self.sample_field.findText(rep["field"])
+        if index >= 0:
+            self.sample_field.setCurrentIndex(index)
+        self.status.setText(
+            f"Read {rep['field']}: {rep['cells']} cell(s) with {rep['samples']} "
+            f"integration point(s), {len(rep['columns'])} component(s)"
+        )
+        return rep
 
     def inspect_samples(self):
         """List the raw samples of one cell, with their mean and spread."""

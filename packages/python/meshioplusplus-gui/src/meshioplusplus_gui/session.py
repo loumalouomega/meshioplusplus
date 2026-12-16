@@ -1859,6 +1859,56 @@ class Session:
         self._replace(doc, out, label="reverse shell normals")
         return dict(cells=cells, count=len(cells))
 
+    def load_solver_samples(
+        self,
+        path: str,
+        quantity: str = "stresses",
+        time: Optional[float] = None,
+        element_ids=None,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Store a table of integration-point results from a CalculiX ``.dat``
+        file as the cell field ``<quantity>@<time>`` of shape (cells, samples,
+        components) in one undoable edit, so :meth:`integration_samples` can
+        list it. ``time`` picks a table (the last one by default);
+        ``element_ids`` gives the solver's element number per cell (default
+        ``cell + 1``). Raises ``ValueError`` for a file with no such table or
+        one that does not fit the mesh."""
+        import copy
+        from pathlib import Path
+
+        from .solver_samples import parse_calculix_dat, to_cell_field
+
+        doc = self._require(document)
+        tables = [
+            t
+            for t in parse_calculix_dat(Path(path).read_text(errors="replace"))
+            if t["name"] == quantity.lower()
+        ]
+        if not tables:
+            raise ValueError(f"the file has no {quantity!r} table")
+        if time is None:
+            table = tables[-1]
+        else:
+            near = [t for t in tables if abs(t["time"] - float(time)) < 1e-9]
+            if not near:
+                have = ", ".join(f"{t['time']:g}" for t in tables)
+                raise ValueError(f"no {quantity} at time {time:g} (have {have})")
+            table = near[0]
+        sizes = [len(b.data) for b in doc.mesh.cells]
+        full = to_cell_field(table, sum(sizes), element_ids)
+        out = copy.deepcopy(doc.mesh)
+        name = f"{quantity}@{table['time']:g}"
+        out.cell_data[name] = list(np.split(full, np.cumsum(sizes)[:-1]))
+        self._replace(doc, out, label="read solver integration-point results")
+        return dict(
+            field=name,
+            time=table["time"],
+            columns=list(table["columns"]),
+            samples=int(full.shape[1]),
+            cells=int(np.isfinite(full[:, 0, 0]).sum()),
+        )
+
     def integration_samples(
         self, field: str, cell: int, document: Optional[str] = None
     ) -> dict:
