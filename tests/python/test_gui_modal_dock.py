@@ -99,3 +99,31 @@ def test_show_mode_sweeps_the_phase(qtbot):
     dock.list_a.clearSelection()
     dock.list_a.item(0).setSelected(True)
     assert dock.show_mode("A") is None and "Cannot show mode" in dock.status.text()
+
+
+def test_dock_browses_the_frequency_response(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = ModalDock(win)
+    assert dock.frequency_response() is None
+    assert "select the modes" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.list_a.item(0).setSelected(True)
+    assert dock.frequency_response() is None and "modal frequenc" in dock.status.text()
+    dock.modal_freqs.setText("50")
+    dock.f_range.setText("10 90 5")
+    dock.drive_node.setValue(3)
+    dock.response_node.setValue(999)
+    assert dock.frequency_response() is None and "out of range" in dock.status.text()
+    dock.response_node.setValue(3)  # an anti-node: the response is not zero
+    dock.f_range.setText("1 2")
+    assert dock.frequency_response() is None
+    dock.f_range.setText("0 100 401")
+    grid, h, peaks = dock.frequency_response()
+    assert dock.frf_table.rowCount() == 401 and len(peaks) == 1
+    assert peaks[0][0] == pytest.approx(50.0, abs=0.5)  # the resonance
+    assert "Peaks at" in dock.status.text()

@@ -11,7 +11,9 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
+    QSpinBox,
     QPushButton,
     QSlider,
     QTableWidget,
@@ -70,6 +72,34 @@ class ModalDock(QDockWidget):
         self.show_b.clicked.connect(lambda: self.show_mode("B"))
         layout.addWidget(self.show_a)
         layout.addWidget(self.show_b)
+        self.modal_freqs = QLineEdit()
+        self.modal_freqs.setAccessibleName("Modal frequencies")
+        self.modal_freqs.setPlaceholderText("Hz, one per selected mode of set A")
+        form.addRow("Modal frequencies (Hz)", self.modal_freqs)
+        self.damping = QDoubleSpinBox()
+        self.damping.setDecimals(5)
+        self.damping.setRange(0.0, 10.0)
+        self.damping.setValue(0.02)
+        self.damping.setAccessibleName("Damping ratio")
+        form.addRow("Damping ratio", self.damping)
+        self.drive_node = QSpinBox()
+        self.drive_node.setRange(0, 2_000_000_000)
+        self.drive_node.setAccessibleName("Drive node")
+        self.response_node = QSpinBox()
+        self.response_node.setRange(0, 2_000_000_000)
+        self.response_node.setAccessibleName("Response node")
+        form.addRow("Drive node", self.drive_node)
+        form.addRow("Response node", self.response_node)
+        self.f_range = QLineEdit("0 100 200")
+        self.f_range.setAccessibleName("Frequency range")
+        form.addRow("Sweep: from, to, points", self.f_range)
+        self.frf_button = QPushButton("Browse the frequency response")
+        self.frf_button.clicked.connect(self.frequency_response)
+        layout.addWidget(self.frf_button)
+        self.frf_table = QTableWidget(0, 3)
+        self.frf_table.setHorizontalHeaderLabels(("Hz", "Magnitude", "Phase (deg)"))
+        self.frf_table.setAccessibleName("Frequency response")
+        layout.addWidget(self.frf_table)
         self.table = QTableWidget(0, 0)
         self.table.setAccessibleName("MAC matrix")
         layout.addWidget(self.table)
@@ -140,6 +170,62 @@ class ModalDock(QDockWidget):
             f"{chosen[0]} at phase {self.phase.value()}°, scale {scale:.4g}"
         )
         return scale
+
+    def frequency_response(self):
+        """Receptance between two nodes by modal superposition of the selected
+        scalar mode fields of set A (one value per node), over a frequency
+        sweep. Fills the table and reports the resonance peaks."""
+        import numpy as np
+
+        from ..modal import frf, resonance_peaks
+
+        try:
+            names = self._chosen(self.list_a)
+            if not names:
+                raise ValueError("select the modes of set A to superpose")
+            freqs = [
+                float(w) for w in self.modal_freqs.text().replace(",", " ").split()
+            ]
+            if len(freqs) != len(names):
+                raise ValueError(
+                    f"give {len(names)} modal frequenc"
+                    + ("y" if len(names) == 1 else "ies")
+                    + f", got {len(freqs)}"
+                )
+            lo, hi, count = (
+                float(w) for w in self.f_range.text().replace(",", " ").split()
+            )
+            if not hi > lo >= 0 or int(count) < 3:
+                raise ValueError("sweep needs 0 <= from < to and at least 3 points")
+            mesh = self.window.session.documents[self.doc_a.currentText()].mesh
+            shapes = []
+            for n in names:
+                v = np.asarray(mesh.point_data[n], float)
+                if v.ndim != 1:
+                    raise ValueError(f"mode {n!r} is not a scalar point field")
+                shapes.append(v)
+            shapes = np.column_stack(shapes)
+            drive, resp = self.drive_node.value(), self.response_node.value()
+            if max(drive, resp) >= len(shapes):
+                raise ValueError("a node is out of range")
+        except (ValueError, KeyError) as exc:
+            self.status.setText(f"Cannot compute the response: {exc}")
+            return None
+        grid = np.linspace(lo, hi, int(count))
+        h = frf(grid, freqs, shapes, self.damping.value(), drive, resp)
+        self.frf_table.setRowCount(len(grid))
+        for r, (f, z) in enumerate(zip(grid, h)):
+            for c, text in enumerate(
+                (f"{f:.6g}", f"{abs(z):.6g}", f"{np.degrees(np.angle(z)):.4g}")
+            ):
+                self.frf_table.setItem(r, c, QTableWidgetItem(text))
+        peaks = resonance_peaks(grid, h)
+        self.frf_result = (grid, h, peaks)
+        self.status.setText(
+            "Peaks at "
+            + (", ".join(f"{f:.5g} Hz" for f, _ in peaks) if peaks else "no frequency")
+        )
+        return grid, h, peaks
 
     def compare(self):
         try:
