@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Nodal recovery averages a scalar cell field over the cells that share each node and stores `<field>:nodal` and `<field>:jump` as point data in one undoable edit. The jump index is the spread of the contributing cells relative to the local scale; nodes above 0.5 are flagged, because averaging hides a real jump there (a material interface or a singular corner). Nodes used by no cell are NaN. Vector and tensor cell fields are not averaged.
+
 Window → Derived fields defines a point-data field from an expression over existing fields. Expressions allow arithmetic, `**` and the functions `sqrt abs exp log sin cos maximum minimum`; nothing else is evaluated. Definitions that would depend on themselves are refused. Any mesh edit marks the derived fields stale; Recompute writes them in dependency order as a single undoable edit, and skips only the fields that read one that failed.
 
 Window → Study takes `name low high` lines and generates either a Latin hypercube (one sample per stratum of every parameter, reproducible from the seed) or a full factorial (capped at 100000 runs). Export plan CSV writes `run,<parameters>`. After running the cases elsewhere, paste one response per line (a blank line marks a failed run); the dock reports the summary, the failed count, R² of the linear fit and the standardised sensitivity of each parameter, ranked.

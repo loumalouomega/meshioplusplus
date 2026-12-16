@@ -1795,7 +1795,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.27 Integration points and stress recovery **L** {#gui-integration-points-and-stress-recovery}
 
-- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities. `stress_recovery.py` already averages nodal values with spread and computes von Mises and principal values; integration-point readers and the discontinuity display remain. The Tools dock already exposes a calculator for it.
+- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities. `stress_recovery.py` already averages nodal values with spread and computes von Mises and principal values; Window → Nodal recovery averages a scalar cell field to the nodes as undoable point data with a jump index and selects the cells around nodes where averaging hides a jump; integration-point readers and a viewport display of the jump remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.27.1** Show quadrature points at their mapped locations with parent element, local coordinates, weights, section point and original component conventions.
   - **21.27.2** Compare raw, element-averaged, extrapolated and nodally averaged values in linked panes. Identify the selected method on legends and exports.

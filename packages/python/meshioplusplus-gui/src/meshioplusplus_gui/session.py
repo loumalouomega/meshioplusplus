@@ -2449,6 +2449,42 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- recovered nodal fields (roadmap 21.27) ----------------------------------
+    def recover_field(self, field: str, document: Optional[str] = None) -> dict:
+        """Average a scalar cell field to the nodes.
+
+        Stores ``<field>:nodal`` (average) and ``<field>:jump`` (spread of the
+        contributing cells relative to the local scale) as point data in one
+        undoable edit, and reports where averaging hides a large jump."""
+        import copy
+
+        from .stress_recovery import discontinuity_index, nodal_average_blocks
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.cell_data:
+            raise KeyError(f"no cell field {field!r}")
+        values = [np.asarray(v, float) for v in mesh.cell_data[field]]
+        if any(v.ndim != 1 for v in values):
+            raise ValueError("only scalar cell fields can be averaged")
+        n = len(mesh.points)
+        nodal, spread = nodal_average_blocks([b.data for b in mesh.cells], values, n)
+        jump = np.full(n, np.nan)
+        used = np.isfinite(nodal)
+        if used.any():
+            jump[used] = discontinuity_index(spread[used], nodal[used])
+        out = copy.deepcopy(mesh)
+        out.point_data[f"{field}:nodal"] = nodal
+        out.point_data[f"{field}:jump"] = jump
+        self._replace(doc, out, label="recover nodal field")
+        flagged = np.flatnonzero(np.nan_to_num(jump) > 0.5)
+        return dict(
+            nodes=int(used.sum()),
+            unused=int((~used).sum()),
+            max_jump=float(np.nanmax(jump)) if used.any() else 0.0,
+            flagged=flagged.tolist(),
+        )
+
     # -- surface idealisation: seams and sewing (roadmap 21.8) ---------------------
     SEAM_LIMIT = 5000
 

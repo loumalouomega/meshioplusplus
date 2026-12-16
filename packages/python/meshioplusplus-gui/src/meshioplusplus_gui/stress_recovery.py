@@ -58,3 +58,21 @@ def principal(s):
             ::-1
         ]
     return out
+
+
+def nodal_average_blocks(blocks, block_values, n_points):
+    """:func:`nodal_average` over several cell blocks (any cell widths)."""
+    total = np.zeros(n_points)
+    count = np.zeros(n_points)
+    lo = np.full(n_points, np.inf)
+    hi = np.full(n_points, -np.inf)
+    for conn, vals in zip(blocks, block_values):
+        for c, x in zip(np.asarray(conn), np.asarray(vals, float)):
+            total[c] += x
+            count[c] += 1
+            lo[c] = np.minimum(lo[c], x)
+            hi[c] = np.maximum(hi[c], x)
+    out = np.full(n_points, np.nan)
+    used = count > 0
+    out[used] = total[used] / count[used]
+    return out, np.where(used, hi - lo, np.nan)
