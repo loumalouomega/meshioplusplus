@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from .. import extension_check
 from ..automation import ExtensionRegistry
+from .tool_panels import section
 
 
 class ExtensionDock(QDockWidget):
@@ -54,27 +55,28 @@ class ExtensionDock(QDockWidget):
         self.example_button = QPushButton("Write an example extension to a folder")
         self.example_button.clicked.connect(self.write_example)
         layout.addWidget(self.example_button)
+        options0 = section(layout, "Developer checks")
         self.dock_check_button = QPushButton("Open and close every dock three times")
         self.dock_check_button.clicked.connect(self.check_docks)
-        layout.addWidget(self.dock_check_button)
+        options0.addWidget(self.dock_check_button)
         self.kit_button = QPushButton(
             "Run the compatibility kit on the selected extension"
         )
         self.kit_button.clicked.connect(self.run_kit)
-        layout.addWidget(self.kit_button)
+        options0.addWidget(self.kit_button)
         self.cancel_button = QPushButton(
             "Check that cancelling a background load holds"
         )
         self.cancel_button.clicked.connect(self.check_cancellation)
-        layout.addWidget(self.cancel_button)
+        options0.addWidget(self.cancel_button)
         self.migration_button = QPushButton(
             "Check the stored settings survive a migration"
         )
         self.migration_button.clicked.connect(self.check_migration)
-        layout.addWidget(self.migration_button)
+        options0.addWidget(self.migration_button)
         self.events_button = QPushButton("Check the session events reach a listener")
         self.events_button.clicked.connect(self.check_events)
-        layout.addWidget(self.events_button)
+        options0.addWidget(self.events_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)

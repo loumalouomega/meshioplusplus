@@ -6,6 +6,12 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "heat": "M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v9M18 5h3M18 9h2",
+    "link": "M9 14l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",
+    "quality_check": "M4 3h16v18H4zM7 12l3 3 7-7",
+    "flow": "M2 6c10 0 10 12 20 12M2 12c8 0 8 9 15 9M7 3c7 0 7 9 15 9M18 7l4 5-6 1",
+    "wave": "M2 12c4-26 6 26 10 0s6 26 10 0",
+    "beam": "M4 3h16v3h-6v12h6v3H4v-3h6V6H4z",
     "frame": "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M8 8h8v8H8z",
     "scenes": "M3 6h15v14H3z M6 16l4-5 3 3 2-2 3 4 M7 3h14v14",
     "swatch": "M3 4h18v16H3z M6 7h12M6 9h12M6 11h12M6 13h12M6 15h12M6 17h12",
@@ -241,6 +247,14 @@ def style_window(window, theme: str = "dark"):
         QListWidget::item {{ padding:6px; }}
         QListWidget::item:selected, QTreeWidget::item:selected {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
         QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{ padding:4px; }}
+        #toolGuide {{ color:{t["summary"]}; background:transparent; padding:6px; }}
+        #toolBadge {{ background:{t["base"]}; border-radius:6px; padding:7px; }}
+        #toolSection {{ text-align:left; background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:4px; padding:6px; font-weight:bold; }}
+        #toolSection:checked {{ color:{t["accent"]}; }}
+        QPushButton[primaryTool="true"]:enabled {{ background:{t["highlight"]}; color:{t["hi_text"]}; font-weight:bold; padding:7px; }}
+        #toolSection:hover, #toolSection:focus, QPushButton:focus, QPushButton[primaryTool="true"]:hover {{ border:1px solid {t["accent"]}; }}
+        QTableWidget {{ alternate-background-color:{t["alt"]}; border:1px solid {t["border"]}; }}
+        QHeaderView::section {{ background:{t["dock"]}; padding:5px; border:0; border-right:1px solid {t["border"]}; }}
         QStatusBar::item {{ border:0; }}
     """
     )

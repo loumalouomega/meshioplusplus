@@ -1097,6 +1097,10 @@ class MainWindow(QMainWindow):
         panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
         self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
+        from . import tool_panels
+
+        grouped = {key for tools in tool_panels.TOOLS.values() for key in tools}
+        docks = {}
         for key, dock in (
             ("cad_model", self.cad_dock),
             ("console", self.console_dock),
@@ -1158,7 +1162,12 @@ class MainWindow(QMainWindow):
             ("selections", self.selection_dock),
         ):
             actions[key] = dock.toggleViewAction()
-            panels.addAction(actions[key])
+            if key in grouped:
+                docks[key] = dock
+            else:
+                panels.addAction(actions[key])
+        panels.addSeparator()
+        tool_panels.install(self, panels, docks)
         for key, label in {
             "open": "Open",
             "series": "Series",
@@ -1466,7 +1475,10 @@ class MainWindow(QMainWindow):
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
         self.theme = theme
+        from .tool_panels import update_icons
+
         self.ribbon.set_theme(theme)
+        update_icons(self, theme)
         self.model_tree_dock.set_theme(theme)
         self.time_bar.set_theme(theme)
         self.plot_dock.set_theme(theme)
@@ -2817,7 +2829,11 @@ class MainWindow(QMainWindow):
             ):
                 continue
             hint = body.minimumSizeHint()
-            if hint.height() <= 470 and hint.width() <= 500:
+            if (
+                hint.height() <= 470
+                and hint.width() <= 500
+                and not body.findChild(QWidget, "toolSection")
+            ):
                 continue
             area = QScrollArea(dock)
             area.setWidgetResizable(True)

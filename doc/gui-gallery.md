@@ -2,9 +2,13 @@
 
 Use this companion to the [desktop guide](./gui.md) to find tools by task. Open a panel from **Window** or use **Find command**. The numbered groups follow [Tier 21](./roadmap.md#native-gui). Each screenshot shows an available control or example result. Some roadmap groups also describe future work.
 
-The transient example follows a synthetic moving heat source over 12 frames. The solver examples use sample input and recorded messages. The calculators under **Window → Workflow tools** use their own inputs, independently of the active model. Select an image to inspect the controls at full resolution.
+The transient example follows a synthetic moving heat source over 12 frames. The solver examples use sample input and recorded messages. The calculators under **Window → Workflows and learning → Workflow tools** use their own inputs, independently of the active model. Select an image to inspect the controls at full resolution.
 
 [Workspace](#group-1) · [CAD](#group-5) · [Mesh](#group-12) · [Solve](#group-17) · [Results](#group-26) · [Automation and support](#group-35)
+
+Use **Panels** on the Results tab to find the event, field and plot tools. Expand the named sections only when you need more control.
+
+[![Results panel menu and limit events](./public/images/desktop/task-panels.png)](./public/images/desktop/task-panels.png)
 
 ## 21.1 Workspace profiles and command discovery {#group-1}
 

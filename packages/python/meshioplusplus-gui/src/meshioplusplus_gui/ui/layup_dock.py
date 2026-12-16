@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import layup_text
+from .tool_panels import section
 
 # (key, label, default) in SI units
 MATERIAL = (
@@ -110,6 +111,7 @@ class LayupDock(QDockWidget):
         self.button = QPushButton("Analyse")
         self.button.clicked.connect(self.analyse)
         layout.addWidget(self.button)
+        options0 = section(layout, "Fibre orientation")
         self.reference = QLineEdit("1 0 0")
         self.reference.setAccessibleName("Reference direction")
         self.offset = QDoubleSpinBox()
@@ -138,10 +140,10 @@ class LayupDock(QDockWidget):
         self.samples_button.clicked.connect(self.load_samples)
         orient.addRow("", self.samples_button)
         orient.addRow("Fibre angle (deg)", self.offset)
-        layout.addLayout(orient)
+        options0.addLayout(orient)
         self.orient_button = QPushButton("Assign fibre directions to the surface cells")
         self.orient_button.clicked.connect(self.orient)
-        layout.addWidget(self.orient_button)
+        options0.addWidget(self.orient_button)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(("Ply", "Angle", "s1", "s2", "Tsai-Wu"))
         self.table.setAccessibleName("Ply results")

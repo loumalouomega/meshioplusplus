@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import events
+from .tool_panels import section
 
 COLUMNS = ("#", "Entry", "Exit", "Peak", "Governing", "State")
 
@@ -79,7 +80,7 @@ class EventsDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
+        self.limits_form = form = QFormLayout()
         layout.addLayout(form)
         self.source = QComboBox()
         self.source.setAccessibleName("Event source")
@@ -101,10 +102,13 @@ class EventsDock(QDockWidget):
         for label, w in (
             ("Upper", self.upper),
             ("Lower", self.lower),
-            ("Hysteresis", self.hysteresis),
-            ("Min. duration", self.min_duration),
         ):
             form.addRow(label, w)
+        options0 = section(layout, "Crossings and combination rules")
+        form = QFormLayout()
+        options0.addLayout(form)
+        form.addRow("Hysteresis", self.hysteresis)
+        form.addRow("Min. duration", self.min_duration)
         self.interp = QComboBox()
         self.interp.setAccessibleName("Interpolation")
         self.interp.addItem("Linear", "linear")
@@ -159,8 +163,9 @@ class EventsDock(QDockWidget):
             ("Add to report", self.report),
         ):
             self.bar.addAction(label, slot)
+        options1 = section(layout, "Playback padding")
         pad = QFormLayout()
-        layout.addLayout(pad)
+        options1.addLayout(pad)
         self.lead_in = self._spin("Lead-in", 0.0, 0.0)
         self.follow_up = self._spin("Follow-up", 0.0, 0.0)
         pad.addRow("Lead-in", self.lead_in)
@@ -351,6 +356,8 @@ class EventsDock(QDockWidget):
 
     def _kind(self, *_):
         kind = self.kind.currentData()
+        self.limits_form.setRowVisible(self.upper, kind != "lower")
+        self.limits_form.setRowVisible(self.lower, kind != "upper")
         self.upper.setEnabled(kind in ("upper", "band"))
         self.lower.setEnabled(kind in ("lower", "band"))
 

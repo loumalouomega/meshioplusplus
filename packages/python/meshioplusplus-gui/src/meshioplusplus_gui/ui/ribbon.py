@@ -173,6 +173,35 @@ class Ribbon(QWidget):
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
         header.addWidget(self.tabs)
+        self.panels = QToolButton()
+        self.panels.setText("Panels")
+        self.panels.setAccessibleName("Panels for the current tab")
+        self.panels.setToolTip("Open a panel for this task")
+        self.panels.setPopupMode(QToolButton.InstantPopup)
+        self.panels.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.panels.setFocusPolicy(Qt.StrongFocus)
+        header.addWidget(self.panels)
+        self.panels.setVisible(False)
+        groups = {
+            "CAD": ("Geometry",),
+            "Mesh": ("Mesh",),
+            "Solve": ("Materials and loads", "Solver and studies"),
+            "Results": ("Results and plots",),
+            "Tools": ("Workflows and learning",),
+        }
+        self.task_menus = {}
+        available = getattr(parent, "panel_menus", {})
+        for page, titles in groups.items():
+            popup = QMenu(self.panels)
+            for title in titles:
+                if title in available:
+                    if popup.actions():
+                        popup.addSeparator()
+                    for action in available[title].actions():
+                        popup.addAction(action)
+            if popup.actions():
+                self.task_menus[page] = popup
+        self.tabs.currentChanged.connect(self._task_panels)
         header.addStretch()
         console = QToolButton()
         console.setDefaultAction(actions["console"])
@@ -260,7 +289,13 @@ class Ribbon(QWidget):
         self.tabs.tabBarClicked.connect(self._select)
         self.tabs.tabBarDoubleClicked.connect(self.toggle)
         self._icons.update({self.search: "search", self.compact: "points"})
+        self._task_panels(self.tabs.currentIndex())
         self.set_theme("dark")
+
+    def _task_panels(self, index):
+        popup = self.task_menus.get(list(PAGES)[index])
+        self.panels.setMenu(popup)
+        self.panels.setVisible(popup is not None)
 
     def eventFilter(self, widget, event):
         if event.type() == QEvent.KeyPress and event.modifiers() == Qt.NoModifier:
@@ -293,6 +328,7 @@ class Ribbon(QWidget):
 
     def set_theme(self, theme):
         self.theme = theme
+        self.panels.setIcon(themed_icon("layers", theme))
         self.views.setIcon(themed_icon("volume", theme))
         for action, symbol in self._icons.items():
             action.setIcon(themed_icon(symbol, theme))

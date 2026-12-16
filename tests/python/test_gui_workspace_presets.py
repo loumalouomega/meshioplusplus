@@ -267,3 +267,48 @@ def test_quick_editor_reorders_without_mutating_the_window(window):
     dialog.unpin()
     assert dialog.keys() == ["open", "missing"]
     assert window.quick_workspace.quick_access == ["open", "missing"]
+
+
+def test_task_menus_keep_shared_commands_and_collapsed_settings(window):
+    from meshioplusplus_gui.ui.ribbon import PAGES
+    from PySide6.QtWidgets import QToolButton
+
+    for page, key in (
+        ("Results", "events"),
+        ("Solve", "load functions"),
+        ("Mesh", "size field"),
+        ("CAD", "sketch"),
+        ("Tools", "workflow_tools"),
+        ("Results", "events"),
+    ):
+        window.ribbon.tabs.setCurrentIndex(list(PAGES).index(page))
+        action = window.commands[key]
+        assert action in window.ribbon.panels.menu().actions()
+        assert not action.icon().isNull()
+        window._sync_commands(None)
+    dock = window.events_dock
+    button = next(
+        b
+        for b in dock.findChildren(QToolButton, "toolSection")
+        if "Crossings" in b.text()
+    )
+    assert not button.isChecked() and not dock.hysteresis.isVisibleTo(dock)
+    button.click()
+    assert dock.hysteresis.isVisibleTo(dock)
+    dock.hysteresis.setValue(2.5)
+    button.click()
+    assert dock.hysteresis.value() == 2.5 and not dock.hysteresis.isVisibleTo(dock)
+    assert dock.find.isVisibleTo(dock)
+
+
+def test_calculator_chooser_keeps_values(window):
+    dock = window.workflow_dock
+    assert dock.chooser.count() == dock.tabs.count()
+    dock.chooser.setCurrentIndex(3)
+    assert dock.tabs.currentIndex() == 3
+    dock.tabs.setCurrentIndex(0)
+    assert dock.chooser.currentText() == dock.tabs.tabText(0)
+    panel = window.size_field_dock
+    assert not panel.b.isVisibleTo(panel)
+    panel.kind.setCurrentText("line")
+    assert panel.b.isVisibleTo(panel)

@@ -35,6 +35,7 @@ from ..streamlines import (
     seeds_on_ring,
     trajectory_stats,
 )
+from .tool_panels import section
 
 
 def _vec(text):
@@ -84,6 +85,9 @@ class StreamlineDock(QDockWidget):
             ("Max steps", self.max_steps),
         ):
             form.addRow(label, w)
+        options0 = section(layout, "Transient releases")
+        form = QFormLayout()
+        options0.addLayout(form)
         self.release = QLineEdit()
         self.release.setAccessibleName("Release time")
         self.release.setPlaceholderText("first (or last) recorded time")
@@ -99,6 +103,9 @@ class StreamlineDock(QDockWidget):
         self.releases.setValue(20)
         self.releases.setAccessibleName("Particles released per seed")
         form.addRow("Releases", self.releases)
+        options1 = section(layout, "Seed shape and clipping")
+        form = QFormLayout()
+        options1.addLayout(form)
         self.streak_button = QPushButton("Trace streaklines (transient series)")
         self.streak_button.clicked.connect(self.trace_streaklines)
         self.pathline_button = QPushButton("Trace pathlines (transient series)")
@@ -161,18 +168,20 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.pick_start)
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
-        layout.addWidget(self.exit_button)
-        layout.addWidget(self.arrow_spacing)
-        layout.addWidget(self.arrow_button)
-        layout.addWidget(self.vortex_method)
-        layout.addWidget(self.vortex_button)
-        layout.addWidget(self.tube_colour)
-        layout.addWidget(self.tube_radius)
-        layout.addWidget(self.tube_button)
-        layout.addWidget(self.ribbon_button)
+        options2 = section(layout, "Flow visualisation")
+        options2.addWidget(self.exit_button)
+        options2.addWidget(self.arrow_spacing)
+        options2.addWidget(self.arrow_button)
+        options2.addWidget(self.vortex_method)
+        options2.addWidget(self.vortex_button)
+        options2.addWidget(self.tube_colour)
+        options2.addWidget(self.tube_radius)
+        options2.addWidget(self.tube_button)
+        options2.addWidget(self.ribbon_button)
         layout.addWidget(self.trace_button)
-        layout.addWidget(self.pathline_button)
-        layout.addWidget(self.streak_button)
+        options3 = section(layout, "Particle paths")
+        options3.addWidget(self.pathline_button)
+        options3.addWidget(self.streak_button)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
             ("Line", "Points", "Length", "Duration", "Stopped")

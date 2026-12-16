@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import section_drawing as sd
+from .tool_panels import section
 
 
 def _vec(text):
@@ -62,24 +63,25 @@ class SectionDock(QDockWidget):
         self.path.setPlaceholderText("section.svg")
         self.path.setAccessibleName("Output file")
         layout.addWidget(self.path)
+        options0 = section(layout, "Dimensions and hatching")
         self.dimensions = QCheckBox("Add overall width and height dimensions")
-        layout.addWidget(self.dimensions)
+        options0.addWidget(self.dimensions)
         self.hatch = QDoubleSpinBox()
         self.hatch.setRange(0.0, 1e9)
         self.hatch.setDecimals(6)
         self.hatch.setAccessibleName("Hatch spacing")
-        layout.addWidget(QLabel("Hatch spacing in model units (0 = none)"))
-        layout.addWidget(self.hatch)
+        options0.addWidget(QLabel("Hatch spacing in model units (0 = none)"))
+        options0.addWidget(self.hatch)
         self.snap = QCheckBox("Snap dimension points to the nearest section corner")
-        layout.addWidget(self.snap)
-        layout.addWidget(QLabel("Feature dimensions: x1 y1 x2 y2 per line"))
+        options0.addWidget(self.snap)
+        options0.addWidget(QLabel("Feature dimensions: x1 y1 x2 y2 per line"))
         self.features = QPlainTextEdit()
         self.features.setMaximumHeight(60)
         self.features.setAccessibleName("Feature dimensions")
-        layout.addWidget(self.features)
+        options0.addWidget(self.features)
         self.pick_button = QPushButton("Add the last click as a dimension point")
         self.pick_button.clicked.connect(self.add_picked_point)
-        layout.addWidget(self.pick_button)
+        options0.addWidget(self.pick_button)
         self.plane_button = QPushButton("Use the viewport clip plane")
         self.plane_button.clicked.connect(self.use_viewport_plane)
         layout.addWidget(self.plane_button)

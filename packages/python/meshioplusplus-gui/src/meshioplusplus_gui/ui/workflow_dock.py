@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
@@ -25,10 +26,29 @@ class WorkflowDock(QDockWidget):
         self.setObjectName("workflowDock")
         self.window = window
         self.tabs = QTabWidget()
-        self.setWidget(self.tabs)
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        self.chooser = QComboBox()
+        self.chooser.setAccessibleName("Choose a calculator")
+        self.chooser.setEditable(True)
+        self.chooser.setInsertPolicy(QComboBox.NoInsert)
+        self.chooser.completer().setFilterMode(Qt.MatchContains)
+        self.chooser.lineEdit().setPlaceholderText("Search calculators…")
+        self.tabs.tabBar().hide()
+        layout.addWidget(QLabel("Calculator"))
+        layout.addWidget(self.chooser)
+        layout.addWidget(self.tabs)
         self.fields, self.outputs = {}, {}
         for key, title, params, _ in workflow_tools.CALCULATORS:
+            self.chooser.addItem(title)
             self._build(key, title, params)
+        self.chooser.currentIndexChanged.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self.chooser.setCurrentIndex)
+        self.chooser.lineEdit().editingFinished.connect(self._restore_title)
+
+    def _restore_title(self):
+        self.chooser.setEditText(self.tabs.tabText(self.tabs.currentIndex()))
 
     def _build(self, key, title, params):
         page = QWidget()
@@ -54,6 +74,7 @@ class WorkflowDock(QDockWidget):
             form.addRow(label, w)
             widgets[name] = (w, kind)
         button = QPushButton("Calculate")
+        button.setProperty("primaryTool", True)
         button.clicked.connect(lambda: self.calculate(key))
         layout.addWidget(button)
         out = QLabel()

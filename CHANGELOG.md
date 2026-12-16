@@ -11,6 +11,8 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- Desktop GUI groups engineering panels by task in Window and on the ribbon. Panel guides, themed icons, prominent primary actions, collapsible settings, a searchable calculator picker and clearer charts simplify common workflows.
+
 - Nodal recovery adds a solver file browser and an optional time for inspecting integration-point results from an earlier table.
 
 - GUI: the Nodal recovery dock reads integration-point results from a plain `.csv`, `.tsv` or `.txt` table (`element, point, components`, optional header and `time` column) as well as a CalculiX `.dat` file, so any solver's output can be inspected (roadmap 21.27).

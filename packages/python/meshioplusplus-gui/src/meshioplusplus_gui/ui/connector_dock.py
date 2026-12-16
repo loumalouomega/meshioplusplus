@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from .. import connectors
 from .curve_dock import _Plot
+from .tool_panels import section
 
 
 def parse_connectors(text):
@@ -65,25 +66,26 @@ class ConnectorDock(QDockWidget):
         self.draw_button = QPushButton("Draw the connectors on the active model")
         self.draw_button.clicked.connect(self.draw)
         layout.addWidget(self.draw_button)
+        options0 = section(layout, "Motion and time histories")
         self.field = QLineEdit("displacement")
         self.field.setAccessibleName("Displacement field")
-        layout.addWidget(QLabel("Displacement field of the open model"))
-        layout.addWidget(self.field)
+        options0.addWidget(QLabel("Displacement field of the open model"))
+        options0.addWidget(self.field)
         self.motion_button = QPushButton("Report axial and shear motion from the field")
         self.motion_button.clicked.connect(self.motion)
-        layout.addWidget(self.motion_button)
+        options0.addWidget(self.motion_button)
         self.series = QLineEdit("")
         self.series.setPlaceholderText(
             "displacement fields over the run, comma separated"
         )
         self.series.setAccessibleName("Series fields")
-        layout.addWidget(QLabel("Fields over an opened run (one per time)"))
-        layout.addWidget(self.series)
+        options0.addWidget(QLabel("Fields over an opened run (one per time)"))
+        options0.addWidget(self.series)
         self.series_button = QPushButton("Plot axial and shear motion over the run")
         self.series_button.clicked.connect(self.plot_series)
-        layout.addWidget(self.series_button)
+        options0.addWidget(self.series_button)
         self.plot = _Plot()
-        layout.addWidget(self.plot)
+        options0.addWidget(self.plot)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setAccessibleName("Connector report")

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import curve_text
+from .tool_panels import section
 
 
 class _Plot(QWidget):
@@ -75,6 +76,16 @@ class _Plot(QWidget):
         p = QPainter(self)
         if not self.curves:
             return
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), self.palette().base())
+        grid = self.palette().text().color()
+        grid.setAlpha(38)
+        p.setPen(grid)
+        for i in range(1, 4):
+            x = self.width() * i // 4
+            y = self.height() * i // 4
+            p.drawLine(x, 0, x, self.height())
+            p.drawLine(0, y, self.width(), y)
         band = self.selection
         if self._drag is not None:
             band = tuple(sorted(self.x_at(v) for v in self._drag))
@@ -98,8 +109,14 @@ class _Plot(QWidget):
                 4 + h - y / max(y1, 1e-30) * h,
             )
 
-        for xs_, ys_, colour in self.curves:
-            p.setPen(QPen(colour, 2))
+        light = self.palette().base().color().lightness() > 128
+        colours = (
+            ("#1263a3", "#b92d43", "#157445", "#9042ae", "#976209")
+            if light
+            else ("#76ceff", "#ff967e", "#69dfa7", "#e2a2ff", "#ffdd65")
+        )
+        for index, (xs_, ys_, _) in enumerate(self.curves):
+            p.setPen(QPen(QColor(colours[index % len(colours)]), 2))
             for i in range(len(xs_) - 1):
                 p.drawLine(pt(xs_[i], ys_[i]), pt(xs_[i + 1], ys_[i + 1]))
 
@@ -135,6 +152,9 @@ class CurveDock(QDockWidget):
         self.fit_button = QPushButton("Fit bilinear")
         self.fit_button.clicked.connect(self.fit)
         layout.addWidget(self.fit_button)
+        options0 = section(layout, "Assign material and temperature data")
+        form = QFormLayout()
+        options0.addLayout(form)
         self.material = QLineEdit("fitted_steel")
         self.material.setAccessibleName("Material name")
         self.poisson = QDoubleSpinBox()
@@ -144,16 +164,16 @@ class CurveDock(QDockWidget):
         self.poisson.setAccessibleName("Poisson ratio")
         form.addRow("Material name", self.material)
         form.addRow("Poisson ratio", self.poisson)
-        layout.addWidget(
+        options0.addWidget(
             QLabel("Temperature tables (optional): PROPERTY T:value T:value")
         )
         self.tables = QPlainTextEdit()
         self.tables.setMaximumHeight(60)
         self.tables.setAccessibleName("Temperature tables")
-        layout.addWidget(self.tables)
+        options0.addWidget(self.tables)
         self.assign_button = QPushButton("Add to the problem as a material")
         self.assign_button.clicked.connect(self.assign)
-        layout.addWidget(self.assign_button)
+        options0.addWidget(self.assign_button)
         self.plot = _Plot()
         layout.addWidget(self.plot)
         self.status = QLabel()
