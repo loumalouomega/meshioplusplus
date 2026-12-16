@@ -2699,6 +2699,59 @@ class Session:
 
         return times, base, velocity
 
+    def add_vortex_fields(
+        self,
+        field: str,
+        criteria=("vorticity_magnitude", "q_criterion", "lambda2"),
+        method: str = "green-gauss",
+        document: Optional[str] = None,
+    ) -> dict:
+        """Attach vortex indicators of a vector point field as point data.
+
+        Each criterion becomes ``<field>:<criterion>`` (vorticity magnitude,
+        Q and lambda2 by default) in one undoable edit. The velocity
+        association and the derivative ``method`` (green-gauss or
+        least-squares) are returned beside the number of cells the derivative
+        skipped or had to fall back on, so a result near the boundary can be
+        judged. Returns ``arrays``, ``method``, ``field``, ``skipped`` and
+        ``fallback``; raises ``ValueError`` for a missing or non-vector
+        field."""
+        import copy
+
+        import meshioplusplus as mio
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.point_data:
+            raise KeyError(f"no point field {field!r}")
+        vec = np.asarray(mesh.point_data[field])
+        if vec.ndim != 2 or vec.shape[1] < 2:
+            raise ValueError("a vector point field is needed")
+        out = copy.deepcopy(mesh)
+        arrays, skipped, fallback = [], 0, 0
+        for name in criteria:
+            out, report = mio.gradient(
+                out,
+                field,
+                operator=name,
+                method=method,
+                location="point",
+                overwrite=True,
+                return_report=True,
+            )
+            arrays.append(f"{field}:{name.replace('-', '_')}")
+            skipped = max(skipped, int(report.get("num_skipped", 0)))
+            fallback = max(fallback, int(report.get("num_fallback", 0)))
+        self._replace(doc, out, label="vortex fields")
+        return dict(
+            arrays=arrays,
+            method=method,
+            field=field,
+            association="point (nodal velocity)",
+            skipped=skipped,
+            fallback=fallback,
+        )
+
     def trace_streaklines(
         self,
         field: str,

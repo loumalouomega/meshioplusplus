@@ -126,6 +126,11 @@ class StreamlineDock(QDockWidget):
         self.tube_radius.setAccessibleName("Tube radius")
         self.tube_button = QPushButton("Show the lines as coloured tubes")
         self.tube_button.clicked.connect(self.show_tubes)
+        self.vortex_method = QComboBox()
+        self.vortex_method.addItems(("green-gauss", "least-squares"))
+        self.vortex_method.setAccessibleName("Derivative method")
+        self.vortex_button = QPushButton("Add vorticity, Q and lambda2 to the mesh")
+        self.vortex_button.clicked.connect(self.add_vortex)
         self.exit_button = QPushButton("Group the lines by exit patch")
         self.exit_button.clicked.connect(self.group_by_exit_patch)
         self.preview_button = QPushButton("Preview the seeds in the viewport")
@@ -139,6 +144,8 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
         layout.addWidget(self.exit_button)
+        layout.addWidget(self.vortex_method)
+        layout.addWidget(self.vortex_button)
         layout.addWidget(self.tube_colour)
         layout.addWidget(self.tube_radius)
         layout.addWidget(self.tube_button)
@@ -227,6 +234,26 @@ class StreamlineDock(QDockWidget):
             "; ".join(f"{p}: {len(v)}" for p, v in sorted(groups.items()))
         )
         return groups
+
+    def add_vortex(self):
+        """Attach vorticity magnitude, Q and lambda2 of the chosen field."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No vector point field in the active document")
+            return None
+        try:
+            res = self.window.session.add_vortex_fields(
+                name, method=self.vortex_method.currentText()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot add the vortex fields: {exc}")
+            return None
+        self.status.setText(
+            f"Added {', '.join(res['arrays'])} from {res['field']} "
+            f"({res['association']}, {res['method']}); "
+            f"{res['skipped']} cell(s) skipped, {res['fallback']} fell back"
+        )
+        return res
 
     def show_tubes(self):
         """Draw the last traced lines as tubes coloured by speed, residence

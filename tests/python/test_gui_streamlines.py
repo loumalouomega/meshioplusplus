@@ -414,3 +414,39 @@ def test_grid_seeds_and_clipping(qtbot):
     with pytest.raises(ValueError):
         dock.seed_points()
     assert dock.trace() is None and "clipped away" in dock.status.text()
+
+
+def test_vortex_fields_of_a_solid_body_rotation(qtbot):
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    cube = mio.box(dims=(4, 4, 4), cell_type="tetra")
+    p = cube.points
+    cube.point_data["u"] = np.column_stack([-p[:, 1], p[:, 0], np.zeros(len(p))])
+    s = Session()
+    s.add(cube, "cube")
+    rep = s.add_vortex_fields("u")
+    assert rep["arrays"] == ["u:vorticity_magnitude", "u:q_criterion", "u:lambda2"]
+    pd = s.documents["cube"].mesh.point_data
+    assert pd["u:vorticity_magnitude"] == pytest.approx(2.0)  # curl = 2 omega
+    assert pd["u:q_criterion"] == pytest.approx(1.0)  # 0.5 * |W|^2 = omega^2
+    assert (pd["u:lambda2"] < 0).all()
+    s.undo()
+    assert "u:q_criterion" not in s.documents["cube"].mesh.point_data
+    with pytest.raises(KeyError):
+        s.add_vortex_fields("missing")
+    cube.point_data["scalar"] = p[:, 0].copy()
+    s.add(cube, "c2")
+    with pytest.raises(ValueError):
+        s.add_vortex_fields("scalar")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = StreamlineDock(win)
+    assert dock.add_vortex() is None and "No vector" in dock.status.text()
+    win.session.add(cube, "c3")
+    dock.refresh()
+    dock.field.setCurrentText("u")
+    dock.vortex_method.setCurrentText("least-squares")
+    out = dock.add_vortex()
+    assert out["method"] == "least-squares" and "least-squares" in dock.status.text()
