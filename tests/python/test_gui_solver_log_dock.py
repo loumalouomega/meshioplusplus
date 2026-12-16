@@ -139,3 +139,20 @@ def test_rerun_queue_gives_up(qtbot):
     assert plan["queue"] == ["plate"]
     dock.attempts.setPlainText("plate 2")
     assert "plate" not in dock.rerun()["queue"]
+
+
+def test_load_the_selected_runs_log(qtbot, tmp_path):
+    from types import SimpleNamespace
+
+    win, dock = _dock(qtbot)
+    assert dock.load_run_log() is None and "Select a run" in dock.status.text()
+    log = tmp_path / "out.log"
+    log.write_text(LOG)
+    rec = SimpleNamespace(stdout_path=str(log))
+    win.run_monitor_dock = SimpleNamespace(
+        run_manager=SimpleNamespace(runs={"r1": rec}), _selected_run_id="r1"
+    )
+    assert dock.load_run_log() == "r1"
+    assert dock.diagnostics and dock.status.text().startswith("Run r1: ")
+    rec.stdout_path = str(tmp_path / "missing.log")
+    assert dock.load_run_log() is None and "Cannot read" in dock.status.text()

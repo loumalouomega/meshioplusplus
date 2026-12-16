@@ -38,6 +38,9 @@ class SolverLogDock(QDockWidget):
         self.load_button = QPushButton("Load file")
         self.load_button.clicked.connect(self.load)
         layout.addWidget(self.load_button)
+        self.run_button = QPushButton("Load the selected run's log")
+        self.run_button.clicked.connect(self.load_run_log)
+        layout.addWidget(self.run_button)
         self.text = QPlainTextEdit()
         self.text.setAccessibleName("Log text")
         layout.addWidget(self.text)
@@ -95,6 +98,26 @@ class SolverLogDock(QDockWidget):
             self.status.setText(f"Cannot read: {exc}")
             return False
         return True
+
+    def load_run_log(self):
+        """Read the standard output of the run selected in the Solver Runs
+        dock into the log box and parse it."""
+        monitor = getattr(self.window, "run_monitor_dock", None)
+        manager = getattr(monitor, "run_manager", None)
+        run_id = getattr(monitor, "_selected_run_id", None)
+        if manager is None or run_id not in getattr(manager, "runs", {}):
+            self.status.setText("Select a run in the Solver Runs dock first")
+            return None
+        rec = manager.runs[run_id]
+        try:
+            text = Path(rec.stdout_path).read_text("utf-8", "replace")
+        except OSError as exc:
+            self.status.setText(f"Cannot read the run's log: {exc}")
+            return None
+        self.text.setPlainText(text)
+        self.parse()
+        self.status.setText(f"Run {run_id}: " + self.status.text())
+        return run_id
 
     def parse(self):
         self.diagnostics = solver_log.parse(self.text.toPlainText())
