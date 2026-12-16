@@ -1641,7 +1641,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.13 Structured blocking and swept mesh setup **XL** {#gui-structured-blocking-and-swept-mesh-setup}
 
-- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available. `blocking.py` already provides division checks and propagation and sweep layers; the interface and viewport integration remain.
+- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available. `blocking.py` already provides division checks and propagation and sweep layers; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.13.1** Create a block from corners, opposite faces or a section stack. Split, merge and collapse blocks with a live connectivity diagram.
   - **21.13.2** Assign edge counts, one-sided bias, symmetric bias or spacing tables. Propagate equality constraints and show the shortest chain behind a count conflict.
@@ -1652,7 +1652,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.14 Boundary layer design and inspection **L** {#gui-boundary-layer-design-and-inspection}
 
-- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop. `bl_design.py` already provides y+ sizing and layer counts; the interface and viewport integration remain.
+- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop. `bl_design.py` already provides y+ sizing and layer counts; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.14.1** Pick wall groups and paint exclusions, symmetry boundaries and growth directions. Show inward and outward normals before choosing the extrusion side.
   - **21.14.2** Solve for one unknown among first height, total thickness, growth ratio and count. Show the full layer table and the assumptions behind a target y-plus estimate.
@@ -1685,7 +1685,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.17 Problem type and solver capability editor **L** {#gui-problem-type-and-solver-capability-editor}
 
-- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter. `solver_capability.py` already provides missing and unsupported requirements per problem type; the interface and viewport integration remain.
+- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter. `solver_capability.py` already provides missing and unsupported requirements per problem type; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.17.1** Define typed inputs, defaults, ranges, enumerations, conditional visibility and help text in a versioned declarative schema.
   - **21.17.2** Preview the generated form on a small model. Explain why a control is hidden or disabled and link each required field to the relevant entity type.
@@ -1696,7 +1696,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.18 Material curves and orientation fields **L** {#gui-material-curves-and-orientation-fields}
 
-- **State today.** `problem.py` — MaterialLibrary copies properties into cases and LocalFrame stores directions. Extend assignment to experimentally tabulated laws and spatially varying orientations. `material_curves.py` already validates curves, measures modulus and offset yield and fits a bilinear law; orientation fields and the editor remain.
+- **State today.** `problem.py` — MaterialLibrary copies properties into cases and LocalFrame stores directions. Extend assignment to experimentally tabulated laws and spatially varying orientations. `material_curves.py` already validates curves, measures modulus and offset yield and fits a bilinear law; orientation fields and the editor remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.18.1** Import temperature, strain or frequency tables with named axes, unit mapping, source revision and validity limits. Plot raw data beside the interpolation rule.
   - **21.18.2** Detect duplicate abscissae, gaps and extrapolation. Let users choose rejection, clamping or an explicitly supported extension and record the choice.
@@ -1707,7 +1707,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.19 Beams, shells and laminate layups **L** {#gui-beams-shells-and-laminate-layups}
 
-- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order. `laminate.py` already builds ABD matrices, ply stresses and Tsai-Wu indices; beam sections, shell offsets and the layup editor remain.
+- **State today.** `problem.py` — SectionAssignment supports structural sections. Engineers need visual checks of section orientation, physical offsets and stacking order. `laminate.py` already builds ABD matrices, ply stresses and Tsai-Wu indices; beam sections, shell offsets and the layup editor remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.19.1** Edit common and custom beam profiles with a scaled cross-section preview, centroid, principal axes and section properties from the existing geometry helpers.
   - **21.19.2** Show beam roll, insertion points, releases and offsets along chains. Propagate a start frame and flag abrupt twists or reversed members.
@@ -1729,7 +1729,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.21 Connections and fastener definitions **L** {#gui-connections-and-fastener-definitions}
 
-- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations. `connections.py` already provides fastener patterns and rigid-plate load sharing; the interface and viewport integration remain.
+- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations. `connections.py` already provides fastener patterns and rigid-plate load sharing; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.21.1** Recognise candidate coaxial holes and opposed pads. Show diameter, separation and axis mismatch before grouping a bolt pattern.
   - **21.21.2** Place springs, dampers, rigid links and reference points with an explicit local basis and released degrees of freedom. Draw each connection at a selectable scale.
@@ -1740,7 +1740,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.22 Thermal and flow case preparation **XL** {#gui-thermal-and-flow-case-preparation}
 
-- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data. `thermal_setup.py` already provides dimensionless numbers and stable time steps; the interface and viewport integration remain.
+- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data. `thermal_setup.py` already provides dimensionless numbers and stable time steps; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.22.1** Offer a patch editor for inlet profiles, outlets, walls and symmetry. Filter controls by the selected solver and show local normal conventions.
   - **21.22.2** Map tabulated inlet data to patch coordinates. Preview interpolation coverage, unmapped points and the change in integrated flow before accepting.
@@ -1751,7 +1751,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.23 Solver deck inspection and round trips **L** {#gui-solver-deck-inspection-and-round-trips}
 
-- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records. `deck_inspect.py` already provides keyword deck parsing, reference checks and round trips; the interface and viewport integration remain.
+- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records. `deck_inspect.py` already provides keyword deck parsing, reference checks and round trips; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.23.1** Display a tree of include files and a searchable text view with paths relative to the case root. Preserve the source location of each mapped record.
   - **21.23.2** Synchronise selection between a deck line, mesh entities and problem tree objects. Show original and exported numbering side by side.

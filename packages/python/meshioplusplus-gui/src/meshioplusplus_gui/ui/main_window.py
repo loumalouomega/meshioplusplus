@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
         self.axes.InteractiveOff()
 
         from .analysis_dock import AnalysisDock
+        from .workflow_dock import WorkflowDock
         from .assistant_dock import AssistantDock
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
@@ -316,6 +317,10 @@ class MainWindow(QMainWindow):
         self.analysis_dock = AnalysisDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.analysis_dock)
         self.analysis_dock.hide()
+
+        self.workflow_dock = WorkflowDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.workflow_dock)
+        self.workflow_dock.hide()
 
         self.field_dock = FieldDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
@@ -888,6 +893,7 @@ class MainWindow(QMainWindow):
             ("envelope", self.envelope_dock),
             ("events", self.events_dock),
             ("analysis", self.analysis_dock),
+            ("workflow_tools", self.workflow_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
@@ -957,6 +963,7 @@ class MainWindow(QMainWindow):
             "envelope": "Envelope",
             "events": "Events",
             "analysis": "Analysis",
+            "workflow_tools": "Tools",
             "cad_model": "CAD model",
             "explore": "Explore",
             "runs": "Runs",
