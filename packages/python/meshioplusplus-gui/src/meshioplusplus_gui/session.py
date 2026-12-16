@@ -3123,6 +3123,45 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
+    def coarsen_to_size_field(
+        self, sources, background: float, document: Optional[str] = None
+    ) -> dict:
+        """Decimate a triangle surface towards the size field.
+
+        Every cell wants a share of ``area / (sqrt(3)/4 * size**2)`` triangles
+        (an equilateral triangle of the field's size at its centroid); their
+        sum is the face target for ``mio.decimate``. A mesh already coarser
+        than the field is left alone. One undoable edit; returns the counts
+        and the target."""
+        import meshioplusplus as mio
+
+        from . import size_field as sf
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if any(b.type != "triangle" for b in mesh.cells):
+            raise ValueError("only triangle surfaces can be coarsened")
+        pts = np.asarray(mesh.points, float)
+        pts3 = np.zeros((len(pts), 3))
+        pts3[:, : pts.shape[1]] = pts
+        want, have = 0.0, 0
+        for block in mesh.cells:
+            tri = pts3[np.asarray(block.data)]
+            area = 0.5 * np.linalg.norm(
+                np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1
+            )
+            size = sf.evaluate(sources, tri.mean(axis=1), background)
+            want += float((area / (np.sqrt(3) / 4 * size**2)).sum())
+            have += len(block.data)
+        target = max(4, int(round(want)))
+        if target >= have:
+            return dict(before=have, after=have, target=target)
+        out = mio.decimate(mesh, target_faces=target)
+        self._replace(doc, out, label="coarsen to size field")
+        return dict(
+            before=have, after=sum(len(b.data) for b in out.cells), target=target
+        )
+
     def refine_to_size_field(
         self,
         sources,

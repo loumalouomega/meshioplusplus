@@ -109,3 +109,46 @@ def test_refine_to_the_size_field(qtbot):
     dock.background.setValue(99.0)
     assert dock.refine()["history"] == []
     assert "already meets" in dock.status.text()
+
+
+def _grid(n=14):
+    xs, ys = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
+    pts = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(n * n)])
+    tris = []
+    for j in range(n - 1):
+        for i in range(n - 1):
+            a = j * n + i
+            tris += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
+    return mio.Mesh(pts, [("triangle", np.array(tris))])
+
+
+def test_coarsen_to_the_size_field(qtbot):
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    s.add(_grid(), "g")
+    n0 = len(s.documents["g"].mesh.cells[0].data)
+    rep = s.coarsen_to_size_field([Source([0, 0, 0], 0.5)], 0.5)
+    assert rep["before"] == n0 and 4 <= rep["after"] < n0
+    assert len(s.documents["g"].mesh.cells[0].data) == rep["after"]
+    s.undo()
+    assert len(s.documents["g"].mesh.cells[0].data) == n0
+    # A field finer than the mesh leaves it alone.
+    fine = s.coarsen_to_size_field([Source([0, 0, 0], 0.001)], 0.001)
+    assert fine["after"] == fine["before"] == n0
+    quads = Session()
+    quads.add(mio.Mesh(_mesh().points, [("quad", np.array([[0, 1, 3, 2]]))]), "q")
+    with pytest.raises(ValueError):
+        quads.coarsen_to_size_field([], 1.0)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SizeFieldDock(win)
+    assert dock.coarsen() is None and "Cannot coarsen" in dock.status.text()
+    win.session.add(_grid(), "g")
+    dock.background.setValue(0.5)
+    assert dock.coarsen()["after"] < n0 and "Coarsened" in dock.status.text()
+    dock.background.setValue(0.001)
+    dock.coarsen()
+    assert "already as coarse" in dock.status.text()

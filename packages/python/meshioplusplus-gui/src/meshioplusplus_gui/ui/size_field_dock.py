@@ -95,6 +95,9 @@ class SizeFieldDock(QDockWidget):
         self.refine_button = QPushButton("Refine cells longer than the field")
         self.refine_button.clicked.connect(self.refine)
         layout.addWidget(self.refine_button)
+        self.coarsen_button = QPushButton("Coarsen cells shorter than the field")
+        self.coarsen_button.clicked.connect(self.coarsen)
+        layout.addWidget(self.coarsen_button)
         self.show_button = QPushButton("Show sources in viewport")
         self.show_button.clicked.connect(self.show_sources)
         layout.addWidget(self.show_button)
@@ -146,6 +149,24 @@ class SizeFieldDock(QDockWidget):
                 (kind, f"{s.size:g}", f"{s.radius:g}", f"{s.growth:g}")
             ):
                 self.table.setItem(r, c, QTableWidgetItem(t))
+
+    def coarsen(self):
+        """Decimate a triangle surface towards the size field."""
+        try:
+            rep = self.window.session.coarsen_to_size_field(
+                self.sources, self.background.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot coarsen: {exc}")
+            return None
+        if rep["after"] >= rep["before"]:
+            self.status.setText("The surface is already as coarse as the field")
+        else:
+            self.status.setText(
+                f"Coarsened {rep['before']} -> {rep['after']} triangle(s) "
+                + f"(target {rep['target']})"
+            )
+        return rep
 
     def refine(self):
         """Refine the cells that are longer than the field asks for."""
