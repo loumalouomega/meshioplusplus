@@ -61,6 +61,7 @@ def test_dock_plans_and_resumes(qtbot, tmp_path):
 
 
 def _session():
+    pytest.importorskip("vtkmodules")
     import numpy as np
     from meshioplusplus_gui.session import Session
 

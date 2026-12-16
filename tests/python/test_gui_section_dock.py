@@ -65,7 +65,7 @@ def test_dock(qtbot, tmp_path):
     assert dock.cut() is None
 
 
-def test_svg_dimensions(tmp_path):
+def test_svg_dimensions(qapp, tmp_path):
     segs = np.array([[[0, 0], [3, 0]], [[3, 0], [3, 2]]], float)
     block = sd.title_block("t", "1:1", "mm", "A")
     plain = sd.to_svg(segs, block)
@@ -87,7 +87,7 @@ def test_svg_dimensions(tmp_path):
     assert dock.export().read_text().count("<line") == 6
 
 
-def test_loops_and_hatching(tmp_path):
+def test_loops_and_hatching(qapp, tmp_path):
     square = np.array(
         [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
     )
@@ -114,7 +114,7 @@ def test_loops_and_hatching(tmp_path):
     assert 'stroke="gray"' in dock.export().read_text()
 
 
-def test_feature_dimensions(tmp_path):
+def test_feature_dimensions(qapp, tmp_path):
     square = np.array(
         [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
     )
@@ -157,7 +157,7 @@ def test_plane_from_the_viewport(qtbot):
     assert len(dock.cut()) == 4
 
 
-def test_dimension_points_snap_to_corners(tmp_path):
+def test_dimension_points_snap_to_corners(qapp, tmp_path):
     square = np.array(
         [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
     )

@@ -120,8 +120,10 @@ def test_command_search_keeps_unavailable_commands_last():
 
 
 def test_extension_command_owners_and_example_generator(tmp_path):
+    import os
     import subprocess
     import sys
+    from pathlib import Path
 
     from meshioplusplus_gui import extension_check as ec
     from meshioplusplus_gui.automation import DesktopExtension, ExtensionRegistry
@@ -135,12 +137,15 @@ def test_extension_command_owners_and_example_generator(tmp_path):
     files = ec.generate_example("demo_ext")
     for fname, text in files.items():
         (tmp_path / fname).write_text(text)
-    gui_src = str(__import__("meshioplusplus_gui").__path__[0].rsplit("/", 1)[0])
+    gui_src = Path(__import__("meshioplusplus_gui").__path__[0]).parent
     out = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
         capture_output=True,
         text=True,
-        env={**__import__("os").environ, "PYTHONPATH": f"{gui_src}:{tmp_path}"},
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(map(str, (gui_src, tmp_path))),
+        },
     )
     assert out.returncode == 0, out.stdout + out.stderr
     with pytest.raises(ValueError):

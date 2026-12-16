@@ -204,7 +204,7 @@ def test_compare_recovery_lists_what_an_autosave_would_change(tmp_path):
         s.compare_recovery(str(tmp_path / "missing.mioproj.json"))
 
 
-def test_project_recovery_dock_describes_and_opens(tmp_path):
+def test_project_recovery_dock_describes_and_opens(qapp, tmp_path):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -212,9 +212,7 @@ def test_project_recovery_dock_describes_and_opens(tmp_path):
         ProjectRecoveryDock,
         describe,
     )
-    from PySide6.QtWidgets import QApplication
 
-    QApplication.instance() or QApplication([])
     text = describe(
         dict(
             has_autosave=True,
@@ -295,6 +293,7 @@ def test_start_page_flags_projects_with_a_newer_autosave(tmp_path, monkeypatch, 
 
 
 def test_thumbnails_are_written_beside_manifests_and_shown_by_the_recovery_dock(
+    qapp,
     tmp_path,
 ):
     import json
@@ -304,9 +303,8 @@ def test_thumbnails_are_written_beside_manifests_and_shown_by_the_recovery_dock(
     from meshioplusplus_gui import project as pj
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
     from PySide6.QtGui import QColor, QImage
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     man = tmp_path / "p.mioproj.json"
     assert pj.thumbnail_path(man).name == "p.mioproj.thumb.png"
 
@@ -473,15 +471,14 @@ def test_migration_preview_and_recovered_copy_name(tmp_path):
     assert pr.recovered_copy_path(new).name == "new.recovered2.mioproj.json"
 
 
-def test_recovery_dock_explains_migration(tmp_path):
+def test_recovery_dock_explains_migration(qapp, tmp_path):
     import json
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     host = QMainWindow()
     dock = ProjectRecoveryDock(host)
     dock.window = type(
@@ -554,17 +551,15 @@ def test_session_branches_fork_switch_and_report_divergence():
     assert s.switch_branch("main")["missing"] == ["part"]
 
 
-def test_recovery_dock_forks_switches_and_lists_branches():
+def test_recovery_dock_forks_switches_and_lists_branches(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
-
-    QApplication.instance() or QApplication([])
 
     class Host(QMainWindow):
         session = Session()
@@ -636,18 +631,16 @@ def test_branch_comparison_and_copying_a_field_between_branches():
         s.compare_branches("main", "zzz")
 
 
-def test_recovery_dock_compares_a_branch_and_copies_a_field():
+def test_recovery_dock_compares_a_branch_and_copies_a_field(qapp):
     import copy
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
-
-    QApplication.instance() or QApplication([])
 
     class Host(QMainWindow):
         session = Session()
@@ -721,7 +714,7 @@ def test_a_newer_project_opens_read_only_and_only_a_copy_can_be_saved(tmp_path):
     assert s.read_only_project is None
 
 
-def test_recovery_lists_the_commands_an_autosave_would_bring_back(tmp_path):
+def test_recovery_lists_the_commands_an_autosave_would_bring_back(qapp, tmp_path):
     import json
 
     from meshioplusplus_gui import project_revisions as pr
@@ -864,7 +857,7 @@ def test_a_view_and_a_material_can_be_copied_from_another_branch():
         s.copy_material_from_branch("alt", "alu")
 
 
-def test_recovery_dock_copies_a_view_and_a_material():
+def test_recovery_dock_copies_a_view_and_a_material(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -875,11 +868,9 @@ def test_recovery_dock_copies_a_view_and_a_material():
     )
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
-
-    QApplication.instance() or QApplication([])
 
     class Host(QMainWindow):
         session = Session()

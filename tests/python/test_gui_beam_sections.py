@@ -60,14 +60,13 @@ def test_stack_report_rows_mass_and_drops():
         bs.stack_report(lay, drops=[5])
 
 
-def test_beam_section_dock_computes_and_reports_errors():
+def test_beam_section_dock_computes_and_reports_errors(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     dock = BeamSectionDock(QMainWindow())
     dock.dims.setText("b=2 h=6")
     assert dock.compute()["area"] == pytest.approx(12)
@@ -147,14 +146,13 @@ def test_release_checks_find_mechanisms():
 DOFS_ALL = bs.DOFS
 
 
-def test_beam_dock_checks_releases():
+def test_beam_dock_checks_releases(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     host = QMainWindow()
     dock = BeamSectionDock(host)
     rows = dock.check_releases()
@@ -166,14 +164,13 @@ def test_beam_dock_checks_releases():
     assert dock.check_releases() is None
 
 
-def test_beam_dock_propagates_frames_and_places_shell_surfaces():
+def test_beam_dock_propagates_frames_and_places_shell_surfaces(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     host = QMainWindow()
     dock = BeamSectionDock(host)
     assert dock.check_chain()["flags"] == [] and "member 3" in dock.report.text()
@@ -201,14 +198,13 @@ def test_frame_overlay_and_dock_draw():
     assert np.allclose(verts[3], [1, 0, 1])  # up axis, 0.5 * length 2
 
 
-def test_beam_dock_draws_the_frames_through_the_scene():
+def test_beam_dock_draws_the_frames_through_the_scene(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     seen = []
 
     class Host(QMainWindow):
@@ -239,18 +235,17 @@ def test_shell_overlay_draws_top_bottom_and_posts():
         bs.shell_overlay(pts, [], 0.2)
 
 
-def test_beam_dock_draws_the_shell_on_the_active_model():
+def test_beam_dock_draws_the_shell_on_the_active_model(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
 
-    QApplication.instance() or QApplication([])
     seen = []
 
     class Host(QMainWindow):
@@ -295,18 +290,16 @@ def test_session_reverses_a_connected_shell_patch_and_previews_it():
         s.reverse_shell_patch(99)
 
 
-def test_beam_dock_previews_and_reverses_a_patch():
+def test_beam_dock_previews_and_reverses_a_patch(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
-
-    QApplication.instance() or QApplication([])
 
     class Host(QMainWindow):
         session = Session()
@@ -327,18 +320,17 @@ def test_beam_dock_previews_and_reverses_a_patch():
     assert dock.reverse_patch(True) is None
 
 
-def test_seed_follows_the_last_click():
+def test_seed_follows_the_last_click(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
 
-    QApplication.instance() or QApplication([])
     pts = np.array(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 9, 0], [10, 9, 0], [9, 10, 0.0]]
     )
@@ -385,15 +377,13 @@ def test_order_chain_follows_one_open_path_and_rejects_the_rest():
         order_chain([])
 
 
-def test_dock_takes_the_chain_from_the_models_line_cells():
+def test_dock_takes_the_chain_from_the_models_line_cells(qapp):
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
-
-    QApplication.instance() or QApplication([])
 
     class Host(QMainWindow):
         session = Session()

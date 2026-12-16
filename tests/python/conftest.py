@@ -77,3 +77,17 @@ def pytest_collection_finish(session):
         f"    git lfs pull --include={includes}",
         returncode=4,
     )
+
+
+def pytest_collection_modifyitems(config, items):
+    """The core-only matrix still runs the desktop's Qt-free calculations."""
+    if config.pluginmanager.hasplugin("pytest-qt"):
+        return
+    needs_qt = pytest.mark.skip(reason="requires the optional pytest-qt plugin")
+    for item in items:
+        if (
+            item.name.startswith("test_")
+            and item.path.name.startswith("test_gui")
+            and {"qtbot", "qapp"}.intersection(getattr(item, "fixturenames", ()))
+        ):
+            item.add_marker(needs_qt)

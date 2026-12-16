@@ -46,14 +46,13 @@ def test_conflicts_trace_to_their_source():
     assert cn.dof_graph(cs[:1]) == [(1, 2, "r1")]
 
 
-def test_connector_dock_lists_conflicts_and_cards():
+def test_connector_dock_lists_conflicts_and_cards(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from meshioplusplus_gui.ui.connector_dock import ConnectorDock, parse_connectors
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
-    QApplication.instance() or QApplication([])
     dock = ConnectorDock(QMainWindow())
     assert dock.check() == []
     assert "SPRING2" in dock.report.toPlainText()
@@ -83,18 +82,17 @@ def test_connector_overlay_draws_lines_and_a_tripod_and_reports_missing_nodes():
     assert v.shape == (0, 3) and s.shape == (0, 2) and m == []
 
 
-def test_connector_dock_draws_through_the_scene():
+def test_connector_dock_draws_through_the_scene(qapp):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.connector_dock import ConnectorDock
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
 
     import meshioplusplus as mio
 
-    QApplication.instance() or QApplication([])
     drawn = []
 
     class Scene:
