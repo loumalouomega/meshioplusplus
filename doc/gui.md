@@ -348,6 +348,8 @@ Use **Window → Selection Sets** with the window, lasso or brush pick modes. Dr
 
 Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
 
+In **Window → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
+
 In **Window → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
 
 ![A shaded interval across the temperature profile highlights its path on the mesh](./public/images/desktop/interval.png)

@@ -146,9 +146,9 @@ Use two viewport picks to dimension a section and snap them to section corners.
 
 ## 21.12 Mesh size fields {#group-12}
 
-Combine point sources and inspect the requested sizes.
+Combine point sources and export the size field as a Medit mesh and solution pair.
 
-[![Combine point sources and inspect the requested sizes.](./public/images/desktop/size_field.png)](./public/images/desktop/size_field.png)
+[![Combine point sources and export the size field as a Medit mesh and solution pair.](./public/images/desktop/size_field.png)](./public/images/desktop/size_field.png)
 
 Locate the two source markers on the surface before dragging them.
 
