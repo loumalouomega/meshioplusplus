@@ -1762,7 +1762,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.24 Run orchestration and diagnostic navigation **L** {#gui-run-orchestration-and-diagnostic-navigation}
 
-- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages. `solver_log.py` already links log lines to model objects and selects cases to retry; the run table and navigation remain. The Tools dock also exposes a calculator for it.
+- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages. `solver_log.py` already links log lines to model objects and selects cases to retry, and Window → Solver log parses a pasted or loaded log into a filterable diagnostics table and selects the mentioned elements in the active document; the run table and case retry remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.24.1** Represent mesh generation, validation, solver stages, transfer and report generation as a directed job graph. Show required inputs and declared outputs for every edge.
   - **21.24.2** Schedule independent cases within CPU, memory, scratch space and optional licence limits. Explain the resource or dependency holding a queued job.

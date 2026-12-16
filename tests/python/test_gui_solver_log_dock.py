@@ -1,0 +1,68 @@
+"""Solver log diagnostics linked to elements."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+LOG = """step 1 started
+WARNING: element 2 has a negative Jacobian
+ERROR: element 3 distorted, material steel missing
+ERROR: element 99 unknown
+note: converged in 4 iterations
+"""
+
+
+def _dock(qtbot):
+    from meshioplusplus_gui.ui.solver_log_dock import SolverLogDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    return win, SolverLogDock(win)
+
+
+def test_parse_and_filter(qtbot):
+    win, dock = _dock(qtbot)
+    dock.text.setPlainText(LOG)
+    assert (
+        len(dock.parse()) == 4
+        and "2 error(s), 1 warning(s), 1 note(s)" in dock.status.text()
+    )
+    dock.level.setCurrentText("error")
+    assert dock.table.rowCount() == 2
+    assert "material steel" in dock.table.item(0, 3).text()
+
+
+def test_select_elements(qtbot):
+    win, dock = _dock(qtbot)
+    dock.text.setPlainText(LOG)
+    dock.parse()
+    assert dock.select_elements() is None and "Cannot select" in dock.status.text()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    tri = np.array([[0, 1, 2], [1, 3, 2], [0, 1, 3]])
+    win.session.add(mio.Mesh(pts, [("triangle", tri)]), "m")
+    assert dock.select_elements() == [1, 2]
+    assert "1 number(s) out of range" in dock.status.text()
+    dock.one_based.setChecked(False)
+    assert dock.select_elements() == [2]
+    dock.level.setCurrentText("note")
+    assert dock.select_elements() == [] and "No mentioned" in dock.status.text()
+
+
+def test_load(qtbot, tmp_path):
+    win, dock = _dock(qtbot)
+    dock.path.setText(str(tmp_path / "none.log"))
+    assert not dock.load() and "Cannot read" in dock.status.text()
+    f = tmp_path / "a.log"
+    f.write_text(LOG)
+    dock.path.setText(str(f))
+    assert dock.load() and "element 2" in dock.text.toPlainText()

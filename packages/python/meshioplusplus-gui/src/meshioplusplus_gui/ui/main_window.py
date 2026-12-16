@@ -206,6 +206,7 @@ class MainWindow(QMainWindow):
         from .idealisation_dock import IdealisationDock
         from .curve_dock import CurveDock
         from .size_field_dock import SizeFieldDock
+        from .solver_log_dock import SolverLogDock
         from .sketch_dock import SketchDock
         from .surgery_dock import SurgeryDock
         from .topology_dock import TopologyDock
@@ -391,6 +392,10 @@ class MainWindow(QMainWindow):
         self.curve_dock = CurveDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.curve_dock)
         self.curve_dock.hide()
+
+        self.solver_log_dock = SolverLogDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.solver_log_dock)
+        self.solver_log_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -990,6 +995,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("solver log", self.solver_log_dock),
             ("material curve", self.curve_dock),
             ("surface preparation", self.idealisation_dock),
             ("features", self.feature_dock),
