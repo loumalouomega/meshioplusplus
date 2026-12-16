@@ -59,3 +59,33 @@ def compare(field_a, field_b):
 def estimated_cells(sizes, volume, dim=3):
     """Rough cell count from the mean size (unit-cube cells of that edge)."""
     return float(volume / np.mean(sizes) ** dim)
+
+
+def source_segments(sources, arm=None):
+    """Line segments that mark ``sources`` in a viewport.
+
+    A point source is a three-axis cross whose arm is ``arm`` (default its
+    radius, or its size when the radius is zero); a line source is its
+    segment. Returns ``(points, segments)`` with 3-D points."""
+    pts, segs = [], []
+
+    def add(a, b):
+        n = len(pts)
+        pts.extend([a, b])
+        segs.append([n, n + 1])
+
+    def pad(v):
+        out = np.zeros(3)
+        v = np.asarray(v, float)
+        out[: len(v)] = v
+        return out
+
+    for s in sources:
+        a = pad(s.point)
+        if isinstance(s, LineSource):
+            add(a, pad(s.b))
+            continue
+        length = arm if arm is not None else (s.radius or s.size)
+        for axis in np.eye(3):
+            add(a - axis * length, a + axis * length)
+    return np.array(pts).reshape(-1, 3), segs

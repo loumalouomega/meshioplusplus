@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..size_field import LineSource, Source
+from ..size_field import LineSource, Source, source_segments
 
 
 def _vec(text: str):
@@ -92,6 +92,9 @@ class SizeFieldDock(QDockWidget):
         self.evaluate_button = QPushButton("Evaluate on mesh")
         self.evaluate_button.clicked.connect(self.evaluate)
         layout.addWidget(self.evaluate_button)
+        self.show_button = QPushButton("Show sources in viewport")
+        self.show_button.clicked.connect(self.show_sources)
+        layout.addWidget(self.show_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -111,6 +114,22 @@ class SizeFieldDock(QDockWidget):
         self.sources.append(src)
         self._fill()
         return src
+
+    def show_sources(self):
+        """Mark the sources over the model: crosses for points, segments for
+        lines."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        if not self.sources:
+            scene.show_overlay_lines(None)
+            self.status.setText("Add a source first")
+            return 0
+        pts, segs = source_segments(self.sources)
+        n = scene.show_overlay_lines(pts, segs, color=(1.0, 0.7, 0.1))
+        self.status.setText(f"Marked {len(self.sources)} source(s)")
+        return n
 
     def clear(self):
         self.sources.clear()

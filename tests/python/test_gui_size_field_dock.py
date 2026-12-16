@@ -53,3 +53,26 @@ def test_dock(qtbot):
     assert "size_field" in win.session.documents["m"].mesh.point_data
     dock.clear()
     assert dock.table.rowCount() == 0
+
+
+def test_sources_are_marked_in_the_viewport(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.size_field import LineSource, Source, source_segments
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts, segs = source_segments(
+        [Source([0, 0], 0.1, radius=2), LineSource([0, 0], [1, 1], 0.1)]
+    )
+    assert pts.shape == (8, 3) and len(segs) == 4
+    assert pts[1] == pytest.approx([2, 0, 0])  # the arm is the radius
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SizeFieldDock(win)
+    assert dock.show_sources() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.show_sources() == 0 and "Add a source" in dock.status.text()
+    dock.a.setText("0 0 0")
+    dock.add_source()
+    assert dock.show_sources() == 3 and len(win.scene._overlay_actors) == 1
