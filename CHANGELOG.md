@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop streamlines](doc/gui.md#remaining-workflow-building-blocks).** Window → Streamlines seeds along a line, integrates streamlines through a vector point field with RK4 and adds them as a line document; each line reports why it stopped (left domain, stagnation or step limit) (`session.trace_streamlines`).
 - **[Desktop path probe](doc/gui.md#remaining-workflow-building-blocks).** Window → Path probe samples a scalar point field at evenly spaced arc lengths along a polyline (inverse-distance average of the four nearest nodes), plots it, reports how far samples lie from the mesh nodes and exports `s,value,distance_to_node` as CSV (`session.probe_path`).
 - **[Desktop nodal recovery](doc/gui.md#remaining-workflow-building-blocks).** Window → Nodal recovery averages a scalar cell field to the nodes (`<field>:nodal`) with a jump index (`<field>:jump`), reports the nodes where the jump exceeds 0.5 and selects the cells around them (`session.recover_field`).
 - **[Desktop derived fields](doc/gui.md#remaining-workflow-building-blocks).** Window → Derived fields defines point-data fields from arithmetic expressions over other fields (`sqrt`, `abs`, `exp`, `log`, `sin`, `cos`, `maximum`, `minimum`), rejects circular definitions, marks fields stale when the mesh changes and recomputes them in dependency order; a field that cannot be computed is reported while independent ones still are.

@@ -2449,6 +2449,67 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- streamlines (roadmap 21.29) ------------------------------------------------
+    def trace_streamlines(
+        self,
+        field: str,
+        seeds,
+        step: float,
+        max_steps: int = 500,
+        document: Optional[str] = None,
+        name: str = "streamlines",
+    ):
+        """Integrate streamlines through a vector point field.
+
+        The field at a point is the inverse-distance average of the four
+        nearest nodes; integration stops on leaving the mesh bounding box, at
+        stagnation or after ``max_steps``. Adds the lines as a new document
+        and returns ``(document, reasons)``."""
+        import meshioplusplus as mio
+
+        from .streamlines import rk4
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.point_data:
+            raise KeyError(f"no point field {field!r}")
+        vec = np.asarray(mesh.point_data[field], float)
+        if vec.ndim != 2:
+            raise ValueError("a vector field is needed")
+        if step <= 0 or max_steps < 1:
+            raise ValueError("step and max_steps must be positive")
+        pts = np.asarray(mesh.points, float)
+        pts3 = np.zeros((len(pts), 3))
+        pts3[:, : pts.shape[1]] = pts
+        v3 = np.zeros((len(pts), 3))
+        v3[:, : vec.shape[1]] = vec
+        k = min(4, len(pts3))
+
+        def sample(x):
+            d = np.linalg.norm(pts3 - x, axis=1)
+            near = np.argpartition(d, k - 1)[:k]
+            if d[near].min() < 1e-12:
+                return v3[near[np.argmin(d[near])]]
+            w = 1.0 / d[near]
+            return (w[:, None] * v3[near]).sum(axis=0) / w.sum()
+
+        bounds = (pts3.min(axis=0), pts3.max(axis=0))
+        points, cells, reasons = [], [], []
+        for seed in np.atleast_2d(np.asarray(seeds, float)):
+            line, why = rk4(sample, seed, step, max_steps, bounds)
+            reasons.append(why)
+            if len(line) < 2:
+                continue
+            base = len(points)
+            points.extend(line.tolist())
+            cells.extend([base + i, base + i + 1] for i in range(len(line) - 1))
+        if not cells:
+            raise ValueError("no streamline could leave its seed")
+        out = self.add(
+            mio.Mesh(np.array(points), [("line", np.array(cells, int))]), name
+        )
+        return out, reasons
+
     # -- probing along a path (roadmap 21.28) ------------------------------------
     def probe_path(
         self, path_points, field: str, samples: int = 50, document: Optional[str] = None

@@ -1,0 +1,112 @@
+"""Trace streamlines through a vector point field from line seeds."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..streamlines import seeds_on_line
+
+
+def _vec(text):
+    parts = [float(p) for p in text.replace(",", " ").split()]
+    if len(parts) == 2:
+        parts.append(0.0)
+    if len(parts) != 3:
+        raise ValueError("a point needs 2 or 3 numbers")
+    return parts
+
+
+class StreamlineDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Streamlines", window)
+        self.setObjectName("streamlineDock")
+        self.window = window
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.field = QComboBox()
+        self.field.setAccessibleName("Vector field")
+        self.start = QLineEdit("0 0 0")
+        self.start.setAccessibleName("Seed line start")
+        self.end = QLineEdit("0 1 0")
+        self.end.setAccessibleName("Seed line end")
+        self.count = QSpinBox()
+        self.count.setRange(1, 500)
+        self.count.setValue(5)
+        self.count.setAccessibleName("Seed count")
+        self.step = QDoubleSpinBox()
+        self.step.setDecimals(6)
+        self.step.setRange(1e-9, 1e9)
+        self.step.setValue(0.05)
+        self.step.setAccessibleName("Step length")
+        self.max_steps = QSpinBox()
+        self.max_steps.setRange(1, 100000)
+        self.max_steps.setValue(500)
+        self.max_steps.setAccessibleName("Maximum steps")
+        for label, w in (
+            ("Field", self.field),
+            ("Seed start", self.start),
+            ("Seed end", self.end),
+            ("Seeds", self.count),
+            ("Step", self.step),
+            ("Max steps", self.max_steps),
+        ):
+            form.addRow(label, w)
+        self.refresh_button = QPushButton("Refresh fields")
+        self.refresh_button.clicked.connect(self.refresh)
+        self.trace_button = QPushButton("Trace")
+        self.trace_button.clicked.connect(self.trace)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.trace_button)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+        self.refresh()
+
+    def refresh(self):
+        self.field.clear()
+        doc = self.window.session.document()
+        if doc is None:
+            return []
+        names = sorted(
+            k for k, v in doc.mesh.point_data.items() if getattr(v, "ndim", 1) == 2
+        )
+        self.field.addItems(names)
+        return names
+
+    def trace(self):
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No vector point field in the active document")
+            return None
+        try:
+            seeds = seeds_on_line(
+                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
+            )
+            doc, reasons = self.window.session.trace_streamlines(
+                name, seeds, self.step.value(), self.max_steps.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot trace: {exc}")
+            return None
+        kinds = {r: reasons.count(r) for r in sorted(set(reasons))}
+        self.status.setText(
+            f"{len(reasons)} streamline(s) in {doc.name}: "
+            + ", ".join(f"{n} {r}" for r, n in kinds.items())
+        )
+        return doc

@@ -1817,7 +1817,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.29 Flow exploration and transport **L** {#gui-flow-exploration-and-transport}
 
-- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; sampling on meshes, pathlines and the dock remain. The Tools dock also exposes a calculator for it.
+- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; Window → Streamlines samples a vector point field on the open mesh, seeds from a line and adds the traced lines as a document with the stop reason per line; pathlines, time release and viewport seed placement remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.29.1** Place seed points on a rake, ring, patch or clipped grid. Drag handles with a coarse preview before requesting a full integration.
   - **21.29.2** Separate steady streamlines from time-dependent pathlines and streaklines. Configure release times, forward or backward integration and termination bounds.
