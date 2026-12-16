@@ -121,3 +121,9 @@ def test_diagnostic_bundle_excludes_models(tmp_path):
     assert zipfile.ZipFile(out).namelist() == ["bundle.json"]
     with pytest.raises(ValueError):
         db.write(tmp_path / "e.zip", b, files=["plate.MSH"])
+
+
+def test_strip_literals_keeps_the_command():
+    assert db.strip_literals("session.open('/home/a/x.step', name=\"p\")") == (
+        'session.open("…", name="…")'
+    )

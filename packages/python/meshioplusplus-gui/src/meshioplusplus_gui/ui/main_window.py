@@ -1060,6 +1060,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction("Keyboard &shortcuts…", self._show_shortcuts)
         help_menu.addAction("Desktop &guide", self._open_guide)
         help_menu.addSeparator()
+        help_menu.addAction("&Diagnostic bundle…", self.show_diagnostics)
         help_menu.addAction("&About meshio++", self._about)
         self.setAcceptDrops(True)
         bar = QToolBar("Ribbon", self)
@@ -2434,6 +2435,15 @@ class MainWindow(QMainWindow):
             save_workspace_prefs(prefs)
         except OSError as exc:
             self.statusBar().showMessage(f"Shortcuts not saved: {exc}", 3000)
+
+    def show_diagnostics(self, show: bool = True):
+        """Open the diagnostic bundle preview (Help menu)."""
+        from .diagnostic_dialog import DiagnosticDialog
+
+        dialog = DiagnosticDialog(self)
+        if show:
+            dialog.exec()
+        return dialog
 
     def _dock_widgets(self) -> dict:
         return {a: v for a, v in vars(self).items() if isinstance(v, QDockWidget)}

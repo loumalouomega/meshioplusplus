@@ -89,3 +89,25 @@ def test_shortcut_editor_reports_conflicts_and_persists(window):
     assert window.commands["frame"].shortcut().toString() == "Ctrl+Alt+8"
     again.restore()
     assert window.commands["frame"].shortcut().toString() == again.defaults["frame"]
+
+
+def test_diagnostic_bundle_has_no_model_data(window, tmp_path):
+    import json
+    import zipfile
+
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    window.session.add(mio.Mesh(np.zeros((3, 3)), []), "secret-part")
+    window.session.record("session.open('/home/alice/jobs/secret-part.step')")
+    dlg = window.show_diagnostics(show=False)
+    text = dlg.preview.toPlainText()
+    assert "secret-part" not in text and "alice" not in text
+    assert json.loads(text)["documents"] == 1
+    dlg.log_box.setChecked(True)
+    assert "alice" not in dlg.preview.toPlainText()
+    assert "<user>" in dlg.preview.toPlainText()
+    out = dlg.save(str(tmp_path / "d.zip"))
+    names = zipfile.ZipFile(out).namelist()
+    assert names == ["bundle.json"]

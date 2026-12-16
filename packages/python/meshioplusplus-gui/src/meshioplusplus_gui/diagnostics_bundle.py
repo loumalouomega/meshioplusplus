@@ -35,6 +35,12 @@ def redact(text, home=None, user=None):
     return text
 
 
+def strip_literals(text):
+    """Replace quoted strings (file and document names) with a placeholder, so
+    a step keeps its command but not what it was applied to."""
+    return re.sub(r"""(['"]).*?\1""", '"…"', text)
+
+
 def collect(versions, backend, steps, log="", include_log=False, **extra):
     """The bundle's contents, ready to preview before anything is written."""
     bundle = dict(versions=dict(versions), rendering_backend=backend, steps=list(steps))
