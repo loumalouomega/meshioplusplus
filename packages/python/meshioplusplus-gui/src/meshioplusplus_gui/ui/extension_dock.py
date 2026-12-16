@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -32,9 +35,9 @@ class ExtensionDock(QDockWidget):
         self.safe = QCheckBox("Safe mode: run no extension")
         self.safe.toggled.connect(self._set_safe)
         layout.addWidget(self.safe)
-        self.table = QTableWidget(0, 4)
+        self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ("Extension", "Version", "State", "Shortcuts")
+            ("Extension", "Version", "State", "Shortcuts", "Commands")
         )
         self.table.setAccessibleName("Extensions")
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -45,6 +48,12 @@ class ExtensionDock(QDockWidget):
         self.disable_button.clicked.connect(lambda: self.set_enabled(False))
         layout.addWidget(self.enable_button)
         layout.addWidget(self.disable_button)
+        self.example_name = QLineEdit("example_extension")
+        self.example_name.setAccessibleName("Example extension name")
+        layout.addWidget(self.example_name)
+        self.example_button = QPushButton("Write an example extension to a folder")
+        self.example_button.clicked.connect(self.write_example)
+        layout.addWidget(self.example_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -76,7 +85,8 @@ class ExtensionDock(QDockWidget):
                 else ("disabled" if not e.enabled else "held by safe mode")
             )
             keys = ", ".join(sorted(getattr(e, "shortcuts", {}) or {}))
-            for c, t in enumerate((n, e.version, state, keys)):
+            cmds = ", ".join(sorted(e.commands))
+            for c, t in enumerate((n, e.version, state, keys, cmds)):
                 self.table.setItem(r, c, QTableWidgetItem(t))
         found = extension_check.conflicts(self._table())
         absent = sorted(set(self.registry.stored_settings) - set(names))
@@ -115,3 +125,25 @@ class ExtensionDock(QDockWidget):
         self.registry.extensions[name].enabled = False
         self.refresh()
         return []
+
+    def write_example(self, folder=None):
+        """Write the example extension and its test into ``folder`` (asked
+        for when omitted); returns the written paths."""
+        if not isinstance(folder, (str, Path)):
+            from PySide6.QtWidgets import QFileDialog
+
+            folder = QFileDialog.getExistingDirectory(self, "Folder for the example")
+            if not folder:
+                return []
+        try:
+            files = extension_check.generate_example(self.example_name.text())
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return []
+        out = []
+        for fname, text in files.items():
+            path = Path(folder) / fname
+            path.write_text(text)
+            out.append(str(path))
+        self.status.setText("Wrote " + ", ".join(out))
+        return out

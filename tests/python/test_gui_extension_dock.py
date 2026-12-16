@@ -48,3 +48,21 @@ def test_dock(qtbot):
     assert reg.active_extensions() == []
     dock.safe.setChecked(False)
     assert dock.table.item(0, 2).text() == "running"
+
+
+def test_dock_lists_commands_and_writes_an_example(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = ExtensionDock(win)
+    win.extensions.register(
+        DesktopExtension("alpha", "1", commands={"alpha.go": print})
+    )
+    dock.refresh()
+    assert dock.table.item(0, 4).text() == "alpha.go"
+    written = dock.write_example(tmp_path)
+    assert len(written) == 2 and all(os.path.exists(w) for w in written)
+    dock.example_name.setText("bad name")
+    assert dock.write_example(tmp_path) == [] and "valid" in dock.status.text()

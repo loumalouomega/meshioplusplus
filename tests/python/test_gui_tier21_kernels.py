@@ -117,3 +117,31 @@ def test_command_search_keeps_unavailable_commands_last():
     assert ws.search_commands(entries, "clean mesh")[0][1] == "Clean mesh"
     assert ws.search_commands(entries, "open file")[0][1] == "Open file"
     assert ws.search_commands(entries, "zzz") == []
+
+
+def test_extension_command_owners_and_example_generator(tmp_path):
+    import subprocess
+    import sys
+
+    from meshioplusplus_gui import extension_check as ec
+    from meshioplusplus_gui.automation import DesktopExtension, ExtensionRegistry
+
+    reg = ExtensionRegistry()
+    reg.register(DesktopExtension("a", "1", commands={"x": print, "y": print}))
+    reg.register(DesktopExtension("b", "1", commands={"x": print}, enabled=False))
+    assert ec.command_owners(reg)["x"] == ["a", "b"]
+    assert ("x", "b", False) in ec.command_status(reg)
+    assert ("y", "a", True) in ec.command_status(reg)
+    files = ec.generate_example("demo_ext")
+    for fname, text in files.items():
+        (tmp_path / fname).write_text(text)
+    gui_src = str(__import__("meshioplusplus_gui").__path__[0].rsplit("/", 1)[0])
+    out = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        env={**__import__("os").environ, "PYTHONPATH": f"{gui_src}:{tmp_path}"},
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+    with pytest.raises(ValueError):
+        ec.generate_example("not a name")

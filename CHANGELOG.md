@@ -28,6 +28,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
 - GUI: Window → Surface preparation can measure midsurface thickness to the other face's surface instead of its nodes.
+- GUI: Window → Extensions shows each extension's commands, keeps an unavailable command's owner visible and writes an example extension with a headless test to a folder.
 - GUI: Window → Project recovery compares a project's autosave with its last complete save (newer stamp, documents added, removed and changed) and opens either one.
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
