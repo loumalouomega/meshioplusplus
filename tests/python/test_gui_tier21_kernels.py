@@ -222,3 +222,23 @@ def test_undo_and_cancellation_checks():
     assert ec.undo_check(lambda s: None)[0] is False
     ok, detail = ec.cancellation_check()
     assert ok, detail
+
+
+def test_session_event_and_migration_checks():
+    from meshioplusplus_gui import extension_check as ec
+
+    ok, detail = ec.events_check(lambda event, name: None)
+    assert ok, detail
+    seen = []
+    ec.events_check(lambda event, name: seen.append(event))
+    assert seen.index("added") < seen.index("changed") < seen.index("removed")
+
+    def boom(event, name):
+        if event == "changed":
+            raise RuntimeError("listener bug")
+
+    ok, detail = ec.events_check(boom)
+    assert not ok and "listener bug" in detail
+    ok, detail = ec.migration_check({"a": 1, "b": [2, 3]})
+    assert ok, detail
+    assert ec.migration_check()[0]

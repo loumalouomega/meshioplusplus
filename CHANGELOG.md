@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: `extension_check.events_check` and `migration_check` extend the extension compatibility kit to session listeners and to settings kept through a project migration.
 - GUI: Window → Project recovery can open a project written by a newer schema read-only; saving over it is refused and a recovered copy under another name can be saved.
 - GUI: Window → Project recovery compares the active document on two branches (geometry, fields, sets) and copies a point or cell field across with a preview that refuses a length mismatch.
 - GUI: Window → Project recovery checkpoints the open documents, forks named branches from the head, switches between them (undoable, meshes shared) and lists each branch's ancestry and where it first parted from the first one.

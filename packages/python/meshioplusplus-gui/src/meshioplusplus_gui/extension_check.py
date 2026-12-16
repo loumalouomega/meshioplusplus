@@ -286,3 +286,69 @@ def cancellation_check(delay=0.05):
     if arrived:
         return False, f"{len(arrived)} file(s) arrived after cancelling"
     return True, "nothing arrived after cancelling"
+
+
+def events_check(listener):
+    """Check how an extension's session listener behaves.
+
+    Installs ``listener(event, name)`` on a fresh session, adds a document,
+    edits it, undoes and removes it, and requires that the listener saw
+    ``added``, ``changed`` and ``removed`` in that order and never raised
+    (a listener's exception would otherwise stop the session's own work).
+    Returns ``(ok, detail)``."""
+    import copy
+
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    from .session import Session
+
+    seen = []
+
+    def spy(event, name):
+        seen.append(event)
+        listener(event, name)
+
+    s = Session()
+    s.subscribe(spy)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    try:
+        s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "kit")
+        edited = copy.deepcopy(s.documents["kit"].mesh)
+        edited.points = edited.points + 1.0
+        s._replace(s.documents["kit"], edited, label="kit edit")
+        s.undo()
+        s.close("kit")
+    except Exception as exc:  # report the listener's failure, whatever it was
+        return False, f"{type(exc).__name__}: {exc}"
+    order = [e for e in seen if e in ("added", "changed", "removed")]
+    first = {e: order.index(e) for e in ("added", "changed", "removed") if e in order}
+    if set(first) != {"added", "changed", "removed"}:
+        return False, "saw only " + ", ".join(sorted(set(order)) or ["nothing"])
+    if not first["added"] < first["changed"] < first["removed"]:
+        return False, "events arrived out of order: " + ", ".join(order)
+    return True, f"{len(seen)} event(s)"
+
+
+def migration_check(settings=None):
+    """Check that an extension's stored settings survive project migration.
+
+    Takes a version-0 manifest carrying ``plugin_settings`` (and any other
+    keys the extension adds) through ``migrate_manifest``; the settings must
+    come out unchanged and a second migration must change nothing. Returns
+    ``(ok, detail)``."""
+    from .project import migrate_manifest
+
+    stored = {"ext": dict(settings or {"threshold": 3})}
+    manifest = {"documents": [], "plugin_settings": stored}
+    try:
+        once = migrate_manifest(manifest)
+        twice = migrate_manifest(once)
+    except Exception as exc:  # a migration that raises is a failed check
+        return False, f"{type(exc).__name__}: {exc}"
+    if once.get("plugin_settings") != stored:
+        return False, "the extension's settings changed during migration"
+    if once != twice:
+        return False, "migrating twice changed the manifest again"
+    return True, "settings kept; migration is idempotent"
