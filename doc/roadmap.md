@@ -1553,7 +1553,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.5 Sketch planes and geometric construction **L** {#gui-sketch-planes-and-geometric-construction}
 
-- **State today.** `ui/profile_dialog.py` — The polygon and revolve editors accept coordinate pairs. Extend the interactive editor to create reusable planar geometry on the part. `sketch_planes.py` already provides planes from points or normals, local and world transforms and snapping; the interface and viewport integration remain.
+- **State today.** `ui/profile_dialog.py` — The polygon and revolve editors accept coordinate pairs. Extend the interactive editor to create reusable planar geometry on the part. `sketch_planes.py` already provides planes from points or normals, local and world transforms and snapping; the interface and viewport integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.5.1** Start sketches on datum planes, planar faces or three picked points. Display local axes, normal direction and the transform back to model space.
   - **21.5.2** Draw construction lines, centre marks, circles, tangent arcs, slots and interpolating splines. Support typed relative, polar and absolute coordinates.
@@ -1575,7 +1575,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.7 Feature dependencies and solid editing **L** {#gui-feature-dependencies-and-solid-editing}
 
-- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate. `feature_tree.py` already provides dependencies, suppression, rollback and rebuild failure reports; the interface and viewport integration remain.
+- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate. `feature_tree.py` already provides dependencies, suppression, rollback and rebuild failure reports; the interface and viewport integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.7.1** Add an adjustable history marker and a parent/child graph. Highlight the geometry contributed by a feature at the selected point in the history.
   - **21.7.2** Offer symmetric, up-to-face, through-all and offset termination for additive and subtractive features. Preview the retained side and direction.
@@ -1586,7 +1586,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.8 Surface preparation and idealisation **L** {#gui-surface-preparation-and-idealisation}
 
-- **State today.** `diagnostics.py` — Mesh defect groups and protected openings are available. A simulation model often needs intentional simplification of the source CAD before tessellation. `idealisation.py` already provides thin-wall tests, midsurfaces and gap sewing; the interface and viewport integration remain.
+- **State today.** `diagnostics.py` — Mesh defect groups and protected openings are available. A simulation model often needs intentional simplification of the source CAD before tessellation. `idealisation.py` already provides thin-wall tests, midsurfaces and gap sewing; the interface and viewport integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.8.1** Inventory small holes, short edges, sliver faces, narrow channels and blends relative to a target mesh size. Group repeated candidates by dimensions and neighbourhood.
   - **21.8.2** Allow keep rules for load faces, sealing surfaces, bolt seats and named ports. Show the reason a candidate is protected.
@@ -1597,7 +1597,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.9 Assembly placement and interference **XL** {#gui-assembly-placement-and-interference}
 
-- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances. `interference.py` already places parts and finds bounding-box interference; exact solid interference and the assembly UI remain.
+- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances. `interference.py` already places parts and finds bounding-box interference; exact solid interference and the assembly UI remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.9.1** Add a component browser for definitions, occurrences, local transforms, visibility and suppression. Distinguish editing one instance from changing every copy.
   - **21.9.2** Provide a translation and rotation manipulator with numeric increments, datum snapping and a selectable pivot.
@@ -1619,7 +1619,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.11 Section drawings and manufacturing references **M** {#gui-section-drawings-and-manufacturing-references}
 
-- **State today.** `measurements.py` — The measurement helpers export geometry and dimensions. Build associative drawing sheets from these objects for preparation and verification. `section_drawing.py` already provides plane sections, dimensions, hatching and title data; the interface and viewport integration remain.
+- **State today.** `measurements.py` — The measurement helpers export geometry and dimensions. Build associative drawing sheets from these objects for preparation and verification. `section_drawing.py` already provides plane sections, dimensions, hatching and title data; the interface and viewport integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.11.1** Place front, side, auxiliary and isometric views at declared scales. Align projections and choose first-angle or third-angle conventions.
   - **21.11.2** Draw section arrows, break lines and detail bubbles linked to the source cut. Hatch separate parts with independent orientations.
@@ -1784,7 +1784,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.26 Field expressions and derived data dependencies **L** {#gui-field-expressions-and-derived-data-dependencies}
 
-- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from. `field_graph.py` already tracks derived-field dependencies and stale sets; the expression editor integration remains.
+- **State today.** `calculator.py` — The typed calculator evaluates expressions and attaches arrays. Persistent derived quantities need dependencies, invalidation and an explanation of where each sample came from. `field_graph.py` already tracks derived-field dependencies and stale sets; the expression editor integration remains. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.26.1** Build an expression editor with field completion, tensor component hints, dimensional checks and a preview for the picked entity.
   - **21.26.2** Display the association and frame of each operand. Require an explicit projection or averaging rule when mixing nodes, cells and integration points.
@@ -1795,7 +1795,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.27 Integration points and stress recovery **L** {#gui-integration-points-and-stress-recovery}
 
-- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities. `stress_recovery.py` already averages nodal values with spread and computes von Mises and principal values; integration-point readers and the discontinuity display remain.
+- **State today.** `result_catalogue.py` — The catalogue distinguishes field associations and material interfaces. Add a dedicated inspector for raw solver samples and recovered quantities. `stress_recovery.py` already averages nodal values with spread and computes von Mises and principal values; integration-point readers and the discontinuity display remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.27.1** Show quadrature points at their mapped locations with parent element, local coordinates, weights, section point and original component conventions.
   - **21.27.2** Compare raw, element-averaged, extrapolated and nodally averaged values in linked panes. Identify the selected method on legends and exports.
@@ -1828,7 +1828,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.30 Modal and harmonic response **L** {#gui-modal-and-harmonic-response}
 
-- **State today.** `animation.py` — Harmonic phase meshes and modal frame export exist. Analysts need an interactive browser for compatible mode shapes and frequency-response data. `modal.py` already provides MAC, mode matching and modal receptance; mode animation and result integration remain.
+- **State today.** `animation.py` — Harmonic phase meshes and modal frame export exist. Analysts need an interactive browser for compatible mode shapes and frequency-response data. `modal.py` already provides MAC, mode matching and modal receptance; mode animation and result integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.30.1** List modes by case, frequency, damping and reported participation factors. Distinguish rigid modes, repeated frequencies and unavailable metadata.
   - **21.30.2** Scrub phase, control amplitude and loop a normalised shape about its reference configuration. Keep display exaggeration separate from physical values.

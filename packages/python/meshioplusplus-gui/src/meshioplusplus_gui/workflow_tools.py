@@ -19,6 +19,13 @@ from . import (
     constraint_solver,
     deck_inspect,
     design_exploration,
+    feature_tree,
+    field_graph,
+    idealisation,
+    interference,
+    modal,
+    section_drawing,
+    stress_recovery,
     diagnostics_bundle,
     extension_check,
     laminate,
@@ -203,6 +210,123 @@ def stream(omega, radius, step, steps):
         int(steps),
     )
     return f"Length {streamlines.length(pts):.4g}, {len(pts)} points, stopped: {why}"
+
+
+def sketch_rectangle(width, height, expression_width, expression_height):
+    params = constraint_solver.resolve(
+        {"w": expression_width or width, "h": expression_height or height}
+    )
+    from .constraint_solver import Sketch
+
+    sk = Sketch(
+        [
+            [0, 0],
+            [params["w"] * 0.8, 0.1],
+            [params["w"] * 0.8, params["h"] * 0.9],
+            [0.1, params["h"] * 0.9],
+        ]
+    )
+    sk.fix(0, (0, 0))
+    sk.horizontal(0, 1)
+    sk.vertical(1, 2)
+    sk.horizontal(2, 3)
+    sk.vertical(3, 0)
+    sk.distance(0, 1, params["w"])
+    sk.distance(1, 2, params["h"])
+    info = sk.solve()
+    return (
+        f"w={params['w']:.6g}, h={params['h']:.6g}; "
+        f"{'solved' if info['converged'] else 'did not converge'}, "
+        f"{info['dof']} free degrees of freedom, corner "
+        + ", ".join(f"{v:.4g}" for v in sk.points[2])
+    )
+
+
+def parts_interference(spec, tolerance):
+    parts = {k: np.asarray(v, float) for k, v in json.loads(spec).items()}
+    pairs = interference.pairs(parts, tolerance)
+    if not pairs:
+        return "No interference"
+    return "\n".join(f"{a} and {b} overlap by {d:.4g}" for a, b, d in pairs)
+
+
+def block_check(spec):
+    data = json.loads(spec)
+    blocks = [blocking.Block(n, d) for n, d in data["blocks"].items()]
+    links = [tuple(x) for x in data["links"]]
+    bad = blocking.link_check(blocks, links)
+    if not bad:
+        return f"Consistent: {blocking.total_cells(blocks)} cells"
+    blocking.propagate(blocks, links)
+    return (
+        f"{len(bad)} mismatched link(s); propagating gives "
+        f"{blocking.total_cells(blocks)} cells ("
+        + ", ".join(f"{b.name} {b.divisions}" for b in blocks)
+        + ")"
+    )
+
+
+def features(spec, suppress, rollback):
+    tree = feature_tree.FeatureTree()
+    for name, reads in json.loads(spec).items():
+        tree.add(name, reads)
+    lines = []
+    for name in [x.strip() for x in suppress.split(",") if x.strip()]:
+        lines.append(
+            f"suppressing {name} also affects {tree.suppress(name) or 'nothing'}"
+        )
+    tree.rollback = rollback.strip() or None
+    lines.append("rebuilds: " + ", ".join(tree.active()))
+    return "\n".join(lines)
+
+
+def thin_wall(thickness, span, hole_diameters, minimum, vertices, tolerance):
+    thin = idealisation.is_thin(thickness, span)
+    small = idealisation.small_features(_numbers(hole_diameters), minimum)
+    pts = [p for p in json.loads(vertices)]
+    seams = idealisation.gaps(pts, tolerance) if pts else []
+    return (
+        f"{'candidate for shell idealisation' if thin else 'keep as a solid'} "
+        f"(thickness/span {thickness / span:.3g}); {len(small)} feature(s) below {minimum:g}; "
+        f"{len(seams)} unsewn seam(s)"
+    )
+
+
+def hatch(polygon, spacing, angle):
+    pts = json.loads(polygon)
+    segs = section_drawing.hatch(pts, spacing, angle)
+    total = sum(float(np.linalg.norm(s[1] - s[0])) for s in segs)
+    return f"{len(segs)} hatch line(s), total length {total:.4g}"
+
+
+def field_dependencies(spec, changed):
+    g = field_graph.FieldGraph()
+    for name, reads in json.loads(spec).items():
+        g.define(name, reads)
+    for n in list(g.deps):
+        g.computed(n)
+    hit = g.changed(changed.strip())
+    return (
+        "Recompute in order: " + ", ".join(g.order())
+        if hit
+        else "Nothing depends on it"
+    )
+
+
+def stress_state(sx, sy, sz, txy, tyz, tzx):
+    t = [[sx, sy, sz, txy, tyz, tzx]]
+    p = stress_recovery.principal(t)[0]
+    return f"von Mises {stress_recovery.von_mises(t)[0]:.6g}; principal " + ", ".join(
+        f"{v:.6g}" for v in p
+    )
+
+
+def mode_match(first, second, threshold):
+    a, b = np.array(json.loads(first), float), np.array(json.loads(second), float)
+    pairs = modal.match_modes(a, b, threshold)
+    if not pairs:
+        return "No modes reach the threshold"
+    return "\n".join(f"mode {i + 1} ↔ mode {j + 1} (MAC {m:.3f})" for i, j, m in pairs)
 
 
 CALCULATORS = [
@@ -413,6 +537,119 @@ CALCULATORS = [
             ("steps", "Steps", "int", 628),
         ],
         stream,
+    ),
+    (
+        "sketch",
+        "Sketch rectangle",
+        [
+            ("width", "Width", "float", 40.0),
+            ("height", "Height", "float", 20.0),
+            ("expression_width", "Width expression (optional)", "text", ""),
+            ("expression_height", "Height expression (optional)", "text", "w / 2"),
+        ],
+        sketch_rectangle,
+    ),
+    (
+        "interference",
+        "Part interference",
+        [
+            (
+                "spec",
+                "JSON name: points",
+                "text",
+                '{"a": [[0,0,0],[1,1,1]], "b": [[0.5,0,0],[1.5,1,1]]}',
+            ),
+            ("tolerance", "Tolerance", "float", 0.0),
+        ],
+        parts_interference,
+    ),
+    (
+        "blocking",
+        "Block divisions",
+        [
+            (
+                "spec",
+                "JSON blocks and links",
+                "text",
+                '{"blocks": {"a": [4,3,2], "b": [6,3,2]}, "links": [["a",0,"b",0]]}',
+            )
+        ],
+        block_check,
+    ),
+    (
+        "features",
+        "Feature tree",
+        [
+            (
+                "spec",
+                "JSON feature: reads",
+                "text",
+                '{"base": [], "hole": ["base"], "fillet": ["hole"], "rib": ["base"]}',
+            ),
+            ("suppress", "Suppress", "text", "hole"),
+            ("rollback", "Roll back to", "text", ""),
+        ],
+        features,
+    ),
+    (
+        "idealisation",
+        "Idealisation",
+        [
+            ("thickness", "Thickness", "float", 2.0),
+            ("span", "Smallest span", "float", 100.0),
+            ("hole_diameters", "Hole diameters", "text", "0.5, 6"),
+            ("minimum", "Smallest useful size", "float", 1.0),
+            ("vertices", "Vertices JSON", "text", "[[0,0,0],[0.001,0,0],[5,0,0]]"),
+            ("tolerance", "Sewing tolerance", "float", 0.01),
+        ],
+        thin_wall,
+    ),
+    (
+        "hatch",
+        "Section hatching",
+        [
+            ("polygon", "Polygon JSON", "text", "[[0,0],[4,0],[4,4],[0,4]]"),
+            ("spacing", "Spacing", "float", 1.0),
+            ("angle", "Angle", "float", 45.0),
+        ],
+        hatch,
+    ),
+    (
+        "fields",
+        "Derived fields",
+        [
+            (
+                "spec",
+                "JSON field: reads",
+                "text",
+                '{"sum": ["T", "P"], "ratio": ["sum", "P"]}',
+            ),
+            ("changed", "Changed field", "text", "T"),
+        ],
+        field_dependencies,
+    ),
+    (
+        "stress",
+        "Stress state",
+        [
+            ("sx", "σx", "float", 100.0),
+            ("sy", "σy", "float", 0.0),
+            ("sz", "σz", "float", 0.0),
+            ("txy", "τxy", "float", 40.0),
+            ("tyz", "τyz", "float", 0.0),
+            ("tzx", "τzx", "float", 0.0),
+        ],
+        stress_state,
+    ),
+    (
+        "modes",
+        "Mode matching",
+        [
+            ("first", "Shapes JSON (columns)", "text", "[[1,1],[1,-1]]"),
+            ("second", "Other shapes JSON", "text", "[[2,-3],[2,3]]"),
+            ("threshold", "MAC threshold", "float", 0.8),
+        ],
+        mode_match,
     ),
 ]
 
