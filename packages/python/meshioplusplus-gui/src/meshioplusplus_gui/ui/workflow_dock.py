@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import workflow_tools
+from .parameter_help import parameter
 
 
 class WorkflowDock(QDockWidget):
@@ -55,6 +56,8 @@ class WorkflowDock(QDockWidget):
         self.tabs.addTab(page, title)
         layout = QVBoxLayout(page)
         form = QFormLayout()
+        form.setFormAlignment(Qt.AlignTop)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         layout.addLayout(form)
         widgets = {}
         for name, label, kind, default in params:
@@ -71,7 +74,7 @@ class WorkflowDock(QDockWidget):
                 w = QPlainTextEdit(str(default))
                 w.setMaximumHeight(70)
             w.setAccessibleName(label)
-            form.addRow(label, w)
+            parameter(form, label, w)
             widgets[name] = (w, kind)
         button = QPushButton("Calculate")
         button.setProperty("primaryTool", True)
@@ -85,7 +88,7 @@ class WorkflowDock(QDockWidget):
         )
         out.setAccessibleName(f"{title} result")
         layout.addWidget(out)
-        layout.addStretch()
+        layout.addStretch(1)
         self.fields[key], self.outputs[key] = widgets, out
 
     def values(self, key):

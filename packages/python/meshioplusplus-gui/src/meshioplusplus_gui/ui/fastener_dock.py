@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
-    QFormLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import fastener_text
+from .parameter_help import group, parameter
 
 
 def _spin(lo=-1e12, hi=1e12, value=0.0, decimals=4, name=""):
@@ -41,8 +41,7 @@ class FastenerDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Fastener pattern", "pattern")
         self.kind = QComboBox()
         self.kind.addItems(("circular", "listed"))
         self.cx, self.cy = _spin(name="Centre x"), _spin(name="Centre y")
@@ -64,10 +63,27 @@ class FastenerDock(QDockWidget):
             ("Count", self.count),
             ("Start angle (deg)", self.start),
         ):
-            form.addRow(label, w)
+            parameter(
+                form,
+                label,
+                w,
+                (
+                    "Distance from the pattern centre to each bolt centre."
+                    if w is self.radius
+                    else None
+                ),
+            )
         layout.addWidget(self.listed)
-        form2 = QFormLayout()
-        layout.addLayout(form2)
+
+        def pattern_changed(kind):
+            circular = kind == "circular"
+            for field in (self.cx, self.cy, self.radius, self.count, self.start):
+                form.setRowVisible(field, circular)
+            self.listed.setVisible(not circular)
+
+        self.kind.currentTextChanged.connect(pattern_changed)
+        pattern_changed(self.kind.currentText())
+        form2 = group(layout, "Applied loads", "force")
         self.fx = _spin(name="Force x")
         self.fy = _spin(value=-1000.0, name="Force y")
         self.moment = _spin(name="Moment")
@@ -82,7 +98,9 @@ class FastenerDock(QDockWidget):
             ("Plate thickness", self.thickness),
             ("Torque (optional)", self.torque),
         ):
-            form2.addRow(label, w)
+            if w is self.diameter:
+                form2 = group(layout, "Joint properties", "link")
+            parameter(form2, label, w)
         self.analyse_button = QPushButton("Share the load")
         self.analyse_button.clicked.connect(self.analyse)
         self.add_button = QPushButton("Add fastener positions as points")

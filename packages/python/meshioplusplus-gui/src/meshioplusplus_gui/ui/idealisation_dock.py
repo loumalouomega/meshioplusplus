@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import idealisation
+from .parameter_help import parameter
 
 
 class IdealisationDock(QDockWidget):
@@ -35,7 +36,7 @@ class IdealisationDock(QDockWidget):
         self.tolerance.setRange(1e-12, 1e6)
         self.tolerance.setValue(1e-6)
         self.tolerance.setAccessibleName("Seam tolerance")
-        form.addRow("Seam tolerance", self.tolerance)
+        parameter(form, "Seam tolerance", self.tolerance)
         self.thickness = QDoubleSpinBox()
         self.thickness.setRange(0.0, 1e9)
         self.thickness.setValue(1.0)
@@ -44,8 +45,8 @@ class IdealisationDock(QDockWidget):
         self.span.setRange(1e-9, 1e9)
         self.span.setValue(50.0)
         self.span.setAccessibleName("Smallest span")
-        form.addRow("Thickness", self.thickness)
-        form.addRow("Smallest span", self.span)
+        parameter(form, "Thickness", self.thickness)
+        parameter(form, "Smallest span", self.span)
         self.thin_button = QPushButton("Check thin wall")
         self.thin_button.clicked.connect(self.check_thin)
         layout.addWidget(self.thin_button)
@@ -62,8 +63,8 @@ class IdealisationDock(QDockWidget):
         self.top.setAccessibleName("Top face document")
         self.bottom = QComboBox()
         self.bottom.setAccessibleName("Bottom face document")
-        form.addRow("Top face", self.top)
-        form.addRow("Bottom face", self.bottom)
+        parameter(form, "Top face", self.top)
+        parameter(form, "Bottom face", self.bottom)
         self.nearest = QCheckBox(
             "Faces do not match: pair each top node with the nearest bottom node"
         )

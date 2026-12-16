@@ -297,6 +297,11 @@ def install(window, menu, docks):
                 control = getattr(dock, name, None)
                 if control is not None and not control.property("primaryTool"):
                     window.tool_icons.append((control, glyph))
+            for label in dock.findChildren(QLabel):
+                if symbol_name := label.property("parameterIcon"):
+                    window.tool_icons.append((label, symbol_name))
+            for info in dock.findChildren(QToolButton, "parameterHelp"):
+                window.tool_icons.append((info, "info"))
             for table in dock.findChildren(QTableWidget):
                 table.setAlternatingRowColors(True)
                 table.setShowGrid(False)
@@ -313,6 +318,7 @@ def update_icons(window, theme):
         if target.property("primaryTool"):
             target.setIcon(primary_icon(symbol, _THEME_TOKENS[theme]["hi_text"]))
         elif isinstance(target, QLabel):
-            target.setPixmap(icon.pixmap(24, 24))
+            size = 18 if target.property("parameterIcon") else 24
+            target.setPixmap(icon.pixmap(size, size))
         else:
             target.setIcon(icon)

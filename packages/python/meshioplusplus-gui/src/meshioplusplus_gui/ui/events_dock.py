@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import events
+from .parameter_help import parameter
 from .tool_panels import section
 
 COLUMNS = ("#", "Entry", "Exit", "Peak", "Governing", "State")
@@ -85,7 +86,7 @@ class EventsDock(QDockWidget):
         self.source = QComboBox()
         self.source.setAccessibleName("Event source")
         self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        form.addRow("Source", self.source)
+        parameter(form, "Source", self.source)
         self.capture = QPushButton("Use selected cells and active cell field")
         self.capture.clicked.connect(self.from_selection)
         form.addRow(self.capture)
@@ -94,7 +95,7 @@ class EventsDock(QDockWidget):
         for label, key in (("Upper", "upper"), ("Lower", "lower"), ("Band", "band")):
             self.kind.addItem(label, key)
         self.kind.currentIndexChanged.connect(self._kind)
-        form.addRow("Limit", self.kind)
+        parameter(form, "Limit", self.kind)
         self.upper = self._spin("Upper limit", 75.0)
         self.lower = self._spin("Lower limit", 0.0)
         self.hysteresis = self._spin("Hysteresis", 0.0, 0.0)
@@ -103,24 +104,24 @@ class EventsDock(QDockWidget):
             ("Upper", self.upper),
             ("Lower", self.lower),
         ):
-            form.addRow(label, w)
+            parameter(form, label, w)
         options0 = section(layout, "Crossings and combination rules")
         form = QFormLayout()
         options0.addLayout(form)
-        form.addRow("Hysteresis", self.hysteresis)
-        form.addRow("Min. duration", self.min_duration)
+        parameter(form, "Hysteresis", self.hysteresis)
+        parameter(form, "Min. duration", self.min_duration)
         self.interp = QComboBox()
         self.interp.setAccessibleName("Interpolation")
         self.interp.addItem("Linear", "linear")
         self.interp.addItem("Hold", "hold")
-        form.addRow("Crossings", self.interp)
+        parameter(form, "Crossings", self.interp)
         self.rule = QComboBox()
         self.rule.setAccessibleName("Combination rule")
         for key in events.RULES:
             self.rule.addItem(key.capitalize(), key)
-        form.addRow("Combine", self.rule)
+        parameter(form, "Combine", self.rule)
         self.within = self._spin("Sequence interval", 0, 0)
-        form.addRow("Sequence interval", self.within)
+        parameter(form, "Sequence interval", self.within)
         self.rule.currentIndexChanged.connect(
             lambda: self.within.setEnabled(self.rule.currentData() == "sequence")
         )
@@ -168,8 +169,8 @@ class EventsDock(QDockWidget):
         options1.addLayout(pad)
         self.lead_in = self._spin("Lead-in", 0.0, 0.0)
         self.follow_up = self._spin("Follow-up", 0.0, 0.0)
-        pad.addRow("Lead-in", self.lead_in)
-        pad.addRow("Follow-up", self.follow_up)
+        parameter(pad, "Lead-in", self.lead_in)
+        parameter(pad, "Follow-up", self.follow_up)
         self.export = QPushButton("Export table…")
         self.export.clicked.connect(lambda: self.export_table())
         layout.addWidget(self.export)

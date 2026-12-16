@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import layup_text
+from .parameter_help import group, parameter
 from .tool_panels import section
 
 # (key, label, default) in SI units
@@ -85,17 +86,18 @@ class LayupDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Ply stiffness", "material")
         self.fields = {}
         for key, label, default in MATERIAL + STRENGTH:
+            if key == "Xt":
+                form = group(layout, "Ply strengths", "layers")
             box = QDoubleSpinBox()
             box.setDecimals(4 if key == "nu12" else 0)
             box.setRange(0.0, 1e15)
             box.setValue(default)
             box.setAccessibleName(label)
             self.fields[key] = box
-            form.addRow(label, box)
+            parameter(form, label, box)
         layout.addWidget(QLabel("Plies, bottom to top: angle thickness"))
         self.plies = QPlainTextEdit("0 0.000125\n90 0.000125\n45 0.000125")
         self.plies.setMaximumHeight(80)
@@ -106,7 +108,7 @@ class LayupDock(QDockWidget):
         self.strain = QLineEdit("0.002 0 0")
         self.strain.setAccessibleName("Mid-plane strain")
         form2 = QFormLayout()
-        form2.addRow("Strain ex ey gxy", self.strain)
+        parameter(form2, "Strain ex ey gxy", self.strain)
         layout.addLayout(form2)
         self.button = QPushButton("Analyse")
         self.button.clicked.connect(self.analyse)

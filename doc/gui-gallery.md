@@ -10,6 +10,12 @@ Use **Panels** on the Results tab to find the event, field and plot tools. Expan
 
 [![Results panel menu and limit events](./public/images/desktop/task-panels.png)](./public/images/desktop/task-panels.png)
 
+## Help beside an input {#parameter-help}
+
+In **Thermal setup**, the circled **i** explains which viscosity to enter. You can also press **F1** in the field. The model stays visible while you check the definition.
+
+[![Thermal setup showing the definition of kinematic viscosity](./public/images/desktop/parameter-help.png)](./public/images/desktop/parameter-help.png)
+
 ## 21.1 Workspace profiles and command discovery {#group-1}
 
 Choose which groups appear on each ribbon tab.

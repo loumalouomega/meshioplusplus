@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .curve_dock import _Plot
+from .parameter_help import parameter
 from .tool_panels import section
 
 
@@ -44,12 +45,12 @@ class ProbeDock(QDockWidget):
         self.field.setAccessibleName("Point field")
         inputs = QFormLayout()
         layout.addLayout(inputs)
-        inputs.addRow("Point field", self.field)
+        parameter(inputs, "Point field", self.field)
         self.samples = QSpinBox()
         self.samples.setRange(2, 100000)
         self.samples.setValue(50)
         self.samples.setAccessibleName("Samples")
-        inputs.addRow("Samples", self.samples)
+        parameter(inputs, "Samples", self.samples)
         options0 = section(layout, "Sampling options")
         self.mode = QComboBox()
         self.mode.addItems(("samples", "spacing", "segment", "angle"))

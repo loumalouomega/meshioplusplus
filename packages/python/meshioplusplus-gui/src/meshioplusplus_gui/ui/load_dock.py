@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from .. import load_text
 from .curve_dock import _Plot
+from .parameter_help import parameter
 from .tool_panels import section
 
 
@@ -58,7 +59,16 @@ class LoadDock(QDockWidget):
             ("Preview from", self.t0),
             ("Preview to", self.t1),
         ):
-            form.addRow(label, w)
+            parameter(
+                form,
+                label,
+                w,
+                (
+                    "Choose a table of samples, a ramp, a sudden step or a sinusoidal load."
+                    if w is self.kind
+                    else None
+                ),
+            )
         self.save_button = QPushButton("Save function")
         self.save_button.clicked.connect(self.save)
         layout.addWidget(self.save_button)
@@ -79,8 +89,8 @@ class LoadDock(QDockWidget):
         self.time = QDoubleSpinBox()
         self.time.setRange(-1e9, 1e9)
         self.time.setAccessibleName("Evaluate at time")
-        form2.addRow("Result field", self.result)
-        form2.addRow("At time", self.time)
+        parameter(form2, "Result field", self.result)
+        parameter(form2, "At time", self.time)
         self.apply_button = QPushButton("Combine into point data")
         self.apply_button.clicked.connect(self.combine)
         options0.addWidget(self.apply_button)

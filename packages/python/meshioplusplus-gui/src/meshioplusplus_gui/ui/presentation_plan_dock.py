@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from .. import presentation_text
 from .. import presentation_tracks as pt
 from ..presentation_render import parse_callouts
+from .parameter_help import parameter
 
 
 class PresentationPlanDock(QDockWidget):
@@ -64,7 +65,7 @@ class PresentationPlanDock(QDockWidget):
             ("Frames per second", self.fps),
             ("Folder", self.folder),
         ):
-            form.addRow(label, w)
+            parameter(form, label, w)
         self.plan_button = QPushButton("Plan frames")
         self.plan_button.clicked.connect(self.plan)
         self.save_button = QPushButton("Save plan to folder")
@@ -77,12 +78,12 @@ class PresentationPlanDock(QDockWidget):
         self.height_box.setRange(16, 8192)
         self.height_box.setValue(480)
         self.height_box.setAccessibleName("Frame height")
-        form.addRow("Frame width", self.width_box)
-        form.addRow("Frame height", self.height_box)
+        parameter(form, "Frame width", self.width_box)
+        parameter(form, "Frame height", self.height_box)
         self.video = QLineEdit()
         self.video.setPlaceholderText("video.gif, .mp4 or .webm")
         self.video.setAccessibleName("Video file")
-        form.addRow("Video file", self.video)
+        parameter(form, "Video file", self.video)
         self.assemble_button = QPushButton("Assemble video from frames")
         self.assemble_button.clicked.connect(self.assemble)
         self.render_button = QPushButton("Render pending frames")

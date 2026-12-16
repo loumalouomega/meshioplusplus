@@ -312,3 +312,49 @@ def test_calculator_chooser_keeps_values(window):
     assert not panel.b.isVisibleTo(panel)
     panel.kind.setCurrentText("line")
     assert panel.b.isVisibleTo(panel)
+
+
+def test_parameter_help_by_mouse_and_keyboard(window, qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.parameter_help import InfoButton
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QWhatsThis
+
+    dock = window.thermal_dock
+    field = dock.fields["nu"]
+    button = next(
+        b
+        for b in dock.findChildren(InfoButton)
+        if "Kinematic viscosity" in b.accessibleName()
+    )
+    assert not button.icon().isNull()
+    assert "density" in button.accessibleDescription() == field.accessibleDescription()
+    calls = []
+    monkeypatch.setattr(QWhatsThis, "showText", lambda *args: calls.append(args[1]))
+    qtbot.mouseClick(button, Qt.LeftButton)
+    qtbot.keyClick(field, Qt.Key_F1)
+    assert calls == [field.whatsThis()] * 2
+
+
+def test_parameter_rows_follow_mode_and_keep_values(window):
+    bolts = window.fastener_dock
+    bolts.radius.setValue(39)
+    bolts.kind.setCurrentText("listed")
+    assert bolts.radius.isHidden() and bolts.count.isHidden()
+    bolts.kind.setCurrentText("circular")
+    assert not bolts.radius.isHidden() and bolts.radius.value() == 39
+    study = window.study_dock
+    assert study.levels.isHidden()
+    study.kind.setCurrentText("factorial")
+    assert (
+        not study.levels.isHidden() and study.runs.isHidden() and study.seed.isHidden()
+    )
+    flow = window.streamline_dock
+    assert flow.ring_radius.isHidden()
+    flow.shape.setCurrentText("ring")
+    assert not flow.ring_radius.isHidden()
+
+
+def test_each_calculator_input_has_help(window):
+    for fields in window.workflow_dock.fields.values():
+        for field, _ in fields.values():
+            assert field.whatsThis(), field.accessibleName()

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .parameter_help import parameter
 from .tool_panels import section
 
 
@@ -37,7 +38,7 @@ class TopologyDock(QDockWidget):
         self.tolerance.setRange(1e-12, 1e6)
         self.tolerance.setValue(1e-9)
         self.tolerance.setAccessibleName("Merge tolerance")
-        form.addRow("Merge tolerance", self.tolerance)
+        parameter(form, "Merge tolerance", self.tolerance)
         self.button = QPushButton("Find shared faces")
         self.button.clicked.connect(self.analyse)
         layout.addWidget(self.button)
@@ -76,11 +77,11 @@ class TopologyDock(QDockWidget):
         self.axis = QComboBox()
         self.axis.addItems(("x", "y", "z"))
         self.axis.setAccessibleName("Flow direction")
-        form.addRow("Flow direction", self.axis)
+        parameter(form, "Flow direction", self.axis)
         self.direction = QLineEdit()
         self.direction.setAccessibleName("Flow vector")
         self.direction.setPlaceholderText("dx dy dz (empty = use the axis above)")
-        form.addRow("Flow vector", self.direction)
+        parameter(form, "Flow vector", self.direction)
         self.extents = {}
         for key, label, value in (
             ("up", "Upstream (body lengths)", 2.0),
@@ -92,7 +93,7 @@ class TopologyDock(QDockWidget):
             box.setValue(value)
             box.setAccessibleName(label)
             self.extents[key] = box
-            form.addRow(label, box)
+            parameter(form, label, box)
         self.domain_button = QPushButton(
             "Size the far field around the active document"
         )

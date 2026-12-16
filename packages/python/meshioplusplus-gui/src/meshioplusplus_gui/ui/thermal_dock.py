@@ -6,7 +6,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
-    QFormLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -14,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import thermal_setup
+from .parameter_help import group, parameter
 
 # key, label, default (SI; air flowing over an aluminium block)
 FIELDS = (
@@ -39,17 +39,20 @@ class ThermalDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Flow conditions", "fluid")
         self.fields = {}
         for key, label, default in FIELDS:
+            if key == "alpha":
+                form = group(layout, "Heat transfer", "heat")
+            if key == "rho":
+                form = group(layout, "Thermal inertia and time step", "history")
             box = QDoubleSpinBox()
             box.setDecimals(9)
             box.setRange(0.0, 1e15)
             box.setValue(default)
             box.setAccessibleName(label)
             self.fields[key] = box
-            form.addRow(label, box)
+            parameter(form, label, box)
         self.button = QPushButton("Check setup")
         self.button.clicked.connect(self.check)
         layout.addWidget(self.button)

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import curve_text
+from .parameter_help import parameter
 from .tool_panels import section
 
 
@@ -148,7 +149,7 @@ class CurveDock(QDockWidget):
         self.offset.setRange(1e-6, 0.5)
         self.offset.setValue(0.002)
         self.offset.setAccessibleName("Yield offset strain")
-        form.addRow("Offset strain", self.offset)
+        parameter(form, "Offset strain", self.offset)
         self.fit_button = QPushButton("Fit bilinear")
         self.fit_button.clicked.connect(self.fit)
         layout.addWidget(self.fit_button)
@@ -162,8 +163,8 @@ class CurveDock(QDockWidget):
         self.poisson.setDecimals(3)
         self.poisson.setValue(0.3)
         self.poisson.setAccessibleName("Poisson ratio")
-        form.addRow("Material name", self.material)
-        form.addRow("Poisson ratio", self.poisson)
+        parameter(form, "Material name", self.material)
+        parameter(form, "Poisson ratio", self.poisson)
         options0.addWidget(
             QLabel("Temperature tables (optional): PROPERTY T:value T:value")
         )

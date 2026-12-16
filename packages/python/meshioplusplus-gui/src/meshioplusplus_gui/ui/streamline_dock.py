@@ -35,6 +35,7 @@ from ..streamlines import (
     seeds_on_ring,
     trajectory_stats,
 )
+from .parameter_help import group, parameter
 from .tool_panels import section
 
 
@@ -55,8 +56,7 @@ class StreamlineDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Seed placement", "flow")
         self.field = QComboBox()
         self.field.setAccessibleName("Vector field")
         self.start = QLineEdit("0 0 0")
@@ -84,25 +84,27 @@ class StreamlineDock(QDockWidget):
             ("Step", self.step),
             ("Max steps", self.max_steps),
         ):
-            form.addRow(label, w)
+            if w is self.step:
+                form = group(layout, "Integration", "wave")
+            parameter(form, label, w)
         options0 = section(layout, "Transient releases")
         form = QFormLayout()
         options0.addLayout(form)
         self.release = QLineEdit()
         self.release.setAccessibleName("Release time")
         self.release.setPlaceholderText("first (or last) recorded time")
-        form.addRow("Release time", self.release)
+        parameter(form, "Release time", self.release)
         self.backward = QCheckBox("Integrate backward in time")
         form.addRow("", self.backward)
         self.observe = QLineEdit()
         self.observe.setAccessibleName("Observation time")
         self.observe.setPlaceholderText("last recorded time")
-        form.addRow("Observe at", self.observe)
+        parameter(form, "Observe at", self.observe)
         self.releases = QSpinBox()
         self.releases.setRange(2, 1000)
         self.releases.setValue(20)
         self.releases.setAccessibleName("Particles released per seed")
-        form.addRow("Releases", self.releases)
+        parameter(form, "Releases", self.releases)
         options1 = section(layout, "Seed shape and clipping")
         form = QFormLayout()
         options1.addLayout(form)
@@ -113,19 +115,23 @@ class StreamlineDock(QDockWidget):
         self.shape = QComboBox()
         self.shape.addItems(("line", "ring", "patch", "grid"))
         self.shape.setAccessibleName("Seed shape")
-        form.addRow("Seed shape", self.shape)
+        parameter(form, "Seed shape", self.shape)
         self.clip = QCheckBox("Keep only seeds near the mesh")
         form.addRow("", self.clip)
         self.clip_to = QLineEdit()
         self.clip_to.setAccessibleName("Clip seeds to")
         self.clip_to.setPlaceholderText("region name, or box x0 y0 z0 x1 y1 z1")
-        form.addRow("Clip seeds to", self.clip_to)
+        parameter(form, "Clip seeds to", self.clip_to)
         self.ring_radius = QDoubleSpinBox()
         self.ring_radius.setRange(1e-9, 1e9)
         self.ring_radius.setDecimals(6)
         self.ring_radius.setValue(0.5)
         self.ring_radius.setAccessibleName("Ring radius")
-        form.addRow("Ring radius", self.ring_radius)
+        parameter(form, "Ring radius", self.ring_radius)
+        self.shape.currentTextChanged.connect(
+            lambda shape: form.setRowVisible(self.ring_radius, shape == "ring")
+        )
+        form.setRowVisible(self.ring_radius, False)
         self.pick_start = QPushButton("Seed start = last picked point")
         self.pick_start.clicked.connect(lambda: self.use_picked(self.start))
         self.pick_end = QPushButton("Seed end = last picked point")

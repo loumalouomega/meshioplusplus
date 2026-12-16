@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..size_field import LineSource, Source, source_segments
+from .parameter_help import group, parameter
 from .tool_panels import section
 
 
@@ -41,8 +41,7 @@ class SizeFieldDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Source geometry", "points")
         self.kind = QComboBox()
         self.kind.addItems(("point", "line"))
         self.a = QLineEdit("0 0 0")
@@ -75,7 +74,17 @@ class SizeFieldDock(QDockWidget):
             ("Growth", self.growth),
             ("Background", self.background),
         ):
-            form.addRow(label, w)
+            if w is self.size:
+                sizing = group(layout, "Target lengths", "wire")
+            parameter(
+                form if w in (self.kind, self.a, self.b) else sizing,
+                label,
+                w,
+                {
+                    "Kind": "Point sources refine around one location. Line sources refine along a segment.",
+                    "Radius": "Distance from the source over which the target size stays constant.",
+                }.get(label),
+            )
         self.kind.currentTextChanged.connect(
             lambda kind: form.setRowVisible(self.b, kind == "line")
         )

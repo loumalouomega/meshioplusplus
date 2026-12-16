@@ -6,6 +6,11 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "info": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M10 10h2v7M10 17h4M12 6.5v.5",
+    "fluid": "M12 2C10 6 5 10 5 14a7 7 0 0 0 14 0c0-4-5-8-7-12zM8 14q0 3 3 4",
+    "force": "M4 20L19 5M9 5h10v10M3 16v5h5",
+    "material": "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5",
+    "pattern": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 8h1v1H8zM15 8h1v1h-1zM8 15h1v1H8zM15 15h1v1h-1z",
     "heat": "M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v9M18 5h3M18 9h2",
     "link": "M9 14l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",
     "quality_check": "M4 3h16v18H4zM7 12l3 3 7-7",
@@ -247,6 +252,9 @@ def style_window(window, theme: str = "dark"):
         QListWidget::item {{ padding:6px; }}
         QListWidget::item:selected, QTreeWidget::item:selected {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
         QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{ padding:4px; }}
+        #parameterHelp {{ border:1px solid transparent; border-radius:10px; padding:1px; }}
+        #parameterHelp:focus, #parameterHelp:hover {{ background:{t["base"]}; border-color:{t["accent"]}; }}
+        #parameterHeading {{ color:{t["accent"]}; font-weight:bold; padding:4px 0; }}
         #toolGuide {{ color:{t["summary"]}; background:transparent; padding:6px; }}
         #toolBadge {{ background:{t["base"]}; border-radius:6px; padding:7px; }}
         #toolSection {{ text-align:left; background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:4px; padding:6px; font-weight:bold; }}

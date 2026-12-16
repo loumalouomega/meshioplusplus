@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import section_drawing as sd
+from .parameter_help import parameter
 from .tool_panels import section
 
 
@@ -55,7 +56,7 @@ class SectionDock(QDockWidget):
             ("Title", self.title),
             ("Revision", self.revision),
         ):
-            form.addRow(label, w)
+            parameter(form, label, w)
         self.cut_button = QPushButton("Cut")
         self.cut_button.clicked.connect(self.cut)
         layout.addWidget(self.cut_button)

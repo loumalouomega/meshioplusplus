@@ -29,6 +29,15 @@ Choose **Panels** beside the ribbon tabs to open tools for the current task. For
 
 **Find command** works from every tab. Pin frequent actions to [quick access](./gui-gallery.md#group-1). In **Tools → Panels → Workflow tools**, type part of a calculator name and select a suggestion. Switching calculators keeps your inputs while the window stays open.
 
+### Understand a parameter
+
+Look for a circled **i** beside an input. Hover for a hint, click for a longer look, or focus the input and press **F1**. Press **Esc** to dismiss the explanation. Every input in **Workflow tools** has help, including the text boxes for lists and JSON.
+
+- In **Thermal setup**, work through **Flow conditions**, **Heat transfer**, then **Thermal inertia and time step**. Open the help for **Kinematic viscosity** to check how to convert dynamic viscosity. [See the example](./gui-gallery.md#parameter-help).
+- In **Study**, choose **latin** to set the number of runs and the seed, or **factorial** to set the number of levels per parameter. Switching back restores the values you entered.
+- In **Fasteners**, choose **listed** to type positions instead of specifying a circle. In **Streamlines**, expand **Seed shape and clipping** and choose **ring** to set its radius.
+
+
 ![Results panels and a temperature event on the mesh](./public/images/desktop/task-panels.png)
 
 ### Open a model

@@ -8,7 +8,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
-    QFormLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import study_text
+from .parameter_help import group, parameter
 
 
 class StudyDock(QDockWidget):
@@ -38,8 +38,7 @@ class StudyDock(QDockWidget):
         self.parameters.setMaximumHeight(70)
         self.parameters.setAccessibleName("Study parameters")
         layout.addWidget(self.parameters)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Sampling plan", "table")
         self.kind = QComboBox()
         self.kind.addItems(("latin", "factorial"))
         self.runs = QSpinBox()
@@ -59,7 +58,15 @@ class StudyDock(QDockWidget):
             ("Levels (factorial)", self.levels),
             ("Seed", self.seed),
         ):
-            form.addRow(label, w)
+            parameter(form, label, w)
+
+        def plan_changed(kind):
+            form.setRowVisible(self.runs, kind == "latin")
+            form.setRowVisible(self.seed, kind == "latin")
+            form.setRowVisible(self.levels, kind == "factorial")
+
+        self.kind.currentTextChanged.connect(plan_changed)
+        plan_changed(self.kind.currentText())
         self.plan_button = QPushButton("Generate plan")
         self.plan_button.clicked.connect(self.generate)
         layout.addWidget(self.plan_button)
