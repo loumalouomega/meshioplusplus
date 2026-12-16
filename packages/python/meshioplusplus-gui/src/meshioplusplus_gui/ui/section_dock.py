@@ -1,0 +1,96 @@
+"""Section drawing: cut the surface with a plane and export an SVG."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import section_drawing as sd
+
+
+def _vec(text):
+    parts = [float(p) for p in text.replace(",", " ").split()]
+    if len(parts) != 3:
+        raise ValueError("three numbers expected")
+    return parts
+
+
+class SectionDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Section drawing", window)
+        self.setObjectName("sectionDock")
+        self.window = window
+        self.segments = None
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.origin = QLineEdit("0 0 0")
+        self.origin.setAccessibleName("Plane origin")
+        self.normal = QLineEdit("0 0 1")
+        self.normal.setAccessibleName("Plane normal")
+        self.title = QLineEdit("Section")
+        self.title.setAccessibleName("Title")
+        self.revision = QLineEdit("A")
+        self.revision.setAccessibleName("Revision")
+        for label, w in (
+            ("Origin", self.origin),
+            ("Normal", self.normal),
+            ("Title", self.title),
+            ("Revision", self.revision),
+        ):
+            form.addRow(label, w)
+        self.cut_button = QPushButton("Cut")
+        self.cut_button.clicked.connect(self.cut)
+        layout.addWidget(self.cut_button)
+        self.path = QLineEdit()
+        self.path.setPlaceholderText("section.svg")
+        self.path.setAccessibleName("Output file")
+        layout.addWidget(self.path)
+        self.export_button = QPushButton("Export SVG")
+        self.export_button.clicked.connect(self.export)
+        layout.addWidget(self.export_button)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+
+    def cut(self):
+        try:
+            segs = self.window.session.section_view(
+                _vec(self.origin.text()), _vec(self.normal.text())
+            )
+        except Exception as exc:
+            self.segments = None
+            self.status.setText(f"Cannot cut: {exc}")
+            return None
+        self.segments = segs
+        self.status.setText(f"{len(segs)} segment(s) in the section")
+        return segs
+
+    def export(self):
+        if self.segments is None or not len(self.segments):
+            self.status.setText("Cut the mesh first; there is nothing to export")
+            return None
+        name = self.path.text().strip()
+        if not name:
+            self.status.setText("Enter an output file")
+            return None
+        block = sd.title_block(
+            self.title.text(), "fit", "model units", self.revision.text()
+        )
+        out = Path(name)
+        out.write_text(sd.to_svg(self.segments, block), encoding="utf-8")
+        self.status.setText(f"Wrote {out}")
+        return out

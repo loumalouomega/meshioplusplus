@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Section drawing cuts the active document's surface cells with a plane given by an origin and a normal and shows how many segments result. Export SVG writes the segments, fitted to the sheet, with a title block (title, revision); the file has no timestamp so repeated exports are byte-identical. Volume cells are not cut.
+
 Window → Size field edits point and line size sources (size, radius, growth) with a background size and evaluates them at the active document's nodes, reporting the size range, the worst gradation across edges (above 1.5 is flagged) and a rough cell count. Optionally the sizes are stored as the point data `size_field`; that is an undoable edit.
 
 Window → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection.

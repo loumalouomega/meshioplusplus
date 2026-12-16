@@ -52,3 +52,59 @@ def hatch(polygon, spacing, angle_deg=45.0):
 def title_block(title, scale, units, revision, author=""):
     """Reproducible metadata; no clock time so exports are deterministic."""
     return dict(title=title, scale=scale, units=units, revision=revision, author=author)
+
+
+def plane_basis(normal):
+    """Two orthonormal in-plane axes for a plane with this normal."""
+    n = np.asarray(normal, float)
+    n = n / np.linalg.norm(n)
+    helper = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+    u = np.cross(n, helper)
+    u /= np.linalg.norm(u)
+    return u, np.cross(n, u)
+
+
+def section_segments(points, cells, origin, normal, tol=1e-12):
+    """Segments where a plane cuts surface cells, in 2-D plane coordinates.
+
+    Every cell is a ring of node indices; a cell the plane crosses yields one
+    segment between its two cut points. Returns an ``(n, 2, 2)`` array."""
+    p = np.asarray(points, float)
+    u, v = plane_basis(normal)
+    o = np.asarray(origin, float)
+    segs = []
+    for ring in cells:
+        ring = [int(i) for i in ring]
+        edges = [(ring[i], ring[(i + 1) % len(ring)]) for i in range(len(ring))]
+        hits = [x for _, x in section_edges(p, edges, o, normal, tol)]
+        uniq = []
+        for h in hits:
+            if not any(np.linalg.norm(h - g) <= 1e-9 for g in uniq):
+                uniq.append(h)
+        if len(uniq) == 2:
+            segs.append([[(h - o) @ u, (h - o) @ v] for h in uniq])
+    return np.asarray(segs, float).reshape(-1, 2, 2)
+
+
+def to_svg(segments, block, size=480, margin=24):
+    """A deterministic SVG of the section lines with a title block."""
+    segs = np.asarray(segments, float).reshape(-1, 2, 2)
+    lines = []
+    if len(segs):
+        lo, hi = segs.reshape(-1, 2).min(axis=0), segs.reshape(-1, 2).max(axis=0)
+        scale = (size - 2 * margin) / max(float((hi - lo).max()), 1e-12)
+        for a, b in segs:
+            x0, y0 = (a - lo) * scale + margin
+            x1, y1 = (b - lo) * scale + margin
+            lines.append(
+                f'<line x1="{x0:.3f}" y1="{size - y0:.3f}" '
+                f'x2="{x1:.3f}" y2="{size - y1:.3f}" stroke="black"/>'
+            )
+    text = " | ".join(f"{k}: {v}" for k, v in block.items() if v != "")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size + 24}" '
+        f'viewBox="0 0 {size} {size + 24}">\n'
+        + "\n".join(lines)
+        + f'\n<text x="{margin}" y="{size + 16}" font-size="12">{text}</text>\n</svg>\n'
+    )

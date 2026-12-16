@@ -1,0 +1,65 @@
+"""Section drawings of surface meshes."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui import section_drawing as sd  # noqa: E402
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+
+def _cube():
+    p = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)], float)
+    q = [
+        [0, 1, 3, 2],
+        [4, 6, 7, 5],
+        [0, 4, 5, 1],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 5, 7, 3],
+    ]
+    return mio.Mesh(p, [("quad", np.array(q))])
+
+
+def test_cube_section_is_a_unit_square():
+    s = Session()
+    s.add(_cube(), "cube")
+    segs = s.section_view([0, 0, 0.5], [0, 0, 1])
+    assert len(segs) == 4
+    length = np.linalg.norm(segs[:, 1] - segs[:, 0], axis=1)
+    assert length == pytest.approx([1.0] * 4)
+    assert len(s.section_view([0, 0, 5], [0, 0, 1])) == 0
+
+
+def test_svg_is_deterministic_and_escaped():
+    segs = np.array([[[0, 0], [1, 0]], [[1, 0], [1, 1]]], float)
+    block = sd.title_block("A<B>&C", "1:1", "mm", "A")
+    a, b = sd.to_svg(segs, block), sd.to_svg(segs, block)
+    assert a == b and a.count("<line") == 2 and "A&lt;B&gt;&amp;C" in a
+
+
+def test_dock(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SectionDock(win)
+    assert dock.cut() is None and "Cannot cut" in dock.status.text()
+    assert dock.export() is None
+    win.session.add(_cube(), "cube")
+    dock.origin.setText("0 0 0.5")
+    assert len(dock.cut()) == 4
+    assert dock.export() is None and "output file" in dock.status.text()
+    dock.path.setText(str(tmp_path / "s.svg"))
+    out = dock.export()
+    assert out.read_text().count("<line") == 4
+    dock.normal.setText("x")
+    assert dock.cut() is None

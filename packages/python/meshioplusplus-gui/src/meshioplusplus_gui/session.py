@@ -2449,6 +2449,19 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- section drawings (roadmap 21.11) -----------------------------------------
+    def section_view(self, origin, normal, document: Optional[str] = None):
+        """Segments (``(n, 2, 2)``, in-plane coordinates) where a plane cuts the
+        document's surface cells."""
+        from .section_drawing import section_segments
+
+        doc = self._require(document)
+        rings = []
+        for block in doc.mesh.cells:
+            if block.dim == 2:
+                rings.extend(np.asarray(block.data).tolist())
+        return section_segments(doc.mesh.points, rings, origin, normal)
+
     # -- size fields (roadmap 21.12) ---------------------------------------------
     def evaluate_size_field(
         self,
