@@ -75,6 +75,20 @@ class AcceptanceDock(QDockWidget):
         self.remesh_button = QPushButton("Remesh the surface to this many vertices")
         self.remesh_button.clicked.connect(self.remesh)
         layout.addWidget(self.remesh_button)
+        self.gradation = QDoubleSpinBox()
+        self.gradation.setRange(0.0, 10.0)
+        self.gradation.setValue(0.0)
+        self.gradation.setAccessibleName("Remesh gradation")
+        layout.addWidget(self.gradation)
+        self.cell_size = QDoubleSpinBox()
+        self.cell_size.setDecimals(6)
+        self.cell_size.setRange(1e-9, 1e9)
+        self.cell_size.setValue(0.1)
+        self.cell_size.setAccessibleName("Volume cell size")
+        layout.addWidget(self.cell_size)
+        self.volume_button = QPushButton("Remesh the volume at this cell size")
+        self.volume_button.clicked.connect(self.remesh_volume)
+        layout.addWidget(self.volume_button)
         self.select_button = QPushButton("Select violating cells")
         self.select_button.clicked.connect(self.select_violations)
         layout.addWidget(self.check_button)
@@ -153,11 +167,30 @@ class AcceptanceDock(QDockWidget):
     def remesh(self):
         """Replace the surface by an ACVD remesh, then check the criteria."""
         try:
-            rep = self.window.session.remesh_surface(self.clusters.value())
+            rep = self.window.session.remesh_surface(
+                self.clusters.value(), gradation=self.gradation.value()
+            )
         except Exception as exc:
             self.status.setText(f"Cannot remesh: {exc}")
             return None
         self.status.setText(f"Remeshed: {rep['before']} -> {rep['after']} cell(s)")
+        if self.criteria:
+            text = self.status.text()
+            self.check()
+            self.status.setText(f"{text}. {self.status.text()}")
+        return rep
+
+    def remesh_volume(self):
+        """Retetrahedralise the volume at the chosen cell size, then check."""
+        try:
+            rep = self.window.session.remesh_volume(self.cell_size.value())
+        except Exception as exc:
+            self.status.setText(f"Cannot remesh the volume: {exc}")
+            return None
+        self.status.setText(
+            f"Volume remeshed: {rep['before']} -> {rep['after']} cell(s), "
+            + f"{rep['cells_across']:.3g} cell(s) across the thinnest side"
+        )
         if self.criteria:
             text = self.status.text()
             self.check()

@@ -3172,14 +3172,41 @@ class Session:
             edges=[[index[a], index[b]] for a, b in sorted(edges)],
         )
 
-    def remesh_surface(self, num_clusters: int, document: Optional[str] = None) -> dict:
+    def remesh_volume(self, cell_size: float, document: Optional[str] = None) -> dict:
+        """Retetrahedralise the document's volume at ``cell_size`` (the mesh's
+        boundary is kept as the domain) as one undoable edit; returns the cell
+        counts and the shortest bounding-box side in cells, so a size that is
+        too coarse for the part can be noticed."""
+        import meshioplusplus as mio
+
+        if not cell_size > 0:
+            raise ValueError("the cell size must be positive")
+        doc = self._require(document)
+        before = sum(len(b.data) for b in doc.mesh.cells)
+        span = np.ptp(np.asarray(doc.mesh.points, float), axis=0)
+        cells_across = float(span[span > 0].min() / cell_size) if span.any() else 0.0
+        out = mio.remesh_volume(doc.mesh, cell_size=float(cell_size))
+        self._replace(doc, out, label="remesh volume")
+        return dict(
+            before=before,
+            after=sum(len(b.data) for b in out.cells),
+            cells_across=cells_across,
+        )
+
+    def remesh_surface(
+        self,
+        num_clusters: int,
+        document: Optional[str] = None,
+        gradation: float = 0.0,
+    ) -> dict:
         """Remesh the document's surface to about ``num_clusters`` vertices
-        (ACVD clustering) as one undoable edit; returns the cell counts."""
+        (ACVD clustering) as one undoable edit; returns the cell counts.
+        ``gradation`` above zero grades the cluster size with curvature."""
         import meshioplusplus as mio
 
         doc = self._require(document)
         before = sum(len(b.data) for b in doc.mesh.cells)
-        out = mio.remesh(doc.mesh, int(num_clusters))
+        out = mio.remesh(doc.mesh, int(num_clusters), gradation=float(gradation))
         self._replace(doc, out, label="remesh surface")
         return dict(before=before, after=sum(len(b.data) for b in out.cells))
 

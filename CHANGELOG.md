@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Acceptance can retetrahedralise the volume at a chosen cell size (`Session.remesh_volume`, undoable) and the surface remesh takes a gradation.
 - GUI: the Memory tab's benchmark reports the application's peak memory.
 - GUI: the Memory tab records benchmark times as a JSON baseline with the machine's description and compares later runs with it, marking each step slower, faster or new.
 - GUI: the Memory tab's benchmark table also times a frame render, a pick at the view centre and an STL write-and-read round trip.

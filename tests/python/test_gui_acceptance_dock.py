@@ -151,3 +151,38 @@ def test_remesh_the_surface(qtbot):
     assert "Remeshed" in dock.status.text()
     win.session.undo()
     assert len(win.session.documents["grid"].mesh.cells[0].data) == rep["before"]
+
+
+def test_remesh_the_volume(qtbot):
+    from meshioplusplus_gui.ui.acceptance_dock import AcceptanceDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
+        + [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+        float,
+    )
+    quads = np.array(
+        [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5]]
+        + [[0, 4, 7, 3]]
+    )
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AcceptanceDock(win)
+    assert dock.remesh_volume() is None and "Cannot remesh the volume" in (
+        dock.status.text()
+    )
+    win.session.add(mio.Mesh(pts, [("quad", quads)]), "box")
+    dock.cell_size.setValue(0.25)
+    rep = dock.remesh_volume()
+    assert rep["before"] == 6 and rep["after"] > 100
+    assert rep["cells_across"] == pytest.approx(4.0)
+    assert win.session.documents["box"].mesh.cells[0].type == "tetra"
+    assert "Volume remeshed" in dock.status.text()
+    win.session.undo()
+    assert win.session.documents["box"].mesh.cells[0].type == "quad"
+    with pytest.raises(ValueError):
+        win.session.remesh_volume(0)
+    dock.gradation.setValue(1.0)
+    assert dock.gradation.value() == 1.0
