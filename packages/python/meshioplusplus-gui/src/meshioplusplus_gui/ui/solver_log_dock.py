@@ -49,6 +49,9 @@ class SolverLogDock(QDockWidget):
         )
         self.relaunch_plan_button.clicked.connect(self.relaunch_planned)
         layout.addWidget(self.relaunch_plan_button)
+        self.retry_failed_button = QPushButton("Retry failed runs (up to 3 attempts)")
+        self.retry_failed_button.clicked.connect(self.retry_failed)
+        layout.addWidget(self.retry_failed_button)
         self.text = QPlainTextEdit()
         self.text.setAccessibleName("Log text")
         layout.addWidget(self.text)
@@ -166,6 +169,19 @@ class SolverLogDock(QDockWidget):
             + (f"; no run named {', '.join(missing)}" if missing else "")
         )
         return dict(started=started, missing=missing)
+
+    def retry_failed(self, max_attempts=3):
+        """Relaunch every failed run that still has attempts left."""
+        monitor = getattr(self.window, "run_monitor_dock", None)
+        manager = getattr(monitor, "run_manager", None)
+        if manager is None:
+            self.status.setText("There is no run manager to relaunch with")
+            return None
+        started = manager.rerun_failed(max_attempts)
+        self.status.setText(
+            f"Started {', '.join(started)}" if started else "No failed run to retry"
+        )
+        return started
 
     def parse(self):
         self.diagnostics = solver_log.parse(self.text.toPlainText())

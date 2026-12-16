@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Solver log retries failed runs up to a total of three attempts per original run, each retry a new run that leaves its parent intact (roadmap 21.24).
 - GUI: sketches add a `tangent a b c d e` constraint that makes line a-b touch the arc through c, d and e (roadmap 21.6).
 - GUI: Window → Solver log relaunches only the runs named by the rerun plan, leaving clean cases and the parents untouched (roadmap 21.24).
 - GUI: sketch constraints add `parallel`, `equal`, `coincident` and `radius` (an arc through three points) (roadmap 21.6).

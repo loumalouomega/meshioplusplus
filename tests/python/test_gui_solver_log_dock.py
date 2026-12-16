@@ -214,3 +214,57 @@ def test_relaunch_only_the_planned_cases(qtbot, tmp_path):
     assert res == dict(started=["plate_retry1"], missing=[])
     assert "bracket_retry1" not in mgr.runs  # a clean case is left alone
     mgr.wait("plate_retry1", timeout=30)
+
+
+def test_failed_runs_are_retried_up_to_the_limit(tmp_path):
+    import sys
+
+    from meshioplusplus_gui.runner import LocalRunManager, SolverProfile
+
+    mgr = LocalRunManager(tmp_path / "ws")
+    mgr.register_profile(
+        SolverProfile("bad", sys.executable, ["-c", "raise SystemExit(3)"])
+    )
+    mgr.register_profile(SolverProfile("ok", sys.executable, ["-c", "pass"]))
+    src = tmp_path / "case"
+    src.mkdir()
+    (src / "m.txt").write_text("m")
+    mgr.submit("bad", src, run_id="a")
+    mgr.submit("ok", src, run_id="b")
+    mgr.wait("a", timeout=30)
+    mgr.wait("b", timeout=30)
+    assert mgr.runs["a"].status == "failed" and mgr.runs["b"].status == "complete"
+    assert mgr.rerun_failed(max_attempts=3) == ["a_retry1"]
+    assert mgr.rerun_failed(max_attempts=3) == []  # the retry is still running or new
+    mgr.wait("a_retry1", timeout=30)
+    assert mgr.rerun_failed(max_attempts=3) == ["a_retry2"]
+    mgr.wait("a_retry2", timeout=30)
+    assert mgr.rerun_failed(max_attempts=3) == []  # used all three attempts
+    assert sorted(mgr.runs) == ["a", "a_retry1", "a_retry2", "b"]
+    import pytest
+
+    with pytest.raises(ValueError):
+        mgr.rerun_failed(max_attempts=0)
+
+
+def test_dock_retries_failed_runs(qtbot, tmp_path):
+    import sys
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.runner import LocalRunManager, SolverProfile
+
+    win, dock = _dock(qtbot)
+    assert dock.retry_failed() is None and "no run manager" in dock.status.text()
+    mgr = LocalRunManager(tmp_path / "ws")
+    mgr.register_profile(
+        SolverProfile("bad", sys.executable, ["-c", "raise SystemExit(1)"])
+    )
+    src = tmp_path / "case"
+    src.mkdir()
+    (src / "m.txt").write_text("m")
+    mgr.submit("bad", src, run_id="x")
+    mgr.wait("x", timeout=30)
+    win.run_monitor_dock = SimpleNamespace(run_manager=mgr, _selected_run_id=None)
+    assert dock.retry_failed(2) == ["x_retry1"]
+    mgr.wait("x_retry1", timeout=30)
+    assert dock.retry_failed(2) == [] and "No failed run" in dock.status.text()
