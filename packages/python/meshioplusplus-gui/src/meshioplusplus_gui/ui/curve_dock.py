@@ -89,6 +89,13 @@ class CurveDock(QDockWidget):
         self.poisson.setAccessibleName("Poisson ratio")
         form.addRow("Material name", self.material)
         form.addRow("Poisson ratio", self.poisson)
+        layout.addWidget(
+            QLabel("Temperature tables (optional): PROPERTY T:value T:value")
+        )
+        self.tables = QPlainTextEdit()
+        self.tables.setMaximumHeight(60)
+        self.tables.setAccessibleName("Temperature tables")
+        layout.addWidget(self.tables)
         self.assign_button = QPushButton("Add to the problem as a material")
         self.assign_button.clicked.connect(self.assign)
         layout.addWidget(self.assign_button)
@@ -147,6 +154,9 @@ class CurveDock(QDockWidget):
                 res["yield_stress"],
                 res["hardening"],
                 poisson=self.poisson.value(),
+                temperature_tables=curve_text.parse_temperature_tables(
+                    self.tables.toPlainText()
+                ),
             )
         except Exception as exc:
             self.status.setText(f"Cannot add material: {exc}")

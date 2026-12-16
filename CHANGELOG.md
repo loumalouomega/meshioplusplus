@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop temperature tables](doc/gui.md#remaining-workflow-building-blocks).** Window → Material curve accepts `PROPERTY temperature:value ...` lines and stores them as the material's temperature-dependent properties; temperatures must increase strictly.
 - **[Desktop case retry](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver log reads cases written as `name: element 1 2; material steel` and names those the shown errors and warnings point at, so only they need a retry.
 - **[Desktop fitted materials](doc/gui.md#remaining-workflow-building-blocks).** Window → Material curve adds the fitted bilinear law to the current problem as a material (modulus, yield stress, hardening modulus and Poisson ratio) marked as fitted from a curve (`session.add_fitted_material`).
 - **[Desktop midsurface extraction](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation extracts the midsurface of a top and a bottom face with matching nodes and connectivity as a new document carrying the local thickness as point data (`session.extract_midsurface`).

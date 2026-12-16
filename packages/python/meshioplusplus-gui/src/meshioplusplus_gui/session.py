@@ -2834,6 +2834,7 @@ class Session:
         hardening: float = 0.0,
         poisson: Optional[float] = None,
         density: Optional[float] = None,
+        temperature_tables: Optional[dict] = None,
     ):
         """Put a bilinear elastic-plastic material into the current problem.
 
@@ -2857,7 +2858,14 @@ class Session:
             props["POISSON_RATIO"] = float(poisson)
         if density is not None:
             props["DENSITY"] = float(density)
-        mat = Material(name.strip(), provenance="fitted from curve", properties=props)
+        mat = Material(
+            name.strip(),
+            provenance="fitted from curve",
+            properties=props,
+            temperature_tables={
+                k: [tuple(p) for p in v] for k, v in (temperature_tables or {}).items()
+            },
+        )
         errors = mat.validate()
         if errors:
             raise ValueError("; ".join(errors))

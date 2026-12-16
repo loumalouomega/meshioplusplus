@@ -76,3 +76,39 @@ def test_assign_to_problem(qtbot):
     assert 2.5e8 <= stored.properties["YIELD_STRESS"] <= 2.7e8
     dock.material.setText("  ")
     assert dock.assign() is None and "needs a name" in dock.status.text()
+
+
+def test_temperature_tables():
+    t = curve_text.parse_temperature_tables(
+        "YOUNG_MODULUS 20:200e9 300:180e9, 600:150e9\nDENSITY 20:7850 600:7800 # c"
+    )
+    assert t["YOUNG_MODULUS"] == [(20.0, 200e9), (300.0, 180e9), (600.0, 150e9)]
+    for bad in (
+        "E 20:1",
+        "E 20:1 20:2",
+        "E 20:1 x",
+        "E 1:1 2:y",
+        "E 1:1 2:2\nE 1:1 2:2",
+    ):
+        with pytest.raises(ValueError):
+            curve_text.parse_temperature_tables(bad)
+    assert curve_text.parse_temperature_tables("") == {}
+
+
+def test_assign_with_tables(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.curve_dock import CurveDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.new_problem("linear_elasticity")
+    dock = CurveDock(win)
+    dock.text.setPlainText(ELASTIC)
+    dock.fit()
+    dock.tables.setPlainText("YOUNG_MODULUS 20:200e9 600:100e9")
+    mat = dock.assign()
+    assert mat.evaluate_property("YOUNG_MODULUS", 310.0) == pytest.approx(150e9)
+    dock.tables.setPlainText("YOUNG_MODULUS 20:1")
+    assert dock.assign() is None and "Cannot add material" in dock.status.text()

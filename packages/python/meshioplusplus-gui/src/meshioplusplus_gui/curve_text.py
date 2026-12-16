@@ -48,3 +48,34 @@ def analyse(text, offset=0.002):
         ),
     )
     return out
+
+
+def parse_temperature_tables(text):
+    """``PROPERTY temperature:value ...`` lines -> ``{property: [(T, value)]}``.
+
+    Temperatures must increase strictly within a property."""
+    tables = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        words = raw.split("#", 1)[0].replace(",", " ").split()
+        if not words:
+            continue
+        name, pairs = words[0], words[1:]
+        if name in tables:
+            raise ValueError(f"line {n}: {name} appears twice")
+        if len(pairs) < 2:
+            raise ValueError(
+                f"line {n}: {name} needs at least two temperature:value pairs"
+            )
+        table = []
+        for w in pairs:
+            if ":" not in w:
+                raise ValueError(f"line {n}: {w!r} is not temperature:value")
+            t, v = w.split(":", 1)
+            try:
+                table.append((float(t), float(v)))
+            except ValueError:
+                raise ValueError(f"line {n}: {w!r} is not numeric")
+        if any(b[0] <= a[0] for a, b in zip(table, table[1:])):
+            raise ValueError(f"line {n}: temperatures must increase strictly")
+        tables[name] = table
+    return tables

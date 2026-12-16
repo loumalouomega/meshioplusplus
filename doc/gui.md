@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The material curve dock also takes temperature tables, one property per line (`YOUNG_MODULUS 20:200e9 600:100e9`). They are stored on the material and interpolated linearly by temperature (end values hold), as the problem's materials already do; each table needs two or more points with strictly increasing temperatures.
+
 The Solver log dock also takes a cases box (`name: element 1 2; material steel`, kinds `element`, `node`, `material`). Which cases need a retry intersects each case's objects with those mentioned by the shown error and warning lines (notes are ignored), so filtering the table first narrows the answer. It names cases; it does not start runs.
 
 After a fit, Window → Material curve can add the law to the current problem (start one first): `YOUNG_MODULUS`, `YIELD_STRESS`, `ISOTROPIC_HARDENING_MODULUS` and the chosen `POISSON_RATIO`, with provenance "fitted from curve". A material of the same name is replaced and the problem is revalidated; the units are whatever the table used.
