@@ -55,3 +55,15 @@ def test_dock_plans(qtbot):
     assert len(rows) == 5 and dock.table.rowCount() == 5
     held = [dock.table.item(r, 3).text() for r in range(5)]
     assert "waits for cpu" in held
+
+
+def test_licence_and_scratch_limits():
+    jobs = jg.parse_jobs("a: licence 1; scratch 5\nb: licence 1; scratch 5")
+    rows, waits = jg.schedule(jobs, {"licence": 1})
+    assert [r["start"] for r in rows] == [0.0, 1.0] and waits[
+        "b"
+    ] == "waits for licence"
+    rows, waits = jg.schedule(jobs, {"scratch": 10})
+    assert [r["start"] for r in rows] == [0.0, 0.0]
+    rows, waits = jg.schedule(jobs, {"scratch": 5})
+    assert waits["b"] == "waits for scratch"

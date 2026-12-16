@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-RESOURCES = ("cpu", "mem", "licence")
+RESOURCES = ("cpu", "mem", "scratch", "licence")
 
 
 def parse_jobs(text):

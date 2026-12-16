@@ -40,7 +40,15 @@ class JobGraphDock(QDockWidget):
         self.mem = QDoubleSpinBox()
         self.mem.setRange(0.0, 1e9)
         self.mem.setAccessibleName("Memory limit")
+        self.scratch = QDoubleSpinBox()
+        self.scratch.setRange(0.0, 1e9)
+        self.scratch.setAccessibleName("Scratch limit")
+        self.licence = QDoubleSpinBox()
+        self.licence.setRange(0.0, 1e6)
+        self.licence.setAccessibleName("Licence limit")
         form.addRow("CPU limit (0 = none)", self.cpu)
+        form.addRow("Scratch space limit (0 = none)", self.scratch)
+        form.addRow("Licence seats (0 = none)", self.licence)
         form.addRow("Memory limit (0 = none)", self.mem)
         self.plan_button = QPushButton("Plan")
         self.plan_button.clicked.connect(self.plan)
@@ -56,7 +64,14 @@ class JobGraphDock(QDockWidget):
 
     def plan(self):
         limits = {
-            k: w.value() for k, w in (("cpu", self.cpu), ("mem", self.mem)) if w.value()
+            k: w.value()
+            for k, w in (
+                ("cpu", self.cpu),
+                ("mem", self.mem),
+                ("scratch", self.scratch),
+                ("licence", self.licence),
+            )
+            if w.value()
         }
         try:
             rows, waits = job_graph.schedule(
