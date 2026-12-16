@@ -59,7 +59,13 @@ def test_dock(qtbot, tmp_path):
     dock.plot.grab()
     assert dock.export() is None and "output file" in dock.status.text()
     dock.path.setText(str(tmp_path / "p.csv"))
-    assert dock.export().read_text().splitlines()[0] == "s,value,distance_to_node"
+    lines = dock.export().read_text().splitlines()
+    assert lines[0].startswith("s,x,y,z,value,distance_to_node,corner,reason")
+    assert lines[0].endswith("owner_nodes,weights")
+    first = lines[1].split(",")
+    assert len(first) == 10 and first[7] in ("on node", "interpolated")
+    assert len(first[8].split()) == len(first[9].split())
+    assert sum(float(w) for w in first[9].split()) == pytest.approx(1.0)
     dock.vertices.setPlainText("1 2 3 4")
     assert dock.probe() is None and "Cannot probe" in dock.status.text()
 
@@ -314,3 +320,22 @@ def test_dock_sampling_choices(qtbot):
     dock.mode.setCurrentText("segment")
     dock.samples.setValue(4)
     assert len(dock.probe()["s"]) == 9
+
+
+def test_probe_reports_owners_weights_and_gap_reasons():
+    s = Session()
+    s.add(_flow_mesh(), "flow")
+    out = s.probe_path(
+        [[0.0, -2.0, 0.0], [0.25, -2.0, 0.0], [9.0, -2.0, 0.0]],
+        "p",
+        0.25,
+        mode="spacing",
+    )
+    assert out["nodes"].shape[0] == len(out["s"]) == len(out["reason"])
+    assert out["weights"].sum(axis=1) == pytest.approx(1.0)
+    assert out["reason"][0] == "on node"
+    assert out["weights"][0].max() == 1.0
+    assert "interpolated" in out["reason"]
+    far = s.probe_path([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]], "p", 5)
+    assert "outside the mesh bounds" in far["reason"]
+    assert far["reason"][0] == "on node"

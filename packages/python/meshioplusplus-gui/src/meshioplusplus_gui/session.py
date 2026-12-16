@@ -2838,16 +2838,36 @@ class Session:
         samples = len(arc)
         out, gap = np.empty(samples), np.empty(samples)
         k = min(4, len(pts3))
+        owners = np.full((samples, k), -1, dtype=int)
+        weights = np.zeros((samples, k))
+        reasons = []
+        lo, hi = pts3.min(axis=0), pts3.max(axis=0)
+        # A sample farther than a typical node spacing from every node is
+        # supported by little data.
+        spacing = float(np.linalg.norm(hi - lo)) / max(len(pts3), 1) ** (1 / 3)
         for i, x in enumerate(xs):
             d = np.linalg.norm(pts3 - x, axis=1)
             near = np.argpartition(d, k - 1)[:k]
             gap[i] = d[near].min()
+            owners[i] = near
             if gap[i] < 1e-12:
-                out[i] = values[near[np.argmin(d[near])]]
+                hit = int(np.argmin(d[near]))
+                out[i] = values[near[hit]]
+                weights[i, hit] = 1.0
+                reasons.append("on node")
             else:
                 w = 1.0 / d[near]
-                out[i] = float((w * values[near]).sum() / w.sum())
+                weights[i] = w / w.sum()
+                out[i] = float((weights[i] * values[near]).sum())
+                reasons.append("interpolated")
+            if np.any(x < lo - 1e-12) or np.any(x > hi + 1e-12):
+                reasons[-1] = "outside the mesh bounds"
+            elif gap[i] > spacing and reasons[-1] == "interpolated":
+                reasons[-1] = "far from the data"
         return dict(
+            nodes=owners,
+            weights=weights,
+            reason=reasons,
             s=arc,
             points=np.asarray(xs, float),
             value=out,

@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Path probe CSV now has the sample coordinates, owner nodes, interpolation weights, corner flag and a gap reason per sample; **Breaking:** its columns changed from `s,value,distance_to_node`.
 - GUI: Window → Path probe samples by count, by spacing or per segment, can sample every vertex exactly and flags the samples that sit on a corner (`paths.sample_positions`).
 - GUI: Window → Path probe probes an array of gauges at lateral offsets (`Session.probe_gauges`) and projects a vector field onto the path tangent or normal with a documented sign convention (`Session.probe_path_vector`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).

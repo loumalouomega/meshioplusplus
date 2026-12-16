@@ -326,11 +326,21 @@ class ProbeDock(QDockWidget):
             self.status.setText("Enter an output file")
             return None
         r = self.result
-        rows = ["s,value,distance_to_node"] + [
-            f"{s!r},{v!r},{d!r}"
-            for s, v, d in zip(
-                r["s"].tolist(), r["value"].tolist(), r["distance"].tolist()
+        header = "s,x,y,z,value,distance_to_node,corner,reason,owner_nodes,weights"
+        rows = [header] + [
+            ",".join(
+                (
+                    repr(float(r["s"][i])),
+                    *(repr(float(c)) for c in r["points"][i]),
+                    repr(float(r["value"][i])),
+                    repr(float(r["distance"][i])),
+                    str(bool(r["corner"][i])),
+                    r["reason"][i],
+                    " ".join(str(int(n)) for n in r["nodes"][i]),
+                    " ".join(repr(float(w)) for w in r["weights"][i]),
+                )
             )
+            for i in range(len(r["s"]))
         ]
         out = Path(name)
         out.write_text("\n".join(rows) + "\n", encoding="utf-8")
