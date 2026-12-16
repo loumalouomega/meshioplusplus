@@ -94,6 +94,24 @@ def cells_of(mesh, faces=(), edges=()) -> np.ndarray:
     return np.flatnonzero(mask)
 
 
+def parse_entities(text: str):
+    """Faces and edges named in ``text`` such as ``"face 3, edge 1, face 5"``
+    (also ``f3`` and ``e1``). Returns ``(faces, edges)`` as sorted lists and
+    raises ``ValueError`` for a word that is neither."""
+    import re
+
+    faces, edges = set(), set()
+    for part in re.split(r"[;,]", text or ""):
+        part = part.strip().lower()
+        if not part:
+            continue
+        m = re.fullmatch(r"(face|f|edge|e)\s*(\d+)", part)
+        if m is None:
+            raise ValueError(f"expected 'face N' or 'edge N', got {part!r}")
+        (faces if m.group(1).startswith("f") else edges).add(int(m.group(2)))
+    return sorted(faces), sorted(edges)
+
+
 _OVERLAYS: dict = {}
 
 

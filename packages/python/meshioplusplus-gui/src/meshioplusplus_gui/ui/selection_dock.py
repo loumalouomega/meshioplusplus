@@ -108,6 +108,10 @@ class SelectionSetsDock(QDockWidget):
             "region names, comma-separated (empty = all)"
         )
         form.addRow("Only in regions", self.region_filter)
+        self.entity_filter = QLineEdit()
+        self.entity_filter.setAccessibleName("Pick only on CAD entities")
+        self.entity_filter.setPlaceholderText("e.g. face 3, edge 1 (empty = all)")
+        form.addRow("Pick only on CAD", self.entity_filter)
         self.block_filter = QLineEdit()
         self.block_filter.setAccessibleName("Pick only in blocks")
         self.block_filter.setPlaceholderText("block numbers from 0, e.g. 0, 2")
@@ -431,6 +435,20 @@ class SelectionSetsDock(QDockWidget):
                     return 0
                 allowed.update(int(c) for c in found)
             chosen &= allowed
+        entities = self.entity_filter.text().strip()
+        if entities:
+            from .. import cad
+
+            try:
+                faces, edges = cad.parse_entities(entities)
+            except ValueError as exc:
+                self.status.setText(str(exc))
+                return 0
+            on_entity = cad.cells_of(self.session.document().mesh, faces, edges)
+            if not len(on_entity):
+                self.status.setText(f"No cells on the CAD entities {entities!r}")
+                return 0
+            chosen &= {int(c) for c in on_entity}
         if add:
             chosen |= set(self.session.working_selection())
         if preview:

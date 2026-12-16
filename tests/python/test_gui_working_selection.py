@@ -232,3 +232,32 @@ def test_pick_filters_by_block(qtbot):
     dock.block_filter.setText("3")
     assert dock.pick_in_view("rect", rect, size=size) == 0
     assert "does not exist" in dock.status.text()
+
+
+def test_pick_filters_by_cad_entity(qtbot):
+    from meshioplusplus_gui import cad
+
+    assert cad.parse_entities("face 3, e1; F5, edge 1") == ([3, 5], [1])
+    assert cad.parse_entities("") == ([], [])
+    with pytest.raises(ValueError, match="expected 'face N'"):
+        cad.parse_entities("face")
+    s, scene, dock = _flat_scene(qtbot)
+    mesh = s.documents["strip"].mesh
+    sizes = [len(b.data) for b in mesh.cells]
+    mesh.cell_data["cad:face"] = [
+        np.array([7, 7] + [9] * (sizes[0] - 2)),
+        *[np.full(n, 11) for n in sizes[1:]],
+    ]
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    wide = (0, 0, (pos[2, 0] + pos[3, 0]) / 2, size[1])  # cells 0, 1 and 2
+    assert dock.pick_in_view("rect", wide, size=size) == 3
+    dock.entity_filter.setText("face 7")
+    assert dock.pick_in_view("rect", wide, size=size) == 2
+    assert s.working_selection() == [0, 1]
+    dock.entity_filter.setText("face 99")
+    assert dock.pick_in_view("rect", wide, size=size) == 0
+    assert "No cells on the CAD entities" in dock.status.text()
+    dock.entity_filter.setText("nonsense")
+    assert dock.pick_in_view("rect", wide, size=size) == 0
+    assert "expected 'face N'" in dock.status.text()
