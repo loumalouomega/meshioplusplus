@@ -195,43 +195,36 @@ class SizeFieldDock(QDockWidget):
                 out.append((i, "b", src.b))
         return out
 
-    @staticmethod
-    def _to_display(renderer, p):
-        renderer.SetWorldPoint(float(p[0]), float(p[1]), float(p[2]), 1.0)
-        renderer.WorldToDisplay()
-        return renderer.GetDisplayPoint()
+    def drag_handles(self):
+        """The draggable ends as ``((source index, "a" or "b"), position)``."""
+        return [((i, end), pos) for i, end, pos in self.handles()]
 
-    def grab_source(self, x, y, radius=12.0):
+    def grab_source(self, x, y, radius=None):
         """The handle ``(index, end)`` of the source end nearest display
         ``(x, y)`` within ``radius`` pixels, or ``None``."""
+        from .. import viewport_drag as vd
+
         scene = getattr(self.window, "scene", None)
         if scene is None:
             return None
-        best, best_d = None, float(radius)
-        for i, end, pos in self.handles():
-            px, py, _ = self._to_display(scene.renderer, pos)
-            dist = ((px - x) ** 2 + (py - y) ** 2) ** 0.5
-            if dist <= best_d:
-                best, best_d = (i, end), dist
-        return best
+        return vd.nearest_handle(
+            scene.renderer, self.drag_handles(), x, y, radius or vd.GRAB_RADIUS
+        )
 
     def drag_source(self, handle, x, y):
         """Move one source end to display ``(x, y)`` in the plane of the
         view through its current position (its depth is kept), then redraw the
         markers. Returns the new world position."""
-        import numpy as np
+        from .. import viewport_drag as vd
 
         scene = getattr(self.window, "scene", None)
         if scene is None or handle is None:
             return None
         i, end = handle
         src = self.sources[i]
-        current = src.b if end == "b" else src.point
-        _, _, depth = self._to_display(scene.renderer, current)
-        scene.renderer.SetDisplayPoint(float(x), float(y), depth)
-        scene.renderer.DisplayToWorld()
-        w = scene.renderer.GetWorldPoint()
-        new = np.array(w[:3], float) / (w[3] or 1.0)
+        new = vd.move_in_view_plane(
+            scene.renderer, src.b if end == "b" else src.point, x, y
+        )
         if end == "b":
             src.b = new
         else:

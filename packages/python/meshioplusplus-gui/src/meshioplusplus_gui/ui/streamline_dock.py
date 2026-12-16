@@ -415,6 +415,39 @@ class StreamlineDock(QDockWidget):
         self.status.setText(f"Seed point set to {edit.text()}")
         return list(pos)
 
+    def drag_handles(self):
+        """The two draggable ends of the seed rake, ``"start"`` and ``"end"``."""
+        try:
+            return [("start", _vec(self.start.text())), ("end", _vec(self.end.text()))]
+        except ValueError:
+            return []
+
+    def grab_source(self, x, y, radius=None):
+        """The seed end (``"start"`` or ``"end"``) nearest display ``(x, y)``."""
+        from .. import viewport_drag as vd
+
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            return None
+        return vd.nearest_handle(
+            scene.renderer, self.drag_handles(), x, y, radius or vd.GRAB_RADIUS
+        )
+
+    def drag_source(self, handle, x, y):
+        """Move a seed end to display ``(x, y)`` in the plane of the view
+        through it, write it back to its field and redraw the seed preview."""
+        from .. import viewport_drag as vd
+
+        scene = getattr(self.window, "scene", None)
+        current = dict(self.drag_handles()).get(handle)
+        if scene is None or current is None:
+            return None
+        new = vd.move_in_view_plane(scene.renderer, current, x, y)
+        edit = self.start if handle == "start" else self.end
+        edit.setText(" ".join(f"{float(c):.9g}" for c in new))
+        self.preview_seeds()
+        return new
+
     def preview_seeds(self):
         """Mark the seed rake with a line and a cross at every seed, so the
         release can be judged before any integration."""
