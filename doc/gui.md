@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Assemble video in the presentation plan dock joins `frame_*.png` in plan order into the named file (`.gif` through Pillow; `.mp4` and `.webm` need ffmpeg on the PATH). A relative name is placed inside the output folder. It refuses until every planned frame is rendered and current, so a video never mixes frames from different settings.
+
 The sketch dock's arcs box takes `arc i j k`: the circle through points i, j and k, drawn from i to k on the side that passes through j. Arcs are added to the created document as extra open polylines of 16 segments; they are not constraints and do not move when the sketch is re-solved after creation.
 
 Render pending frames in the presentation plan dock writes `frame_00000.png`, `frame_00001.png` and so on for the frames the folder's manifest has not verified. Tracks may drive `zoom` (multiplies the fitted view), `azimuth` and `elevation` (degrees of orbit from it); any other track name is refused before anything is drawn, and so is a non-positive zoom. A frame is recorded after its file is written, so re-running after an interruption renders only what is missing.

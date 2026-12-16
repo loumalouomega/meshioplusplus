@@ -73,11 +73,18 @@ class PresentationPlanDock(QDockWidget):
         self.height_box.setAccessibleName("Frame height")
         form.addRow("Frame width", self.width_box)
         form.addRow("Frame height", self.height_box)
+        self.video = QLineEdit()
+        self.video.setPlaceholderText("video.gif, .mp4 or .webm")
+        self.video.setAccessibleName("Video file")
+        form.addRow("Video file", self.video)
+        self.assemble_button = QPushButton("Assemble video from frames")
+        self.assemble_button.clicked.connect(self.assemble)
         self.render_button = QPushButton("Render pending frames")
         self.render_button.clicked.connect(self.render)
         layout.addWidget(self.plan_button)
         layout.addWidget(self.save_button)
         layout.addWidget(self.render_button)
+        layout.addWidget(self.assemble_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -147,3 +154,25 @@ class PresentationPlanDock(QDockWidget):
             else "Every frame is already rendered"
         )
         return written
+
+    def assemble(self):
+        """Join the rendered frames into the chosen video file."""
+        if self.manifest is None:
+            self.status.setText("Plan the frames first")
+            return None
+        folder, video = self.folder.text().strip(), self.video.text().strip()
+        if not folder or not video:
+            self.status.setText("Enter an output folder and a video file")
+            return None
+        from ..presentation_render import assemble
+
+        path = Path(video)
+        if not path.is_absolute():
+            path = Path(folder) / path
+        try:
+            out = assemble(self.manifest, folder, path, self.fps.value())
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.status.setText(f"Cannot assemble: {exc}")
+            return None
+        self.status.setText(f"Wrote {out}")
+        return out

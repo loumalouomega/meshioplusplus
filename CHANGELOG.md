@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop presentation video](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan assembles the rendered frames into a GIF, MP4 or WebM at the plan's frame rate, and refuses while any planned frame is missing or stale (`presentation_render.assemble`).
 - **[Desktop sketch arcs](doc/gui.md#remaining-workflow-building-blocks).** Window → Sketch accepts `arc start middle end` lines and adds each circular arc, tessellated into 16 segments, to the created outline; collinear or repeated points are refused.
 - **[Desktop frame rendering](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan renders the frames its folder still lacks as PNG files of a chosen size, driving camera `zoom`, `azimuth` and `elevation` from the tracks; each frame is recorded only once its file is written, so an interrupted export resumes (`presentation_render.render_plan`).
 - **[Desktop signal processing](doc/gui.md#remaining-workflow-building-blocks).** The Analysis dock's Signals tab adds a moving-average (odd width) or detrended copy of a plotted history as a new curve, so filtered and raw histories can be compared in the Plot dock.

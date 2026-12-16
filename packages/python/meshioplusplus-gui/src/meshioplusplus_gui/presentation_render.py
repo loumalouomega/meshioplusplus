@@ -57,3 +57,21 @@ def render_plan(session, plan, folder, size=(640, 480), on_frame=None):
     finally:
         window.Finalize()
     return written
+
+
+def assemble(plan, folder, output, fps):
+    """Join the rendered frames of ``plan`` into a GIF, MP4 or WebM.
+
+    Refuses while any planned frame is missing or stale, so a video never
+    mixes frames from different settings."""
+    from pathlib import Path
+
+    from .animation import assemble_video
+
+    missing = pending_frames(plan, folder)
+    if missing:
+        raise ValueError(
+            f"{len(missing)} frame(s) are not rendered yet; render them first"
+        )
+    frames = [Path(folder) / f"frame_{e['frame']:05d}.png" for e in plan]
+    return assemble_video(frames, output, fps=fps)

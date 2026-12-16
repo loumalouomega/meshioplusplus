@@ -124,3 +124,36 @@ def test_dock_renders_and_resumes(qtbot, tmp_path):
     dock.tracks.setPlainText("opacity\n0 1\n1 0")
     dock.plan()
     assert dock.render() is None and "Cannot render" in dock.status.text()
+
+
+def test_assemble_needs_every_frame(tmp_path):
+    from meshioplusplus_gui import presentation_render as pr
+
+    plan = pt.plan_frames(px.parse_tracks("zoom\n0 1\n1 2"), px.output_times(0, 1, 2))
+    with pytest.raises(ValueError, match="3 frame"):
+        pr.assemble(plan, str(tmp_path), tmp_path / "v.gif", 2)
+    pr.render_plan(_session(), plan, str(tmp_path), (32, 24))
+    out = pr.assemble(plan, str(tmp_path), tmp_path / "v.gif", 2)
+    assert out.read_bytes()[:3] == b"GIF"
+
+
+def test_dock_assembles(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.presentation_plan_dock import PresentationPlanDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = PresentationPlanDock(win)
+    assert dock.assemble() is None and "Plan the frames" in dock.status.text()
+    dock.end.setValue(0.5)
+    dock.fps.setValue(2)
+    dock.plan()
+    assert dock.assemble() is None and "output folder and a video" in dock.status.text()
+    dock.folder.setText(str(tmp_path))
+    dock.video.setText("clip.gif")
+    assert dock.assemble() is None and "not rendered yet" in dock.status.text()
+    dock.width_box.setValue(32)
+    dock.height_box.setValue(24)
+    dock.render()
+    assert dock.assemble() == tmp_path / "clip.gif" and (tmp_path / "clip.gif").exists()
