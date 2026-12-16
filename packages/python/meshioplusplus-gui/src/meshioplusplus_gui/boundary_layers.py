@@ -363,6 +363,78 @@ def measure_first_height(mesh, patches, requested=None) -> dict[str, Any]:
     return out
 
 
+def layer_thickness(mesh, patches) -> dict[str, Any]:
+    """Layer count and total thickness of the stack grown on each wall patch.
+
+    Stacks are followed through the extruded cells: in a wedge node ``i`` sits
+    under ``i + 3`` and in a hexahedron under ``i + 4`` (the first-layer
+    ordering the generators write). From every node of a patch the chain of
+    nodes above it is walked until it ends; the number of steps is the layer
+    count and the distance to the last node the total thickness. Nodes whose
+    chain cannot be followed (other cell types, or no layer) count as
+    ``missing``. Returns ``{patch: row}`` with ``nodes``, ``missing``,
+    ``layers`` and ``thickness`` as ``(minimum, mean, maximum)`` (or ``None``)
+    and ``thickness_by_node``."""
+    pts = np.asarray(mesh.points, dtype=float)
+    owned: dict[int, str] = {}
+    for name in patches:
+        for g in _region_cell_indices(mesh, name):
+            owned[int(g)] = name
+    top = max((b.dim for b in mesh.cells), default=0)
+    wall_nodes: dict[str, set] = {}
+    up: dict[int, set] = {}
+    offset = 0
+    for block in mesh.cells:
+        data = np.asarray(block.data, dtype=np.int64)
+        if block.dim < top:
+            for k, row in enumerate(data):
+                name = owned.get(offset + k)
+                if name is not None:
+                    wall_nodes.setdefault(name, set()).update(int(i) for i in row)
+        elif block.type in ("wedge", "hexahedron"):
+            half = 3 if block.type == "wedge" else 4
+            for row in data:
+                for i in range(half):
+                    up.setdefault(int(row[i]), set()).add(int(row[i + half]))
+        offset += len(block)
+    if not wall_nodes:
+        raise ValueError("none of the patches has surface facets")
+    on_wall = set().union(*wall_nodes.values())
+    out: dict[str, Any] = {}
+    for name, nodes in wall_nodes.items():
+        steps, thick = {}, {}
+        for n in sorted(nodes):
+            cur, count, seen = n, 0, {n}
+            while True:
+                nxt = sorted(c for c in up.get(cur, ()) if c not in seen)
+                if not nxt or nxt[0] in on_wall:
+                    break
+                cur = nxt[0]
+                seen.add(cur)
+                count += 1
+            if count:
+                steps[n] = count
+                thick[n] = float(np.linalg.norm(pts[cur] - pts[n]))
+        vals = np.array(list(thick.values()))
+        cnt = np.array(list(steps.values()))
+        out[name] = dict(
+            nodes=len(nodes),
+            missing=len(nodes) - len(vals),
+            layers=(
+                (int(cnt.min()), float(cnt.mean()), int(cnt.max()))
+                if len(cnt)
+                else None
+            ),
+            thickness=(
+                (float(vals.min()), float(vals.mean()), float(vals.max()))
+                if len(vals)
+                else None
+            ),
+            thickness_by_node=thick,
+        )
+    return out
+
+
 ROLES = ("wall", "exclude", "symmetry")
 
 

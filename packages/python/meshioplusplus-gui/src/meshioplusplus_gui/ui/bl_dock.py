@@ -274,7 +274,7 @@ class BoundaryLayerDock(QDockWidget):
         """After generation, measure the achieved first-layer height on the
         named walls (comma-separated region names) against the first-height
         field; shows one row per wall."""
-        from ..boundary_layers import measure_first_height
+        from ..boundary_layers import layer_thickness, measure_first_height
 
         names = [w.strip() for w in self.wall.text().split(",") if w.strip()]
         if not names:
@@ -283,6 +283,9 @@ class BoundaryLayerDock(QDockWidget):
         try:
             mesh = self.window.session._require(None).mesh
             res = measure_first_height(mesh, names, self.first_height.value() or None)
+            stacks = layer_thickness(mesh, names)
+            for name, row in res.items():
+                row["stack"] = stacks.get(name)
         except Exception as exc:
             self.status.setText(f"Cannot measure: {exc}")
             return None
@@ -310,6 +313,13 @@ class BoundaryLayerDock(QDockWidget):
                     for k in ("minimum", "mean", "maximum")
                 ]
                 share += f", y+ {yp[0]:.3g} / {yp[1]:.3g} / {yp[2]:.3g}"
+                st = r.get("stack")
+                if st and st["thickness"]:
+                    share += (
+                        f"; {st['layers'][0]}-{st['layers'][2]} layer(s), "
+                        + f"thickness {st['thickness'][0]:.4g} to "
+                        + f"{st['thickness'][2]:.4g}"
+                    )
                 r["y_plus"] = dict(zip(("minimum", "mean", "maximum"), yp))
             for c, t in enumerate(
                 (

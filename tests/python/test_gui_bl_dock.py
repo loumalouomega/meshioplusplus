@@ -289,6 +289,7 @@ def test_measure_the_achieved_first_height(qtbot):
     out = dock.measure()
     assert "Wall" in out and "100% within 10%" in dock.table.item(0, 2).text()
     assert "100% survive" in dock.table.item(0, 1).text()
+    assert "1-1 layer(s)" in dock.table.item(0, 2).text()
     assert "y+" in dock.table.item(0, 2).text() and out["Wall"]["y_plus"]["mean"] > 0
     dock.wall.setText("Nope")
     assert dock.measure() is None and "Cannot measure" in dock.status.text()
@@ -373,3 +374,30 @@ def test_dock_attaches_the_wall_y_plus(qtbot):
     assert "first_layer_y_plus" not in win.session.documents["w"].mesh.point_data
     dock.wall.setText("Nope")
     assert dock.attach_y_plus() is None and "Cannot colour" in dock.status.text()
+
+
+def test_layer_thickness_follows_the_stack():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.boundary_layers import layer_thickness
+
+    base = np.array([[0, 0, 0], [1, 0, 0], [0, 1.0, 0]])
+    pts = np.vstack([base, base + [0, 0, 0.1], base + [0, 0, 0.3]])
+    mesh = mio.Mesh(
+        pts,
+        [
+            ("triangle", np.array([[0, 1, 2]])),
+            ("wedge", np.array([[0, 1, 2, 3, 4, 5], [3, 4, 5, 6, 7, 8]])),
+        ],
+        cell_sets={"Wall": [np.arange(1), np.array([], dtype=int)]},
+    )
+    row = layer_thickness(mesh, ["Wall"])["Wall"]
+    assert row["layers"] == (2, 2.0, 2) and row["missing"] == 0
+    assert row["thickness"][1] == pytest.approx(0.3)
+    flat = layer_thickness(_layered_wall((0.1, 0.1, 0.2, 0.2)), ["Wall"])["Wall"]
+    assert flat["layers"][2] == 1
+    assert flat["thickness"][0] == pytest.approx(0.1)
+    assert flat["thickness"][2] == pytest.approx(0.2)
+    with pytest.raises(ValueError):
+        layer_thickness(mesh, ["Missing"])
