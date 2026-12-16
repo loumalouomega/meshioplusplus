@@ -58,6 +58,12 @@ class ProbeDock(QDockWidget):
             "Spacing (length, or degrees for angle sampling)"
         )
         layout.addWidget(self.spacing)
+        self.centre = QLineEdit()
+        self.centre.setAccessibleName("Angle sampling centre")
+        self.centre.setPlaceholderText(
+            "angle centre: x y z (empty = mean of the vertices)"
+        )
+        layout.addWidget(self.centre)
         self.corners = QCheckBox("Sample every vertex exactly")
         layout.addWidget(self.corners)
         self.refresh_button = QPushButton("Refresh fields")
@@ -305,6 +311,14 @@ class ProbeDock(QDockWidget):
         )
         return dict(index=i, s=float(res["s"][i]), value=float(res["value"][i]))
 
+    def _centre(self):
+        words = self.centre.text().replace(",", " ").split()
+        if not words:
+            return None
+        if len(words) not in (2, 3):
+            raise ValueError("the angle centre needs 2 or 3 numbers")
+        return [float(w) for w in words] + [0.0] * (3 - len(words))
+
     def probe(self):
         name = self.field.currentText()
         if not name:
@@ -322,6 +336,7 @@ class ProbeDock(QDockWidget):
                 ),
                 mode=mode,
                 keep_corners=self.corners.isChecked(),
+                centre=self._centre(),
             )
         except Exception as exc:
             self.result = None

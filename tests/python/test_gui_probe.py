@@ -510,5 +510,8 @@ def test_dock_angle_sampling(qtbot):
     dock.vertices.setPlainText("\n".join(" ".join(map(str, p)) for p in arc))
     dock.mode.setCurrentText("angle")
     dock.spacing.setValue(45.0)
+    dock.centre.setText("0 0")
     res = dock.probe()
     assert len(res["s"]) == 5
+    dock.centre.setText("1")
+    assert dock.probe() is None and "angle centre" in dock.status.text()
