@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: a tutorial in progress is saved with the workspace and resumed after a restart, adding its disposable model again and ignoring a stored tutorial that no longer exists (roadmap 21.38).
 - GUI: the Beam section, Load functions and Connectors docks put each field next to the button it belongs to and label the scrubber, solver and field boxes, after the docks were rendered off-screen and looked at.
 - GUI: copying a material from another branch can also copy the sections that used it onto regions of the same name here, reporting regions that are missing or already assigned (roadmap 21.4).
 - GUI: with the start page switched off, launching offers to open the newest recent project's autosave when it is newer than the last save (roadmap 21.4).

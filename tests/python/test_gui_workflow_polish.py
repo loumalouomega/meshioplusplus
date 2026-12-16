@@ -343,3 +343,30 @@ def test_startup_offers_the_newest_unsaved_autosave(qtbot, monkeypatch):
     monkeypatch.setattr(win, "_ask", lambda t, m: True)
     assert win.startup_recovery() == "/p/a"
     assert "use_autosave=True" in ran[0] and "/p/a" in ran[0]
+
+
+def test_a_tutorial_resumes_after_a_restart(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    first = MainWindow()
+    qtbot.addWidget(first)
+    first.confirm_close = False
+    assert first.workspace_state()["tutorial"] is None
+    first.tutorial_dock.choice.setCurrentIndex(
+        first.tutorial_dock.choice.findData("repair")
+    )
+    first.tutorial_dock.start()
+    done = first.tutorial_dock.progress.done
+    state = first.workspace_state()
+    assert state["tutorial"] == dict(key="repair", done=done)
+
+    second = MainWindow()  # a new session: the disposable model is gone
+    qtbot.addWidget(second)
+    second.confirm_close = False
+    assert "tutorial-repair" not in second.session.documents
+    second.restore_workspace(state)
+    assert "tutorial-repair" in second.session.documents
+    assert second.tutorial_dock.progress.done >= done
+    assert second.tutorial_dock.choice.currentData() == "repair"
+    second.restore_workspace({"tutorial": {"key": "nope", "done": 1}})  # ignored
+    assert second.tutorial_dock.progress.tutorial.key == "repair"

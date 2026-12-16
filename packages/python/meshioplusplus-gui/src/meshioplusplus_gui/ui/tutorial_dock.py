@@ -58,6 +58,29 @@ class TutorialDock(QDockWidget):
         self.progress = tutorials.start(self.choice.currentData(), self.window.session)
         self.refresh()
 
+    def saved_progress(self):
+        """Where the person is, as plain data for the workspace, or ``None``."""
+        return None if self.progress is None else self.progress.to_dict()
+
+    def resume(self, data):
+        """Pick a tutorial up after a restart. The disposable model is added
+        again when the session no longer has it; steps already done stay done.
+        Returns ``True`` when something was resumed."""
+        try:
+            progress = tutorials.Progress.from_dict(data)
+        except (KeyError, TypeError, ValueError):
+            return False
+        key = progress.tutorial.key
+        session = self.window.session
+        if key != "sensor" and f"tutorial-{key}" not in session.documents:
+            session.add(progress.tutorial.make_fixture(), f"tutorial-{key}")
+        self.progress = progress
+        index = self.choice.findData(key)
+        if index >= 0:
+            self.choice.setCurrentIndex(index)
+        self.refresh()
+        return True
+
     def refresh(self):
         p = self.progress
         if p is None:

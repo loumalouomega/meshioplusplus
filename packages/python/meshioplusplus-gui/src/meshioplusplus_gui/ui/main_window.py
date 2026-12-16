@@ -2823,6 +2823,7 @@ class MainWindow(QMainWindow):
             "recent_files": list(self.recent_files),
             "show_start_page": self.start_page_at_launch,
             "quick_access": list(self.quick_workspace.quick_access),
+            "tutorial": self.tutorial_dock.saved_progress(),
         }
 
     def restore_workspace(self, prefs: Optional[dict] = None) -> None:
@@ -2842,6 +2843,8 @@ class MainWindow(QMainWindow):
             :_RECENT_FILES
         ]
         self.start_page_at_launch = bool(prefs.get("show_start_page", True))
+        if isinstance(prefs.get("tutorial"), dict):
+            self.tutorial_dock.resume(prefs["tutorial"])
         if isinstance(prefs.get("quick_access"), list):
             self.quick_workspace.quick_access = [str(k) for k in prefs["quick_access"]]
             self._rebuild_quick_access()
