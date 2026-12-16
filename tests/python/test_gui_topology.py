@@ -175,3 +175,36 @@ def test_seeds_inside_and_outside_the_shell(qtbot):
     win.session.add(_box_faces(0.0), "cube")
     assert dock.classify()["inside"] == [True, False]
     assert "seed 1 inside; seed 2 outside" in dock.status.text()
+
+
+def test_farfield_in_body_lengths_and_blockage(qtbot):
+    from meshioplusplus_gui import shared_topology as st
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    lo, hi = st.farfield_box([0, 0, 0], [2, 1, 1], 0, 1, 3, 0.5)
+    assert lo.tolist() == [-2, -1, -1] and hi.tolist() == [8, 2, 2]
+    ratio = st.blockage_ratio([0, 0, 0], [2, 1, 1], lo, hi, 0)
+    assert ratio == pytest.approx(1 / 9)
+    for args in (
+        ([0, 0, 0], [2, 1, 1], 3, 1, 1, 1),
+        ([0, 0, 0], [0, 1, 1], 0, 1, 1, 1),
+        ([0, 0, 0], [2, 1, 1], 0, -1, 1, 1),
+    ):
+        with pytest.raises(ValueError):
+            st.farfield_box(*args)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = TopologyDock(win)
+    assert dock.farfield() is None and "Cannot size" in dock.status.text()
+    win.session.add(_box_faces(0.0), "cube")
+    dock.axis.setCurrentText("x")
+    res = dock.farfield()
+    assert res["low"].tolist() == [-2, -2, -2] and res["high"].tolist() == [6, 3, 3]
+    assert res["blockage"] == pytest.approx(1 / 25)
+    assert "blockage ratio 0.04" in dock.status.text()
+    dock.extents["side"].setValue(0.5)
+    res = dock.farfield()
+    assert res["blockage"] == pytest.approx(0.25)
+    assert "high: walls will affect the flow" in dock.status.text()

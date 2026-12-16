@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QComboBox,
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
@@ -55,6 +57,27 @@ class TopologyDock(QDockWidget):
         self.seed_button = QPushButton("Classify the seeds")
         self.seed_button.clicked.connect(self.classify)
         layout.addWidget(self.seed_button)
+        self.axis = QComboBox()
+        self.axis.addItems(("x", "y", "z"))
+        self.axis.setAccessibleName("Flow direction")
+        form.addRow("Flow direction", self.axis)
+        self.extents = {}
+        for key, label, value in (
+            ("up", "Upstream (body lengths)", 2.0),
+            ("down", "Downstream (body lengths)", 5.0),
+            ("side", "Lateral (body lengths)", 2.0),
+        ):
+            box = QDoubleSpinBox()
+            box.setRange(0.0, 1e6)
+            box.setValue(value)
+            box.setAccessibleName(label)
+            self.extents[key] = box
+            form.addRow(label, box)
+        self.domain_button = QPushButton(
+            "Size the far field around the active document"
+        )
+        self.domain_button.clicked.connect(self.farfield)
+        layout.addWidget(self.domain_button)
         self.show_leaks_button = QPushButton("Show leaks in viewport")
         self.show_leaks_button.clicked.connect(self.show_leaks)
         layout.addWidget(self.show_leaks_button)
@@ -66,6 +89,40 @@ class TopologyDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def farfield(self):
+        """Report the domain box sized in body lengths along the flow and its
+        blockage ratio."""
+        from .. import shared_topology as st
+
+        try:
+            doc = self.window.session._require(None)
+            pts = np.asarray(doc.mesh.points, float)
+            lo = np.zeros(3)
+            hi = np.zeros(3)
+            lo[: pts.shape[1]], hi[: pts.shape[1]] = pts.min(0), pts.max(0)
+            axis = self.axis.currentIndex()
+            dlo, dhi = st.farfield_box(
+                lo,
+                hi,
+                axis,
+                self.extents["up"].value(),
+                self.extents["down"].value(),
+                self.extents["side"].value(),
+            )
+            ratio = st.blockage_ratio(lo, hi, dlo, dhi, axis)
+        except Exception as exc:
+            self.status.setText(f"Cannot size the far field: {exc}")
+            return None
+        self.status.setText(
+            "Domain from ("
+            + ", ".join(f"{v:.4g}" for v in dlo)
+            + ") to ("
+            + ", ".join(f"{v:.4g}" for v in dhi)
+            + f"); blockage ratio {ratio:.3g}"
+            + (" (high: walls will affect the flow)" if ratio > 0.05 else "")
+        )
+        return dict(low=dlo, high=dhi, blockage=ratio)
 
     def classify(self):
         """Report whether each seed is inside the combined shell."""

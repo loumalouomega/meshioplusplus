@@ -125,3 +125,41 @@ def point_in_shell(points, triangles, seed):
     t = np.einsum("ij,ij->i", e2, q) * inv
     hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-12)
     return bool(int(hit.sum()) % 2)
+
+
+def farfield_box(body_min, body_max, flow_axis, upstream, downstream, lateral):
+    """Domain box around a body, sized in body lengths along the flow.
+
+    ``flow_axis`` is 0, 1 or 2. The body length ``L`` is its extent along the
+    flow; the box reaches ``upstream * L`` before the body, ``downstream * L``
+    after it and ``lateral * L`` to each side. Returns ``(lo, hi)``."""
+    lo, hi = np.asarray(body_min, float), np.asarray(body_max, float)
+    if flow_axis not in (0, 1, 2):
+        raise ValueError("flow axis must be 0, 1 or 2")
+    if np.any(hi < lo):
+        raise ValueError("the body's maximum is below its minimum")
+    length = float(hi[flow_axis] - lo[flow_axis])
+    if length <= 0:
+        raise ValueError("the body has no extent along the flow")
+    if min(upstream, downstream, lateral) < 0:
+        raise ValueError("extents must not be negative")
+    out_lo, out_hi = lo - lateral * length, hi + lateral * length
+    out_lo[flow_axis] = lo[flow_axis] - upstream * length
+    out_hi[flow_axis] = hi[flow_axis] + downstream * length
+    return out_lo, out_hi
+
+
+def blockage_ratio(body_min, body_max, domain_min, domain_max, flow_axis):
+    """Frontal area of the body's bounding box over the domain's cross
+    section normal to the flow (0 to 1; above about 0.05 a wall
+    effect is likely)."""
+    cross = [a for a in range(3) if a != flow_axis]
+
+    def area(lo, hi):
+        e = np.asarray(hi, float) - np.asarray(lo, float)
+        return float(e[cross[0]] * e[cross[1]])
+
+    total = area(domain_min, domain_max)
+    if total <= 0:
+        raise ValueError("the domain has no cross section")
+    return area(body_min, body_max) / total
