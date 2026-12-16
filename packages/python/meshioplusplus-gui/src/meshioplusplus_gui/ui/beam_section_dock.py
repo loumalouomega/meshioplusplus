@@ -138,6 +138,11 @@ class BeamSectionDock(QDockWidget):
         self.chain_button = QPushButton("Propagate the frames and show the twists")
         self.chain_button.clicked.connect(self.check_chain)
         layout.addWidget(self.chain_button)
+        self.chain_load = QPushButton(
+            "Take the chain from the active model's line cells"
+        )
+        self.chain_load.clicked.connect(self.load_chain)
+        layout.addWidget(self.chain_load)
         self.chain_draw = QPushButton("Draw the frames in the viewport")
         self.chain_draw.clicked.connect(self.draw_chain)
         layout.addWidget(self.chain_draw)
@@ -252,6 +257,28 @@ class BeamSectionDock(QDockWidget):
             f"bottom {r['bottom'][0][2]:+.6g}, mid-plane {r['middle'][0][2]:+.6g}"
         )
         return r
+
+    def load_chain(self):
+        """Fill the chain nodes from the active model's line cells, ordered
+        along one open path, and propagate the frames along it."""
+        try:
+            mesh = self.window.session.document().mesh
+            segs = [
+                (int(r[0]), int(r[1]))
+                for block in mesh.cells
+                if block.type == "line"
+                for r in block.data
+            ]
+            order = beam_sections.order_chain(segs)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            self.report.setText(f"Cannot take the chain: {exc}")
+            return None
+        self.chain.setPlainText(
+            "\n".join(
+                " ".join(f"{float(v):.9g}" for v in mesh.points[i]) for i in order
+            )
+        )
+        return self.check_chain()
 
     def draw_chain(self):
         r = self.check_chain()

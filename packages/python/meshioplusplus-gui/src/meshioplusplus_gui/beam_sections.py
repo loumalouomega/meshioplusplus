@@ -140,6 +140,39 @@ def stack_report(layup, density=None, drops=None):
     return out
 
 
+def order_chain(segments):
+    """Order line cells ``(a, b)`` into one open path (no Qt).
+
+    Returns the node indices along the path, starting at the lower-numbered
+    end.  Raises ``ValueError`` when the cells branch, form a closed loop or
+    fall into several pieces, naming the first node where that happens."""
+    nbr = {}
+    for a, b in segments:
+        a, b = int(a), int(b)
+        if a == b:
+            raise ValueError(f"member {a}-{b} has the same node at both ends")
+        nbr.setdefault(a, []).append(b)
+        nbr.setdefault(b, []).append(a)
+    if not nbr:
+        raise ValueError("there are no line cells")
+    for node, ns in sorted(nbr.items()):
+        if len(ns) > 2:
+            raise ValueError(f"node {node} joins {len(ns)} members: not a chain")
+    ends = sorted(n for n, ns in nbr.items() if len(ns) == 1)
+    if not ends:
+        raise ValueError("the members form a closed loop")
+    path, seen = [ends[0]], {ends[0]}
+    while True:
+        nxt = [n for n in nbr[path[-1]] if n not in seen]
+        if not nxt:
+            break
+        path.append(nxt[0])
+        seen.add(nxt[0])
+    if len(path) != len(nbr):
+        raise ValueError("the members fall into more than one chain")
+    return path
+
+
 def chain_frames(points, ups, start_up=None, twist_limit=30.0):
     """Propagate beam frames along a chain of nodes and flag trouble.
 

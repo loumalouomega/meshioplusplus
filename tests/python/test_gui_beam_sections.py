@@ -64,9 +64,8 @@ def test_beam_section_dock_computes_and_reports_errors():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     dock = BeamSectionDock(QMainWindow())
@@ -152,9 +151,8 @@ def test_beam_dock_checks_releases():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     host = QMainWindow()
@@ -172,9 +170,8 @@ def test_beam_dock_propagates_frames_and_places_shell_surfaces():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     host = QMainWindow()
@@ -208,9 +205,8 @@ def test_beam_dock_draws_the_frames_through_the_scene():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     seen = []
@@ -248,11 +244,11 @@ def test_beam_dock_draws_the_shell_on_the_active_model():
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
-    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
 
     QApplication.instance() or QApplication([])
     seen = []
@@ -277,9 +273,9 @@ def test_beam_dock_draws_the_shell_on_the_active_model():
 
 def test_session_reverses_a_connected_shell_patch_and_previews_it():
     import numpy as np
+    from meshioplusplus_gui.session import Session
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
 
     pts = np.array(
         [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [5, 5, 0], [6, 5, 0], [5, 6, 0.0]]
@@ -304,11 +300,11 @@ def test_beam_dock_previews_and_reverses_a_patch():
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
-    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
 
     QApplication.instance() or QApplication([])
 
@@ -336,11 +332,11 @@ def test_seed_follows_the_last_click():
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
-    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
 
     QApplication.instance() or QApplication([])
     pts = np.array(
@@ -372,3 +368,45 @@ def test_seed_follows_the_last_click():
     Host.scene.last_pick_position = (9.1, 9.1, 0.0)
     assert dock.use_picked_seed() == 2 and dock.seed.text() == "2"  # line is cell 0
     assert dock.reverse_patch(True)["cells"] == [2]
+
+
+def test_order_chain_follows_one_open_path_and_rejects_the_rest():
+    import pytest
+    from meshioplusplus_gui.beam_sections import order_chain
+
+    assert order_chain([(2, 1), (1, 0), (3, 2)]) == [0, 1, 2, 3]
+    with pytest.raises(ValueError, match="joins 3"):
+        order_chain([(0, 1), (0, 2), (0, 3)])
+    with pytest.raises(ValueError, match="closed loop"):
+        order_chain([(0, 1), (1, 2), (2, 0)])
+    with pytest.raises(ValueError, match="more than one"):
+        order_chain([(0, 1), (2, 3)])
+    with pytest.raises(ValueError, match="no line cells"):
+        order_chain([])
+
+
+def test_dock_takes_the_chain_from_the_models_line_cells():
+    import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
+
+    QApplication.instance() or QApplication([])
+
+    class Host(QMainWindow):
+        session = Session()
+
+    host = Host()
+    pts = np.array([[0, 0, 0], [0, 2, 0], [1, 0, 0], [2, 0, 0.0]])
+    lines = np.array([[3, 2], [2, 0], [0, 1]])
+    host.session.add(mio.Mesh(pts, [("line", lines)]), "frame")
+    dock = BeamSectionDock(host)
+    r = dock.load_chain()
+    assert len(r["frames"]) == 3
+    assert dock.chain.toPlainText().splitlines()[0] == "0 2 0"
+    host.session.add(
+        mio.Mesh(pts, [("line", np.array([[0, 1], [0, 2], [0, 3]]))]), "star"
+    )
+    assert dock.load_chain() is None and "Cannot take" in dock.report.text()

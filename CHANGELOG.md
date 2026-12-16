@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Beam section dock takes the frame chain from the active model's line cells, ordered along one open path, and says why a branched, looped or split model is not a chain (roadmap 21.19).
 - GUI: the Load functions dock takes output intervals (`name start end every`) beside stages and motions, lists the times each produces and flags an interval that is not positive or lies outside the stages (roadmap 21.20).
 - GUI: the Path probe CSV now has the sample coordinates, owner nodes, interpolation weights, corner flag and a gap reason per sample; **Breaking:** its columns changed from `s,value,distance_to_node`.
 - GUI: Window → Path probe highlights an arc-length interval of the path in the viewport and summarises the values inside it.
