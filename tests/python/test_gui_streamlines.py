@@ -288,3 +288,53 @@ def test_trajectory_table_and_groups(qtbot):
     line = dock.highlight(2)
     assert len(line) >= 2 and len(win.scene._overlay_actors) >= 1
     assert dock.highlight(99) is None
+
+
+def test_group_lines_by_exit_patch(qtbot):
+    from meshioplusplus_gui.streamlines import exit_patches, patch_centres
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    flow = _flow()
+    tris = flow.cells[0].data
+    cx = flow.points[tris].mean(axis=1)[:, 0]
+    flow.cell_sets = {
+        "inlet": [np.flatnonzero(cx < 1.0)],
+        "outlet": [np.flatnonzero(cx > 3.0)],
+    }
+    patches = patch_centres(flow)
+    assert sorted(patches) == ["inlet", "outlet"]
+    assert all(c[:, 0].max() < 1.0 for c in [patches["inlet"]])
+    ends = [[4.0, 1.0, 0.0], [0.1, 1.0, 0.0], [2.0, 1.0, 0.0]]
+    got = exit_patches(ends, patches)
+    assert [g[0] for g in got] == ["outlet", "inlet", "inlet"]
+    near = exit_patches(ends, patches, within=0.5)
+    assert near[0][0] == "outlet" and near[2][0] == "none"
+    assert exit_patches([[0, 0, 0]], {}) == [("none", float("inf"))]
+    only = patch_centres(flow, ["outlet", "missing"])
+    assert list(only) == ["outlet"]
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(flow, "flow")
+    dock = StreamlineDock(win)
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.count.setValue(3)
+    dock.step.setValue(0.5)
+    assert dock.group_by_exit_patch() == {}
+    assert dock.trace() is not None
+    groups = dock.group_by_exit_patch(source="flow")
+    assert groups and sum(len(v) for v in groups.values()) == 3
+    assert set(groups) <= {"inlet", "outlet", "none"}
+    assert "->" in dock.table.item(0, 4).text()
+    plain = Session()
+    plain.add(_flow(), "p")
+    win2 = QMainWindow()
+    qtbot.addWidget(win2)
+    win2.session = plain
+    d2 = StreamlineDock(win2)
+    d2.rows = [dict(index=0, end=[0, 0, 0], reason=None)]
+    d2.table.setRowCount(1)
+    assert d2.group_by_exit_patch() == {}
+    assert "no named boundary patch" in d2.status.text()

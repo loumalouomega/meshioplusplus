@@ -22,7 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..streamlines import (
+    exit_patches,
     group_trajectories,
+    patch_centres,
     seeds_on_line,
     seeds_on_patch,
     seeds_on_ring,
@@ -110,6 +112,8 @@ class StreamlineDock(QDockWidget):
         self.pick_start.clicked.connect(lambda: self.use_picked(self.start))
         self.pick_end = QPushButton("Seed end = last picked point")
         self.pick_end.clicked.connect(lambda: self.use_picked(self.end))
+        self.exit_button = QPushButton("Group the lines by exit patch")
+        self.exit_button.clicked.connect(self.group_by_exit_patch)
         self.preview_button = QPushButton("Preview the seeds in the viewport")
         self.preview_button.clicked.connect(self.preview_seeds)
         self.refresh_button = QPushButton("Refresh fields")
@@ -120,6 +124,7 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.pick_start)
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
+        layout.addWidget(self.exit_button)
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
         layout.addWidget(self.streak_button)
@@ -176,6 +181,35 @@ class StreamlineDock(QDockWidget):
     def groups(self):
         """The trajectories grouped by their stop reason."""
         return group_trajectories(self.rows)
+
+    def group_by_exit_patch(self, source=None, within=None):
+        """Group the listed lines by the named boundary patch of ``source``
+        (the document traced in by default) nearest to where each ended;
+        ends farther than ``within`` from every patch are ``none``. Returns
+        ``{patch: [line indices]}`` and writes the patch into the table."""
+        if not self.rows:
+            return {}
+        name = source or getattr(self, "traced_in", None)
+        doc = self.window.session.documents.get(name) if name else None
+        if doc is None:
+            doc = self.window.session.document()
+        patches = patch_centres(doc.mesh)
+        if not patches:
+            self.status.setText("The document has no named boundary patch")
+            return {}
+        result = exit_patches([r["end"] for r in self.rows], patches, within)
+        groups = {}
+        for row, (patch, dist) in zip(self.rows, result):
+            row["patch"] = patch
+            groups.setdefault(patch, []).append(row["index"])
+        for r, row in enumerate(self.rows):
+            self.table.setItem(
+                r, 4, QTableWidgetItem(f"{row['reason'] or ''} -> {row['patch']}")
+            )
+        self.status.setText(
+            "; ".join(f"{p}: {len(v)}" for p, v in sorted(groups.items()))
+        )
+        return groups
 
     def highlight(self, row):
         """Draw one listed line in red over the model."""
@@ -277,6 +311,7 @@ class StreamlineDock(QDockWidget):
         try:
             seeds = self.seed_points()
             text = self.release.text().strip()
+            self.traced_in = self.window.session.active
             doc, reasons = self.window.session.trace_pathlines(
                 name,
                 seeds,
@@ -303,6 +338,8 @@ class StreamlineDock(QDockWidget):
             return None
         try:
             seeds = self.seed_points()
+            self.traced_in = self.window.session.active
+            self.traced_in = self.window.session.active
             doc, reasons = self.window.session.trace_streamlines(
                 name, seeds, self.step.value(), self.max_steps.value()
             )

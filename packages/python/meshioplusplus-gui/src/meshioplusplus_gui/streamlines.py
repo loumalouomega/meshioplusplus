@@ -191,3 +191,60 @@ def group_trajectories(rows):
     for r in rows:
         out.setdefault(r["reason"] or "unknown", []).append(r["index"])
     return out
+
+
+def patch_centres(mesh, names=None):
+    """``{patch name: facet centres}`` of a mesh's named boundary regions.
+
+    A patch is a region or cell set with at least one facet (a cell of
+    dimension below that of the mesh's highest-dimensional cells; on a mesh of
+    one dimension only, every cell counts). ``names``
+    restricts the choice; by default every region and cell set is looked at."""
+    from .layers import _region_cell_indices
+
+    pts = np.asarray(mesh.points, float)
+    pts3 = np.zeros((len(pts), 3))
+    pts3[:, : pts.shape[1]] = pts
+    top = max((b.dim for b in mesh.cells), default=0)
+    if all(b.dim == top for b in mesh.cells):
+        top += 1  # a surface mesh: its own cells are the patches
+    centres, dims = [], []
+    for block in mesh.cells:
+        data = np.asarray(block.data)
+        if data.ndim == 2 and len(data):
+            centres.append(pts3[data].mean(axis=1))
+        else:
+            centres.append(np.zeros((len(block), 3)))
+        dims.append(np.full(len(block), block.dim))
+    if not centres:
+        return {}
+    allc, alld = np.vstack(centres), np.concatenate(dims)
+    found = list(names) if names is not None else []
+    if names is None:
+        found += [r.name for r in (getattr(mesh, "regions", None) or [])]
+        found += list((getattr(mesh, "cell_sets", None) or {}).keys())
+    out = {}
+    for name in dict.fromkeys(found):
+        idx = _region_cell_indices(mesh, name)
+        idx = idx[alld[idx] < top] if len(idx) else idx
+        if len(idx):
+            out[name] = allc[idx]
+    return out
+
+
+def exit_patches(ends, patches, within=None):
+    """For each end position, the patch it is nearest to and the distance.
+
+    ``within`` is a distance (``None`` for no limit) beyond which an end is
+    ``'none'`` (a trapped or free-floating end). Returns ``[(name, distance)]``."""
+    out = []
+    for x in np.asarray(ends, float).reshape(-1, 3):
+        best, name = np.inf, "none"
+        for patch, c in patches.items():
+            d = float(np.linalg.norm(c - x, axis=1).min())
+            if d < best:
+                best, name = d, patch
+        if within is not None and best > within:
+            name = "none"
+        out.append((name, best))
+    return out
