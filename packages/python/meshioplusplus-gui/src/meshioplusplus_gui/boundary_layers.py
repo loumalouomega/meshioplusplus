@@ -464,3 +464,100 @@ def assign_roles(mesh, roles: dict[str, str]) -> dict[str, Any]:
     out["growth"] = sorted(set(out["growth"]))
     out["blocked"] = sorted(set(out["blocked"]))
     return out
+
+
+def _region_facet_nodes(mesh, name: str):
+    """``{global facet id: node ids}`` of the surface facets of ``name``."""
+    wanted = {int(c) for c in _region_cell_indices(mesh, name)}
+    out, offset = {}, 0
+    for block in mesh.cells:
+        if block.dim == 2:
+            for k, row in enumerate(np.asarray(block.data, dtype=np.int64)):
+                if offset + k in wanted:
+                    out[offset + k] = row
+        offset += len(block)
+    return out
+
+
+def _mean_normal(pts, facets):
+    total = np.zeros(3)
+    for row in facets:
+        p = pts[row]
+        total += np.cross(p[1] - p[0], p[2] - p[0])  # area-weighted
+    size = float(np.linalg.norm(total))
+    return total / size if size > 0 else total
+
+
+def explain_neighbours(mesh, roles: dict[str, str], kink: float = 30.0) -> list:
+    """Explain what happens to the layers of each wall where it meets another
+    named patch.
+
+    ``roles`` maps region names to ``"wall"``, ``"exclude"`` or ``"symmetry"``
+    (see :func:`assign_roles`). For every wall and every other named patch
+    sharing nodes with it, returns a dict with ``wall``, ``other``,
+    ``role`` (of ``other``), ``shared`` (nodes in common), ``angle`` (degrees
+    between the two patches' mean normals, near the shared nodes; the facet
+    orientation is assumed consistent) and a ``text`` saying what to expect:
+    layers continuing across a smooth join, meeting at a sharp corner (angle
+    above ``kink`` degrees), ending against an excluded patch, or ending on a
+    symmetry plane (ideally square to it). Raises ``ValueError`` for an
+    unknown role or a region with no surface facets."""
+    for name, role in roles.items():
+        if role not in ROLES:
+            raise ValueError(f"role of {name!r} must be one of {', '.join(ROLES)}")
+    pts = np.asarray(mesh.points, dtype=float)
+    if pts.shape[1] < 3:
+        pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+    facets = {}
+    for name in roles:
+        facets[name] = _region_facet_nodes(mesh, name)
+        if not facets[name]:
+            raise ValueError(f"region {name!r} has no surface facets")
+    nodes = {n: {int(i) for row in f.values() for i in row} for n, f in facets.items()}
+    out = []
+    for wall, role in roles.items():
+        if role != "wall":
+            continue
+        for other, other_role in roles.items():
+            if other == wall:
+                continue
+            shared = nodes[wall] & nodes[other]
+            if not shared:
+                continue
+            near_w = [r for r in facets[wall].values() if shared & {int(i) for i in r}]
+            near_o = [r for r in facets[other].values() if shared & {int(i) for i in r}]
+            cos = float(
+                np.clip(_mean_normal(pts, near_w) @ _mean_normal(pts, near_o), -1, 1)
+            )
+            angle = float(np.degrees(np.arccos(cos)))
+            if other_role == "wall":
+                if angle <= kink:
+                    text = f"joins {other} smoothly ({angle:.0f} deg): the layers continue across"
+                else:
+                    text = (
+                        f"meets {other} at a corner of {angle:.0f} deg: the layers of both "
+                        "walls close in on it, so expect squeezed cells; consider "
+                        "truncating the outer layers there"
+                    )
+            elif other_role == "exclude":
+                text = (
+                    f"ends against {other}, which has no layers: expect a step in "
+                    "thickness along the shared edge; consider a transition"
+                )
+            else:
+                text = (
+                    f"ends on the symmetry plane {other} ({angle:.0f} deg between "
+                    f"them): the layers are cut there, and the wall should meet it "
+                    f"square (90 deg), here off by {abs(angle - 90.0):.0f} deg"
+                )
+            out.append(
+                dict(
+                    wall=wall,
+                    other=other,
+                    role=other_role,
+                    shared=len(shared),
+                    angle=angle,
+                    text=f"{wall} {text}",
+                )
+            )
+    return out

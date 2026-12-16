@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Boundary layer explains, for each wall, what its layers do where it meets another patch with a role: continue across a smooth join, close in at a corner (with its angle), step against an excluded patch, or end on a symmetry plane (roadmap 21.14).
 - GUI: Window → Nodal recovery reads the integration-point stress tables of a CalculiX `.dat` file (`*EL PRINT`) as a cell field of samples, one undoable edit, and lists a cell's samples from it; a table that does not parse raises instead of guessing (roadmap 21.27).
 - GUI: a screen pick in the Selection Sets dock can be limited to B-rep faces and edges (`face 3, edge 1`) on a mesh that carries CAD entity ids; an unknown entity or a malformed word is reported instead of picking (roadmap 21.3).
 - GUI: Window → Nodal recovery colours the model by the jump index from 0 (smooth) to 1 (a jump the average hides), averaging first when the field has not been averaged (roadmap 21.27).

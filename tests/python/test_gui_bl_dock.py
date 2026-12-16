@@ -400,3 +400,93 @@ def test_layer_thickness_follows_the_stack():
     assert flat["thickness"][2] == pytest.approx(0.2)
     with pytest.raises(ValueError):
         layer_thickness(mesh, ["Missing"])
+
+
+def _patches():
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    pts = np.array(
+        [
+            [0, 0, 0],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+            [0, 1, 1],
+            [2, 0, 0],
+            [2, 1, 0],
+            [1, 0, 1],
+        ],
+        float,
+    )
+    tris = np.array(
+        [
+            [0, 1, 2],
+            [0, 2, 3],  # Floor, normal +z
+            [1, 6, 7],
+            [1, 7, 2],  # Floor2, coplanar with the floor
+            [0, 3, 5],
+            [0, 5, 4],  # Side wall, normal +x
+            [0, 4, 1],  # Inlet (no layers)
+            [0, 1, 8],  # Mid, a plane at y = 0 with normal -y
+        ]
+    )
+    sets = {
+        "Floor": [np.array([0, 1])],
+        "Floor2": [np.array([2, 3])],
+        "Side": [np.array([4, 5])],
+        "Inlet": [np.array([6])],
+        "Mid": [np.array([7])],
+    }
+    return mio.Mesh(pts, [("triangle", tris)], cell_sets=sets)
+
+
+def test_explain_neighbours_says_what_layers_do_at_each_join():
+    from meshioplusplus_gui.boundary_layers import explain_neighbours
+
+    roles = {
+        "Floor": "wall",
+        "Floor2": "wall",
+        "Side": "wall",
+        "Inlet": "exclude",
+        "Mid": "symmetry",
+    }
+    rows = explain_neighbours(_patches(), roles)
+    by = {(r["wall"], r["other"]): r for r in rows}
+    smooth = by[("Floor", "Floor2")]
+    assert smooth["shared"] == 2 and smooth["angle"] == pytest.approx(0.0)
+    assert "continue across" in smooth["text"]
+    corner = by[("Floor", "Side")]
+    assert corner["angle"] == pytest.approx(90.0) and "corner of 90" in corner["text"]
+    assert "step in thickness" in by[("Floor", "Inlet")]["text"]
+    sym = by[("Floor", "Mid")]
+    assert sym["angle"] == pytest.approx(90.0) and "off by 0 deg" in sym["text"]
+    assert ("Inlet", "Floor") not in by and ("Mid", "Floor") not in by  # walls only
+    with pytest.raises(ValueError, match="must be one of"):
+        explain_neighbours(_patches(), {"Floor": "glass"})
+    with pytest.raises(ValueError, match="no surface facets"):
+        explain_neighbours(_patches(), {"Floor": "wall", "Nope": "wall"})
+
+
+def test_dock_explains_the_patch_joins(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_patches(), "m")
+    dock = BoundaryLayerDock(win)
+    assert dock.explain() is None and "Assign the layer roles" in dock.status.text()
+    dock.roles.setText("Floor=wall, Side=wall, Inlet=exclude")
+    dock.assign_roles()
+    rows = dock.explain()
+    assert (
+        len(rows) == 4 and "corner of 90" in dock.status.text()
+    )  # each wall, each side
+    dock.roles.setText("Floor=wall, Floor2=wall")
+    dock.assign_roles()
+    assert "continue across" in dock.explain()[0]["text"]

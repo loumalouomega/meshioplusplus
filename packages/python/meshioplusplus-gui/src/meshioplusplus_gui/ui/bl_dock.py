@@ -102,6 +102,11 @@ class BoundaryLayerDock(QDockWidget):
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
         layout.addWidget(self.roles_button)
+        self.explain_button = QPushButton(
+            "Explain how the wall patches meet their neighbours"
+        )
+        self.explain_button.clicked.connect(self.explain)
+        layout.addWidget(self.explain_button)
         layout.addWidget(self.measure_button)
         layout.addWidget(self.yplus_button)
         layout.addWidget(self.compare_button)
@@ -229,6 +234,30 @@ class BoundaryLayerDock(QDockWidget):
             )
         )
         return res
+
+    def explain(self):
+        """What happens to the layers where each wall meets another patch with
+        a role, using the roles assigned above."""
+        from ..boundary_layers import explain_neighbours
+
+        roles = {
+            n: r["role"]
+            for n, r in getattr(self, "layer_roles", {}).get("regions", {}).items()
+        }
+        if not roles:
+            self.status.setText("Assign the layer roles first")
+            return None
+        try:
+            rows = explain_neighbours(self.window.session._require(None).mesh, roles)
+        except ValueError as exc:
+            self.status.setText(f"Cannot explain: {exc}")
+            return None
+        self.status.setText(
+            "\n".join(r["text"] for r in rows)
+            if rows
+            else "No wall shares nodes with another named patch"
+        )
+        return rows
 
     def attach_y_plus(self):
         """Store the y+ of each wall node's first layer as the point field
