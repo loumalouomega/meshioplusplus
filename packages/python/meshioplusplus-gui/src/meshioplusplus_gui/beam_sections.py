@@ -372,3 +372,13 @@ def shell_overlay(points, faces, thickness, offset="middle"):
         out += [(a, b), (n + a, n + b)]
     out += [(i, n + i) for i in used]
     return verts, np.array(out, int)
+
+
+def nearest_face(points, faces, position):
+    """Index (into ``faces``) of the face whose centroid is closest to
+    ``position``; raises ``ValueError`` without faces."""
+    if not len(faces):
+        raise ValueError("there are no faces")
+    pts = np.asarray(points, float)
+    cen = np.array([pts[[int(i) for i in f]].mean(axis=0) for f in faces])
+    return int(np.argmin(np.linalg.norm(cen - np.asarray(position, float), axis=1)))

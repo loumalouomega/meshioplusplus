@@ -329,3 +329,46 @@ def test_beam_dock_previews_and_reverses_a_patch():
     assert dock.reverse_patch(True) is None and "Cannot reverse" in dock.report.text()
     dock.seed.setText("x")
     assert dock.reverse_patch(True) is None
+
+
+def test_seed_follows_the_last_click():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import numpy as np
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 9, 0], [10, 9, 0], [9, 10, 0.0]]
+    )
+    assert bs.nearest_face(pts, [[0, 1, 2], [3, 4, 5]], [9.2, 9.2, 0]) == 1
+    with pytest.raises(ValueError):
+        bs.nearest_face(pts, [], [0, 0, 0])
+
+    class Host(QMainWindow):
+        session = Session()
+
+        class scene:  # noqa: N801
+            last_pick_position = None
+
+    host = Host()
+    host.session.add(
+        mio.Mesh(
+            pts,
+            [
+                ("line", np.array([[0, 1]])),
+                ("triangle", np.array([[0, 1, 2], [3, 4, 5]])),
+            ],
+        ),
+        "m",
+    )
+    dock = BeamSectionDock(host)
+    assert dock.use_picked_seed() is None and "Click a point" in dock.report.text()
+    Host.scene.last_pick_position = (9.1, 9.1, 0.0)
+    assert dock.use_picked_seed() == 2 and dock.seed.text() == "2"  # line is cell 0
+    assert dock.reverse_patch(True)["cells"] == [2]

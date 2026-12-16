@@ -153,6 +153,9 @@ class BeamSectionDock(QDockWidget):
         self.seed = QLineEdit("0")
         self.seed.setAccessibleName("Seed cell")
         form.addRow("Shell patch: seed cell", self.seed)
+        self.seed_pick = QPushButton("Seed cell = the face nearest the last click")
+        self.seed_pick.clicked.connect(self.use_picked_seed)
+        layout.addWidget(self.seed_pick)
         self.flip_preview = QPushButton("Preview the patch to reverse")
         self.flip_preview.clicked.connect(lambda: self.reverse_patch(True))
         layout.addWidget(self.flip_preview)
@@ -313,3 +316,28 @@ class BeamSectionDock(QDockWidget):
             + (" ..." if rep["count"] > 20 else "")
         )
         return rep
+
+    def use_picked_seed(self):
+        """Set the seed to the shell cell (global number) nearest the last
+        click in the viewport."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.report.setText("Click a point on the model first")
+            return None
+        try:
+            mesh = self.window.session.document().mesh
+            faces, numbers, offset = [], [], 0
+            for block in mesh.cells:
+                if block.type in ("triangle", "quad"):
+                    for k, row in enumerate(block.data):
+                        faces.append([int(i) for i in row])
+                        numbers.append(offset + k)
+                offset += len(block.data)
+            cell = numbers[beam_sections.nearest_face(mesh.points, faces, pos)]
+        except (ValueError, KeyError) as exc:
+            self.report.setText(f"Cannot pick: {exc}")
+            return None
+        self.seed.setText(str(cell))
+        self.report.setText(f"Seed cell {cell}")
+        return cell
