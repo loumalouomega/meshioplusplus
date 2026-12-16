@@ -11,6 +11,8 @@ It covers post-processing (colour by field, volume or boundary, edges, colour ma
 
 ![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
 
+Browse the [desktop workflow gallery](./gui-gallery.md) for a visual guide to workspace settings, sketches, mesh controls, solver tools, result analysis and offline examples.
+
 ## Desktop workspace
 
 Open one or more files with **Ctrl+O** or drop them into the window. The application reads them in order. Click a document name to make it active. Its checkbox controls visibility independently. The panel lists the most common cell types, with the full breakdown in the tooltip. The status bar counts points, cells and fields in the active document.
@@ -303,11 +305,24 @@ from meshioplusplus_gui.events import Limit
 out = session.history_events(Limit(upper=75, hysteresis=2, min_duration=0.5), rule="any", path="events.csv")
 ```
 
-The calculations live in `meshioplusplus_gui.events`, which needs neither Qt nor VTK. Open **Results → Events** for the dock: choose an upper, lower or band limit, hysteresis, minimum duration and crossing convention, then *Find events*. Selecting an occurrence seeks the timeline to its entry (minus the lead-in). *Previous*, *Next* and *Loop* step through occurrences, and *Export table…* writes the CSV. Event strips under the timeline and the §20.8 hand-off are still to come ([roadmap 21.33](./roadmap.md#gui-transient-events-and-acceptance-limits)).
+Open **Results → Events**. Choose a simulated history, or combine all simulated histories. To check a region directly, open a series, colour by a cell field, select cells and press **Use selected cells and active cell field**. The dock collects maxima for an upper limit, minima for a lower limit and both for a band. The source list distinguishes even identically named histories. Check the units before combining channels.
+
+1. Set the thresholds, hysteresis, minimum duration and crossing convention. For sequences, set the allowed time between successive entries independently of playback padding.
+2. Select **Find events**, then click an interval under the time slider or a row in the table. The taller interval is the current occurrence. **Previous** and **Next** step through the list. **Loop** wraps at its ends.
+3. Choose **Show source** to visit the governing sample and highlight the responsible node or cell when its ID and source series are available. **Set range** brackets the occurrence with recorded frames, including lead-in and follow-up. Use the normal playback controls to play or repeat that range.
+4. Use **Add to report** to copy the source, limit, interval and peak into Report Builder, or **Export table…** for CSV. **Save limits** stores the rule and numeric settings on the current document. Save the project to keep them. Recompute the table after reopening. Saved histories alone cannot restore a missing source series.
+
+![The selected temperature event locates node 115 at the governing frame](./public/images/desktop/timeline.png)
+
+See the [event and report examples](./gui-gallery.md#group-33) and the [FEM notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) for a stress-limit example.
 
 ### Workspace, presentation and workflow building blocks
 
-**Window → Workspaces** offers four presets (compact, CAD, meshing, results) that show only the docks each task needs, *Save current layout…* for named layouts kept in the workspace preferences, and *Reset layout*, which restores the layout the window started with without touching the model. **Window → Keyboard shortcuts…** lists every command by its identifier. Edit a key, then *Apply*: duplicates and unparsable keys are explained and nothing changes until they are fixed. Changes persist in the workspace preferences by command identifier, and *Restore Defaults* reverts them. The menu belongs to the always-visible menu bar, so every panel stays reachable even when all docks are hidden.
+Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. **Customise ribbon…** selects groups for each tab. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
+
+**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. **Window → Keyboard shortcuts…** validates keys and checks conflicts by focus context.
+
+**Save current layout…** records local dock positions, the active tab, hidden groups, compact mode, quick access, viewport layout and splitter proportions. To share the arrangement, use **Export layout…** and **Import layout…**. The JSON includes panel visibility and view choices. Native window coordinates, model contents and file history stay local. Review unavailable commands before applying. Missing pins stay in the list for when their provider returns. **Reset layout** brings the panels and ribbon back without editing the model. [See the workspace controls](./gui-gallery.md#group-1).
 
 Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36](./roadmap.md#native-gui). `workspace` stores a layout and quick access strip by action identifier and finds shortcut conflicts by focus context: a global key overlaps every context, while sketch capture and the viewport do not overlap each other. It previews an import by listing unavailable actions and always keeps a recovery command reachable. `presentation_tracks` interpolates display properties with hold, linear or eased keys, snaps keys to simulation events and keeps solver samples discrete unless interpolation is requested. Its frame manifest records a checksum per frame, so an interrupted export renders only missing or changed frames. `workflow_cache` reruns a step only when its inputs, parameters or provider change, and reports why.
 
@@ -326,6 +341,16 @@ More Qt-free modules back [21.2](./roadmap.md#gui-accessible-navigation-and-visu
 ### Modelling and result building blocks
 
 Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revision-branches), [21.6](./roadmap.md#gui-constraint-solving-and-design-parameters), [21.9](./roadmap.md#gui-assembly-placement-and-interference), [21.18](./roadmap.md#gui-material-curves-and-orientation-fields), [21.19](./roadmap.md#gui-beams-shells-and-laminate-layups), [21.24](./roadmap.md#gui-run-orchestration-and-diagnostic-navigation), [21.26](./roadmap.md#gui-field-expressions-and-derived-data-dependencies), [21.27](./roadmap.md#gui-integration-points-and-stress-recovery) and [21.29](./roadmap.md#gui-flow-exploration-and-transport). `project_revisions` keeps named branches of snapshots, compares two heads and lists referenced files missing on this machine. `constraint_solver` resolves named parameters from safe arithmetic expressions and solves 2-D sketches with distance, horizontal, vertical, fixed and perpendicular constraints, reporting remaining degrees of freedom and conflicting constraints. `interference` places parts rigidly and finds penetrating pairs and points by bounding box. `material_curves` validates a stress-strain curve, measures the modulus and offset yield and fits a bilinear law. `laminate` builds the ABD matrix of a layup, ply stresses and a Tsai-Wu index. `solver_log` links warnings to element, node and material names and selects the cases to retry. `field_graph` marks only the transitive dependents of a changed field stale and explains why. `stress_recovery` averages element values at nodes with their spread and computes von Mises and principal values. `streamlines` integrates a vector field with RK4 and reports why each line stopped.
+
+### Editing in the viewport
+
+Use **Window → Selection Sets** with the window, lasso or brush pick modes. Drag a rectangle or lasso to preview a count before release. Brush strokes add cells to the working selection. Narrow candidates by cell type, region, block or CAD entity. [Compare the three gestures](./gui-gallery.md#group-3).
+
+Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
+
+In **Window → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
+
+![A shaded interval across the temperature profile highlights its path on the mesh](./public/images/desktop/interval.png)
 
 ### Remaining workflow building blocks
 

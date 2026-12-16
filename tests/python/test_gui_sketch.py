@@ -120,10 +120,13 @@ def test_preview_in_the_viewport(qtbot):
     dock.solve()
     assert dock.preview() is None and "no viewport" in dock.status.text()
     win.scene = Scene(win.session)
+    updates = []
+    win.scene.overlay_changed = lambda: updates.append(len(win.scene._overlay_actors))
     assert dock.preview() == 4
     assert len(win.scene._overlay_actors) == 1
     dock.clear_preview()
     assert win.scene._overlay_actors == []
+    assert updates == [1, 0]
     import numpy as np
     import pytest
 

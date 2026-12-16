@@ -180,6 +180,7 @@ class MainWindow(QMainWindow):
         self.vtk_widget = QVTKRenderWindowInteractor(self)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.scene = Scene(self.session)
+        self.scene.overlay_changed = self.vtk_widget.update
         window = self.vtk_widget.GetRenderWindow()
         window.AddRenderer(self.scene.renderer)
         self.style = vtkInteractorStyleTrackballCamera()
@@ -578,6 +579,7 @@ class MainWindow(QMainWindow):
         self._build_quick_access()
         self._refresh_panel()
         self._name_dock_objects()
+        self._fit_tool_panels()
         self._default_state = self.saveState()
         self.session.screenshot_provider = self._capture
         self._autosave_timer = QTimer(self)
@@ -931,6 +933,8 @@ class MainWindow(QMainWindow):
         self.plot_dock.peak_requested.connect(self._history_peak)
         self.plot_dock.time_requested.connect(self.time_bar.seek_time)
         self.time_bar.step_requested.connect(self._on_step_requested)
+        self.addToolBar(Qt.BottomToolBarArea, self.events_dock.bar)
+        self.addToolBarBreak(Qt.BottomToolBarArea)
         self.addToolBar(Qt.BottomToolBarArea, self.time_bar)
 
     def _build_ribbon(self):
@@ -980,6 +984,7 @@ class MainWindow(QMainWindow):
         actions["axes"].setChecked(True)
         actions["axes"].setIconText("Axes")
         add("ortho", "Orthographic projection", self._projection, True)
+        add("choose_field", "Choose a result field…", self._choose_field)
         add("bookmark", "Store camera", self._store_camera)
         add("restore", "Restore camera", self._restore_camera)
         add("theme", "Cycle theme (dark/light/high-contrast)", self.cycle_theme)
@@ -1314,6 +1319,7 @@ class MainWindow(QMainWindow):
             "theme",
             "presentation",
         }
+        self.ribbon.prerequisites = {}
         for key, action in actions.items():
             if key not in always:
                 enabled = doc is not None
@@ -1322,6 +1328,7 @@ class MainWindow(QMainWindow):
                     action.setToolTip(self._command_tips[key])
                 elif not enabled and not key.startswith("cad_"):
                     action.setToolTip("Open a document to use this command")
+                    self.ribbon.prerequisites[key] = "open"
         from ..solid import PROFILES, TOOLS, model
 
         editable = bool(doc and model(doc.mesh))
@@ -1334,6 +1341,7 @@ class MainWindow(QMainWindow):
         actions["restore"].setEnabled(doc is not None and self.bookmark is not None)
         if not actions["restore"].isEnabled():
             actions["restore"].setToolTip("Store a camera first to restore it")
+            self.ribbon.prerequisites["restore"] = "bookmark"
         actions["undo"].setEnabled(bool(doc and doc.undo))
         if not actions["undo"].isEnabled():
             actions["undo"].setToolTip("No edits to undo")
@@ -1378,6 +1386,23 @@ class MainWindow(QMainWindow):
             actions[key].setEnabled(fielded)
         actions["range_steps"].setEnabled(bool(fielded and doc.series is not None))
         actions["history"].setEnabled(bool(fielded and doc.series is not None))
+        if doc is not None:
+            for key in ("history", "range_steps"):
+                if doc.series is None:
+                    actions[key].setToolTip("Open a time series")
+                    self.ribbon.prerequisites[key] = "series"
+                elif not fielded:
+                    actions[key].setToolTip("Colour by a node or cell field")
+                    self.ribbon.prerequisites[key] = "choose_field"
+            for key in ("range_data", "range_visible", "auto", "extrema"):
+                if not fielded:
+                    actions[key].setToolTip("Colour by a node or cell field")
+                    self.ribbon.prerequisites[key] = "choose_field"
+            if not warp_fields:
+                actions["deform"].setToolTip("Open a mesh with a displacement vector")
+            if not warped:
+                actions["ghost"].setToolTip("Enable deformation first")
+                self.ribbon.prerequisites["ghost"] = "deform"
         actions["results_table"].setEnabled(bool(doc))
         actions["compare"].setEnabled(bool(doc))
         self.deform_box.setEnabled(bool(warp_fields))
@@ -1628,6 +1653,12 @@ class MainWindow(QMainWindow):
         if on:
             self.axes.InteractiveOff()
         self._render()
+
+    def _choose_field(self):
+        self.documents_dock.show()
+        self.documents_dock.raise_()
+        self.field_box.setFocus()
+        self.field_box.showPopup()
 
     def _projection(self, on):
         camera = self.scene.renderer.GetActiveCamera()
@@ -2426,6 +2457,7 @@ class MainWindow(QMainWindow):
         if event in ("changed", "added", "removed", "active", "dimensions", "view"):
             self.measurement_dock.refresh(render=False)
         if event in ("probe", "changed", "active", "added", "removed"):
+            self.events_dock.sync()
             self.calculator_dock.sync()
             self._refresh_plot(event)
             self.viewport_grid.refresh()
@@ -2772,6 +2804,27 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Viewport layout: {nxt.replace('_', ' ')}", 3000)
 
     # -- workspace, recent files and closing -------------------------------------
+    def _fit_tool_panels(self):
+        """Keep long forms reachable on small screens and at large font sizes."""
+        from PySide6.QtWidgets import QScrollArea
+
+        for dock in self._dock_widgets().values():
+            body = dock.widget()
+            if (
+                self.dockWidgetArea(dock) != Qt.RightDockWidgetArea
+                or isinstance(body, QScrollArea)
+                or body is None
+            ):
+                continue
+            hint = body.minimumSizeHint()
+            if hint.height() <= 470 and hint.width() <= 500:
+                continue
+            area = QScrollArea(dock)
+            area.setWidgetResizable(True)
+            area.setFrameShape(QScrollArea.NoFrame)
+            area.setWidget(body)
+            dock.setWidget(area)
+
     def _name_dock_objects(self):
         # saveState/restoreState find docks and toolbars by object name.
         for attr, value in vars(self).items():
@@ -2879,20 +2932,37 @@ class MainWindow(QMainWindow):
     def _fill_quick_menu(self) -> None:
         menu = self.quick_menu
         menu.clear()
-        pinned = self.quick_workspace.quick_access
-        for key in sorted(self.commands):
-            act = menu.addAction(self.commands[key].text().replace("&", ""))
-            act.setCheckable(True)
-            act.setChecked(key in pinned)
-            act.triggered.connect(
-                lambda on, k=key: self.pin_command(k) if on else self.unpin_command(k)
+        menu.addAction("Customise quick access…", self._customise_quick)
+        menu.addSeparator()
+        for key in self.quick_workspace.quick_access:
+            action = self.commands.get(key)
+            act = menu.addAction(
+                action.text().replace("&", "") if action else "Unavailable · " + key
             )
+            act.setCheckable(True)
+            act.setChecked(True)
+            act.triggered.connect(lambda _, k=key: self.unpin_command(k))
         menu.addSeparator()
         menu.addAction("Reset the strip", self.reset_quick_access)
 
+    def _customise_quick(self):
+        from .workspace_profiles import QuickEditor
+
+        dialog = QuickEditor(self)
+        if dialog.exec():
+            self.quick_workspace.quick_access = dialog.keys()
+            self._rebuild_quick_access()
+        dialog.deleteLater()
+
     def reset_layout(self) -> None:
         """Restore the layout the window started with, leaving the model alone."""
+        self.ribbon.compact.setChecked(False)
+        self.ribbon.set_hidden_groups([])
+        self.ribbon.tabs.setCurrentIndex(0)
+        self.ribbon._collapse(False)
+        self.viewport_grid.set_mode("1_pane")
         self.restoreState(self._default_state)
+        self._recover_panels()
         self.statusBar().showMessage("Layout reset", 3000)
 
     def save_named_workspace(self, name: str) -> None:
@@ -2905,10 +2975,9 @@ class MainWindow(QMainWindow):
         prefs.setdefault("workspaces", {})[name] = bytes(
             self.saveState().toBase64()
         ).decode("ascii")
-        prefs.setdefault("workspace_views", {})[name] = {
-            "mode": self.viewport_grid.layout_model.mode,
-            "splitters": self.viewport_grid.splitter_ratios(),
-        }
+        from .workspace_profiles import snapshot
+
+        prefs.setdefault("workspace_views", {})[name] = snapshot(self)
         save_workspace_prefs(prefs)
 
     def load_named_workspace(self, name: str) -> bool:
@@ -2918,13 +2987,24 @@ class MainWindow(QMainWindow):
         if not data:
             self.statusBar().showMessage(f"Workspace {name!r} not found", 3000)
             return False
-        ok = self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+        from .workspace_profiles import restore
+
         view = load_workspace_prefs().get("workspace_views", {}).get(name)
         if view:
-            if view.get("mode") in ("1_pane", "2_pane", "4_pane"):
-                self.viewport_grid.set_mode(view["mode"])
-            self.viewport_grid.set_splitter_ratios(view.get("splitters", []))
+            restore(self, view)
+        ok = self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+        self._recover_panels()
         return ok
+
+    def _recover_panels(self):
+        result = self.events_dock.result
+        self.events_dock.bar.setVisible(bool(result and result["occurrences"]))
+        for dock in self._dock_widgets().values():
+            if dock.isFloating() and not any(
+                screen.availableGeometry().intersects(dock.frameGeometry())
+                for screen in QApplication.screens()
+            ):
+                dock.setFloating(False)
 
     def _fill_workspace_menu(self) -> None:
         from PySide6.QtWidgets import QInputDialog
@@ -2948,6 +3028,11 @@ class MainWindow(QMainWindow):
             "Save current layout…",
             lambda: self._ask_save_workspace(QInputDialog),
         )
+        from .workspace_profiles import exchange
+
+        menu.addAction("Customise ribbon…", self.ribbon.customise)
+        menu.addAction("Import layout…", lambda: exchange(self, True))
+        menu.addAction("Export layout…", lambda: exchange(self, False))
         menu.addAction("Reset layout", self.reset_layout)
 
     def _ask_save_workspace(self, dialog) -> None:
@@ -2960,7 +3045,10 @@ class MainWindow(QMainWindow):
 
     def workspace_state(self) -> dict:
         """The window's layout, theme and recent files, as stored on close."""
+        from .workspace_profiles import snapshot
+
         return {
+            "workspace_view": snapshot(self),
             "theme": self.theme,
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
@@ -2983,6 +3071,17 @@ class MainWindow(QMainWindow):
         ):
             if prefs.get(key):
                 restore(QByteArray.fromBase64(prefs[key].encode("ascii")))
+        if isinstance(prefs.get("workspace_view"), dict):
+            from .workspace_profiles import restore, review
+
+            view = prefs["workspace_view"]
+            try:
+                review(self, dict(version=1, view=view, docks=[]))
+            except (ValueError, OverflowError):
+                pass
+            else:
+                restore(self, view)
+        self._recover_panels()
         self.recent_files = [str(p) for p in prefs.get("recent_files", [])][
             :_RECENT_FILES
         ]
@@ -3049,7 +3148,9 @@ class MainWindow(QMainWindow):
         if modified:
             changes.append("Modified documents: " + ", ".join(modified))
         if self.session.profiles_modified:
-            changes.append("Pinned profiles or imported observations have changed.")
+            changes.append(
+                "Pinned profiles, observations or event limits have changed."
+            )
         if self.session.scenes_modified:
             changes.append("Saved scenes have changed.")
         box.setTextFormat(Qt.PlainText)

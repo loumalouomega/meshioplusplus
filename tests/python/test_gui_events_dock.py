@@ -86,3 +86,80 @@ def test_main_window_exposes_the_dock(qtbot):
     assert w.events_dock.objectName() == "eventsDock"
     w.commands["events"].trigger()
     assert w.events_dock.isVisible() or not w.isVisible()
+
+
+def test_duplicate_labels_sources_and_strip(dock, qtbot):
+    from PySide6.QtCore import QPoint, Qt
+
+    doc = dock.window.session.document()
+    doc.histories.append(dict(doc.histories[0]))
+    dock.sync()
+    dock.compute()
+    assert dock.result["sources"] == {"h": 0, "h (2)": 1}
+    dock.source.setCurrentIndex(2)
+    assert dock.table.rowCount() == 0 and dock.bar.isHidden()
+    dock.compute()
+    assert dock.result["sources"] == {"h": 1}
+    picked = []
+    dock.window._history_peak = lambda index, step: picked.append((index, step))
+    _, x, width = list(dock.strip.spans())[1]
+    qtbot.mouseClick(dock.strip, Qt.LeftButton, pos=QPoint(x + width // 2, 8))
+    dock.go_to_source()
+    assert picked == [(1, 4)]
+    dock.upper.setValue(30)
+    assert dock.result is None and not dock.export.isEnabled()
+
+
+def test_limits_follow_document_and_reset(dock):
+    session = dock.window.session
+    doc = session.document()
+    dock.follow_up.setValue(1.75)
+    dock.save_limits()
+    assert session.profiles_modified
+    session.add(doc.mesh, "other")
+    dock.sync()
+    assert dock.upper.value() == 75
+    session.activate(doc.name)
+    dock.sync()
+    assert dock.follow_up.value() == 1.75 and dock.upper.value() == 10
+    assert dock.interp.currentData() == "hold"
+
+
+def test_selection_limit_range_and_report(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    import meshioplusplus as mio
+
+    class Series(list):
+        @property
+        def times(self):
+            return [t for t, _ in self]
+
+    series = Series()
+    for i, value in enumerate([5.0, 6.0, 90.0, 6.0, 5.0, 4.0]):
+        mesh = mio.Mesh(
+            np.eye(3),
+            [("triangle", np.array([[0, 1, 2]]))],
+            cell_data={"P": [np.array([value])]},
+        )
+        series.append((2 * i, mesh))
+    w = MainWindow(persist_workspace=False)
+    qtbot.addWidget(w)
+    w.confirm_close = False
+    doc = w.session.add(series[0][1], "Pulse")
+    doc.series = series
+    doc.saved = doc.mesh
+    w.session.set_view(color_by="cell:P")
+    w.session.select_cells([0])
+    dock = w.events_dock
+    dock.kind.setCurrentIndex(2)
+    dock.from_selection()
+    assert len(dock.result["sources"]) == 2 and dock.table.rowCount() == 1
+    dock.follow_up.setValue(2)
+    dock.set_range()
+    assert (w.time_bar.start.value(), w.time_bar.end.value()) == (2, 5)
+    dock.go_to_source()
+    assert doc.step == 2
+    dock.report()
+    assert "peak 90" in w.study_report_dock.report.notes[-1]

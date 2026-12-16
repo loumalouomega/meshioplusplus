@@ -196,6 +196,9 @@ class StudyReportDock(QDockWidget):
         layout.addLayout(row)
 
         self.html_preview = QTextBrowser()
+        self.html_preview.setStyleSheet(
+            "QTextBrowser { background: white; color: #233446; }"
+        )
         layout.addWidget(self.html_preview, 1)
         return page
 

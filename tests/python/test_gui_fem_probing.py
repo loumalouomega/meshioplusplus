@@ -254,11 +254,13 @@ def test_histories_are_saved_with_the_project(tmp_path):
     s.export_plot_csv(str(output))
     assert "observed,Observed · sensor" in output.read_text()
     source.unlink()
+    s.document().event_settings = {"upper": 75, "within": 2}
     path = tmp_path / "proj"
     s.save_project(str(path))
     t = Session()
     t.open_project(str(path))
     assert t.documents["bar"].histories == [curve, *groups, *observations]
+    assert t.documents["bar"].event_settings == {"upper": 75, "within": 2}
 
 
 def test_pinned_profiles_survive_project_and_csv(tmp_path):

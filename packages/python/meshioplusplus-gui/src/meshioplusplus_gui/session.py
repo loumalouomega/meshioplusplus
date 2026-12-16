@@ -102,6 +102,7 @@ class Document:
     pinned_profiles: list = field(default_factory=list)
     #: Time histories (:meth:`Session.time_history`) drawn in the plot dock.
     histories: list = field(default_factory=list)
+    event_settings: dict = field(default_factory=dict)
     #: The mesh as last read or written; ``None`` until the document is saved.
     saved: Any = field(default=None, repr=False)
 
@@ -1510,10 +1511,16 @@ class Session:
         )
         if not chosen:
             raise ValueError("Plot at least one history first")
-        episodes, gaps = {}, {}
+        episodes, gaps, sources = {}, {}, {}
         for i in chosen:
             curve = doc.histories[i]
             name = curve.get("label", f"history {i}")
+            label = name
+            suffix = 2
+            while name in sources:
+                name = f"{label} ({suffix})"
+                suffix += 1
+            sources[name] = i
             eps, g = events.detect_episodes(
                 curve["times"], curve["values"], limit, name
             )
@@ -1524,7 +1531,13 @@ class Session:
         rows = events.occurrence_table(occurrences, limit, gaps)
         if path is not None:
             events.write_occurrences(path, occurrences, limit, gaps)
-        return dict(episodes=episodes, gaps=gaps, occurrences=occurrences, rows=rows)
+        return dict(
+            episodes=episodes,
+            gaps=gaps,
+            occurrences=occurrences,
+            rows=rows,
+            sources=sources,
+        )
 
     def remove_history(self, index: int, document: Optional[str] = None) -> None:
         """Remove one history, leaving line probes and pinned profiles intact."""

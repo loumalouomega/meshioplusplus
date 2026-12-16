@@ -188,3 +188,82 @@ def test_named_workspace_keeps_the_viewport_layout_and_splitters(window):
     assert sum(ratio) == pytest.approx(1.0) and ratio[0] < ratio[1]
     grid.set_splitter_ratios([[1.0]])  # a stale entry is ignored
     grid.set_splitter_ratios([])
+
+
+def test_portable_layout_preview_and_reset(window):
+    import json
+
+    from meshioplusplus_gui.ui.workspace_profiles import (
+        GroupEditor,
+        portable,
+        restore,
+        review,
+    )
+    from PySide6.QtCore import Qt
+
+    ribbon = window.ribbon
+    editor = GroupEditor(ribbon)
+    editor.groups.item(0).setCheckState(Qt.Unchecked)
+    hidden = editor.hidden()
+    ribbon.set_hidden_groups(hidden)
+    ribbon.tabs.setCurrentIndex(2)
+    data = json.loads(json.dumps(portable(window)))
+    data["view"]["quick_access"].append("missing-provider")
+    assert "missing-provider" in review(window, data)
+    assert "missing-provider" not in window.quick_workspace.quick_access
+    editor.reset()
+    assert not editor.hidden()
+    window.reset_layout()
+    assert not ribbon.groups[hidden[0]].isHidden()
+    restore(window, data["view"])
+    assert ribbon.groups[hidden[0]].isHidden()
+    assert ribbon.tabs.currentIndex() == 2
+    assert "missing-provider" in window.quick_workspace.quick_access
+    data["view"]["splitters"] = [[float("nan")]]
+    with pytest.raises(ValueError):
+        review(window, data)
+
+
+def test_keyboard_ribbon_travel(window, qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QToolButton
+
+    window.show()
+    tabs = window.ribbon.tabs
+    tabs.setFocus()
+    qtbot.keyClick(tabs, Qt.Key_Down)
+    first = window.focusWidget()
+    assert isinstance(first, QToolButton)
+    qtbot.keyClick(first, Qt.Key_Right)
+    assert window.focusWidget() != first
+    qtbot.keyClick(window.focusWidget(), Qt.Key_Up)
+    assert window.focusWidget() == tabs
+
+
+def test_last_workspace_restores_groups_and_compact_mode(window):
+    ribbon = window.ribbon
+    key = next(iter(ribbon.groups))
+    ribbon.set_hidden_groups([key])
+    ribbon.tabs.setCurrentIndex(2)
+    ribbon.compact.setChecked(True)
+    prefs = window.workspace_state()
+    window.reset_layout()
+    window.restore_workspace(prefs)
+    assert ribbon.compact.isChecked()
+    assert ribbon.tabs.currentIndex() == 2 and ribbon.groups[key].isHidden()
+    assert ribbon.prerequisites["save"] == "open"
+
+
+def test_quick_editor_reorders_without_mutating_the_window(window):
+    from meshioplusplus_gui.ui.workspace_profiles import QuickEditor
+
+    window.quick_workspace.quick_access = ["open", "missing"]
+    dialog = QuickEditor(window)
+    dialog.search.setText("series")
+    dialog.pin()
+    dialog.pin()
+    dialog.move(-1)
+    assert dialog.keys() == ["open", "series", "missing"]
+    dialog.unpin()
+    assert dialog.keys() == ["open", "missing"]
+    assert window.quick_workspace.quick_access == ["open", "missing"]
