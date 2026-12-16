@@ -28,6 +28,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
 - GUI: Window → Surface preparation can measure midsurface thickness to the other face's surface instead of its nodes.
+- GUI: Window → Beam section draws a profile (rectangle, circle, tube, box, I or a custom outline) to scale with its centroid and lists area, second moments and the principal axis.
 - GUI: `beam_sections` computes section properties (area, centroid, second moments, principal axis) of rectangle, circle, tube, box, I and custom profiles, and a laminate stack-up report with z levels, mass per area and local ply drops.
 - GUI: Find command keeps commands that cannot run right now in its results, greyed and marked unavailable with a tooltip, behind the available ones (`workspace.search_commands`).
 - GUI: Window → Nodal recovery lists one cell's integration-point samples with their mean and spread.

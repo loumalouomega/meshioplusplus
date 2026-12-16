@@ -200,6 +200,7 @@ class MainWindow(QMainWindow):
         from .analysis_dock import AnalysisDock
         from .assembly_dock import AssemblyDock
         from .assistant_dock import AssistantDock
+        from .beam_section_dock import BeamSectionDock
         from .bl_dock import BoundaryLayerDock
         from .blocking_dock import BlockingDock
         from .cad_dock import CadDock
@@ -449,6 +450,9 @@ class MainWindow(QMainWindow):
         self.layup_dock = LayupDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.layup_dock)
         self.layup_dock.hide()
+        self.beam_section_dock = BeamSectionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.beam_section_dock)
+        self.beam_section_dock.hide()
 
         self.load_dock = LoadDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.load_dock)
@@ -1087,6 +1091,7 @@ class MainWindow(QMainWindow):
             ("fasteners", self.fastener_dock),
             ("load functions", self.load_dock),
             ("laminate", self.layup_dock),
+            ("beam section", self.beam_section_dock),
             ("linked plots", self.composition_dock),
             ("case readiness", self.capability_dock),
             ("modal", self.modal_dock),

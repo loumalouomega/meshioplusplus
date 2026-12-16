@@ -58,3 +58,23 @@ def test_stack_report_rows_mass_and_drops():
     assert r["thickness_after_drop"] == pytest.approx(0.2)
     with pytest.raises(ValueError):
         bs.stack_report(lay, drops=[5])
+
+
+def test_beam_section_dock_computes_and_reports_errors():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    dock = BeamSectionDock(QMainWindow())
+    dock.dims.setText("b=2 h=6")
+    assert dock.compute()["area"] == pytest.approx(12)
+    dock.kind.setCurrentText("tube")
+    dock.dims.setText("d=2 t=1.5")
+    assert dock.compute() is None and "Cannot compute" in dock.report.text()
+    dock.kind.setCurrentText("box")
+    assert dock.compute()["area"] > 0
+    assert len(dock.outline.loops) == 2
