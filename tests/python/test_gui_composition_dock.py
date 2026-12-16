@@ -16,11 +16,11 @@ def _curve(field, label, scale):
 
 def test_dock(qtbot):
     import numpy as np
-
-    import meshioplusplus as mio
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.composition_dock import CompositionDock
     from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
 
     win = QMainWindow()
     qtbot.addWidget(win)

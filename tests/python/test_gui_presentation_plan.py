@@ -62,9 +62,9 @@ def test_dock_plans_and_resumes(qtbot, tmp_path):
 
 def _session():
     import numpy as np
+    from meshioplusplus_gui.session import Session
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
 
     s = Session()
     pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)

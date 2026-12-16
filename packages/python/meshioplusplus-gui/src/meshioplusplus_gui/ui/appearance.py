@@ -206,8 +206,7 @@ def style_window(window, theme: str = "dark"):
     for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
         palette.setColor(QPalette.Disabled, role, QColor(t["disabled"]))
     window.setWindowIcon(icon("wire", stroke=t["icon_stroke"]))
-    window.setStyleSheet(
-        f"""
+    window.setStyleSheet(f"""
         QWidget {{ color:{t["text"]}; background-color:{t["window"]}; selection-background-color:{t["highlight"]}; selection-color:{t["hi_text"]}; }}
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
@@ -242,6 +241,5 @@ def style_window(window, theme: str = "dark"):
         QListWidget::item:selected, QTreeWidget::item:selected {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
         QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{ padding:4px; }}
         QStatusBar::item {{ border:0; }}
-    """
-    )
+    """)
     window.setPalette(palette)

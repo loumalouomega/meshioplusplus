@@ -127,7 +127,9 @@ def test_solver_log():
 
 
 def test_streamlines():
-    rot = lambda x: np.array([-x[1], x[0]])
+    def rot(x):
+        return np.array([-x[1], x[0]])
+
     pts, why = st.rk4(rot, [1, 0], 0.01, 629)
     assert why == "max_steps" and np.allclose(np.linalg.norm(pts, axis=1), 1, atol=1e-6)
     assert st.length(pts) == pytest.approx(2 * np.pi, rel=1e-2)

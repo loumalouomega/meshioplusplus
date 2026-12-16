@@ -1,6 +1,5 @@
 """Promoted workflows replayed over fixtures, with caching and recipes."""
 
-import numpy as np
 import pytest
 
 import meshioplusplus as mio

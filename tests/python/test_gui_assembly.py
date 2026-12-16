@@ -4,10 +4,10 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np
-import pytest
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
 
-import meshioplusplus as mio
+import meshioplusplus as mio  # noqa: E402
 
 pytest.importorskip("meshioplusplus_gui")
 from meshioplusplus_gui.session import Session  # noqa: E402

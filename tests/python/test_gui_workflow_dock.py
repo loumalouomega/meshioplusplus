@@ -4,7 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest
+import pytest  # noqa: E402
 
 pytest.importorskip("meshioplusplus_gui")
 wt = pytest.importorskip("meshioplusplus_gui.workflow_tools")

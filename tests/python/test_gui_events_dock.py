@@ -4,7 +4,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest
+import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 pytest.importorskip("meshioplusplus_gui")
@@ -24,11 +24,12 @@ class _Window:
 
 @pytest.fixture
 def dock(qtbot):
-    import meshioplusplus as mio
     import numpy as np
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.events_dock import EventsDock
     from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
 
     win = QMainWindow()
     win.session = Session()
