@@ -180,3 +180,38 @@ def test_builder_marks_per_part_steps_and_previews_the_order(qtbot):
         "x = session.document('plate').mesh",
         "x = session.document('lid').mesh",
     ]
+
+
+def test_a_saved_selection_replaces_an_interactive_pick(qtbot):
+    flow = wf.Workflow.from_log(["pass", "session.select(faces=[1])"])
+    assert flow.validate()
+    flow.bind_selection(1, {4, 2, 2})
+    assert flow.steps[1].template == "session.select_cells([2, 4])"
+    assert not flow.validate() and flow.dry_run()["interactive"] == []
+    with pytest.raises(ValueError, match="does not need a pick"):
+        flow.bind_selection(0, {1})
+    with pytest.raises(ValueError, match="does not exist"):
+        flow.bind_selection(5, {1})
+    other = wf.Workflow.from_log(["session.select(faces=[1])"])
+    with pytest.raises(ValueError, match="non-negative"):
+        other.bind_selection(0, [])
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.selections import SelectionSet
+    from meshioplusplus_gui.ui.workflow_builder_dock import WorkflowBuilderDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_box(2), "plate")
+    win.session.execute("session.select(faces=[1])")
+    win.session.selection_sets["Flange"] = SelectionSet("Flange", ids={0, 1})
+    dock = WorkflowBuilderDock(win)
+    dock.refresh()
+    dock.log_list.selectAll()
+    dock.bind_edit.setText("1=Nope")
+    assert dock.promote() is None and "no saved selection" in dock.summary.text()
+    dock.bind_edit.setText("1=Flange")
+    flow = dock.promote()
+    assert flow.steps[0].template == "session.select_cells([0, 1])"
+    assert "Ready" in dock.summary.text()

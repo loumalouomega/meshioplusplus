@@ -83,6 +83,25 @@ class Workflow:
             cost=len(order),
         )
 
+    def bind_selection(self, index, cell_ids):
+        """Replace the interactive step ``index`` (0-based) by selecting the
+        fixed element ids of a saved set, so a replay needs no pick. Raises
+        ``ValueError`` for a missing step, one that needs no pick, or ids that
+        are not non-negative integers."""
+        if not 0 <= index < len(self.steps):
+            raise ValueError(f"step {index + 1} does not exist")
+        step = self.steps[index]
+        if not step.needs_pick:
+            raise ValueError(f"step {index + 1} does not need a pick")
+        try:
+            ids = sorted({int(c) for c in cell_ids})
+        except (TypeError, ValueError):
+            raise ValueError("a saved selection holds integer ids") from None
+        if not ids or ids[0] < 0:
+            raise ValueError("a saved selection needs non-negative ids")
+        step.template = f"session.select_cells({ids!r})"
+        step.needs_pick = False
+
     def validate(self, available_roles=None):
         """Problems found without running: unbound roles, interactive steps."""
         out = []

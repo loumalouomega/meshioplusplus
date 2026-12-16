@@ -22,6 +22,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
+- GUI: Workflow builder binds an interactive pick step to a saved selection set.
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
 - GUI: Selection Sets can preview a screen pick's cell count without committing it.

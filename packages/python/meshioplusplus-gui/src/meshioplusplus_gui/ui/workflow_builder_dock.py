@@ -40,6 +40,10 @@ class WorkflowBuilderDock(QDockWidget):
         self.per_part.setAccessibleName("Per-part steps")
         self.per_part.setPlaceholderText("steps to repeat for every part, e.g. 2, 3")
         layout.addWidget(self.per_part)
+        self.bind_edit = QLineEdit()
+        self.bind_edit.setAccessibleName("Bind picks to saved sets")
+        self.bind_edit.setPlaceholderText("step=saved set, e.g. 3=Flange")
+        layout.addWidget(self.bind_edit)
         self.promote_button = QPushButton("Promote selected")
         self.promote_button.clicked.connect(self.promote)
         layout.addWidget(self.promote_button)
@@ -91,6 +95,16 @@ class WorkflowBuilderDock(QDockWidget):
             step = self.flow.steps[n - 1]
             step.each = True
             step.template = step.template.replace("{doc1}", "{part}")
+        try:
+            for word in self.bind_edit.text().replace(",", " ").split():
+                step, _, name = word.partition("=")
+                if name not in s.selection_sets:
+                    raise ValueError(f"there is no saved selection {name!r}")
+                self.flow.bind_selection(int(step) - 1, s.selection_sets[name].ids)
+        except ValueError as exc:
+            self.flow = None
+            self.summary.setText(f"Cannot bind: {exc}")
+            return None
         notes = self.flow.validate()
         order = self.flow.dry_run(parts=list(s.documents))["order"]
         self.summary.setText(
