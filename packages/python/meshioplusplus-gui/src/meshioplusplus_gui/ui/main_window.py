@@ -1552,6 +1552,31 @@ class MainWindow(QMainWindow):
         if not projects and not self.recent_files:
             self.recent_menu.addAction("Nothing opened yet").setEnabled(False)
 
+    def startup_recovery(self):
+        """At launch, when the start page is off, offer the newest recent
+        project whose autosave is newer than its last save. Returns the
+        project path that was opened, or ``None``."""
+        from ..project import recent_projects
+        from ..project_revisions import pending_recoveries
+
+        found = pending_recoveries([i.get("path", "") for i in recent_projects()])
+        if not found:
+            return None
+        path, when = found[0]
+        if not self._ask(
+            "Recover unsaved work",
+            f"{path}\n\nhas an autosave from {when} that is newer than its last "
+            "save. Open the autosave? (Window > Project recovery compares the two "
+            "first.)",
+        ):
+            return None
+        if not self._confirm_discard():
+            return None
+        self.run_command(
+            call_text("session", "open_project", path, use_autosave=True), True
+        )
+        return path
+
     def show_start_page(self) -> None:
         """Recent projects and the ways in: open a mesh, a series or a project."""
         from .start_page import StartPageDialog

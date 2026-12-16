@@ -318,3 +318,28 @@ def test_start_page_buttons_and_close_guard(qtbot, monkeypatch):
     assert win._confirm_discard() is True
     win.confirm_close = False
     win.close()
+
+
+def test_startup_offers_the_newest_unsaved_autosave(qtbot, monkeypatch):
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.confirm_close = False
+    ran = []
+    monkeypatch.setattr(win, "run_command", lambda code, *a, **k: ran.append(code))
+    monkeypatch.setattr(pj, "recent_projects", lambda: [{"path": "/p/a"}])
+    monkeypatch.setattr(pr, "pending_recoveries", lambda paths: [])
+    assert win.startup_recovery() is None and ran == []  # nothing newer: no prompt
+    monkeypatch.setattr(
+        pr, "pending_recoveries", lambda paths: [("/p/a", "2026-01-01 10:00")]
+    )
+    questions = []
+    monkeypatch.setattr(win, "_ask", lambda t, m: questions.append(m) or False)
+    assert win.startup_recovery() is None and ran == []  # declined
+    assert "2026-01-01 10:00" in questions[0]
+    monkeypatch.setattr(win, "_ask", lambda t, m: True)
+    assert win.startup_recovery() == "/p/a"
+    assert "use_autosave=True" in ran[0] and "/p/a" in ran[0]
