@@ -178,3 +178,43 @@ def test_dimension_points_snap_to_corners(tmp_path):
     dock.features.setPlainText("0.05 0.02 0.97 0.03")
     dock.snap.setChecked(True)
     assert ">1<" in dock.export().read_text()  # snapped to a unit edge
+
+
+def test_clicks_become_dimension_points(qtbot):
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    class Scene:
+        last_pick_position = None
+
+    class Host(QMainWindow):
+        session = Session()
+        scene = Scene()
+
+    host = Host()
+    qtbot.addWidget(host)
+    host.session.add(_cube(), "cube")
+    dock = SectionDock(host)
+    assert dock.add_picked_point() is None and "Click a point" in dock.status.text()
+    dock.origin.setText("0 0 0.5")
+    dock.cut()
+    u, v = sd.plane_basis([0, 0, 1])
+    first = np.array([0.0, 0.0, 0.5]) + 0.02 * u + 0.01 * v
+    second = np.array([0.0, 0.0, 0.5]) + 0.98 * u + 0.99 * v
+    Scene.last_pick_position = first
+    assert dock.add_picked_point() == pytest.approx([0.02, 0.01])
+    Scene.last_pick_position = second
+    dock.add_picked_point()
+    rows = dock.features.toPlainText().splitlines()
+    assert len(rows) == 1 and len(rows[0].split()) == 4  # two clicks, one dimension
+    Scene.last_pick_position = first
+    dock.add_picked_point()
+    assert len(dock.features.toPlainText().splitlines()) == 2
+    # snapping moves a click to the nearest section corner
+    dock.features.setPlainText("")
+    dock.snap.setChecked(True)
+    xy = dock.add_picked_point()
+    corners = {tuple(np.round(c, 6)) for c in dock.segments.reshape(-1, 2)}
+    assert tuple(np.round(xy, 6)) in corners
+    dock.normal.setText("0 0 0")
+    assert dock.add_picked_point() is None and "plane" in dock.status.text()

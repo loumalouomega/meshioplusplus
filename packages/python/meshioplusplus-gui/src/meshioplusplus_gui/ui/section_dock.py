@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -76,6 +77,9 @@ class SectionDock(QDockWidget):
         self.features.setMaximumHeight(60)
         self.features.setAccessibleName("Feature dimensions")
         layout.addWidget(self.features)
+        self.pick_button = QPushButton("Add the last click as a dimension point")
+        self.pick_button.clicked.connect(self.add_picked_point)
+        layout.addWidget(self.pick_button)
         self.plane_button = QPushButton("Use the viewport clip plane")
         self.plane_button.clicked.connect(self.use_viewport_plane)
         layout.addWidget(self.plane_button)
@@ -99,6 +103,39 @@ class SectionDock(QDockWidget):
         self.normal.setText(" ".join(f"{v:.9g}" for v in state["normal"]))
         self.status.setText("Plane copied from the viewport")
         return state
+
+    def add_picked_point(self):
+        """Add the last click in the viewport as a dimension point: its
+        position in the section plane's coordinates (as the section lines
+        are drawn) completes an open feature line or starts a new one, so two
+        clicks make one dimension."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click a point on the model first")
+            return None
+        try:
+            origin = np.asarray(_vec(self.origin.text()), float)
+            normal = _vec(self.normal.text())
+            if not float(np.linalg.norm(normal)) > 0.0:
+                raise ValueError("the plane normal must not be zero")
+            u, v = sd.plane_basis(normal)
+        except (ValueError, ZeroDivisionError) as exc:
+            self.status.setText(f"Cannot use the plane: {exc}")
+            return None
+        d = np.asarray(pos, float) - origin
+        xy = [float(d @ u), float(d @ v)]
+        if self.snap.isChecked() and self.segments is not None and len(self.segments):
+            xy = [float(c) for c in sd.snap_to_vertices(self.segments, xy)[0]]
+        lines = [ln for ln in self.features.toPlainText().splitlines() if ln.strip()]
+        text = f"{xy[0]:.9g} {xy[1]:.9g}"
+        if lines and len(lines[-1].replace(",", " ").split()) == 2:
+            lines[-1] += " " + text
+        else:
+            lines.append(text)
+        self.features.setPlainText("\n".join(lines))
+        self.status.setText(f"Added the dimension point {text}")
+        return xy
 
     def cut(self):
         try:
