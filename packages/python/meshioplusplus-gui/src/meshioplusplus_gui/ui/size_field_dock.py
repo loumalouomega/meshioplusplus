@@ -1,0 +1,141 @@
+"""Size-field editor: point and line sources over the active document."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..size_field import LineSource, Source
+
+
+def _vec(text: str):
+    parts = [float(p) for p in text.replace(",", " ").split()]
+    if len(parts) == 2:
+        parts.append(0.0)
+    if len(parts) != 3:
+        raise ValueError("a point needs 2 or 3 numbers")
+    return parts
+
+
+class SizeFieldDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Size field", window)
+        self.setObjectName("sizeFieldDock")
+        self.window = window
+        self.sources: list[Source] = []
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.kind = QComboBox()
+        self.kind.addItems(("point", "line"))
+        self.a = QLineEdit("0 0 0")
+        self.a.setAccessibleName("Point or line start")
+        self.b = QLineEdit("1 0 0")
+        self.b.setAccessibleName("Line end")
+        self.size = QDoubleSpinBox()
+        self.size.setDecimals(6)
+        self.size.setRange(1e-9, 1e9)
+        self.size.setValue(0.1)
+        self.size.setAccessibleName("Source size")
+        self.radius = QDoubleSpinBox()
+        self.radius.setRange(0.0, 1e9)
+        self.radius.setAccessibleName("Source radius")
+        self.growth = QDoubleSpinBox()
+        self.growth.setRange(0.0, 100.0)
+        self.growth.setValue(0.3)
+        self.growth.setAccessibleName("Growth")
+        self.background = QDoubleSpinBox()
+        self.background.setDecimals(6)
+        self.background.setRange(1e-9, 1e9)
+        self.background.setValue(1.0)
+        self.background.setAccessibleName("Background size")
+        for label, w in (
+            ("Kind", self.kind),
+            ("Point / start", self.a),
+            ("Line end", self.b),
+            ("Size", self.size),
+            ("Radius", self.radius),
+            ("Growth", self.growth),
+            ("Background", self.background),
+        ):
+            form.addRow(label, w)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.add_button = QPushButton("Add source")
+        self.add_button.clicked.connect(lambda: self.add_source())
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.clicked.connect(self.clear)
+        row.addWidget(self.add_button)
+        row.addWidget(self.clear_button)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(("Kind", "Size", "Radius", "Growth"))
+        self.table.setAccessibleName("Sources")
+        layout.addWidget(self.table)
+        self.attach = QCheckBox("Store as point data 'size_field'")
+        layout.addWidget(self.attach)
+        self.evaluate_button = QPushButton("Evaluate on mesh")
+        self.evaluate_button.clicked.connect(self.evaluate)
+        layout.addWidget(self.evaluate_button)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+
+    def add_source(self):
+        try:
+            a = _vec(self.a.text())
+            args = (self.size.value(), self.radius.value(), self.growth.value())
+            if self.kind.currentText() == "line":
+                src = LineSource(a, _vec(self.b.text()), *args)
+            else:
+                src = Source(a, *args)
+        except ValueError as exc:
+            self.status.setText(f"Invalid source: {exc}")
+            return None
+        self.sources.append(src)
+        self._fill()
+        return src
+
+    def clear(self):
+        self.sources.clear()
+        self._fill()
+
+    def _fill(self):
+        self.table.setRowCount(len(self.sources))
+        for r, s in enumerate(self.sources):
+            kind = "line" if isinstance(s, LineSource) else "point"
+            for c, t in enumerate(
+                (kind, f"{s.size:g}", f"{s.radius:g}", f"{s.growth:g}")
+            ):
+                self.table.setItem(r, c, QTableWidgetItem(t))
+
+    def evaluate(self):
+        try:
+            rep = self.window.session.evaluate_size_field(
+                self.sources, self.background.value(), attach=self.attach.isChecked()
+            )
+        except Exception as exc:  # no document
+            self.status.setText(f"Cannot evaluate: {exc}")
+            return None
+        warn = " (abrupt: above 1.5)" if rep["gradation"] > 1.5 else ""
+        self.status.setText(
+            f"Sizes {rep['minimum']:.4g} to {rep['maximum']:.4g}; "
+            f"gradation {rep['gradation']:.3g}{warn}; about {rep['cells']:.0f} cells"
+        )
+        return rep

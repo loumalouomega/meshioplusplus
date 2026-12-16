@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop size-field editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Size field edits point and line size sources, evaluates the field at the open mesh's nodes (range, worst gradation, cell estimate) and can store it as the undoable point data `size_field` (`session.evaluate_size_field`).
 - **[Desktop acceptance dashboard](doc/gui.md#remaining-workflow-building-blocks).** Window → Acceptance takes criteria such as `aspect_ratio <= 5` with an allowed violating fraction, reports pass/fail per criterion and selects the violating cells (`session.check_acceptance`).
 - **[Desktop shared topology](doc/gui.md#remaining-workflow-building-blocks).** Window → Shared topology merges nodes across open documents within a tolerance and lists the faces each pair shares and each part's outer faces (`session.shared_interfaces`).
 - **[Desktop blocking editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Blocking edits block divisions and linked edges, reports mismatches, propagates the larger division and plans sweep layers.

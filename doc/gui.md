@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Size field edits point and line size sources (size, radius, growth) with a background size and evaluates them at the active document's nodes, reporting the size range, the worst gradation across edges (above 1.5 is flagged) and a rough cell count. Optionally the sizes are stored as the point data `size_field`; that is an undoable edit.
+
 Window → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection.
 
 Window → Shared topology merges nodes of the open documents within a tolerance, then reports the faces each pair of documents has in common and each document's outer faces. Faces are compared by their merged node set.

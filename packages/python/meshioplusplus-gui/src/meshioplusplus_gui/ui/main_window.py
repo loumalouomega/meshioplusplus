@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
         from .assembly_dock import AssemblyDock
         from .blocking_dock import BlockingDock
         from .deck_dock import DeckDock
+        from .size_field_dock import SizeFieldDock
         from .surgery_dock import SurgeryDock
         from .topology_dock import TopologyDock
         from .tutorial_dock import TutorialDock
@@ -361,6 +362,10 @@ class MainWindow(QMainWindow):
         self.acceptance_dock = AcceptanceDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.acceptance_dock)
         self.acceptance_dock.hide()
+
+        self.size_field_dock = SizeFieldDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.size_field_dock)
+        self.size_field_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -960,6 +965,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("size field", self.size_field_dock),
             ("acceptance", self.acceptance_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),

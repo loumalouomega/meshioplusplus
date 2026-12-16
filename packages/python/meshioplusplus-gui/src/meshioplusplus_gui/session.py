@@ -2449,6 +2449,54 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- size fields (roadmap 21.12) ---------------------------------------------
+    def evaluate_size_field(
+        self,
+        sources,
+        background: float,
+        document: Optional[str] = None,
+        attach: bool = False,
+    ) -> dict:
+        """Evaluate a size field at the document's nodes.
+
+        Returns the size range, the worst gradation across cell edges and a
+        rough cell estimate from the bounding box. ``attach`` stores the sizes
+        as point data ``size_field`` (undoable like any other edit)."""
+        from . import size_field as sf
+
+        doc = self._require(document)
+        pts = np.asarray(doc.mesh.points, float)
+        pts3 = np.zeros((len(pts), 3))
+        pts3[:, : pts.shape[1]] = pts
+        sizes = sf.evaluate(sources, pts3, background)
+        edges = set()
+        for block in doc.mesh.cells:
+            data = np.asarray(block.data)
+            if data.ndim != 2 or data.shape[1] < 2:
+                continue
+            for a, b in zip(data.T, np.roll(data, -1, axis=1).T):
+                edges.update(
+                    (min(i, j), max(i, j)) for i, j in zip(a.tolist(), b.tolist())
+                )
+        edges = np.array(sorted(edges), int).reshape(-1, 2)
+        extent = pts3.max(axis=0) - pts3.min(axis=0)
+        dim = 3 if extent[2] > 1e-12 * max(extent.max(), 1.0) else 2
+        volume = float(np.prod(extent[:dim])) if len(pts) else 0.0
+        report = dict(
+            minimum=float(sizes.min()),
+            maximum=float(sizes.max()),
+            gradation=sf.gradation(sizes, edges) if len(edges) else 1.0,
+            cells=sf.estimated_cells(sizes, volume, dim),
+            sizes=sizes,
+        )
+        if attach:
+            import copy
+
+            mesh = copy.deepcopy(doc.mesh)
+            mesh.point_data["size_field"] = sizes
+            self._replace(doc, mesh, label="attach size field")
+        return report
+
     # -- acceptance criteria (roadmap 21.16) ------------------------------------
     def acceptance_metrics(self, document: Optional[str] = None) -> dict:
         """Per-cell quality arrays of a document, keyed by metric name."""
