@@ -334,3 +334,39 @@ def plane_cut_paths(points, cells, origin, normal, tol=1e-12):
     if not segs:
         return []
     return chain_segments(np.array(segs))
+
+
+def feature_edge_paths(points, cells, angle_deg=30.0, include_boundary=True):
+    """Polylines along the sharp edges of a surface, longest first.
+
+    An edge is sharp when the normals of its two faces differ by more than
+    ``angle_deg``; with ``include_boundary`` an edge used by one face only
+    counts too. ``cells`` are rings of node indices. Edges are chained end to
+    end at shared nodes; at a junction of more than two edges the chain
+    carries on along whichever unused edge comes first."""
+    p = np.asarray(points, float)
+    if p.shape[1] < 3:
+        p = np.hstack([p, np.zeros((len(p), 3 - p.shape[1]))])
+    normals, sides = [], {}
+    for f, ring in enumerate(cells):
+        ring = [int(i) for i in ring]
+        n = np.zeros(3)
+        for i in range(1, len(ring) - 1):  # Newell-style fan sum
+            n += np.cross(p[ring[i]] - p[ring[0]], p[ring[i + 1]] - p[ring[0]])
+        length = np.linalg.norm(n)
+        normals.append(n / length if length > 0 else n)
+        for i in range(len(ring)):
+            a, b = ring[i], ring[(i + 1) % len(ring)]
+            sides.setdefault((min(a, b), max(a, b)), []).append(f)
+    limit = np.cos(np.radians(float(angle_deg)))
+    segs = []
+    for (a, b), faces in sides.items():
+        if len(faces) == 1:
+            sharp = include_boundary
+        else:
+            sharp = float(normals[faces[0]] @ normals[faces[1]]) < limit
+        if sharp:
+            segs.append([p[a], p[b]])
+    if not segs:
+        return []
+    return chain_segments(np.array(segs))

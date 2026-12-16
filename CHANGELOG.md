@@ -15,6 +15,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Path probe highlights an arc-length interval of the path in the viewport and summarises the values inside it.
 - GUI: Window → Path probe samples by count, by spacing or per segment, can sample every vertex exactly and flags the samples that sit on a corner (`paths.sample_positions`).
 - GUI: Window → Path probe probes an array of gauges at lateral offsets (`Session.probe_gauges`) and projects a vector field onto the path tangent or normal with a documented sign convention (`Session.probe_path_vector`).
+- GUI: Window → Path probe can take its path from a chain of sharp edges of the surface (`paths.feature_edge_paths`).
 - GUI: Window → Path probe can take its path from the plane cut of the surface, the longest chained line first (`paths.plane_cut_paths`).
 - GUI: Window → Path probe can sample an arc every few degrees about a centre (`paths.sample_positions(mode="angle")`).
 - GUI: Window → Path probe can replace its vertices by an arc or closed circle through the first three (`paths.circle_through`).

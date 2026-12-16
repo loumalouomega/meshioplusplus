@@ -82,6 +82,12 @@ class ProbeDock(QDockWidget):
         self.cut_normal.setAccessibleName("Cut plane normal")
         self.cut_button = QPushButton("Take the path from the plane cut of the surface")
         self.cut_button.clicked.connect(self.path_from_cut)
+        self.feature_angle = QDoubleSpinBox()
+        self.feature_angle.setRange(0.0, 180.0)
+        self.feature_angle.setValue(30.0)
+        self.feature_angle.setAccessibleName("Feature angle")
+        self.feature_button = QPushButton("Take the path from the sharp edges")
+        self.feature_button.clicked.connect(self.path_from_features)
         self.circle_button = QPushButton(
             "Replace the vertices by a circle through the first three"
         )
@@ -94,6 +100,8 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.cut_origin)
         layout.addWidget(self.cut_normal)
         layout.addWidget(self.cut_button)
+        layout.addWidget(self.feature_angle)
+        layout.addWidget(self.feature_button)
         layout.addWidget(self.circle_full)
         layout.addWidget(self.circle_button)
         layout.addWidget(self.show_button)
@@ -235,6 +243,34 @@ class ProbeDock(QDockWidget):
         self.status.setText(
             f"Path of {len(line)} vertices from the cut "
             f"({len(lines)} line(s) found, {'closed' if closed else 'open'})"
+        )
+        return line
+
+    def path_from_features(self, rank=0):
+        """Load the vertices from the ``rank``-th longest chain of sharp edges
+        (faces meeting at more than the feature angle, or free edges)."""
+        from ..paths import feature_edge_paths
+
+        try:
+            mesh = self.window.session._require(None).mesh
+            rings = [
+                r for b in mesh.cells if b.dim == 2 for r in np.asarray(b.data).tolist()
+            ]
+            lines = feature_edge_paths(mesh.points, rings, self.feature_angle.value())
+        except Exception as exc:
+            self.status.setText(f"Cannot follow the edges: {exc}")
+            return None
+        if not lines or rank >= len(lines):
+            self.status.setText("The surface has no sharp edge at this angle")
+            return None
+        line = lines[rank]
+        self.vertices.setPlainText(
+            "\n".join(" ".join(f"{float(c):.9g}" for c in p) for p in line)
+        )
+        closed = bool(np.allclose(line[0], line[-1]))
+        self.status.setText(
+            f"Path of {len(line)} vertices along sharp edges "
+            f"({len(lines)} chain(s) found, {'closed' if closed else 'open'})"
         )
         return line
 

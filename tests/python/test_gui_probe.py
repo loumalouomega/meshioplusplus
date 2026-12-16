@@ -560,3 +560,34 @@ def test_path_from_a_plane_cut(qtbot):
     assert dock.path_from_cut() is None and "does not cut" in dock.status.text()
     dock.cut_normal.setText("1 0")
     assert dock.path_from_cut() is None and "Cannot cut" in dock.status.text()
+
+
+def test_path_along_feature_edges(qtbot):
+    from meshioplusplus_gui.paths import feature_edge_paths
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    box = _box_surface()
+    rings = box.cells[0].data.tolist()
+    lines = feature_edge_paths(box.points, rings, 30.0)
+    # A closed box has 12 sharp edges; three meet at each corner, so the
+    # chains are broken up at the corners.
+    assert sum(len(c) - 1 for c in lines) == 12
+    assert all(len(c) >= 2 for c in lines)
+    # A flat sheet has no sharp edge inside, only its free boundary.
+    sheet = [[0, 1, 3, 2]]
+    flat = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    ring = feature_edge_paths(flat, sheet, 30.0)
+    assert len(ring) == 1 and np.allclose(ring[0][0], ring[0][-1])
+    assert feature_edge_paths(flat, sheet, 30.0, include_boundary=False) == []
+    # A coarse angle limit hides the 90-degree box edges.
+    assert feature_edge_paths(box.points, rings, 120.0) == []
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(box, "box")
+    dock = ProbeDock(win)
+    assert len(dock.path_from_features()) >= 2
+    assert "sharp edges" in dock.status.text()
+    dock.feature_angle.setValue(120.0)
+    assert dock.path_from_features() is None and "no sharp edge" in dock.status.text()
