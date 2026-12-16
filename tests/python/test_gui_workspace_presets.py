@@ -111,3 +111,29 @@ def test_diagnostic_bundle_has_no_model_data(window, tmp_path):
     out = dlg.save(str(tmp_path / "d.zip"))
     names = zipfile.ZipFile(out).namelist()
     assert names == ["bundle.json"]
+
+
+def test_quick_access_strip_pins_reorders_resets_and_persists(window):
+    bar = window.quick_bar
+    names = lambda: [a for a in window.quick_workspace.quick_access]  # noqa: E731
+    assert names() == ["open", "save", "capture"] and len(bar.actions()) == 3
+    window.pin_command("series")
+    assert names()[-1] == "series" and window.commands["series"] in bar.actions()
+    window.move_pinned("series", -3)
+    assert names()[0] == "series"
+    window.unpin_command("series")
+    assert "series" not in names() and len(bar.actions()) == 3
+    with pytest.raises(KeyError):
+        window.pin_command("no_such_command")
+    # a stored identifier that no longer exists is skipped, not lost
+    window.quick_workspace.quick_access.append("gone")
+    window._rebuild_quick_access()
+    assert len(bar.actions()) == 3 and "gone" in names()
+    state = window.workspace_state()
+    assert state["quick_access"][-1] == "gone"
+    window.reset_quick_access()
+    assert names() == ["open", "save", "capture"]
+    window.restore_workspace({"quick_access": ["save", "open"]})
+    assert names() == ["save", "open"]
+    window._fill_quick_menu()
+    assert any(a.isChecked() for a in window.quick_menu.actions())

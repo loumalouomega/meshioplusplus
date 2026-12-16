@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: Window → Quick access adds a toolbar strip of pinned commands (pin, unpin, reorder, reset) saved by command identifier with the workspace.
 - GUI: Window → Beam section checks typed member end releases and names the hinge mechanisms and over-released members.
 - GUI: Window → Laminate draws the stacking order: plies bottom to top at their relative thickness, labelled with the fibre angle, failed plies outlined in red.
 - GUI: `beam_sections.check_releases` finds hinge mechanisms (every member at a node releasing the same rotation) and members that release every DOF at an end or the same translation at both ends.

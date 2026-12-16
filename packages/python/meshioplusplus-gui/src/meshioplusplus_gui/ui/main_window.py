@@ -562,6 +562,7 @@ class MainWindow(QMainWindow):
         self._build_panel()
         self._build_menus()
         self._build_ribbon()
+        self._build_quick_access()
         self._refresh_panel()
         self._name_dock_objects()
         self._default_state = self.saveState()
@@ -1065,6 +1066,8 @@ class MainWindow(QMainWindow):
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
         self.workspace_menu = panels.addMenu("&Workspaces")
+        self.quick_menu = panels.addMenu("&Quick access")
+        self.quick_menu.aboutToShow.connect(self._fill_quick_menu)
         panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
         self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
@@ -2655,6 +2658,64 @@ class MainWindow(QMainWindow):
             dock.setVisible(vis[name])
         return sorted(n for n, v in vis.items() if v)
 
+    QUICK_ACCESS_DEFAULTS = ("open", "save", "capture")
+
+    def _build_quick_access(self) -> None:
+        from ..workspace import Workspace
+
+        self.quick_workspace = Workspace()
+        self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
+        self.quick_bar = QToolBar("Quick access", self)
+        self.quick_bar.setObjectName("quick_access")
+        self.addToolBar(Qt.TopToolBarArea, self.quick_bar)
+        self._rebuild_quick_access()
+
+    def _rebuild_quick_access(self) -> None:
+        """Fill the strip from the pinned command identifiers; one that no
+        longer exists is skipped but stays stored."""
+        self.quick_bar.clear()
+        for key in self.quick_workspace.quick_access:
+            act = self.commands.get(key)
+            if act is not None:
+                self.quick_bar.addAction(act)
+        self.quick_bar.setVisible(bool(self.quick_bar.actions()))
+
+    def pin_command(self, key: str, position=None) -> None:
+        if key not in self.commands:
+            raise KeyError(key)
+        self.quick_workspace.pin(key, position)
+        self._rebuild_quick_access()
+
+    def unpin_command(self, key: str) -> None:
+        self.quick_workspace.unpin(key)
+        self._rebuild_quick_access()
+
+    def move_pinned(self, key: str, offset: int) -> None:
+        pins = self.quick_workspace.quick_access
+        if key in pins:
+            self.quick_workspace.pin(
+                key, max(0, min(len(pins) - 1, pins.index(key) + offset))
+            )
+            self._rebuild_quick_access()
+
+    def reset_quick_access(self) -> None:
+        self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
+        self._rebuild_quick_access()
+
+    def _fill_quick_menu(self) -> None:
+        menu = self.quick_menu
+        menu.clear()
+        pinned = self.quick_workspace.quick_access
+        for key in sorted(self.commands):
+            act = menu.addAction(self.commands[key].text().replace("&", ""))
+            act.setCheckable(True)
+            act.setChecked(key in pinned)
+            act.triggered.connect(
+                lambda on, k=key: self.pin_command(k) if on else self.unpin_command(k)
+            )
+        menu.addSeparator()
+        menu.addAction("Reset the strip", self.reset_quick_access)
+
     def reset_layout(self) -> None:
         """Restore the layout the window started with, leaving the model alone."""
         self.restoreState(self._default_state)
@@ -2721,6 +2782,7 @@ class MainWindow(QMainWindow):
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
             "show_start_page": self.start_page_at_launch,
+            "quick_access": list(self.quick_workspace.quick_access),
         }
 
     def restore_workspace(self, prefs: Optional[dict] = None) -> None:
@@ -2740,6 +2802,9 @@ class MainWindow(QMainWindow):
             :_RECENT_FILES
         ]
         self.start_page_at_launch = bool(prefs.get("show_start_page", True))
+        if isinstance(prefs.get("quick_access"), list):
+            self.quick_workspace.quick_access = [str(k) for k in prefs["quick_access"]]
+            self._rebuild_quick_access()
 
     def save_workspace(self) -> None:
         from .i18n import load_workspace_prefs, save_workspace_prefs
