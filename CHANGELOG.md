@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop presentation plan](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan reads keyframe tracks (hold, linear or ease) from text, plans the frames for a start, end and frame rate with a checksum per frame, reports how many frames an output folder still needs and saves `plan.json` there.
 - **[Desktop extension manager](doc/gui.md#remaining-workflow-building-blocks).** Window → Extensions lists the registered desktop extensions with version, state (running, disabled, held by safe mode) and shortcuts, names keys claimed by several enabled extensions, enables or disables one with a conflict preview, switches safe mode and lists absent plugins whose project settings are preserved.
 - **[Desktop boundary-layer design](doc/gui.md#remaining-workflow-building-blocks).** Window → Boundary layer sizes the first layer from a target y+ and flow conditions, counts the geometric layers that reach a thickness, lists every layer's height and distance from the wall and judges the jump to the core mesh size.
 - **[Desktop thermal setup](doc/gui.md#remaining-workflow-building-blocks).** Window → Thermal setup turns physical inputs (flow, fluid and solid properties, mesh size) into Reynolds and Prandtl numbers, a flat-plate Nusselt number and film coefficient, the Biot number, the explicit time-step limit and the lumped time constant, with advice on whether a lumped model is acceptable; non-positive inputs are named.

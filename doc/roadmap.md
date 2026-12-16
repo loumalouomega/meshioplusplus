@@ -1871,7 +1871,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.34 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
 
-- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations. `presentation_tracks.py` already provides tracks, hold/linear/ease interpolation, event snapping and a checksummed resumable frame manifest; the dock, callouts and fixed-size rendering remain.
+- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations. `presentation_tracks.py` already provides tracks, hold/linear/ease interpolation, event snapping and a checksummed resumable frame manifest; Window → Presentation plan turns tracks written as text into a checksummed frame plan, reports how many frames a folder still lacks so an interrupted export resumes, and saves the plan; rendering the planned frames, callouts and fixed-size rendering remain.
 - **Steps.**
   - **21.34.1** Arrange camera, result time, clipping plane, deformation scale and annotation visibility on separate tracks. Snap keyframes to simulation events.
   - **21.34.2** Offer hold, linear and eased interpolation for display properties. Label physical time explicitly and keep solver samples discrete unless an interpolation method is selected.

@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.
+
 Window → Extensions shows the window's extension registry (`window.extensions`, created empty when nothing registered one). Each row has the extension's state and the shortcuts it declares in an optional `shortcuts` attribute. Enabling an extension reports the keys it shares with an already enabled one instead of refusing, and the conflict list always names every key claimed twice. Safe mode holds every extension without disabling it. Settings stored for plugins that are not installed are listed and kept, never discarded.
 
 Window → Boundary layer takes a target y+, flow velocity, reference length, kinematic viscosity, growth ratio, stack thickness and core mesh size. The first height uses a flat-plate skin-friction estimate (Cf = 0.026 Re^-1/7); the layer count is the smallest geometric stack reaching the thickness. A core-to-last-layer ratio outside 0.5 to 2 is flagged as abrupt. A first height that is not below the thickness is refused. The design does not touch the mesh yet.

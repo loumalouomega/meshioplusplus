@@ -1,0 +1,105 @@
+"""Keyframe tracks and a resumable frame plan."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDockWidget,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import presentation_text
+from .. import presentation_tracks as pt
+
+
+class PresentationPlanDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Presentation plan", window)
+        self.setObjectName("presentationPlanDock")
+        self.window = window
+        self.manifest = None
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        layout.addWidget(
+            QLabel("Tracks: 'name [hold|linear|ease]', then 'time value' lines")
+        )
+        self.tracks = QPlainTextEdit("zoom ease\n0 1\n2 3\n\nangle linear\n0 0\n2 90")
+        self.tracks.setAccessibleName("Tracks")
+        layout.addWidget(self.tracks)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.start = QDoubleSpinBox()
+        self.start.setRange(-1e9, 1e9)
+        self.end = QDoubleSpinBox()
+        self.end.setRange(-1e9, 1e9)
+        self.end.setValue(2.0)
+        self.fps = QSpinBox()
+        self.fps.setRange(1, 240)
+        self.fps.setValue(10)
+        self.fps.setAccessibleName("Frames per second")
+        self.folder = QLineEdit()
+        self.folder.setPlaceholderText("output folder")
+        self.folder.setAccessibleName("Output folder")
+        for label, w in (
+            ("Start", self.start),
+            ("End", self.end),
+            ("Frames per second", self.fps),
+            ("Folder", self.folder),
+        ):
+            form.addRow(label, w)
+        self.plan_button = QPushButton("Plan frames")
+        self.plan_button.clicked.connect(self.plan)
+        self.save_button = QPushButton("Save plan to folder")
+        self.save_button.clicked.connect(self.save)
+        layout.addWidget(self.plan_button)
+        layout.addWidget(self.save_button)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+
+    def plan(self):
+        try:
+            tracks = presentation_text.parse_tracks(self.tracks.toPlainText())
+            times = presentation_text.output_times(
+                self.start.value(), self.end.value(), self.fps.value()
+            )
+            self.manifest = pt.plan_frames(tracks, times)
+        except ValueError as exc:
+            self.manifest = None
+            self.status.setText(f"Cannot plan: {exc}")
+            return None
+        text = f"{len(self.manifest)} frame(s) from {times[0]:g} to {times[-1]:g}"
+        folder = self.folder.text().strip()
+        if folder:
+            todo = pt.pending_frames(self.manifest, folder)
+            text += f"; {len(todo)} still to render in {folder}"
+        self.status.setText(text)
+        return self.manifest
+
+    def save(self):
+        if self.manifest is None:
+            self.status.setText("Plan the frames first")
+            return None
+        folder = self.folder.text().strip()
+        if not folder:
+            self.status.setText("Enter an output folder")
+            return None
+        out = Path(folder)
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / "plan.json"
+        path.write_text(json.dumps(self.manifest, indent=1, sort_keys=True), "utf-8")
+        self.status.setText(f"Wrote {path}")
+        return path

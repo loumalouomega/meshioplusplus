@@ -199,50 +199,51 @@ class MainWindow(QMainWindow):
         from .acceptance_dock import AcceptanceDock
         from .analysis_dock import AnalysisDock
         from .assembly_dock import AssemblyDock
-        from .blocking_dock import BlockingDock
-        from .deck_dock import DeckDock
-        from .section_dock import SectionDock
-        from .feature_dock import FeatureDock
-        from .idealisation_dock import IdealisationDock
-        from .curve_dock import CurveDock
-        from .derived_field_dock import DerivedFieldDock
-        from .recovery_dock import RecoveryDock
-        from .probe_dock import ProbeDock
-        from .modal_dock import ModalDock
-        from .capability_dock import CapabilityDock
-        from .composition_dock import CompositionDock
-        from .layup_dock import LayupDock
-        from .load_dock import LoadDock
-        from .fastener_dock import FastenerDock
-        from .bl_dock import BoundaryLayerDock
-        from .extension_dock import ExtensionDock
-        from .size_field_dock import SizeFieldDock
-        from .thermal_dock import ThermalDock
-        from .streamline_dock import StreamlineDock
-        from .study_dock import StudyDock
-        from .solver_log_dock import SolverLogDock
-        from .sketch_dock import SketchDock
-        from .surgery_dock import SurgeryDock
-        from .topology_dock import TopologyDock
-        from .tutorial_dock import TutorialDock
-        from .workflow_builder_dock import WorkflowBuilderDock
-        from .workflow_dock import WorkflowDock
         from .assistant_dock import AssistantDock
+        from .bl_dock import BoundaryLayerDock
+        from .blocking_dock import BlockingDock
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
+        from .capability_dock import CapabilityDock
+        from .composition_dock import CompositionDock
+        from .curve_dock import CurveDock
+        from .deck_dock import DeckDock
+        from .derived_field_dock import DerivedFieldDock
         from .envelope_dock import EnvelopeDock
         from .events_dock import EventsDock
+        from .extension_dock import ExtensionDock
+        from .fastener_dock import FastenerDock
+        from .feature_dock import FeatureDock
         from .field_dock import FieldDock
+        from .idealisation_dock import IdealisationDock
+        from .layup_dock import LayupDock
+        from .load_dock import LoadDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
+        from .modal_dock import ModalDock
         from .pipeline_graph_dock import PipelineGraphDock
         from .presentation_dock import PresentationDock
+        from .presentation_plan_dock import PresentationPlanDock
+        from .probe_dock import ProbeDock
         from .problem_dock import ProblemTreeDock
         from .quality_dock import QualityDiagnosticsDock
+        from .recovery_dock import RecoveryDock
         from .run_monitor_dock import RunMonitorDock
+        from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
+        from .size_field_dock import SizeFieldDock
+        from .sketch_dock import SketchDock
+        from .solver_log_dock import SolverLogDock
+        from .streamline_dock import StreamlineDock
+        from .study_dock import StudyDock
         from .study_report_dock import StudyReportDock
+        from .surgery_dock import SurgeryDock
+        from .thermal_dock import ThermalDock
+        from .topology_dock import TopologyDock
+        from .tutorial_dock import TutorialDock
         from .viewport_grid import ClipPlaneDock, ViewportGrid
+        from .workflow_builder_dock import WorkflowBuilderDock
+        from .workflow_dock import WorkflowDock
 
         self.viewport_grid = ViewportGrid(
             self.session, self.scene, self.vtk_widget, self
@@ -466,6 +467,10 @@ class MainWindow(QMainWindow):
         self.extension_dock = ExtensionDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.extension_dock)
         self.extension_dock.hide()
+
+        self.presentation_plan_dock = PresentationPlanDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_plan_dock)
+        self.presentation_plan_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -1065,6 +1070,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("presentation plan", self.presentation_plan_dock),
             ("extensions", self.extension_dock),
             ("boundary layer", self.boundary_layer_dock),
             ("thermal setup", self.thermal_dock),
