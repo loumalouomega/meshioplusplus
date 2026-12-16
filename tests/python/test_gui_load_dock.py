@@ -98,7 +98,6 @@ def test_dock(qtbot):
 
 def test_distribute_a_resultant_over_an_edge():
     import numpy as np
-
     from meshioplusplus_gui.load_functions import distribute_resultant
 
     pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [4, 0, 0.0]])
@@ -125,9 +124,9 @@ def test_distribute_a_resultant_over_an_edge():
 
 def test_session_distributes_a_load_over_a_region():
     import numpy as np
+    from meshioplusplus_gui.session import Session
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
 
     pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0.0]])
     mesh = mio.Mesh(
@@ -149,7 +148,6 @@ def test_session_distributes_a_load_over_a_region():
 
 def test_dock_distributes_a_force(qtbot):
     import numpy as np
-
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.load_dock import LoadDock
     from PySide6.QtWidgets import QMainWindow
@@ -205,10 +203,10 @@ def test_audit_table_samples_the_effective_factors(qtbot, tmp_path):
 
 def test_a_surface_region_takes_a_pressure_like_resultant():
     import numpy as np
-
-    import meshioplusplus as mio
     from meshioplusplus_gui.load_functions import distribute_over_faces
     from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
 
     pts = np.array([[0, 0, 0], [2, 0, 0], [4, 0, 0], [0, 1, 0], [2, 1, 0], [4, 1, 0.0]])
     quads = [[0, 1, 4, 3], [1, 2, 5, 4]]
@@ -338,3 +336,22 @@ def test_scrubbing_snaps_to_stage_boundaries_and_shows_values(qtbot):
     dock.step_boundary(1)
     assert dock.scrub.value() == 1000 and "F 0" in dock.scrub_label.text()
     assert dock.step_boundary(-1) == 2.0 and "F 100" in dock.scrub_label.text()
+
+
+def test_dock_lists_output_intervals_and_flags_bad_ones(qtbot):
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LoadDock(win)
+    dock.output_text.setPlainText("history 0 3 0.5")
+    tl, _ = dock.check_timeline()
+    assert len(tl["outputs"]["history"]) == 7
+    assert "output history: 7 time(s), 0 to 3" in dock.status.text()
+    dock.output_text.setPlainText("history 0 5 1\nbad 0 3 0")
+    tl, _ = dock.check_timeline()
+    assert any("outside" in p for p in tl["problems"])
+    assert any("positive interval" in p for p in tl["problems"])
+    dock.output_text.setPlainText("history 0 3")
+    assert dock.check_timeline() is None and "Cannot check" in dock.status.text()

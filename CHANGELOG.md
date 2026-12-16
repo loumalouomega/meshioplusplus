@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Load functions dock takes output intervals (`name start end every`) beside stages and motions, lists the times each produces and flags an interval that is not positive or lies outside the stages (roadmap 21.20).
 - GUI: the Path probe CSV now has the sample coordinates, owner nodes, interpolation weights, corner flag and a gap reason per sample; **Breaking:** its columns changed from `s,value,distance_to_node`.
 - GUI: Window → Path probe highlights an arc-length interval of the path in the viewport and summarises the values inside it.
 - GUI: Window → Path probe samples by count, by spacing or per segment, can sample every vertex exactly and flags the samples that sit on a corner (`paths.sample_positions`).

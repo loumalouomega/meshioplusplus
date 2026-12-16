@@ -116,6 +116,11 @@ class LoadDock(QDockWidget):
         self.motion_text.setMaximumHeight(50)
         self.motion_text.setAccessibleName("Imposed motions")
         layout.addWidget(self.motion_text)
+        layout.addWidget(QLabel("Output intervals: name start end every, one per line"))
+        self.output_text = QPlainTextEdit("")
+        self.output_text.setMaximumHeight(50)
+        self.output_text.setAccessibleName("Output intervals")
+        layout.addWidget(self.output_text)
         self.scrub = QSlider(Qt.Horizontal)
         self.scrub.setRange(0, 1000)
         self.scrub.setAccessibleName("Scrub the case time")
@@ -186,12 +191,25 @@ class LoadDock(QDockWidget):
                 if len(w) != 4:
                     raise ValueError(f"expected name start end value, got {line!r}")
                 motions.append((w[0], float(w[1]), float(w[2]), float(w[3])))
-            tl = case_timeline(stages, motions=motions)
+            outputs = []
+            for line in self.output_text.toPlainText().splitlines():
+                w = line.split()
+                if not w:
+                    continue
+                if len(w) != 4:
+                    raise ValueError(f"expected name start end every, got {line!r}")
+                outputs.append((w[0], float(w[1]), float(w[2]), float(w[3])))
+            tl = case_timeline(stages, outputs, motions)
         except ValueError as exc:
             self.status.setText(f"Cannot check the stages: {exc}")
             return None
         rows = boundary_values(self.functions, tl["bounds"])
         lines = [f"t={t:g} {n}: {b:.6g} -> {a:.6g}" for t, n, b, a in rows]
+        lines += [
+            f"output {n}: {len(ts)} time(s), {ts[0]:g} to {ts[-1]:g}"
+            for n, ts in tl["outputs"].items()
+            if ts
+        ]
         for t in tl["bounds"]:
             lines += [
                 f"t={t:g} motion {n}: {v:.6g}" for n, v in motion_at(motions, t).items()
