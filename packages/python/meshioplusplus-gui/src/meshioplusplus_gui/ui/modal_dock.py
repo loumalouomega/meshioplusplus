@@ -78,6 +78,9 @@ class ModalDock(QDockWidget):
         self.modal_freqs.setAccessibleName("Modal frequencies")
         self.modal_freqs.setPlaceholderText("Hz, one per selected mode of set A")
         form.addRow("Modal frequencies (Hz)", self.modal_freqs)
+        self.read_freqs = QPushButton("Read the frequencies from the field data")
+        self.read_freqs.clicked.connect(self.read_frequencies)
+        form.addRow("", self.read_freqs)
         self.damping = QDoubleSpinBox()
         self.damping.setDecimals(5)
         self.damping.setRange(0.0, 10.0)
@@ -175,6 +178,31 @@ class ModalDock(QDockWidget):
             f"{chosen[0]} at phase {self.phase.value()}°, scale {scale:.4g}"
         )
         return scale
+
+    def read_frequencies(self):
+        """Fill the modal frequencies of the selected modes of set A from the
+        document's field data (``<mode>_frequency`` or ``<mode>_eigenvalue``)."""
+        from ..modal import modal_frequency
+
+        names = self._chosen(self.list_a)
+        if not names:
+            self.status.setText("Select the modes of set A first")
+            return None
+        mesh = self.window.session.documents[self.doc_a.currentText()].mesh
+        try:
+            found = [modal_frequency(mesh.field_data, n) for n in names]
+        except ValueError as exc:
+            self.status.setText(f"Cannot read frequencies: {exc}")
+            return None
+        missing = [n for n, f in zip(names, found) if f is None]
+        if missing:
+            self.status.setText("No frequency recorded for " + ", ".join(missing))
+            return None
+        self.modal_freqs.setText(", ".join(f"{f:.6g}" for f in found))
+        self.status.setText(
+            f"Read {len(found)} frequenc" + ("y" if len(found) == 1 else "ies")
+        )
+        return found
 
     def frequency_response(self):
         """Receptance between two nodes by modal superposition of the selected

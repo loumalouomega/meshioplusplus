@@ -39,3 +39,27 @@ def resonance_peaks(freqs, h):
     mag = np.abs(h)
     i = np.flatnonzero((mag[1:-1] > mag[:-2]) & (mag[1:-1] > mag[2:])) + 1
     return [(float(freqs[k]), float(mag[k])) for k in i]
+
+
+def modal_frequency(field_data, mode):
+    """Natural frequency in Hz of the point field ``mode`` from the mesh's
+    field data, or ``None`` when none is recorded.
+
+    Looks for a scalar named ``<mode>_frequency``, ``frequency_<mode>`` or
+    ``<mode>:frequency`` (Hz), then for ``<mode>_eigenvalue``,
+    ``eigenvalue_<mode>`` or ``<mode>:eigenvalue`` (rad²/s², converted with
+    ``sqrt(lambda) / 2 pi``; a negative eigenvalue raises ``ValueError``)."""
+    for kind in ("frequency", "eigenvalue"):
+        for key in (f"{mode}_{kind}", f"{kind}_{mode}", f"{mode}:{kind}"):
+            if key not in field_data:
+                continue
+            raw = np.ravel(np.asarray(field_data[key], float))
+            if not len(raw):
+                continue
+            value = float(raw[0])
+            if kind == "frequency":
+                return value
+            if value < 0:
+                raise ValueError(f"{key} is negative")
+            return float(np.sqrt(value) / (2 * np.pi))
+    return None

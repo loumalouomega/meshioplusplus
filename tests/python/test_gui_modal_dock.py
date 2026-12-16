@@ -129,3 +129,35 @@ def test_dock_browses_the_frequency_response(qtbot):
     assert "Peaks at" in dock.status.text()
     xs, ys, _ = dock.frf_plot.curves[0]
     assert len(xs) == 401 and max(ys) == pytest.approx(float(abs(h).max()))
+
+
+def test_modal_frequencies_from_field_data(qtbot):
+    from meshioplusplus_gui.modal import modal_frequency
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    fd = {
+        "m1_frequency": np.array([12.5]),
+        "eigenvalue_m2": np.array([(2 * np.pi * 40.0) ** 2]),
+        "m3:eigenvalue": np.array([-1.0]),
+    }
+    assert modal_frequency(fd, "m1") == 12.5
+    assert modal_frequency(fd, "m2") == pytest.approx(40.0)
+    assert modal_frequency(fd, "zzz") is None
+    with pytest.raises(ValueError, match="negative"):
+        modal_frequency(fd, "m3")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    mesh = win.session.documents["model"].mesh
+    mesh.field_data["m1_frequency"] = np.array([12.5])
+    dock = ModalDock(win)
+    assert dock.read_frequencies() is None and "Select the modes" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.list_a.item(0).setSelected(True)  # m1
+    assert dock.read_frequencies() == [12.5]
+    assert dock.modal_freqs.text() == "12.5"
+    dock.list_a.item(1).setSelected(True)  # m2 has none
+    assert dock.read_frequencies() is None and "No frequency recorded" in (
+        dock.status.text()
+    )
