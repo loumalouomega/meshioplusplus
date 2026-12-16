@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Section drawing can take its cutting plane from the viewport's clip plane handle (roadmap 21.11).
 - GUI: the Memory tab's benchmark table also times cell centroids and quality metrics (roadmap 21.35).
 - GUI: Window → Section drawing draws dimension lines between typed point pairs, labelled with their length, in the exported SVG (roadmap 21.11).
 - GUI: Window → Section drawing can hatch the closed outlines of the exported SVG at a chosen spacing (roadmap 21.11).

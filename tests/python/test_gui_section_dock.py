@@ -136,3 +136,22 @@ def test_feature_dimensions(tmp_path):
     assert dock.export() is None and "Cannot read dimensions" in dock.status.text()
     dock.features.setPlainText("0 0 1 0")
     assert ">1<" in dock.export().read_text()
+
+
+def test_plane_from_the_viewport(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SectionDock(win)
+    assert dock.use_viewport_plane() is None and "Place a clip" in dock.status.text()
+    win.session.add(_cube(), "cube")
+    win.scene = Scene(win.session)
+    assert dock.use_viewport_plane() is None
+    win.scene.set_clip_plane((0, 0, 0.5), (0, 0, 1))
+    assert dock.use_viewport_plane() is not None
+    assert dock.origin.text() == "0 0 0.5" and dock.normal.text() == "0 0 1"
+    assert len(dock.cut()) == 4

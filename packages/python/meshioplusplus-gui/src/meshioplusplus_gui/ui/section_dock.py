@@ -74,6 +74,9 @@ class SectionDock(QDockWidget):
         self.features.setMaximumHeight(60)
         self.features.setAccessibleName("Feature dimensions")
         layout.addWidget(self.features)
+        self.plane_button = QPushButton("Use the viewport clip plane")
+        self.plane_button.clicked.connect(self.use_viewport_plane)
+        layout.addWidget(self.plane_button)
         self.export_button = QPushButton("Export SVG")
         self.export_button.clicked.connect(self.export)
         layout.addWidget(self.export_button)
@@ -81,6 +84,19 @@ class SectionDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def use_viewport_plane(self):
+        """Copy the viewport's clip plane (as moved with its handle) into the
+        origin and normal fields."""
+        scene = getattr(self.window, "scene", None)
+        state = scene.clip_plane_state() if scene is not None else None
+        if state is None:
+            self.status.setText("Place a clip plane in the viewport first")
+            return None
+        self.origin.setText(" ".join(f"{v:.9g}" for v in state["origin"]))
+        self.normal.setText(" ".join(f"{v:.9g}" for v in state["normal"]))
+        self.status.setText("Plane copied from the viewport")
+        return state
 
     def cut(self):
         try:
