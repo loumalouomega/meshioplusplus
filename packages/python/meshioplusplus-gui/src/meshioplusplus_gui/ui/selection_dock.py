@@ -351,6 +351,43 @@ class SelectionSetsDock(QDockWidget):
             )
         self.create_btn.setEnabled(self.session.document() is not None)
 
+    def pick_in_view(
+        self, shape: str, geometry, *, crossing=False, add=False, size=None
+    ):
+        """Select cells by their screen position: ``"rect"`` with
+        ``(x0, y0, x1, y1)``, ``"lasso"`` with a polygon or ``"brush"`` with
+        ``(x, y, radius)``. ``add`` extends the working set. Returns the count."""
+        from .. import selection_ops as ops
+
+        if self.scene is None:
+            self.status.setText("No view to pick in")
+            return 0
+        try:
+            pos = self.scene.cell_screen_positions(size=size)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return 0
+        finite = np.flatnonzero(np.isfinite(pos).all(axis=1))
+        p = pos[finite]
+        if shape == "rect":
+            hit = ops.window_select(p, geometry, crossing=crossing)
+        elif shape == "lasso":
+            hit = ops.lasso_select(p, geometry)
+        elif shape == "brush":
+            hit = ops.brush_select(p, geometry[:2], geometry[2])
+        else:
+            raise ValueError("shape must be rect, lasso or brush")
+        chosen = set(map(int, finite[hit]))
+        if add:
+            chosen |= set(self.session.working_selection())
+        cells = self.session.select_cells(sorted(chosen))
+        self.status.setText(f"Picked {len(cells)} cell(s)")
+        if self.scene is not None:
+            self.scene.highlight_cells(cells, color=(1.0, 0.6, 0.0))
+            if self._on_render is not None:
+                self._on_render()
+        return len(cells)
+
     def work(self, action: str) -> int:
         """Apply a working-selection action and draw the result."""
         s = self.session

@@ -73,3 +73,56 @@ def test_dock_buttons(session, qtbot):
     assert dock.work("save") == 4 and "rest" in session.selection_sets
     session.select_cells([])
     assert dock.work("grow") == 0 and "Select cells first" in dock.status.text()
+
+
+def _flat_scene(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.selection_dock import SelectionSetsDock
+
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    s = Session()
+    s.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    scene = Scene(s)
+    cam = scene.renderer.GetActiveCamera()
+    scene.renderer.ResetCamera(0, 5, 0, 1, 0, 0)
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    dock = SelectionSetsDock(s, scene)
+    qtbot.addWidget(dock)
+    return s, scene, dock
+
+
+def test_rect_lasso_and_brush_pick_from_screen_positions(qtbot):
+    s, scene, dock = _flat_scene(qtbot)
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    assert pos.shape == (5, 2) and np.all(np.diff(pos[:, 0]) > 0)
+    mid = (pos[1, 0] + pos[2, 0]) / 2
+    rect = (0, 0, mid, size[1])
+    assert dock.pick_in_view("rect", rect, size=size) == 2
+    assert s.working_selection() == [0, 1]
+    assert dock.pick_in_view("brush", (*pos[4], 5), size=size, add=True) == 3
+    assert s.working_selection() == [0, 1, 4]
+    poly = [
+        (pos[2, 0] - 5, 0),
+        (pos[3, 0] + 5, 0),
+        (pos[3, 0] + 5, 300),
+        (pos[2, 0] - 5, 300),
+    ]
+    assert dock.pick_in_view("lasso", poly, size=size) == 2
+    assert s.working_selection() == [2, 3]
+    assert dock.work("undo") == 3
+    with pytest.raises(ValueError):
+        dock.pick_in_view("blob", rect, size=size)
+
+
+def test_pick_without_a_view_size_is_explained(qtbot):
+    s, scene, dock = _flat_scene(qtbot)
+    assert dock.pick_in_view("rect", (0, 0, 1, 1)) == 0
+    assert "no size" in dock.status.text()

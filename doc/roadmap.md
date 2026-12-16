@@ -1531,7 +1531,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.3 Precise viewport selection **L** {#gui-precise-viewport-selection}
 
-- **State today.** `ui/main_window.py` — The current pick modes, entity readout and saved sets provide targets for a richer interactive selector. `selection_ops.py` already holds windows, lasso, brush, depth candidates, growth, shrink, inversion and a separate selection history; the Selection Sets dock and `Session.grow_selection` and related calls now apply grow (rings or angle, with seam stops), shrink, invert, selection-only undo and promotion; the viewport window, lasso and brush interaction, filters and previews remain.
+- **State today.** `ui/main_window.py` — The current pick modes, entity readout and saved sets provide targets for a richer interactive selector. `selection_ops.py` already holds windows, lasso, brush, depth candidates, growth, shrink, inversion and a separate selection history; the Selection Sets dock and `Session.grow_selection` and related calls now apply grow (rings or angle, with seam stops), shrink, invert, selection-only undo and promotion; `pick_in_view` selects by screen rectangle, lasso or brush under the camera; the mouse gestures, visible-only versus through selection, depth-ordered candidates, filters and previews remain.
 - **Steps.**
   - **21.3.1** Unify node, edge, face, element, part and CAD selection filters. Show the effective filter at the pointer and in the status bar.
   - **21.3.2** Add left-to-right containment and right-to-left crossing windows, polygon lasso and a radius brush. Preview the count before committing.

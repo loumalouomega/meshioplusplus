@@ -1603,6 +1603,23 @@ class Scene:
         return widget
 
     # -- cell highlight & focus (19.1.2 / 19.1.6) -----------------------------
+    def cell_screen_positions(self, document: Optional[str] = None, size=None):
+        """Display pixel position of every cell centroid of a document under
+        the current camera, as an (n, 2) array (``nan`` behind the eye)."""
+        from .selection_ops import project
+        from .selections import _cell_centroids
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        return project(_cell_centroids(doc.mesh), matrix, width, height)
+
     def highlight_cells(
         self,
         cell_indices,

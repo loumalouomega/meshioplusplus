@@ -5,6 +5,20 @@ from __future__ import annotations
 import numpy as np
 
 
+def project(points, matrix, width, height):
+    """Display coordinates (pixels, origin bottom left) of world points under a
+    4x4 composite view-projection matrix; ``nan`` for points behind the eye."""
+    p = np.asarray(points, float)
+    if p.shape[1] < 3:
+        p = np.hstack([p, np.zeros((len(p), 3 - p.shape[1]))])
+    h = np.hstack([p, np.ones((len(p), 1))]) @ np.asarray(matrix, float).T
+    w = h[:, 3]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ndc = h[:, :2] / w[:, None]
+    ndc[w <= 0] = np.nan
+    return np.column_stack([(ndc[:, 0] + 1) * width / 2, (ndc[:, 1] + 1) * height / 2])
+
+
 def window_select(centers, rect, crossing=False, bounds=None):
     """IDs inside a screen rectangle ``(x0, y0, x1, y1)``.
 
