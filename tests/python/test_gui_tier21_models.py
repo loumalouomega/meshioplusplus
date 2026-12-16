@@ -301,11 +301,10 @@ def test_thumbnails_are_written_beside_manifests_and_shown_by_the_recovery_dock(
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtGui import QColor, QImage
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui import project as pj
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     man = tmp_path / "p.mioproj.json"
@@ -479,9 +478,8 @@ def test_recovery_dock_explains_migration(tmp_path):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     host = QMainWindow()
@@ -521,8 +519,9 @@ def test_recovery_dock_explains_migration(tmp_path):
 def test_session_branches_fork_switch_and_report_divergence():
     import copy
 
-    import meshioplusplus as mio
     from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
 
     pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
     s = Session()
@@ -559,10 +558,11 @@ def test_recovery_dock_forks_switches_and_lists_branches():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import meshioplusplus as mio
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
     from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
 
     QApplication.instance() or QApplication([])
 
@@ -595,9 +595,10 @@ def test_recovery_dock_forks_switches_and_lists_branches():
 def test_branch_comparison_and_copying_a_field_between_branches():
     import copy
 
-    import meshioplusplus as mio
     from meshioplusplus_gui import project_revisions as pr
     from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
 
     pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
     s = Session()
@@ -640,10 +641,11 @@ def test_recovery_dock_compares_a_branch_and_copies_a_field():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import meshioplusplus as mio
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
     from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
 
     QApplication.instance() or QApplication([])
 
@@ -812,13 +814,14 @@ def test_an_interrupted_save_leaves_the_last_complete_revision_intact(
 
 
 def test_a_view_and_a_material_can_be_copied_from_another_branch():
-    import meshioplusplus as mio
     from meshioplusplus_gui.problem import (
         Material,
         ProblemDefinition,
         SectionAssignment,
     )
     from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
 
     s = Session()
     s.add(
@@ -865,7 +868,6 @@ def test_recovery_dock_copies_a_view_and_a_material():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import meshioplusplus as mio
     from meshioplusplus_gui.problem import (
         Material,
         ProblemDefinition,
@@ -874,6 +876,8 @@ def test_recovery_dock_copies_a_view_and_a_material():
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
     from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
 
     QApplication.instance() or QApplication([])
 
@@ -920,10 +924,11 @@ def test_branches_survive_a_save_and_open_with_their_setups(tmp_path):
     import copy
     import json
 
-    import meshioplusplus as mio
     from meshioplusplus_gui import project as pj
     from meshioplusplus_gui.problem import Material, ProblemDefinition
     from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
 
     s = Session()
     assert s.branches_to_dict() is None  # nothing branched yet
@@ -970,3 +975,41 @@ def test_branches_survive_a_save_and_open_with_their_setups(tmp_path):
     v = Session()
     pj.load_project(v, tmp_path / "q")
     assert getattr(v, "_revisions", None) is None
+
+
+def test_other_branches_meshes_are_stored_with_the_project(tmp_path):
+    import copy
+
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.session import Session
+
+    import meshioplusplus as mio
+
+    s = Session()
+    s.add(
+        mio.Mesh(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+            [("triangle", np.array([[0, 1, 2]]))],
+        ),
+        "part",
+    )
+    s.fork_branch("alt")
+    m = copy.deepcopy(s.documents["part"].mesh)
+    m.points = m.points * 2
+    s._replace(s.documents["part"], m, label="edit")
+    s.commit_checkpoint()
+    root = tmp_path / "study"
+    manifest = pj.save_project(s, root)
+    assets = manifest["branch_assets"]
+    assert len(assets) == 1  # the main branch's mesh; the open one is an asset already
+    assert all((root / e["rel_path"]).is_file() for e in assets.values())
+    t = Session()
+    pj.load_project(t, root)
+    out = t.switch_branch("main")
+    assert out["missing"] == []
+    assert np.allclose(t.documents["part"].mesh.points[1], [1, 0, 0])
+    # a damaged asset is left out and reports missing instead of loading
+    (root / next(iter(assets.values()))["rel_path"]).write_bytes(b"junk")
+    u = Session()
+    pj.load_project(u, root)
+    assert u.switch_branch("main")["missing"] == ["part"]

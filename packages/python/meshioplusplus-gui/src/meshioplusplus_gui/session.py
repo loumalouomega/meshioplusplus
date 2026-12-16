@@ -2071,11 +2071,11 @@ class Session:
             },
         )
 
-    def restore_branches(self, data) -> None:
+    def restore_branches(self, data, meshes=None) -> None:
         """Rebuild the branch tree stored by :meth:`branches_to_dict`. The
-        documents open now are matched to the checkpoints by digest, so the
-        meshes of the current branch can be switched back to; others stay
-        missing."""
+        documents open now are matched to the checkpoints by digest, as are
+        any ``meshes`` (``{digest: mesh}``, read back from the project's
+        branch assets); a checkpoint with neither stays missing."""
         import copy
 
         from .problem import ProblemDefinition
@@ -2097,7 +2097,7 @@ class Session:
         rev.heads = {b: data["heads"][b] for b in data.get("order", data["heads"])}
         rev.current = data["current"]
         self._revisions = rev
-        self._branch_meshes = {}
+        self._branch_meshes = dict(meshes or {})
         self._store_branch_meshes()
         self._branch_setups = {
             rid: dict(

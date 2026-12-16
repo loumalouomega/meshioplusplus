@@ -254,6 +254,44 @@ def _doc_id(doc) -> str:
     return doc_id
 
 
+def _write_branch_assets(session, root: Path, doc_entries) -> dict:
+    """Write the meshes of checkpoints no open document still matches under
+    ``branch_assets/`` so another branch can be switched to after a reload.
+    Returns ``{checkpoint digest: {rel_path, sha256}}``; empty when nothing
+    is kept apart or a mesh cannot be written."""
+    meshes = getattr(session, "_branch_meshes", None) or {}
+    live = {session._branch_digest(d.mesh) for d in session.documents.values()}
+    out = {}
+    for digest, mesh in sorted(meshes.items()):
+        if digest in live:
+            continue
+        target = root / "branch_assets" / f"{digest}.vtu"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            written = solid.write_asset(target, mesh)
+            out[digest] = dict(
+                rel_path=written.relative_to(root).as_posix(),
+                sha256=sha256_file(written),
+            )
+        except Exception:  # NOSONAR: a branch that cannot be stored stays missing
+            continue
+    return out
+
+
+def read_branch_assets(root: Path, entries) -> dict:
+    """Read the meshes written by :func:`_write_branch_assets`; an entry whose
+    file is missing or whose SHA-256 differs is left out."""
+    out = {}
+    for digest, e in (entries or {}).items():
+        try:
+            f = Path(root) / e["rel_path"]
+            if f.is_file() and sha256_file(f) == e["sha256"]:
+                out[digest] = solid.read_asset(f)
+        except Exception:  # NOSONAR: a damaged branch asset stays missing
+            continue
+    return out
+
+
 def save_project(
     session,
     path: str | Path,
@@ -461,6 +499,7 @@ def save_project(
         "branches": (
             session.branches_to_dict() if hasattr(session, "branches_to_dict") else None
         ),
+        "branch_assets": _write_branch_assets(session, root, doc_entries),
     }
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -745,7 +784,10 @@ def load_project(
         for name in session.documents:
             session.validate_dimensions(name)
     if hasattr(session, "restore_branches"):
-        session.restore_branches(manifest.get("branches"))
+        session.restore_branches(
+            manifest.get("branches"),
+            meshes=read_branch_assets(root, manifest.get("branch_assets")),
+        )
     if manifest.get("problem") is not None:
         from .problem import ProblemDefinition
 
