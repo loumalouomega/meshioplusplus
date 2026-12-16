@@ -31,6 +31,7 @@ class Step:
     template: str
     needs_pick: bool = False
     check: str = ""  # optional name of a declared check (see Workflow.checks)
+    each: bool = False  # run once per part, with ``{part}`` the document name
 
 
 @dataclass
@@ -60,17 +61,26 @@ class Workflow:
             steps.append(Step(text, any(k in line for k in INTERACTIVE)))
         return cls(steps, roles)
 
-    def resolve(self, bindings=None):
-        """Code per step with roles filled (defaults to the recorded names)."""
+    def expand(self, step, bindings=None, parts=()):
+        """The code lines of one step: a single line, or for a per-part step
+        (``each``) one per name in ``parts`` with ``{part}`` filled in."""
         values = {**self.roles, **(bindings or {})}
-        return [s.template.format(**values) for s in self.steps]
+        if not step.each:
+            return [step.template.format(**values)]
+        return [step.template.format(**values, part=p) for p in parts]
 
-    def dry_run(self, bindings=None):
-        """Resolved order, interactive steps and a rough cost (step count)."""
+    def resolve(self, bindings=None, parts=()):
+        """Code per step with roles filled (defaults to the recorded names);
+        a per-part step contributes one line for each of ``parts``."""
+        return [c for s in self.steps for c in self.expand(s, bindings, parts)]
+
+    def dry_run(self, bindings=None, parts=()):
+        """Resolved order, interactive steps and a rough cost (line count)."""
+        order = self.resolve(bindings, parts)
         return dict(
-            order=self.resolve(bindings),
+            order=order,
             interactive=[i for i, s in enumerate(self.steps) if s.needs_pick],
-            cost=len(self.steps),
+            cost=len(order),
         )
 
     def validate(self, available_roles=None):
@@ -142,38 +152,58 @@ def run(
         report[fixture] = info
         try:
             name = load(session, fixture)
-            codes = workflow.resolve({**(bindings or {}), "input": name})
+            values = {**(bindings or {}), "input": name}
         except Exception as exc:
             info.update(status="failed", error=f"load: {exc}")
             continue
-        for step, code in zip(workflow.steps, codes):
-            doc = session.document()
-            key = cache.key(code, mesh_digest(doc.mesh), version)
-            hit = cache.get(key)
+        for step in workflow.steps:
             try:
-                if hit is not None:
-                    session.namespace["mesh"] = hit
-                    session.adopt_namespace_mesh()
-                    info["cached"] += 1
-                else:
-                    session.execute(code, record=False)
-                    cache.put(key, session.document().mesh)
-                    info["ran"] += 1
-                if step.check and not workflow.checks[step.check](
-                    session, session.document()
-                ):
-                    raise RuntimeError(f"check {step.check!r} failed")
+                codes = workflow.expand(step, values, list(session.documents))
             except Exception as exc:
                 info.update(status="failed", error=str(exc))
                 if policy == "stop":
                     break
+                continue
+            stop = False
+            for code in codes:
+                doc = session.document()
+                key = cache.key(code, mesh_digest(doc.mesh), version)
+                hit = cache.get(key)
+                try:
+                    if hit is not None:
+                        session.namespace["mesh"] = hit
+                        session.adopt_namespace_mesh()
+                        info["cached"] += 1
+                    else:
+                        session.execute(code, record=False)
+                        cache.put(key, session.document().mesh)
+                        info["ran"] += 1
+                    if step.check and not workflow.checks[step.check](
+                        session, session.document()
+                    ):
+                        raise RuntimeError(f"check {step.check!r} failed")
+                except Exception as exc:
+                    info.update(status="failed", error=str(exc))
+                    if policy == "stop":
+                        stop = True
+                        break
+            if stop:
+                break
     return report
 
 
 def recipe(workflow, fixtures, bindings=None):
     """A headless script for the supported subset plus the steps that still
     need the desktop."""
-    codes = workflow.resolve(bindings)
+    values = {**workflow.roles, **(bindings or {})}
+    codes = [
+        (
+            s.template.format(**values, part="__PART__")
+            if s.each
+            else s.template.format(**values)
+        )
+        for s in workflow.steps
+    ]
     desktop = [i + 1 for i, s in enumerate(workflow.steps) if s.needs_pick]
     lines = [
         "import meshioplusplus as mio",
@@ -187,6 +217,9 @@ def recipe(workflow, fixtures, bindings=None):
     for i, code in enumerate(codes):
         if i + 1 in desktop:
             lines.append(f"    # step {i + 1} needs the desktop: {code!r}")
+        elif workflow.steps[i].each:
+            lines.append("    for part in list(session.documents):")
+            lines.append(f"        exec({code!r}.replace('__PART__', part))")
         else:
             lines.extend("    " + c for c in code.splitlines())
     return "\n".join(lines) + "\n", desktop

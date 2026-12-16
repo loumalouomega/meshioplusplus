@@ -116,3 +116,39 @@ def test_builder_dock(qtbot, tmp_path):
     assert (
         "needs the desktop" in open(out).read() and "Steps [2]" in dock.summary.text()
     )
+
+
+def test_per_part_steps_expand_over_the_documents():
+    step = wf.Step("session.namespace.setdefault('seen', []).append('{part}')")
+    step.each = True
+    flow = wf.Workflow([step, wf.Step("pass")])
+    assert flow.resolve(parts=["a", "b"]) == [
+        "session.namespace.setdefault('seen', []).append('a')",
+        "session.namespace.setdefault('seen', []).append('b')",
+        "pass",
+    ]
+    assert flow.dry_run(parts=["a", "b", "c"])["cost"] == 4
+    assert flow.dry_run()["cost"] == 1  # no parts: the per-part step has nothing to do
+    holder = {}
+
+    def make():
+        holder["s"] = Session()
+        return holder["s"]
+
+    def load(session, fixture):
+        session.add(fixture, "input")
+        session.add(_box(2), "second")
+        return "input"
+
+    rep = wf.run(flow, [_box(2)], make, load)
+    assert rep[list(rep)[0]]["ran"] == 3 and rep[list(rep)[0]]["status"] == "ok"
+    assert sorted(holder["s"].namespace["seen"]) == ["input", "second"]
+
+
+def test_recipe_loops_over_the_parts():
+    step = wf.Step("print('{part}')")
+    step.each = True
+    text, desktop = wf.recipe(wf.Workflow([step]), ["a.vtu"])
+    assert desktop == [] and "for part in list(session.documents):" in text
+    assert "replace('__PART__', part)" in text
+    compile(text, "recipe", "exec")
