@@ -163,11 +163,12 @@ def test_circumferential_fibre_field(qtbot):
 
 
 def test_direction_field_from_expressions(qtbot):
-    import meshioplusplus as mio
     from meshioplusplus_gui import orientation as ori
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.layup_dock import LayupDock
     from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
 
     pts = np.array(
         [[1, 0, 0], [3, 0, 0], [2, 1, 0], [0, 1, 0], [0, 3, 0], [-1, 2, 0]], float
@@ -197,11 +198,12 @@ def test_direction_field_from_expressions(qtbot):
 
 
 def test_direction_field_from_samples(qtbot):
-    import meshioplusplus as mio
     from meshioplusplus_gui import orientation as ori
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.layup_dock import LayupDock
     from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
 
     pts = np.array(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [9, 0, 0], [10, 0, 0], [9, 1, 0.0]]

@@ -1,5 +1,4 @@
 import pytest
-
 from meshioplusplus_gui import connectors as cn
 
 
@@ -51,9 +50,8 @@ def test_connector_dock_lists_conflicts_and_cards():
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication, QMainWindow
-
     from meshioplusplus_gui.ui.connector_dock import ConnectorDock, parse_connectors
+    from PySide6.QtWidgets import QApplication, QMainWindow
 
     QApplication.instance() or QApplication([])
     dock = ConnectorDock(QMainWindow())
@@ -90,11 +88,11 @@ def test_connector_dock_draws_through_the_scene():
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.connector_dock import ConnectorDock
     from PySide6.QtWidgets import QApplication, QMainWindow
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.session import Session
-    from meshioplusplus_gui.ui.connector_dock import ConnectorDock
 
     QApplication.instance() or QApplication([])
     drawn = []

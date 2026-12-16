@@ -102,8 +102,8 @@ def test_combine_rules():
     (anyo,) = ev.combine(ch, "any")
     assert (anyo.entry, anyo.exit) == (2.0, 6.0)
     assert anyo.earliest.source == "A" and anyo.governing.source == "A"
-    (allo,) = ev.combine(ch, "all")
-    assert (allo.entry, allo.exit) == (3.0, 5.0)
+    (all_of,) = ev.combine(ch, "all")
+    assert (all_of.entry, all_of.exit) == (3.0, 5.0)
     (seq,) = ev.combine(ch, "sequence", within=1.0)
     assert [e.source for e in seq.contributors] == ["A", "B"]
     assert ev.combine({"B": ch["B"], "A": ch["A"]}, "sequence", within=1.0) == []

@@ -185,7 +185,7 @@ def test_builder_marks_per_part_steps_and_previews_the_order(qtbot):
 def test_a_saved_selection_replaces_an_interactive_pick(qtbot):
     flow = wf.Workflow.from_log(["pass", "session.select(faces=[1])"])
     assert flow.validate()
-    flow.bind_selection(1, {4, 2, 2})
+    flow.bind_selection(1, {4, 2})
     assert flow.steps[1].template == "session.select_cells([2, 4])"
     assert not flow.validate() and flow.dry_run()["interactive"] == []
     with pytest.raises(ValueError, match="does not need a pick"):

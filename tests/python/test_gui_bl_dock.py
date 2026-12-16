@@ -297,9 +297,9 @@ def test_measure_the_achieved_first_height(qtbot):
 
 def test_assign_roles_and_skip():
     import numpy as np
+    from meshioplusplus_gui.boundary_layers import assign_roles, collision_rays
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.boundary_layers import assign_roles, collision_rays
 
     m = _channel(0.5)
     m.cell_sets = {
@@ -355,7 +355,6 @@ def test_achieved_y_plus_inverts_the_first_height():
 
 def test_dock_attaches_the_wall_y_plus(qtbot):
     import numpy as np
-
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
     from PySide6.QtWidgets import QMainWindow
@@ -378,9 +377,9 @@ def test_dock_attaches_the_wall_y_plus(qtbot):
 
 def test_layer_thickness_follows_the_stack():
     import numpy as np
+    from meshioplusplus_gui.boundary_layers import layer_thickness
 
     import meshioplusplus as mio
-    from meshioplusplus_gui.boundary_layers import layer_thickness
 
     base = np.array([[0, 0, 0], [1, 0, 0], [0, 1.0, 0]])
     pts = np.vstack([base, base + [0, 0, 0.1], base + [0, 0, 0.3]])

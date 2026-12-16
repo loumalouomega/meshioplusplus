@@ -199,7 +199,6 @@ def test_dock_ownership_and_open_close_cycles():
 
 def test_undo_and_cancellation_checks():
     import numpy as np
-
     from meshioplusplus_gui import extension_check as ec
 
     def good(session):
