@@ -294,8 +294,48 @@ def test_benchmark_panel(qtbot):
         "Cell centroids",
         "Quality metrics",
         "Point bounds",
+        "Write and read back (STL)",
     ]
-    assert dock.bench_table.rowCount() == 4
+    assert dock.bench_table.rowCount() == 5
+    assert all(r[1]["best"] >= 0 for r in rows)
+
+
+def test_benchmark_includes_viewport_rows(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    class Window_:
+        def Render(self):
+            pass
+
+    class Renderer:
+        def GetRenderWindow(self):
+            return Window_()
+
+        def GetSize(self):
+            return (200, 100)
+
+    picks = []
+
+    class FakeScene:
+        renderer = Renderer()
+
+        def pick(self, x, y):
+            picks.append((x, y))
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.scene = FakeScene()
+    dock = AnalysisDock(win)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    win.session.add(mio.Mesh(pts, [("tetra", np.array([[0, 1, 2, 2]]))]), "m")
+    names = [r[0] for r in dock.benchmark(2)]
+    assert names[-2:] == ["Render a frame", "Pick at the view centre"]
+    assert picks and picks[0] == (100, 50)
 
 
 def test_progressive_proxy_in_the_viewport(qtbot):

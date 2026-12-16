@@ -451,6 +451,50 @@ class AnalysisDock(QDockWidget):
         self.apply_proxy()
         return level
 
+    def _viewport_rows(self, mesh, repeats):
+        """Timings that need the viewport (a frame, a pick) or a file (an STL
+        round trip of a surface mesh); rows that do not apply are left out."""
+        rows = []
+        scene = getattr(self.window, "scene", None)
+        if scene is not None:
+            window = scene.renderer.GetRenderWindow()
+            if window is not None:
+                rows.append(
+                    (
+                        "Render a frame",
+                        large_models.time_operation(window.Render, repeats),
+                    )
+                )
+            width, height = scene.renderer.GetSize()
+            rows.append(
+                (
+                    "Pick at the view centre",
+                    large_models.time_operation(
+                        lambda: scene.pick(width / 2, height / 2), repeats
+                    ),
+                )
+            )
+        kinds = {b.type for b in mesh.cells}
+        if kinds and kinds <= {"triangle"}:
+            import os
+            import tempfile
+
+            import meshioplusplus as mio
+
+            def round_trip():
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, "bench.stl")
+                    mio.write(path, mesh)
+                    mio.read(path)
+
+            rows.append(
+                (
+                    "Write and read back (STL)",
+                    large_models.time_operation(round_trip, repeats),
+                )
+            )
+        return rows
+
     def benchmark(self, repeats=3):
         """Time the proxy build and the bounds of the active document."""
         from .. import reliability
@@ -493,6 +537,7 @@ class AnalysisDock(QDockWidget):
                     ),
                 ),
             ]
+            rows.extend(self._viewport_rows(mesh, repeats))
         except Exception as exc:
             self.badge_out.setText(f"Cannot benchmark: {exc}")
             return []

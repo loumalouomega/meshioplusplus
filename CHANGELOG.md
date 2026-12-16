@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Memory tab's benchmark table also times a frame render, a pick at the view centre and an STL write-and-read round trip.
 - GUI: Window → Shared topology gets "Cap the leaks temporarily": each hole is closed with a triangle fan in a separate `caps` document, so closing that document removes them (`Session.cap_leaks`).
 - GUI: the cavity preview reports trapped voids, shells nested in another that no seed reaches (`nested_shells`).
 - GUI: Window → Shared topology gets "Preview the kept cavities": the closed shells are separated, and each seed's innermost enclosing shell is outlined in the viewport (`Session.preview_cavities`).
