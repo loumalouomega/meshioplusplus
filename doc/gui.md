@@ -196,6 +196,15 @@ Open **Results → Series** or **File → Open series…** to load a [time serie
 - Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
 - Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
 
+### Compare curves
+
+![Four temperature histories and their colour-matched statistics on a moving heat source](/images/desktop-gui-statistics.png)
+
+1. Open a series, choose **Inspect → Data** and select a node or element field column. Use Ctrl or Shift to select several rows, then choose **History**. The app reads each step once and adds the curves together. Missing IDs or cancellation leave the existing plot intact. The equivalent Python command is `session.time_histories("node", [282, 290, 299, 304], "point:Temperature")`. When the file supplies no IDs the rows must retain their order across frames.
+2. Open **Plot → Statistics** to pause playback and compare the curves. Colour swatches match the chart. **At min** and **At max** give the first occurrence of each extreme in time or distance. Select a history and use **Go to minimum** or **Go to maximum** to seek the nearest time. For a live line these buttons mark the sample on the mesh. Pinned profiles retain their statistics without a link to the original geometry.
+3. **Copy table** puts full-precision values on the clipboard as tab-separated text. Mean and root mean square (RMS) weight each finite sample equally. The signed trapezoidal integral uses actual time or distance intervals, skips gaps and requires an increasing axis with at least one adjacent finite pair. A dash means the statistic is unavailable.
+4. **Remove history** deletes just the selected history. **Save chart** on the Plot toolbar exports the displayed figure as a 200 dpi PNG or a vector SVG or PDF. Use **CSV** for the underlying samples.
+
 ### Pick a line on the mesh
 
 ![The line from A to B across a heated bar with a selected sample, its live temperature and a dashed reference profile](/images/desktop-gui-probe.png)
@@ -282,7 +291,7 @@ Open **Inspect → Data** or the **Entity Table** tab under **Results → Calc**
 ![The element table filters 2,016 hexahedra to 168 matches above a temperature threshold, highlighted in the viewport](/images/desktop-gui-entities.png)
 
 1. Choose a mesh region, a point or cell set, or a named selection. Search across columns, or choose a numeric column and enter inclusive **Min** and **Max** limits. Leave either bound blank for an open interval. Column headers sort the entire filtered table. The footer reports the count and finite minimum, mean and maximum of the chosen data column for selected rows or all matches.
-2. Select **Colour by** for a supported field or component. Vectors have magnitude and component columns. Six- and nine-component tensors also have a von Mises column. With a time series open, select a single row and choose **History** to plot that field at the entity's ID across the series.
+2. Select **Colour by** for a supported field or component. Vectors have magnitude and component columns. Six- and nine-component tensors also have a von Mises column. With a time series open, select one or more rows and choose **History** to compare the field at those IDs across the series.
 3. Click a row to mark the entity or double-click to frame it. **Inspect → Query** selects the corresponding row when you pick the active mesh in the viewport. **Highlight** outlines the selected elements or all matching elements if the selection is empty. **Clear mark** removes the overlay.
 4. Choose **Create set** to save selected rows or, with no selection, all matches as a fixed selection in the active document. The set becomes available in the table filter and **Inspect → Sets**. Save the project to keep it.
 5. **Copy rows** (`Ctrl+C`) copies the selected rows with headers. **Export** writes all matching rows in their current order. CSV is built in. Install `meshioplusplus-gui[excel]` for XLSX export. Large Excel IDs are written as text to preserve their digits.

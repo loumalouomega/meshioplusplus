@@ -477,3 +477,33 @@ def test_probe_from_data_table(qtbot):
     assert spec.field == "displacement"
     assert spec.start == tuple(doc.mesh.points[0])
     assert spec.end == tuple(doc.mesh.points[4])
+
+
+@needs_qtbot
+def test_statistics_locates_live_line_peak(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.curve_stats import CurveStats
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    s = w.session
+    s.add(_bar())
+    s.probe((0, 0.5, 0.5), (3, 0.5, 0.5), n=6)
+    s.pin_profiles()
+    s.probe((0, 0.5, 0.5), (1, 0.5, 0.5), n=2)
+    plot = w.plot_dock
+
+    def locate(dialog):
+        assert len(dialog.rows) == 3
+        dialog.table.setCurrentCell(2, 0)
+        assert not dialog.maximum.isEnabled()
+        dialog.table.setCurrentCell(0, 0)
+        assert not dialog.remove.isEnabled()
+        dialog.maximum.click()
+        return dialog.result()
+
+    monkeypatch.setattr(CurveStats, "exec", locate)
+    plot.stats_button.trigger()
+    assert plot.profiles.currentIndex() == 0
+    np.testing.assert_allclose(plot.sample, [3, 0.5, 0.5])

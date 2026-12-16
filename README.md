@@ -1234,6 +1234,7 @@ meshioplusplus-gui part.vtu result.vtu
 
 - **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents and show panels from Window. Find commands and keyboard shortcuts under Help.
 - **[Entity data table](doc/gui.md#entity-data-table)**. Open Inspect → Data to filter node and element fields, locate rows in the viewport, create selection sets and plot histories. Export the filtered table as CSV or install `meshioplusplus-gui[excel]` for XLSX.
+- **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
 - **[Interactive line probes](doc/gui.md#pick-a-line-on-the-mesh).** Pick two nodes on the model or in the data table. Click a profile to track a sample on the mesh during playback. Reverse, resample or remove individual lines.
 - **[Transient results](doc/gui.md#transient-results)**. Play a selected interval forwards or backwards, click a history curve to seek by time and pin line profiles for comparison across steps. Save pinned samples with the project or export the curves to CSV.
 - **[Saved scenes and layers](doc/gui.md#saved-scenes-and-layers)**. Open Home → Scenes to isolate a part, adjust opacity and colours, or save a section view with its result field and time step. Press F to frame the active document or CAD selection.

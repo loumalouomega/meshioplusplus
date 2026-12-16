@@ -157,3 +157,121 @@ def test_history_from_sorted_row(qtbot):
     assert doc.histories[0]["values"] == [3.0, 4.0]
     w.session.set_step(1)
     assert d.model.rows[2]["stress.xx"] == 4.0
+
+
+def test_multi_history_single_pass_and_atomic_failures():
+    from meshioplusplus_gui.session import Session
+
+    class Series:
+        times = [0.0, 1.0, 3.0]
+        reads = 0
+
+        def __len__(self):
+            return 3
+
+        def __getitem__(self, step):
+            self.reads += 1
+            mesh = mixed()
+            if step:
+                mesh.cell_data["mdpa:id"][0][:] = [13, 72]
+            return self.times[step], mesh
+
+    s = Session()
+    doc = s.add(mixed())
+    doc.series = Series()
+    curves = s.time_histories("cell", [1001, 72, 1001, 13], "cell:stress", "xx")
+    assert doc.series.reads == 3
+    assert [c["id"] for c in curves] == [1001, 72, 13]
+    assert curves[1]["values"] == [1, 2, 2]
+    assert curves[2]["values"] == [2, 1, 1]
+    with pytest.raises(KeyError):
+        s.time_histories("node", [10, 31], "point:u")
+    with pytest.raises(ValueError):
+        s.time_histories("node", [], "point:u")
+
+    def cancel(event, name):
+        if event == "progress" and s.progress[0] > 0:
+            s.cancel()
+
+    s.subscribe(cancel)
+    with pytest.raises(mio.CancelledError):
+        s.time_histories("node", [20, 10], "point:u")
+    assert doc.histories == curves and doc.step == 0
+    s.remove_history(1)
+    assert doc.histories == [curves[0], curves[2]]
+
+
+def test_curve_statistics_gaps_and_restarts():
+    from meshioplusplus_gui.probe import curve_statistics
+
+    stats = curve_statistics([0, 2, 3, 5, 6], [1, -3, np.nan, 4, 4])
+    assert stats["At min"] == 2 and stats["At max"] == 5
+    assert stats["Samples"] == 4 and stats["Missing"] == 1
+    assert stats["Mean"] == 1.5
+    assert stats["RMS"] == pytest.approx(np.sqrt(42 / 4))
+    assert stats["Integral"] == 2
+    assert "Integral" not in curve_statistics([0, 1, 0], [1, 1, 1])
+    assert curve_statistics([0], [np.inf]) == {"Missing": 1, "Samples": 0}
+
+
+@needs_qtbot
+def test_history_comparison_and_chart_export(qtbot, monkeypatch, tmp_path):
+    from meshioplusplus_gui.ui.curve_stats import CurveStats
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import QItemSelectionModel, Qt
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    class Series:
+        times = [0.0, 2.0]
+
+        def __len__(self):
+            return 2
+
+        def __getitem__(self, step):
+            mesh = mixed()
+            mesh.cell_data["stress"][1][:, 0] += step
+            return self.times[step], mesh
+
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    doc = w.session.add(mixed(), "run", source="run")
+    doc.series = Series()
+    w.commands["entities"].trigger()
+    d = w.calculator_dock
+    d.target_combo.setCurrentText("element")
+    d.column.setCurrentText("stress.xx")
+    d.entity_table.sortByColumn(d.model.keys.index("stress.xx"), Qt.DescendingOrder)
+    for i in [2, 0]:
+        d.entity_table.selectionModel().select(
+            d.model.index(i, 0), QItemSelectionModel.Select | QItemSelectionModel.Rows
+        )
+    d.history_btn.click()
+    qtbot.waitUntil(lambda: not w._busy)
+    assert [c["id"] for c in doc.histories] == [1001, 72]
+    p = w.plot_dock
+    assert p.history_lines == 2 and p.stats_button.isEnabled()
+
+    def maximum(dialog):
+        dialog.copy_table()
+        dialog.maximum.click()
+        return dialog.result()
+
+    monkeypatch.setattr(CurveStats, "exec", maximum)
+    p.stats_button.trigger()
+    assert "cell 1001" in QApplication.clipboard().text()
+    assert doc.step == 1
+    for fmt in ["png", "svg", "pdf"]:
+        out = tmp_path / f"plot.{fmt}"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(out), ""))
+        p.image_button.trigger()
+        assert out.stat().st_size > 500
+
+    def remove(dialog):
+        dialog.table.setCurrentCell(1, 0)
+        dialog.remove.click()
+        return dialog.result()
+
+    monkeypatch.setattr(CurveStats, "exec", remove)
+    p.stats_button.trigger()
+    assert len(doc.histories) == 1 and doc.histories[0]["id"] == 1001

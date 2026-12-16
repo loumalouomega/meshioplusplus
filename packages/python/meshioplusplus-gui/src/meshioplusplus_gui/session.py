@@ -1321,6 +1321,17 @@ class Session:
         ``entity_id`` over every step of a series document: reads each step,
         with progress and :meth:`cancel`. Adds the curve to the plot dock and
         returns ``{"label", "times", "values", ...}``."""
+        return self.time_histories(entity, [entity_id], field, component, document)[0]
+
+    def time_histories(
+        self,
+        entity: str,
+        entity_ids,
+        field: str,
+        component: Optional[str] = None,
+        document: Optional[str] = None,
+    ) -> list[dict]:
+        """Read a series once for several displayed IDs, committing all curves together."""
         from . import results_display as rd
 
         doc = self._require(document)
@@ -1332,7 +1343,23 @@ class Session:
         if not field.startswith(want + ":"):
             raise ValueError(f"a {entity} history needs a {want}:<name> field")
         n = len(doc.series)
-        times, values = [], []
+        ids = list(dict.fromkeys(map(int, entity_ids)))
+        if not ids:
+            raise ValueError("Select at least one node or cell")
+        title = rd.display_array_name(field, component)
+        curves = [
+            dict(
+                document=doc.name,
+                entity=entity,
+                id=item,
+                field=field,
+                component=component,
+                label=f"{entity} {item}: {title}",
+                times=[],
+                values=[],
+            )
+            for item in ids
+        ]
         self._cancel.reset()
         try:
             for i in range(n):
@@ -1340,27 +1367,25 @@ class Session:
                     raise mio.CancelledError("time history cancelled")
                 self._on_progress(i / n, "time history")
                 time, mesh = doc.series[i]
-                index = rd.index_of_id(mesh, entity, entity_id)
+                indices = rd.indices_of_ids(mesh, entity, ids)
                 _, vals = rd.field_values(mesh, field, component)
-                times.append(float(time))
-                values.append(float(vals[index]))
+                for curve, index in zip(curves, indices):
+                    curve["times"].append(float(time))
+                    curve["values"].append(float(vals[index]))
+                if self._cancel.is_cancelled:
+                    raise mio.CancelledError("time history cancelled")
         finally:
             self.progress = (1.0, "")
             self._emit("progress", None)
-        label = f"{entity} {entity_id}: {rd.display_array_name(field, component)}"
-        curve = {
-            "document": doc.name,
-            "entity": entity,
-            "id": int(entity_id),
-            "field": field,
-            "component": component,
-            "label": label,
-            "times": times,
-            "values": values,
-        }
-        doc.histories.append(curve)
+        doc.histories.extend(curves)
         self._emit("probe", doc.name)
-        return curve
+        return curves
+
+    def remove_history(self, index: int, document: Optional[str] = None) -> None:
+        """Remove one history, leaving line probes and pinned profiles intact."""
+        doc = self._require(document)
+        del doc.histories[index]
+        self._emit("probe", doc.name)
 
     def export_plot_csv(self, path: str, document: Optional[str] = None) -> int:
         """Write the plot dock's curves of a document (line probes on its

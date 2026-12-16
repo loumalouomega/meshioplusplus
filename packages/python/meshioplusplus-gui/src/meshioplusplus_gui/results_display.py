@@ -306,11 +306,27 @@ def entity_ids(mesh, entity: str) -> np.ndarray:
 
 def index_of_id(mesh, entity: str, entity_id: int) -> int:
     """0-based index of the node or cell shown as ``entity_id``."""
+    return int(indices_of_ids(mesh, entity, [entity_id])[0])
+
+
+def indices_of_ids(mesh, entity: str, requested) -> np.ndarray:
+    """Resolve displayed IDs in request order, taking the first occurrence of ties."""
     ids = entity_ids(mesh, entity)
-    hits = np.flatnonzero(ids == int(entity_id))
-    if not len(hits):
-        raise KeyError(f"no {entity} with ID {entity_id}")
-    return int(hits[0])
+    wanted = np.asarray(requested, dtype=np.int64)
+    if len(wanted) == 1:
+        hits = np.flatnonzero(ids == wanted[0])
+        if not len(hits):
+            raise KeyError(f"no {entity} with ID {wanted[0]}")
+        return hits[:1]
+    order = None if id_source(mesh, entity) is None else np.argsort(ids, kind="stable")
+    positions = np.searchsorted(ids, wanted, sorter=order)
+    valid = positions < len(ids)
+    if order is not None:
+        positions[valid] = order[positions[valid]]
+    valid[valid] = ids[positions[valid]] == wanted[valid]
+    if not valid.all():
+        raise KeyError(f"no {entity} with ID {wanted[~valid][0]}")
+    return positions
 
 
 def cell_nodes(mesh, cell: int) -> np.ndarray:

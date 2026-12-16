@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop curve analysis](doc/gui.md#compare-curves).** Compare time histories for multiple table rows, remove individual histories and inspect sample counts, extrema, mean, RMS and integrals. Jump to extrema on a live line or timeline and export the plot as PNG, SVG or PDF.
 - **[Interactive desktop line probes](doc/gui.md#pick-a-line-on-the-mesh).** Snap endpoints to mesh nodes from the viewport or data table. Locate plotted samples in 3D, follow their values over time and adjust individual lines while keeping pinned frames and histories.
 - **[Desktop entity data table](doc/gui.md#entity-data-table).** Inspect all nodes and elements beyond the former 500-row display limit. Filter fields across cell blocks, highlight matches, save sets, plot time histories and export the filtered rows in order. Install the optional `meshioplusplus-gui[excel]` extra for XLSX.
 - **[Desktop results playback](doc/gui.md#transient-results).** Scrub through a time range, step backwards, choose a playback rate or jump to a physical time from a history chart. Pin line profiles to compare them with the current frame, save references in projects and include them in CSV exports.

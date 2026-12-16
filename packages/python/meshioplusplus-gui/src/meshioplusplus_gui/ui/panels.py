@@ -6,9 +6,11 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
+    QFileDialog,
     QInputDialog,
     QLabel,
     QMenu,
+    QMessageBox,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -34,6 +36,8 @@ class PlotDock(QDockWidget):
     intervals_requested = Signal(int, int)
     pin_requested = Signal()
     unpin_requested = Signal(int)
+    pause_requested = Signal()
+    remove_history_requested = Signal(int)
     time_requested = Signal(float)
 
     def __init__(self, parent=None):
@@ -51,6 +55,7 @@ class PlotDock(QDockWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         bar = QToolBar()
+        bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         bar.setIconSize(bar.iconSize() * 0.75)
         self._specs = []
         self._cursor = None
@@ -63,7 +68,7 @@ class PlotDock(QDockWidget):
         )
         self.profiles.setMaximumWidth(185)
         self.profiles.currentIndexChanged.connect(self._select_profile)
-        bar.addWidget(self.profiles)
+        self._profiles_action = bar.addWidget(self.profiles)
         self.options = QToolButton()
         self.options.setText("Line")
         self.options.setPopupMode(QToolButton.InstantPopup)
@@ -83,9 +88,9 @@ class PlotDock(QDockWidget):
             lambda: self.remove_requested.emit(self.profiles.currentIndex()),
         )
         self.options.setMenu(menu)
-        bar.addWidget(self.options)
-        self.profiles.hide()
-        self.options.hide()
+        self._options_action = bar.addWidget(self.options)
+        self._profiles_action.setVisible(False)
+        self._options_action.setVisible(False)
         self.pin_button = QToolButton()
         self.pin_button.setText("Pin frame")
         self.pin_button.setToolTip(
@@ -93,17 +98,17 @@ class PlotDock(QDockWidget):
         )
         self.pin_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.pin_button.clicked.connect(self.pin_requested)
-        bar.addWidget(self.pin_button)
+        self._pin_button_action = bar.addWidget(self.pin_button)
         self.pins = QComboBox()
         self.pins.setAccessibleName("Pinned frames")
         self.pins.setToolTip("Choose a reference frame to remove")
-        bar.addWidget(self.pins)
+        self._pins_action = bar.addWidget(self.pins)
         self.unpin_button = QToolButton()
         self.unpin_button.setText("Unpin")
         self.unpin_button.clicked.connect(
             lambda: self.unpin_requested.emit(self.pins.currentIndex())
         )
-        bar.addWidget(self.unpin_button)
+        self._unpin_button_action = bar.addWidget(self.unpin_button)
         bar.addSeparator()
         self.csv_button = QToolButton()
         self.csv_button.setText("CSV...")
@@ -111,6 +116,15 @@ class PlotDock(QDockWidget):
         self.csv_button.clicked.connect(self.export_requested)
         bar.addWidget(self.csv_button)
         self.csv_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.history_indices = {}
+        self.profile_indices = {}
+        self.stats_button = bar.addAction("Statistics", self._statistics)
+        self.stats_button.setToolTip(
+            "Compare curves, jump to an extremum or remove a history"
+        )
+        self.image_button = bar.addAction("Save chart…", self._save_chart)
+        self.stats_button.setEnabled(False)
+        self.image_button.setEnabled(False)
         self.readout = QLabel()
         self.readout.setObjectName("caption")
         self.readout.setTextFormat(Qt.PlainText)
@@ -126,11 +140,13 @@ class PlotDock(QDockWidget):
         self._transient = False
         self.pin_button.setEnabled(False)
         self.csv_button.setEnabled(False)
-        self.pins.hide()
-        self.unpin_button.hide()
+        self._pins_action.setVisible(False)
+        self._unpin_button_action.setVisible(False)
         self.set_theme("dark")
 
     def set_theme(self, theme):
+        self.stats_button.setIcon(themed_icon("table", theme))
+        self.image_button.setIcon(themed_icon("plots", theme))
         self.pin_button.setIcon(themed_icon("pin", theme))
         self.csv_button.setIcon(themed_icon("save", theme))
         self._dark = theme != "light"
@@ -139,6 +155,44 @@ class PlotDock(QDockWidget):
         ]
         self._ink = "#e1e6ed" if self._dark else "#29384a"
         self.figure.set_facecolor(self._bg)
+
+    def _statistics(self):
+        from .curve_stats import CurveStats
+
+        self.pause_requested.emit()
+        dialog = CurveStats(self)
+        if dialog.exec() and dialog.request:
+            key, value = dialog.request
+            if key == "remove":
+                self.remove_history_requested.emit(value)
+            elif key == "profile":
+                index, distance = value
+                self.profiles.setCurrentIndex(index)
+                self.show_path.setChecked(True)
+                self._locate(distance)
+                self.canvas.draw_idle()
+                self.path_changed.emit()
+            else:
+                self.time_requested.emit(value)
+        dialog.deleteLater()
+
+    def _save_chart(self):
+        from pathlib import Path
+
+        self.pause_requested.emit()
+        path, kind = QFileDialog.getSaveFileName(
+            self, "Save chart", "plot", "PNG (*.png);;SVG (*.svg);;PDF (*.pdf)"
+        )
+        if not path:
+            return
+        if not Path(path).suffix:
+            path += "." + kind[:3].lower()
+        try:
+            if Path(path).suffix.lower() not in (".png", ".svg", ".pdf"):
+                raise ValueError("Choose a PNG, SVG or PDF extension.")
+            self.figure.savefig(path, dpi=200, facecolor=self._bg, bbox_inches="tight")
+        except (OSError, ValueError, RuntimeError) as exc:
+            QMessageBox.warning(self, "Save chart", str(exc))
 
     def selected_profile(self):
         index = self.profiles.currentIndex()
@@ -174,8 +228,13 @@ class PlotDock(QDockWidget):
         start = np.asarray(spec.start)
         delta = np.asarray(spec.end) - start
         length = np.linalg.norm(delta)
-        if not length or not 0 <= distance <= length:
+        if (
+            not length
+            or distance < 0
+            or (distance > length and not np.isclose(distance, length))
+        ):
             return
+        distance = min(distance, length)
         i = round(spec.n * distance / length)
         self._distance = length * (i / spec.n)
         self.sample = start + (i / spec.n) * delta
@@ -257,8 +316,8 @@ class PlotDock(QDockWidget):
             )
         self.profiles.setCurrentIndex(index)
         self.profiles.blockSignals(False)
-        self.profiles.setVisible(bool(probes))
-        self.options.setVisible(bool(probes))
+        self._profiles_action.setVisible(bool(probes))
+        self._options_action.setVisible(bool(probes))
         histories = [] if doc is None else doc.histories
         self._transient = bool(doc and doc.series is not None)
         groups = [] if doc is None else doc.pinned_profiles
@@ -267,9 +326,10 @@ class PlotDock(QDockWidget):
             self.pins.clear()
             self.pins.addItems(labels)
             self.pins.setCurrentIndex(len(labels) - 1)
+        self._pin_button_action.setVisible(bool(probes))
         self.pin_button.setEnabled(bool(probes))
-        self.unpin_button.setVisible(bool(groups))
-        self.pins.setVisible(bool(groups))
+        self._unpin_button_action.setVisible(bool(groups))
+        self._pins_action.setVisible(bool(groups))
         self.readout.clear()
         self.figure.clear()
         both = bool(probes or groups) and bool(histories)
@@ -282,6 +342,8 @@ class PlotDock(QDockWidget):
             if both
             else (self.axes if histories else None)
         )
+        self.history_indices.clear()
+        self.profile_indices.clear()
         self.lines = self.history_lines = 0
         for ax in self.figure.axes:
             ax.set_facecolor(self._bg)
@@ -308,6 +370,8 @@ class PlotDock(QDockWidget):
                     labelcolor=self._ink,
                     edgecolor="#758396",
                 )
+        self.stats_button.setEnabled(bool(self.lines or self.history_lines))
+        self.image_button.setEnabled(self.stats_button.isEnabled())
         self.csv_button.setEnabled(bool(probes or groups or histories))
         self.canvas.draw_idle()
 
@@ -321,6 +385,7 @@ class PlotDock(QDockWidget):
                     self._live_lines[-1].extend(
                         ax.plot(arc, values, label=label, linewidth=2)
                     )
+                    self.profile_indices[self._live_lines[-1][-1]] = number - 1
                     self.lines += 1
             except Exception as exc:
                 ax.text(
@@ -350,8 +415,11 @@ class PlotDock(QDockWidget):
 
     def _plot_histories(self, doc, histories, ax) -> None:
         ax.tick_params(labelsize=10)
-        for curve in histories:
-            ax.plot(curve["times"], curve["values"], marker=".", label=curve["label"])
+        for index, curve in enumerate(histories):
+            (line,) = ax.plot(
+                curve["times"], curve["values"], marker=".", label=curve["label"]
+            )
+            self.history_indices[line] = index
             self.history_lines += 1
         if doc is not None and doc.series is not None:
             ax.axvline(doc.time, color=self._ink, linestyle="--", linewidth=1)

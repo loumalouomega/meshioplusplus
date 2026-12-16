@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -214,7 +215,7 @@ class CalculatorTableDock(QDockWidget):
         bottom.addWidget(self.table_summary, 1)
         self.history_btn = QPushButton("History")
         self.history_btn.setToolTip(
-            "Select one row and a field column to plot its time history"
+            "Select rows and a field column to compare their time histories"
         )
         self.history_btn.clicked.connect(self._history)
         bottom.addWidget(self.history_btn)
@@ -425,8 +426,9 @@ class CalculatorTableDock(QDockWidget):
         selected = len(self.entity_table.selectionModel().selectedRows())
         doc = self.session.document()
         self.history_btn.setVisible(doc is not None and doc.series is not None)
+        self.history_btn.setText(f"History ({selected})" if selected > 1 else "History")
         self.history_btn.setEnabled(
-            selected == 1
+            selected > 0
             and rows is not None
             and self.column.currentText() in rows.fields
         )
@@ -480,8 +482,21 @@ class CalculatorTableDock(QDockWidget):
     def _history(self):
         rows = self.model.rows
         indices = self.entity_table.selected_indices()
-        if len(indices) != 1:
+        if not len(indices):
             return
+        if (
+            len(indices) > 32
+            and QMessageBox.question(
+                self,
+                "Time histories",
+                f"Plot {len(indices):,} curves? Large selections can slow down the chart.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        ids = [int(rows.value(i, "id")) for i in indices]
         field, component = rows.fields[self.column.currentText()]
         entity, prefix = (
             ("node", "point") if rows.target == "node" else ("cell", "cell")
@@ -489,9 +504,9 @@ class CalculatorTableDock(QDockWidget):
         self._run_history(
             call_text(
                 "session",
-                "time_history",
+                "time_histories" if len(ids) > 1 else "time_history",
                 entity,
-                rows.value(indices[0], "id"),
+                ids if len(ids) > 1 else ids[0],
                 f"{prefix}:{field}",
                 component=component,
             )

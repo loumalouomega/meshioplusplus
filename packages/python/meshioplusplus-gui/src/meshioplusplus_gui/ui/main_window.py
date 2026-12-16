@@ -701,6 +701,10 @@ class MainWindow(QMainWindow):
             self.pick_actions[mode] = act
 
         self.time_bar = TimeBar(self)
+        self.plot_dock.pause_requested.connect(self.time_bar.pause)
+        self.plot_dock.remove_history_requested.connect(
+            lambda i: self.run_command(call_text("session", "remove_history", i))
+        )
         self.plot_dock.time_requested.connect(self.time_bar.seek_time)
         self.time_bar.step_requested.connect(self._on_step_requested)
         self.addToolBar(Qt.BottomToolBarArea, self.time_bar)

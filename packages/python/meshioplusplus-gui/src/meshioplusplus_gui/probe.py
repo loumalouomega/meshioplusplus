@@ -73,3 +73,34 @@ def sample_curves(mesh, spec, number):
     )
     for name, vals in values.items():
         yield f"{number}: {name}", arc, magnitude(vals)
+
+
+def curve_statistics(x, y):
+    """Sample statistics and signed trapezoidal area over contiguous finite pairs."""
+    x = np.asarray(x, dtype=float)
+    y = np.asarray(y, dtype=float)
+    finite = np.isfinite(x) & np.isfinite(y)
+    indices = np.flatnonzero(finite)
+    result = {"Samples": len(indices), "Missing": len(x) - len(indices)}
+    if not len(indices):
+        return result
+    valid = y[finite]
+    low = indices[valid.argmin()]
+    high = indices[valid.argmax()]
+    scale = np.abs(valid).max()
+    result.update(
+        {
+            "Minimum": y[low],
+            "At min": x[low],
+            "Maximum": y[high],
+            "At max": x[high],
+            "Mean": valid.mean(),
+            "RMS": scale * np.sqrt(np.mean((valid / scale) ** 2)) if scale else 0.0,
+        }
+    )
+    left = np.flatnonzero(finite[:-1] & finite[1:])
+    if len(left) and np.all(np.diff(x[finite]) > 0):
+        result["Integral"] = np.sum(
+            (x[left + 1] - x[left]) * (0.5 * y[left] + 0.5 * y[left + 1])
+        )
+    return result
