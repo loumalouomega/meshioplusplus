@@ -2728,6 +2728,42 @@ class Session:
             self._replace(doc, out, label="sew nodes")
         return dict(merged=merged, dropped_cells=dropped, nodes=len(keep))
 
+    def extract_midsurface(
+        self, top: str, bottom: str, name: str = "midsurface"
+    ) -> dict:
+        """Midsurface of two matched faces (same node count and connectivity).
+
+        Adds a document with the node-wise midpoints, the top face's cells and
+        the local thickness as point data ``thickness``."""
+        import copy
+
+        from .idealisation import midsurface
+
+        a, b = self._require(top).mesh, self._require(bottom).mesh
+        pa, pb = np.asarray(a.points, float), np.asarray(b.points, float)
+        if pa.shape != pb.shape:
+            raise ValueError(
+                f"faces need matching points ({len(pa)} and {len(pb)} nodes)"
+            )
+        same = len(a.cells) == len(b.cells) and all(
+            x.type == y.type and np.array_equal(x.data, y.data)
+            for x, y in zip(a.cells, b.cells)
+        )
+        if not same:
+            raise ValueError("faces need identical connectivity")
+        mid, thickness = midsurface(pa, pb)
+        out = copy.deepcopy(a)
+        out.points = mid
+        out.point_data = {"thickness": thickness}
+        out.cell_data = {}
+        doc = self.add(out, name)
+        return dict(
+            document=doc,
+            minimum=float(thickness.min()),
+            maximum=float(thickness.max()),
+            mean=float(thickness.mean()),
+        )
+
     # -- section drawings (roadmap 21.11) -----------------------------------------
     def section_view(self, origin, normal, document: Optional[str] = None):
         """Segments (``(n, 2, 2)``, in-plane coordinates) where a plane cuts the

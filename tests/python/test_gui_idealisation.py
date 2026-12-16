@@ -81,3 +81,46 @@ def test_dock(qtbot):
     win.session.add(_seamed(), "m")
     assert len(dock.find()) == 2 and dock.table.rowCount() == 2
     assert dock.sew()["merged"] == 2 and "Merged 2" in dock.status.text()
+
+
+def _face(z):
+    pts = np.array([[0, 0, z], [1, 0, z], [0, 1, z], [1, 1, z]], float)
+    return mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [1, 3, 2]]))])
+
+
+def test_midsurface_of_matched_faces():
+    s = Session()
+    s.add(_face(1.0), "top")
+    s.add(_face(0.0), "bottom")
+    r = s.extract_midsurface("top", "bottom")
+    mesh = r["document"].mesh
+    assert np.asarray(mesh.points)[:, 2] == pytest.approx([0.5] * 4)
+    assert list(mesh.point_data["thickness"]) == pytest.approx([1.0] * 4)
+    assert r["mean"] == pytest.approx(1.0)
+    s.add(_seamed(), "other")
+    with pytest.raises(ValueError, match="matching points"):
+        s.extract_midsurface("top", "other")
+    shifted = _face(0.0)
+    shifted.cells[0].data[:] = [[0, 1, 3], [0, 3, 2]]
+    s.add(shifted, "shifted")
+    with pytest.raises(ValueError, match="connectivity"):
+        s.extract_midsurface("top", "shifted")
+
+
+def test_dock_extracts(qtbot):
+    from meshioplusplus_gui.ui.idealisation_dock import IdealisationDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = IdealisationDock(win)
+    assert dock.extract() is None and "Cannot extract" in dock.status.text()
+    win.session.add(_face(2.0), "t")
+    win.session.add(_face(0.0), "b")
+    assert dock.refresh() == ["b", "t"]
+    assert dock.top.currentText() != dock.bottom.currentText()
+    dock.top.setCurrentText("t")
+    dock.bottom.setCurrentText("b")
+    assert dock.extract()["maximum"] == pytest.approx(2.0)
+    assert "midsurface" in win.session.documents

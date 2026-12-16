@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDockWidget,
+    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
@@ -53,6 +54,18 @@ class IdealisationDock(QDockWidget):
         self.sew_button.clicked.connect(self.sew)
         layout.addWidget(self.find_button)
         layout.addWidget(self.sew_button)
+        self.top = QComboBox()
+        self.top.setAccessibleName("Top face document")
+        self.bottom = QComboBox()
+        self.bottom.setAccessibleName("Bottom face document")
+        form.addRow("Top face", self.top)
+        form.addRow("Bottom face", self.bottom)
+        self.refresh_button = QPushButton("Refresh documents")
+        self.refresh_button.clicked.connect(self.refresh)
+        self.mid_button = QPushButton("Extract midsurface")
+        self.mid_button.clicked.connect(self.extract)
+        layout.addWidget(self.refresh_button)
+        layout.addWidget(self.mid_button)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(("Node", "Node", "Distance"))
         self.table.setAccessibleName("Seams")
@@ -61,6 +74,32 @@ class IdealisationDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def refresh(self):
+        names = sorted(self.window.session.documents)
+        for box in (self.top, self.bottom):
+            current = box.currentText()
+            box.clear()
+            box.addItems(names)
+            if current in names:
+                box.setCurrentText(current)
+        if len(names) > 1 and self.top.currentText() == self.bottom.currentText():
+            self.bottom.setCurrentIndex(1)
+        return names
+
+    def extract(self):
+        try:
+            res = self.window.session.extract_midsurface(
+                self.top.currentText(), self.bottom.currentText()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot extract: {exc}")
+            return None
+        self.status.setText(
+            f"Added {res['document'].name}: thickness {res['minimum']:.4g} to "
+            f"{res['maximum']:.4g} (mean {res['mean']:.4g})"
+        )
+        return res
 
     def check_thin(self):
         ratio = idealisation.thickness_ratio(self.thickness.value(), self.span.value())

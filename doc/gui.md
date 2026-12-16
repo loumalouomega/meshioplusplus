@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.
+
 Window → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.
 
 Window → Extensions shows the window's extension registry (`window.extensions`, created empty when nothing registered one). Each row has the extension's state and the shortcuts it declares in an optional `shortcuts` attribute. Enabling an extension reports the keys it shares with an already enabled one instead of refusing, and the conflict list always names every key claimed twice. Safe mode holds every extension without disabling it. Settings stored for plugins that are not installed are listed and kept, never discarded.
