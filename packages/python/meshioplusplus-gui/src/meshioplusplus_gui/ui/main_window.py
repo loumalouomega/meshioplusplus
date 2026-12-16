@@ -202,6 +202,7 @@ class MainWindow(QMainWindow):
         from .blocking_dock import BlockingDock
         from .deck_dock import DeckDock
         from .section_dock import SectionDock
+        from .feature_dock import FeatureDock
         from .size_field_dock import SizeFieldDock
         from .sketch_dock import SketchDock
         from .surgery_dock import SurgeryDock
@@ -376,6 +377,10 @@ class MainWindow(QMainWindow):
         self.sketch_dock = SketchDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.sketch_dock)
         self.sketch_dock.hide()
+
+        self.feature_dock = FeatureDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.feature_dock)
+        self.feature_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -975,6 +980,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("features", self.feature_dock),
             ("sketch", self.sketch_dock),
             ("section", self.section_dock),
             ("size field", self.size_field_dock),

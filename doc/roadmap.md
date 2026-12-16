@@ -1575,7 +1575,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.7 Feature dependencies and solid editing **L** {#gui-feature-dependencies-and-solid-editing}
 
-- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate. `feature_tree.py` already provides dependencies, suppression, rollback and rebuild failure reports; the interface and viewport integration remain. The Tools dock already exposes a calculator for it.
+- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate. `feature_tree.py` already provides dependencies, suppression, rollback and rebuild failure reports, and Window → Features lists features with what they read and whether each is active, suppressed, blocked or rolled back, with suppress, roll-back and leaf-only delete; binding features to part geometry and viewport integration remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.7.1** Add an adjustable history marker and a parent/child graph. Highlight the geometry contributed by a feature at the selected point in the history.
   - **21.7.2** Offer symmetric, up-to-face, through-all and offset termination for additive and subtractive features. Preview the retained side and direction.
