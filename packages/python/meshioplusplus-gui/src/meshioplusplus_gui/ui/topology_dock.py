@@ -154,6 +154,22 @@ class TopologyDock(QDockWidget):
         self.status.setText(
             "; ".join(f"seed {k + 1} {w}" for k, w in enumerate(words)) + note
         )
+        scene = getattr(self.window, "scene", None)
+        found = [x for x in res["suspect"] if x is not None]
+        if scene is not None and found:
+            # Mark the nearest opening of the first seed with a small cross.
+            c = np.asarray(found[0]["centre"], float)
+            pts = np.array([c + e for e in np.vstack([np.eye(3), -np.eye(3)]) * 0.05])
+            scene.show_overlay_lines(
+                pts, [[0, 3], [1, 4], [2, 5]], color=(1.0, 0.2, 0.2)
+            )
+        if found:
+            c = found[0]["centre"]
+            self.status.setText(
+                self.status.text()
+                + f". Nearest opening to seed 1: leak {found[0]['leak'] + 1} at "
+                + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g})"
+            )
         return res
 
     def show_leaks(self):

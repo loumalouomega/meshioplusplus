@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Shared topology names the leak nearest to a seed and marks it in the viewport (roadmap 21.10).
 - GUI: Window → Shared topology sizes a far-field box around the active document in body lengths along a chosen axis and reports the blockage ratio (roadmap 21.10).
 - GUI: Window → Shared topology classifies typed seed points as inside or outside the combined shell of the open surfaces and warns when the shell leaks (`session.classify_seeds`; roadmap 21.10).
 - GUI: the Memory tab shows the decimated proxy of a large document in the viewport and Refine steps it up to full detail, swapping the real document back in at the end (`session.show_proxy`; roadmap 21.35).

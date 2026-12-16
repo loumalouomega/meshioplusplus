@@ -3051,7 +3051,25 @@ class Session:
             st.point_in_shell(pts3, tris, np.asarray(x, float)) if tris else False
             for x in seeds
         ]
-        return dict(inside=inside, watertight=not leaks, leaks=len(leaks))
+        # The leak a seed most likely escapes through: the smallest opening
+        # among those nearest to it (edge count breaks ties by size).
+        suspect = []
+        for x in seeds:
+            best = None
+            for k, g in enumerate(leaks):
+                nodes = pts3[g["nodes"]]
+                dist = float(np.linalg.norm(nodes - np.asarray(x, float), axis=1).min())
+                key = (round(dist, 9), len(g["edges"]))
+                if best is None or key < best[0]:
+                    best = (key, k, nodes.mean(axis=0).tolist(), dist)
+            suspect.append(
+                None
+                if best is None
+                else dict(leak=best[1], centre=best[2], distance=best[3])
+            )
+        return dict(
+            inside=inside, watertight=not leaks, leaks=len(leaks), suspect=suspect
+        )
 
     def remesh_surface(self, num_clusters: int, document: Optional[str] = None) -> dict:
         """Remesh the document's surface to about ``num_clusters`` vertices

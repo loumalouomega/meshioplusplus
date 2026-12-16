@@ -151,7 +151,8 @@ def test_seeds_inside_and_outside_the_shell(qtbot):
     s = Session()
     s.add(_box_faces(0.0), "cube")
     res = s.classify_seeds([[0.5, 0.5, 0.5], [3, 3, 3], [0.2, 0.7, 0.1]])
-    assert res == dict(inside=[True, False, True], watertight=True, leaks=0)
+    assert res["inside"] == [True, False, True]
+    assert res["watertight"] and res["leaks"] == 0 and res["suspect"] == [None] * 3
     assert st.triangulate([(0, 1, 2, 3)]) == [(0, 1, 2), (0, 2, 3)]
     # two touching cubes: the shared wall is interior, both halves are inside
     s.add(_box_faces(1.0), "next")
@@ -208,3 +209,28 @@ def test_farfield_in_body_lengths_and_blockage(qtbot):
     res = dock.farfield()
     assert res["blockage"] == pytest.approx(0.25)
     assert "high: walls will affect the flow" in dock.status.text()
+
+
+def test_nearest_leak_to_a_seed(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    box = _box_faces(0.0)
+    s.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    rep = s.classify_seeds([[0.5, 0.5, 0.5]])
+    assert rep["suspect"][0]["leak"] == 0
+    assert rep["suspect"][0]["centre"] == pytest.approx([0.5, 0.5, 0.5], abs=0.51)
+    closed = Session()
+    closed.add(_box_faces(0.0), "c")
+    assert closed.classify_seeds([[0.5, 0.5, 0.5]])["suspect"] == [None]
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    win.scene = Scene(s)
+    dock = TopologyDock(win)
+    dock.seeds.setPlainText("0.5 0.5 0.5")
+    dock.classify()
+    assert "Nearest opening to seed 1: leak 1" in dock.status.text()
+    assert len(win.scene._overlay_actors) == 1
