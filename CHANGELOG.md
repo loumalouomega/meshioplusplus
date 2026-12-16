@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop frame rendering](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan renders the frames its folder still lacks as PNG files of a chosen size, driving camera `zoom`, `azimuth` and `elevation` from the tracks; each frame is recorded only once its file is written, so an interrupted export resumes (`presentation_render.render_plan`).
 - **[Desktop signal processing](doc/gui.md#remaining-workflow-building-blocks).** The Analysis dock's Signals tab adds a moving-average (odd width) or detrended copy of a plotted history as a new curve, so filtered and raw histories can be compared in the Plot dock.
 - **[Desktop temperature tables](doc/gui.md#remaining-workflow-building-blocks).** Window → Material curve accepts `PROPERTY temperature:value ...` lines and stores them as the material's temperature-dependent properties; temperatures must increase strictly.
 - **[Desktop case retry](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver log reads cases written as `name: element 1 2; material steel` and names those the shown errors and warnings point at, so only they need a retry.

@@ -35,7 +35,7 @@ class PresentationPlanDock(QDockWidget):
         layout.addWidget(
             QLabel("Tracks: 'name [hold|linear|ease]', then 'time value' lines")
         )
-        self.tracks = QPlainTextEdit("zoom ease\n0 1\n2 3\n\nangle linear\n0 0\n2 90")
+        self.tracks = QPlainTextEdit("zoom ease\n0 1\n2 3\n\nazimuth linear\n0 0\n2 90")
         self.tracks.setAccessibleName("Tracks")
         layout.addWidget(self.tracks)
         form = QFormLayout()
@@ -63,8 +63,21 @@ class PresentationPlanDock(QDockWidget):
         self.plan_button.clicked.connect(self.plan)
         self.save_button = QPushButton("Save plan to folder")
         self.save_button.clicked.connect(self.save)
+        self.width_box = QSpinBox()
+        self.width_box.setRange(16, 8192)
+        self.width_box.setValue(640)
+        self.width_box.setAccessibleName("Frame width")
+        self.height_box = QSpinBox()
+        self.height_box.setRange(16, 8192)
+        self.height_box.setValue(480)
+        self.height_box.setAccessibleName("Frame height")
+        form.addRow("Frame width", self.width_box)
+        form.addRow("Frame height", self.height_box)
+        self.render_button = QPushButton("Render pending frames")
+        self.render_button.clicked.connect(self.render)
         layout.addWidget(self.plan_button)
         layout.addWidget(self.save_button)
+        layout.addWidget(self.render_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -103,3 +116,34 @@ class PresentationPlanDock(QDockWidget):
         path.write_text(json.dumps(self.manifest, indent=1, sort_keys=True), "utf-8")
         self.status.setText(f"Wrote {path}")
         return path
+
+    def render(self):
+        """Render the frames the folder still lacks (zoom, azimuth, elevation)."""
+        if self.manifest is None:
+            self.status.setText("Plan the frames first")
+            return None
+        folder = self.folder.text().strip()
+        if not folder:
+            self.status.setText("Enter an output folder")
+            return None
+        if self.window.session.document() is None:
+            self.status.setText("Open a document to render")
+            return None
+        from ..presentation_render import render_plan
+
+        try:
+            written = render_plan(
+                self.window.session,
+                self.manifest,
+                folder,
+                (self.width_box.value(), self.height_box.value()),
+            )
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"Cannot render: {exc}")
+            return None
+        self.status.setText(
+            f"Rendered {len(written)} frame(s) into {folder}"
+            if written
+            else "Every frame is already rendered"
+        )
+        return written

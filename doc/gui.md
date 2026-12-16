@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Render pending frames in the presentation plan dock writes `frame_00000.png`, `frame_00001.png` and so on for the frames the folder's manifest has not verified. Tracks may drive `zoom` (multiplies the fitted view), `azimuth` and `elevation` (degrees of orbit from it); any other track name is refused before anything is drawn, and so is a non-positive zoom. A frame is recorded after its file is written, so re-running after an interruption renders only what is missing.
+
 The Signals tab of the Analysis dock can also add derived histories: a centred moving average of the chosen width (odd; edges are held) or a linear detrend. Each becomes a new curve labelled with its source and operation, so it is plotted next to the raw one; a history with fewer samples than the width, or a repeated operation, is refused.
 
 The material curve dock also takes temperature tables, one property per line (`YOUNG_MODULUS 20:200e9 600:100e9`). They are stored on the material and interpolated linearly by temperature (end values hold), as the problem's materials already do; each table needs two or more points with strictly increasing temperatures.

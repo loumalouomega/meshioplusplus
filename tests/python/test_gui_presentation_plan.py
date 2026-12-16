@@ -58,3 +58,69 @@ def test_dock_plans_and_resumes(qtbot, tmp_path):
     dock.folder.setText("")
     dock.plan()
     assert dock.save() is None and "output folder" in dock.status.text()
+
+
+def _session():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "m")
+    return s
+
+
+def test_render_plan_is_resumable(tmp_path):
+    from meshioplusplus_gui import presentation_render as pr
+
+    tracks = px.parse_tracks("zoom\n0 1\n1 2\n\nazimuth\n0 0\n1 90")
+    plan = pt.plan_frames(tracks, px.output_times(0, 1, 2))
+    folder = str(tmp_path)
+    seen = []
+    written = pr.render_plan(
+        _session(), plan[:2], folder, (48, 32), lambda i, n: seen.append((i, n))
+    )
+    assert written == ["frame_00000.png", "frame_00001.png"] and seen == [
+        (0, 2),
+        (1, 2),
+    ]
+    assert (tmp_path / "frame_00001.png").read_bytes()[:4] == b"\x89PNG"
+    # resume: only the third frame is still missing
+    assert pr.render_plan(_session(), plan, folder, (48, 32)) == ["frame_00002.png"]
+    assert pr.render_plan(_session(), plan, folder, (48, 32)) == []
+
+
+def test_render_plan_rejects_unknown_property_and_bad_zoom(tmp_path):
+    from meshioplusplus_gui import presentation_render as pr
+
+    plan = pt.plan_frames(px.parse_tracks("opacity\n0 1\n1 0"), [0.0, 1.0])
+    with pytest.raises(ValueError, match="cannot drive opacity"):
+        pr.render_plan(_session(), plan, str(tmp_path), (32, 24))
+    plan = pt.plan_frames(px.parse_tracks("zoom\n0 -1\n1 1"), [0.0])
+    with pytest.raises(ValueError, match="zoom must be positive"):
+        pr.render_plan(_session(), plan, str(tmp_path), (32, 24))
+
+
+def test_dock_renders_and_resumes(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.presentation_plan_dock import PresentationPlanDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = PresentationPlanDock(win)
+    assert dock.render() is None and "Plan the frames" in dock.status.text()
+    dock.end.setValue(0.5)
+    dock.fps.setValue(2)
+    dock.plan()
+    assert dock.render() is None and "output folder" in dock.status.text()
+    dock.folder.setText(str(tmp_path))
+    dock.width_box.setValue(32)
+    dock.height_box.setValue(24)
+    assert len(dock.render()) == 2 and "Rendered 2 frame(s)" in dock.status.text()
+    assert dock.render() == [] and "already rendered" in dock.status.text()
+    dock.tracks.setPlainText("opacity\n0 1\n1 0")
+    dock.plan()
+    assert dock.render() is None and "Cannot render" in dock.status.text()
