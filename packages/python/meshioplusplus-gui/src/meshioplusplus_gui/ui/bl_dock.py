@@ -102,6 +102,17 @@ class BoundaryLayerDock(QDockWidget):
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
         layout.addWidget(self.roles_button)
+        self.paint_name = QLineEdit()
+        self.paint_name.setAccessibleName("Painted patch name")
+        self.paint_name.setPlaceholderText("name for the selected facets, e.g. Painted")
+        form.addRow("Selected facets as", self.paint_name)
+        self.paint_role = QComboBox()
+        self.paint_role.addItems(("wall", "exclude", "symmetry"))
+        self.paint_role.setAccessibleName("Painted patch role")
+        form.addRow("Role of those facets", self.paint_role)
+        self.paint_button = QPushButton("Give the selected facets this role")
+        self.paint_button.clicked.connect(self.paint)
+        layout.addWidget(self.paint_button)
         self.explain_button = QPushButton(
             "Explain how the wall patches meet their neighbours"
         )
@@ -234,6 +245,51 @@ class BoundaryLayerDock(QDockWidget):
             )
         )
         return res
+
+    def paint(self):
+        """Turn the working selection (made with the window, lasso or brush
+        pick) into a named patch and give it the chosen role, added to the
+        roles already assigned. Only surface facets can take a role."""
+        name = self.paint_name.text().strip()
+        if not name:
+            self.status.setText("Name the patch first")
+            return None
+        session = self.window.session
+        doc = session._require(None)
+        chosen = session.working_selection()
+        if not chosen:
+            self.status.setText("Select some facets first")
+            return None
+        surface, offset = set(), 0
+        for block in doc.mesh.cells:
+            if block.dim == 2:
+                surface.update(range(offset, offset + len(block)))
+            offset += len(block)
+        off = [c for c in chosen if c not in surface]
+        if off:
+            self.status.setText(
+                f"{len(off)} selected cell(s) are not surface facets (first: {off[0]})"
+            )
+            return None
+        try:
+            session.promote_selection(name)
+            session.promote_selection_to_region(name)
+            roles = {
+                n: r["role"]
+                for n, r in getattr(self, "layer_roles", {}).get("regions", {}).items()
+            }
+            roles[name] = self.paint_role.currentText()
+            from ..boundary_layers import assign_roles
+
+            self.layer_roles = assign_roles(session._require(None).mesh, roles)
+        except (KeyError, ValueError) as exc:
+            self.status.setText(f"Cannot paint: {exc}")
+            return None
+        self.roles.setText(", ".join(f"{n}={r}" for n, r in roles.items()))
+        self.status.setText(
+            f"{len(chosen)} facet(s) are now {name}: {self.paint_role.currentText()}"
+        )
+        return self.layer_roles
 
     def explain(self):
         """What happens to the layers where each wall meets another patch with

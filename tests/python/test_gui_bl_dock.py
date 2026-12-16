@@ -490,3 +490,30 @@ def test_dock_explains_the_patch_joins(qtbot):
     dock.roles.setText("Floor=wall, Floor2=wall")
     dock.assign_roles()
     assert "continue across" in dock.explain()[0]["text"]
+
+
+def test_dock_paints_selected_facets_with_a_role(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_patches(), "m")
+    dock = BoundaryLayerDock(win)
+    assert dock.paint() is None and "Name the patch" in dock.status.text()
+    dock.paint_name.setText("Painted")
+    assert dock.paint() is None and "Select some facets" in dock.status.text()
+    win.session.select_cells([4, 5])  # the side wall
+    dock.paint_role.setCurrentText("wall")
+    res = dock.paint()
+    assert res["regions"]["Painted"] == dict(role="wall", facets=2)
+    assert dock.roles.text() == "Painted=wall"
+    win.session.select_cells([6])
+    dock.paint_name.setText("Open")
+    dock.paint_role.setCurrentText("exclude")
+    res = dock.paint()
+    assert set(res["regions"]) == {"Painted", "Open"} and res["blocked"] == [6]
+    # the painted patches take part in the neighbour explanation
+    assert any("step in thickness" in r["text"] for r in dock.explain())
