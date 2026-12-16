@@ -81,6 +81,9 @@ class AnalysisDock(QDockWidget):
         self.align_button = QPushButton("Add reference aligned in time")
         self.align_button.clicked.connect(self.align)
         layout.addWidget(self.align_button)
+        self.band_button = QPushButton("Add uncertainty band of selected history")
+        self.band_button.clicked.connect(self.add_band)
+        layout.addWidget(self.band_button)
         self.sync_button = QPushButton("Synchronise all other histories to selected")
         self.sync_button.clicked.connect(self.synchronise)
         layout.addWidget(self.sync_button)
@@ -160,6 +163,37 @@ class AnalysisDock(QDockWidget):
         self.window.session._emit("probe", doc.name)
         self.signal_out.setText(f"Added {label}: {b['label']} lagged by {shift:g}")
         return curve
+
+    def add_band(self):
+        """Add the selected history minus and plus the uncertainty as two
+        plotted histories."""
+        try:
+            doc = self.window.session._require(None)
+            a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
+            sigma = self.sigma.value()
+            if sigma <= 0:
+                raise ValueError("set a reference uncertainty above 0")
+            lo, hi = signal_analysis.uncertainty_band(a["values"], sigma)
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.signal_out.setText(
+                f"Cannot add band: {exc or 'choose a plotted history'}"
+            )
+            return []
+        added = []
+        for sign, values in (("-", lo), ("+", hi)):
+            label = f"{a['label']} {sign}{sigma:g}"
+            if any(c.get("label") == label for c in doc.histories):
+                continue
+            curve = dict(a, label=label, values=[float(x) for x in values])
+            curve.pop("observed", None)
+            doc.histories.append(curve)
+            added.append(label)
+        if added:
+            self.window.session._emit("probe", doc.name)
+        self.signal_out.setText(
+            "Added " + ", ".join(added) if added else "Band already added"
+        )
+        return added
 
     def synchronise(self):
         """Add a time-shifted copy of every other history, aligned to the

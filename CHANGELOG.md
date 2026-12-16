@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Analysis dock's Signals tab adds an uncertainty band (history minus and plus the uncertainty) as two plotted histories (roadmap 21.31).
 - GUI: the Solver log dock shows a per-case status table (failed, suspect, clean) from the parsed log (roadmap 21.24).
 - GUI: the Analysis dock's Signals tab can synchronise every other history to the selected one, adding shifted copies and leaving the originals untouched (roadmap 21.31).
 - GUI: `signal_analysis.synchronise` aligns several observations to a reference over a chosen window, keeping the original clock (roadmap 21.31).

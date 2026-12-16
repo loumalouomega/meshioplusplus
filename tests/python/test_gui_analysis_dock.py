@@ -172,3 +172,30 @@ def test_synchronise_all(qtbot):
     assert len(added) == 1 and "synchronised by -5" in added[0]
     assert len(doc.histories) == 3
     assert dock.synchronise() == [] and doc.histories[1]["times"] == t
+
+
+def test_uncertainty_band_histories(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.add_band() == [] and "Cannot add band" in dock.signal_out.text()
+    doc = win.session.add(
+        mio.Mesh(np.zeros((2, 3)), [("line", np.array([[0, 1]]))]), "m"
+    )
+    doc.histories.append(dict(label="obs", times=[0.0, 1.0], values=[1.0, 2.0]))
+    dock.refresh()
+    dock.curve.setCurrentText("obs")
+    assert dock.add_band() == [] and "above 0" in dock.signal_out.text()
+    dock.sigma.setValue(0.5)
+    assert dock.add_band() == ["obs -0.5", "obs +0.5"]
+    assert doc.histories[1]["values"] == [0.5, 1.5]
+    assert doc.histories[2]["values"] == [1.5, 2.5]
+    assert dock.add_band() == []
