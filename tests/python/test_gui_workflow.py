@@ -253,7 +253,7 @@ def test_output_type_is_checked_after_the_last_step():
 
 
 def test_intermediate_results_can_be_typed():
-    flow = wf.Workflow.from_log(["pass", "pass"])
+    flow = wf.Workflow.from_log(["pass", "x = 1"])
     flow.steps[0].result_type = "volume"
     rep = wf.run(flow, [_box(2)], Session, _load)
     assert rep[list(rep)[0]]["status"] == "ok" and rep[list(rep)[0]]["ran"] == 2
