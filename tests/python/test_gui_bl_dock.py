@@ -349,3 +349,26 @@ def test_achieved_y_plus_inverts_the_first_height():
     assert bl.achieved_y_plus(h, 10.0, 1.0, 1.5e-5) == pytest.approx(30.0)
     arr = bl.achieved_y_plus([h, 2 * h], 10.0, 1.0, 1.5e-5)
     assert arr.tolist() == pytest.approx([30.0, 60.0])
+
+
+def test_dock_attaches_the_wall_y_plus(qtbot):
+    import numpy as np
+
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_layered_wall((0.1, 0.1, 0.2, 0.2)), "w")
+    dock = BoundaryLayerDock(win)
+    assert dock.attach_y_plus() is None and "Name the wall" in dock.status.text()
+    dock.wall.setText("Wall")
+    values = dock.attach_y_plus()
+    field = win.session.documents["w"].mesh.point_data["first_layer_y_plus"]
+    assert np.allclose(field, values, equal_nan=True) and np.nanmax(field) > 0
+    win.session.undo()
+    assert "first_layer_y_plus" not in win.session.documents["w"].mesh.point_data
+    dock.wall.setText("Nope")
+    assert dock.attach_y_plus() is None and "Cannot colour" in dock.status.text()

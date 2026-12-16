@@ -91,6 +91,8 @@ class BoundaryLayerDock(QDockWidget):
         form.addRow("Layer roles", self.roles)
         self.roles_button = QPushButton("Assign the layer roles")
         self.roles_button.clicked.connect(self.assign_roles)
+        self.yplus_button = QPushButton("Colour the walls by the y+ of the first layer")
+        self.yplus_button.clicked.connect(self.attach_y_plus)
         self.measure_button = QPushButton("Measure the first layer on these walls")
         self.measure_button.clicked.connect(self.measure)
         self.solve_button = QPushButton("Solve the stack")
@@ -101,6 +103,7 @@ class BoundaryLayerDock(QDockWidget):
         layout.addWidget(self.solve_button)
         layout.addWidget(self.roles_button)
         layout.addWidget(self.measure_button)
+        layout.addWidget(self.yplus_button)
         layout.addWidget(self.compare_button)
         layout.addWidget(self.rays_button)
         layout.addWidget(self.normals_button)
@@ -226,6 +229,46 @@ class BoundaryLayerDock(QDockWidget):
             )
         )
         return res
+
+    def attach_y_plus(self):
+        """Store the y+ of each wall node's first layer as the point field
+        ``first_layer_y_plus`` (NaN off the walls) so the viewport can colour
+        it; one undoable edit."""
+        import copy
+
+        import numpy as np
+
+        from ..boundary_layers import measure_first_height
+
+        names = [w.strip() for w in self.wall.text().split(",") if w.strip()]
+        if not names:
+            self.status.setText("Name the wall region(s) first")
+            return None
+        try:
+            session = self.window.session
+            doc = session._require(None)
+            res = measure_first_height(doc.mesh, names)
+            values = np.full(len(doc.mesh.points), np.nan)
+            for row in res.values():
+                for node, h in row["heights"].items():
+                    values[node] = bl_design.achieved_y_plus(
+                        h,
+                        self.fields["velocity"].value(),
+                        self.fields["length"].value(),
+                        self.fields["nu"].value(),
+                    )
+            if np.isnan(values).all():
+                raise ValueError("no layer grew on these walls")
+            out = copy.deepcopy(doc.mesh)
+            out.point_data["first_layer_y_plus"] = values
+            session._replace(doc, out, label="wall y+")
+        except Exception as exc:
+            self.status.setText(f"Cannot colour by y+: {exc}")
+            return None
+        self.status.setText(
+            "Added the point field first_layer_y_plus; colour the viewport by it"
+        )
+        return values
 
     def measure(self):
         """After generation, measure the achieved first-layer height on the
