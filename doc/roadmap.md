@@ -1509,7 +1509,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.1 Workspace profiles and command discovery **M** {#gui-workspace-profiles-and-command-discovery}
 
-- **State today.** `ui/ribbon.py` — The ribbon shares actions with command search. A person alternating between geometry cleanup and results review needs different tools and panel space in each task.
+- **State today.** `ui/ribbon.py` — The ribbon shares actions with command search. A person alternating between geometry cleanup and results review needs different tools and panel space in each task. `workspace.py` already holds action-ID profiles, quick access, context-aware shortcut conflicts and import previews; the remaining work is the Qt layout capture, presets, shortcut editor and unavailable-command search results.
 - **Steps.**
   - **21.1.1** Let users save a workspace with visible groups, dock positions, splitter ratios, viewport layout and active tab. Ship compact, CAD, meshing and results presets.
   - **21.1.2** Add a quick access strip with pin, reorder and reset. Store action identifiers so translated labels and renamed files do not break a preset.
@@ -1871,7 +1871,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.34 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
 
-- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations.
+- **State today.** `ui/presentation_dock.py` — Camera interpolation, frame export and saved scenes exist. Compose a presentation that coordinates view, result time and annotations. `presentation_tracks.py` already provides tracks, hold/linear/ease interpolation, event snapping and a checksummed resumable frame manifest; the dock, callouts and fixed-size rendering remain.
 - **Steps.**
   - **21.34.1** Arrange camera, result time, clipping plane, deformation scale and annotation visibility on separate tracks. Snap keyframes to simulation events.
   - **21.34.2** Offer hold, linear and eased interpolation for display properties. Label physical time explicitly and keep solver samples discrete unless an interpolation method is selected.
@@ -1893,7 +1893,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.36 Reusable workflows and guided automation **L** {#gui-reusable-workflows-and-guided-automation}
 
-- **State today.** `ui/pipeline_graph_dock.py` — The command log, operation queue and pipeline graph capture individual steps. Turn a recorded session into a parameterised workflow that another analyst can inspect.
+- **State today.** `ui/pipeline_graph_dock.py` — The command log, operation queue and pipeline graph capture individual steps. Turn a recorded session into a parameterised workflow that another analyst can inspect. `workflow_cache.py` already caches deterministic steps and explains invalidation; promotion of recorded commands, branching and headless export remain.
 - **Steps.**
   - **21.36.1** Promote selected commands into typed inputs, intermediate results and outputs. Replace hard-coded document names with explicit source roles.
   - **21.36.2** Provide a dependency preview, input validation and dry-run estimates. Mark commands that require an interactive pick and allow binding a saved selection instead.

@@ -305,6 +305,10 @@ out = session.history_events(Limit(upper=75, hysteresis=2, min_duration=0.5), ru
 
 The calculations live in `meshioplusplus_gui.events`, which needs neither Qt nor VTK. The event strips under the timeline and the §20.8 hand-off are still to come ([roadmap 21.33](./roadmap.md#gui-transient-events-and-acceptance-limits)).
 
+### Workspace, presentation and workflow building blocks
+
+Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36](./roadmap.md#native-gui). `workspace` stores a layout and quick access strip by action identifier and finds shortcut conflicts by focus context: a global key overlaps every context, while sketch capture and the viewport do not overlap each other. It previews an import by listing unavailable actions and always keeps a recovery command reachable. `presentation_tracks` interpolates display properties with hold, linear or eased keys, snaps keys to simulation events and keeps solver samples discrete unless interpolation is requested. Its frame manifest records a checksum per frame, so an interrupted export renders only missing or changed frames. `workflow_cache` reruns a step only when its inputs, parameters or provider change, and reports why.
+
 ### Measure reference geometry
 
 Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.
