@@ -1620,6 +1620,41 @@ class Scene:
         matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
         return project(_cell_centroids(doc.mesh), matrix, width, height)
 
+    def cell_screen_bounds(self, document: Optional[str] = None, size=None):
+        """Screen bounding box ``(x0, y0, x1, y1)`` of every cell, from its
+        nodes; ``nan`` rows for cells with a node behind the eye or ragged
+        cells."""
+        from .selection_ops import project
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        nodes = project(doc.mesh.points, matrix, width, height)
+        out = []
+        for block in doc.mesh.cells:
+            data = np.asarray(block.data)
+            if data.ndim != 2:
+                out.append(np.full((len(block), 4), np.nan))
+                continue
+            xy = nodes[data]
+            out.append(
+                np.column_stack(
+                    [
+                        xy[..., 0].min(1),
+                        xy[..., 1].min(1),
+                        xy[..., 0].max(1),
+                        xy[..., 1].max(1),
+                    ]
+                )
+            )
+        return np.vstack(out) if out else np.empty((0, 4))
+
     def highlight_cells(
         self,
         cell_indices,

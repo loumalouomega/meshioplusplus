@@ -65,7 +65,10 @@ from .ribbon import Ribbon
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
-PICK_MODES = ("off", "faces", "edges", "query")
+PICK_MODES = ("off", "faces", "edges", "query", "window", "brush")
+
+#: Pixel radius of the brush pick mode.
+BRUSH_RADIUS = 20
 
 #: Minutes between autosaves of an open project folder (0 turns them off).
 AUTOSAVE_MINUTES = 5
@@ -180,6 +183,7 @@ class MainWindow(QMainWindow):
         # Observing the press overrides the style's own handler: _on_left_press
         # rotates (the default) unless a pick mode is on.
         self.style.AddObserver("LeftButtonPressEvent", self._on_left_press)
+        self.style.AddObserver("LeftButtonReleaseEvent", self._on_left_release)
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
         self._probe_start = None
@@ -709,6 +713,11 @@ class MainWindow(QMainWindow):
                 {
                     "off": "click rotates the view",
                     "query": "click reads the cell and point under the cursor",
+                    "window": (
+                        "drag left to right to select cells inside, right to left "
+                        "for cells touched; shift adds"
+                    ),
+                    "brush": "click selects cells within a radius; shift adds",
                 }.get(mode, "click selects; shift-click adds, ctrl-click removes")
             )
             act.triggered.connect(lambda _=False, m=mode: self.set_pick_mode(m))
@@ -1515,6 +1524,14 @@ class MainWindow(QMainWindow):
             return
         interactor = self.vtk_widget
         x, y = interactor.GetEventPosition()
+        if self.pick_mode == "window":
+            self._window_start = (x, y)
+            return
+        if self.pick_mode == "brush":
+            self.pick_region(
+                "brush", (x, y, BRUSH_RADIUS), add=bool(interactor.GetShiftKey())
+            )
+            return
         if self.pick_mode == "query":
             self.query_at(x, y)
             return
@@ -1522,6 +1539,31 @@ class MainWindow(QMainWindow):
         if interactor.GetControlKey():
             mode = "remove"
         self.pick_at(x, y, mode)
+
+    def _on_left_release(self, obj, event):
+        start = getattr(self, "_window_start", None)
+        if self.pick_mode != "window" or start is None:
+            self.style.OnLeftButtonUp()
+            return
+        self._window_start = None
+        x, y = self.vtk_widget.GetEventPosition()
+        if abs(x - start[0]) < 3 and abs(y - start[1]) < 3:
+            return
+        self.pick_region(
+            "rect",
+            (start[0], start[1], x, y),
+            crossing=x < start[0],
+            add=bool(self.vtk_widget.GetShiftKey()),
+        )
+
+    def pick_region(self, shape, geometry, *, crossing=False, add=False):
+        """Select cells by screen region through the Selection Sets dock."""
+        n = self.selection_dock.pick_in_view(
+            shape, geometry, crossing=crossing, add=add
+        )
+        self.statusBar().showMessage(f"{n} cell(s) in the working selection", 3000)
+        self._render()
+        return n
 
     def pick_at(self, x, y, mode: str = "replace"):
         """Pick at display ``(x, y)`` in the current pick mode; returns the hit."""
@@ -2357,7 +2399,7 @@ class MainWindow(QMainWindow):
     def edit_shortcuts(self, show: bool = True):
         """Open the shortcut editor; applied changes persist with the
         workspace preferences, keyed by command identifier."""
-        from .i18n import load_workspace_prefs, save_workspace_prefs
+        from .i18n import load_workspace_prefs
         from .shortcut_editor import ShortcutEditor
 
         prefs = load_workspace_prefs()

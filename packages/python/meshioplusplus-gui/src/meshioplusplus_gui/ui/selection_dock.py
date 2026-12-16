@@ -370,7 +370,11 @@ class SelectionSetsDock(QDockWidget):
         finite = np.flatnonzero(np.isfinite(pos).all(axis=1))
         p = pos[finite]
         if shape == "rect":
-            hit = ops.window_select(p, geometry, crossing=crossing)
+            try:
+                boxes = self.scene.cell_screen_bounds(size=size)[finite]
+            except ValueError:
+                boxes = None
+            hit = ops.window_select(p, geometry, crossing=crossing, bounds=boxes)
         elif shape == "lasso":
             hit = ops.lasso_select(p, geometry)
         elif shape == "brush":
