@@ -104,3 +104,19 @@ def test_dock_runs_the_kit_and_the_cancellation_check(qtbot):
         "5 of 6" in dock.status.text() and "commands are callable" in dock.status.text()
     )
     assert dock.check_cancellation() is True and "Passed" in dock.status.text()
+
+
+def test_dock_runs_the_migration_and_event_checks(qtbot):
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = ExtensionDock(win)
+    win.extensions.register(DesktopExtension("alpha", "1"))
+    win.extensions.stored_settings["alpha"] = {"level": 2, "tags": ["a"]}
+    dock.refresh()
+    assert dock.check_migration() is True and "Passed" in dock.status.text()
+    dock.table.selectRow(0)
+    assert dock.check_migration() is True
+    assert dock.check_events() is True and "event(s)" in dock.status.text()

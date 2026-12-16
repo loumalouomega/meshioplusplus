@@ -67,6 +67,14 @@ class ExtensionDock(QDockWidget):
         )
         self.cancel_button.clicked.connect(self.check_cancellation)
         layout.addWidget(self.cancel_button)
+        self.migration_button = QPushButton(
+            "Check the stored settings survive a migration"
+        )
+        self.migration_button.clicked.connect(self.check_migration)
+        layout.addWidget(self.migration_button)
+        self.events_button = QPushButton("Check the session events reach a listener")
+        self.events_button.clicked.connect(self.check_events)
+        layout.addWidget(self.events_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -199,5 +207,22 @@ class ExtensionDock(QDockWidget):
 
     def check_cancellation(self):
         ok, detail = extension_check.cancellation_check()
+        self.status.setText(("Passed: " if ok else "Failed: ") + detail)
+        return ok
+
+    def check_migration(self):
+        """Run the settings stored for the selected extension (or a sample
+        when none is selected) through a manifest migration."""
+        rows = self.table.selectionModel().selectedRows()
+        name = self.table.item(rows[0].row(), 0).text() if rows else None
+        settings = self.registry.stored_settings.get(name) if name else None
+        ok, detail = extension_check.migration_check(settings or None)
+        self.status.setText(("Passed: " if ok else "Failed: ") + detail)
+        return ok
+
+    def check_events(self):
+        """Confirm the session reports added, changed and removed, in order,
+        to a listener (the check every extension listener is held to)."""
+        ok, detail = extension_check.events_check(lambda event, name: None)
         self.status.setText(("Passed: " if ok else "Failed: ") + detail)
         return ok
