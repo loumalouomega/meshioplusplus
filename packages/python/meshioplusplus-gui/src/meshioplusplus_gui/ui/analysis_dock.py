@@ -365,6 +365,16 @@ class AnalysisDock(QDockWidget):
         layout.addWidget(self.estimate_button)
         self.memory_out = _label()
         layout.addWidget(self.memory_out)
+        self.proxy_cells = QSpinBox()
+        self.proxy_cells.setRange(1, 100_000_000)
+        self.proxy_cells.setValue(500)
+        self.proxy_cells.setAccessibleName("Proxy cells")
+        form.addRow("Cells in the interaction proxy", self.proxy_cells)
+        self.badge_button = QPushButton("Resolution of the active document")
+        self.badge_button.clicked.connect(self.resolution)
+        layout.addWidget(self.badge_button)
+        self.badge_out = _label()
+        layout.addWidget(self.badge_out)
 
     def estimate(self):
         e = large_models.estimate_bytes(
@@ -379,6 +389,24 @@ class AnalysisDock(QDockWidget):
             f"fields {mib['fields']:.1f} MiB, GPU {mib['gpu']:.1f} MiB. Total {mib['total']:.1f} MiB"
         )
         return e
+
+    def resolution(self):
+        """Badge for the active document and the decimated proxy it would use
+        when it has more cells than the proxy allows."""
+        from .. import reliability
+
+        try:
+            doc = self.window.session._require(None)
+            n = sum(len(b.data) for b in doc.mesh.cells)
+            proxy = reliability.build_decimated_proxy(
+                doc.mesh, self.proxy_cells.value()
+            )
+            shown = sum(len(b.data) for b in proxy.proxy_mesh.cells)
+            text = large_models.resolution_badge(n, shown, len(doc.mesh.points))
+        except Exception as exc:
+            text = f"Cannot assess resolution: {exc}"
+        self.badge_out.setText(text)
+        return text
 
     # -- size field ------------------------------------------------------
     def _size_tab(self):

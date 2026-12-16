@@ -86,3 +86,26 @@ def pick_full_resolution(proxy_ids, picked):
     """Source IDs behind a decimated proxy cell, so exact answers use the
     original data. ``proxy_ids`` maps proxy index -> original ID."""
     return int(proxy_ids[picked])
+
+
+def resolution_badge(n_cells, shown_cells, n_points=0, nodes_per_cell=4):
+    """Text saying how much of a model a view draws and what that costs.
+
+    ``shown_cells`` is the number of cells in the displayed (possibly
+    decimated) mesh; the badge states the stride, the share shown and the
+    approximate geometry bytes of both, so the cost of the active resolution
+    is visible."""
+    if n_cells < 0 or shown_cells < 0 or shown_cells > max(n_cells, 0):
+        raise ValueError("shown cells must lie between 0 and the model's cells")
+    if n_cells == 0:
+        return "Empty model"
+    full = estimate_bytes(n_points, n_cells, nodes_per_cell)["total"] // 2
+    shown = estimate_bytes(n_points, shown_cells, nodes_per_cell)["total"] // 2
+    if shown_cells == n_cells:
+        return f"Full resolution: {n_cells} cells ({full / 2**20:.1f} MiB)"
+    stride = -(-n_cells // max(shown_cells, 1))
+    return (
+        f"Decimated: {shown_cells} of {n_cells} cells (1 in {stride}, "
+        f"{100 * shown_cells / n_cells:.1f}%), {shown / 2**20:.1f} of "
+        f"{full / 2**20:.1f} MiB; picks resolve to the original cells"
+    )

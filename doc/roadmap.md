@@ -1882,7 +1882,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.35 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 
-- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable. `large_models.py` already provides memory estimates, a budgeted cache with eviction reasons and stale-read handling; the resolution badge, progressive refinement and benchmark panel remain. The Analysis dock's Memory tab already shows the pre-open estimate.
+- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable. `large_models.py` already provides memory estimates, a budgeted cache with eviction reasons and stale-read handling; the Memory tab's resolution badge states how many cells the decimated proxy draws, the stride and the memory of both; progressive refinement and the benchmark panel remain. The Analysis dock's Memory tab already shows the pre-open estimate.
 - **Steps.**
   - **21.35.1** Show a pre-open estimate for geometry, connectivity, fields, GPU copies and transient caches. Let users request a subset of blocks, fields and time steps where the reader supports it.
   - **21.35.2** Display coarse geometry first with a persistent resolution badge. Refine visible blocks after camera motion and retain source IDs for precise picking.

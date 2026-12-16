@@ -212,3 +212,31 @@ def test_band_curves_are_shaded(qtbot):
     assert len(ax.collections) == 1
     PlotDock._shade_bands(ax := Figure().subplots(), [lo])
     assert len(ax.collections) == 0
+
+
+def test_resolution_badge(qtbot):
+    from meshioplusplus_gui import large_models
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    assert "Full resolution" in large_models.resolution_badge(10, 10, 20)
+    assert "1 in 4" in large_models.resolution_badge(1000, 250, 500)
+    assert large_models.resolution_badge(0, 0) == "Empty model"
+    with pytest.raises(ValueError):
+        large_models.resolution_badge(10, 11)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert "Cannot assess" in dock.resolution()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    tris = np.array([[0, 1, 2]] * 40)
+    win.session.add(mio.Mesh(pts, [("triangle", tris)]), "m")
+    dock.proxy_cells.setValue(10)
+    text = dock.resolution()
+    assert "Decimated: 10 of 40" in text
+    dock.proxy_cells.setValue(100)
+    assert "Full resolution" in dock.resolution()
