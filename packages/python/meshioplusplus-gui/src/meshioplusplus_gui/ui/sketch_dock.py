@@ -49,7 +49,13 @@ class SketchDock(QDockWidget):
         self.solve_button.clicked.connect(self.solve)
         self.create_button = QPushButton("Create outline document")
         self.create_button.clicked.connect(self.create)
+        self.preview_button = QPushButton("Preview in viewport")
+        self.preview_button.clicked.connect(self.preview)
+        self.clear_button = QPushButton("Clear preview")
+        self.clear_button.clicked.connect(self.clear_preview)
         layout.addWidget(self.solve_button)
+        layout.addWidget(self.preview_button)
+        layout.addWidget(self.clear_button)
         layout.addWidget(self.create_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -86,6 +92,39 @@ class SketchDock(QDockWidget):
             text += f"; conflicting constraint line(s): {[b + 1 for b in bad]}"
         self.status.setText(text)
         return report
+
+    def _geometry(self):
+        n = [float(p) for p in self.normal.text().replace(",", " ").split()]
+        u = [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0]
+        plane = Plane([0, 0, 0], u, n)
+        arcs = sketch_script.parse_arcs(
+            self.arcs.toPlainText(), len(self.sketch.points)
+        )
+        return sketch_script.to_geometry(self.sketch.points, arcs, plane)
+
+    def preview(self):
+        """Draw the solved outline over the model without creating a
+        document."""
+        scene = getattr(self.window, "scene", None)
+        if self.sketch is None:
+            self.status.setText("Solve a valid sketch first")
+            return None
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        try:
+            pts, cells = self._geometry()
+            count = scene.show_overlay_lines(pts, cells)
+        except (ValueError, IndexError) as exc:
+            self.status.setText(f"Cannot preview: {exc}")
+            return None
+        self.status.setText(f"Previewing {count} segment(s)")
+        return count
+
+    def clear_preview(self):
+        scene = getattr(self.window, "scene", None)
+        if scene is not None:
+            scene.show_overlay_lines(None)
 
     def create(self):
         if self.sketch is None:

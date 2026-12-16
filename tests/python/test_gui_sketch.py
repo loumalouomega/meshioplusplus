@@ -104,3 +104,30 @@ def test_dock_creates_arcs(qtbot):
     dock.arcs.setPlainText("arc 0 1 2")
     doc = dock.create()
     assert len(doc.mesh.points) == 3 + 17 and len(doc.mesh.cells[0].data) == 3 + 16
+
+
+def test_preview_in_the_viewport(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.sketch_dock import SketchDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SketchDock(win)
+    assert dock.preview() is None and "Solve" in dock.status.text()
+    dock.solve()
+    assert dock.preview() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.preview() == 4
+    assert len(win.scene._overlay_actors) == 1
+    dock.clear_preview()
+    assert win.scene._overlay_actors == []
+    import numpy as np
+    import pytest
+
+    with pytest.raises(ValueError):
+        win.scene.show_overlay_lines(np.zeros((2, 2)), [[0, 1]])
+    with pytest.raises(ValueError):
+        win.scene.show_overlay_lines(np.zeros((2, 3)), [[0, 5]])

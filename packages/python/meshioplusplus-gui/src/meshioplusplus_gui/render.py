@@ -373,6 +373,7 @@ class Scene:
         self._grid_actor: Optional[vtkActor] = None
         self._bc_actors: list[vtkActor] = []
         self._vector_actors: list[vtkActor] = []
+        self._overlay_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
         #: Colour ranges shared between panes (split view's *Link range*):
@@ -1418,6 +1419,46 @@ class Scene:
         self.renderer.AddActor(actor)
         self._vector_actors.append(actor)
         return len(centres)
+
+    def show_overlay_lines(self, points=None, cells=None, color=(0.1, 0.8, 0.9)):
+        """Draw line segments over the model (a sketch preview) without
+        adding a document; ``points=None`` clears them. ``cells`` holds
+        pairs of point indices. Returns the number of segments drawn."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+
+        for actor in self._overlay_actors:
+            self.renderer.RemoveActor(actor)
+        self._overlay_actors.clear()
+        if points is None:
+            return 0
+        pts = np.asarray(points, float)
+        segs = np.asarray(cells, int).reshape(-1, 2)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError("overlay points must be 3-D")
+        if len(segs) and (segs.min() < 0 or segs.max() >= len(pts)):
+            raise ValueError("overlay segment refers to a missing point")
+        vtk_pts, lines = vtkPoints(), vtkCellArray()
+        for q in pts:
+            vtk_pts.InsertNextPoint(*map(float, q))
+        for a, c in segs:
+            lines.InsertNextCell(2)
+            lines.InsertCellPoint(int(a))
+            lines.InsertCellPoint(int(c))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.SetLines(lines)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(*color)
+        actor.GetProperty().SetLineWidth(3)
+        self.renderer.AddActor(actor)
+        self._overlay_actors.append(actor)
+        return len(segs)
 
     def set_bc_glyphs_visible(self, visible: bool) -> None:
         self._bc_glyphs_visible = bool(visible)
