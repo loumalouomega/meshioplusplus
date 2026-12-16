@@ -57,6 +57,16 @@ class ExtensionDock(QDockWidget):
         self.dock_check_button = QPushButton("Open and close every dock three times")
         self.dock_check_button.clicked.connect(self.check_docks)
         layout.addWidget(self.dock_check_button)
+        self.kit_button = QPushButton(
+            "Run the compatibility kit on the selected extension"
+        )
+        self.kit_button.clicked.connect(self.run_kit)
+        layout.addWidget(self.kit_button)
+        self.cancel_button = QPushButton(
+            "Check that cancelling a background load holds"
+        )
+        self.cancel_button.clicked.connect(self.check_cancellation)
+        layout.addWidget(self.cancel_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -169,3 +179,25 @@ class ExtensionDock(QDockWidget):
             + ("failed: " + "; ".join(bad) if bad else "all open and close cleanly")
         )
         return rows
+
+    def run_kit(self):
+        """Run the compatibility kit on a fresh copy of the selected
+        extension's descriptor (nothing it contributes is executed)."""
+        import copy
+
+        name = self.selected()
+        if name is None:
+            return None
+        ext = self.registry.extensions[name]
+        rows = extension_check.compatibility_kit(lambda: copy.copy(ext))
+        bad = [f"{n}: {d}" for n, ok, d in rows if not ok]
+        self.status.setText(
+            f"{name}: {len(rows) - len(bad)} of {len(rows)} check(s) passed"
+            + ("; failed: " + "; ".join(bad) if bad else "")
+        )
+        return rows
+
+    def check_cancellation(self):
+        ok, detail = extension_check.cancellation_check()
+        self.status.setText(("Passed: " if ok else "Failed: ") + detail)
+        return ok

@@ -80,3 +80,27 @@ def test_dock_check_runs_over_the_window_docks(qtbot):
         r for r in rows if not r[1]
     ]
     assert "all open and close cleanly" in dock.status.text()
+
+
+def test_dock_runs_the_kit_and_the_cancellation_check(qtbot):
+    from meshioplusplus_gui.ui.extension_dock import ExtensionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = ExtensionDock(win)
+    win.extensions.register(
+        DesktopExtension("alpha", "1", commands={"alpha.go": print})
+    )
+    win.extensions.register(DesktopExtension("odd", "1", commands={"odd.go": 3}))
+    dock.refresh()
+    assert dock.run_kit() is None and "Select" in dock.status.text()
+    dock.table.selectRow(0)
+    rows = dock.run_kit()
+    assert len(rows) == 6 and "6 of 6" in dock.status.text()
+    dock.table.selectRow(1)
+    dock.run_kit()
+    assert (
+        "5 of 6" in dock.status.text() and "commands are callable" in dock.status.text()
+    )
+    assert dock.check_cancellation() is True and "Passed" in dock.status.text()
