@@ -229,6 +229,7 @@ class MainWindow(QMainWindow):
         from .presentation_plan_dock import PresentationPlanDock
         from .probe_dock import ProbeDock
         from .problem_dock import ProblemTreeDock
+        from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
         from .restart_dock import RestartDock
@@ -457,6 +458,9 @@ class MainWindow(QMainWindow):
         self.connector_dock = ConnectorDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.connector_dock)
         self.connector_dock.hide()
+        self.project_recovery_dock = ProjectRecoveryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.project_recovery_dock)
+        self.project_recovery_dock.hide()
 
         self.load_dock = LoadDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.load_dock)
@@ -1097,6 +1101,7 @@ class MainWindow(QMainWindow):
             ("laminate", self.layup_dock),
             ("beam section", self.beam_section_dock),
             ("connectors", self.connector_dock),
+            ("project recovery", self.project_recovery_dock),
             ("linked plots", self.composition_dock),
             ("case readiness", self.capability_dock),
             ("modal", self.modal_dock),

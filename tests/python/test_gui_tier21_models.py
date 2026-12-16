@@ -200,3 +200,60 @@ def test_compare_recovery_lists_what_an_autosave_would_change(tmp_path):
         s.compare_recovery(str(path))
     with pytest.raises(FileNotFoundError):
         s.compare_recovery(str(tmp_path / "missing.mioproj.json"))
+
+
+def test_project_recovery_dock_describes_and_opens(tmp_path):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from meshioplusplus_gui.ui.project_recovery_dock import (
+        ProjectRecoveryDock,
+        describe,
+    )
+
+    QApplication.instance() or QApplication([])
+    text = describe(
+        dict(
+            has_autosave=True,
+            saved_at="a",
+            autosave_at="b",
+            newer=True,
+            added=["x"],
+            removed=[],
+            changed=["y"],
+            unchanged=["z"],
+        )
+    )
+    assert "(newer)" in text and "Only in the autosave: x" in text
+    assert "No autosave" in describe(dict(has_autosave=False, saved_at=None))
+
+    calls = []
+
+    class FakeSession:
+        def compare_recovery(self, path):
+            if not path:
+                raise ValueError("no path")
+            return dict(has_autosave=False, saved_at="t")
+
+        def open_project(self, path, use_autosave=False):
+            calls.append((path, use_autosave))
+            return object()
+
+    class FakeWindow:
+        session = FakeSession()
+
+        def _refresh_panel(self):
+            calls.append("refresh")
+
+    from PySide6.QtWidgets import QMainWindow
+
+    host = QMainWindow()
+    dock = ProjectRecoveryDock(host)
+    dock.window = FakeWindow()
+    assert dock.compare() is None and "Cannot compare" in dock.report.toPlainText()
+    dock.path.setText("p.mioproj.json")
+    assert dock.compare()["saved_at"] == "t"
+    dock.open(True)
+    assert calls == [("p.mioproj.json", True), "refresh"]
