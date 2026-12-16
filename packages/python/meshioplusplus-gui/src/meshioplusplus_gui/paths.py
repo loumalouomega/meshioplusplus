@@ -63,3 +63,70 @@ def moving_probe(path, field, times, speed):
         s = min(speed * t, path.length)
         out.append((float(t), float(s), float(field(path.at(s)[0], t))))
     return out
+
+
+def tangents(points):
+    """Unit tangent at each sample of a polyline (direction of travel).
+
+    A sample inside a segment takes that segment's direction; a vertex shared
+    by two segments takes their normalised average, so a corner is bisected.
+    Zero-length segments are skipped."""
+    p = np.asarray(points, float)
+    d = np.diff(p, axis=0)
+    n = np.linalg.norm(d, axis=1)
+    keep = n > 1e-300
+    if not keep.any():
+        raise ValueError("the path has no length")
+    d = d[keep] / n[keep, None]
+    out = np.empty((len(p), p.shape[1]))
+    prev = np.vstack([d[:1], d])
+    nxt = np.vstack([d, d[-1:]])
+    out[:] = prev + nxt
+    norm = np.linalg.norm(out, axis=1)
+    # A reversal (a U-turn) averages to zero: fall back to the outgoing side.
+    out[norm < 1e-12] = nxt[norm < 1e-12]
+    norm = np.linalg.norm(out, axis=1)
+    return out / norm[:, None]
+
+
+def offset_points(points, offset, normal=None):
+    """The polyline moved by ``offset`` along ``normal`` (default: the in-plane
+    left normal of its first segment, ``z`` crossed with the tangent, or ``x``
+    for a path along ``z``)."""
+    p = np.asarray(points, float)
+    if normal is None:
+        t = tangents(p)[0]
+        z = np.array([0.0, 0.0, 1.0])
+        n = np.cross(z, t) if abs(t @ z) < 0.99 else np.array([1.0, 0.0, 0.0])
+    else:
+        n = np.asarray(normal, float)
+    length = np.linalg.norm(n)
+    if length == 0:
+        raise ValueError("the offset direction is zero")
+    return p + float(offset) * (n / length)
+
+
+def project(vectors, tangent, component="tangent", normal=None):
+    """A vector field's component along a path.
+
+    ``tangent`` is along the direction of travel (positive where the vector
+    points the way the path runs); ``normal`` is the signed component along
+    the given direction (default: ``z`` crossed with the tangent, the left of
+    the travel direction seen from +z); ``magnitude`` is the length."""
+    v = np.asarray(vectors, float)
+    t = np.asarray(tangent, float)
+    if component == "magnitude":
+        return np.linalg.norm(v, axis=1)
+    if component == "tangent":
+        return np.einsum("ij,ij->i", v, t)
+    if component == "normal":
+        if normal is None:
+            z = np.array([0.0, 0.0, 1.0])
+            n = np.cross(z, t)
+            bad = np.linalg.norm(n, axis=1) < 1e-12
+            n[bad] = np.array([1.0, 0.0, 0.0])
+            n = n / np.linalg.norm(n, axis=1)[:, None]
+            return np.einsum("ij,ij->i", v, n)
+        n = np.asarray(normal, float)
+        return v @ (n / np.linalg.norm(n))
+    raise ValueError("component is 'tangent', 'normal' or 'magnitude'")

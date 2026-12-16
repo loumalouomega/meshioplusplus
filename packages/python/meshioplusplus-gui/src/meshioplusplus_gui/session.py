@@ -2844,6 +2844,86 @@ class Session:
             length=path.length,
         )
 
+    def probe_gauges(
+        self,
+        path_points,
+        field: str,
+        offsets,
+        normal=None,
+        samples: int = 50,
+        document: Optional[str] = None,
+    ) -> dict:
+        """An array of virtual gauges: the path repeated at each offset.
+
+        Every offset moves the whole polyline along ``normal`` (default the
+        left of its first segment seen from +z) and probes it like
+        :meth:`probe_path`. Returns ``offsets`` and one probe result per offset
+        under ``gauges``, in the order given."""
+        from .paths import offset_points
+
+        offs = [float(o) for o in offsets]
+        if not offs:
+            raise ValueError("give at least one offset")
+        gauges = [
+            self.probe_path(
+                offset_points(path_points, o, normal), field, samples, document
+            )
+            for o in offs
+        ]
+        return dict(offsets=offs, gauges=gauges)
+
+    def probe_path_vector(
+        self,
+        path_points,
+        field: str,
+        component: str = "tangent",
+        normal=None,
+        samples: int = 50,
+        document: Optional[str] = None,
+    ) -> dict:
+        """A vector point field's tangential or normal component along a path.
+
+        Sampled like :meth:`probe_path` (inverse distance over the four nearest
+        nodes); the sign follows :func:`~.paths.project`: positive tangential
+        where the vector points the way the path runs, positive normal along
+        ``normal`` (default the left of travel seen from +z)."""
+        from .paths import Path, project, tangents
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        if field not in mesh.point_data:
+            raise KeyError(f"no point field {field!r}")
+        vec = np.asarray(mesh.point_data[field], float)
+        if vec.ndim != 2:
+            raise ValueError("a vector point field is needed")
+        v3 = np.zeros((len(vec), 3))
+        v3[:, : vec.shape[1]] = vec
+        pts = np.asarray(mesh.points, float)
+        pts3 = np.zeros((len(pts), 3))
+        pts3[:, : pts.shape[1]] = pts
+        if samples < 2:
+            raise ValueError("at least two samples")
+        path = Path(np.asarray(path_points, float))
+        xs = path.resample(samples)
+        k = min(4, len(pts3))
+        sampled = np.empty((samples, 3))
+        for i, x in enumerate(xs):
+            d = np.linalg.norm(pts3 - x, axis=1)
+            near = np.argpartition(d, k - 1)[:k]
+            if d[near].min() < 1e-12:
+                sampled[i] = v3[near[np.argmin(d[near])]]
+            else:
+                w = 1.0 / d[near]
+                sampled[i] = (w[:, None] * v3[near]).sum(axis=0) / w.sum()
+        value = project(sampled, tangents(xs), component, normal)
+        return dict(
+            s=np.linspace(0.0, path.length, samples),
+            points=np.asarray(xs, float),
+            value=value,
+            component=component,
+            length=path.length,
+        )
+
     def probe_over_time(
         self,
         point,

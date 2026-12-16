@@ -62,6 +62,22 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.probe_button)
         layout.addWidget(QLabel("Move the probe along the path"))
         layout.addWidget(self.position)
+        self.offsets = QLineEdit("0, 0.1, -0.1")
+        self.offsets.setAccessibleName("Gauge offsets")
+        layout.addWidget(self.offsets)
+        self.gauge_button = QPushButton("Probe a gauge array at these offsets")
+        self.gauge_button.clicked.connect(self.probe_gauges)
+        layout.addWidget(self.gauge_button)
+        self.vector_field = QComboBox()
+        self.vector_field.setAccessibleName("Vector field")
+        layout.addWidget(self.vector_field)
+        self.component = QComboBox()
+        self.component.addItems(("tangent", "normal", "magnitude"))
+        self.component.setAccessibleName("Vector component")
+        layout.addWidget(self.component)
+        self.vector_button = QPushButton("Probe the vector component along the path")
+        self.vector_button.clicked.connect(self.probe_vector)
+        layout.addWidget(self.vector_button)
         self.history_point = QLineEdit("0 0 0")
         self.history_point.setAccessibleName("History point")
         layout.addWidget(self.history_point)
@@ -96,6 +112,12 @@ class ProbeDock(QDockWidget):
             k for k, v in doc.mesh.point_data.items() if getattr(v, "ndim", 1) == 1
         )
         self.field.addItems(names)
+        self.vector_field.clear()
+        self.vector_field.addItems(
+            sorted(
+                k for k, v in doc.mesh.point_data.items() if getattr(v, "ndim", 1) == 2
+            )
+        )
         return names
 
     def _vertices(self):
@@ -191,6 +213,60 @@ class ProbeDock(QDockWidget):
             f"{name}: {res['value'].min():.6g} to {res['value'].max():.6g} over "
             f"length {res['length']:.6g}; farthest sample {res['distance'].max():.3g} "
             "from a node"
+        )
+        return res
+
+    def probe_gauges(self):
+        """Probe the scalar field along the path shifted to each offset."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No scalar point field in the active document")
+            return None
+        try:
+            offsets = [float(w) for w in self.offsets.text().replace(",", " ").split()]
+            res = self.window.session.probe_gauges(
+                self._vertices(), name, offsets, samples=self.samples.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot probe the gauges: {exc}")
+            return None
+        lo = min(float(g["value"].min()) for g in res["gauges"])
+        colours = (Qt.blue, Qt.red, Qt.darkGreen, Qt.magenta, Qt.darkCyan)
+        self.plot.curves = [
+            (g["s"], g["value"] - lo, colours[k % len(colours)])
+            for k, g in enumerate(res["gauges"])
+        ]
+        self.plot.update()
+        self.gauges = res
+        self.status.setText(
+            f"{len(res['gauges'])} gauge(s) at offsets "
+            + ", ".join(f"{o:g}" for o in res["offsets"])
+        )
+        return res
+
+    def probe_vector(self):
+        """Plot a vector field's tangential, normal or magnitude component."""
+        name = self.vector_field.currentText()
+        if not name:
+            self.status.setText("No vector point field in the active document")
+            return None
+        try:
+            res = self.window.session.probe_path_vector(
+                self._vertices(),
+                name,
+                self.component.currentText(),
+                samples=self.samples.value(),
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot probe the vector: {exc}")
+            return None
+        lo = float(res["value"].min())
+        self.plot.curves = [(res["s"], res["value"] - lo, Qt.darkYellow)]
+        self.plot.update()
+        self.result = res
+        self.status.setText(
+            f"{name} {res['component']}: {res['value'].min():.6g} to "
+            f"{res['value'].max():.6g} (positive along the path's direction of travel)"
         )
         return res
 

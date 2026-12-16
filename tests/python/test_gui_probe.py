@@ -178,3 +178,85 @@ def test_probe_dock_history(qtbot):
     dock.history_point.setText("x")
     assert dock.probe_history() is None
     assert "Cannot probe over time" in dock.status.text()
+
+
+def _flow_mesh():
+    xs, ys = np.meshgrid(np.linspace(0, 4, 9), np.linspace(-2, 2, 9))
+    pts = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)])
+    m = mio.Mesh(pts, [("vertex", np.arange(len(pts)).reshape(-1, 1))])
+    m.point_data["u"] = np.column_stack(
+        [pts[:, 1] + 3.0, np.ones(len(pts)), np.zeros(len(pts))]
+    )
+    m.point_data["p"] = pts[:, 1].copy()
+    return m
+
+
+def test_gauges_offset_the_path_and_project_vectors():
+    from meshioplusplus_gui.paths import offset_points, project, tangents
+
+    t = tangents([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    assert t[0].tolist() == pytest.approx([1, 0, 0])
+    assert t[1].tolist() == pytest.approx([0.7071068, 0.7071068, 0], abs=1e-6)
+    assert t[2].tolist() == pytest.approx([0, 1, 0])
+    up = offset_points([[0, 0, 0], [1, 0, 0]], 0.5)
+    assert up[0].tolist() == pytest.approx([0, 0.5, 0])
+    assert offset_points([[0, 0, 0], [0, 0, 1]], 2.0)[0].tolist() == [2, 0, 0]
+    assert offset_points([[0, 0, 0], [1, 0, 0]], 1.0, [0, 0, 5])[0][2] == 1.0
+    with pytest.raises(ValueError):
+        offset_points([[0, 0, 0], [1, 0, 0]], 1.0, [0, 0, 0])
+    v = np.array([[2.0, 3.0, 0.0]])
+    tan = np.array([[1.0, 0.0, 0.0]])
+    assert project(v, tan)[0] == 2.0 and project(v, tan, "normal")[0] == 3.0
+    assert project(v, tan, "magnitude")[0] == pytest.approx(13**0.5)
+    assert project(v, tan, "normal", [0, -1, 0])[0] == -3.0
+    with pytest.raises(ValueError):
+        project(v, tan, "bogus")
+    s = Session()
+    s.add(_flow_mesh(), "flow")
+    path = [[0.5, 0.0, 0.0], [3.5, 0.0, 0.0]]
+    tang = s.probe_path_vector(path, "u", "tangent", samples=5)
+    # u_x = y + 3 = 3 on y = 0; inverse-distance sampling is exact on nodes
+    assert tang["value"] == pytest.approx(3.0, abs=0.2)
+    norm = s.probe_path_vector(path, "u", "normal", samples=5)
+    assert norm["value"] == pytest.approx(1.0)
+    back = s.probe_path_vector(path[::-1], "u", "tangent", samples=5)
+    assert back["value"] == pytest.approx(-3.0, abs=0.2)
+    with pytest.raises(ValueError):
+        s.probe_path_vector(path, "u", "x", samples=5)
+    s.add(_flow_mesh(), "g")
+    s.active = "g"
+    with pytest.raises(ValueError):
+        s.probe_path_vector(path, "u", samples=1)
+    out = s.probe_gauges(path, "p", [0.0, 1.0], normal=[0, 1, 0], samples=4)
+    assert out["gauges"][1]["value"].mean() > out["gauges"][0]["value"].mean()
+    assert out["offsets"] == [0.0, 1.0] and len(out["gauges"]) == 2
+    with pytest.raises(ValueError):
+        s.probe_gauges(path, "p", [], samples=4)
+
+
+def test_dock_gauges_and_vector(qtbot):
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = ProbeDock(win)
+    dock.field.clear()
+    assert dock.probe_gauges() is None and "No scalar" in dock.status.text()
+    assert dock.probe_vector() is None and "No vector" in dock.status.text()
+    win.session.add(_flow_mesh(), "flow")
+    dock.refresh()
+    assert dock.vector_field.currentText() == "u"
+    dock.vertices.setPlainText("0.5 0 0\n3.5 0 0")
+    dock.offsets.setText("0 1 -1")
+    res = dock.probe_gauges()
+    assert len(res["gauges"]) == 3 and "3 gauge(s)" in dock.status.text()
+    assert len(dock.plot.curves) == 3
+    dock.component.setCurrentText("normal")
+    out = dock.probe_vector()
+    assert out["value"] == pytest.approx(1.0) and "normal" in dock.status.text()
+    dock.offsets.setText("a")
+    assert (
+        dock.probe_gauges() is None and "Cannot probe the gauges" in dock.status.text()
+    )
