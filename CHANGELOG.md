@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Restart checks a parent run's solver version, model checksum, checkpoints and controls and names the fork (roadmap 21.24).
 - GUI: the Job graph planner also honours scratch-space and licence-seat limits (roadmap 21.24).
 - GUI: `restart_check` verifies solver version, model checksum, checkpoint completeness and changed controls before a restart and forks instead of overwriting (roadmap 21.24).
 - **[Desktop job graph](doc/gui.md#remaining-workflow-building-blocks).** Window → Job graph orders stages by their inputs, rejects cycles and unknown inputs and schedules them under CPU and memory limits, explaining what holds each queued job (roadmap 21.24).

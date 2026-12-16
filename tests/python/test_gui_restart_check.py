@@ -31,3 +31,27 @@ def test_file_checksum(tmp_path):
     f = tmp_path / "m"
     f.write_bytes(b"abc")
     assert rc.file_checksum(f).startswith("ba7816bf")
+
+
+def test_restart_dock(qtbot, tmp_path):
+    import json
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from meshioplusplus_gui.ui.restart_dock import RestartDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = RestartDock(win)
+    assert dock.check() is None and "Cannot read setup" in dock.status.text()
+    ck = tmp_path / "c.chk"
+    ck.write_bytes(b"x")
+    run = dict(label="r", solver_version="1", model_checksum="a", controls={"dt": 1})
+    dock.parent.setPlainText(json.dumps(run))
+    dock.current.setPlainText(json.dumps(dict(run, controls={"dt": 2})))
+    dock.files.setPlainText(str(ck))
+    assert dock.check()["can_restart"]
+    assert "r (restart)" in dock.status.text() and "changed dt" in dock.status.text()
+    dock.files.setPlainText("")
+    assert not dock.check()["can_restart"]

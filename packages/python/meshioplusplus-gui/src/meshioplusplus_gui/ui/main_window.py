@@ -229,6 +229,7 @@ class MainWindow(QMainWindow):
         from .problem_dock import ProblemTreeDock
         from .quality_dock import QualityDiagnosticsDock
         from .recovery_dock import RecoveryDock
+        from .restart_dock import RestartDock
         from .run_monitor_dock import RunMonitorDock
         from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
@@ -476,6 +477,9 @@ class MainWindow(QMainWindow):
         self.job_graph_dock = JobGraphDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.job_graph_dock)
         self.job_graph_dock.hide()
+        self.restart_dock = RestartDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.restart_dock)
+        self.restart_dock.hide()
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
         self.topology_dock.hide()
@@ -1074,6 +1078,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("restart", self.restart_dock),
             ("job graph", self.job_graph_dock),
             ("presentation plan", self.presentation_plan_dock),
             ("extensions", self.extension_dock),
