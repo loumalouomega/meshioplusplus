@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Section drawing can hatch the closed outlines of the exported SVG at a chosen spacing (roadmap 21.11).
 - GUI: Window → Section drawing can add the overall width and height as dimension lines to the exported SVG (roadmap 21.11).
 - GUI: Window → Size field marks its point and line sources over the model in the viewport (roadmap 21.12).
 - GUI: Window → Acceptance keeps each check and reports whether every metric's violating fraction is improving, worsening or flat across them (roadmap 21.16).

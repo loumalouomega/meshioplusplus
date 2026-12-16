@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
+    QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -61,6 +62,12 @@ class SectionDock(QDockWidget):
         layout.addWidget(self.path)
         self.dimensions = QCheckBox("Add overall width and height dimensions")
         layout.addWidget(self.dimensions)
+        self.hatch = QDoubleSpinBox()
+        self.hatch.setRange(0.0, 1e9)
+        self.hatch.setDecimals(6)
+        self.hatch.setAccessibleName("Hatch spacing")
+        layout.addWidget(QLabel("Hatch spacing in model units (0 = none)"))
+        layout.addWidget(self.hatch)
         self.export_button = QPushButton("Export SVG")
         self.export_button.clicked.connect(self.export)
         layout.addWidget(self.export_button)
@@ -95,7 +102,12 @@ class SectionDock(QDockWidget):
         )
         out = Path(name)
         out.write_text(
-            sd.to_svg(self.segments, block, dimensions=self.dimensions.isChecked()),
+            sd.to_svg(
+                self.segments,
+                block,
+                dimensions=self.dimensions.isChecked(),
+                hatch_spacing=self.hatch.value(),
+            ),
             encoding="utf-8",
         )
         self.status.setText(f"Wrote {out}")

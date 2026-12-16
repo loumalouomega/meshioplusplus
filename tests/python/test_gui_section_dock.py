@@ -85,3 +85,30 @@ def test_svg_dimensions(tmp_path):
     dock.dimensions.setChecked(True)
     dock.path.setText(str(tmp_path / "d.svg"))
     assert dock.export().read_text().count("<line") == 6
+
+
+def test_loops_and_hatching(tmp_path):
+    square = np.array(
+        [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
+    )
+    shuffled = square[[2, 0, 3, 1]][:, ::-1]  # other order, other direction
+    rings = sd.loops(shuffled)
+    assert len(rings) == 1 and len(rings[0]) == 4
+    assert sd.loops(square[:3]) == []
+    block = sd.title_block("t", "1:1", "mm", "A")
+    plain = sd.to_svg(square, block)
+    hatched = sd.to_svg(square, block, hatch_spacing=0.5)
+    assert plain.count("<line") == 4 and hatched.count('stroke="gray"') >= 3
+    assert hatched == sd.to_svg(square, block, hatch_spacing=0.5)
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    win.session = Session()
+    win.session.add(_cube(), "cube")
+    dock = SectionDock(win)
+    dock.origin.setText("0 0 0.5")
+    dock.cut()
+    dock.hatch.setValue(0.25)
+    dock.path.setText(str(tmp_path / "h.svg"))
+    assert 'stroke="gray"' in dock.export().read_text()

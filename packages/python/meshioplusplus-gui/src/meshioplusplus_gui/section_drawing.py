@@ -49,6 +49,43 @@ def hatch(polygon, spacing, angle_deg=45.0):
     return out
 
 
+def loops(segments, tol=1e-9):
+    """Closed outlines made by chaining ``segments`` end to end.
+
+    Returns a list of ``(n, 2)`` vertex arrays; chains that do not close are
+    left out."""
+    segs = np.asarray(segments, float).reshape(-1, 2, 2)
+
+    def key(p):
+        return tuple(np.round(p / tol).astype(np.int64))
+
+    ends = {}
+    for i, (a, b) in enumerate(segs):
+        ends.setdefault(key(a), []).append((i, 0))
+        ends.setdefault(key(b), []).append((i, 1))
+    used, out = set(), []
+    for i in range(len(segs)):
+        if i in used:
+            continue
+        used.add(i)
+        chain = [segs[i][0], segs[i][1]]
+        closed = False
+        while True:
+            here = key(chain[-1])
+            if here == key(chain[0]) and len(chain) > 2:
+                closed = True
+                break
+            nxt = next(((j, e) for j, e in ends.get(here, ()) if j not in used), None)
+            if nxt is None:
+                break
+            j, e = nxt
+            used.add(j)
+            chain.append(segs[j][1 - e])
+        if closed:
+            out.append(np.array(chain[:-1]))
+    return out
+
+
 def title_block(title, scale, units, revision, author=""):
     """Reproducible metadata; no clock time so exports are deterministic."""
     return dict(title=title, scale=scale, units=units, revision=revision, author=author)
@@ -86,11 +123,12 @@ def section_segments(points, cells, origin, normal, tol=1e-12):
     return np.asarray(segs, float).reshape(-1, 2, 2)
 
 
-def to_svg(segments, block, size=480, margin=24, dimensions=False):
+def to_svg(segments, block, size=480, margin=24, dimensions=False, hatch_spacing=0.0):
     """A deterministic SVG of the section lines with a title block.
 
     ``dimensions`` adds the overall width and height as dimension lines
-    with their lengths in model units."""
+    with their lengths in model units; ``hatch_spacing`` above zero hatches
+    every closed outline with lines that far apart (in model units)."""
     segs = np.asarray(segments, float).reshape(-1, 2, 2)
     lines = []
     if len(segs):
@@ -103,6 +141,15 @@ def to_svg(segments, block, size=480, margin=24, dimensions=False):
                 f'<line x1="{x0:.3f}" y1="{size - y0:.3f}" '
                 f'x2="{x1:.3f}" y2="{size - y1:.3f}" stroke="black"/>'
             )
+        if hatch_spacing > 0:
+            for ring in loops(segs):
+                for a, b in hatch(ring, hatch_spacing):
+                    x0, y0 = (a - lo) * scale + margin
+                    x1, y1 = (b - lo) * scale + margin
+                    lines.append(
+                        f'<line x1="{x0:.3f}" y1="{size - y0:.3f}" '
+                        f'x2="{x1:.3f}" y2="{size - y1:.3f}" stroke="gray"/>'
+                    )
         if dimensions:
             w, h = (float(v) for v in hi - lo)
             x_end, y_end = margin + w * scale, margin + h * scale
