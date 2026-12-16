@@ -1,6 +1,6 @@
 """Task tabs backed by the same QActions as the menus and keyboard."""
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QDialog,
@@ -205,6 +205,7 @@ class Ribbon(QWidget):
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setWidget(self.stack)
         layout.addWidget(self.scroll)
+        self.groups = {}
         for title, groups in PAGES.items():
             self.tabs.addTab(title)
             page = QWidget()
@@ -213,6 +214,7 @@ class Ribbon(QWidget):
             self.stack.addWidget(page)
             for name, keys in groups.items():
                 group = QWidget()
+                self.groups[f"{title}/{name}"] = group
                 group.setObjectName("group")
                 column = QVBoxLayout(group)
                 column.setContentsMargins(2, 0, 6, 0)
@@ -247,12 +249,46 @@ class Ribbon(QWidget):
                 column.addWidget(caption)
                 row.addWidget(group)
             row.addStretch()
+        for tool in self.stack.findChildren(QToolButton):
+            tool.setFocusPolicy(Qt.StrongFocus)
+            tool.installEventFilter(self)
+        self.tabs.setAccessibleName("Ribbon tabs")
+        self.tabs.installEventFilter(self)
         self.tabs.currentChanged.connect(self.stack.setCurrentIndex)
         self.tabs.currentChanged.connect(self._fit)
         self.tabs.tabBarClicked.connect(self._select)
         self.tabs.tabBarDoubleClicked.connect(self.toggle)
         self._icons.update({self.search: "search", self.compact: "points"})
         self.set_theme("dark")
+
+    def eventFilter(self, widget, event):
+        if event.type() == QEvent.KeyPress and event.modifiers() == Qt.NoModifier:
+            key = event.key()
+            if widget is self.tabs:
+                if key != Qt.Key_Down:
+                    return False
+                self._collapse(False)
+            elif key == Qt.Key_Up:
+                self.tabs.setFocus()
+                return True
+            elif key not in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Home, Qt.Key_End):
+                return False
+            tools = [
+                t
+                for t in self.stack.currentWidget().findChildren(QToolButton)
+                if t.isVisible() and t.isEnabled()
+            ]
+            if tools:
+                index = 0
+                if key == Qt.Key_End:
+                    index = -1
+                elif widget in tools and key != Qt.Key_Home:
+                    forward = (key == Qt.Key_Right) != self.isRightToLeft()
+                    index = (tools.index(widget) + (1 if forward else -1)) % len(tools)
+                tools[index].setFocus(Qt.TabFocusReason)
+                self.scroll.ensureWidgetVisible(tools[index])
+                return True
+        return super().eventFilter(widget, event)
 
     def set_theme(self, theme):
         self.theme = theme
@@ -320,16 +356,32 @@ class Ribbon(QWidget):
         )
         self.fold.setText("Expand ribbon" if collapsed else "Collapse ribbon")
 
+    def set_hidden_groups(self, hidden):
+        for key, box in self.groups.items():
+            box.setVisible(key not in hidden)
+        self._fit()
+
+    def customise(self):
+        from .workspace_profiles import GroupEditor
+
+        dialog = GroupEditor(self)
+        if dialog.exec():
+            self.set_hidden_groups(dialog.hidden())
+        dialog.deleteLater()
+
     def find_command(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("Find command")
-        dialog.resize(430, 390)
+        dialog.resize(640, 430)
         layout = QVBoxLayout(dialog)
         edit = QLineEdit()
         edit.setPlaceholderText("Search commands…")
         results = QListWidget()
         layout.addWidget(edit)
         layout.addWidget(results)
+        edit.setAccessibleName("Find command")
+        results.setAccessibleName("Matching commands")
+        results.setWordWrap(True)
 
         operations = catalogue() if self.actions_by_key["operation"].isEnabled() else ()
 
@@ -346,15 +398,33 @@ class Ribbon(QWidget):
                 if enabled and not action.shortcut().isEmpty():
                     label += "    " + action.shortcut().toString()
                 if not enabled:
-                    label += "  (unavailable)"
+                    label += "  ·  " + (
+                        action.statusTip() or action.toolTip() or "Unavailable"
+                    )
                 item = QListWidgetItem(action.icon(), label)
                 item.setData(Qt.UserRole, key)
                 if not enabled:
                     item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
                     item.setToolTip(
-                        action.statusTip() or "Not available with the current state"
+                        action.statusTip()
+                        or action.toolTip()
+                        or "Not available with the current state"
                     )
                 results.addItem(item)
+                if not enabled and query:
+                    fix = {
+                        "Open a document to use this command": "open",
+                        "Open a time series": "series",
+                        "Enable deformation first": "deform",
+                        "Store a camera first to restore it": "bookmark",
+                    }.get(action.toolTip())
+                    other = self.actions_by_key.get(fix)
+                    if other and other.isEnabled():
+                        link = QListWidgetItem(
+                            other.icon(), "    → " + other.text().replace("&", "")
+                        )
+                        link.setData(Qt.UserRole, fix)
+                        results.addItem(link)
             for name in operations:
                 if query in name.replace("_", " "):
                     item = QListWidgetItem("Operation  ·  " + name)
@@ -370,6 +440,6 @@ class Ribbon(QWidget):
             key = results.currentItem().data(Qt.UserRole)
             if key.startswith("op:"):
                 self.operation_requested.emit(key[3:])
-            else:
+            elif self.actions_by_key[key].isEnabled():
                 self.actions_by_key[key].trigger()
         dialog.deleteLater()

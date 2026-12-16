@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,8 +14,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -22,6 +25,49 @@ from PySide6.QtWidgets import (
 from .. import events
 
 COLUMNS = ("#", "Entry", "Exit", "Peak", "Governing", "State")
+
+
+class EventStrip(QWidget):
+    """Show intervals in physical time. The table provides keyboard navigation."""
+
+    def __init__(self, dock):
+        super().__init__()
+        self.dock = dock
+        self.setMinimumSize(86, 24)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAccessibleName("Limit events in series time")
+        self.setToolTip("Click a coloured interval to seek to its entry")
+
+    def spans(self):
+        if not self.dock.result:
+            return
+        lo, hi = self.dock.bounds
+        scale = (self.width() - 3) / (hi - lo or 1)
+        for i, event in enumerate(self.dock.result["occurrences"]):
+            yield i, int((event.entry - lo) * scale), max(
+                3, int((event.exit - event.entry) * scale)
+            )
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        palette = self.palette()
+        painter.fillRect(self.rect(), palette.base())
+        for i, x, width in self.spans():
+            selected = i == self.dock.table.currentRow()
+            painter.fillRect(
+                x,
+                2 if selected else 6,
+                width,
+                self.height() - (4 if selected else 12),
+                palette.highlight() if selected else palette.text(),
+            )
+        painter.end()
+
+    def mousePressEvent(self, event):
+        for i, x, width in self.spans():
+            if x <= event.position().x() < x + width:
+                self.dock.table.selectRow(i)
+                break
 
 
 class EventsDock(QDockWidget):
@@ -35,6 +81,13 @@ class EventsDock(QDockWidget):
         layout = QVBoxLayout(body)
         form = QFormLayout()
         layout.addLayout(form)
+        self.source = QComboBox()
+        self.source.setAccessibleName("Event source")
+        self.source.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        form.addRow("Source", self.source)
+        self.capture = QPushButton("Use selected cells and active cell field")
+        self.capture.clicked.connect(self.from_selection)
+        form.addRow(self.capture)
         self.kind = QComboBox()
         self.kind.setAccessibleName("Limit kind")
         for label, key in (("Upper", "upper"), ("Lower", "lower"), ("Band", "band")):
@@ -62,9 +115,20 @@ class EventsDock(QDockWidget):
         for key in events.RULES:
             self.rule.addItem(key.capitalize(), key)
         form.addRow("Combine", self.rule)
+        self.within = self._spin("Sequence interval", 0, 0)
+        form.addRow("Sequence interval", self.within)
+        self.rule.currentIndexChanged.connect(
+            lambda: self.within.setEnabled(self.rule.currentData() == "sequence")
+        )
+        self.within.setEnabled(False)
         self.find = QPushButton("Find events")
         self.find.clicked.connect(self.compute)
-        layout.addWidget(self.find)
+        actions = QHBoxLayout()
+        layout.addLayout(actions)
+        actions.addWidget(self.find)
+        save = QPushButton("Save limits")
+        actions.addWidget(save)
+        save.clicked.connect(self.save_limits)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -76,15 +140,25 @@ class EventsDock(QDockWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._selected)
         layout.addWidget(self.table)
-        nav = QHBoxLayout()
-        layout.addLayout(nav)
+        self.bar = QToolBar("Event playback", window)
+        self.bar.setObjectName("eventPlayback")
+        self.bar.hide()
+        self.bar.toggleViewAction().setVisible(False)
+        self.strip = EventStrip(self)
+        self.bar.addWidget(self.strip)
         self.previous = QPushButton("Previous")
         self.next = QPushButton("Next")
         self.loop = QCheckBox("Loop")
         self.previous.clicked.connect(lambda: self.step(-1))
         self.next.clicked.connect(lambda: self.step(1))
         for w in (self.previous, self.next, self.loop):
-            nav.addWidget(w)
+            self.bar.addWidget(w)
+        for label, slot in (
+            ("Show source", self.go_to_source),
+            ("Set range", self.set_range),
+            ("Add to report", self.report),
+        ):
+            self.bar.addAction(label, slot)
         pad = QFormLayout()
         layout.addLayout(pad)
         self.lead_in = self._spin("Lead-in", 0.0, 0.0)
@@ -92,9 +166,180 @@ class EventsDock(QDockWidget):
         pad.addRow("Lead-in", self.lead_in)
         pad.addRow("Follow-up", self.follow_up)
         self.export = QPushButton("Export table…")
-        self.export.clicked.connect(self.export_table)
+        self.export.clicked.connect(lambda: self.export_table())
         layout.addWidget(self.export)
         self._kind()
+        self.document_id = None
+        self.signature = None
+        self.controls = dict(
+            kind=self.kind,
+            interp=self.interp,
+            rule=self.rule,
+            upper=self.upper,
+            lower=self.lower,
+            hysteresis=self.hysteresis,
+            min_duration=self.min_duration,
+            within=self.within,
+            lead_in=self.lead_in,
+            follow_up=self.follow_up,
+        )
+        self.defaults = self.settings()
+        for control in [self.source, *self.controls.values()]:
+            if control not in (self.lead_in, self.follow_up):
+                signal = (
+                    control.currentIndexChanged
+                    if isinstance(control, QComboBox)
+                    else control.valueChanged
+                )
+                signal.connect(self.clear_result)
+        self.sync()
+
+    def clear_result(self, *_):
+        self.result = None
+        self.table.setRowCount(0)
+        self.status.clear()
+        self.bar.hide()
+        self.export.setEnabled(False)
+
+    def settings(self):
+        return {
+            key: (w.currentData() if isinstance(w, QComboBox) else w.value())
+            for key, w in self.controls.items()
+        }
+
+    def save_limits(self):
+        doc = self.window.session.document()
+        if doc is None:
+            self.status.setText("Open a document first")
+            return
+        try:
+            self.limit()
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return
+        doc.event_settings = self.settings()
+        self.window.session.profiles_modified = True
+        self.status.setText("Limits stored. Save the project to keep them.")
+
+    def sync(self):
+        doc = self.window.session.document()
+        key = doc.doc_id if doc else None
+        signature = [id(c) for c in doc.histories] if doc else []
+        if key == self.document_id and signature == self.signature:
+            return
+        self.clear_result()
+        self.signature = signature
+        self.source.clear()
+        self.source.addItem("All simulated histories", None)
+        if doc:
+            for i, c in enumerate(doc.histories):
+                if not c.get("observed"):
+                    self.source.addItem(
+                        f"{i + 1} · " + c.get("label", f"history {i}"), i
+                    )
+        if key != self.document_id:
+            self.document_id = key
+            saved = doc.event_settings if doc else {}
+            for name, w in self.controls.items():
+                value = saved.get(name, self.defaults[name])
+                if isinstance(w, QComboBox):
+                    w.setCurrentIndex(
+                        w.findData(value)
+                        if value in [w.itemData(i) for i in range(w.count())]
+                        else w.findData(self.defaults[name])
+                    )
+                else:
+                    w.setValue(
+                        value
+                        if isinstance(value, (int, float))
+                        and w.minimum() <= value <= w.maximum()
+                        else self.defaults[name]
+                    )
+
+    def from_selection(self):
+        from ..results_display import entity_ids
+
+        session = self.window.session
+        doc = session.document()
+        if (
+            not doc
+            or doc.series is None
+            or not (doc.view.color_by or "").startswith("cell:")
+        ):
+            self.status.setText("Open a series and colour it by a cell field first.")
+            return
+        cells = session.working_selection()
+        if not cells:
+            self.status.setText("Select cells in the viewport first.")
+            return
+        try:
+            curves = session.time_histories(
+                "cell",
+                entity_ids(doc.mesh, "cell")[cells],
+                doc.view.color_by,
+                doc.view.component,
+                statistics=(
+                    ("min", "max")
+                    if self.kind.currentData() == "band"
+                    else (("min",) if self.kind.currentData() == "lower" else ("max",))
+                ),
+            )
+        except (RuntimeError, ValueError, KeyError, IndexError) as exc:
+            self.status.setText(str(exc))
+            return
+        self.sync()
+        if len(curves) > 1:
+            self.source.addItem(
+                "Selected cells · min and max",
+                [len(doc.histories) - 2, len(doc.histories) - 1],
+            )
+            self.rule.setCurrentIndex(self.rule.findData("any"))
+        self.source.setCurrentIndex(self.source.count() - 1)
+        self.compute()
+
+    def current(self):
+        row = self.table.currentRow()
+        if self.result and 0 <= row < len(self.result["occurrences"]):
+            return self.result["occurrences"][row]
+
+    def go_to_source(self):
+        occ = self.current()
+        if occ:
+            g = occ.governing
+            self.window._history_peak(self.result["sources"][g.source], g.peak_index)
+
+    def set_range(self):
+        occ = self.current()
+        doc = self.window.session.document()
+        if not occ or not doc or doc.series is None:
+            return
+        bar = self.window.time_bar
+        bar.pause()
+        a, b = events.playback_window(occ, self.lead_in.value(), self.follow_up.value())
+        times = doc.series.times
+        first = max((i for i, t in enumerate(times) if t <= a), default=0)
+        last = next((i for i, t in enumerate(times) if t >= b), len(times) - 1)
+        bar.full_range()
+        bar.start.setValue(first + 1)
+        bar.end.setValue(last + 1)
+        bar.seek(first)
+
+    def report(self):
+        occ = self.current()
+        if occ:
+            g = occ.governing
+            report = self.window.study_report_dock
+            limit = self.limit()
+            threshold = " to ".join(
+                f"{v:g}" for v in (limit.lower, limit.upper) if v is not None
+            )
+            report.add_note(
+                f"{self.window.session.document().name} · {g.source} · {limit.kind} limit {threshold} · {occ.entry:g} to {occ.exit:g} · peak {g.peak_value:g} at {g.peak_time:g}"
+                + (" (unresolved)" if occ.unresolved else "")
+            )
+            report.widget().setCurrentIndex(1)
+            report.show()
+            report.raise_()
 
     def _spin(self, name, value, minimum=-1e12):
         w = QDoubleSpinBox()
@@ -121,9 +366,14 @@ class EventsDock(QDockWidget):
         )
 
     def compute(self):
+        self.clear_result()
+        index = self.source.currentData()
         try:
             self.result = self.window.session.history_events(
-                self.limit(), rule=self.rule.currentData(), within=self.lead_in.value()
+                self.limit(),
+                indices=[index] if isinstance(index, int) else index,
+                rule=self.rule.currentData(),
+                within=self.within.value(),
             )
         except (ValueError, RuntimeError) as exc:
             self.result = None
@@ -146,16 +396,30 @@ class EventsDock(QDockWidget):
                 self.table.setItem(r, c, QTableWidgetItem(str(text)))
         gaps = sum(len(v) for v in self.result["gaps"].values())
         self.status.setText(f"{len(occ)} occurrence(s), {gaps} unresolved interval(s)")
+        self.export.setEnabled(True)
         if occ:
+            doc = self.window.session.document()
+            times = (
+                doc.series.times
+                if doc.series is not None
+                else [
+                    t
+                    for i in self.result["sources"].values()
+                    for t in doc.histories[i]["times"]
+                ]
+            )
+            self.bounds = min(times), max(times)
             self.table.selectRow(0)
+            self.bar.show()
+            self.strip.update()
 
     def _selected(self):
         rows = self.table.selectionModel().selectedRows()
         if not (rows and self.result):
             return
         occ = self.result["occurrences"][rows[0].row()]
-        start, _ = events.playback_window(occ, self.lead_in.value(), 0.0)
-        self.window.time_bar.seek_time(max(start, occ.entry - self.lead_in.value()))
+        self.strip.update()
+        self.window.time_bar.seek_time(occ.entry - self.lead_in.value())
 
     def step(self, direction):
         if not (self.result and self.result["occurrences"]):
