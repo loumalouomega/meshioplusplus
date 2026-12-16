@@ -29,6 +29,10 @@ def parse_jobs(text):
             key, args = words[0], words[1:]
             if key == "needs":
                 job["needs"] = args
+            elif key == "run":
+                if len(args) != 2:
+                    raise ValueError(f"line {n}: run takes a profile and an input")
+                job["run"] = (args[0], args[1])
             elif key == "time" or key in RESOURCES:
                 if len(args) != 1:
                     raise ValueError(f"line {n}: {key} takes one number")
@@ -147,3 +151,25 @@ def progress(statuses):
         counts[s] = counts.get(s, 0) + 1
     total = len(statuses)
     return (counts.get("complete", 0) / total if total else 0.0), counts
+
+
+def launch_ready(jobs, run_status, submit):
+    """Start every ``ready`` job that names a ``run profile input`` command.
+
+    ``submit(profile, input_dir, run_id=name)`` starts one run. Jobs are
+    launched in dependency order; a job whose submit fails is reported, not
+    raised. Returns ``(launched, failed)``: the names started and a
+    ``{name: message}`` map."""
+    launched, failed = [], {}
+    states = live_status(jobs, run_status)
+    for job in order(jobs):
+        if states[job["name"]] != "ready" or "run" not in job:
+            continue
+        profile, source = job["run"]
+        try:
+            submit(profile, source, run_id=job["name"])
+        except Exception as exc:
+            failed[job["name"]] = str(exc)
+        else:
+            launched.append(job["name"])
+    return launched, failed

@@ -123,3 +123,43 @@ def test_dock_state_column_tracks_the_manager(qtbot):
     assert column()["report"] == "blocked"
     win.run_monitor_dock = None
     assert dock.run_statuses() == {}
+
+
+def test_launch_ready_submits_in_order():
+    from meshioplusplus_gui import job_graph as jg
+
+    jobs = jg.parse_jobs(
+        "mesh: run gen case1\nsolve: needs mesh; run fv case1\nplain: needs mesh"
+    )
+    assert jobs[0]["run"] == ("gen", "case1")
+    sent = []
+    launched, failed = jg.launch_ready(
+        jobs, {}, lambda p, d, run_id: sent.append((run_id, p, d))
+    )
+    assert launched == ["mesh"] and sent == [("mesh", "gen", "case1")] and not failed
+    launched, _ = jg.launch_ready(jobs, {"mesh": "complete"}, lambda *a, **k: 1 / 0)
+    assert launched == []
+    done, failed = jg.launch_ready(jobs, {"mesh": "complete"}, lambda *a, **k: 1 / 0)
+    assert "solve" in failed
+    with pytest.raises(ValueError):
+        jg.parse_jobs("a: run onlyone")
+
+
+def test_dock_launches_ready_stages(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.job_graph_dock import JobGraphDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = JobGraphDock(win)
+    dock.text.setPlainText("a: run p in1\nb: needs a; run p in2")
+    assert dock.launch_ready() is None and "No run manager" in dock.status.text()
+    sent = []
+    manager = SimpleNamespace(
+        runs={}, submit=lambda p, d, run_id: sent.append(run_id) or None
+    )
+    win.run_monitor_dock = SimpleNamespace(run_manager=manager)
+    launched, failed = dock.launch_ready()
+    assert launched == ["a"] and sent == ["a"] and "Launched 1" in dock.status.text()

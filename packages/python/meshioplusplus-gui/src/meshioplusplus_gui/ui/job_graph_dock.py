@@ -53,6 +53,9 @@ class JobGraphDock(QDockWidget):
         self.plan_button = QPushButton("Plan")
         self.plan_button.clicked.connect(self.plan)
         layout.addWidget(self.plan_button)
+        self.launch_button = QPushButton("Launch the ready stages")
+        self.launch_button.clicked.connect(self.launch_ready)
+        layout.addWidget(self.launch_button)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
             ("Job", "Start", "End", "Held by", "State")
@@ -105,6 +108,34 @@ class JobGraphDock(QDockWidget):
             f"{len(rows)} job(s), finished at {max(r['end'] for r in rows):g}"
         )
         return rows
+
+    def launch_ready(self):
+        """Submit the ready jobs that carry a ``run <profile> <input>`` word
+        to the run manager, each with its own name as the run id."""
+        manager = getattr(
+            getattr(self.window, "run_monitor_dock", None), "run_manager", None
+        )
+        if manager is None:
+            self.status.setText("No run manager: open Window → Solver runs first")
+            return None
+        try:
+            jobs = job_graph.parse_jobs(self.text.toPlainText())
+            launched, failed = job_graph.launch_ready(
+                jobs, self.run_statuses(), manager.submit
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot launch: {exc}")
+            return None
+        if not self.rows:
+            self.plan()
+        self.refresh_state()
+        msg = f"Launched {len(launched)} stage(s)"
+        if launched:
+            msg += ": " + ", ".join(launched)
+        if failed:
+            msg += "; failed: " + "; ".join(f"{k} ({v})" for k, v in failed.items())
+        self.status.setText(msg)
+        return launched, failed
 
     def run_statuses(self):
         """Status of the run bound to each job: the run whose id equals the
