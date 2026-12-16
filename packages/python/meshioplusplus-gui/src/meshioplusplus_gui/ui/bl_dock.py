@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -69,6 +70,11 @@ class BoundaryLayerDock(QDockWidget):
         self.wall.setAccessibleName("Wall region")
         self.wall.setPlaceholderText("wall region name")
         form.addRow("Wall region", self.wall)
+        self.inward = QCheckBox("Extrude against the facet normal")
+        self.inward.setAccessibleName("Extrude against the normal")
+        form.addRow("", self.inward)
+        self.normals_button = QPushButton("Show the wall normals")
+        self.normals_button.clicked.connect(self.show_normals)
         self.rays_button = QPushButton("Preview the layer rays in the viewport")
         self.rays_button.clicked.connect(self.preview_rays)
         self.solve_button = QPushButton("Solve the stack")
@@ -78,6 +84,7 @@ class BoundaryLayerDock(QDockWidget):
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
         layout.addWidget(self.rays_button)
+        layout.addWidget(self.normals_button)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(("Layer", "Height", "Distance from wall"))
         self.table.setAccessibleName("Layers")
@@ -86,6 +93,48 @@ class BoundaryLayerDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def show_normals(self):
+        """Draw each wall facet's normal (blue) and the side the layers would
+        grow to (green: along the normal, or against it when the box is
+        ticked) so the extrusion side can be chosen before generating."""
+        import numpy as np
+
+        from ..boundary_layers import facet_normals
+
+        name = self.wall.text().strip()
+        if not name:
+            self.status.setText("Name the wall region first")
+            return None
+        try:
+            mesh = self.window.session._require(None).mesh
+            res = facet_normals(mesh, name)
+        except Exception as exc:
+            self.status.setText(f"Cannot show normals: {exc}")
+            return None
+        sign = -1.0 if self.inward.isChecked() else 1.0
+        res["growth"] = res["centre"] + sign * (res["end"] - res["centre"])
+        self.normals = res
+        self.status.setText(
+            f"{len(res['cells'])} facet(s) of '{name}': layers grow "
+            + ("against" if sign < 0 else "along")
+            + " the facet normal"
+        )
+        scene = getattr(self.window, "scene", None)
+        if scene is not None and len(res["cells"]):
+            pts = np.array(
+                [
+                    p
+                    for k in range(len(res["cells"]))
+                    for p in (res["centre"][k], res["growth"][k])
+                ]
+            )
+            scene.show_overlay_lines(
+                pts,
+                [[2 * i, 2 * i + 1] for i in range(len(res["cells"]))],
+                color=(0.2, 0.8, 0.3),
+            )
+        return res
 
     def preview_rays(self):
         """Draw a ray of the stack thickness from each facet of the wall

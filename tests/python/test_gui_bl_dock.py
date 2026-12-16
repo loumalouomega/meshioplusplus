@@ -160,3 +160,35 @@ def test_dock_previews_the_rays(qtbot):
     assert "0 would collide" in dock.status.text()
     dock.wall.setText("Nope")
     assert dock.preview_rays() is None and "Cannot preview" in dock.status.text()
+
+
+def test_facet_normals_and_growth_side(qtbot):
+    from meshioplusplus_gui.boundary_layers import facet_normals
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    res = facet_normals(_channel(0.5), "Wall", 0.25)
+    assert res["cells"] == [0, 1]
+    assert res["normal"][0].tolist() == pytest.approx([0, 0, 1])
+    assert res["normal"][1].tolist() == pytest.approx([0, 0, -1])
+    assert res["end"][0][2] == pytest.approx(0.25)
+    assert facet_normals(_channel(0.5), "Wall")["end"][0][2] > 0
+    with pytest.raises(ValueError):
+        facet_normals(_channel(0.5), "Missing")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_channel(0.5), "ch")
+    win.scene = Scene(win.session)
+    dock = BoundaryLayerDock(win)
+    assert dock.show_normals() is None and "Name the wall" in dock.status.text()
+    dock.wall.setText("Wall")
+    out = dock.show_normals()
+    assert "along the facet normal" in dock.status.text()
+    assert out["growth"][0][2] > out["centre"][0][2]
+    dock.inward.setChecked(True)
+    out = dock.show_normals()
+    assert "against" in dock.status.text() and out["growth"][0][2] < 0
+    assert len(win.scene._overlay_actors) == 1

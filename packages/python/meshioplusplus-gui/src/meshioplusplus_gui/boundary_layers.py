@@ -250,3 +250,44 @@ def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
         cell for cell, cl in zip(out["cells"], out["clearance"]) if cl < 0
     ]
     return out
+
+
+def facet_normals(mesh, wall_region: str, length: float | None = None):
+    """Centres and unit normals of the surface facets of ``wall_region``.
+
+    The normal is the right-hand normal of the facet's node order. ``length``
+    scales the returned segment ends (``end = centre + length * normal``);
+    left ``None`` it is a tenth of the region's bounding-box diagonal.
+    Returns ``cells`` (global facet ids), ``centre``, ``normal`` and ``end``;
+    degenerate facets are skipped."""
+    pts = np.asarray(mesh.points, dtype=float)
+    if pts.shape[1] < 3:
+        pts = np.hstack([pts, np.zeros((len(pts), 3 - pts.shape[1]))])
+    wanted = {int(c) for c in _region_cell_indices(mesh, wall_region)}
+    if not wanted:
+        raise ValueError(f"wall region {wall_region!r} has no cells")
+    cells, centres, normals = [], [], []
+    offset = 0
+    for block in mesh.cells:
+        if block.dim == 2:
+            for k, row in enumerate(np.asarray(block.data, dtype=np.int64)):
+                if offset + k not in wanted:
+                    continue
+                p = pts[row]
+                n = np.cross(p[1] - p[0], p[2] - p[0])
+                size = float(np.linalg.norm(n))
+                if size > 0.0:
+                    cells.append(offset + k)
+                    centres.append(p.mean(axis=0))
+                    normals.append(n / size)
+        offset += len(block)
+    centre, normal = np.asarray(centres), np.asarray(normals)
+    if length is None:
+        span = float(np.linalg.norm(np.ptp(centre, axis=0))) if len(centre) else 0.0
+        length = 0.1 * span if span > 0 else 1.0
+    return dict(
+        cells=cells,
+        centre=centre,
+        normal=normal,
+        end=centre + length * normal,
+    )
