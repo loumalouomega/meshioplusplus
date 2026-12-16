@@ -216,6 +216,42 @@ def test_dragging_a_window_previews_what_it_would_pick(qtbot, tmp_path, monkeypa
     assert w._window_start is None
 
 
+def test_dragging_the_brush_paints_cells_into_the_selection(
+    qtbot, tmp_path, monkeypatch
+):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    w.session.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    w.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    cam = w.scene.renderer.GetActiveCamera()
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    pos = w.scene.cell_screen_positions()
+    w.PREVIEW_INTERVAL = 0.0
+    w.set_pick_mode("brush")
+    w.vtk_widget.SetEventInformation(int(pos[0, 0]), int(pos[0, 1]))
+    w._on_left_press(None, None)
+    assert w.session.working_selection() == [0]
+    for cell in (1, 2):  # the stroke moves on without releasing
+        w.vtk_widget.SetEventInformation(int(pos[cell, 0]), int(pos[cell, 1]))
+        w._on_mouse_move(None, None)
+    assert w.session.working_selection() == [0, 1, 2]
+    w._on_left_release(None, None)
+    w.vtk_widget.SetEventInformation(int(pos[4, 0]), int(pos[4, 1]))
+    w._on_mouse_move(None, None)  # released: moving no longer paints
+    assert w.session.working_selection() == [0, 1, 2]
+
+
 def test_pick_filters_by_cell_type(qtbot):
     from meshioplusplus_gui import selection_ops as ops
 

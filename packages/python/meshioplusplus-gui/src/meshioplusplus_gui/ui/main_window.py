@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
         self._window_start = None
+        self._brushing = False
         self._last_preview = 0.0
         self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
@@ -1756,6 +1757,7 @@ class MainWindow(QMainWindow):
         if mode not in PICK_MODES:
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
+        self._brushing = False
         if getattr(self, "_window_start", None) is not None:
             self._window_start = None  # a half-dragged box is abandoned
             self._restore_highlight()
@@ -1780,6 +1782,7 @@ class MainWindow(QMainWindow):
             self._window_start = (x, y)
             return
         if self.pick_mode == "brush":
+            self._brushing = True
             self.pick_region(
                 "brush", (x, y, BRUSH_RADIUS), add=bool(interactor.GetShiftKey())
             )
@@ -1799,6 +1802,15 @@ class MainWindow(QMainWindow):
         would pick (at most every ``PREVIEW_INTERVAL`` seconds); otherwise the
         camera style handles the move as before."""
         start = getattr(self, "_window_start", None)
+        if self.pick_mode == "brush" and getattr(self, "_brushing", False):
+            import time
+
+            now = time.monotonic()
+            if now - self._last_preview >= self.PREVIEW_INTERVAL:
+                self._last_preview = now
+                x, y = self.vtk_widget.GetEventPosition()
+                self.pick_region("brush", (x, y, BRUSH_RADIUS), add=True)
+            return
         if self.pick_mode != "window" or start is None:
             self.style.OnMouseMove()
             return
@@ -1834,6 +1846,9 @@ class MainWindow(QMainWindow):
         self._render()
 
     def _on_left_release(self, obj, event):
+        if getattr(self, "_brushing", False):
+            self._brushing = False  # the strokes are already in the selection
+            return
         start = getattr(self, "_window_start", None)
         if self.pick_mode != "window" or start is None:
             self.style.OnLeftButtonUp()
