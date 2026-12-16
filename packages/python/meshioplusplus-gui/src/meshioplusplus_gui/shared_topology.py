@@ -163,3 +163,38 @@ def blockage_ratio(body_min, body_max, domain_min, domain_max, flow_axis):
     if total <= 0:
         raise ValueError("the domain has no cross section")
     return area(body_min, body_max) / total
+
+
+def flow_frame(direction):
+    """Orthonormal rows ``(flow, side1, side2)`` with ``flow`` along
+    ``direction``."""
+    d = np.asarray(direction, float)
+    if d.shape != (3,) or np.linalg.norm(d) == 0:
+        raise ValueError("the flow direction needs three numbers, not all zero")
+    f = d / np.linalg.norm(d)
+    helper = np.array([0.0, 0.0, 1.0]) if abs(f[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    s1 = np.cross(f, helper)
+    s1 /= np.linalg.norm(s1)
+    return np.array([f, s1, np.cross(f, s1)])
+
+
+def oriented_farfield(points, direction, upstream, downstream, lateral):
+    """A far-field box aligned with ``direction``, sized in body lengths.
+
+    The body is its points' extent in the flow frame. Returns the frame, the
+    box limits in that frame (``lo``, ``hi``), its eight world corners and the
+    blockage ratio of the body's frontal bounding rectangle."""
+    frame = flow_frame(direction)
+    local = np.asarray(points, float) @ frame.T
+    lo, hi = local.min(axis=0), local.max(axis=0)
+    dlo, dhi = farfield_box(lo, hi, 0, upstream, downstream, lateral)
+    ratio = blockage_ratio(lo, hi, dlo, dhi, 0)
+    corners = np.array(
+        [
+            [x, y, z]
+            for x in (dlo[0], dhi[0])
+            for y in (dlo[1], dhi[1])
+            for z in (dlo[2], dhi[2])
+        ]
+    )
+    return dict(frame=frame, low=dlo, high=dhi, corners=corners @ frame, blockage=ratio)

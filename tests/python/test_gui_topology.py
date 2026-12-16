@@ -234,3 +234,32 @@ def test_nearest_leak_to_a_seed(qtbot):
     dock.classify()
     assert "Nearest opening to seed 1: leak 1" in dock.status.text()
     assert len(win.scene._overlay_actors) == 1
+
+
+def test_oriented_far_field(qtbot):
+    from meshioplusplus_gui import shared_topology as st
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    frame = st.flow_frame([1, 1, 0])
+    assert frame @ frame.T == pytest.approx(np.eye(3))
+    assert frame[0] == pytest.approx(np.array([1, 1, 0]) / np.sqrt(2))
+    with pytest.raises(ValueError):
+        st.flow_frame([0, 0, 0])
+    cube = _box_faces(0.0).points
+    along_x = st.oriented_farfield(cube, [1, 0, 0], 2, 5, 2)
+    assert along_x["blockage"] == pytest.approx(1 / 25)
+    assert np.ptp(along_x["corners"][:, 0]) == pytest.approx(8)
+    tilted = st.oriented_farfield(cube, [1, 1, 0], 2, 5, 2)
+    assert len(tilted["corners"]) == 8 and tilted["blockage"] < 0.2
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_box_faces(0.0), "cube")
+    dock = TopologyDock(win)
+    dock.direction.setText("1 1")
+    assert dock.farfield() is None and "three numbers" in dock.status.text()
+    dock.direction.setText("1 0 0")
+    res = dock.farfield()
+    assert res["blockage"] == pytest.approx(1 / 25)
+    assert "Aligned box" in dock.status.text()

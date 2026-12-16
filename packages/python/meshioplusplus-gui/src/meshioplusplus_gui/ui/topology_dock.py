@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QTableWidget,
@@ -61,6 +62,10 @@ class TopologyDock(QDockWidget):
         self.axis.addItems(("x", "y", "z"))
         self.axis.setAccessibleName("Flow direction")
         form.addRow("Flow direction", self.axis)
+        self.direction = QLineEdit()
+        self.direction.setAccessibleName("Flow vector")
+        self.direction.setPlaceholderText("dx dy dz (empty = use the axis above)")
+        form.addRow("Flow vector", self.direction)
         self.extents = {}
         for key, label, value in (
             ("up", "Upstream (body lengths)", 2.0),
@@ -101,6 +106,28 @@ class TopologyDock(QDockWidget):
             lo = np.zeros(3)
             hi = np.zeros(3)
             lo[: pts.shape[1]], hi[: pts.shape[1]] = pts.min(0), pts.max(0)
+            words = self.direction.text().replace(",", " ").split()
+            if words:
+                if len(words) != 3:
+                    raise ValueError("a flow vector has three numbers")
+                tilt = st.oriented_farfield(
+                    (
+                        pts
+                        if pts.shape[1] == 3
+                        else np.hstack([pts, np.zeros((len(pts), 1))])
+                    ),
+                    [float(w) for w in words],
+                    self.extents["up"].value(),
+                    self.extents["down"].value(),
+                    self.extents["side"].value(),
+                )
+                self.status.setText(
+                    "Aligned box, "
+                    + f"{np.ptp(tilt['corners'], axis=0).max():.4g} across at most; "
+                    + f"blockage ratio {tilt['blockage']:.3g}"
+                    + (" (high)" if tilt["blockage"] > 0.05 else "")
+                )
+                return tilt
             axis = self.axis.currentIndex()
             dlo, dhi = st.farfield_box(
                 lo,
