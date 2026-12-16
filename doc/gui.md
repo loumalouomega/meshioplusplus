@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+"Select cells at seams" in the surface preparation dock runs the seam search and selects every cell that uses a node of a seam pair, which the viewport draws as a selection. It replaces the working selection.
+
 "Add reference aligned in time" in the Signals tab measures the lag of the Compare-with history against the chosen one (peak of the cross-correlation, on the finer of the two time steps) and adds the reference with its times shifted by that lag, labelled with the shift. The original is untouched; the shift is one number for the whole curve, so it will not fix a drifting clock.
 
 Assemble video in the presentation plan dock joins `frame_*.png` in plan order into the named file (`.gif` through Pillow; `.mp4` and `.webm` need ffmpeg on the PATH). A relative name is placed inside the output folder. It refuses until every planned frame is rendered and current, so a video never mixes frames from different settings.

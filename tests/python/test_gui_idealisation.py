@@ -124,3 +124,19 @@ def test_dock_extracts(qtbot):
     dock.bottom.setCurrentText("b")
     assert dock.extract()["maximum"] == pytest.approx(2.0)
     assert "midsurface" in win.session.documents
+
+
+def test_dock_selects_cells_at_seams(qtbot):
+    from meshioplusplus_gui.ui.idealisation_dock import IdealisationDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = IdealisationDock(win)
+    assert dock.select_seams() is None
+    win.session.add(_seamed(), "m")
+    dock.tolerance.setValue(1e-9)
+    assert dock.select_seams() == [] and "No seams" in dock.status.text()
+    dock.tolerance.setValue(1e-6)
+    assert dock.select_seams() == [0, 1] and "selected 2 cell(s)" in dock.status.text()

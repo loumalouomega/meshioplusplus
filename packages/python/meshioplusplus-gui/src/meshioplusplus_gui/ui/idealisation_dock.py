@@ -50,9 +50,12 @@ class IdealisationDock(QDockWidget):
         layout.addWidget(self.thin_button)
         self.find_button = QPushButton("Find seams")
         self.find_button.clicked.connect(self.find)
+        self.select_button = QPushButton("Select cells at seams")
+        self.select_button.clicked.connect(self.select_seams)
         self.sew_button = QPushButton("Sew nodes")
         self.sew_button.clicked.connect(self.sew)
         layout.addWidget(self.find_button)
+        layout.addWidget(self.select_button)
         layout.addWidget(self.sew_button)
         self.top = QComboBox()
         self.top.setAccessibleName("Top face document")
@@ -122,6 +125,29 @@ class IdealisationDock(QDockWidget):
                 self.table.setItem(r, c, QTableWidgetItem(t))
         self.status.setText(f"{len(seams)} seam pair(s) within tolerance")
         return seams
+
+    def select_seams(self):
+        """Put the cells that use a seam node in the working selection, so the
+        viewport shows where the gaps are."""
+        seams = self.find()
+        if seams is None:
+            return None
+        if not seams:
+            self.status.setText("No seams within the tolerance")
+            return []
+        nodes = {int(i) for a, b, _ in seams for i in (a, b)}
+        doc = self.window.session.document()
+        cells, offset = [], 0
+        for block in doc.mesh.cells:
+            for k, row in enumerate(block.data):
+                if nodes & {int(i) for i in row}:
+                    cells.append(offset + k)
+            offset += len(block.data)
+        self.window.session.select_cells(cells)
+        self.status.setText(
+            f"{len(seams)} seam pair(s); selected {len(cells)} cell(s) that use them"
+        )
+        return cells
 
     def sew(self):
         try:
