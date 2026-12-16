@@ -196,6 +196,18 @@ Open **Results → Series** or **File → Open series…** to load a [time serie
 - Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
 - Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
 
+### Compare simulation and measurements
+
+![A simulated temperature history and synthetic thermocouple readings with the largest absolute error marked in orange](/images/desktop-gui-errors.png)
+
+1. Open a mesh or series. Choose **Results → Import data** and select a UTF-8 table. The preview shows up to eight records. Check the delimiter (comma, tab, semicolon or pipe), header setting and time column. Check one or more value columns. Each data row must have the same number of columns.
+2. Match the time and value units to the simulation. Each conversion multiplies by a scale and then adds an offset. For example, enter `0.001` as the time scale to convert milliseconds to seconds. Value settings apply to all checked columns. Unit labels in headers are descriptive. The app does not infer conversions.
+3. Choose **Import**. Times must be finite and strictly increasing. Empty cells, `NA`, `N/A`, `null` and nonfinite numeric readings give gaps. An invalid column cancels the entire import. Dashed curves show observations. Saving the project embeds the converted samples, so reopening does not require the table. Replaying a recorded import command still needs the file.
+4. Add a simulation history or import another curve. With at least two time histories, choose **Plot → Errors** and select **Prediction** and **Reference**. Prediction times must increase strictly. The app linearly interpolates the prediction at each reference time without extrapolating or filling gaps. Each matched pair carries equal weight. The signed error is prediction minus reference.
+5. The chart reports matched samples, bias (mean signed error), mean absolute error (MAE), root mean square error (RMSE) and peak absolute error. **Go to largest error** seeks the nearest available simulation frame. **Export errors** writes time, reference, interpolated prediction and signed residual. Unmatched readings remain in the file with unavailable values left blank.
+
+The equivalent import command is `session.import_history("sensor.csv", 0, [1, 2], time_scale=0.001)`. Column indices start at zero. **Plot → CSV** labels imported samples as `observed`. Remove one curve from **Statistics** or use **Results → Clear** to clear all plot data.
+
 ### Track a group over time
 
 ![Minimum, mean and maximum temperatures of 48 nodes with sample coverage and IDs of the nodes responsible for the extrema](/images/desktop-gui-group-history.png)

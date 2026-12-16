@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop observation overlays](doc/gui.md#compare-simulation-and-measurements).** Preview delimited tables, convert times and values, save observed curves with the project and compare histories using bias, MAE, RMSE and peak absolute error. Export residuals and seek the frame nearest the largest mismatch.
 - **[Desktop group histories](doc/gui.md#track-a-group-over-time).** Track selected rows or all filtered matches across a series in one pass. Inspect finite sample counts and source IDs, save the curves in projects and navigate to the exact frame of an extremum even when timestamps repeat.
 - **[Desktop curve analysis](doc/gui.md#compare-curves).** Compare time histories for multiple table rows, remove individual histories and inspect sample counts, extrema, mean, RMS and integrals. Jump to extrema on a live line or timeline and export the plot as PNG, SVG or PDF.
 - **[Interactive desktop line probes](doc/gui.md#pick-a-line-on-the-mesh).** Snap endpoints to mesh nodes from the viewport or data table. Locate plotted samples in 3D, follow their values over time and adjust individual lines while keeping pinned frames and histories.

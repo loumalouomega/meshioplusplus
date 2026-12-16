@@ -59,7 +59,7 @@ PAGES = {
         "Time series": "series",
         "Colour": "explore solid range auto range_steps style",
         "Shape": "deform ghost extrema",
-        "Extract": "history envelope results_table compare",
+        "Extract": "history import_history envelope results_table compare",
         "Line samples": "pick_probe probe clear_probes plots calculator",
         "Solver": "runs",
         "Output": "capture save",
@@ -137,6 +137,7 @@ _SYMBOLS = {
     "add_condition": "probe",
     "preflight": "auto",
     "export_case": "export",
+    "import_history": "import",
     "import_case": "import",
     "selections": "selection",
 }

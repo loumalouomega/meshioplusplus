@@ -1175,7 +1175,7 @@ class Session:
 
     def clear_probes(self, document: Optional[str] = None) -> None:
         doc = self._require(document)
-        if doc.pinned_profiles:
+        if doc.pinned_profiles or any(c.get("observed") for c in doc.histories):
             self.profiles_modified = True
             doc.pinned_profiles.clear()
         doc.probes.clear()
@@ -1430,9 +1430,24 @@ class Session:
         self._emit("probe", doc.name)
         return curves
 
+    def import_history(
+        self, path, time_column, value_columns, document=None, **options
+    ):
+        """Overlay measured data from a delimited file on the active document."""
+        from .observations import import_curves
+
+        doc = self._require(document)
+        curves = import_curves(path, time_column, value_columns, **options)
+        doc.histories.extend(curves)
+        self.profiles_modified = True
+        self._emit("probe", doc.name)
+        return curves
+
     def remove_history(self, index: int, document: Optional[str] = None) -> None:
         """Remove one history, leaving line probes and pinned profiles intact."""
         doc = self._require(document)
+        if doc.histories[index].get("observed"):
+            self.profiles_modified = True
         del doc.histories[index]
         self._emit("probe", doc.name)
 
@@ -1459,7 +1474,14 @@ class Session:
                 )
         for curve in doc.histories:
             for x, y in zip(curve["times"], curve["values"]):
-                rows.append(("history", curve["label"], x, y))
+                rows.append(
+                    (
+                        "observed" if curve.get("observed") else "history",
+                        curve["label"],
+                        x,
+                        y,
+                    )
+                )
         with open(path, "w", newline="", encoding="utf-8") as fh:
             writer = csv.writer(fh)
             writer.writerow(("plot", "label", "x", "y"))

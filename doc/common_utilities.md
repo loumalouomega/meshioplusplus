@@ -149,6 +149,8 @@ The C API's `capi_require_arg`, `capi_result_*`, `capi_take_mesh_maps`, `capi_gr
 
 ## Python
 
+In the desktop package, `meshioplusplus_gui.observations.read_table` shares delimited parsing between the preview and import. `compare_histories` interpolates predictions onto reference times and `export_errors` writes the aligned samples and signed residuals.
+
 The desktop results table and group histories share `meshioplusplus_gui.results_display.sample_summary`. It reduces finite scalar samples, retaining the first responsible ID for tied extrema. The plot statistics helper returns sample indices alongside extremum coordinates so repeated timestamps remain distinguishable.
 
 In the desktop package, `meshioplusplus_gui.results_display.indices_of_ids` maps displayed node or cell IDs to indices in request order for a given frame. `meshioplusplus_gui.probe.curve_statistics` summarises finite samples and integrates adjacent pairs without bridging gaps.

@@ -247,11 +247,18 @@ def test_histories_are_saved_with_the_project(tmp_path):
     groups = s.time_histories(
         "cell", None, "cell:S", "xx", statistics=("min", "mean", "max")
     )
+    source = tmp_path / "sensor.csv"
+    source.write_text("time,reading\n0,2\n1,4\n")
+    observations = s.import_history(source, 0, [1])
+    output = tmp_path / "curves.csv"
+    s.export_plot_csv(str(output))
+    assert "observed,Observed · sensor" in output.read_text()
+    source.unlink()
     path = tmp_path / "proj"
     s.save_project(str(path))
     t = Session()
     t.open_project(str(path))
-    assert t.documents["bar"].histories == [curve, *groups]
+    assert t.documents["bar"].histories == [curve, *groups, *observations]
 
 
 def test_pinned_profiles_survive_project_and_csv(tmp_path):

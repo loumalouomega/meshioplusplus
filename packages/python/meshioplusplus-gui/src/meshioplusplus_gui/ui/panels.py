@@ -124,6 +124,11 @@ class PlotDock(QDockWidget):
         self.stats_button.setToolTip(
             "Compare curves, jump to an extremum or remove a history"
         )
+        self.compare_button = bar.addAction("Errors", self._compare)
+        self.compare_button.setToolTip(
+            "Compare two histories at the reference sample times"
+        )
+        self.compare_button.setVisible(False)
         self.image_button = bar.addAction("Save chart…", self._save_chart)
         self.stats_button.setEnabled(False)
         self.image_button.setEnabled(False)
@@ -147,6 +152,7 @@ class PlotDock(QDockWidget):
         self.set_theme("dark")
 
     def set_theme(self, theme):
+        self.compare_button.setIcon(themed_icon("compare", theme))
         self.stats_button.setIcon(themed_icon("table", theme))
         self.image_button.setIcon(themed_icon("plots", theme))
         self.pin_button.setIcon(themed_icon("pin", theme))
@@ -157,6 +163,15 @@ class PlotDock(QDockWidget):
         ]
         self._ink = "#e1e6ed" if self._dark else "#29384a"
         self.figure.set_facecolor(self._bg)
+
+    def _compare(self):
+        from .observation_dialogs import CompareHistories
+
+        self.pause_requested.emit()
+        dialog = CompareHistories(self)
+        if dialog.exec() and dialog.jump_time is not None:
+            self.time_requested.emit(dialog.jump_time)
+        dialog.deleteLater()
 
     def _statistics(self):
         from .curve_stats import CurveStats
@@ -330,6 +345,7 @@ class PlotDock(QDockWidget):
         self._options_action.setVisible(bool(probes))
         histories = [] if doc is None else doc.histories
         self.histories = list(histories)
+        self.compare_button.setVisible(len(histories) >= 2)
         self._transient = bool(doc and doc.series is not None)
         groups = [] if doc is None else doc.pinned_profiles
         labels = [group["label"] for group in groups]
@@ -428,7 +444,10 @@ class PlotDock(QDockWidget):
         ax.tick_params(labelsize=10)
         for index, curve in enumerate(histories):
             (line,) = ax.plot(
-                curve["times"], curve["values"], marker=".", label=curve["label"]
+                curve["times"],
+                curve["values"],
+                "o--" if curve.get("observed") else ".-",
+                label=curve["label"],
             )
             self.history_indices[line] = index
             self.history_lines += 1

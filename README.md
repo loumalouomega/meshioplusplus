@@ -1234,6 +1234,7 @@ meshioplusplus-gui part.vtu result.vtu
 
 - **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents and show panels from Window. Find commands and keyboard shortcuts under Help.
 - **[Entity data table](doc/gui.md#entity-data-table)**. Open Inspect → Data to filter node and element fields, locate rows in the viewport, create selection sets and plot histories. Export the filtered table as CSV or install `meshioplusplus-gui[excel]` for XLSX.
+- **[Compare simulation and measurements](doc/gui.md#compare-simulation-and-measurements).** Overlay CSV or TSV readings, inspect prediction errors at sensor times and export matched values and residuals.
 - **[Group histories](doc/gui.md#track-a-group-over-time).** Plot the minimum, mean, maximum or sum for a fixed set of nodes or elements. Jump from a peak to the exact frame and responsible entity.
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
 - **[Interactive line probes](doc/gui.md#pick-a-line-on-the-mesh).** Pick two nodes on the model or in the data table. Click a profile to track a sample on the mesh during playback. Reverse, resample or remove individual lines.

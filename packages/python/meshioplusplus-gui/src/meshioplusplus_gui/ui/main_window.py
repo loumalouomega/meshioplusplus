@@ -806,6 +806,11 @@ class MainWindow(QMainWindow):
             "Browse node and element data",
             self.calculator_dock.show_entities,
         )
+        add(
+            "import_history",
+            "Overlay observations from CSV or TSV",
+            self._import_history,
+        )
         add("results_table", "Results table per part", self._show_results_table)
         add(
             "compare",
@@ -917,6 +922,7 @@ class MainWindow(QMainWindow):
             "range_steps": "All steps",
             "deform": "Deform",
             "find": "Find ID",
+            "import_history": "Import data",
             "history": "History",
             "results_table": "Table",
             "compare": "Compare",
@@ -1832,6 +1838,25 @@ class MainWindow(QMainWindow):
         self._render()
         return added
 
+    def _import_history(self):
+        from .observation_dialogs import ImportHistory
+
+        self.time_bar.pause()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import observations",
+            filter="Tables (*.csv *.tsv *.txt *.dat);;All files (*)",
+        )
+        if not path:
+            return
+        dialog = ImportHistory(path, self)
+        if dialog.exec():
+            self.run_command(
+                call_text("session", "import_history", path, **dialog.options),
+                background=True,
+            )
+        dialog.deleteLater()
+
     def _export_plot(self) -> None:
         doc = self.session.document()
         if doc is None or not (doc.probes or doc.histories or doc.pinned_profiles):
@@ -1988,6 +2013,9 @@ class MainWindow(QMainWindow):
         if doc is None or doc.series is None or self._busy:
             return
         curve = doc.histories[index]
+        if curve.get("observed"):
+            self.time_bar.seek_time(curve["times"][step])
+            return
         self.time_bar.seek(step)
         if doc.step != step or doc.modified:
             return
@@ -2383,7 +2411,7 @@ class MainWindow(QMainWindow):
         if modified:
             changes.append("Modified documents: " + ", ".join(modified))
         if self.session.profiles_modified:
-            changes.append("Pinned profiles have changed.")
+            changes.append("Pinned profiles or imported observations have changed.")
         if self.session.scenes_modified:
             changes.append("Saved scenes have changed.")
         box.setTextFormat(Qt.PlainText)
