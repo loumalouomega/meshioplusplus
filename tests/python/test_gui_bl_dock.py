@@ -290,3 +290,54 @@ def test_measure_the_achieved_first_height(qtbot):
     assert "Wall" in out and "100% within 10%" in dock.table.item(0, 2).text()
     dock.wall.setText("Nope")
     assert dock.measure() is None and "Cannot measure" in dock.status.text()
+
+
+def test_assign_roles_and_skip():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.boundary_layers import assign_roles, collision_rays
+
+    m = _channel(0.5)
+    m.cell_sets = {
+        "Wall": [np.array([0])],
+        "Lid": [np.array([1])],
+        "Both": [np.array([0])],
+    }
+    r = assign_roles(m, {"Wall": "wall", "Lid": "symmetry"})
+    assert r["growth"] == [0] and r["blocked"] == [1]
+    assert r["regions"]["Lid"] == dict(role="symmetry", facets=1)
+    with pytest.raises(ValueError):
+        assign_roles(m, {"Wall": "paint"})
+    with pytest.raises(ValueError):
+        assign_roles(m, {"Nope": "wall"})
+    with pytest.raises(ValueError):
+        assign_roles(m, {"Wall": "wall", "Both": "exclude"})
+    full = _channel(0.5)
+    assert isinstance(full, mio.Mesh)
+    skipped = collision_rays(full, "Wall", 0.2, skip=[1])
+    assert skipped["cells"] == [0]
+
+
+def test_dock_assigns_roles(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_channel(0.5), "ch")
+    win.scene = Scene(win.session)
+    dock = BoundaryLayerDock(win)
+    dock.roles.setText("Wall=wall")
+    assert dock.assign_roles()["growth"] == [0, 1]
+    dock.roles.setText("Wall")
+    assert dock.assign_roles() is None and "Cannot assign" in dock.status.text()
+    dock.roles.setText("Wall=exclude")
+    dock.assign_roles()
+    dock.wall.setText("Wall")
+    dock.fields["thickness"].setValue(0.1)
+    res = dock.preview_rays()
+    assert res is None or res["cells"] == []

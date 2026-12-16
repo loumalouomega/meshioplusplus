@@ -85,6 +85,12 @@ class BoundaryLayerDock(QDockWidget):
         form.addRow("Channel gap (m)", self.gap)
         self.compare_button = QPushButton("Compare strategies for this gap")
         self.compare_button.clicked.connect(self.compare)
+        self.roles = QLineEdit()
+        self.roles.setAccessibleName("Layer roles")
+        self.roles.setPlaceholderText("Wall=wall, Inlet=exclude, Mid=symmetry")
+        form.addRow("Layer roles", self.roles)
+        self.roles_button = QPushButton("Assign the layer roles")
+        self.roles_button.clicked.connect(self.assign_roles)
         self.measure_button = QPushButton("Measure the first layer on these walls")
         self.measure_button.clicked.connect(self.measure)
         self.solve_button = QPushButton("Solve the stack")
@@ -93,6 +99,7 @@ class BoundaryLayerDock(QDockWidget):
         self.button.clicked.connect(self.design)
         layout.addWidget(self.button)
         layout.addWidget(self.solve_button)
+        layout.addWidget(self.roles_button)
         layout.addWidget(self.measure_button)
         layout.addWidget(self.compare_button)
         layout.addWidget(self.rays_button)
@@ -161,7 +168,12 @@ class BoundaryLayerDock(QDockWidget):
             return None
         try:
             mesh = self.window.session._require(None).mesh
-            res = collision_rays(mesh, name, self.fields["thickness"].value())
+            res = collision_rays(
+                mesh,
+                name,
+                self.fields["thickness"].value(),
+                skip=getattr(self, "layer_roles", {}).get("blocked"),
+            )
         except Exception as exc:
             self.status.setText(f"Cannot preview: {exc}")
             return None
@@ -184,6 +196,35 @@ class BoundaryLayerDock(QDockWidget):
                 [[2 * i, 2 * i + 1] for i in range(len(keep))],
                 color=(1.0, 0.2, 0.2) if pick else (0.2, 0.8, 0.3),
             )
+        return res
+
+    def assign_roles(self):
+        """Give named boundary regions a role (wall, exclude, symmetry); the
+        layer preview skips excluded and symmetry facets afterwards."""
+        from ..boundary_layers import ROLES, assign_roles
+
+        roles = {}
+        try:
+            for part in self.roles.text().split(","):
+                if not part.strip():
+                    continue
+                if "=" not in part:
+                    raise ValueError(f"expected name=role, got {part.strip()!r}")
+                name, role = (x.strip() for x in part.split("=", 1))
+                roles[name] = role
+            if not roles:
+                raise ValueError(f"give name=role pairs (roles: {', '.join(ROLES)})")
+            res = assign_roles(self.window.session._require(None).mesh, roles)
+        except Exception as exc:
+            self.status.setText(f"Cannot assign roles: {exc}")
+            return None
+        self.layer_roles = res
+        self.status.setText(
+            "; ".join(
+                f"{n}: {r['role']} ({r['facets']} facet(s))"
+                for n, r in res["regions"].items()
+            )
+        )
         return res
 
     def measure(self):

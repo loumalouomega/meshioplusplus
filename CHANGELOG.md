@@ -22,6 +22,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
+- GUI: Window → Boundary layer assigns layer roles (wall, exclude, symmetry) to named boundary regions; the ray preview skips excluded and symmetry facets.
 - GUI: Window → Boundary layer measures the achieved first-layer height on named walls of a generated volume mesh (`boundary_layers.measure_first_height`).
 - GUI: Window → Boundary layer compares truncating, lowering the growth ratio and excluding the wall for a channel gap (`bl_design.compare_strategies`).
 - GUI: Window → Boundary layer previews the layer rays of a wall region in the viewport, with the gap and clearance to the facing wall and the colliding rays in red (`boundary_layers.collision_rays`).

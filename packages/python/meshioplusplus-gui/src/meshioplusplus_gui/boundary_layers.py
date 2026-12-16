@@ -195,7 +195,9 @@ def detect_layer_collisions(
     }
 
 
-def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
+def collision_rays(
+    mesh, wall_region: str, thickness: float, skip=None
+) -> dict[str, Any]:
     """Rays from each wall facet towards the wall facing it, for a viewport
     preview of where a stack of ``thickness`` would close the channel.
 
@@ -203,7 +205,9 @@ def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
     facet whose normal opposes its own and is ``thickness`` long. ``gap`` is
     the distance between the two centres, ``clearance`` the gap left between
     the two fronts (``gap - 2 * thickness``; negative where they collide) and
-    ``opposite`` the facing facet. Facets with nothing facing them have no ray.
+    ``opposite`` the facing facet. Facets with nothing facing them have no ray;
+    facet ids in ``skip`` (excluded or symmetry facets) get no ray but still
+    count as facing walls.
     Returns ``cells`` (global facet ids), ``start``, ``end``, ``gap``,
     ``clearance``, ``opposite`` and ``colliding``, all in matching order."""
     if not thickness > 0:
@@ -214,6 +218,7 @@ def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
     wanted = {int(c) for c in _region_cell_indices(mesh, wall_region)}
     if not wanted:
         raise ValueError(f"wall region {wall_region!r} has no cells")
+    blocked = {int(c) for c in (skip or ())}
     centres, normals, ids = [], [], []
     offset = 0
     for block in mesh.cells:
@@ -234,6 +239,8 @@ def collision_rays(mesh, wall_region: str, thickness: float) -> dict[str, Any]:
         k: [] for k in ("cells", "start", "end", "gap", "clearance", "opposite")
     }
     for i in range(len(c)):
+        if ids[i] in blocked:
+            continue
         facing = np.flatnonzero(nrm @ nrm[i] < -0.5)
         if not len(facing):
             continue
@@ -350,4 +357,35 @@ def measure_first_height(mesh, patches, requested=None) -> dict[str, Any]:
             row["ratio"] = float(vals.mean() / requested)
             row["within_10pct"] = float(np.mean(np.abs(vals / requested - 1.0) <= 0.1))
         out[name] = row
+    return out
+
+
+ROLES = ("wall", "exclude", "symmetry")
+
+
+def assign_roles(mesh, roles: dict[str, str]) -> dict[str, Any]:
+    """Check and summarise the layer roles given to named boundary regions.
+
+    ``roles`` maps a region name to ``"wall"`` (grow layers), ``"exclude"``
+    (no layers, for example an inlet or a patch the user paints out) or
+    ``"symmetry"`` (a symmetry plane: no layers, and the neighbouring walls'
+    layers end on it). Unknown roles or regions with no cells raise
+    ``ValueError``. Returns the role of each region with its facet count and
+    the ``growth`` (walls) and ``blocked`` (exclude and symmetry) facet ids."""
+    out: dict[str, Any] = {"regions": {}, "growth": [], "blocked": []}
+    for name, role in roles.items():
+        if role not in ROLES:
+            raise ValueError(f"role of {name!r} must be one of {', '.join(ROLES)}")
+        cells = [int(c) for c in _region_cell_indices(mesh, name)]
+        if not cells:
+            raise ValueError(f"region {name!r} has no cells")
+        out["regions"][name] = dict(role=role, facets=len(cells))
+        (out["growth"] if role == "wall" else out["blocked"]).extend(cells)
+    clash = sorted(set(out["growth"]) & set(out["blocked"]))
+    if clash:
+        raise ValueError(
+            f"{len(clash)} facet(s) are both a wall and excluded or symmetry"
+        )
+    out["growth"] = sorted(set(out["growth"]))
+    out["blocked"] = sorted(set(out["blocked"]))
     return out
