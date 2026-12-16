@@ -66,6 +66,7 @@ class Workflow:
     roles: dict = field(default_factory=dict)  # role -> recorded document name
     checks: dict = field(default_factory=dict)
     input_type: str = ""  # "", "surface", "volume" or "points": what an input must be
+    output_type: str = ""  # the same kinds, required of the result after the last step
 
     @classmethod
     def from_log(cls, log, indices=None, documents=()):
@@ -236,6 +237,11 @@ def run(
                         break
             if stop:
                 break
+        else:
+            if workflow.output_type and info["status"] == "ok":
+                problem = input_problem(session.document().mesh, workflow.output_type)
+                if problem:
+                    info.update(status="failed", error=f"output: {problem}")
     return report
 
 

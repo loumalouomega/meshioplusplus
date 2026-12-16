@@ -238,3 +238,15 @@ def test_input_types_stop_the_wrong_fixtures_early():
     rep = wf.run(flow, [_box(2), surface], Session, _load)
     assert rep[surface]["status"] == "failed" and "load:" in rep[surface]["error"]
     assert rep[surface]["ran"] == 0
+
+
+def test_output_type_is_checked_after_the_last_step():
+    flow = wf.Workflow.from_log(["pass"])
+    flow.output_type = "volume"
+    rep = wf.run(flow, [_box(2)], Session, _load)
+    assert rep[list(rep)[0]]["status"] == "ok"
+    flow.output_type = "surface"
+    rep = wf.run(flow, [_box(2)], Session, _load)
+    info = rep[list(rep)[0]]
+    assert info["status"] == "failed" and "output: a surface mesh" in info["error"]
+    assert info["ran"] == 1  # the step ran; only the result was refused

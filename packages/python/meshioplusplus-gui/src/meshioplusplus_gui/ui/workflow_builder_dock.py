@@ -45,6 +45,10 @@ class WorkflowBuilderDock(QDockWidget):
         self.input_type.addItems(("any", *wf.INPUT_TYPES))
         self.input_type.setAccessibleName("Input type")
         layout.addWidget(self.input_type)
+        self.output_type = QComboBox()
+        self.output_type.addItems(("any", *wf.INPUT_TYPES))
+        self.output_type.setAccessibleName("Output type")
+        layout.addWidget(self.output_type)
         self.bind_edit = QLineEdit()
         self.bind_edit.setAccessibleName("Bind picks to saved sets")
         self.bind_edit.setPlaceholderText("step=saved set, e.g. 3=Flange")
@@ -112,6 +116,8 @@ class WorkflowBuilderDock(QDockWidget):
             return None
         kind = self.input_type.currentText()
         self.flow.input_type = "" if kind == "any" else kind
+        out_kind = self.output_type.currentText()
+        self.flow.output_type = "" if out_kind == "any" else out_kind
         notes = self.flow.validate()
         order = self.flow.dry_run(parts=list(s.documents))["order"]
         self.summary.setText(
