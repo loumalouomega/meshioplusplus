@@ -13,6 +13,10 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 - GUI: the Size field dock exports the mesh and its size field as a Medit `.mesh` and `.sol` pair for an external mesher such as MMG (`Session.export_size_field`; roadmap 21.12).
 - GUI: the Section drawing dock adds the last viewport click as a dimension point; two clicks make one feature dimension, optionally snapped to a section corner (roadmap 21.28).
+- Desktop workspaces now remember ribbon groups, active tab, quick access and viewport layout. Import and export portable layouts with a preview, navigate the ribbon by keyboard and search or reorder pinned commands.
+- Limit events can track selected cells, show an interactive strip under playback, jump to a governing entity, set a padded frame range and add evidence to a report. Projects retain saved thresholds and rule settings.
+- Long tool panels scroll on smaller displays. Sketches and other viewport previews redraw when edited or cleared. The [desktop gallery](doc/gui-gallery.md) illustrates the GUI workflows.
+
 - GUI: dragging across the Path probe chart picks the arc-length interval to highlight on the path, shading it on the chart (roadmap 21.29).
 - GUI: the Boundary layer dock takes a symmetry plane (point and normal) and keeps the grown layers above wall points on that plane in it (roadmap 21.14).
 - GUI: the handles pick mode also drags the sketch points in the viewport; each moves in the view plane, is projected onto the sketch plane and the sketch is solved again (roadmap 21.6).

@@ -1488,13 +1488,13 @@ Take a revised CAD part through boundary checks, refinement and verification of 
 
 ## 21. Native GUI for engineering pre- and post-processing {#native-gui}
 
-The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
+See the [desktop workflow gallery](./gui-gallery.md) for the controls available today, including [workspace profiles and command discovery](./gui-gallery.md#group-1). The goal is to take a model from its first sketch to a reproducible engineering decision in the [native PySide application](./gui.md). A useful first exercise is a mounting plate with a loaded bore. Change the hole spacing, remesh only the affected area, rerun a recorded case and locate the element behind a changed stress peak. A second exercise follows a temperature sensor through a transient channel calculation.
 
 [Section 20](#desktop-review) owns physical units, revision correspondence, coverage checks, remeshed envelopes, section equilibrium, result layers, convergence and review packages. Reuse those decisions here. The entries below extend the current ribbon, CAD history, selection sets, playback, line probes, group histories and [measurement comparisons](./gui.md#compare-simulation-and-measurements). Effort estimates describe the proposed work. Release dates remain open.
 
 | Workflow | Open groups | First useful result |
 | --- | --- | --- |
-| Workspace and selection | [21.1](#gui-workspace-profiles-and-command-discovery) · [21.2](#gui-accessible-navigation-and-visual-consistency) · [21.3](#gui-precise-viewport-selection) · [21.4](#gui-project-recovery-and-revision-branches) | Recover a project and select the intended face without losing the previous view. |
+| Workspace and selection | [21.2](#gui-accessible-navigation-and-visual-consistency) · [21.3](#gui-precise-viewport-selection) · [21.4](#gui-project-recovery-and-revision-branches) | Recover a project and select the intended face without losing the previous view. |
 | CAD and assemblies | [21.5](#gui-sketch-planes-and-geometric-construction) · [21.6](#gui-constraint-solving-and-design-parameters) · [21.7](#gui-feature-dependencies-and-solid-editing) · [21.8](#gui-surface-preparation-and-idealisation) · [21.9](#gui-assembly-placement-and-interference) · [21.10](#gui-fluid-domains-and-shared-topology) · [21.11](#gui-section-drawings-and-manufacturing-references) | Rebuild a constrained plate, inspect its fit and prepare a simulation copy. |
 | Mesh preparation | [21.12](#gui-mesh-size-field-editor) · [21.13](#gui-structured-blocking-and-swept-mesh-setup) · [21.14](#gui-boundary-layer-design-and-inspection) · [21.15](#gui-mesh-surgery-and-repair-history) · [21.16](#gui-mesh-acceptance-and-adaptation-cycles) | Compare local sizes and repair a failed patch while preserving boundary sets. |
 | Physics and assignments | [21.17](#gui-problem-type-and-solver-capability-editor) · [21.18](#gui-material-curves-and-orientation-fields) · [21.19](#gui-beams-shells-and-laminate-layups) · [21.20](#gui-load-paths-time-functions-and-combinations) · [21.21](#gui-connections-and-fastener-definitions) · [21.22](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
@@ -1507,22 +1507,11 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 **Provider boundaries.** Keep CAD modelling and constraint solving in the optional desktop stack. Use existing providers for volume generation and external solvers for analysis. Verify provider capabilities against a small fixture before designing controls around an optional feature. Where a group depends on an unimplemented operation in §§15–17, use its existing roadmap number for the kernel and track only the desktop integration here.
 
-### 21.1 Workspace profiles and command discovery **M** {#gui-workspace-profiles-and-command-discovery}
-
-- **State today.** `ui/ribbon.py` — The ribbon shares actions with command search. A person alternating between geometry cleanup and results review needs different tools and panel space in each task. `workspace.py` already holds action-ID profiles, quick access, context-aware shortcut conflicts and import previews; Window → Workspaces now applies the four presets, saves and recalls named layouts and resets the layout; a shortcut editor (Window → Keyboard shortcuts…) now reports duplicates and invalid keys and persists by command ID; Window → Quick access pins and unpins any command on a toolbar strip, reorders and resets it, and stores command identifiers with the workspace preferences (an identifier that no longer exists is skipped, not lost); the shortcut editor also gives each command a focus context (global, viewport, text or sketch) and reports clashes only between contexts that can overlap, persisting the contexts; a saved named layout also keeps the viewport layout (1, 2 or 4 panes) and the splitter ratios (unavailable commands now stay in the command search, greyed with the reason). The Tools dock's Shortcuts calculator already reports conflicts by context.
-- **Steps.**
-  - **21.1.1** Let users save a workspace with visible groups, dock positions, splitter ratios, viewport layout and active tab. Ship compact, CAD, meshing and results presets.
-  - **21.1.2** Add a quick access strip with pin, reorder and reset. Store action identifiers so translated labels and renamed files do not break a preset.
-  - **21.1.3** Offer a shortcut editor that detects conflicts by focus context, including text entry, sketch capture and viewport navigation.
-  - **21.1.4** Show why a command is unavailable in search results and offer the missing prerequisite, such as selecting a field or opening a series.
-  - **21.1.5** Preview imported workspace settings and list unavailable actions. Keep a recovery command reachable when all panels are hidden.
-- **Done when.** Move a dual-monitor layout onto a laptop, switch language and disable a provider. All panels remain reachable, missing tools are explained and a reset restores the default layout without changing the model.
-
 ### 21.2 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
 - **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain. The Analysis dock's Contrast tab already rates colour pairs.
 - **Steps.**
-  - **21.2.1** Give ribbon groups predictable arrow-key travel, mnemonic hints and a visible focus ring. Return focus to the invoking control after a dialog closes.
+  - **21.2.1** Add mnemonic hints to the keyboard navigation and return focus to the invoking control after a dialog closes.
   - **21.2.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
   - **21.2.3** Pair status colours with shapes and text. Offer colour-vision previews and check text, annotations and plot lines against the actual background.
   - **21.2.4** Provide a keyboard alternative to point picking using an ID, coordinates or the current table row. Expose chart samples as a navigable table.
@@ -1534,7 +1523,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 - **State today.** `ui/main_window.py` — The current pick modes, entity readout and saved sets provide targets for a richer interactive selector. `selection_ops.py` already holds windows, lasso, brush, depth candidates, growth, shrink, inversion and a separate selection history; the Selection Sets dock and `Session.grow_selection` and related calls now apply grow (rings or angle, with seam stops), shrink, invert, selection-only undo and promotion; `pick_in_view` selects by screen rectangle, lasso or brush under the camera; the toolbar's window (containment or crossing) and brush pick modes drive it; screen picks can be limited to typed cell types (`filter_cell_types`); the lasso gesture, visible-only versus through selection, depth-ordered candidates, a screen pick can be previewed, counting and highlighting the cells without changing the working selection; they can also be limited to named regions; or to blocks (parts) by number; or to B-rep faces and edges (`face 3, edge 1`, on meshes that carry CAD entity ids); while a window box is dragged the cells it would pick are previewed live (counted in the status bar and highlighted, throttled to ten times a second, the working selection untouched until release; a brush stroke keeps adding the cells under the cursor while the button is held, at the same rate, and a lasso mode takes a free outline dragged with the button held, previewing the cells whose centres lie inside and picking them on release).
 - **Steps.**
   - **21.3.1** Unify node, edge, face, element, part and CAD selection filters. Show the effective filter at the pointer and in the status bar.
-  - **21.3.2** Add left-to-right containment and right-to-left crossing windows, polygon lasso and a radius brush. Preview the count before committing.
+  - **21.3.2** Extend the window and lasso count preview to brush strokes before committing them. Check direction-dependent containment and crossing on partially visible elements.
   - **21.3.3** Separate visible-only from through selection. Cycle coincident candidates with a depth-ordered list that identifies document, block and original ID.
   - **21.3.4** Grow by adjacency or smooth angle, shrink by one ring and stop at named seams, material jumps or non-manifold junctions.
   - **21.3.5** Keep selection undo separate from mesh undo. Allow temporary isolation, inversion within scope and promotion of the final result to a named set.
@@ -1861,12 +1850,9 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.33 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
 
-- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist, with an Events dock (`ui/events_dock.py`) for limits, occurrence list, seeking, stepping and export ([guide](./gui.md#limit-episodes-and-events)). Envelopes (`envelope.py`) track governing steps and exposure.
+- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist, with an Events dock (`ui/events_dock.py`) for limits, occurrence list, seeking, stepping and export ([guide](./gui.md#limit-episodes-and-events)). The [event strip](./gui-gallery.md#group-33) supports selected cell histories, saved limits, source navigation, padded playback ranges and report notes. Envelopes (`envelope.py`) track governing steps and exposure.
 - **Steps.**
-  - **21.33.1** Define limits on a selected entity or derived quantity, not only on plotted histories.
-  - **21.33.2** Draw event strips below the timeline and move the dock's next, previous and loop controls to the playback toolbar.
-  - **21.33.3** Open each occurrence's source entity as well as its frame. Save limits with the project.
-  - **21.33.4** Feed selected failures into §20.8.
+  - **21.33.4** Connect the selected occurrence to the review package when §20.8 is available. Preserve source identifiers and unresolved intervals.
 - **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
 
 ### 21.34 Presentation timelines and scientific figures **M** {#gui-presentation-timelines-and-scientific-figures}
@@ -1921,7 +1907,6 @@ The goal is to take a model from its first sketch to a reproducible engineering 
   - **21.38.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
   - **21.38.3** Add a sample gallery with expected mesh counts, result ranges, dependencies, download size and a reset action. Include recorded solver outputs for offline use.
   - **21.38.4** Replay each exercise in automated Qt tests with semantic assertions and selected visual checks across light, dark and high-contrast settings.
-  - **21.38.5** Collect a user-previewed diagnostic bundle with application versions, rendering backend, reproducible steps and optional redacted logs. Exclude project data by default.
 - **Done when.** Complete a tutorial without network access or a solver, resume after closing the application and repeat it using keyboard commands. A diagnostic bundle contains no model files or identifying paths.
 
 ---
@@ -2073,7 +2058,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Curved, hex and swept meshes | 16.1 to 16.4 | `untangle_curved` eliminates inverted curved elements on the CAD corpus (`order=2`); `sweep_path`, `loft`, `sweep_hex` and `pillow_hex` produce positive-Jacobian volume blocks |
 | Intrinsic geometry and deformation | 17.1 to 17.4 | `intrinsic_delaunay` yields non-negative cotangent Laplacians on degenerate CAD skins; Screened Poisson, BPA, `deform_arap`/`deform_cage` and SLIM UV parameterization pass parity and injectivity gates |
 | Desktop engineering study | 20.1 to 20.8 | Revise a loaded bracket, verify boundary coverage, compare three refinements and reopen the governing load case from a review pin. |
-| Editable mounting plate | 21.1 to 21.9, 21.11 | Reopen a branched project, change the bolt spacing, inspect assembly fit and regenerate the drawing. |
+| Editable mounting plate | 21.2 to 21.9, 21.11 | Reopen a branched project, change the bolt spacing, inspect assembly fit and regenerate the drawing. |
 | Meshed flow passage | 21.10, 21.12 to 21.16 | Extract a passage, size its throat, inspect the first wall layer and repair a failed patch without changing port IDs. |
 | Reproducible solver study | 21.17 to 21.25 | Follow a load from the form into a generated deck, recover a failed stage and compare feasible variants. |
 | Traceable results | 21.26 to 21.34 | Locate an event on a recorded series, inspect its underlying samples and regenerate a calibrated comparison figure. |
