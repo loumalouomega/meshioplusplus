@@ -77,6 +77,7 @@ _PATHS = {
     "free_edges": "M3 20V4h12 M21 9v11H9 M18 4l3 3",
     "compare": "M3 4h7v16H3z M14 4h7v16h-7z M12 2v20",
     "table": "M3 4h18v16H3z M3 9h18M3 14h18M9 4v16",
+    "workflow_builder": "M4 6h6v4H4zM14 14h6v4h-6zM7 10v4h7M10 8h4",
     "workflow_tools": "M4 20h16M7 20V10M12 20V4M17 20v-7",
     "analysis": "M3 3v18h18M6 15c2-8 4-8 6 0s4 8 6 0",
     "events": "M3 3v18h18M6 16h4V8h4v8h4M3 12h18",

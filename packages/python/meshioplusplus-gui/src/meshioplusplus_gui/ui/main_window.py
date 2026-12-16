@@ -197,6 +197,7 @@ class MainWindow(QMainWindow):
         self.axes.InteractiveOff()
 
         from .analysis_dock import AnalysisDock
+        from .workflow_builder_dock import WorkflowBuilderDock
         from .workflow_dock import WorkflowDock
         from .assistant_dock import AssistantDock
         from .cad_dock import CadDock
@@ -325,6 +326,13 @@ class MainWindow(QMainWindow):
         self.workflow_dock = WorkflowDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.workflow_dock)
         self.workflow_dock.hide()
+
+        self.workflow_builder_dock = WorkflowBuilderDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.workflow_builder_dock)
+        self.workflow_builder_dock.hide()
+        self.workflow_builder_dock.visibilityChanged.connect(
+            lambda v: v and self.workflow_builder_dock.refresh()
+        )
 
         self.field_dock = FieldDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
@@ -907,6 +915,7 @@ class MainWindow(QMainWindow):
             ("events", self.events_dock),
             ("analysis", self.analysis_dock),
             ("workflow_tools", self.workflow_dock),
+            ("workflow_builder", self.workflow_builder_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
@@ -977,6 +986,7 @@ class MainWindow(QMainWindow):
             "events": "Events",
             "analysis": "Analysis",
             "workflow_tools": "Tools",
+            "workflow_builder": "Workflow",
             "cad_model": "CAD model",
             "explore": "Explore",
             "runs": "Runs",

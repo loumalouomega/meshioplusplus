@@ -1893,7 +1893,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.36 Reusable workflows and guided automation **L** {#gui-reusable-workflows-and-guided-automation}
 
-- **State today.** `ui/pipeline_graph_dock.py` — The command log, operation queue and pipeline graph capture individual steps. Turn a recorded session into a parameterised workflow that another analyst can inspect. `workflow_cache.py` already caches deterministic steps and explains invalidation; promotion of recorded commands, branching and headless export remain.
+- **State today.** `ui/pipeline_graph_dock.py` — The command log, operation queue and pipeline graph capture individual steps. Turn a recorded session into a parameterised workflow that another analyst can inspect. `workflow_cache.py` and `workflow.py` already promote logged commands into roles, replay them over files with per-file isolation, a checksum cache with invalidation reasons and a headless recipe export, behind the Results → Workflow dock; typed inputs and outputs, saved-selection binding, conditional branches, per-part iteration and the resolved-order preview remain.
 - **Steps.**
   - **21.36.1** Promote selected commands into typed inputs, intermediate results and outputs. Replace hard-coded document names with explicit source roles.
   - **21.36.2** Provide a dependency preview, input validation and dry-run estimates. Mark commands that require an interactive pick and allow binding a saved selection instead.

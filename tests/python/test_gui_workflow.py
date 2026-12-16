@@ -1,0 +1,119 @@
+"""Promoted workflows replayed over fixtures, with caching and recipes."""
+
+import numpy as np
+import pytest
+
+import meshioplusplus as mio
+
+pytest.importorskip("meshioplusplus_gui")
+wf = pytest.importorskip("meshioplusplus_gui.workflow")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+
+def _box(n):
+    return mio.box(dims=(n, n, n), size=(1.0, 1.0, 1.0), cell_type="tetra")
+
+
+def _load(session, fixture):
+    if fixture is None:
+        raise OSError("missing file")
+    session.add(fixture, "input")
+    return "input"
+
+
+LOG = [
+    "mesh = mio.clean(mesh)",
+    "session.set_view(color_by=None)",
+    "x = session.document('plate').mesh",
+]
+
+
+def test_promotion_makes_roles_and_flags_picks():
+    flow = wf.Workflow.from_log(
+        LOG + ["session.select(faces=[1])"], documents=["plate"]
+    )
+    assert "{doc1}" in flow.steps[2].template and flow.roles == {"doc1": "plate"}
+    assert flow.steps[3].needs_pick
+    problems = flow.validate()
+    assert any("interactive pick" in p for p in problems)
+    assert flow.resolve({"doc1": "input"})[2] == "x = session.document('input').mesh"
+    dry = flow.dry_run()
+    assert dry["interactive"] == [3] and dry["cost"] == 4
+
+
+def test_replay_isolates_failures_and_caches():
+    flow = wf.Workflow.from_log(LOG[:1] + ["raise RuntimeError('bad export')"])
+    flow2 = wf.Workflow.from_log(LOG[:1] + ["pass"])
+    cache = wf.StepCache()
+    fixtures = [_box(2), None, _box(3)]
+    rep = wf.run(flow2, fixtures, Session, _load, cache=cache)
+    statuses = [rep[f]["status"] for f in fixtures]
+    assert statuses == ["ok", "failed", "ok"] and "load" in rep[None]["error"]
+    assert cache.misses >= 2
+    # a changed last step reuses the cached cleaning of each input
+    rep = wf.run(flow, fixtures, Session, _load, cache=cache)
+    assert rep[fixtures[0]]["cached"] == 1 and rep[fixtures[0]]["status"] == "failed"
+    assert rep[fixtures[2]]["cached"] == 1 and "bad export" in rep[fixtures[2]]["error"]
+
+
+def test_policy_continue_and_checks():
+    flow = wf.Workflow.from_log(["raise RuntimeError('x')", "pass"])
+    rep = wf.run(flow, [_box(2)], Session, _load, policy="continue")
+    assert rep[list(rep)[0]]["ran"] == 1  # the second step still ran
+    flow = wf.Workflow.from_log(["pass"])
+    flow.steps[0].check = "never"
+    flow.checks["never"] = lambda s, d: False
+    rep = wf.run(flow, [_box(2)], Session, _load)
+    assert "check 'never' failed" in rep[list(rep)[0]]["error"]
+
+
+def test_cache_invalidation_reasons():
+    cache = wf.StepCache()
+    mesh = _box(2)
+    cache.put(cache.key("c", wf.mesh_digest(mesh), "v1"), mesh)
+    d = wf.mesh_digest(mesh)
+    assert cache.invalid_reason("c", d, "v1") is None
+    assert cache.invalid_reason("c", d, "v2") == "provider version changed"
+    assert cache.invalid_reason("c", "other", "v1") == "input changed"
+    assert cache.invalid_reason("z", d, "v1") == "not cached"
+    other = _box(3)
+    assert wf.mesh_digest(other) != d and wf.mesh_digest(_box(2)) == d
+
+
+def test_recipe_marks_desktop_steps():
+    flow = wf.Workflow.from_log(["mesh = mio.clean(mesh)", "session.select(faces=[1])"])
+    text, desktop = wf.recipe(flow, ["a.stl", "b.stl"])
+    assert desktop == [2] and "# step 2 needs the desktop" in text
+    compile(text, "<recipe>", "exec")
+    assert "FIXTURES = ['a.stl', 'b.stl']" in text
+
+
+def test_builder_dock(qtbot, tmp_path):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.ui.workflow_builder_dock import WorkflowBuilderDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_box(2), "plate")
+    win.session.execute("mesh = mio.clean(mesh)")
+    win.session.execute("session.select(faces=[1])")
+    dock = WorkflowBuilderDock(win)
+    dock.refresh()
+    assert dock.log_list.count() == 2 and dock.promote() is None
+    dock.log_list.selectAll()
+    flow = dock.promote()
+    assert len(flow.steps) == 2 and "interactive pick" in dock.summary.text()
+    a, b = tmp_path / "a.stl", tmp_path / "b.stl"
+    mio.write(str(a), _box(2))
+    dock.inputs.setPlainText(f"{a}\n{b}")
+    rep = dock.run()
+    assert rep[str(b)]["status"] == "failed" and dock.table.rowCount() == 2
+    out = dock.export_recipe(str(tmp_path / "r.py"))
+    assert (
+        "needs the desktop" in open(out).read() and "Steps [2]" in dock.summary.text()
+    )

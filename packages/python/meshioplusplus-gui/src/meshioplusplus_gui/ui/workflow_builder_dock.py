@@ -1,0 +1,127 @@
+"""Promote logged commands into a workflow and replay it on other files."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDockWidget,
+    QFileDialog,
+    QLabel,
+    QListWidget,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import workflow as wf
+
+
+class WorkflowBuilderDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Workflow builder", window)
+        self.setObjectName("workflowBuilderDock")
+        self.window = window
+        self.flow = None
+        self.cache = wf.StepCache()
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        layout.addWidget(QLabel("Select logged commands to promote"))
+        self.log_list = QListWidget()
+        self.log_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.log_list.setAccessibleName("Logged commands")
+        layout.addWidget(self.log_list)
+        self.promote_button = QPushButton("Promote selected")
+        self.promote_button.clicked.connect(self.promote)
+        layout.addWidget(self.promote_button)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.summary)
+        layout.addWidget(QLabel("Input files, one per line"))
+        self.inputs = QPlainTextEdit()
+        self.inputs.setMaximumHeight(70)
+        self.inputs.setAccessibleName("Input files")
+        layout.addWidget(self.inputs)
+        self.run_button = QPushButton("Run on inputs")
+        self.run_button.clicked.connect(self.run)
+        layout.addWidget(self.run_button)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(
+            ("Input", "Status", "Ran / cached", "Error")
+        )
+        self.table.setAccessibleName("Workflow results")
+        layout.addWidget(self.table)
+        self.export_button = QPushButton("Export recipe…")
+        self.export_button.clicked.connect(self.export_recipe)
+        layout.addWidget(self.export_button)
+
+    def refresh(self, *_):
+        self.log_list.clear()
+        self.log_list.addItems(
+            [line.splitlines()[0] for line in self.window.session.log]
+        )
+
+    def promote(self):
+        rows = sorted(i.row() for i in self.log_list.selectedIndexes())
+        if not rows:
+            self.summary.setText("Select at least one command")
+            return None
+        s = self.window.session
+        self.flow = wf.Workflow.from_log(s.log, rows, list(s.documents))
+        notes = self.flow.validate()
+        self.summary.setText(
+            f"{len(rows)} step(s)."
+            + ("".join(f"\n{n}" for n in notes) if notes else " Ready.")
+        )
+        return self.flow
+
+    def paths(self):
+        return [p.strip() for p in self.inputs.toPlainText().splitlines() if p.strip()]
+
+    def run(self):
+        if self.flow is None:
+            self.summary.setText("Promote commands first")
+            return {}
+        import meshioplusplus as mio
+
+        from ..session import Session
+
+        def load(session, path):
+            session.add(mio.read(path), "input")
+            return "input"
+
+        report = wf.run(self.flow, self.paths(), Session, load, cache=self.cache)
+        self.table.setRowCount(len(report))
+        for r, (path, info) in enumerate(report.items()):
+            for c, text in enumerate(
+                (
+                    path,
+                    info["status"],
+                    f"{info['ran']} / {info['cached']}",
+                    info["error"] or "",
+                )
+            ):
+                self.table.setItem(r, c, QTableWidgetItem(text))
+        return report
+
+    def export_recipe(self, path=None):
+        if self.flow is None:
+            self.summary.setText("Promote commands first")
+            return None
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Export recipe", "recipe.py", "Python (*.py)"
+            )
+        if not path:
+            return None
+        text, desktop = wf.recipe(self.flow, self.paths())
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        if desktop:
+            self.summary.setText(f"Steps {desktop} still need the desktop")
+        return path
