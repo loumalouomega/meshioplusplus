@@ -298,6 +298,63 @@ def test_a_dragged_lasso_selects_the_cells_inside_its_outline(
     assert w._lasso is None
 
 
+def test_dragging_moves_a_size_field_source_in_the_view_plane(
+    qtbot, tmp_path, monkeypatch
+):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui.size_field import LineSource, Source
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    w.session.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    w.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    cam = w.scene.renderer.GetActiveCamera()
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    dock = w.size_field_dock
+    dock.sources = [
+        Source([1.0, 0.5, 0.0], 0.1),
+        LineSource([3.0, 0.0, 0.0], [4.0, 1.0, 0.0], 0.1),
+    ]
+    assert [(i, e) for i, e, _ in dock.handles()] == [(0, "a"), (1, "a"), (1, "b")]
+    px, py, _ = dock._to_display(w.scene.renderer, [1.0, 0.5, 0.0])
+    assert dock.grab_source(px + 3, py - 2) == (0, "a")
+    assert dock.grab_source(px + 80, py) is None  # too far from any handle
+    w.set_pick_mode("sources")
+    w.vtk_widget.SetEventInformation(int(px), int(py))
+    w._on_left_press(None, None)
+    assert w._source_handle == (0, "a")
+    tx, ty, _ = dock._to_display(w.scene.renderer, [2.0, 0.25, 0.0])
+    w.vtk_widget.SetEventInformation(int(round(tx)), int(round(ty)))
+    w._on_mouse_move(None, None)
+    moved = dock.sources[0].point
+    assert moved[0] == pytest.approx(2.0, abs=0.02) and moved[1] == pytest.approx(
+        0.25, abs=0.02
+    )
+    assert moved[2] == pytest.approx(0.0, abs=1e-6)  # depth kept
+    w._on_left_release(None, None)
+    assert w._source_handle is None
+    # the far end of a line source can be taken as well
+    bx, by, _ = dock._to_display(w.scene.renderer, [4.0, 1.0, 0.0])
+    w.vtk_widget.SetEventInformation(int(bx), int(by))
+    w._on_left_press(None, None)
+    assert w._source_handle == (1, "b")
+    w.set_pick_mode("off")  # leaving the mode drops the grab
+    assert w._source_handle is None
+    w.set_pick_mode("sources")
+    w.vtk_widget.SetEventInformation(0, 0)
+    w._on_left_press(None, None)
+    assert "No size-field source" in w.statusBar().currentMessage()
+
+
 def test_pick_filters_by_cell_type(qtbot):
     from meshioplusplus_gui import selection_ops as ops
 

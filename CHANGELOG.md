@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: a sources pick mode lets the size-field source markers be dragged with the mouse: pressing near a point or a line end grabs it (within 12 pixels), dragging moves it in the plane of the view, and the table and markers follow (roadmap 21.12).
 - GUI: Window → Size field adds a point source at the last clicked point in one step, with the size, radius and growth shown; a line source still takes both ends from the point fields (roadmap 21.12).
 - GUI: a lasso pick mode takes a free outline dragged with the button held (a point every 4 pixels), previews the cells whose centres lie inside it at most ten times a second and picks them on release; a click without an outline picks nothing and changing the mode cancels it (roadmap 21.3).
 - GUI: a brush pick keeps adding the cells under the cursor while the mouse button is held (at most ten times a second), so a stroke paints a selection; releasing ends the stroke and changing the pick mode cancels it (roadmap 21.3).

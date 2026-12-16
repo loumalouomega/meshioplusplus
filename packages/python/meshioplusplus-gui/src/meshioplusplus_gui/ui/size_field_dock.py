@@ -184,6 +184,65 @@ class SizeFieldDock(QDockWidget):
             return None
         return self.add_source()
 
+    # -- dragging the sources with the mouse ------------------------------
+    def handles(self):
+        """Every draggable end as ``(source index, "a" or "b", position)``:
+        a point source has one, a line source two."""
+        out = []
+        for i, src in enumerate(self.sources):
+            out.append((i, "a", src.point))
+            if hasattr(src, "b"):
+                out.append((i, "b", src.b))
+        return out
+
+    @staticmethod
+    def _to_display(renderer, p):
+        renderer.SetWorldPoint(float(p[0]), float(p[1]), float(p[2]), 1.0)
+        renderer.WorldToDisplay()
+        return renderer.GetDisplayPoint()
+
+    def grab_source(self, x, y, radius=12.0):
+        """The handle ``(index, end)`` of the source end nearest display
+        ``(x, y)`` within ``radius`` pixels, or ``None``."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            return None
+        best, best_d = None, float(radius)
+        for i, end, pos in self.handles():
+            px, py, _ = self._to_display(scene.renderer, pos)
+            dist = ((px - x) ** 2 + (py - y) ** 2) ** 0.5
+            if dist <= best_d:
+                best, best_d = (i, end), dist
+        return best
+
+    def drag_source(self, handle, x, y):
+        """Move one source end to display ``(x, y)`` in the plane of the
+        view through its current position (its depth is kept), then redraw the
+        markers. Returns the new world position."""
+        import numpy as np
+
+        scene = getattr(self.window, "scene", None)
+        if scene is None or handle is None:
+            return None
+        i, end = handle
+        src = self.sources[i]
+        current = src.b if end == "b" else src.point
+        _, _, depth = self._to_display(scene.renderer, current)
+        scene.renderer.SetDisplayPoint(float(x), float(y), depth)
+        scene.renderer.DisplayToWorld()
+        w = scene.renderer.GetWorldPoint()
+        new = np.array(w[:3], float) / (w[3] or 1.0)
+        if end == "b":
+            src.b = new
+        else:
+            src.point = new
+        self._fill()
+        self.show_sources()
+        self.status.setText(
+            f"Source {i + 1} end {end} moved to " + " ".join(f"{c:.4g}" for c in new)
+        )
+        return new
+
     def remesh(self):
         """Rebuild a triangle surface or tetrahedral volume at the field's
         size, finer or coarser."""

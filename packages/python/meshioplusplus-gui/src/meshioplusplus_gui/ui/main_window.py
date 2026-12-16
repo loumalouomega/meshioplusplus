@@ -65,7 +65,7 @@ from .ribbon import Ribbon
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
-PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso")
+PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso", "sources")
 
 #: Smallest distance in pixels between two points of a lasso outline.
 LASSO_STEP = 4
@@ -193,6 +193,7 @@ class MainWindow(QMainWindow):
         self._window_start = None
         self._brushing = False
         self._lasso = None
+        self._source_handle = None
         self._last_preview = 0.0
         self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
@@ -907,6 +908,10 @@ class MainWindow(QMainWindow):
                         "for cells touched; shift adds"
                     ),
                     "brush": "click selects cells within a radius; shift adds",
+                    "sources": (
+                        "drag the size-field source markers; the Size field dock "
+                        "lists them"
+                    ),
                     "lasso": (
                         "drag a free outline to select the cells whose centres "
                         "lie inside; shift adds"
@@ -1766,6 +1771,7 @@ class MainWindow(QMainWindow):
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
         self._brushing = False
+        self._source_handle = None
         if getattr(self, "_lasso", None) is not None:
             self._lasso = None
             self._restore_highlight()
@@ -1792,6 +1798,13 @@ class MainWindow(QMainWindow):
         if self.pick_mode == "window":
             self._window_start = (x, y)
             return
+        if self.pick_mode == "sources":
+            self._source_handle = self.size_field_dock.grab_source(x, y)
+            if self._source_handle is None:
+                self.statusBar().showMessage(
+                    "No size-field source under the cursor", 3000
+                )
+            return
         if self.pick_mode == "lasso":
             self._lasso = [(x, y)]
             return
@@ -1816,6 +1829,12 @@ class MainWindow(QMainWindow):
         would pick (at most every ``PREVIEW_INTERVAL`` seconds); otherwise the
         camera style handles the move as before."""
         start = getattr(self, "_window_start", None)
+        if self.pick_mode == "sources":
+            if getattr(self, "_source_handle", None) is not None:
+                x, y = self.vtk_widget.GetEventPosition()
+                self.size_field_dock.drag_source(self._source_handle, x, y)
+                self._render()
+            return
         if self.pick_mode == "lasso" and getattr(self, "_lasso", None) is not None:
             x, y = self.vtk_widget.GetEventPosition()
             lx, ly = self._lasso[-1]
@@ -1880,6 +1899,9 @@ class MainWindow(QMainWindow):
         self._render()
 
     def _on_left_release(self, obj, event):
+        if self.pick_mode == "sources":
+            self._source_handle = None
+            return
         if getattr(self, "_brushing", False):
             self._brushing = False  # the strokes are already in the selection
             return
