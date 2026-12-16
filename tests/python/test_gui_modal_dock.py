@@ -1,0 +1,74 @@
+"""Modal assurance criterion between mode shapes stored as point fields."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+X = np.linspace(0, 1, 8)
+
+
+def _beam(modes, scale=1.0):
+    pts = np.column_stack([X, np.zeros(8), np.zeros(8)])
+    m = mio.Mesh(pts, [("line", np.array([[i, i + 1] for i in range(7)]))])
+    for name, k in modes.items():
+        m.point_data[name] = scale * np.sin(k * np.pi * X)
+    return m
+
+
+def _session():
+    s = Session()
+    s.add(_beam({"m1": 1, "m2": 2}), "model")
+    s.add(_beam({"t1": 2, "t2": 1}, scale=-3.0), "test")  # swapped, scaled, flipped
+    return s
+
+
+def test_mac_pairs_modes_regardless_of_order_and_scale():
+    s = _session()
+    r = s.mode_correlation("model", ["m1", "m2"], "test", ["t1", "t2"])
+    assert r["mac"][0, 1] == pytest.approx(1.0) and r["mac"][0, 0] < 0.2
+    assert [(i, j) for i, j, _ in r["matches"]] == [(0, 1), (1, 0)]
+
+
+def test_errors():
+    s = _session()
+    s.add(mio.Mesh(np.zeros((3, 3)), [("line", np.array([[0, 1]]))]), "small")
+    s.documents["small"].mesh.point_data["z"] = np.ones(3)
+    zero = s.documents["test"].mesh
+    zero.point_data["zero"] = np.zeros(8)
+    for args, exc in (
+        (("model", [], "test", ["t1"]), ValueError),
+        (("model", ["nope"], "test", ["t1"]), KeyError),
+        (("model", ["m1"], "small", ["z"]), ValueError),
+        (("model", ["m1"], "test", ["zero"]), ValueError),
+    ):
+        with pytest.raises(exc):
+            s.mode_correlation(*args)
+
+
+def test_dock(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = ModalDock(win)
+    assert dock.compare() is None and "Cannot compare" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.doc_b.setCurrentText("test")
+    for lst in (dock.list_a, dock.list_b):
+        for i in range(lst.count()):
+            lst.item(i).setSelected(True)
+    res = dock.compare()
+    assert res and dock.table.rowCount() == 2 and "m1↔t2" in dock.status.text()
+    dock.threshold.setValue(1.0)
+    dock.list_b.item(0).setSelected(False)
+    assert dock.compare() is not None

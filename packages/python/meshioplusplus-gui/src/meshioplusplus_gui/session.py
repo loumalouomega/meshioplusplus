@@ -2449,6 +2449,49 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- modal correlation (roadmap 21.30) -----------------------------------------
+    def mode_correlation(
+        self,
+        document_a: str,
+        fields_a,
+        document_b: str,
+        fields_b,
+        threshold: float = 0.8,
+    ) -> dict:
+        """MAC matrix between mode shapes stored as point fields.
+
+        Each field is one mode (vector fields are flattened); both sets need
+        the same node count. Returns the matrix and greedy matches above
+        ``threshold``."""
+        from .modal import mac, match_modes
+
+        def shapes(doc_name, names):
+            mesh = self._require(doc_name).mesh
+            cols = []
+            for f in names:
+                if f not in mesh.point_data:
+                    raise KeyError(f"{doc_name}: no point field {f!r}")
+                cols.append(np.asarray(mesh.point_data[f], float).reshape(-1))
+            if not cols:
+                raise ValueError("select at least one mode in each set")
+            return np.column_stack(cols)
+
+        a, b = shapes(document_a, fields_a), shapes(document_b, fields_b)
+        if a.shape[0] != b.shape[0]:
+            raise ValueError(
+                f"mode shapes differ in size ({a.shape[0]} and {b.shape[0]} values)"
+            )
+        if np.any(np.linalg.norm(a, axis=0) == 0) or np.any(
+            np.linalg.norm(b, axis=0) == 0
+        ):
+            raise ValueError("a mode shape is all zero")
+        return dict(
+            mac=mac(a, b),
+            matches=match_modes(a, b, threshold),
+            fields_a=list(fields_a),
+            fields_b=list(fields_b),
+        )
+
     # -- streamlines (roadmap 21.29) ------------------------------------------------
     def trace_streamlines(
         self,
