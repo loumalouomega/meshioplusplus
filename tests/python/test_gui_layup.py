@@ -124,3 +124,39 @@ def test_fibre_arrows_in_the_scene(qtbot):
     with pytest.raises(ValueError, match="no cell data"):
         win.scene.show_cell_vectors("missing")
     assert win.scene.show_cell_vectors("fibre_direction") == 2
+
+
+def test_circumferential_fibre_field(qtbot):
+    from meshioplusplus_gui import orientation as ori
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array(
+        [[1, 0, 0], [3, 0, 0], [2, 1, 0], [0, 1, 0], [0, 3, 0], [-1, 2, 0]], float
+    )
+    cells = np.array([[0, 1, 2], [3, 4, 5]])
+    ref = ori.circumferential_reference(pts, cells, [0, 0, 0], [0, 0, 1])
+    d, _ = ori.fibre_directions(pts, cells, ref)
+    centroid = pts[cells].mean(axis=1)
+    for row, c in zip(d, centroid):
+        assert np.dot(row, c) == pytest.approx(0, abs=1e-12)
+        assert np.linalg.norm(row) == pytest.approx(1)
+        assert row[2] == 0 and np.cross(c, row)[2] > 0  # counter-clockwise
+    with pytest.raises(ValueError):
+        ori.circumferential_reference(pts, cells, [0, 0, 0], [0, 0, 0])
+    with pytest.raises(ValueError):
+        ori.fibre_directions(pts, cells, np.ones((3, 3)))
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    import meshioplusplus as mio
+
+    win.session.add(mio.Mesh(pts, [("triangle", cells)]), "p")
+    dock = LayupDock(win)
+    dock.axis.setText("0 0 0 0 0")
+    assert dock.orient() is None and "6 numbers" in dock.status.text()
+    dock.axis.setText("0 0 0 0 0 1")
+    assert dock.orient()["cells"] == 2
+    got = win.session.documents["p"].mesh.cell_data["fibre_direction"][0]
+    assert got == pytest.approx(d)

@@ -78,6 +78,10 @@ class LayupDock(QDockWidget):
         self.offset.setAccessibleName("Fibre angle")
         orient = QFormLayout()
         orient.addRow("Reference direction", self.reference)
+        self.axis = QLineEdit()
+        self.axis.setAccessibleName("Circumferential axis")
+        self.axis.setPlaceholderText("x y z dx dy dz (empty = uniform)")
+        orient.addRow("Circle about axis", self.axis)
         orient.addRow("Fibre angle (deg)", self.offset)
         layout.addLayout(orient)
         self.orient_button = QPushButton("Assign fibre directions to the surface cells")
@@ -153,7 +157,16 @@ class LayupDock(QDockWidget):
     def orient(self):
         try:
             ref = [float(x) for x in self.reference.text().replace(",", " ").split()]
-            rep = self.window.session.assign_fibre_directions(ref, self.offset.value())
+            axis = None
+            words = self.axis.text().replace(",", " ").split()
+            if words:
+                if len(words) != 6:
+                    raise ValueError("an axis is a point and a direction: 6 numbers")
+                nums = [float(w) for w in words]
+                axis = (nums[:3], nums[3:])
+            rep = self.window.session.assign_fibre_directions(
+                ref, self.offset.value(), axis=axis
+            )
         except Exception as exc:
             self.status.setText(f"Cannot assign: {exc}")
             return None

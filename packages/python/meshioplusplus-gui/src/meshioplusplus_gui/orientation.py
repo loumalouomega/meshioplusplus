@@ -24,11 +24,20 @@ def fibre_directions(points, cells, reference, angle_deg=0.0):
     p = np.asarray(points, float)
     c = np.asarray(cells)
     ref = np.asarray(reference, float)
-    if ref.shape != (3,) or np.linalg.norm(ref) == 0:
-        raise ValueError("the reference direction needs three numbers, not all zero")
-    ref = ref / np.linalg.norm(ref)
     n = cell_normals(p, c)
-    d = ref - (n @ ref)[:, None] * n
+    if ref.ndim == 2:
+        if ref.shape != (len(c), 3):
+            raise ValueError("a per-cell reference needs one 3-vector per cell")
+        length = np.linalg.norm(ref, axis=1, keepdims=True)
+        ref = np.divide(ref, length, out=np.zeros_like(ref), where=length > 0)
+        d = ref - np.sum(n * ref, axis=1, keepdims=True) * n
+    else:
+        if ref.shape != (3,) or np.linalg.norm(ref) == 0:
+            raise ValueError(
+                "the reference direction needs three numbers, not all zero"
+            )
+        ref = ref / np.linalg.norm(ref)
+        d = ref - (n @ ref)[:, None] * n
     edge = p[c[:, 1]] - p[c[:, 0]]
     edge = edge - np.sum(edge * n, axis=1, keepdims=True) * n
     length = np.linalg.norm(d, axis=1)
@@ -39,3 +48,18 @@ def fibre_directions(points, cells, reference, angle_deg=0.0):
     t = np.radians(angle_deg)
     rotated = d * np.cos(t) + np.cross(n, d) * np.sin(t)
     return rotated, int(np.count_nonzero(fallback))
+
+
+def circumferential_reference(points, cells, axis_point, axis_direction):
+    """Per-cell reference that circles an axis: the axis direction crossed
+    with the vector from the axis to each cell centroid. Cells on the axis
+    get a zero vector (they fall back to their first edge)."""
+    p = np.asarray(points, float)
+    c = np.asarray(cells)
+    axis = np.asarray(axis_direction, float)
+    if axis.shape != (3,) or np.linalg.norm(axis) == 0:
+        raise ValueError("the axis direction needs three numbers, not all zero")
+    axis = axis / np.linalg.norm(axis)
+    centroid = p[c].mean(axis=1) - np.asarray(axis_point, float)
+    radial = centroid - np.outer(centroid @ axis, axis)
+    return np.cross(axis, radial)
