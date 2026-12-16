@@ -2825,6 +2825,46 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
+    # -- fitted materials (roadmap 21.18) ---------------------------------------------
+    def add_fitted_material(
+        self,
+        name: str,
+        modulus: float,
+        yield_stress: float,
+        hardening: float = 0.0,
+        poisson: Optional[float] = None,
+        density: Optional[float] = None,
+    ):
+        """Put a bilinear elastic-plastic material into the current problem.
+
+        ``name`` replaces a material of the same name; the problem is marked
+        for revalidation. Returns the material."""
+        from .problem import Material
+
+        problem = self._require_problem()
+        if not name.strip():
+            raise ValueError("the material needs a name")
+        if modulus <= 0 or yield_stress <= 0 or hardening < 0:
+            raise ValueError(
+                "modulus and yield stress must be positive, hardening not negative"
+            )
+        props = {
+            "YOUNG_MODULUS": float(modulus),
+            "YIELD_STRESS": float(yield_stress),
+            "ISOTROPIC_HARDENING_MODULUS": float(hardening),
+        }
+        if poisson is not None:
+            props["POISSON_RATIO"] = float(poisson)
+        if density is not None:
+            props["DENSITY"] = float(density)
+        mat = Material(name.strip(), provenance="fitted from curve", properties=props)
+        errors = mat.validate()
+        if errors:
+            raise ValueError("; ".join(errors))
+        problem.materials[mat.name] = mat
+        self.set_problem(problem)
+        return mat
+
     # -- acceptance criteria (roadmap 21.16) ------------------------------------
     def acceptance_metrics(self, document: Optional[str] = None) -> dict:
         """Per-cell quality arrays of a document, keyed by metric name."""

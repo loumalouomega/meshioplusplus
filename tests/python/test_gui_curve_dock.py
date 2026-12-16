@@ -52,3 +52,27 @@ def test_dock(qtbot, tmp_path):
     assert not dock.load() and "Cannot read" in dock.status.text()
     dock.text.setPlainText("0 0\n0 1")
     assert dock.fit()["problems"] and "Unusable" in dock.status.text()
+
+
+def test_assign_to_problem(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.curve_dock import CurveDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = CurveDock(win)
+    assert dock.assign() is None and "Fit a usable curve" in dock.status.text()
+    dock.text.setPlainText(ELASTIC)
+    dock.fit()
+    assert dock.assign() is None and "Cannot add material" in dock.status.text()
+    win.session.new_problem("linear_elasticity")
+    mat = dock.assign()
+    stored = win.session.problem.materials["fitted_steel"]
+    assert stored is mat and stored.provenance == "fitted from curve"
+    assert stored.properties["YOUNG_MODULUS"] == pytest.approx(2e11, rel=1e-6)
+    assert stored.properties["POISSON_RATIO"] == pytest.approx(0.3)
+    assert 2.5e8 <= stored.properties["YIELD_STRESS"] <= 2.7e8
+    dock.material.setText("  ")
+    assert dock.assign() is None and "needs a name" in dock.status.text()

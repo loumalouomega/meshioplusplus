@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+After a fit, Window → Material curve can add the law to the current problem (start one first): `YOUNG_MODULUS`, `YIELD_STRESS`, `ISOTROPIC_HARDENING_MODULUS` and the chosen `POISSON_RATIO`, with provenance "fitted from curve". A material of the same name is replaced and the problem is revalidated; the units are whatever the table used.
+
 Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.
 
 Window → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.

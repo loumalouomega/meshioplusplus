@@ -80,6 +80,18 @@ class CurveDock(QDockWidget):
         self.fit_button = QPushButton("Fit bilinear")
         self.fit_button.clicked.connect(self.fit)
         layout.addWidget(self.fit_button)
+        self.material = QLineEdit("fitted_steel")
+        self.material.setAccessibleName("Material name")
+        self.poisson = QDoubleSpinBox()
+        self.poisson.setRange(0.0, 0.499)
+        self.poisson.setDecimals(3)
+        self.poisson.setValue(0.3)
+        self.poisson.setAccessibleName("Poisson ratio")
+        form.addRow("Material name", self.material)
+        form.addRow("Poisson ratio", self.poisson)
+        self.assign_button = QPushButton("Add to the problem as a material")
+        self.assign_button.clicked.connect(self.assign)
+        layout.addWidget(self.assign_button)
         self.plot = _Plot()
         layout.addWidget(self.plot)
         self.status = QLabel()
@@ -122,3 +134,22 @@ class CurveDock(QDockWidget):
             f"hardening slope = {res['hardening']:.6g}"
         )
         return res
+
+    def assign(self):
+        res = self.result
+        if not res or res.get("problems") or "yield_stress" not in res:
+            self.status.setText("Fit a usable curve first")
+            return None
+        try:
+            mat = self.window.session.add_fitted_material(
+                self.material.text(),
+                res["modulus"],
+                res["yield_stress"],
+                res["hardening"],
+                poisson=self.poisson.value(),
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot add material: {exc}")
+            return None
+        self.status.setText(f"Added material {mat.name} to the problem")
+        return mat
