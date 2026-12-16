@@ -140,3 +140,40 @@ def test_dock_selects_cells_at_seams(qtbot):
     assert dock.select_seams() == [] and "No seams" in dock.status.text()
     dock.tolerance.setValue(1e-6)
     assert dock.select_seams() == [0, 1] and "selected 2 cell(s)" in dock.status.text()
+
+
+def test_midsurface_of_unmatched_faces_pairs_nearest_nodes():
+    s = Session()
+    s.add(_face(1.0), "top")
+    pts = np.array([[0.01, 0, 0], [1, 0.01, 0], [0, 1, 0], [1, 1, 0], [0.5, 0.5, 0.0]])
+    s.add(
+        mio.Mesh(pts, [("triangle", np.array([[0, 1, 4], [1, 3, 4], [3, 2, 4]]))]),
+        "low",
+    )
+    with pytest.raises(ValueError, match="matching points"):
+        s.extract_midsurface("top", "low")
+    r = s.extract_midsurface("top", "low", nearest=True)
+    mesh = r["document"].mesh
+    assert len(mesh.points) == 4 and np.asarray(mesh.points)[:, 2] == pytest.approx(
+        [0.5] * 4
+    )
+    assert r["minimum"] == pytest.approx(1.0, abs=1e-3)
+    assert mesh.cells[0].data.tolist() == [[0, 1, 2], [1, 3, 2]]  # the top face's cells
+
+
+def test_dock_nearest_option(qtbot):
+    from meshioplusplus_gui.ui.idealisation_dock import IdealisationDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = IdealisationDock(win)
+    win.session.add(_face(1.0), "t")
+    win.session.add(_seamed(), "b")
+    dock.refresh()
+    dock.top.setCurrentText("t")
+    dock.bottom.setCurrentText("b")
+    assert dock.extract() is None and "matching points" in dock.status.text()
+    dock.nearest.setChecked(True)
+    assert dock.extract() is not None

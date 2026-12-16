@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -63,6 +64,10 @@ class IdealisationDock(QDockWidget):
         self.bottom.setAccessibleName("Bottom face document")
         form.addRow("Top face", self.top)
         form.addRow("Bottom face", self.bottom)
+        self.nearest = QCheckBox(
+            "Faces do not match: pair each top node with the nearest bottom node"
+        )
+        layout.addWidget(self.nearest)
         self.refresh_button = QPushButton("Refresh documents")
         self.refresh_button.clicked.connect(self.refresh)
         self.mid_button = QPushButton("Extract midsurface")
@@ -93,7 +98,9 @@ class IdealisationDock(QDockWidget):
     def extract(self):
         try:
             res = self.window.session.extract_midsurface(
-                self.top.currentText(), self.bottom.currentText()
+                self.top.currentText(),
+                self.bottom.currentText(),
+                nearest=self.nearest.isChecked(),
             )
         except Exception as exc:
             self.status.setText(f"Cannot extract: {exc}")

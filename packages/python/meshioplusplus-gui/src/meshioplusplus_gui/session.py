@@ -2729,25 +2729,46 @@ class Session:
         return dict(merged=merged, dropped_cells=dropped, nodes=len(keep))
 
     def extract_midsurface(
-        self, top: str, bottom: str, name: str = "midsurface"
+        self, top: str, bottom: str, name: str = "midsurface", nearest: bool = False
     ) -> dict:
         """Midsurface of two matched faces (same node count and connectivity).
 
         Adds a document with the node-wise midpoints, the top face's cells and
-        the local thickness as point data ``thickness``."""
+        the local thickness as point data ``thickness``. With ``nearest`` the
+        bottom face may differ in nodes and connectivity: each top node is
+        paired with the closest bottom node (the thickness is then a distance
+        to the other face's nodes, not to its surface)."""
         import copy
 
         from .idealisation import midsurface
 
         a, b = self._require(top).mesh, self._require(bottom).mesh
         pa, pb = np.asarray(a.points, float), np.asarray(b.points, float)
+        if nearest:
+            if pa.shape[1] != pb.shape[1] or not len(pb):
+                raise ValueError("faces need points of the same dimension")
+            pb = pb[
+                np.concatenate(
+                    [
+                        np.argmin(
+                            np.linalg.norm(pb[None] - pa[i : i + 256, None], axis=2),
+                            axis=1,
+                        )
+                        for i in range(0, len(pa), 256)
+                    ]
+                )
+            ]
         if pa.shape != pb.shape:
             raise ValueError(
                 f"faces need matching points ({len(pa)} and {len(pb)} nodes)"
             )
-        same = len(a.cells) == len(b.cells) and all(
-            x.type == y.type and np.array_equal(x.data, y.data)
-            for x, y in zip(a.cells, b.cells)
+        same = (
+            nearest
+            or len(a.cells) == len(b.cells)
+            and all(
+                x.type == y.type and np.array_equal(x.data, y.data)
+                for x, y in zip(a.cells, b.cells)
+            )
         )
         if not same:
             raise ValueError("faces need identical connectivity")
