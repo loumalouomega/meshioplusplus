@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: `restart_check` verifies solver version, model checksum, checkpoint completeness and changed controls before a restart and forks instead of overwriting (roadmap 21.24).
 - **[Desktop job graph](doc/gui.md#remaining-workflow-building-blocks).** Window → Job graph orders stages by their inputs, rejects cycles and unknown inputs and schedules them under CPU and memory limits, explaining what holds each queued job (roadmap 21.24).
 - GUI: the Memory tab has a benchmark table timing the proxy build and point bounds of the active document (roadmap 21.35).
 - GUI: the Memory tab can refine the proxy resolution one progressive level at a time up to full detail (roadmap 21.35).
