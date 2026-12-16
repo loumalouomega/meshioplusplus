@@ -78,3 +78,20 @@ def test_beam_section_dock_computes_and_reports_errors():
     dock.kind.setCurrentText("box")
     assert dock.compute()["area"] > 0
     assert len(dock.outline.loops) == 2
+
+
+def test_chain_frames_transport_and_flag_twists():
+    pts = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [1, 1, 1]]
+    r = bs.chain_frames(pts, None)
+    assert r["flags"] == [] and all(abs(t) < 1e-9 for t in r["twist"])
+    t, u, side = r["frames"][1]
+    assert t @ u == pytest.approx(0)
+    assert side == pytest.approx(__import__("numpy").cross(t, u))
+    r = bs.chain_frames([[0, 0, 0], [1, 0, 0], [2, 0, 0]], [[0, 0, 1], [0, 1, 0]])
+    assert r["flags"] == [(1, "twist of -90.0 deg")]
+    r = bs.chain_frames([[0, 0, 0], [1, 0, 0], [0, 0, 0]], None)
+    assert (1, "reversed member") in r["flags"]
+    r = bs.chain_frames([[0, 0, 0], [0, 0, 0], [1, 0, 0]], None)
+    assert (0, "zero-length member") in r["flags"]
+    with pytest.raises(ValueError):
+        bs.chain_frames([[0, 0, 0]], None)

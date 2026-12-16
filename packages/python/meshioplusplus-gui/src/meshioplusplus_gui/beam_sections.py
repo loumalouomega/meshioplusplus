@@ -138,3 +138,76 @@ def stack_report(layup, density=None, drops=None):
         )
         out["dropped_plies"] = sorted(drop)
     return out
+
+
+def chain_frames(points, ups, start_up=None, twist_limit=30.0):
+    """Propagate beam frames along a chain of nodes and flag trouble.
+
+    ``points`` are the chain's nodes in order; ``ups`` gives each member's
+    section "up" vector (``len(points) - 1`` rows, or ``None`` to carry the
+    start frame by parallel transport).  Returns ``dict(frames, twist,
+    flags)``: ``frames`` holds one ``(tangent, up, side)`` per member, ``twist``
+    the rotation in degrees about the beam axis between consecutive members
+    after removing the bend, and ``flags`` lists ``(member, reason)`` for
+    twists above ``twist_limit`` degrees and for reversed or zero-length
+    members (a tangent turning back on itself).
+    """
+    pts = np.asarray(points, float)
+    if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) < 2:
+        raise ValueError("a chain needs at least two 3D nodes")
+    n = len(pts) - 1
+    if ups is not None and len(ups) != n:
+        raise ValueError("give one up vector per member")
+    flags, frames, twist = [], [], [0.0]
+    prev_t = prev_u = None
+    for i in range(n):
+        d = pts[i + 1] - pts[i]
+        length = np.linalg.norm(d)
+        if length < 1e-12:
+            flags.append((i, "zero-length member"))
+            frames.append(frames[-1] if frames else None)
+            twist.append(0.0) if i else None
+            continue
+        t = d / length
+        if prev_t is not None and float(t @ prev_t) < -0.5:
+            flags.append((i, "reversed member"))
+        carried = None
+        if prev_t is not None:  # carry the previous up around the bend
+            axis = np.cross(prev_t, t)
+            s = np.linalg.norm(axis)
+            carried = prev_u
+            if s > 1e-12:
+                carried = _rotate(prev_u, axis / s, math.atan2(s, float(prev_t @ t)))
+        if ups is not None:
+            u = np.asarray(ups[i], float)
+        elif carried is not None:
+            u = carried
+        elif start_up is not None:
+            u = np.asarray(start_up, float)
+        else:
+            u = np.array([0.0, 0.0, 1.0])
+        u = u - (u @ t) * t
+        if np.linalg.norm(u) < 1e-12:  # up parallel to the axis: pick any
+            u = np.cross(t, [1.0, 0, 0] if abs(t[0]) < 0.9 else [0, 1.0, 0])
+        u /= np.linalg.norm(u)
+        if carried is not None:
+            carried = carried - (carried @ t) * t
+            nc = np.linalg.norm(carried)
+            if nc > 1e-12:
+                carried /= nc
+                ang = math.degrees(
+                    math.atan2(float(np.cross(carried, u) @ t), float(carried @ u))
+                )
+                twist.append(ang)
+                if abs(ang) > twist_limit and ups is not None:
+                    flags.append((i, f"twist of {ang:.1f} deg"))
+            else:
+                twist.append(0.0)
+        frames.append((t, u, np.cross(t, u)))
+        prev_t, prev_u = t, u
+    return {"frames": frames, "twist": twist[:n], "flags": flags}
+
+
+def _rotate(v, axis, angle):
+    c, s = math.cos(angle), math.sin(angle)
+    return v * c + np.cross(axis, v) * s + axis * (axis @ v) * (1 - c)
