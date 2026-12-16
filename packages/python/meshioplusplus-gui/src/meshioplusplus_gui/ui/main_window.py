@@ -2736,6 +2736,10 @@ class MainWindow(QMainWindow):
         prefs.setdefault("workspaces", {})[name] = bytes(
             self.saveState().toBase64()
         ).decode("ascii")
+        prefs.setdefault("workspace_views", {})[name] = {
+            "mode": self.viewport_grid.layout_model.mode,
+            "splitters": self.viewport_grid.splitter_ratios(),
+        }
         save_workspace_prefs(prefs)
 
     def load_named_workspace(self, name: str) -> bool:
@@ -2745,7 +2749,13 @@ class MainWindow(QMainWindow):
         if not data:
             self.statusBar().showMessage(f"Workspace {name!r} not found", 3000)
             return False
-        return self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+        ok = self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+        view = load_workspace_prefs().get("workspace_views", {}).get(name)
+        if view:
+            if view.get("mode") in ("1_pane", "2_pane", "4_pane"):
+                self.viewport_grid.set_mode(view["mode"])
+            self.viewport_grid.set_splitter_ratios(view.get("splitters", []))
+        return ok
 
     def _fill_workspace_menu(self) -> None:
         from PySide6.QtWidgets import QInputDialog

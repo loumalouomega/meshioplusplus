@@ -168,3 +168,23 @@ def test_shortcut_conflicts_depend_on_the_focus_context(window):
         "frame": "text",
     }
     ed.restore()
+
+
+def test_named_workspace_keeps_the_viewport_layout_and_splitters(window):
+    from meshioplusplus_gui.ui.i18n import load_workspace_prefs
+
+    window.show()
+    grid = window.viewport_grid
+    grid.set_mode("2_pane")
+    grid.set_splitter_ratios([[0.25, 0.75]])
+    window.save_named_workspace("wide")
+    saved = load_workspace_prefs()["workspace_views"]["wide"]
+    assert saved["mode"] == "2_pane" and len(saved["splitters"]) == 1
+    grid.set_mode("1_pane")
+    assert grid.splitter_ratios() == []
+    assert window.load_named_workspace("wide")
+    assert grid.layout_model.mode == "2_pane"
+    (ratio,) = grid.splitter_ratios()
+    assert sum(ratio) == pytest.approx(1.0) and ratio[0] < ratio[1]
+    grid.set_splitter_ratios([[1.0]])  # a stale entry is ignored
+    grid.set_splitter_ratios([])

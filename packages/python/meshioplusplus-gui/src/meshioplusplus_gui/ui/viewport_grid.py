@@ -304,6 +304,24 @@ class ViewportGrid(QWidget):
         QTimer.singleShot(0, self.refit_primary)
         self.layout_changed.emit(mode)
 
+    def splitter_ratios(self) -> list:
+        """Each splitter's pane sizes as fractions that sum to 1, outer
+        splitter first."""
+        out = []
+        for sp in self._body.findChildren(QSplitter):
+            sizes = sp.sizes()
+            total = sum(sizes)
+            out.append([x / total for x in sizes] if total > 0 else [])
+        return out
+
+    def set_splitter_ratios(self, ratios) -> None:
+        """Apply stored ratios to the current splitters (extra or missing
+        entries are ignored, so a stale layout never fails)."""
+        for sp, frac in zip(self._body.findChildren(QSplitter), ratios):
+            if len(frac) == sp.count() and sum(frac) > 0:
+                extent = sum(sp.sizes()) or 1000
+                sp.setSizes([max(1, int(f * extent)) for f in frac])
+
     def refit_primary(self) -> None:
         """Fit pane 1's documents in its viewport, keeping the view direction,
         and pass the camera on to linked panes."""
