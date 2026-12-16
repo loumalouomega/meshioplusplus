@@ -1868,7 +1868,9 @@ class Session:
         document: Optional[str] = None,
     ) -> dict:
         """Store a table of integration-point results from a CalculiX ``.dat``
-        file as the cell field ``<quantity>@<time>`` of shape (cells, samples,
+        file, or from a plain ``.csv`` / ``.tsv`` / ``.txt`` table of
+        ``element, point, components`` rows (any solver; see
+        :func:`solver_samples.parse_sample_table`), as the cell field ``<quantity>@<time>`` of shape (cells, samples,
         components) in one undoable edit, so :meth:`integration_samples` can
         list it. ``time`` picks a table (the last one by default);
         ``element_ids`` gives the solver's element number per cell (default
@@ -1877,14 +1879,19 @@ class Session:
         import copy
         from pathlib import Path
 
-        from .solver_samples import parse_calculix_dat, to_cell_field
+        from .solver_samples import (
+            parse_calculix_dat,
+            parse_sample_table,
+            to_cell_field,
+        )
 
         doc = self._require(document)
-        tables = [
-            t
-            for t in parse_calculix_dat(Path(path).read_text(errors="replace"))
-            if t["name"] == quantity.lower()
-        ]
+        text = Path(path).read_text(errors="replace")
+        if Path(path).suffix.lower() in (".csv", ".tsv", ".txt"):
+            parsed = parse_sample_table(text, quantity)
+        else:
+            parsed = parse_calculix_dat(text)
+        tables = [t for t in parsed if t["name"] == quantity.lower()]
         if not tables:
             raise ValueError(f"the file has no {quantity!r} table")
         if time is None:

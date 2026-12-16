@@ -74,6 +74,66 @@ def parse_calculix_dat(text: str) -> list:
     return tables
 
 
+def parse_sample_table(text: str, name: str = "stresses") -> list:
+    """Integration-point results from a plain table any solver's post-processing
+    can write: one row per element and integration point, separated by commas,
+    semicolons, tabs or spaces, ``element, point, c1, c2, ...``. An optional
+    header row names the columns (``element``, ``point`` or ``ip`` or
+    ``sample``, an optional ``time``, then the components); without one the
+    first two columns are the element and the point and time is 0. Rows with
+    different times become different tables. Returns the same dicts as
+    :func:`parse_calculix_dat` with ``name`` as their quantity. Raises
+    ``ValueError`` for a ragged row, a non-numeric value or no rows."""
+    rows, header = [], None
+    for number, line in enumerate(text.splitlines(), start=1):
+        words = [w for w in re.split(r"[,;\t ]+", line.strip()) if w]
+        if not words or words[0].startswith("#"):
+            continue
+        try:
+            nums = [float(w.replace("D", "E")) for w in words]
+        except ValueError:
+            if rows:
+                raise ValueError(f"line {number}: not a number") from None
+            header = [w.strip().lower() for w in words]
+            continue
+        rows.append((number, nums))
+    if not rows:
+        raise ValueError("the table has no rows")
+    width = len(rows[0][1])
+    for number, nums in rows:
+        if len(nums) != width:
+            raise ValueError(f"line {number}: {len(nums)} values, expected {width}")
+    if header is not None and len(header) != width:
+        raise ValueError(f"the header has {len(header)} names for {width} columns")
+    names = header or ["element", "point"] + [f"c{i}" for i in range(1, width - 1)]
+    point = next((i for i, n in enumerate(names) if n in ("point", "ip", "sample")), 1)
+    element = next((i for i, n in enumerate(names) if n == "element"), 0)
+    when = names.index("time") if "time" in names else None
+    skip = {point, element} | ({when} if when is not None else set())
+    comps = [i for i in range(width) if i not in skip]
+    if not comps or point == element:
+        raise ValueError("the table needs an element, a point and a value column")
+    by_time = {}
+    for _, nums in rows:
+        t = nums[when] if when is not None else 0.0
+        by_time.setdefault(t, []).append(nums)
+    tables = []
+    for t in sorted(by_time):
+        data = by_time[t]
+        tables.append(
+            dict(
+                name=name.lower(),
+                set="ALL",
+                time=float(t),
+                columns=[names[i] for i in comps],
+                elements=[int(r[element]) for r in data],
+                samples=[int(r[point]) for r in data],
+                values=np.asarray([[r[i] for i in comps] for r in data], float),
+            )
+        )
+    return tables
+
+
 def to_cell_field(table: dict, n_cells: int, element_ids=None):
     """Arrange ``table`` as ``(n_cells, samples, components)``.
 

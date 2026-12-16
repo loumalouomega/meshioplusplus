@@ -224,3 +224,42 @@ def test_session_and_dock_read_solver_integration_points(qtbot, tmp_path):
     assert dock.sample_field.currentText() == "stresses@2"
     dock.sample_cell.setValue(0)
     assert dock.inspect_samples()["mean"][0] == pytest.approx(310.0)
+
+
+def test_a_plain_table_from_any_solver_loads_like_a_dat_file(tmp_path):
+    from meshioplusplus_gui.solver_samples import parse_sample_table
+
+    text = (
+        "# any solver's post-processing\n"
+        "element,ip,time,sxx,syy\n"
+        "1,1,0.5,100,10\n1,2,0.5,110,12\n2,1,0.5,200,20\n2,2,0.5,210,22\n"
+        "1,1,1.0,300,30\n1,2,1.0,310,32\n2,1,1.0,400,40\n2,2,1.0,410,42\n"
+    )
+    tables = parse_sample_table(text, "stresses")
+    assert [t["time"] for t in tables] == [0.5, 1.0]
+    assert tables[0]["columns"] == ["sxx", "syy"]
+    assert tables[1]["values"][3].tolist() == [410.0, 42.0]
+    # no header: element, point, then the components, all at time 0
+    bare = parse_sample_table("1 1 5 6\n1 2 7 8\n", "x")
+    assert bare[0]["time"] == 0.0 and bare[0]["values"].shape == (2, 2)
+    for bad, why in (
+        ("", "no rows"),
+        ("1,1,2\n1,2\n", "expected 3"),
+        ("a,b,c\n1,1,2\nx,y,z\n", "not a number"),
+        ("element,point\n1,1\n", "needs an element"),
+        ("a,b\n1,1,2\n", "header has"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            parse_sample_table(bad)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("triangle", np.array([[0, 1, 2]])), ("triangle", np.array([[1, 3, 2]]))],
+    )
+    csv = tmp_path / "run.csv"
+    csv.write_text(text)
+    s = Session()
+    s.add(mesh, "m")
+    rep = s.load_solver_samples(str(csv), time=1.0)
+    assert rep["field"] == "stresses@1" and rep["cells"] == 2
+    assert s.integration_samples("stresses@1", 1)["mean"][0] == pytest.approx(405.0)
