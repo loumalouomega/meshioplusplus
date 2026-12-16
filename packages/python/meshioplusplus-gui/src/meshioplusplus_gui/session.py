@@ -2041,6 +2041,76 @@ class Session:
         self._replace(doc, out, label=f"copy {field} from {branch}")
         return info
 
+    def branches_to_dict(self):
+        """The branch tree as plain data for a project manifest: heads, the
+        parent and document digests of every checkpoint, and the views and
+        case setup each kept. Meshes are not included, so a branch restored
+        from it lists its documents as missing until they match again.
+        ``None`` when no branch was ever made."""
+        import copy
+
+        rev = getattr(self, "_revisions", None)
+        if rev is None or len(rev.nodes) <= 1 and len(rev.heads) <= 1:
+            return None
+        return dict(
+            current=rev.current,
+            heads=dict(rev.heads),
+            order=list(rev.heads),  # JSON may sort the keys; the first is "main"
+            nodes={
+                rid: dict(
+                    parent=n["parent"], branch=n["branch"], state=dict(n["state"])
+                )
+                for rid, n in rev.nodes.items()
+            },
+            setups={
+                rid: dict(
+                    views=copy.deepcopy(su["views"]),
+                    problem=None if su["problem"] is None else su["problem"].to_dict(),
+                )
+                for rid, su in self._branch_setups.items()
+            },
+        )
+
+    def restore_branches(self, data) -> None:
+        """Rebuild the branch tree stored by :meth:`branches_to_dict`. The
+        documents open now are matched to the checkpoints by digest, so the
+        meshes of the current branch can be switched back to; others stay
+        missing."""
+        import copy
+
+        from .problem import ProblemDefinition
+        from .project_revisions import Revisions, fingerprint
+
+        self._revisions = None
+        if not data:
+            return
+        rev = Revisions(self._branch_state())
+        rev.nodes = {
+            rid: dict(
+                parent=n["parent"],
+                state=dict(n["state"]),
+                branch=n["branch"],
+                fp=fingerprint(n["state"]),
+            )
+            for rid, n in data["nodes"].items()
+        }
+        rev.heads = {b: data["heads"][b] for b in data.get("order", data["heads"])}
+        rev.current = data["current"]
+        self._revisions = rev
+        self._branch_meshes = {}
+        self._store_branch_meshes()
+        self._branch_setups = {
+            rid: dict(
+                views=copy.deepcopy(su["views"]),
+                problem=(
+                    None
+                    if su["problem"] is None
+                    else ProblemDefinition.from_dict(su["problem"])
+                ),
+            )
+            for rid, su in data["setups"].items()
+        }
+
     def _branch_setup(self, branch: str) -> dict:
         rev = self._branches()
         if branch not in rev.heads:

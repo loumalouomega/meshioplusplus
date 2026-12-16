@@ -458,6 +458,9 @@ def save_project(
         # The commands run so far, so an autosave can show what a recovery
         # would bring back beyond the last complete save. Text only; never run.
         "operations": [str(c) for c in getattr(session, "log", [])][-OPERATION_LIMIT:],
+        "branches": (
+            session.branches_to_dict() if hasattr(session, "branches_to_dict") else None
+        ),
     }
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -741,6 +744,8 @@ def load_project(
         session.dimensions = [Dimension.from_dict(d) for d in manifest["dimensions"]]
         for name in session.documents:
             session.validate_dimensions(name)
+    if hasattr(session, "restore_branches"):
+        session.restore_branches(manifest.get("branches"))
     if manifest.get("problem") is not None:
         from .problem import ProblemDefinition
 

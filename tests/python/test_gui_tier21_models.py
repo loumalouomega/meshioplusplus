@@ -914,3 +914,59 @@ def test_recovery_dock_copies_a_view_and_a_material():
         dock.copy_setup("material") is None
         and "Cannot copy" in dock.report.toPlainText()
     )
+
+
+def test_branches_survive_a_save_and_open_with_their_setups(tmp_path):
+    import copy
+    import json
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.problem import Material, ProblemDefinition
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    assert s.branches_to_dict() is None  # nothing branched yet
+    s.problem = ProblemDefinition()
+    s.add(
+        mio.Mesh(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+            [("triangle", np.array([[0, 1, 2]]))],
+        ),
+        "part",
+    )
+    s.fork_branch("alt")
+    m = copy.deepcopy(s.documents["part"].mesh)
+    m.points = m.points * 2
+    s._replace(s.documents["part"], m, label="edit")
+    s.problem.materials["alu"] = Material("alu", properties={"E": 7e10})
+    s.view_presets["top"] = {"camera": [0, 1, 0]}
+    s.commit_checkpoint()
+    data = s.branches_to_dict()
+    json.dumps(data)  # plain data only
+    assert set(data["heads"]) == {"main", "alt"} and data["current"] == "alt"
+    # the same session, rebuilt from the data, reports the same branches
+    before = s.branch_report()
+    s.restore_branches(json.loads(json.dumps(data)))
+    assert s.branch_report() == before
+    # the current branch's documents still match, so it can be switched back to
+    assert s.switch_branch("alt")["missing"] == []
+    assert "alu" in s.problem.materials and "top" in s.view_presets
+    # the other branch's mesh is not stored in the project: it reports missing
+    assert s.switch_branch("main")["missing"] == ["part"]
+    assert "alu" not in s.problem.materials  # but its setup is restored
+    # through the manifest of a project with no documents
+    t = Session()
+    t.problem = ProblemDefinition()
+    t.fork_branch("b")
+    t.commit_checkpoint()
+    man = pj.save_project(t, tmp_path / "p", _record=False)
+    assert set(man["branches"]["heads"]) == {"main", "b"}
+    u = Session()
+    pj.load_project(u, tmp_path / "p")
+    assert [r[0] for r in u.branch_report()] == ["main", "b"]
+    plain = Session()
+    pj.save_project(plain, tmp_path / "q", _record=False)
+    v = Session()
+    pj.load_project(v, tmp_path / "q")
+    assert getattr(v, "_revisions", None) is None
