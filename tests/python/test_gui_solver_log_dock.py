@@ -66,3 +66,38 @@ def test_load(qtbot, tmp_path):
     f.write_text(LOG)
     dock.path.setText(str(f))
     assert dock.load() and "element 2" in dock.text.toPlainText()
+
+
+CASES = (
+    "plate: element 2 5; material steel\nbracket: element 7\nweld: node 4  # no match\n"
+)
+
+
+def test_cases_parse():
+    from meshioplusplus_gui import solver_log
+
+    c = solver_log.parse_cases(CASES)
+    assert c["plate"] == {"element": {"2", "5"}, "material": {"steel"}}
+    for bad in (
+        "",
+        "x element 1",
+        ": element 1",
+        "a: bogus 1",
+        "a: element",
+        "a: element 1\na: node 2",
+    ):
+        with pytest.raises(ValueError):
+            solver_log.parse_cases(bad)
+
+
+def test_retry_names_affected_cases(qtbot):
+    win, dock = _dock(qtbot)
+    dock.cases.setPlainText("bad line")
+    assert dock.retry() is None and "Cannot read cases" in dock.status.text()
+    dock.cases.setPlainText(CASES)
+    dock.text.setPlainText(LOG)
+    dock.parse()
+    assert dock.retry() == ["plate"]
+    assert "Retry 1 of 3 case(s): plate" in dock.status.text()
+    dock.level.setCurrentText("note")
+    assert dock.retry() == [] and "No case is named" in dock.status.text()

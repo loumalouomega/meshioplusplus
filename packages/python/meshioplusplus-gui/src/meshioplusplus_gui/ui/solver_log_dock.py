@@ -53,6 +53,14 @@ class SolverLogDock(QDockWidget):
         self.table.setHorizontalHeaderLabels(("Level", "Line", "Message", "Objects"))
         self.table.setAccessibleName("Diagnostics")
         layout.addWidget(self.table)
+        layout.addWidget(QLabel("Cases: name: element 1 2; material steel"))
+        self.cases = QPlainTextEdit()
+        self.cases.setMaximumHeight(70)
+        self.cases.setAccessibleName("Cases")
+        layout.addWidget(self.cases)
+        self.retry_button = QPushButton("Which cases need a retry?")
+        self.retry_button.clicked.connect(self.retry)
+        layout.addWidget(self.retry_button)
         self.one_based = QCheckBox("Element numbers start at 1")
         self.one_based.setChecked(True)
         layout.addWidget(self.one_based)
@@ -117,3 +125,19 @@ class SolverLogDock(QDockWidget):
             + (f"; {missing} number(s) out of range" if missing else "")
         )
         return cells
+
+    def retry(self):
+        """Cases whose objects appear in the shown error and warning lines."""
+        try:
+            cases = solver_log.parse_cases(self.cases.toPlainText())
+        except ValueError as exc:
+            self.status.setText(f"Cannot read cases: {exc}")
+            return None
+        shown = [d for d in self._shown() if d["level"] != "note"]
+        hit = solver_log.affected_cases(shown, cases)
+        self.status.setText(
+            f"Retry {len(hit)} of {len(cases)} case(s): {', '.join(hit)}"
+            if hit
+            else "No case is named by the shown diagnostics"
+        )
+        return hit

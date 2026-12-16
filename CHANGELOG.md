@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop case retry](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver log reads cases written as `name: element 1 2; material steel` and names those the shown errors and warnings point at, so only they need a retry.
 - **[Desktop fitted materials](doc/gui.md#remaining-workflow-building-blocks).** Window → Material curve adds the fitted bilinear law to the current problem as a material (modulus, yield stress, hardening modulus and Poisson ratio) marked as fitted from a curve (`session.add_fitted_material`).
 - **[Desktop midsurface extraction](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation extracts the midsurface of a top and a bottom face with matching nodes and connectivity as a new document carrying the local thickness as point data (`session.extract_midsurface`).
 - **[Desktop presentation plan](doc/gui.md#remaining-workflow-building-blocks).** Window → Presentation plan reads keyframe tracks (hold, linear or ease) from text, plans the frames for a start, end and frame rate with a checksum per frame, reports how many frames an output folder still needs and saves `plan.json` there.

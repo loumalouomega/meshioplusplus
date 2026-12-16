@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The Solver log dock also takes a cases box (`name: element 1 2; material steel`, kinds `element`, `node`, `material`). Which cases need a retry intersects each case's objects with those mentioned by the shown error and warning lines (notes are ignored), so filtering the table first narrows the answer. It names cases; it does not start runs.
+
 After a fit, Window → Material curve can add the law to the current problem (start one first): `YOUNG_MODULUS`, `YIELD_STRESS`, `ISOTROPIC_HARDENING_MODULUS` and the chosen `POISSON_RATIO`, with provenance "fitted from curve". A material of the same name is replaced and the problem is revalidated; the units are whatever the table used.
 
 Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.

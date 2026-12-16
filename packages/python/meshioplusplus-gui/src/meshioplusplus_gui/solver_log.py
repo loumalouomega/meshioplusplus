@@ -40,3 +40,38 @@ def affected_cases(diagnostics, case_objects):
 
 def summary(diagnostics):
     return {k: sum(d["level"] == k for d in diagnostics) for k in LEVELS}
+
+
+def parse_cases(text):
+    """``name: kind id id; kind id`` lines -> ``{name: {kind: set(ids)}}``.
+
+    Kinds are those a diagnostic can mention (``element``, ``node``,
+    ``material``)."""
+    cases = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if ":" not in line:
+            raise ValueError(f"line {n}: expected 'name: kind ids'")
+        name, rest = (x.strip() for x in line.split(":", 1))
+        if not name:
+            raise ValueError(f"line {n}: the case needs a name")
+        if name in cases:
+            raise ValueError(f"line {n}: case {name!r} appears twice")
+        objects = {}
+        for group in rest.split(";"):
+            words = group.split()
+            if not words:
+                continue
+            if words[0] not in _PATTERNS:
+                raise ValueError(
+                    f"line {n}: unknown kind {words[0]!r} (use {', '.join(_PATTERNS)})"
+                )
+            if len(words) < 2:
+                raise ValueError(f"line {n}: {words[0]} needs at least one id")
+            objects.setdefault(words[0], set()).update(words[1:])
+        cases[name] = objects
+    if not cases:
+        raise ValueError("no cases")
+    return cases
