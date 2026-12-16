@@ -222,3 +222,67 @@ def dock_cycle_check(docks, cycles=3):
         except Exception as exc:  # report every failing dock, whatever it raised
             rows.append((name, False, f"{type(exc).__name__}: {exc}"))
     return rows
+
+
+def undo_check(edit):
+    """Check that an extension's edit is one undoable step.
+
+    ``edit(session)`` changes the active document (through the session's
+    undoable edit path).  Runs it on a fresh session holding a small mesh,
+    then undoes and redoes it.  Returns ``(ok, detail)``."""
+    import numpy as np
+
+    import meshioplusplus as mio
+
+    from .session import Session
+
+    s = Session()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "kit")
+
+    def digest():
+        m = s.documents["kit"].mesh
+        return (
+            np.asarray(m.points).tobytes(),
+            tuple(sorted(m.point_data)),
+            tuple(sorted(m.cell_data)),
+            tuple(np.asarray(c.data).tobytes() for c in m.cells),
+        )
+
+    before = digest()
+    try:
+        edit(s)
+        after = digest()
+        if after == before:
+            return False, "the edit changed nothing, or bypassed the undo history"
+        s.undo()
+        if digest() != before:
+            return False, "undo did not restore the document"
+        s.redo()
+        if digest() != after:
+            return False, "redo did not reapply the edit"
+    except Exception as exc:  # the kit reports whatever the extension raised
+        return False, f"{type(exc).__name__}: {exc}"
+    return True, "one undoable step"
+
+
+def cancellation_check(delay=0.05):
+    """Check that cancelling a background batch lets nothing through, using
+    a slow reader: the batch is cancelled while the first file is in flight,
+    so no file may arrive.  Returns ``(ok, detail)``."""
+    import time
+
+    from .large_models import BackgroundLoader
+
+    def slow(path):
+        time.sleep(delay)
+        return path
+
+    loader = BackgroundLoader(slow)
+    loader.start(["a", "b", "c"])
+    loader.cancel()
+    time.sleep(delay * 4)
+    arrived = loader.poll()
+    if arrived:
+        return False, f"{len(arrived)} file(s) arrived after cancelling"
+    return True, "nothing arrived after cancelling"

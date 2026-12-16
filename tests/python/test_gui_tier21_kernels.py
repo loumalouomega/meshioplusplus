@@ -195,3 +195,30 @@ def test_dock_ownership_and_open_close_cycles():
     )
     assert out["ok"][0] and not out["bad"][0] and "did not open" in out["bad"][1]
     assert ec.dock_cycle_check({}) == []
+
+
+def test_undo_and_cancellation_checks():
+    import numpy as np
+
+    from meshioplusplus_gui import extension_check as ec
+
+    def good(session):
+        doc = session.document("kit")
+        import copy
+
+        m = copy.deepcopy(doc.mesh)
+        m.point_data["x"] = np.zeros(3)
+        session._replace(doc, m, label="ext edit")
+
+    def silent(session):
+        session.documents["kit"].mesh.points[0, 0] = 5.0  # bypasses the history
+
+    ok, detail = ec.undo_check(good)
+    assert ok, detail
+    ok, detail = ec.undo_check(silent)
+    assert not ok
+    ok, detail = ec.undo_check(lambda s: 1 / 0)
+    assert not ok and "ZeroDivisionError" in detail
+    assert ec.undo_check(lambda s: None)[0] is False
+    ok, detail = ec.cancellation_check()
+    assert ok, detail
