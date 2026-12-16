@@ -1,5 +1,7 @@
 """Sketch constraints, laminates, interference, recovery, graphs, curves."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -206,12 +208,11 @@ def test_project_recovery_dock_describes_and_opens(tmp_path):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-
     from meshioplusplus_gui.ui.project_recovery_dock import (
         ProjectRecoveryDock,
         describe,
     )
+    from PySide6.QtWidgets import QApplication
 
     QApplication.instance() or QApplication([])
     text = describe(
@@ -257,3 +258,37 @@ def test_project_recovery_dock_describes_and_opens(tmp_path):
     assert dock.compare()["saved_at"] == "t"
     dock.open(True)
     assert calls == [("p.mioproj.json", True), "refresh"]
+
+
+def test_start_page_flags_projects_with_a_newer_autosave(tmp_path, monkeypatch, qtbot):
+    import json
+
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.ui import start_page
+
+    def project(name, saved, auto=None):
+        man = tmp_path / f"{name}.mioproj.json"
+        man.write_text(json.dumps(dict(saved_at=saved, documents=[])))
+        if auto:
+            (tmp_path / f"{name}.mioproj.autosave.json").write_text(
+                json.dumps(dict(saved_at=auto, documents=[]))
+            )
+        return str(man)
+
+    newer = project("a", "2026-01-01T00:00:00", "2026-01-02T00:00:00")
+    older = project("b", "2026-01-02T00:00:00", "2026-01-01T00:00:00")
+    plain = project("c", "2026-01-01T00:00:00")
+    broken = str(tmp_path / "missing.mioproj.json")
+    assert pr.pending_recoveries([newer, older, plain, broken]) == [
+        (newer, "2026-01-02T00:00:00")
+    ]
+    monkeypatch.setattr(
+        start_page,
+        "recent_projects",
+        lambda *a: [dict(path=p, title=Path(p).name) for p in (newer, plain)],
+    )
+    page = start_page.StartPageDialog()
+    qtbot.addWidget(page)
+    assert "a.mioproj.json" in page.recovery_note.text()
+    assert "[newer autosave]" in page.recent_list.item(0).text()
+    assert "[newer autosave]" not in page.recent_list.item(1).text()

@@ -126,3 +126,18 @@ def compare_recovery(manifest_path):
     for name in sorted(set(old) & set(new)):
         (out["unchanged"] if old[name] == new[name] else out["changed"]).append(name)
     return out
+
+
+def pending_recoveries(paths):
+    """Projects among ``paths`` whose autosave is newer than the last
+    complete save, so a start page can offer them first.  Unreadable or
+    missing manifests are skipped.  Returns ``(path, autosave_at)`` pairs."""
+    out = []
+    for path in paths:
+        try:
+            cmp = compare_recovery(path)
+        except (OSError, ValueError):
+            continue
+        if cmp["has_autosave"] and cmp["newer"]:
+            out.append((str(path), cmp["autosave_at"]))
+    return out

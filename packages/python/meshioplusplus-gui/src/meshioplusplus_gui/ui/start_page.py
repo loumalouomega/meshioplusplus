@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..project import MissingFileIssue, recent_projects
+from ..project_revisions import pending_recoveries
 
 
 class MissingFileResolverDialog(QDialog):
@@ -133,15 +134,30 @@ class StartPageDialog(QDialog):
         begin.addStretch()
         layout.addLayout(begin)
 
+        recent = recent_projects()
+        self.recoverable = pending_recoveries([i.get("path", "") for i in recent])
+        self.recovery_note = QLabel()
+        self.recovery_note.setWordWrap(True)
+        self.recovery_note.setVisible(bool(self.recoverable))
+        if self.recoverable:
+            self.recovery_note.setText(
+                "Newer autosave found for: "
+                + ", ".join(Path(p).name for p, _ in self.recoverable)
+                + ". Open Window → Project recovery to compare it with the last save."
+            )
+        layout.addWidget(self.recovery_note)
+
         title = QLabel("Recent projects")
         title.setObjectName("section")
         layout.addWidget(title)
 
         self.recent_list = QListWidget()
         self.recent_list.setAccessibleName("Recent projects")
-        for item in recent_projects():
+        marked = {p for p, _ in self.recoverable}
+        for item in recent:
+            flag = "  [newer autosave]" if item.get("path") in marked else ""
             entry = QListWidgetItem(
-                f"{item.get('title', '')}  —  {item.get('path', '')}"
+                f"{item.get('title', '')}  —  {item.get('path', '')}{flag}"
             )
             entry.setData(Qt.UserRole, item.get("path", ""))
             self.recent_list.addItem(entry)
