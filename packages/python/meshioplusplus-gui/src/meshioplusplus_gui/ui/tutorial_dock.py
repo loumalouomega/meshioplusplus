@@ -38,6 +38,8 @@ class TutorialDock(QDockWidget):
         layout.addWidget(self.start_button)
         self.steps = QListWidget()
         self.steps.setAccessibleName("Tutorial steps")
+        self.steps.setWordWrap(True)
+        self.steps.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         layout.addWidget(self.steps)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
