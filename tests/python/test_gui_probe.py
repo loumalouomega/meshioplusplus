@@ -368,6 +368,57 @@ def test_interval_highlight_follows_the_chart(qtbot):
     assert dock.highlight_interval() is None and "empty" in dock.status.text()
 
 
+def test_dragging_on_the_chart_picks_the_interval(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow_mesh(), "flow")
+    win.scene = Scene(win.session)
+    dock = ProbeDock(win)
+    dock.vertices.setPlainText("0.5 0 0\n2.5 0 0\n2.5 1 0")
+    dock.samples.setValue(7)
+    dock.probe()
+    plot = dock.plot
+    plot.resize(404, 140)
+    lo, hi = plot.x_range()
+    assert plot.x_at(-50) == lo and plot.x_at(10_000) == hi
+
+    def send(kind, x):
+        ev = QMouseEvent(
+            kind,
+            QPointF(x, 20),
+            plot.mapToGlobal(QPointF(x, 20)),
+            Qt.LeftButton,
+            Qt.LeftButton,
+            Qt.NoModifier,
+        )
+        {
+            QEvent.MouseButtonPress: plot.mousePressEvent,
+            QEvent.MouseMove: plot.mouseMoveEvent,
+            QEvent.MouseButtonRelease: plot.mouseReleaseEvent,
+        }[kind](ev)
+
+    a, b = plot.pixel_at(lo + 0.25 * (hi - lo)), plot.pixel_at(lo + 0.75 * (hi - lo))
+    send(QEvent.MouseButtonPress, a)
+    send(QEvent.MouseMove, b)
+    send(QEvent.MouseButtonRelease, b)
+    assert dock.interval_from.value() == pytest.approx(lo + 0.25 * (hi - lo), abs=1e-5)
+    assert dock.interval_to.value() == pytest.approx(lo + 0.75 * (hi - lo), abs=1e-5)
+    assert dock.interval["samples"] >= 2 and plot.selection is not None
+    assert len(win.scene._overlay_actors) == 1
+    # a click without a drag leaves the interval alone
+    before = (dock.interval_from.value(), dock.interval_to.value())
+    send(QEvent.MouseButtonPress, 100)
+    send(QEvent.MouseButtonRelease, 101)
+    assert (dock.interval_from.value(), dock.interval_to.value()) == before
+
+
 class _Moving:
     """A triangle whose nodes translate by (i, 0, 0) at step i; f = node x."""
 

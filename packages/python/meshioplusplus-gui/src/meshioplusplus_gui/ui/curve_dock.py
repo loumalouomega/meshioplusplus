@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
@@ -22,16 +22,71 @@ from .. import curve_text
 
 
 class _Plot(QWidget):
+    #: emitted with the data-x bounds of a horizontal drag across the chart
+    range_selected = Signal(float, float)
+
     def __init__(self):
         super().__init__()
         self.setMinimumHeight(140)
+        self._drag = None  # (start pixel, current pixel) while the button is held
+        self.selection = None  # (low, high) in data x, shaded when set
         self.curves = []  # (xs, ys, colour)
         self.setAccessibleName("Curve plot")
+
+    def x_range(self):
+        """The data-x extent of the curves, or ``None`` with no curves."""
+        xs = [x for c in self.curves for x in c[0]]
+        return (min(xs), max(xs)) if xs else None
+
+    def x_at(self, pixel):
+        """The data x under the horizontal pixel ``pixel`` (clamped to the
+        plotted extent), ``None`` with no curves."""
+        extent = self.x_range()
+        if extent is None:
+            return None
+        t = min(max((pixel - 4) / max(self.width() - 8, 1), 0.0), 1.0)
+        return extent[0] + t * (extent[1] - extent[0])
+
+    def pixel_at(self, x):
+        x0, x1 = self.x_range()
+        return 4 + (x - x0) / max(x1 - x0, 1e-30) * (self.width() - 8)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.curves:
+            self._drag = (event.position().x(), event.position().x())
+
+    def mouseMoveEvent(self, event):
+        if self._drag is not None:
+            self._drag = (self._drag[0], event.position().x())
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self._drag is None:
+            return
+        a, b = self._drag[0], event.position().x()
+        self._drag = None
+        lo, hi = sorted((self.x_at(a), self.x_at(b)))
+        if self.width() > 0 and abs(b - a) >= 3 and hi > lo:
+            self.selection = (lo, hi)
+            self.range_selected.emit(lo, hi)
+        self.update()
 
     def paintEvent(self, _event):
         p = QPainter(self)
         if not self.curves:
             return
+        band = self.selection
+        if self._drag is not None:
+            band = tuple(sorted(self.x_at(v) for v in self._drag))
+        if band is not None:
+            left, right = (self.pixel_at(v) for v in band)
+            p.fillRect(
+                int(left),
+                0,
+                max(int(right - left), 1),
+                self.height(),
+                QColor(255, 200, 0, 70),
+            )
         xs = [x for c in self.curves for x in c[0]]
         ys = [y for c in self.curves for y in c[1]]
         x0, x1, y1 = min(xs), max(xs), max(ys)

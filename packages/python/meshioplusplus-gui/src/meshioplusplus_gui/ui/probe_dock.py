@@ -150,6 +150,7 @@ class ProbeDock(QDockWidget):
         layout.addWidget(self.history_button)
         self.plot = _Plot()
         layout.addWidget(self.plot)
+        self.plot.range_selected.connect(self.select_interval)
         self.path = QLineEdit()
         self.path.setPlaceholderText("probe.csv")
         self.path.setAccessibleName("Probe file")
@@ -320,6 +321,13 @@ class ProbeDock(QDockWidget):
         except ValueError as exc:
             self.status.setText(f"Cannot show path: {exc}")
             return None
+
+    def select_interval(self, low, high):
+        """A drag across the chart picks the arc-length interval: it fills the
+        interval boxes and highlights it on the path."""
+        self.interval_from.setValue(float(low))
+        self.interval_to.setValue(float(high))
+        return self.highlight_interval()
 
     def highlight_interval(self):
         """Draw the part of the path between two arc lengths in yellow and

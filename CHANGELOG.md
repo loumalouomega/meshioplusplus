@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: dragging across the Path probe chart picks the arc-length interval to highlight on the path, shading it on the chart (roadmap 21.29).
 - GUI: the Boundary layer dock takes a symmetry plane (point and normal) and keeps the grown layers above wall points on that plane in it (roadmap 21.14).
 - GUI: the handles pick mode also drags the sketch points in the viewport; each moves in the view plane, is projected onto the sketch plane and the sketch is solved again (roadmap 21.6).
 - GUI: a handles pick mode lets the draggable points of the open docks be moved with the mouse: the size-field sources (a point or either end of a line) and the two ends of the streamline seed rake. Pressing within 12 pixels grabs the nearest, dragging moves it in the plane of the view, and the dock's table, fields and markers follow; a closed dock is ignored (roadmap 21.12, 21.29).
