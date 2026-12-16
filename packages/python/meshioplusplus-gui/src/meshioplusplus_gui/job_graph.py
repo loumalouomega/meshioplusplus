@@ -1,0 +1,116 @@
+"""A directed job graph with resource-limited scheduling (no Qt)."""
+
+from __future__ import annotations
+
+RESOURCES = ("cpu", "mem", "licence")
+
+
+def parse_jobs(text):
+    """``name: needs a b; cpu 2; mem 4; time 3`` lines -> list of job dicts.
+
+    ``needs`` lists the jobs that must finish first, ``time`` is the
+    expected duration (default 1); other words are resource demands."""
+    jobs, seen = [], set()
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if ":" not in line:
+            raise ValueError(f"line {n}: expected 'name: needs ...; cpu 1'")
+        name, rest = (x.strip() for x in line.split(":", 1))
+        if not name or name in seen:
+            raise ValueError(f"line {n}: job {name!r} is empty or repeated")
+        seen.add(name)
+        job = dict(name=name, needs=[], time=1.0, demand={})
+        for group in rest.split(";"):
+            words = group.split()
+            if not words:
+                continue
+            key, args = words[0], words[1:]
+            if key == "needs":
+                job["needs"] = args
+            elif key == "time" or key in RESOURCES:
+                if len(args) != 1:
+                    raise ValueError(f"line {n}: {key} takes one number")
+                try:
+                    value = float(args[0])
+                except ValueError:
+                    raise ValueError(f"line {n}: {key} must be a number")
+                if value < 0 or (key == "time" and value <= 0):
+                    raise ValueError(f"line {n}: {key} must be positive")
+                if key == "time":
+                    job["time"] = value
+                else:
+                    job["demand"][key] = value
+            else:
+                raise ValueError(f"line {n}: unknown word {key!r}")
+        jobs.append(job)
+    if not jobs:
+        raise ValueError("no jobs")
+    return jobs
+
+
+def order(jobs):
+    """Jobs in dependency order; raises on an unknown input or a cycle."""
+    names = {j["name"] for j in jobs}
+    for j in jobs:
+        for d in j["needs"]:
+            if d not in names:
+                raise ValueError(f"{j['name']} needs unknown job {d!r}")
+    done, out, left = set(), [], list(jobs)
+    while left:
+        ready = [j for j in left if all(d in done for d in j["needs"])]
+        if not ready:
+            raise ValueError(
+                "dependency cycle among " + ", ".join(j["name"] for j in left)
+            )
+        for j in ready:
+            out.append(j)
+            done.add(j["name"])
+            left.remove(j)
+    return out
+
+
+def schedule(jobs, limits=None):
+    """Start and end times of every job under resource ``limits``.
+
+    Jobs start as soon as their inputs finished and the free resources
+    cover their demand. Returns ``(rows, waits)``: rows hold ``start`` and
+    ``end``; ``waits`` explains, per job, what held it back."""
+    limits = dict(limits or {})
+    jobs = order(jobs)
+    for j in jobs:
+        for k, v in j["demand"].items():
+            if k in limits and v > limits[k]:
+                raise ValueError(f"{j['name']} needs {k} {v:g} above the limit")
+    ends, running, rows, waits = {}, [], {}, {}
+    t = 0.0
+    pending = list(jobs)
+    while pending:
+        running = [r for r in running if r["end"] > t]
+        used = {k: sum(r["demand"].get(k, 0) for r in running) for k in limits}
+        started = False
+        for j in list(pending):
+            blocked = [d for d in j["needs"] if ends.get(d, float("inf")) > t]
+            if blocked:
+                waits.setdefault(j["name"], "waits for " + ", ".join(blocked))
+                continue
+            over = [k for k in limits if used[k] + j["demand"].get(k, 0) > limits[k]]
+            if over:
+                waits[j["name"]] = "waits for " + ", ".join(over)
+                continue
+            row = dict(name=j["name"], start=t, end=t + j["time"], demand=j["demand"])
+            rows[j["name"]] = row
+            ends[j["name"]] = row["end"]
+            running.append(row)
+            for k in limits:
+                used[k] += j["demand"].get(k, 0)
+            pending.remove(j)
+            started = True
+        if not pending:
+            break
+        later = [e for e in ends.values() if e > t]
+        if not later and not started:
+            raise ValueError("nothing can start")
+        t = min(later) if later else t
+    return [rows[j["name"]] for j in jobs], waits

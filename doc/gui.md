@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Job graph takes one line per stage, `name: needs a b; cpu 2; mem 4; time 3`, orders the stages by their declared inputs, rejects unknown inputs and dependency cycles, and plans start and end times under CPU and memory limits with the reason each waiting job is held.
+
 The presentation plan dock also takes a Callouts box of `start end text` lines; each label is drawn at the top left of every frame whose time falls within the range, and it takes part in the frame key so resuming re-renders only changed frames.
 
 With "Faces do not match" ticked, midsurface extraction pairs each top node with the nearest node of the bottom face instead of requiring identical connectivity. The thickness is the distance between the paired nodes, so it overestimates where the bottom face is coarse; the result keeps the top face's cells.

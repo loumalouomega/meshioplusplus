@@ -216,6 +216,7 @@ class MainWindow(QMainWindow):
         from .feature_dock import FeatureDock
         from .field_dock import FieldDock
         from .idealisation_dock import IdealisationDock
+        from .job_graph_dock import JobGraphDock
         from .layup_dock import LayupDock
         from .load_dock import LoadDock
         from .measurement_dock import MeasurementDock
@@ -472,6 +473,9 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_plan_dock)
         self.presentation_plan_dock.hide()
 
+        self.job_graph_dock = JobGraphDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.job_graph_dock)
+        self.job_graph_dock.hide()
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
         self.topology_dock.hide()
@@ -1070,6 +1074,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("job graph", self.job_graph_dock),
             ("presentation plan", self.presentation_plan_dock),
             ("extensions", self.extension_dock),
             ("boundary layer", self.boundary_layer_dock),

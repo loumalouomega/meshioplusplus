@@ -1,0 +1,57 @@
+import pytest
+from meshioplusplus_gui import job_graph as jg
+
+TEXT = """mesh: cpu 1; time 2
+check: needs mesh
+a: needs check; cpu 2; time 3
+b: needs check; cpu 2; time 3
+report: needs a b
+"""
+
+
+def test_parse_and_order():
+    jobs = jg.parse_jobs(TEXT)
+    assert [j["name"] for j in jg.order(jobs)][:2] == ["mesh", "check"]
+    assert jobs[2]["demand"] == {"cpu": 2.0}
+    for bad in ("x", "a: cpu", "a: cpu -1", "a: wat 1", "a:\na:", ""):
+        with pytest.raises(ValueError):
+            jg.parse_jobs(bad)
+    with pytest.raises(ValueError, match="unknown job"):
+        jg.order(jg.parse_jobs("a: needs z"))
+    with pytest.raises(ValueError, match="cycle"):
+        jg.order(jg.parse_jobs("a: needs b\nb: needs a"))
+
+
+def test_schedule_respects_limits_and_explains_waits():
+    jobs = jg.parse_jobs(TEXT)
+    rows, waits = jg.schedule(jobs, {"cpu": 4})
+    by = {r["name"]: r for r in rows}
+    assert by["a"]["start"] == by["b"]["start"] == 3.0
+    assert by["report"]["start"] == 6.0
+    rows, waits = jg.schedule(jobs, {"cpu": 2})
+    by = {r["name"]: r for r in rows}
+    assert by["b"]["start"] == by["a"]["end"] and waits["b"] == "waits for cpu"
+    with pytest.raises(ValueError, match="above the limit"):
+        jg.schedule(jobs, {"cpu": 1})
+
+
+def test_dock_plans(qtbot):
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.job_graph_dock import JobGraphDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = JobGraphDock(win)
+    assert dock.plan() is None and "Cannot plan" in dock.status.text()
+    dock.text.setPlainText(TEXT)
+    dock.cpu.setValue(2)
+    rows = dock.plan()
+    assert len(rows) == 5 and dock.table.rowCount() == 5
+    held = [dock.table.item(r, 3).text() for r in range(5)]
+    assert "waits for cpu" in held
