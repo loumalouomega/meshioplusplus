@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop solver deck inspector](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver deck lists the keyword blocks of a deck, shows their data, flags undefined material references, checks the normalised round trip and saves a canonical copy.
 - **[Desktop tutorials](doc/gui.md#remaining-workflow-building-blocks).** A Tutorials dock offers four offline exercises on disposable documents. Steps complete from the model's state, so ribbon, keyboard and console actions all count, with prerequisite hints and removal of the tutorial data. Help → Diagnostic bundle… previews and saves a redacted, model-free zip. `Session.subscribe_log` reports each command appended to the log.
 - **[Desktop workflow builder](doc/gui.md#remaining-workflow-building-blocks).** Promote recorded commands into a workflow, replay it on many files with per-file failure isolation and a checksum cache that explains why a step reruns, and export a headless recipe that names the steps still needing the desktop.
 - **[Desktop workspaces](doc/gui.md#workspace-presentation-and-workflow-building-blocks).** Window → Workspaces applies compact, CAD, meshing and results dock presets, saves and recalls named layouts and resets to the starting layout without changing the model. A shortcut editor under Window rejects duplicate or invalid keys and stores changes by command identifier.

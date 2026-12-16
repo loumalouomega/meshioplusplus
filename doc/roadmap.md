@@ -1751,7 +1751,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.23 Solver deck inspection and round trips **L** {#gui-solver-deck-inspection-and-round-trips}
 
-- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records. `deck_inspect.py` already provides keyword deck parsing, reference checks and round trips; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records. `deck_inspect.py` already provides keyword deck parsing, reference checks and round trips; the interface and viewport integration remain. The Window → Solver deck dock (`ui/deck_dock.py`) already lists blocks, undefined references and round-trip status for keyword decks.
 - **Steps.**
   - **21.23.1** Display a tree of include files and a searchable text view with paths relative to the case root. Preserve the source location of each mapped record.
   - **21.23.2** Synchronise selection between a deck line, mesh entities and problem tree objects. Show original and exported numbering side by side.

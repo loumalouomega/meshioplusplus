@@ -197,6 +197,7 @@ class MainWindow(QMainWindow):
         self.axes.InteractiveOff()
 
         from .analysis_dock import AnalysisDock
+        from .deck_dock import DeckDock
         from .tutorial_dock import TutorialDock
         from .workflow_builder_dock import WorkflowBuilderDock
         from .workflow_dock import WorkflowDock
@@ -335,6 +336,10 @@ class MainWindow(QMainWindow):
         self.tutorial_dock = TutorialDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.tutorial_dock)
         self.tutorial_dock.hide()
+
+        self.deck_dock = DeckDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.deck_dock)
+        self.deck_dock.hide()
         self.workflow_builder_dock.visibilityChanged.connect(
             lambda v: v and self.workflow_builder_dock.refresh()
         )
@@ -922,6 +927,7 @@ class MainWindow(QMainWindow):
             ("workflow_tools", self.workflow_dock),
             ("workflow_builder", self.workflow_builder_dock),
             ("tutorials", self.tutorial_dock),
+            ("deck", self.deck_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
