@@ -108,8 +108,8 @@ def test_derived_histories(qtbot):
     assert dock.derive("smooth") is None and "already exists" in dock.signal_out.text()
     flat = dock.derive("detrend")
     assert max(abs(v) for v in flat["values"]) < 1.5
-    dock.width.setValue(99)
-    dock.width.setValue(41)
+    dock.smoothing_width.setValue(99)
+    dock.smoothing_width.setValue(41)
     assert dock.derive("smooth") is None and "fewer than 41" in dock.signal_out.text()
     assert len(doc.histories) == 3
 
@@ -436,14 +436,13 @@ def test_background_loader_orders_and_cancels():
 
 
 def test_dock_loads_in_the_background(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.large_models import BackgroundLoader
+    from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
     from PySide6.QtWidgets import QMainWindow
 
-    from meshioplusplus_gui.large_models import BackgroundLoader
-    from meshioplusplus_gui.session import Session
-
     import meshioplusplus as mio
-    import numpy as np
 
     win = QMainWindow()
     qtbot.addWidget(win)

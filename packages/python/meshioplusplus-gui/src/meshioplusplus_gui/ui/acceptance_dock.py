@@ -31,10 +31,10 @@ class AcceptanceDock(QDockWidget):
         layout = QVBoxLayout(body)
         row = QHBoxLayout()
         layout.addLayout(row)
-        self.metric = QComboBox()
-        self.metric.setEditable(True)
-        self.metric.addItems(("scaled_jacobian", "aspect_ratio", "skewness"))
-        self.metric.setAccessibleName("Metric")
+        self.metric_box = QComboBox()
+        self.metric_box.setEditable(True)
+        self.metric_box.addItems(("scaled_jacobian", "aspect_ratio", "skewness"))
+        self.metric_box.setAccessibleName("Metric")
         self.op = QComboBox()
         self.op.addItems((">=", "<=", ">", "<"))
         self.op.setAccessibleName("Comparison")
@@ -47,7 +47,7 @@ class AcceptanceDock(QDockWidget):
         self.fraction.setDecimals(4)
         self.fraction.setSingleStep(0.01)
         self.fraction.setAccessibleName("Allowed fraction")
-        for w in (self.metric, self.op, self.limit, self.fraction):
+        for w in (self.metric_box, self.op, self.limit, self.fraction):
             row.addWidget(w)
         self.add_button = QPushButton("Add criterion")
         self.add_button.clicked.connect(lambda: self.add_criterion())
@@ -101,7 +101,7 @@ class AcceptanceDock(QDockWidget):
 
     def add_criterion(self, criterion: Criterion | None = None) -> Criterion:
         c = criterion or Criterion(
-            self.metric.currentText().strip(),
+            self.metric_box.currentText().strip(),
             self.op.currentText(),
             self.limit.value(),
             self.fraction.value(),

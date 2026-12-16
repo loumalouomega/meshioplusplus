@@ -402,3 +402,53 @@ def test_tutorial_dock_is_legible_in_every_theme(qtbot):
         backgrounds[theme] = bg
     assert backgrounds["light"] > 0.5 > backgrounds["dark"]
     assert backgrounds["high_contrast"] < 0.05
+
+
+def test_every_dock_renders_in_every_theme_and_shadows_no_qt_method(qtbot):
+    from meshioplusplus_gui.ui.main_window import THEMES, MainWindow
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QDockWidget, QWidget
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.confirm_close = False
+    docks = win.findChildren(QDockWidget)
+    assert len(docks) > 40
+    # an attribute named like a Qt method (``self.width = QSpinBox()``) breaks
+    # painting and grabbing, which call the method
+    virtual = {
+        "metric", "event", "eventFilter", "paintEvent", "resizeEvent", "showEvent",
+        "closeEvent", "changeEvent", "sizeHint", "minimumSizeHint", "paintEngine",
+        "devType", "initPainter", "heightForWidth", "hasHeightForWidth",
+        "setVisible", "focusNextPrevChild", "nativeEvent", "inputMethodQuery",
+    }  # fmt: skip
+    shadowed = []
+    for widget in [win, *win.findChildren(QWidget)]:
+        for name, value in vars(widget).items():
+            if name in virtual and not callable(value):
+                shadowed.append((type(widget).__name__, name))
+    assert shadowed == []
+
+    def luminance(a):
+        c = a / 255.0
+        c = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * c[..., 0] + 0.7152 * c[..., 1] + 0.0722 * c[..., 2]
+
+    weak = []
+    for theme in THEMES:
+        win.set_theme(theme)
+        for dock in docks:
+            img = dock.grab().toImage().convertToFormat(QImage.Format_RGB888)
+            if img.width() < 20:
+                continue
+            raw = np.frombuffer(img.constBits(), np.uint8)
+            rows = raw.reshape(img.height(), img.bytesPerLine())
+            a = rows[:, : img.width() * 3].reshape(img.height(), img.width(), 3)
+            lum = luminance(a.astype(float))
+            values, counts = np.unique(np.round(lum, 3), return_counts=True)
+            bg = float(values[counts.argmax()])
+            fg = float(lum.min() if bg > 0.5 else lum.max())
+            ratio = (max(bg, fg) + 0.05) / (min(bg, fg) + 0.05)
+            if ratio < 7.0:
+                weak.append((theme, dock.windowTitle(), round(ratio, 1)))
+    assert weak == []
