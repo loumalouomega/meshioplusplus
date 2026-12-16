@@ -60,3 +60,59 @@ def governing_combination(combos, loads, entity_index, functions=None, t=0.0):
         for c in combos
     }
     return max(vals, key=lambda k: abs(vals[k])), vals
+
+
+PROFILES = ("uniform", "linear", "parabolic")
+
+
+def distribute_resultant(points, segments, resultant, profile="uniform", axis=None):
+    """Spread a resultant force over a polyline of edges (no Qt).
+
+    Each segment carries ``length * weight`` of the total, where the weight is
+    the profile at its midpoint: ``uniform`` (1), ``linear`` (the coordinate
+    along ``axis``, running from 0 at the start of the line to 1 at the end,
+    plus a small floor so no segment is empty) or ``parabolic`` (``4 s (1 - s)``,
+    zero at both ends, with the same floor). Every segment gives half of its
+    share to each end node. ``axis`` is the direction of the line (default
+    first node to last node of the segments). Returns ``(nodes, loads, total)``:
+    the node indices, a ``(n, 3)`` force per node and the recovered sum, which
+    equals ``resultant`` to rounding. Raises ``ValueError`` for an unknown
+    profile, no segments, or a zero-length line."""
+    if profile not in PROFILES:
+        raise ValueError(f"profile must be one of {', '.join(PROFILES)}")
+    pts = np.asarray(points, float)
+    pts3 = np.zeros((len(pts), 3))
+    pts3[:, : pts.shape[1]] = pts
+    seg = np.asarray(segments, int).reshape(-1, 2)
+    if not len(seg):
+        raise ValueError("give at least one edge segment")
+    force = np.asarray(resultant, float).reshape(3)
+    nodes = sorted({int(n) for n in seg.ravel()})
+    mid = pts3[seg].mean(axis=1)
+    length = np.linalg.norm(pts3[seg[:, 1]] - pts3[seg[:, 0]], axis=1)
+    if not length.sum() > 0:
+        raise ValueError("the edge has no length")
+    if axis is None:
+        axis = pts3[seg[-1, 1]] - pts3[seg[0, 0]]
+    axis = np.asarray(axis, float)
+    span = float(np.linalg.norm(axis))
+    if span == 0:
+        s = np.full(len(seg), 0.5)
+    else:
+        unit = axis / span
+        along = (mid - pts3[seg[0, 0]]) @ unit / span
+        s = np.clip(along, 0.0, 1.0)
+    if profile == "uniform":
+        weight = np.ones(len(seg))
+    elif profile == "linear":
+        weight = s + 0.05
+    else:
+        weight = 4 * s * (1 - s) + 0.05
+    share = length * weight
+    share = share / share.sum()
+    index = {n: i for i, n in enumerate(nodes)}
+    loads = np.zeros((len(nodes), 3))
+    for (a, b), f in zip(seg, share):
+        loads[index[int(a)]] += 0.5 * f * force
+        loads[index[int(b)]] += 0.5 * f * force
+    return nodes, loads, loads.sum(axis=0)

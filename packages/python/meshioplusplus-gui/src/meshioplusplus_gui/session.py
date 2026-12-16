@@ -1769,6 +1769,50 @@ class Session:
         record_recent_project(path, title=inspection.title)
         return inspection
 
+    def distribute_load(
+        self,
+        region: str,
+        resultant,
+        profile: str = "uniform",
+        name: str = "distributed_load",
+        document: Optional[str] = None,
+    ) -> dict:
+        """Spread a resultant force over the line cells of a region as nodal
+        loads in the point field ``name`` (one undoable edit; 3 values per
+        point, zero off the region).
+
+        The profile is ``uniform``, ``linear`` or ``parabolic`` along the
+        line (see :func:`load_functions.distribute_resultant`). Returns the
+        ``nodes`` loaded, the recovered ``total`` and the ``error`` against
+        the resultant. Raises ``ValueError`` if the region has no line cells."""
+        import copy
+
+        from .layers import _region_cell_indices
+        from .load_functions import distribute_resultant
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        wanted = {int(c) for c in _region_cell_indices(mesh, region)}
+        segments, offset = [], 0
+        for block in mesh.cells:
+            if block.type == "line":
+                for k, row in enumerate(np.asarray(block.data)):
+                    if offset + k in wanted:
+                        segments.append([int(row[0]), int(row[1])])
+            offset += len(block.data)
+        if not segments:
+            raise ValueError(f"region {region!r} has no line cells")
+        nodes, loads, total = distribute_resultant(
+            mesh.points, segments, resultant, profile
+        )
+        field = np.zeros((len(mesh.points), 3))
+        field[nodes] = loads
+        out = copy.deepcopy(mesh)
+        out.point_data[name] = field
+        self._replace(doc, out, label="distribute load")
+        error = float(np.linalg.norm(total - np.asarray(resultant, float)))
+        return dict(nodes=len(nodes), total=total.tolist(), error=error)
+
     def compare_recovery(self, path: str) -> dict:
         """What an autosave would change against the last complete save of
         the project at ``path`` (no mesh is loaded); see

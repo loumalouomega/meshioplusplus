@@ -94,3 +94,54 @@ def test_dock(qtbot):
     assert list(
         win.session.documents["m"].mesh.point_data["combined"]
     ) == pytest.approx([18.0, 4.0, 0.0])
+
+
+def test_distribute_a_resultant_over_an_edge():
+    import numpy as np
+
+    from meshioplusplus_gui.load_functions import distribute_resultant
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [4, 0, 0.0]])
+    seg = [[0, 1], [1, 2], [2, 3]]
+    force = [0.0, -100.0, 0.0]
+    for profile in ("uniform", "linear", "parabolic"):
+        nodes, loads, total = distribute_resultant(pts, seg, force, profile)
+        assert nodes == [0, 1, 2, 3]
+        assert total == pytest.approx(force)
+    _, uniform, _ = distribute_resultant(pts, seg, force, "uniform")
+    assert uniform[3, 1] == pytest.approx(-25.0)  # half of the 2 m of 4 m, halved
+    _, linear, _ = distribute_resultant(pts, seg, force, "linear")
+    assert abs(linear[3, 1]) > abs(linear[0, 1])  # heavier at the far end
+    _, para, _ = distribute_resultant(pts, seg, force, "parabolic")
+    assert abs(para[1, 1]) + abs(para[2, 1]) > abs(para[0, 1]) + abs(para[3, 1])
+    for bad in (
+        lambda: distribute_resultant(pts, seg, force, "blob"),
+        lambda: distribute_resultant(pts, [], force),
+        lambda: distribute_resultant(pts, [[0, 0]], force),
+    ):
+        with pytest.raises(ValueError):
+            bad()
+
+
+def test_session_distributes_a_load_over_a_region():
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("line", np.array([[0, 1], [1, 2]])), ("line", np.array([[2, 3]]))],
+        cell_sets={"Top": [np.array([0, 1]), np.array([], dtype=int)]},
+    )
+    s = Session()
+    s.add(mesh, "beam")
+    rep = s.distribute_load("Top", [0, -90.0, 0], "uniform")
+    assert rep["nodes"] == 3 and rep["error"] < 1e-9
+    field = s.documents["beam"].mesh.point_data["distributed_load"]
+    assert field[3].tolist() == [0, 0, 0] and field.sum(axis=0)[1] == pytest.approx(-90)
+    s.undo()
+    assert "distributed_load" not in s.documents["beam"].mesh.point_data
+    with pytest.raises(ValueError, match="no line cells"):
+        s.distribute_load("Nope", [0, 1, 0])
