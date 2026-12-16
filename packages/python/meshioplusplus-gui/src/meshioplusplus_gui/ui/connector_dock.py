@@ -159,20 +159,35 @@ class ConnectorDock(QDockWidget):
             items = parse_connectors(self.text.toPlainText())
             doc = self.window.session.document()
             names = [n.strip() for n in self.series.text().split(",") if n.strip()]
-            if len(names) < 2:
-                raise ValueError("name at least two displacement fields")
-            steps = {}
-            for n in names:
-                if n not in doc.mesh.point_data:
-                    raise KeyError(f"the model has no point field {n!r}")
-                steps[n] = doc.mesh.point_data[n]
+            times = None
+            if not names and doc.series is not None:
+                # no fields named: follow the displacement field over the
+                # opened result series, one step per time
+                field = self.field.text().strip()
+                steps, times = {}, []
+                for i in range(len(doc.series)):
+                    t, mesh = doc.series[i]
+                    if field not in mesh.point_data:
+                        raise KeyError(f"step {i} has no point field {field!r}")
+                    steps[i] = mesh.point_data[field]
+                    times.append(float(t))
+            else:
+                if len(names) < 2:
+                    raise ValueError(
+                        "name at least two displacement fields, or open a result series"
+                    )
+                steps = {}
+                for n in names:
+                    if n not in doc.mesh.point_data:
+                        raise KeyError(f"the model has no point field {n!r}")
+                    steps[n] = doc.mesh.point_data[n]
             series = connectors.channel_series(items, steps)
         except (ValueError, KeyError, IndexError) as exc:
             self.plot.curves = []
             self.plot.update()
             self.report.setPlainText(f"Cannot plot: {exc}")
             return None
-        xs = list(range(len(names)))
+        xs = times if times is not None else list(range(len(names)))
         self.plot.curves = []
         for k, (name, ch) in enumerate(sorted(series.items())):
             self.plot.curves.append(

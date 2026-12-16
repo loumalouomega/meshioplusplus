@@ -128,6 +128,23 @@ def test_connector_dock_draws_through_the_scene():
     assert dock.plot.grab().width() > 0
     dock.series.setText("displacement")
     assert dock.plot_series() is None and "Cannot plot" in dock.report.toPlainText()
+    # without named fields an opened result series supplies the steps
+    import copy
+
+    steps = []
+    for t, scale in ((0.0, 0.0), (0.5, 1.0), (1.0, 3.0)):
+        m = copy.deepcopy(mesh)
+        m.point_data["displacement"] = np.array([[0, 0, 0], [scale, 0, 0.0]])
+        steps.append((t, m))
+    host.session.document().series = steps
+    dock.series.setText("")
+    out = dock.plot_series()
+    assert out["a"]["axial"] == [0.0, 1.0, 3.0]
+    assert dock.plot.curves[0][0] == [0.0, 0.5, 1.0]
+    steps[1][1].point_data.pop("displacement")
+    assert dock.plot_series() is None and "step 1" in dock.report.toPlainText()
+    host.session.document().series = None
+    dock.series.setText("displacement, d2")
     dock.series.setText("displacement, missing")
     assert dock.plot_series() is None and dock.plot.curves == []
     dock.field.setText("nope")
