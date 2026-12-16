@@ -242,3 +242,39 @@ def test_session_event_and_migration_checks():
     ok, detail = ec.migration_check({"a": 1, "b": [2, 3]})
     assert ok, detail
     assert ec.migration_check()[0]
+
+
+def test_kit_runs_an_extensions_own_listener_and_edit():
+    import copy
+
+    from meshioplusplus_gui import extension_check as ec
+    from meshioplusplus_gui.automation import DesktopExtension
+
+    def good_edit(session):
+        doc = session.document("kit")
+        m = copy.deepcopy(doc.mesh)
+        m.points = m.points + 1.0
+        session._replace(doc, m, label="ext")
+
+    seen = []
+    rows = ec.compatibility_kit(
+        lambda: DesktopExtension(
+            "x", "1", listener=lambda e, n: seen.append(e), edit=good_edit
+        )
+    )
+    assert len(rows) == 8 and all(ok for _, ok, _ in rows), rows
+    assert "added" in seen
+    assert {n for n, _, _ in rows} >= {
+        "session listener behaves",
+        "edit is one undoable step",
+    }
+
+    def bad_listener(event, name):
+        raise RuntimeError("listener bug")
+
+    rows = ec.compatibility_kit(
+        lambda: DesktopExtension("x", "1", listener=bad_listener, edit=lambda s: None)
+    )
+    failed = {n: d for n, ok, d in rows if not ok}
+    assert "listener bug" in failed["session listener behaves"]
+    assert "changed nothing" in failed["edit is one undoable step"]

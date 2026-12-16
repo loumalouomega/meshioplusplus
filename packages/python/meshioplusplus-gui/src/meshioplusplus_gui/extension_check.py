@@ -106,7 +106,9 @@ def compatibility_kit(build, cycles=3):
     ``(check, passed, detail)``: it registers, rejects a wrong API version,
     survives ``cycles`` repeated enable/disable and registry rebuilds,
     disappears under safe mode, keeps settings when absent and never lets a
-    command's failure escape the kit.
+    command's failure escape the kit.  An extension that declares a
+    ``listener`` or an ``edit`` is also run through the session-event and
+    undo checks.
     """
     from .automation import EXTENSION_API_VERSION, ExtensionRegistry
 
@@ -164,6 +166,25 @@ def compatibility_kit(build, cycles=3):
         assert not bad, f"not callable: {bad}"
         return f"{len(ext.commands)} command(s)"
 
+    def listener_row():
+        ok, detail = events_check(build().listener)
+        assert ok, detail
+        return detail
+
+    def edit_row():
+        ok, detail = undo_check(build().edit)
+        assert ok, detail
+        return detail
+
+    try:
+        sample = build()
+    except Exception:  # the "registers" check reports a factory that fails
+        sample = None
+    extra = []
+    if getattr(sample, "listener", None) is not None:
+        extra.append(("session listener behaves", listener_row))
+    if getattr(sample, "edit", None) is not None:
+        extra.append(("edit is one undoable step", edit_row))
     for name, fn in (
         ("registers", register),
         ("refuses a wrong api version", versioned),
@@ -171,6 +192,7 @@ def compatibility_kit(build, cycles=3):
         ("hidden by safe mode", safe),
         ("settings kept when absent", absent),
         ("commands are callable", callable_commands),
+        *extra,
     ):
         check(name, fn)
     return rows
