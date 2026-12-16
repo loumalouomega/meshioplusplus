@@ -109,6 +109,11 @@ class LoadDock(QDockWidget):
         self.stage_text.setAccessibleName("Stages")
         layout.addWidget(QLabel("Stages: name start end, one per line"))
         layout.addWidget(self.stage_text)
+        layout.addWidget(QLabel("Imposed motions: name start end value, one per line"))
+        self.motion_text = QPlainTextEdit("")
+        self.motion_text.setMaximumHeight(50)
+        self.motion_text.setAccessibleName("Imposed motions")
+        layout.addWidget(self.motion_text)
         self.timeline_button = QPushButton(
             "Check the stages and show the boundary values"
         )
@@ -144,7 +149,7 @@ class LoadDock(QDockWidget):
     def check_timeline(self):
         """Lay the stages on one time axis, report problems and the value of
         every saved function either side of each boundary."""
-        from ..load_functions import boundary_values, case_timeline
+        from ..load_functions import boundary_values, case_timeline, motion_at
 
         try:
             stages = []
@@ -155,12 +160,24 @@ class LoadDock(QDockWidget):
                 if len(w) != 3:
                     raise ValueError(f"expected name start end, got {line!r}")
                 stages.append((w[0], float(w[1]), float(w[2])))
-            tl = case_timeline(stages)
+            motions = []
+            for line in self.motion_text.toPlainText().splitlines():
+                w = line.split()
+                if not w:
+                    continue
+                if len(w) != 4:
+                    raise ValueError(f"expected name start end value, got {line!r}")
+                motions.append((w[0], float(w[1]), float(w[2]), float(w[3])))
+            tl = case_timeline(stages, motions=motions)
         except ValueError as exc:
             self.status.setText(f"Cannot check the stages: {exc}")
             return None
         rows = boundary_values(self.functions, tl["bounds"])
         lines = [f"t={t:g} {n}: {b:.6g} -> {a:.6g}" for t, n, b, a in rows]
+        for t in tl["bounds"]:
+            lines += [
+                f"t={t:g} motion {n}: {v:.6g}" for n, v in motion_at(motions, t).items()
+            ]
         self.status.setText(
             (
                 "Problems: " + "; ".join(tl["problems"])

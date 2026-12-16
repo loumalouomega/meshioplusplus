@@ -282,3 +282,32 @@ def test_dock_checks_the_timeline(qtbot):
     assert "overlap" in dock.status.text()
     dock.stage_text.setPlainText("oops")
     assert dock.check_timeline() is None and "Cannot check" in dock.status.text()
+
+
+def test_imposed_motion_shares_the_time_axis():
+    from meshioplusplus_gui.load_functions import case_timeline, motion_at
+
+    stages = [("a", 0, 2), ("b", 2, 4)]
+    motions = [("lift", 1, 3, 10.0)]
+    assert case_timeline(stages, (), motions)["motions"] == ["lift"]
+    assert case_timeline(stages, (), motions)["problems"] == []
+    assert motion_at(motions, 0)["lift"] == 0.0
+    assert motion_at(motions, 2)["lift"] == pytest.approx(5.0)
+    assert motion_at(motions, 9)["lift"] == pytest.approx(10.0)
+    bad = case_timeline(stages, (), [("m", 3, 5, 1.0), ("n", 2, 2, 1.0)])
+    assert any("outside" in p for p in bad["problems"])
+    assert any("does not end" in p for p in bad["problems"])
+
+
+def test_dock_lists_imposed_motion_at_the_boundaries(qtbot):
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LoadDock(win)
+    dock.motion_text.setPlainText("lift 0 3 9")
+    tl, _ = dock.check_timeline()
+    assert tl["problems"] == [] and "t=1 motion lift: 3" in dock.status.text()
+    dock.motion_text.setPlainText("lift 0 3")
+    assert dock.check_timeline() is None and "Cannot check" in dock.status.text()

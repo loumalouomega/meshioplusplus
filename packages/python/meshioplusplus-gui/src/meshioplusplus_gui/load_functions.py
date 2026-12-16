@@ -199,12 +199,14 @@ def audit_table(functions, times, factors=None):
     return ["time", *names], rows
 
 
-def case_timeline(stages, outputs=()):
+def case_timeline(stages, outputs=(), motions=()):
     """Shared time axis of a case (no Qt).
 
     ``stages`` is a list of ``(name, start, end)``; ``outputs`` a list of
-    ``(name, start, end, every)`` output intervals. Returns ``dict(bounds,
-    outputs, problems)``: the sorted stage boundaries, the output times
+    ``(name, start, end, every)`` output intervals and ``motions`` imposed
+    motions as ``(name, start, end, value)`` (the value reached at ``end``,
+    ramped linearly from zero at ``start``). Returns ``dict(bounds,
+    outputs, motions, problems)``: the sorted stage boundaries, the output times
     (name -> list) and a list of problems (a stage that ends before it
     starts, an overlap or a gap between consecutive stages, an output outside
     the stages or with a non-positive interval)."""
@@ -230,7 +232,27 @@ def case_timeline(stages, outputs=()):
             problems.append(f"output {name!r} lies outside the stages")
         n = int(np.floor((b - a) / every + 1e-9))
         out[name] = [float(a + k * every) for k in range(n + 1)]
-    return dict(bounds=bounds, outputs=out, problems=problems)
+    for name, a, b, _value in motions:
+        if not b > a:
+            problems.append(f"motion {name!r} does not end after it starts")
+        elif a < lo or b > hi:
+            problems.append(f"motion {name!r} lies outside the stages")
+    return dict(
+        bounds=bounds,
+        outputs=out,
+        motions=[m[0] for m in motions],
+        problems=problems,
+    )
+
+
+def motion_at(motions, t):
+    """Imposed value of every motion at time ``t``: zero before it starts,
+    a linear ramp while it acts and the final value after.  Returns
+    ``{name: value}``."""
+    out = {}
+    for name, a, b, value in motions:
+        out[name] = float(value) * float(np.clip((t - a) / (b - a), 0.0, 1.0))
+    return out
 
 
 def boundary_values(functions, bounds, eps=1e-9):
