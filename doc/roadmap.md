@@ -1861,11 +1861,11 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.33 Transient events and acceptance limits **M** {#gui-transient-events-and-acceptance-limits}
 
-- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist ([guide](./gui.md#limit-episodes-and-events)). Envelopes (`envelope.py`) track governing steps and exposure.
+- **State today.** `events.py` — Limits with hysteresis, minimum duration and interpolation convention, episode detection that splits at data gaps and marks unresolved ends, any/all/sequence rules with earliest and governing sources, occurrence navigation and a CSV table exist, with an Events dock (`ui/events_dock.py`) for limits, occurrence list, seeking, stepping and export ([guide](./gui.md#limit-episodes-and-events)). Envelopes (`envelope.py`) track governing steps and exposure.
 - **Steps.**
-  - **21.33.1** Let users define limits on a selected entity, group history or derived quantity from a dialog instead of the session call.
-  - **21.33.2** Draw event strips below the timeline and add next, previous and loop-event controls to the playback toolbar, using `next_occurrence` and `playback_window`.
-  - **21.33.3** Seek each occurrence to its recorded source frame and entity. Save limits with the project.
+  - **21.33.1** Define limits on a selected entity or derived quantity, not only on plotted histories.
+  - **21.33.2** Draw event strips below the timeline and move the dock's next, previous and loop controls to the playback toolbar.
+  - **21.33.3** Open each occurrence's source entity as well as its frame. Save limits with the project.
   - **21.33.4** Feed selected failures into §20.8.
 - **Done when.** A noisy pulse crossing a limit repeatedly produces one episode under hysteresis. A missing interval splits the event, and seeking each occurrence opens its recorded source.
 

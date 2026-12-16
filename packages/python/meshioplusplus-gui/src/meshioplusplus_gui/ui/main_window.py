@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
         from .envelope_dock import EnvelopeDock
+        from .events_dock import EventsDock
         from .field_dock import FieldDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
@@ -306,6 +307,10 @@ class MainWindow(QMainWindow):
         self.envelope_dock = EnvelopeDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.envelope_dock)
         self.envelope_dock.hide()
+
+        self.events_dock = EventsDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.events_dock)
+        self.events_dock.hide()
 
         self.field_dock = FieldDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
@@ -876,6 +881,7 @@ class MainWindow(QMainWindow):
             ("calculator", self.calculator_dock),
             ("style", self.presentation_dock),
             ("envelope", self.envelope_dock),
+            ("events", self.events_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
@@ -943,6 +949,7 @@ class MainWindow(QMainWindow):
             "entities": "Data",
             "style": "Style",
             "envelope": "Envelope",
+            "events": "Events",
             "cad_model": "CAD model",
             "explore": "Explore",
             "runs": "Runs",
@@ -1642,6 +1649,7 @@ class MainWindow(QMainWindow):
         self.measurement_dock.cancel_pick()
         self.cad_dock.setEnabled(False)
         self.envelope_dock.setEnabled(False)
+        self.events_dock.setEnabled(False)
         self.field_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
@@ -1662,6 +1670,7 @@ class MainWindow(QMainWindow):
         self.measurement_dock.setEnabled(True)
         self.cad_dock.setEnabled(True)
         self.envelope_dock.setEnabled(True)
+        self.events_dock.setEnabled(True)
         self.field_dock.setEnabled(True)
         self.progress_bar.hide()
         self.cancel_button.hide()

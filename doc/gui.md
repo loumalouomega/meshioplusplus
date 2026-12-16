@@ -303,7 +303,7 @@ from meshioplusplus_gui.events import Limit
 out = session.history_events(Limit(upper=75, hysteresis=2, min_duration=0.5), rule="any", path="events.csv")
 ```
 
-The calculations live in `meshioplusplus_gui.events`, which needs neither Qt nor VTK. The event strips under the timeline and the §20.8 hand-off are still to come ([roadmap 21.33](./roadmap.md#gui-transient-events-and-acceptance-limits)).
+The calculations live in `meshioplusplus_gui.events`, which needs neither Qt nor VTK. Open **Results → Events** for the dock: choose an upper, lower or band limit, hysteresis, minimum duration and crossing convention, then *Find events*. Selecting an occurrence seeks the timeline to its entry (minus the lead-in). *Previous*, *Next* and *Loop* step through occurrences, and *Export table…* writes the CSV. Event strips under the timeline and the §20.8 hand-off are still to come ([roadmap 21.33](./roadmap.md#gui-transient-events-and-acceptance-limits)).
 
 ### Workspace, presentation and workflow building blocks
 
