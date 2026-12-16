@@ -450,3 +450,41 @@ def test_vortex_fields_of_a_solid_body_rotation(qtbot):
     dock.vortex_method.setCurrentText("least-squares")
     out = dock.add_vortex()
     assert out["method"] == "least-squares" and "least-squares" in dock.status.text()
+
+
+def test_arrows_at_physical_distances(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.streamlines import arrow_marks
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0], [5, 5, 5], [5, 6, 5.0]])
+    cells = [[0, 1], [1, 2], [3, 4]]
+    verts, segs, tips = arrow_marks(pts, cells, 0.75)
+    assert tips[:2, 0].tolist() == pytest.approx([0.75, 1.5])  # line one
+    assert len(tips) == 2 + 1 and tips[2].tolist() == pytest.approx([5, 5.75, 5])
+    assert len(verts) == 3 * len(tips) and len(segs) == 2 * len(tips)
+    # The barbs sit behind the tip, along the line.
+    assert (verts[0][0] < tips[0][0]) and (verts[2][0] < tips[0][0])
+    assert verts[0].tolist() != verts[2].tolist()
+    with pytest.raises(ValueError):
+        arrow_marks(pts, cells, 0.0)
+    assert len(arrow_marks(pts, cells, 50.0)[2]) == 0
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series_session()
+    dock = StreamlineDock(win)
+    assert dock.show_arrows() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.show_arrows() is None and "Trace some lines" in dock.status.text()
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.count.setValue(2)
+    dock.step.setValue(0.25)
+    dock.trace_pathlines()
+    dock.arrow_spacing.setValue(0.3)
+    n = dock.show_arrows()
+    assert n >= 2 and f"{n} arrow(s)" in dock.status.text()
+    assert len(win.scene._overlay_actors) == 1
+    dock.arrow_spacing.setValue(1000.0)
+    assert dock.show_arrows() == 0 and "shorter than" in dock.status.text()

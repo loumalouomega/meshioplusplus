@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..streamlines import (
+    arrow_marks,
     clip_seeds,
     exit_patches,
     group_trajectories,
@@ -131,6 +132,15 @@ class StreamlineDock(QDockWidget):
         self.vortex_method.setAccessibleName("Derivative method")
         self.vortex_button = QPushButton("Add vorticity, Q and lambda2 to the mesh")
         self.vortex_button.clicked.connect(self.add_vortex)
+        self.arrow_spacing = QDoubleSpinBox()
+        self.arrow_spacing.setDecimals(6)
+        self.arrow_spacing.setRange(1e-9, 1e9)
+        self.arrow_spacing.setValue(0.5)
+        self.arrow_spacing.setAccessibleName("Arrow spacing")
+        self.arrow_button = QPushButton(
+            "Mark the direction with arrows at this spacing"
+        )
+        self.arrow_button.clicked.connect(self.show_arrows)
         self.exit_button = QPushButton("Group the lines by exit patch")
         self.exit_button.clicked.connect(self.group_by_exit_patch)
         self.preview_button = QPushButton("Preview the seeds in the viewport")
@@ -144,6 +154,8 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.pick_end)
         layout.addWidget(self.preview_button)
         layout.addWidget(self.exit_button)
+        layout.addWidget(self.arrow_spacing)
+        layout.addWidget(self.arrow_button)
         layout.addWidget(self.vortex_method)
         layout.addWidget(self.vortex_button)
         layout.addWidget(self.tube_colour)
@@ -254,6 +266,30 @@ class StreamlineDock(QDockWidget):
             f"{res['skipped']} cell(s) skipped, {res['fallback']} fell back"
         )
         return res
+
+    def show_arrows(self):
+        """Draw an arrowhead every ``spacing`` length units along the last
+        traced lines, pointing the way they were traced."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        doc = self.window.session.documents.get(self.lines_doc)
+        if doc is None:
+            self.status.setText("Trace some lines first")
+            return None
+        verts, segs, tips = arrow_marks(
+            doc.mesh.points, doc.mesh.cells[0].data, self.arrow_spacing.value()
+        )
+        if not len(tips):
+            self.status.setText("The lines are shorter than the arrow spacing")
+            scene.show_overlay_lines(None)
+            return 0
+        scene.show_overlay_lines(verts, segs, color=(1.0, 0.6, 0.1))
+        self.status.setText(
+            f"{len(tips)} arrow(s) every {self.arrow_spacing.value():g}"
+        )
+        return len(tips)
 
     def show_tubes(self):
         """Draw the last traced lines as tubes coloured by speed, residence

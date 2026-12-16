@@ -279,3 +279,43 @@ def clip_seeds(seeds, points, within=None):
         [np.linalg.norm(pts3 - x, axis=1).min() <= within for x in seeds], bool
     )
     return seeds[keep], keep
+
+
+def arrow_marks(points, cells, spacing, size=None):
+    """Arrowheads at equal arc-length steps along traced lines.
+
+    Every polyline (see :func:`split_lines`) gets an arrow at ``spacing``,
+    ``2 * spacing`` ... from its start, pointing the way the line was traced.
+    Each arrow is two barbs of length ``size`` (default a quarter of the
+    spacing) swept back at 25 degrees; the barbs are drawn with the tip as
+    their shared end. Returns ``(vertices, segments, positions)``: an
+    ``(m, 3)`` array, ``(k, 2)`` index pairs and the ``(n, 3)`` arrow tips."""
+    if not spacing > 0:
+        raise ValueError("the spacing must be positive")
+    size = spacing / 4 if size is None else float(size)
+    pts = np.asarray(points, float)
+    verts, segs, tips = [], [], []
+    for line in split_lines(cells):
+        xs = pts[line]
+        seg = np.linalg.norm(np.diff(xs, axis=0), axis=1)
+        arc = np.concatenate([[0.0], np.cumsum(seg)])
+        for s in np.arange(spacing, arc[-1] + 1e-12, spacing):
+            k = int(np.clip(np.searchsorted(arc, s, side="right") - 1, 0, len(seg) - 1))
+            if seg[k] == 0:
+                continue
+            d = (xs[k + 1] - xs[k]) / seg[k]
+            u = (s - arc[k]) / seg[k]
+            tip = xs[k] + u * (xs[k + 1] - xs[k])
+            # Any vector not parallel to d gives the plane of the barbs.
+            ref = (
+                np.array([0.0, 0.0, 1.0]) if abs(d[2]) < 0.9 else np.array([1.0, 0, 0])
+            )
+            side = np.cross(d, ref)
+            side /= np.linalg.norm(side)
+            back = -np.cos(np.radians(25)) * d * size
+            wing = np.sin(np.radians(25)) * side * size
+            base = len(verts)
+            verts.extend([tip + back + wing, tip, tip + back - wing])
+            segs.extend([[base, base + 1], [base + 2, base + 1]])
+            tips.append(tip)
+    return np.array(verts).reshape(-1, 3), segs, np.array(tips).reshape(-1, 3)
