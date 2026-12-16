@@ -66,3 +66,17 @@ def test_dock_lists_commands_and_writes_an_example(qtbot, tmp_path):
     assert len(written) == 2 and all(os.path.exists(w) for w in written)
     dock.example_name.setText("bad name")
     assert dock.write_example(tmp_path) == [] and "valid" in dock.status.text()
+
+
+def test_dock_check_runs_over_the_window_docks(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow(persist_workspace=False)
+    qtbot.addWidget(win)
+    win.show()
+    dock = win.extension_dock
+    rows = dock.check_docks()
+    assert len(rows) > 10 and all(ok for _, ok, _ in rows), [
+        r for r in rows if not r[1]
+    ]
+    assert "all open and close cleanly" in dock.status.text()

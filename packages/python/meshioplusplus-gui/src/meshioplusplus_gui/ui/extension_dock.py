@@ -54,6 +54,9 @@ class ExtensionDock(QDockWidget):
         self.example_button = QPushButton("Write an example extension to a folder")
         self.example_button.clicked.connect(self.write_example)
         layout.addWidget(self.example_button)
+        self.dock_check_button = QPushButton("Open and close every dock three times")
+        self.dock_check_button.clicked.connect(self.check_docks)
+        layout.addWidget(self.dock_check_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -147,3 +150,22 @@ class ExtensionDock(QDockWidget):
             out.append(str(path))
         self.status.setText("Wrote " + ", ".join(out))
         return out
+
+    def check_docks(self):
+        """Open and close the window's docks repeatedly (the window must be
+        shown) and report any that fails; extension-contributed docks are
+        named with their owner."""
+        docks = getattr(self.window, "_dock_widgets", lambda: {})()
+        docks = {k: v for k, v in docks.items() if v is not self}
+        rows = extension_check.dock_cycle_check(docks)
+        owners = extension_check.dock_owners(self.registry)
+        bad = [
+            f"{name} ({', '.join(owners.get(name, [])) or 'built in'}): {why}"
+            for name, ok, why in rows
+            if not ok
+        ]
+        self.status.setText(
+            f"{len(rows)} dock(s) checked; "
+            + ("failed: " + "; ".join(bad) if bad else "all open and close cleanly")
+        )
+        return rows

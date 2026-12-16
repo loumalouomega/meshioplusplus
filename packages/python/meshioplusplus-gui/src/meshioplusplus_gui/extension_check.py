@@ -174,3 +174,51 @@ def compatibility_kit(build, cycles=3):
     ):
         check(name, fn)
     return rows
+
+
+def dock_owners(registry) -> dict:
+    """Dock name -> extensions that contribute it (more than one is a clash)."""
+    owners = {}
+    for name in sorted(registry.extensions):
+        for dock in getattr(registry.extensions[name], "docks", {}):
+            owners.setdefault(dock, []).append(name)
+    return owners
+
+
+def ownership(registry) -> list:
+    """``(kind, name, owner, available)`` for every contributed command and
+    dock, so a diagnostic can say which extension owns each."""
+    active = {e.name for e in registry.active_extensions()}
+    rows = [("command", c, o, a) for c, o, a in command_status(registry)]
+    rows += [
+        ("dock", d, o, o in active)
+        for d, owners in sorted(dock_owners(registry).items())
+        for o in owners
+    ]
+    return rows
+
+
+def dock_cycle_check(docks, cycles=3):
+    """Open and close each dock ``cycles`` times and report what broke.
+
+    ``docks`` maps a name to an object with ``show``, ``hide`` and
+    ``isVisible``.  Returns ``(name, ok, detail)`` rows; a dock that ends in
+    a different state than it started, or raises, fails.
+    """
+    rows = []
+    for name in sorted(docks):
+        dock = docks[name]
+        try:
+            before = bool(dock.isVisible())
+            for _ in range(cycles):
+                dock.show()
+                if not dock.isVisible():
+                    raise AssertionError("did not open")
+                dock.hide()
+                if dock.isVisible():
+                    raise AssertionError("did not close")
+            (dock.show if before else dock.hide)()
+            rows.append((name, True, f"{cycles} cycles"))
+        except Exception as exc:  # report every failing dock, whatever it raised
+            rows.append((name, False, f"{type(exc).__name__}: {exc}"))
+    return rows

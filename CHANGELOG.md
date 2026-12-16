@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: `DesktopExtension` can contribute named docks; `extension_check.ownership` lists each command and dock with its owner, and Window → Extensions opens and closes every dock repeatedly and reports any that fails.
 - GUI: Window → Beam section previews and reverses the connected patch of shell cells around a seed cell (flipping their winding, undoable).
 - GUI: Window → Load functions has a time scrubber over the stage axis: it shows each load function and motion at the chosen time and steps exactly to the previous or next stage boundary.
 - GUI: Window → Load functions takes imposed motions (name, start, end, value) on the stage time axis, flags those outside the stages and lists their value at every stage boundary.

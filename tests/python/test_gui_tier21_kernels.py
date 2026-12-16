@@ -161,3 +161,37 @@ def test_compatibility_kit_passes_the_example_and_fails_a_broken_one():
     assert not any(
         ok for n, ok, _ in rows if n in ("registers", "commands are callable")
     )
+
+
+def test_dock_ownership_and_open_close_cycles():
+    from meshioplusplus_gui import extension_check as ec
+    from meshioplusplus_gui.automation import DesktopExtension, ExtensionRegistry
+
+    reg = ExtensionRegistry()
+    reg.register(
+        DesktopExtension("a", "1", commands={"x": print}, docks={"Tools": dict})
+    )
+    reg.register(DesktopExtension("b", "1", docks={"Tools": dict}, enabled=False))
+    assert ec.dock_owners(reg) == {"Tools": ["a", "b"]}
+    rows = ec.ownership(reg)
+    assert ("dock", "Tools", "b", False) in rows and ("command", "x", "a", True) in rows
+
+    class Dock:
+        def __init__(self, broken=False):
+            self.v, self.broken = False, broken
+
+        def show(self):
+            self.v = not self.broken
+
+        def hide(self):
+            self.v = False
+
+        def isVisible(self):
+            return self.v
+
+    out = dict(
+        (n, (ok, d))
+        for n, ok, d in ec.dock_cycle_check({"ok": Dock(), "bad": Dock(True)})
+    )
+    assert out["ok"][0] and not out["bad"][0] and "did not open" in out["bad"][1]
+    assert ec.dock_cycle_check({}) == []

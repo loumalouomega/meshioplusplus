@@ -123,6 +123,7 @@ class DesktopExtension:
     api_version: int = EXTENSION_API_VERSION
     commands: dict[str, Callable] = field(default_factory=dict)
     enabled: bool = True
+    docks: dict[str, Callable] = field(default_factory=dict)  # name -> factory
 
 
 class ExtensionRegistry:
