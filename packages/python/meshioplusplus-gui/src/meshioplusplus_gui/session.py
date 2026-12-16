@@ -3346,24 +3346,15 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
-    def coarsen_to_size_field(
-        self, sources, background: float, document: Optional[str] = None
-    ) -> dict:
-        """Decimate a triangle surface or a tetrahedral volume towards the
-        size field.
-
-        Every cell wants a share of ``measure / (reference measure * size**d)``
-        cells: the area of an equilateral triangle (``sqrt(3)/4 * s**2``) or the
-        volume of a regular tetrahedron (``sqrt(2)/12 * s**3``) of the field's
-        size at its centroid; their sum is the target for ``mio.decimate`` or
-        ``mio.decimate_volume``. A mesh already coarser than the field is left
-        alone. One undoable edit; returns the counts and the target."""
-        import meshioplusplus as mio
-
+    @staticmethod
+    def _size_field_cells(mesh, sources, background):
+        """Cells a triangle surface or tetrahedral volume would have at the
+        size field: ``(want, have, solid)``. Every cell wants a share of
+        ``measure / (reference measure * size**d)``, the reference being the
+        equilateral triangle or regular tetrahedron of the field's size at its
+        centroid."""
         from . import size_field as sf
 
-        doc = self._require(document)
-        mesh = doc.mesh
         kinds = {b.type for b in mesh.cells}
         if kinds == {"triangle"}:
             solid = False
@@ -3371,7 +3362,7 @@ class Session:
             solid = True
         else:
             raise ValueError(
-                "only triangle surfaces or tetrahedral volumes can be coarsened"
+                "only triangle surfaces or tetrahedral volumes follow a size field"
             )
         pts = np.asarray(mesh.points, float)
         pts3 = np.zeros((len(pts), 3))
@@ -3401,6 +3392,25 @@ class Session:
             size = sf.evaluate(sources, cell.mean(axis=1), background)
             want += float((measure / (ideal * size**power)).sum())
             have += len(block.data)
+        return want, have, solid
+
+    def coarsen_to_size_field(
+        self, sources, background: float, document: Optional[str] = None
+    ) -> dict:
+        """Decimate a triangle surface or a tetrahedral volume towards the
+        size field.
+
+        Every cell wants a share of ``measure / (reference measure * size**d)``
+        cells: the area of an equilateral triangle (``sqrt(3)/4 * s**2``) or the
+        volume of a regular tetrahedron (``sqrt(2)/12 * s**3``) of the field's
+        size at its centroid; their sum is the target for ``mio.decimate`` or
+        ``mio.decimate_volume``. A mesh already coarser than the field is left
+        alone. One undoable edit; returns the counts and the target."""
+        import meshioplusplus as mio
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        want, have, solid = self._size_field_cells(mesh, sources, background)
         target = max(4, int(round(want)))
         if target >= have:
             return dict(before=have, after=have, target=target)
@@ -3409,6 +3419,46 @@ class Session:
         else:
             out = mio.decimate(mesh, target_faces=target)
         self._replace(doc, out, label="coarsen to size field")
+        return dict(
+            before=have, after=sum(len(b.data) for b in out.cells), target=target
+        )
+
+    def remesh_to_size_field(
+        self, sources, background: float, document: Optional[str] = None
+    ) -> dict:
+        """Remesh a triangle surface or tetrahedral volume to the size field.
+
+        The cells the field asks for (see :meth:`coarsen_to_size_field`) give
+        a surface about half as many vertices for ``mio.remesh`` and, for a
+        volume, the mean edge length of the field at the cell centroids for
+        ``mio.remesh_volume``; unlike coarsening it can also make the mesh
+        finer. One undoable edit; returns the counts and the target."""
+        import meshioplusplus as mio
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        want, have, solid = self._size_field_cells(mesh, sources, background)
+        target = max(4, int(round(want)))
+        if solid:
+            pts = np.asarray(mesh.points, float)
+            volume = 0.0
+            for block in mesh.cells:
+                c = pts[np.asarray(block.data)]
+                volume += float(
+                    np.abs(
+                        np.einsum(
+                            "ij,ij->i",
+                            c[:, 1] - c[:, 0],
+                            np.cross(c[:, 2] - c[:, 0], c[:, 3] - c[:, 0]),
+                        )
+                    ).sum()
+                    / 6.0
+                )
+            size = float(np.cbrt(volume / (max(want, 1e-12) * np.sqrt(2) / 12)))
+            out = mio.remesh_volume(mesh, cell_size=size)
+        else:
+            out = mio.remesh(mesh, max(4, target // 2))
+        self._replace(doc, out, label="remesh to size field")
         return dict(
             before=have, after=sum(len(b.data) for b in out.cells), target=target
         )

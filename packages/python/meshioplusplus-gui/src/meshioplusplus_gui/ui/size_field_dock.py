@@ -98,6 +98,9 @@ class SizeFieldDock(QDockWidget):
         self.coarsen_button = QPushButton("Coarsen cells shorter than the field")
         self.coarsen_button.clicked.connect(self.coarsen)
         layout.addWidget(self.coarsen_button)
+        self.remesh_button = QPushButton("Remesh to the field")
+        self.remesh_button.clicked.connect(self.remesh)
+        layout.addWidget(self.remesh_button)
         self.show_button = QPushButton("Show sources in viewport")
         self.show_button.clicked.connect(self.show_sources)
         layout.addWidget(self.show_button)
@@ -149,6 +152,22 @@ class SizeFieldDock(QDockWidget):
                 (kind, f"{s.size:g}", f"{s.radius:g}", f"{s.growth:g}")
             ):
                 self.table.setItem(r, c, QTableWidgetItem(t))
+
+    def remesh(self):
+        """Rebuild a triangle surface or tetrahedral volume at the field's
+        size, finer or coarser."""
+        try:
+            rep = self.window.session.remesh_to_size_field(
+                self.sources, self.background.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot remesh: {exc}")
+            return None
+        self.status.setText(
+            f"Remeshed {rep['before']} -> {rep['after']} cell(s) "
+            + f"(field asks for about {rep['target']})"
+        )
+        return rep
 
     def coarsen(self):
         """Decimate a triangle surface towards the size field."""

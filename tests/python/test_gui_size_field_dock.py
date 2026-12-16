@@ -162,3 +162,32 @@ def test_coarsen_to_the_size_field(qtbot):
     dock.background.setValue(0.001)
     dock.coarsen()
     assert "already as coarse" in dock.status.text()
+
+
+def test_remesh_to_the_size_field(qtbot):
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    s.add(_grid(), "g")
+    n0 = len(s.documents["g"].mesh.cells[0].data)
+    rep = s.remesh_to_size_field([Source([0, 0, 0], 0.5)], 0.5)
+    assert rep["before"] == n0 and rep["after"] != n0 and rep["target"] >= 4
+    s.undo()
+    assert len(s.documents["g"].mesh.cells[0].data) == n0
+    quads = Session()
+    quads.add(mio.Mesh(_mesh().points, [("quad", np.array([[0, 1, 3, 2]]))]), "q")
+    with pytest.raises(ValueError):
+        quads.remesh_to_size_field([], 1.0)
+    solid = Session()
+    solid.add(mio.box(dims=(5, 5, 5), cell_type="tetra"), "cube")
+    rep3 = solid.remesh_to_size_field([Source([0, 0, 0], 0.5)], 0.5)
+    assert rep3["after"] > 0
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = SizeFieldDock(win)
+    assert dock.remesh() is None and "Cannot remesh" in dock.status.text()
+    win.session.add(_grid(), "g")
+    dock.background.setValue(0.5)
+    assert dock.remesh() is not None and "Remeshed" in dock.status.text()

@@ -22,6 +22,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: the time-step probe can also be held at element coordinates: it keeps its barycentric place in the triangle or tetrahedron that held it in the first step (`paths.locate_in_simplices`).
 - GUI: Window → Path probe follows a point through the steps of a series, fixed in space or riding on its material node, and plots its history (`Session.probe_over_time`).
 - GUI: Window → Boundary layer draws a wall region's facet normals and the side the layers would grow to (`boundary_layers.facet_normals`); the choice is a preview and is not yet passed to a generator.
+- GUI: Window → Size field remeshes a triangle surface or tetrahedral volume to the field's size, finer or coarser.
 - GUI: Window → Analysis → Memory loads a list of files in the background, opening each as soon as it is read, with a cancel that drops stale reads.
 - GUI: Window → Streamlines clips seeds to a typed box or a named region, and "Keep only seeds near the mesh" now applies to line and ring seeds too.
 - GUI: Window → Streamlines adds the traced lines as flat ribbons (a triangle-strip document carrying the line data).
