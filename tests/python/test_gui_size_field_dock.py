@@ -212,3 +212,26 @@ def test_source_points_from_a_click(qtbot):
     dock.use_picked(dock.a)
     src = dock.add_source()
     assert src is not None and len(dock.sources) == 1
+
+
+def test_a_source_is_added_at_the_last_click_in_one_step(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.scene = SimpleNamespace(last_pick_position=None)
+    dock = SizeFieldDock(win)
+    assert dock.add_source_at_click() is None and "Click a point" in dock.status.text()
+    assert dock.sources == []
+    win.scene.last_pick_position = (1.0, 2.0, 3.0)
+    dock.size.setValue(0.25)
+    src = dock.add_source_at_click()
+    assert src is not None and len(dock.sources) == 1
+    assert list(src.point) == [1.0, 2.0, 3.0] and src.size == 0.25
+    dock.kind.setCurrentText("line")
+    assert dock.add_source_at_click() is None and "both ends" in dock.status.text()
+    assert len(dock.sources) == 1

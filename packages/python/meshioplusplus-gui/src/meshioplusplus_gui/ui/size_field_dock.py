@@ -98,6 +98,9 @@ class SizeFieldDock(QDockWidget):
         self.coarsen_button = QPushButton("Coarsen cells shorter than the field")
         self.coarsen_button.clicked.connect(self.coarsen)
         layout.addWidget(self.coarsen_button)
+        self.add_picked = QPushButton("Add a source at the last click")
+        self.add_picked.clicked.connect(self.add_source_at_click)
+        layout.addWidget(self.add_picked)
         self.pick_a = QPushButton("Point A = last picked point")
         self.pick_a.clicked.connect(lambda: self.use_picked(self.a))
         layout.addWidget(self.pick_a)
@@ -169,6 +172,17 @@ class SizeFieldDock(QDockWidget):
         edit.setText(" ".join(f"{float(c):.9g}" for c in pos))
         self.status.setText(f"Source point set to {edit.text()}")
         return list(pos)
+
+    def add_source_at_click(self):
+        """Add a point source of the size, radius and growth above at the last
+        clicked point of the model, in one step. A line source needs both
+        ends, so it still uses the point fields."""
+        if self.kind.currentText() == "line":
+            self.status.setText("A line source needs both ends: use Point A and B")
+            return None
+        if self.use_picked(self.a) is None:
+            return None
+        return self.add_source()
 
     def remesh(self):
         """Rebuild a triangle surface or tetrahedral volume at the field's
