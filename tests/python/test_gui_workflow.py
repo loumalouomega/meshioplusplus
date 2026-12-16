@@ -215,3 +215,26 @@ def test_a_saved_selection_replaces_an_interactive_pick(qtbot):
     flow = dock.promote()
     assert flow.steps[0].template == "session.select_cells([0, 1])"
     assert "Ready" in dock.summary.text()
+
+
+def test_input_types_stop_the_wrong_fixtures_early():
+    import numpy as np
+
+    surface = mio.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+        [("triangle", np.array([[0, 1, 2]]))],
+    )
+    cloud = mio.Mesh(np.zeros((2, 3)), [])
+    assert wf.input_problem(surface, "") is None
+    assert wf.input_problem(surface, "surface") is None
+    assert "volume mesh is needed" in wf.input_problem(surface, "volume")
+    assert wf.input_problem(_box(2), "volume") is None
+    assert wf.input_problem(cloud, "points") is None
+    assert "has cells" in wf.input_problem(surface, "points")
+    with pytest.raises(ValueError):
+        wf.input_problem(surface, "blob")
+    flow = wf.Workflow.from_log(["pass"])
+    flow.input_type = "volume"
+    rep = wf.run(flow, [_box(2), surface], Session, _load)
+    assert rep[surface]["status"] == "failed" and "load:" in rep[surface]["error"]
+    assert rep[surface]["ran"] == 0

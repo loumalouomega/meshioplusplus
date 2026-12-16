@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QDockWidget,
     QFileDialog,
     QLabel,
@@ -40,6 +41,10 @@ class WorkflowBuilderDock(QDockWidget):
         self.per_part.setAccessibleName("Per-part steps")
         self.per_part.setPlaceholderText("steps to repeat for every part, e.g. 2, 3")
         layout.addWidget(self.per_part)
+        self.input_type = QComboBox()
+        self.input_type.addItems(("any", *wf.INPUT_TYPES))
+        self.input_type.setAccessibleName("Input type")
+        layout.addWidget(self.input_type)
         self.bind_edit = QLineEdit()
         self.bind_edit.setAccessibleName("Bind picks to saved sets")
         self.bind_edit.setPlaceholderText("step=saved set, e.g. 3=Flange")
@@ -105,6 +110,8 @@ class WorkflowBuilderDock(QDockWidget):
             self.flow = None
             self.summary.setText(f"Cannot bind: {exc}")
             return None
+        kind = self.input_type.currentText()
+        self.flow.input_type = "" if kind == "any" else kind
         notes = self.flow.validate()
         order = self.flow.dry_run(parts=list(s.documents))["order"]
         self.summary.setText(

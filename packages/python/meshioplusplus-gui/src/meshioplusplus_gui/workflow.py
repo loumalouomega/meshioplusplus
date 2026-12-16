@@ -14,6 +14,28 @@ import numpy as np
 INTERACTIVE = ("select(", "pick", "query_at", "set_pick_mode")
 
 
+INPUT_TYPES = ("surface", "volume", "points")
+
+
+def input_problem(mesh, kind):
+    """Why ``mesh`` is not a ``kind`` input (``surface``: triangle or quad
+    cells only, ``volume``: some 3-D cells, ``points``: no cells at all), or
+    ``None`` when it is. An empty ``kind`` accepts anything."""
+    if not kind:
+        return None
+    if kind not in INPUT_TYPES:
+        raise ValueError(f"input type must be one of {', '.join(INPUT_TYPES)}")
+    dims = {b.dim for b in mesh.cells if len(b.data)}
+    top = max(dims) if dims else 0
+    if kind == "surface" and top != 2:
+        return f"a surface mesh is needed (highest cell dimension is {top})"
+    if kind == "volume" and top != 3:
+        return f"a volume mesh is needed (highest cell dimension is {top})"
+    if kind == "points" and dims:
+        return "a point cloud is needed, but the input has cells"
+    return None
+
+
 def mesh_digest(mesh) -> str:
     h = hashlib.sha256()
     h.update(np.ascontiguousarray(mesh.points, dtype=float).tobytes())
@@ -43,6 +65,7 @@ class Workflow:
     steps: list = field(default_factory=list)
     roles: dict = field(default_factory=dict)  # role -> recorded document name
     checks: dict = field(default_factory=dict)
+    input_type: str = ""  # "", "surface", "volume" or "points": what an input must be
 
     @classmethod
     def from_log(cls, log, indices=None, documents=()):
@@ -173,6 +196,9 @@ def run(
         report[fixture] = info
         try:
             name = load(session, fixture)
+            problem = input_problem(session.document(name).mesh, workflow.input_type)
+            if problem:
+                raise ValueError(problem)
             values = {**(bindings or {}), "input": name}
         except Exception as exc:
             info.update(status="failed", error=f"load: {exc}")
