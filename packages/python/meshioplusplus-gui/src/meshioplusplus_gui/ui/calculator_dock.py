@@ -218,6 +218,12 @@ class CalculatorTableDock(QDockWidget):
         )
         self.history_btn.clicked.connect(self._history)
         bottom.addWidget(self.history_btn)
+        self.probe_btn = QPushButton("Probe line")
+        self.probe_btn.setToolTip(
+            "Select two nodes and a field column to sample the line in table order. Vectors use magnitude."
+        )
+        self.probe_btn.clicked.connect(self._probe)
+        bottom.addWidget(self.probe_btn)
         self.mark_btn = QPushButton("Highlight")
         self.mark_btn.setToolTip("Highlight selected elements or all matches")
         self.mark_btn.clicked.connect(self._mark)
@@ -424,6 +430,12 @@ class CalculatorTableDock(QDockWidget):
             and rows is not None
             and self.column.currentText() in rows.fields
         )
+        self.probe_btn.setVisible(rows is not None and rows.target == "node")
+        self.probe_btn.setEnabled(
+            selected == 2
+            and rows is not None
+            and self.column.currentText() in rows.fields
+        )
         self.copy_btn.setEnabled(selected > 0)
         self.csv_btn.setEnabled(count > 0)
         self.set_btn.setEnabled(count > 0)
@@ -450,6 +462,20 @@ class CalculatorTableDock(QDockWidget):
             if len(finite):
                 text += f"    ·    Min {finite.min():.5g}    Mean {finite.mean():.5g}    Max {finite.max():.5g}"
         self.table_summary.setText(text)
+
+    def _probe(self):
+        rows = self.model.rows
+        indices = self.entity_table.selected_indices()
+        if len(indices) == 2 and rows.target == "node":
+            field, _ = rows.fields[self.column.currentText()]
+            self._run(
+                call_text(
+                    "session",
+                    "probe_nodes",
+                    *(int(rows.value(i, "id")) for i in indices),
+                    field=field,
+                )
+            )
 
     def _history(self):
         rows = self.model.rows

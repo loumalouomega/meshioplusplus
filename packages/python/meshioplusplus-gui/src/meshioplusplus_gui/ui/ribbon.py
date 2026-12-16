@@ -60,7 +60,7 @@ PAGES = {
         "Colour": "explore solid range auto range_steps style",
         "Shape": "deform ghost extrema",
         "Extract": "history envelope results_table compare",
-        "Line samples": "probe clear_probes plots calculator",
+        "Line samples": "pick_probe probe clear_probes plots calculator",
         "Solver": "runs",
         "Output": "capture save",
     },

@@ -32,6 +32,7 @@ _PATHS = {
     "pipeline": "M2 3h7v6H2z M15 15h7v6h-7z M9 6h9v5m-3-3 3 3 3-3",
     "volume": _CUBE,
     "layers": "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+    "pick_probe": "M2 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M16 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M7 17L17 7 M3 12V3h9 M3 10l4-4 3 2 3-4",
     "probe": "M3 16h5v5H3z M16 3h5v5h-5z M8 16l8-8 M11 10l3 3",
     "range": "M7 4H3v16h4M17 4h4v16h-4M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3",
     "auto": "M3 18l10-10 3 3L6 21zM6 3v6M3 6h6M18 14v6m-3-3h6M18 2v4m-2-2h4",

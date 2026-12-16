@@ -196,6 +196,15 @@ Open **Results → Series** or **File → Open series…** to load a [time serie
 - Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
 - Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
 
+### Pick a line on the mesh
+
+![The line from A to B across a heated bar with a selected sample, its live temperature and a dashed reference profile](/images/desktop-gui-probe.png)
+
+1. Display an undeformed mesh with numeric point data. Choose a point field and click **Results → Pick line**. Playback pauses. Click near a node on the active mesh to mark **A**, then a second node for **B**. Press **Esc** to cancel. Picking uses the nearest node of the hit cell. With no point field active the plot samples all numeric point arrays. Vector curves show magnitude.
+2. Alternatively, open **Inspect → Data**, choose **node** and a field column, select two rows and click **Probe line**. The first row in the current table order defines A. This works for interior nodes too. Both methods record `session.probe_nodes(start_id, end_id, field=...)` using the displayed IDs. The line stays at the coordinates of the picked nodes in that frame, even on a moving mesh.
+3. Choose a live line in **Plot** and click the profile chart. The cursor snaps to the nearest sample along that line. The viewport shows distance from A and, for a single curve, the current value. Play the series to track that distance through time. The overlay appears in the main view while the Plot panel and undeformed mesh are visible.
+4. Use the **Line** menu to hide the overlay, reverse A and B, change the interval count or remove just that line. The default 200 intervals give 201 samples. Pinned curves keep their original direction and values. The equivalent commands for the first line are `session.update_probe(0, reverse=True)`, `session.update_probe(0, n=100)` and `session.remove_probe(0)`.
+
 ### Compare line profiles
 
 1. Choose **Results → Probe** (`Ctrl+L`). Enter two endpoints, a segment count and an optional point field. Each curve shows values along the line, using magnitude for vectors. Gaps indicate samples outside the mesh.

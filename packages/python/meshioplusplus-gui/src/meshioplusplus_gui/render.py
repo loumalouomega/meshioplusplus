@@ -388,6 +388,24 @@ class Scene:
         self._highlighted: dict[str, tuple] = {}
         #: The entity found by :meth:`Session.find`.
         self._found = _marker_pair(FIND_COLOR)
+        self._probe_path = vtkActor2D()
+        mapper = vtkPolyDataMapper2D()
+        coordinate = vtkCoordinate()
+        coordinate.SetCoordinateSystemToWorld()
+        mapper.SetTransformCoordinate(coordinate)
+        self._probe_path.SetMapper(mapper)
+        self._probe_path.GetProperty().SetLineWidth(3)
+        self._probe_path.GetProperty().SetColor(0.12, 0.88, 0.76)
+        self._probe_path.PickableOff()
+        self._probe_path.VisibilityOff()
+        self.renderer.AddActor(self._probe_path)
+        self._probe_marks = [
+            _marker_pair(c)
+            for c in ((0.02, 0.42, 0.38), (0.02, 0.42, 0.38), (0.69, 0.24, 0.05))
+        ]
+        for pair in self._probe_marks:
+            for actor in pair:
+                self.renderer.AddActor(actor)
         for actor in self._found:
             self.renderer.AddActor(actor)
         self._scalar_bar_cfg: dict = {
@@ -967,6 +985,27 @@ class Scene:
                 continue
             return None if hit is None else (name, hit[0], hit[1])
         return None
+
+    def show_probe(self, start=None, end=None, sample=None, sample_label="Sample"):
+        """Draw a world-anchored overlay, even through the interior of a solid."""
+        self._probe_path.SetVisibility(end is not None)
+        if end is not None:
+            points = vtkPoints()
+            points.InsertNextPoint(*start)
+            points.InsertNextPoint(*end)
+            lines = vtkCellArray()
+            lines.InsertNextCell(2, (0, 1))
+            poly = vtkPolyData()
+            poly.SetPoints(points)
+            poly.SetLines(lines)
+            self._probe_path.GetMapper().SetInputData(poly)
+        for pair, location, label in zip(
+            self._probe_marks, (start, end, sample), ("A", "B", sample_label)
+        ):
+            if location is not None:
+                _place_marker(pair, location, label)
+            for actor in pair:
+                actor.SetVisibility(location is not None)
 
     def query(self, x: float, y: float):
         """Describe the cell under display position ``(x, y)`` and its point

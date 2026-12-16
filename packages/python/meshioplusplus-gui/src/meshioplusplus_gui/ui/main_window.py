@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
         self.style.AddObserver("LeftButtonPressEvent", self._on_left_press)
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
+        self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
         self._axes_actor = vtkAxesActor()
         self._color_axes_labels(BACKGROUND)
@@ -225,6 +226,18 @@ class MainWindow(QMainWindow):
         self.splitDockWidget(dock, self.plot_dock, Qt.Horizontal)
         self.plot_dock.hide()
         self.plot_dock.visibilityChanged.connect(self._plot_visibility)
+        self.plot_dock.path_changed.connect(self._display_probe)
+        self.plot_dock.reverse_requested.connect(
+            lambda i: self.run_command(
+                call_text("session", "update_probe", i, reverse=True)
+            )
+        )
+        self.plot_dock.intervals_requested.connect(
+            lambda i, n: self.run_command(call_text("session", "update_probe", i, n=n))
+        )
+        self.plot_dock.remove_requested.connect(
+            lambda i: self.run_command(call_text("session", "remove_probe", i))
+        )
         self.plot_dock.export_requested.connect(self._export_plot)
         self.plot_dock.pin_requested.connect(
             lambda: self.run_command("session.pin_profiles()")
@@ -721,6 +734,20 @@ class MainWindow(QMainWindow):
                 key.title() + " view",
                 lambda checked=False, d=direction: self._orient(d),
             )
+        add(
+            "pick_probe",
+            "Pick two nodes to sample the active point field or all numeric point fields",
+            self._toggle_probe,
+            True,
+        )
+        self._escape_probe = QAction(self)
+        self._escape_probe.setShortcut(QKeySequence("Esc"))
+        self._escape_probe.setEnabled(False)
+        self._escape_probe.triggered.connect(self._cancel_probe)
+        self.addAction(self._escape_probe)
+        self.measurement_dock.pick_button.toggled.connect(
+            lambda active: self._cancel_probe() if active else None
+        )
         add("axes", "Orientation axes", self._toggle_axes, True)
         actions["axes"].setChecked(True)
         actions["axes"].setIconText("Axes")
@@ -895,6 +922,7 @@ class MainWindow(QMainWindow):
             "non_manifold": "Non-manif.",
             "ghost": "Undeformed",
             "extrema": "Min/Max",
+            "pick_probe": "Pick line",
             "probe": "Probe",
             "plots": "Plots",
             "tree": "Tree",
@@ -979,6 +1007,8 @@ class MainWindow(QMainWindow):
         self.addToolBar(bar)
 
     def _sync_commands(self, doc):
+        import numpy as np
+
         actions = self.commands
         always = {
             "open",
@@ -1031,6 +1061,16 @@ class MainWindow(QMainWindow):
         actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
         actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
         actions["translucent"].setChecked(bool(doc and doc.view.opacity < 1))
+        if doc is not None:
+            action = actions["pick_probe"]
+            if not doc.view.visible or doc.view.warp_field:
+                action.setEnabled(False)
+                action.setToolTip("Show the undeformed mesh to pick a line")
+            elif not any(
+                np.asarray(v).dtype.kind in "iuf" for v in doc.mesh.point_data.values()
+            ):
+                action.setEnabled(False)
+                action.setToolTip("Line sampling needs numeric point data")
         actions["clear_probes"].setEnabled(
             bool(doc and (doc.probes or doc.histories or doc.pinned_profiles))
         )
@@ -1350,7 +1390,75 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.progress_bar)
         self.statusBar().addPermanentWidget(self.cancel_button)
 
+    def _display_probe(self):
+        doc = self.session.document()
+        plot = self.plot_dock
+        spec = plot.selected_profile()
+        if self.commands["pick_probe"].isChecked():
+            self.scene.show_probe(self._probe_start[1] if self._probe_start else None)
+        elif (
+            spec
+            and plot.isVisible()
+            and plot.show_path.isChecked()
+            and doc
+            and doc.view.visible
+            and not doc.view.warp_field
+        ):
+            self.scene.show_probe(spec.start, spec.end, plot.sample, plot.sample_label)
+        else:
+            self.scene.show_probe()
+        self._render()
+
+    def _toggle_probe(self, active):
+        if active:
+            self.time_bar.pause()
+            self.commands["pick_probe"].setChecked(True)
+            self.measurement_dock.cancel_pick()
+            self.statusBar().showMessage(
+                "Pick start node A on the active mesh · Esc to cancel"
+            )
+        else:
+            self.statusBar().clearMessage()
+            self.scene.set_hover_cell(None, None)
+        self._escape_probe.setEnabled(active)
+        self._probe_start = None
+        self._display_probe()
+
+    def _cancel_probe(self):
+        if self.commands["pick_probe"].isChecked():
+            self.commands["pick_probe"].setChecked(False)
+            self._toggle_probe(False)
+
+    def _capture_probe(self, hit):
+        doc = self.session.document()
+        if not doc or not hit or hit.document != doc.name or hit.point < 0:
+            self.statusBar().showMessage(
+                "Pick a node on the active mesh · Esc to cancel"
+            )
+            return
+        position = rd.entity_location(doc.mesh, "node", hit.point)
+        node = hit.point_id if hit.point_id is not None else hit.point + 1
+        if self._probe_start is None:
+            self._probe_start = (node, position)
+            self.statusBar().showMessage(
+                f"A = node {node} · Pick end node B · Esc to cancel"
+            )
+            self._display_probe()
+            return
+        start, location = self._probe_start
+        if tuple(location) == tuple(position):
+            self.statusBar().showMessage(
+                "Pick a different position for B · Esc to cancel"
+            )
+            return
+        colour = doc.view.color_by or ""
+        field = colour.split(":", 1)[1] if colour.startswith("point:") else None
+        self._cancel_probe()
+        self.plot_dock.show_path.setChecked(True)
+        self.run_command(call_text("session", "probe_nodes", start, node, field=field))
+
     def set_pick_mode(self, mode: str) -> None:
+        self._cancel_probe()
         if mode not in PICK_MODES:
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
@@ -1358,6 +1466,9 @@ class MainWindow(QMainWindow):
         self.pick_actions[mode].setChecked(True)
 
     def _on_left_press(self, obj, event):
+        if self.commands["pick_probe"].isChecked():
+            self._capture_probe(self.scene.query(*self.vtk_widget.GetEventPosition()))
+            return
         if self.measurement_dock.pick_kind:
             self.measurement_dock.capture(
                 self.query_at(*self.vtk_widget.GetEventPosition())
@@ -1515,6 +1626,7 @@ class MainWindow(QMainWindow):
         self.plot_dock.setEnabled(False)
         self.calculator_dock.setEnabled(False)
         self.model_tree_dock.setEnabled(False)
+        self._cancel_probe()
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
         self.cad_dock.setEnabled(False)
@@ -1815,6 +1927,8 @@ class MainWindow(QMainWindow):
             source = self.session.documents[name].source
             if source and self.session.documents[name].series is None:
                 self._remember_file(source)
+        if event in ("changed", "added", "removed", "active", "view", "probe"):
+            self._cancel_probe()
         self.scene.on_event(event, name)
         self._refresh_panel()
         self.field_dock.refresh()
@@ -1834,11 +1948,16 @@ class MainWindow(QMainWindow):
             self.presentation_dock.refresh_fields()
         elif event == "view":
             self.viewport_grid.refresh()  # the other panes, shared ranges
-        self._render()
+        if event in ("probe", "changed", "active", "added", "removed", "view"):
+            self._display_probe()
+        else:
+            self._render()
 
     def _plot_visibility(self, visible):
         if visible:
             self.plot_dock.refresh(self.session.document())
+        if "pick_probe" in self.commands:
+            self._display_probe()
 
     def _refresh_plot(self, event):
         doc = self.session.document()

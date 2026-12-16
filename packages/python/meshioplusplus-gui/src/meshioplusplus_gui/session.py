@@ -1095,6 +1095,51 @@ class Session:
         self._emit("probe", doc.name)
         return result
 
+    def probe_nodes(
+        self,
+        start_id: int,
+        end_id: int,
+        n: int = 200,
+        field: Optional[str] = None,
+        document: Optional[str] = None,
+    ):
+        """Snap a fixed line to two displayed node IDs on the current mesh."""
+        from . import results_display as rd
+
+        doc = self._require(document)
+        start, end = [
+            rd.entity_location(doc.mesh, "node", rd.index_of_id(doc.mesh, "node", node))
+            for node in (start_id, end_id)
+        ]
+        if np.array_equal(start, end):
+            raise ValueError("Choose two nodes at different locations")
+        return self.probe(start, end, n, field, doc.name)
+
+    def update_probe(
+        self,
+        index: int,
+        *,
+        reverse: bool = False,
+        n: Optional[int] = None,
+        document: Optional[str] = None,
+    ):
+        """Reverse a live profile or change its interval count."""
+        doc = self._require(document)
+        spec = doc.probes[index]
+        if n is not None:
+            if int(n) < 1:
+                raise ValueError("n must be at least 1")
+            spec.n = int(n)
+        if reverse:
+            spec.start, spec.end = spec.end, spec.start
+        self._emit("probe", doc.name)
+
+    def remove_probe(self, index: int, document: Optional[str] = None):
+        """Remove one live line without disturbing pins and histories."""
+        doc = self._require(document)
+        del doc.probes[index]
+        self._emit("probe", doc.name)
+
     def pin_profiles(self, document: Optional[str] = None) -> None:
         """Keep a fixed copy of all active line profiles without retaining the mesh."""
         from .probe import sample_curves

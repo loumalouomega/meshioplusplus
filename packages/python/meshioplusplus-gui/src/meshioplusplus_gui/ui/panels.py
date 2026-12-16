@@ -6,7 +6,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
+    QInputDialog,
     QLabel,
+    QMenu,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -26,6 +28,10 @@ class PlotDock(QDockWidget):
 
     #: The *CSV* button: the window asks for a path and logs the export.
     export_requested = Signal()
+    path_changed = Signal()
+    reverse_requested = Signal(int)
+    remove_requested = Signal(int)
+    intervals_requested = Signal(int, int)
     pin_requested = Signal()
     unpin_requested = Signal(int)
     time_requested = Signal(float)
@@ -46,6 +52,40 @@ class PlotDock(QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         bar = QToolBar()
         bar.setIconSize(bar.iconSize() * 0.75)
+        self._specs = []
+        self._cursor = None
+        self.sample = self._distance = None
+        self.sample_label = ""
+        self.profiles = QComboBox()
+        self.profiles.setAccessibleName("Active line probe")
+        self.profiles.setToolTip(
+            "Click the profile chart to locate a sample along this line"
+        )
+        self.profiles.setMaximumWidth(185)
+        self.profiles.currentIndexChanged.connect(self._select_profile)
+        bar.addWidget(self.profiles)
+        self.options = QToolButton()
+        self.options.setText("Line")
+        self.options.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.options)
+        self.show_path = menu.addAction("Show line on mesh")
+        self.show_path.setCheckable(True)
+        self.show_path.setChecked(True)
+        self.show_path.toggled.connect(lambda: self.path_changed.emit())
+        menu.addAction(
+            "Reverse direction",
+            lambda: self.reverse_requested.emit(self.profiles.currentIndex()),
+        )
+        menu.addAction("Sampling intervals…", self._intervals)
+        menu.addSeparator()
+        menu.addAction(
+            "Remove line",
+            lambda: self.remove_requested.emit(self.profiles.currentIndex()),
+        )
+        self.options.setMenu(menu)
+        bar.addWidget(self.options)
+        self.profiles.hide()
+        self.options.hide()
         self.pin_button = QToolButton()
         self.pin_button.setText("Pin frame")
         self.pin_button.setToolTip(
@@ -100,7 +140,68 @@ class PlotDock(QDockWidget):
         self._ink = "#e1e6ed" if self._dark else "#29384a"
         self.figure.set_facecolor(self._bg)
 
+    def selected_profile(self):
+        index = self.profiles.currentIndex()
+        return self._specs[index] if 0 <= index < len(self._specs) else None
+
+    def _intervals(self):
+        spec = self.selected_profile()
+        if spec is not None:
+            n, ok = QInputDialog.getInt(
+                self,
+                "Line probe",
+                "Intervals (samples = intervals + 1)",
+                spec.n,
+                1,
+                1000000,
+            )
+            if ok:
+                self.intervals_requested.emit(self.profiles.currentIndex(), n)
+
+    def _select_profile(self):
+        if self._cursor is not None:
+            self._cursor.remove()
+            self._cursor = None
+            self.canvas.draw_idle()
+        self.sample = self._distance = None
+        self.sample_label = ""
+        self.path_changed.emit()
+
+    def _locate(self, distance):
+        import numpy as np
+
+        spec = self.selected_profile()
+        start = np.asarray(spec.start)
+        delta = np.asarray(spec.end) - start
+        length = np.linalg.norm(delta)
+        if not length or not 0 <= distance <= length:
+            return
+        i = round(spec.n * distance / length)
+        self._distance = length * (i / spec.n)
+        self.sample = start + (i / spec.n) * delta
+        self.sample_label = f"s = {self._distance:.5g}"
+        lines = self._live_lines[self.profiles.currentIndex()]
+        if len(lines) == 1:
+            value = lines[0].get_ydata()[i]
+            self.sample_label += (
+                f"  ·  {value:.5g}" if np.isfinite(value) else "  ·  no data"
+            )
+        if self._cursor is not None:
+            self._cursor.remove()
+        self._cursor = self.axes.axvline(self._distance, color="#ef914a", linestyle=":")
+
     def _jump(self, event):
+        spec = self.selected_profile()
+        if (
+            spec is not None
+            and event.inaxes is self.axes
+            and event.button == 1
+            and event.xdata is not None
+        ):
+            self._locate(event.xdata)
+            self.canvas.draw_idle()
+            self.path_changed.emit()
+            return
         if (
             self._transient
             and self.history_axes is not None
@@ -138,6 +239,26 @@ class PlotDock(QDockWidget):
 
     def refresh(self, doc) -> None:
         probes = [] if doc is None else doc.probes
+        previous = self.selected_profile()
+        index = next(
+            (i for i, spec in enumerate(probes) if spec is previous), len(probes) - 1
+        )
+        if len(probes) > len(self._specs):
+            index = len(probes) - 1
+        self._specs = list(probes)
+        self._cursor = self.sample = None
+        if not probes or probes[index] is not previous:
+            self._distance = None
+        self.profiles.blockSignals(True)
+        self.profiles.clear()
+        for i, spec in enumerate(probes, 1):
+            self.profiles.addItem(
+                f"{i} · {spec.field or 'All fields'} · {spec.n + 1} pts"
+            )
+        self.profiles.setCurrentIndex(index)
+        self.profiles.blockSignals(False)
+        self.profiles.setVisible(bool(probes))
+        self.options.setVisible(bool(probes))
         histories = [] if doc is None else doc.histories
         self._transient = bool(doc and doc.series is not None)
         groups = [] if doc is None else doc.pinned_profiles
@@ -175,6 +296,8 @@ class PlotDock(QDockWidget):
                 )
         if probes or groups or not histories:
             self._plot_probes(doc, probes, self.axes)
+            if self._distance is not None:
+                self._locate(self._distance)
         if histories:
             self._plot_histories(doc, histories, self.history_axes)
         for ax in self.figure.axes:
@@ -190,10 +313,14 @@ class PlotDock(QDockWidget):
 
     def _plot_probes(self, doc, probes, ax) -> None:
         ax.tick_params(labelsize=10)
+        self._live_lines = []
         for number, spec in enumerate(probes, 1):
+            self._live_lines.append([])
             try:
                 for label, arc, values in sample_curves(doc.mesh, spec, number):
-                    ax.plot(arc, values, label=label, linewidth=2)
+                    self._live_lines[-1].extend(
+                        ax.plot(arc, values, label=label, linewidth=2)
+                    )
                     self.lines += 1
             except Exception as exc:
                 ax.text(

@@ -374,3 +374,106 @@ def test_pinned_plot_and_history_seek(qtbot, tmp_path):
     s.set_mesh(_bar())
     bar.seek(1)
     assert doc.step == 0 and doc.modified
+
+
+def test_probe_nodes_original_ids_and_independent_edits():
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    mesh = _bar()
+    ids = 100 + 3 * np.arange(len(mesh.points))
+    mesh.point_data["mdpa:id"] = ids
+    doc = s.add(mesh)
+    with pytest.raises(KeyError):
+        s.probe_nodes(1, 2)
+    with pytest.raises(ValueError):
+        s.probe_nodes(100, 100)
+    assert not doc.probes
+    arc, fields = s.probe_nodes(100, int(ids[-1]), n=4, field="displacement")
+    assert len(arc) == 5 and list(fields) == ["displacement"]
+    spec = doc.probes[0]
+    assert spec.end == tuple(mesh.points[-1])
+    s.pin_profiles()
+    frozen = doc.pinned_profiles[0]["curves"][0]["y"].copy()
+    s.update_probe(0, reverse=True, n=8)
+    assert spec.start == tuple(mesh.points[-1]) and spec.n == 8
+    with pytest.raises(ValueError):
+        s.update_probe(0, n=0)
+    s.remove_probe(0)
+    assert not doc.probes
+    np.testing.assert_equal(doc.pinned_profiles[0]["curves"][0]["y"], frozen)
+
+
+@needs_qtbot
+def test_pick_line_and_chart_sample(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    s = w.session
+    doc = s.add(_bar())
+    s.set_view(color_by="point:displacement")
+    pick = w.commands["pick_probe"]
+    pick.trigger()
+    a = SimpleNamespace(document=doc.name, point=0, point_id=1)
+    w._capture_probe(None)
+    w._capture_probe(a)
+    w._capture_probe(a)
+    assert pick.isChecked() and not doc.probes
+    assert w.scene._probe_marks[0][0].GetVisibility()
+    w._escape_probe.trigger()
+    assert not pick.isChecked() and not w.scene._probe_marks[0][0].GetVisibility()
+    pick.trigger()
+    w._capture_probe(a)
+    n = len(doc.mesh.points)
+    w._capture_probe(SimpleNamespace(document=doc.name, point=n - 1, point_id=n))
+    assert not pick.isChecked()
+    plot = w.plot_dock
+    assert plot.selected_profile().field == "displacement"
+    assert "probe_nodes" in s.log[-1]
+    plot.intervals_requested.emit(0, 4)
+    end = np.asarray(doc.mesh.points[-1])
+    start = np.asarray(doc.mesh.points[0])
+    plot._jump(
+        SimpleNamespace(
+            inaxes=plot.axes, button=1, xdata=0.53 * np.linalg.norm(end - start)
+        )
+    )
+    np.testing.assert_allclose(plot.sample, (end + start) / 2)
+    assert " · " in plot.sample_label
+    plot.reverse_requested.emit(0)
+    assert doc.probes[0].start == tuple(end)
+    plot.remove_requested.emit(0)
+    assert not doc.probes and plot.selected_profile() is None
+    pick.trigger()
+    s.add(_bar(), "another")
+    assert not pick.isChecked()
+
+
+@needs_qtbot
+def test_probe_from_data_table(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.calculator_dock import CalculatorTableDock
+    from PySide6.QtCore import QItemSelectionModel
+
+    s = Session()
+    doc = s.add(_bar())
+    dock = CalculatorTableDock(s)
+    qtbot.addWidget(dock)
+    dock.refresh_table("node")
+    dock.column.setCurrentText(next(iter(dock.model.rows.fields)))
+    selection = dock.entity_table.selectionModel()
+    for i in (4, 0):
+        selection.select(
+            dock.model.index(i, 0),
+            QItemSelectionModel.Select | QItemSelectionModel.Rows,
+        )
+    assert dock.probe_btn.isEnabled()
+    dock.probe_btn.click()
+    spec = doc.probes[0]
+    assert spec.field == "displacement"
+    assert spec.start == tuple(doc.mesh.points[0])
+    assert spec.end == tuple(doc.mesh.points[4])
