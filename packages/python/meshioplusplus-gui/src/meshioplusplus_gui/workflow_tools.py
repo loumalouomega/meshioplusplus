@@ -8,17 +8,28 @@ run from tests, macros and the dock.
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 from . import (
     bl_design,
     blocking,
     connections,
+    constraint_solver,
     deck_inspect,
+    design_exploration,
+    diagnostics_bundle,
+    extension_check,
     laminate,
+    load_functions,
     material_curves,
+    signal_analysis,
     solver_capability,
+    solver_log,
+    streamlines,
     thermal_setup,
+    workspace,
 )
 
 
@@ -106,6 +117,92 @@ def deck(text):
 def sweep(length, first, ratio):
     layers = blocking.sweep_layers(length, first, ratio)
     return f"{len(layers)} layers, first {layers[0]:.4g}, last {layers[-1]:.4g}"
+
+
+def log_review(text):
+    d = solver_log.parse(text)
+    s = solver_log.summary(d)
+    lines = [f"{s['error']} errors, {s['warning']} warnings, {s['note']} notes"]
+    for x in d:
+        objs = "; ".join(f"{k} {', '.join(v)}" for k, v in x["objects"].items())
+        lines.append(
+            f"line {x['line']} [{x['level']}] {objs or 'no model object named'}"
+        )
+    return "\n".join(lines)
+
+
+def design_plan(kind, parameters, samples, seed):
+    bounds = {}
+    for part in parameters.replace("\n", ";").split(";"):
+        if part.strip():
+            name, lo, hi = [x.strip() for x in part.split(",")]
+            bounds[name] = (float(lo), float(hi))
+    if not bounds:
+        raise ValueError("enter name, low, high per line")
+    if kind.strip() == "factorial":
+        names, x = design_exploration.full_factorial(
+            {k: np.linspace(lo, hi, int(samples)) for k, (lo, hi) in bounds.items()}
+        )
+    else:
+        names, x = design_exploration.latin_hypercube(bounds, int(samples), int(seed))
+    return f"{len(x)} cases over {', '.join(names)}\nfirst: " + ", ".join(
+        f"{v:.4g}" for v in x[0]
+    )
+
+
+def load_case(dead, wind, factor_dead, factor_wind, ramp_end, time):
+    loads = {"dead": [dead], "wind": [wind]}
+    fns = {"wind": load_functions.TimeFunction("ramp", start=0.0, end=ramp_end)}
+    c = load_functions.Combination("case", {"dead": factor_dead, "wind": factor_wind})
+    return f"Combination at t={time:g}: {float(c.evaluate(loads, fns, time)[0]):.6g}"
+
+
+def parameters(definitions):
+    defs = {}
+    for line in definitions.splitlines():
+        if line.strip():
+            k, _, v = line.partition("=")
+            defs[k.strip()] = v.strip()
+    values = constraint_solver.resolve(defs)
+    return "\n".join(f"{k} = {v:.6g}" for k, v in sorted(values.items()))
+
+
+def spectrum(pairs):
+    v = _numbers(pairs)
+    t, y = v[0::2], v[1::2]
+    if len(t) < 4 or len(t) != len(y):
+        raise ValueError("enter at least four time, value pairs")
+    return f"Dominant frequency {signal_analysis.dominant_frequency(t, y):.4g}"
+
+
+def extensions(spec):
+    data = json.loads(spec)
+    found = extension_check.conflicts(data)
+    if not found:
+        return "No shortcut conflicts among enabled extensions"
+    return "\n".join(f"{k}: " + ", ".join(f"{n} ({a})" for n, a in v) for k, v in found)
+
+
+def shortcuts(spec):
+    data = {(c, k): a for c, k, a in json.loads(spec)}
+    found = workspace.shortcut_conflicts(data)
+    if not found:
+        return "No conflicts"
+    return "\n".join(f"{k}: {a[0]}={a[1]} vs {b[0]}={b[1]}" for k, a, b in found)
+
+
+def redact(text):
+    return diagnostics_bundle.redact(text)
+
+
+def stream(omega, radius, step, steps):
+    pts, why = streamlines.rk4(
+        lambda x: np.array([-omega * x[1], omega * x[0]]),
+        [radius, 0.0],
+        step,
+        int(steps),
+    )
+    return f"Length {streamlines.length(pts):.4g}, {len(pts)} points, stopped: {why}"
 
 
 CALCULATORS = [
@@ -205,6 +302,117 @@ CALCULATORS = [
             ("ratio", "Growth ratio", "float", 1.2),
         ],
         sweep,
+    ),
+    (
+        "log",
+        "Solver log",
+        [
+            (
+                "text",
+                "Log",
+                "text",
+                "WARNING: negative jacobian in element 12 near node 7\nERROR material 'steel' has no density",
+            )
+        ],
+        log_review,
+    ),
+    (
+        "design",
+        "Design plan",
+        [
+            ("kind", "Plan (factorial or lhs)", "text", "lhs"),
+            (
+                "parameters",
+                "name, low, high per line",
+                "text",
+                "width, 10, 20\nhole, 2, 6",
+            ),
+            ("samples", "Samples or levels", "int", 8),
+            ("seed", "Seed", "int", 0),
+        ],
+        design_plan,
+    ),
+    (
+        "loads",
+        "Load case",
+        [
+            ("dead", "Dead load", "float", 10.0),
+            ("wind", "Wind load", "float", 4.0),
+            ("factor_dead", "Dead factor", "float", 1.35),
+            ("factor_wind", "Wind factor", "float", 1.5),
+            ("ramp_end", "Wind ramp end", "float", 10.0),
+            ("time", "Time", "float", 5.0),
+        ],
+        load_case,
+    ),
+    (
+        "parameters",
+        "Parameters",
+        [
+            (
+                "definitions",
+                "name = expression",
+                "text",
+                "width = 40\nheight = width / 2\narea = width * height",
+            )
+        ],
+        parameters,
+    ),
+    (
+        "spectrum",
+        "Spectrum",
+        [
+            (
+                "pairs",
+                "time, value pairs",
+                "text",
+                "0, 0, 0.25, 1, 0.5, 0, 0.75, -1, 1.0, 0, 1.25, 1, 1.5, 0, 1.75, -1",
+            )
+        ],
+        spectrum,
+    ),
+    (
+        "extensions",
+        "Extensions",
+        [
+            (
+                "spec",
+                "JSON",
+                "text",
+                '{"a": {"shortcuts": {"Ctrl+Q": "x"}}, "b": {"shortcuts": {"Ctrl+Q": "y"}}}',
+            )
+        ],
+        extensions,
+    ),
+    (
+        "shortcuts",
+        "Shortcuts",
+        [
+            (
+                "spec",
+                "JSON [context, key, action]",
+                "text",
+                '[["global", "Ctrl+K", "search"], ["text", "Ctrl+K", "kill"]]',
+            )
+        ],
+        shortcuts,
+    ),
+    (
+        "redact",
+        "Redact log",
+        [("text", "Text", "text", "opened /home/alice/model.msh")],
+        redact,
+    ),
+    (
+        "stream",
+        "Rotation flow",
+        [
+            ("omega", "Angular rate", "float", 1.0),
+            ("radius", "Seed radius", "float", 1.0),
+            ("step", "Step", "float", 0.01),
+            ("steps", "Steps", "int", 628),
+        ],
+        stream,
     ),
 ]
 

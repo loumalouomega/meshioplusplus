@@ -1509,7 +1509,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.1 Workspace profiles and command discovery **M** {#gui-workspace-profiles-and-command-discovery}
 
-- **State today.** `ui/ribbon.py` — The ribbon shares actions with command search. A person alternating between geometry cleanup and results review needs different tools and panel space in each task. `workspace.py` already holds action-ID profiles, quick access, context-aware shortcut conflicts and import previews; the remaining work is the Qt layout capture, presets, shortcut editor and unavailable-command search results.
+- **State today.** `ui/ribbon.py` — The ribbon shares actions with command search. A person alternating between geometry cleanup and results review needs different tools and panel space in each task. `workspace.py` already holds action-ID profiles, quick access, context-aware shortcut conflicts and import previews; the remaining work is the Qt layout capture, presets, shortcut editor and unavailable-command search results. The Tools dock's Shortcuts calculator already reports conflicts by context.
 - **Steps.**
   - **21.1.1** Let users save a workspace with visible groups, dock positions, splitter ratios, viewport layout and active tab. Ship compact, CAD, meshing and results presets.
   - **21.1.2** Add a quick access strip with pin, reorder and reset. Store action identifiers so translated labels and renamed files do not break a preset.
@@ -1564,7 +1564,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.6 Constraint solving and design parameters **XL** {#gui-constraint-solving-and-design-parameters}
 
-- **State today.** `solid.py` — Numeric feature parameters and ordered rebuilds already work. Driving dimensions need a dependency model and diagnostics when a system cannot be solved. `constraint_solver.py` already resolves parameter expressions and solves distance, horizontal, vertical, fixed and perpendicular sketch constraints with degree-of-freedom and conflict reports; the sketch editor remains.
+- **State today.** `solid.py` — Numeric feature parameters and ordered rebuilds already work. Driving dimensions need a dependency model and diagnostics when a system cannot be solved. `constraint_solver.py` already resolves parameter expressions and solves distance, horizontal, vertical, fixed and perpendicular sketch constraints with degree-of-freedom and conflict reports; the sketch editor remains. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.6.1** Add named variables, expressions and a dimension table that distinguishes driving values from measured references. Reuse the quantity rules of §20.1.
   - **21.6.2** Implement coincidence, horizontal, vertical, parallel, perpendicular, equal length, concentricity, tangency, symmetry and dimensional constraints in small tested increments.
@@ -1718,7 +1718,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.20 Load paths, time functions and combinations **L** {#gui-load-paths-time-functions-and-combinations}
 
-- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case. `load_functions.py` already evaluates time functions and combinations; the editors and path loads remain.
+- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case. `load_functions.py` already evaluates time functions and combinations; the editors and path loads remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.20.1** Edit ramp, step, cyclic and tabulated functions with draggable knots, typed values, continuity flags and explicit behaviour outside the table.
   - **21.20.2** Arrange stage activation, imposed motion and output intervals on a shared time axis. Scrub directly to a stage boundary and inspect values on either side.
@@ -1762,7 +1762,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.24 Run orchestration and diagnostic navigation **L** {#gui-run-orchestration-and-diagnostic-navigation}
 
-- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages. `solver_log.py` already links log lines to model objects and selects cases to retry; the run table and navigation remain.
+- **State today.** `ui/run_monitor_dock.py` — LocalRunManager and RemoteJobManager already keep run records and support cancellation and reconnection. Add dependency-aware supervision across several stages. `solver_log.py` already links log lines to model objects and selects cases to retry; the run table and navigation remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.24.1** Represent mesh generation, validation, solver stages, transfer and report generation as a directed job graph. Show required inputs and declared outputs for every edge.
   - **21.24.2** Schedule independent cases within CPU, memory, scratch space and optional licence limits. Explain the resource or dependency holding a queued job.
@@ -1773,7 +1773,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.25 Design exploration and uncertainty **XL** {#gui-design-exploration-and-uncertainty}
 
-- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7. `design_exploration.py` already provides factorial and Latin hypercube plans, summaries, sensitivities and selective reruns; the study UI and solver orchestration remain.
+- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7. `design_exploration.py` already provides factorial and Latin hypercube plans, summaries, sensitivities and selective reruns; the study UI and solver orchestration remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.25.1** Bind parameters to sketch dimensions, material entries, mesh settings and solver controls with declared ranges, categorical choices and feasibility rules.
   - **21.25.2** Generate factorial, Latin hypercube and seeded random designs. Show projected sample coverage, repeated points and resource estimates before submission.
@@ -1817,7 +1817,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.29 Flow exploration and transport **L** {#gui-flow-exploration-and-transport}
 
-- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; sampling on meshes, pathlines and the dock remain.
+- **State today.** `flow_vis.py` — Streamline and pathline integrators provide trajectories and stop reasons. Expose interactive seed design, time release and quantitative inspection. `streamlines.py` already integrates streamlines with stop reasons; sampling on meshes, pathlines and the dock remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.29.1** Place seed points on a rake, ring, patch or clipped grid. Drag handles with a coarse preview before requesting a full integration.
   - **21.29.2** Separate steady streamlines from time-dependent pathlines and streaklines. Configure release times, forward or backward integration and termination bounds.
@@ -1839,7 +1839,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.31 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
 
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag.
+- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.31.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
   - **21.31.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.
@@ -1904,7 +1904,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.37 Extension development and distribution **M** {#gui-extension-development-and-distribution}
 
-- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock. `extension_check.py` already detects shortcut conflicts, previews enabling and keeps absent settings; the manager UI, example generator and test kit remain.
+- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock. `extension_check.py` already detects shortcut conflicts, previews enabling and keeps absent settings; the manager UI, example generator and test kit remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.37.1** Display extension identity, version, compatibility, declared dependencies, contributed actions and installation location in one manager.
   - **21.37.2** Generate a small example extension with a typed operation form, icon, translated label, deterministic fixture and headless test.
@@ -1915,7 +1915,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.38 Learning paths and release verification **M** {#gui-learning-paths-and-release-verification}
 
-- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures. `diagnostics_bundle.py` already builds redacted, model-free bundles; tutorials, the gallery and Qt replay tests remain.
+- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures. `diagnostics_bundle.py` already builds redacted, model-free bundles; tutorials, the gallery and Qt replay tests remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.38.1** Offer short offline tutorials for sketching a plate, repairing a mesh, setting up a heat case and comparing a sensor. Start each in a disposable project.
   - **21.38.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
