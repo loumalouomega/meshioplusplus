@@ -329,3 +329,46 @@ def frame_overlay(points, frames, scale=0.2):
         ]
         segs += [(base, base + 1), (base + 2, base + 3), (base + 2, base + 4)]
     return np.array(verts, float).reshape(-1, 3), np.array(segs, int).reshape(-1, 2)
+
+
+def vertex_normals(points, faces):
+    """Unit area-weighted vertex normals of triangles and quadrilaterals;
+    points on no face get a zero normal."""
+    pts = np.asarray(points, float)
+    nrm = np.zeros((len(pts), 3))
+    for f in faces:
+        f = [int(i) for i in f]
+        tris = [f] if len(f) == 3 else [[f[0], f[1], f[2]], [f[0], f[2], f[3]]]
+        for a, b, c in tris:
+            n = np.cross(pts[b] - pts[a], pts[c] - pts[a])
+            for i in (a, b, c):
+                nrm[i] += n
+    length = np.linalg.norm(nrm, axis=1)
+    nrm[length > 0] /= length[length > 0][:, None]
+    return nrm
+
+
+def shell_overlay(points, faces, thickness, offset="middle"):
+    """Line segments showing a shell at physical thickness for the viewport:
+    the edges of the top and bottom surfaces and a vertical line at every
+    used node.  Returns ``(vertices, segments)`` for
+    ``Scene.show_overlay_lines``."""
+    pts = np.asarray(points, float)
+    used = sorted({int(i) for f in faces for i in f})
+    if not used:
+        raise ValueError("give at least one face")
+    nrm = vertex_normals(pts, faces)
+    surf = shell_surfaces(pts, nrm, thickness, offset)
+    n = len(pts)
+    verts = np.vstack([surf["top"], surf["bottom"]])
+    segs = set()
+    for f in faces:
+        f = [int(i) for i in f]
+        for k in range(len(f)):
+            a, b = sorted((f[k], f[(k + 1) % len(f)]))
+            segs.add((a, b))
+    out = []
+    for a, b in sorted(segs):
+        out += [(a, b), (n + a, n + b)]
+    out += [(i, n + i) for i in used]
+    return verts, np.array(out, int)

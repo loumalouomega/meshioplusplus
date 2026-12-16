@@ -227,3 +227,49 @@ def test_beam_dock_draws_the_frames_through_the_scene():
     assert dock.draw_chain() == 9 and seen == [(15, 9)]
     dock.chain.setPlainText("0 0 0")
     assert dock.draw_chain() is None
+
+
+def test_shell_overlay_draws_top_bottom_and_posts():
+    import numpy as np
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0.0]])
+    n = bs.vertex_normals(pts, [[0, 1, 2, 3]])
+    assert n == pytest.approx(np.tile([0, 0, 1], (4, 1)))
+    verts, segs = bs.shell_overlay(pts, [[0, 1, 2, 3]], 0.2, "middle")
+    assert len(verts) == 8 and len(segs) == 4 * 2 + 4
+    assert verts[0][2] == pytest.approx(0.1) and verts[4][2] == pytest.approx(-0.1)
+    assert segs.max() < len(verts)
+    with pytest.raises(ValueError):
+        bs.shell_overlay(pts, [], 0.2)
+
+
+def test_beam_dock_draws_the_shell_on_the_active_model():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import numpy as np
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    seen = []
+
+    class Host(QMainWindow):
+        session = Session()
+
+        class scene:  # noqa: N801
+            @staticmethod
+            def show_overlay_lines(v, s, color=None):
+                seen.append((len(v), len(s)))
+                return len(s)
+
+    host = Host()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0.0]])
+    host.session.add(mio.Mesh(pts, [("quad", np.array([[0, 1, 2, 3]]))]), "plate")
+    dock = BeamSectionDock(host)
+    assert dock.draw_shell() == 12 and seen == [(8, 12)]
+    dock.shell_text.setText("-1 middle")
+    assert dock.draw_shell() is None and "Cannot draw the shell" in dock.report.text()

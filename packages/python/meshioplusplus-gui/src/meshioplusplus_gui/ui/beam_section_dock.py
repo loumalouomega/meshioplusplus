@@ -147,6 +147,9 @@ class BeamSectionDock(QDockWidget):
         self.shell_button = QPushButton("Show the shell surface heights")
         self.shell_button.clicked.connect(self.check_shell)
         layout.addWidget(self.shell_button)
+        self.shell_draw = QPushButton("Draw the shell thickness on the active model")
+        self.shell_draw.clicked.connect(self.draw_shell)
+        layout.addWidget(self.shell_draw)
         self.report = QLabel("")
         self.report.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.report.setWordWrap(True)
@@ -253,3 +256,35 @@ class BeamSectionDock(QDockWidget):
         ]
         verts, segs = beam_sections.frame_overlay(pts, r["frames"])
         return scene.show_overlay_lines(verts, segs, color=(0.9, 0.5, 0.1))
+
+    def draw_shell(self):
+        """Draw the top and bottom surfaces of the active model's triangles
+        and quadrilaterals at the typed thickness and offset."""
+        try:
+            word = self.shell_text.text().split()
+            if not 1 <= len(word) <= 2:
+                raise ValueError("give a thickness and an offset")
+            offset = word[1] if len(word) == 2 else "middle"
+            try:
+                offset = float(offset)
+            except ValueError:
+                pass
+            mesh = self.window.session.document().mesh
+            faces = [
+                [int(i) for i in row]
+                for block in mesh.cells
+                if block.type in ("triangle", "quad")
+                for row in block.data
+            ]
+            verts, segs = beam_sections.shell_overlay(
+                mesh.points, faces, float(word[0]), offset
+            )
+            scene = getattr(self.window, "scene", None)
+            if scene is None:
+                raise ValueError("there is no viewport to draw in")
+        except (ValueError, TypeError, KeyError) as exc:
+            self.report.setText(f"Cannot draw the shell: {exc}")
+            return None
+        drawn = scene.show_overlay_lines(verts, segs, color=(0.2, 0.7, 0.4))
+        self.report.setText(f"Drew {len(faces)} face(s) at thickness {word[0]}")
+        return drawn
