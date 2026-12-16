@@ -148,3 +148,66 @@ def time_operation(fn, repeats=3):
     return dict(
         best=min(spans), mean=sum(spans) / len(spans), worst=max(spans), runs=repeats
     )
+
+
+def machine_description():
+    """A short declaration of the machine a benchmark ran on."""
+    import os
+    import platform
+
+    return dict(
+        system=platform.system(),
+        release=platform.release(),
+        machine=platform.machine(),
+        python=platform.python_version(),
+        cpus=os.cpu_count() or 0,
+    )
+
+
+def save_baseline(rows, path, label=""):
+    """Record benchmark ``rows`` (``(name, timing)`` pairs) and the machine
+    they ran on as JSON, so later runs can be compared with them."""
+    import json
+
+    data = dict(
+        label=label,
+        machine=machine_description(),
+        rows={name: float(t["best"]) for name, t in rows},
+    )
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+    return data
+
+
+def compare_baseline(rows, path, tolerance=0.25):
+    """Compare ``rows`` with a recorded baseline.
+
+    Each result has ``name``, ``baseline`` and ``best`` (seconds, ``None`` when
+    missing on one side), ``ratio`` and a ``status``: ``"ok"``, ``"slower"``
+    (more than ``tolerance`` above the baseline), ``"faster"`` or ``"new"``.
+    Also returns whether the machine matches the one recorded."""
+    import json
+
+    with open(path, encoding="utf-8") as f:
+        base = json.load(f)
+    out = []
+    for name, t in rows:
+        then = base["rows"].get(name)
+        now = float(t["best"])
+        if then is None:
+            out.append(
+                dict(name=name, baseline=None, best=now, ratio=None, status="new")
+            )
+            continue
+        ratio = now / then if then > 0 else float("inf")
+        status = (
+            "slower"
+            if ratio > 1 + tolerance
+            else "faster" if ratio < 1 - tolerance else "ok"
+        )
+        out.append(dict(name=name, baseline=then, best=now, ratio=ratio, status=status))
+    return dict(
+        results=out,
+        same_machine=base.get("machine") == machine_description(),
+        label=base.get("label", ""),
+    )

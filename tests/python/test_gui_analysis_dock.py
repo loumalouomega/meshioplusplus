@@ -363,3 +363,38 @@ def test_progressive_proxy_in_the_viewport(qtbot):
     assert len(s.documents["big [proxy]"].mesh.cells[0].data) <= 500
     assert dock.refine() == 2000  # full detail: the proxy goes away
     assert s.documents["big"].view.visible and list(s.documents) == ["big"]
+
+
+def test_baseline_record_and_compare(qtbot, tmp_path):
+    from meshioplusplus_gui import large_models
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    t = lambda x: dict(best=x, mean=x, worst=x, runs=1)  # noqa: E731
+    path = str(tmp_path / "b.json")
+    saved = large_models.save_baseline([("a", t(1.0)), ("b", t(1.0))], path, "ci")
+    assert saved["rows"] == {"a": 1.0, "b": 1.0} and saved["machine"]["cpus"] >= 1
+    res = large_models.compare_baseline(
+        [("a", t(2.0)), ("b", t(0.5)), ("c", t(1.0))], path
+    )
+    assert [r["status"] for r in res["results"]] == ["slower", "faster", "new"]
+    assert res["same_machine"] and res["label"] == "ci"
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.record_baseline() is None and "file name" in dock.badge_out.text()
+    dock.baseline_path.setText(path)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
+    win.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]] * 20))]), "m")
+    dock.baseline_path.setText(str(tmp_path / "mine.json"))
+    assert dock.record_baseline()["rows"]
+    out = dock.compare_baseline()
+    assert len(out["results"]) == dock.bench_table.rowCount()
+    assert "[" in dock.bench_table.item(0, 0).text()
+    dock.baseline_path.setText(str(tmp_path / "missing.json"))
+    assert dock.compare_baseline() is None
+    assert "Cannot read" in dock.badge_out.text()

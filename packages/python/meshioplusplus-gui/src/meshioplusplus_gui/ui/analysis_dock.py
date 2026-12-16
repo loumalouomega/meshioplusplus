@@ -384,6 +384,16 @@ class AnalysisDock(QDockWidget):
         self.bench_button = QPushButton("Benchmark the active document")
         self.bench_button.clicked.connect(self.benchmark)
         layout.addWidget(self.bench_button)
+        self.baseline_path = QLineEdit()
+        self.baseline_path.setAccessibleName("Baseline file")
+        self.baseline_path.setPlaceholderText("baseline.json")
+        layout.addWidget(self.baseline_path)
+        self.record_button = QPushButton("Record as the baseline")
+        self.record_button.clicked.connect(self.record_baseline)
+        layout.addWidget(self.record_button)
+        self.compare_button = QPushButton("Compare with the baseline")
+        self.compare_button.clicked.connect(self.compare_baseline)
+        layout.addWidget(self.compare_button)
         self.bench_table = QTableWidget(0, 3)
         self.bench_table.setHorizontalHeaderLabels(("Step", "Best (ms)", "Mean (ms)"))
         self.bench_table.setAccessibleName("Benchmark")
@@ -494,6 +504,52 @@ class AnalysisDock(QDockWidget):
                 )
             )
         return rows
+
+    def record_baseline(self):
+        """Benchmark and save the best times to the baseline file."""
+        path = self.baseline_path.text().strip()
+        if not path:
+            self.badge_out.setText("Type a baseline file name first")
+            return None
+        rows = self.benchmark()
+        if not rows:
+            return None
+        data = large_models.save_baseline(rows, path)
+        m = data["machine"]
+        self.badge_out.setText(
+            f"Recorded {len(rows)} step(s) on {m['system']} {m['machine']}, "
+            + f"{m['cpus']} CPU(s)"
+        )
+        return data
+
+    def compare_baseline(self):
+        """Benchmark and mark each step against the recorded baseline."""
+        path = self.baseline_path.text().strip()
+        if not path:
+            self.badge_out.setText("Type a baseline file name first")
+            return None
+        rows = self.benchmark()
+        if not rows:
+            return None
+        try:
+            res = large_models.compare_baseline(rows, path)
+        except (OSError, ValueError, KeyError) as exc:
+            self.badge_out.setText(f"Cannot read the baseline: {exc}")
+            return None
+        status = {r["name"]: r["status"] for r in res["results"]}
+        for r in range(self.bench_table.rowCount()):
+            item = self.bench_table.item(r, 0)
+            item.setText(f"{item.text()} [{status.get(item.text(), '')}]")
+        slower = [k for k, v in status.items() if v == "slower"]
+        self.badge_out.setText(
+            (
+                f"{len(slower)} step(s) slower than the baseline"
+                if slower
+                else "No step is slower than the baseline"
+            )
+            + ("" if res["same_machine"] else "; recorded on a different machine")
+        )
+        return res
 
     def benchmark(self, repeats=3):
         """Time the proxy build and the bounds of the active document."""
