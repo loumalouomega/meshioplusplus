@@ -54,3 +54,43 @@ def recommend(bi, re):
 def sensor_delay(tau, steps=5):
     """Time for a first-order sensor to reach 1 - exp(-steps)."""
     return float(tau * steps)
+
+
+def report(velocity, length, nu, alpha, k_fluid, k_solid, rho, cp, volume, area, dx):
+    """One coherent thermal-flow setup summary from physical inputs.
+
+    Checks every input is positive, then chains Reynolds, Prandtl, Nusselt,
+    film coefficient, Biot, the explicit step limit and the lumped time
+    constant (using the wetted ``area`` and solid ``volume``)."""
+    values = dict(
+        velocity=velocity,
+        length=length,
+        nu=nu,
+        alpha=alpha,
+        k_fluid=k_fluid,
+        k_solid=k_solid,
+        rho=rho,
+        cp=cp,
+        volume=volume,
+        area=area,
+        dx=dx,
+    )
+    bad = [k for k, v in values.items() if not v > 0]
+    if bad:
+        raise ValueError("must be positive: " + ", ".join(sorted(bad)))
+    re = reynolds(velocity, length, nu)
+    pr = prandtl(nu, alpha)
+    nu_number = nusselt_flat_plate(re, pr)
+    h = film_coefficient(max(nu_number, 0.0), k_fluid, length)
+    bi = biot(h, volume / area, k_solid)
+    return dict(
+        reynolds=re,
+        regime=regime(re),
+        prandtl=pr,
+        nusselt=nu_number,
+        film_coefficient=h,
+        biot=bi,
+        explicit_step=fourier_step(k_solid / (rho * cp), dx),
+        time_constant=time_constant(rho, cp, volume, h, area) if h > 0 else None,
+        notes=recommend(bi, re),
+    )

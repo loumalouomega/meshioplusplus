@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Thermal setup takes flow velocity and length, the fluid's kinematic viscosity, diffusivity and conductivity, and the solid's conductivity, density, specific heat, volume, wetted area and mesh size, all in SI units. It reports Re and the regime, Pr, the average flat-plate Nusselt number (laminar or turbulent correlation), the film coefficient, Bi using volume/area as the length, the largest stable explicit step (a conservative 1-D bound) and the lumped time constant. Bi below 0.1 is reported as acceptable for a lumped model. The film coefficient is a flat-plate estimate, not a substitute for a conjugate simulation.
+
 Window → Fasteners takes a circular pattern (centre, radius, count, start angle) or listed `x y` positions, an in-plane force and a moment about the pattern centroid, a fastener diameter and plate thickness. Equal fasteners share the force directly and the moment as a rigid-plate twist, so the shares always sum to the applied force. The critical fastener's resultant gives the bearing stress; a tightening torque gives the short-form preload (K = 0.2). "Add fastener positions as points" creates a point document at those positions on z = 0.
 
 Window → Load functions saves named time functions: `table` takes `time:value` pairs, `ramp` `start= end= [value=]`, `step` `at= [value=]`, `sine` `frequency= [amplitude= phase=]`; bad or missing parameters are rejected by name. The combination box takes `field factor [function]` lines over point fields of the active document; the result is `sum(factor * function(t) * field)` stored under the result name. Functions live in the dock and are not saved with the project.

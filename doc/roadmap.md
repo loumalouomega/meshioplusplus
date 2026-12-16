@@ -1740,7 +1740,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.22 Thermal and flow case preparation **XL** {#gui-thermal-and-flow-case-preparation}
 
-- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data. `thermal_setup.py` already provides dimensionless numbers and stable time steps; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data. `thermal_setup.py` provides dimensionless numbers and stable time steps, and Window → Thermal setup chains them from physical inputs (Reynolds, Prandtl, Nusselt, film coefficient, Biot, explicit step limit, time constant) with lumped-model and regime advice; assigning the results to boundary conditions and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.22.1** Offer a patch editor for inlet profiles, outlets, walls and symmetry. Filter controls by the selected solver and show local normal conventions.
   - **21.22.2** Map tabulated inlet data to patch coordinates. Preview interpolation coverage, unmapped points and the change in integrated flow before accepting.
