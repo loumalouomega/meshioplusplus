@@ -288,4 +288,11 @@ def test_benchmark_panel(qtbot):
     assert dock.benchmark() == [] and "Cannot benchmark" in dock.badge_out.text()
     pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], float)
     win.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]] * 50))]), "m")
-    assert len(dock.benchmark(2)) == 2 and dock.bench_table.rowCount() == 2
+    rows = dock.benchmark(2)
+    assert [r[0] for r in rows] == [
+        "Build the interaction proxy",
+        "Cell centroids",
+        "Quality metrics",
+        "Point bounds",
+    ]
+    assert dock.bench_table.rowCount() == 4

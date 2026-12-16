@@ -455,6 +455,23 @@ class AnalysisDock(QDockWidget):
                     ),
                 ),
                 (
+                    "Cell centroids",
+                    large_models.time_operation(
+                        lambda: [
+                            mesh.points[np.asarray(b.data)].mean(axis=1)
+                            for b in mesh.cells
+                            if np.asarray(b.data).ndim == 2
+                        ],
+                        repeats,
+                    ),
+                ),
+                (
+                    "Quality metrics",
+                    large_models.time_operation(
+                        lambda: self.window.session.acceptance_metrics(), repeats
+                    ),
+                ),
+                (
                     "Point bounds",
                     large_models.time_operation(
                         lambda: (mesh.points.min(axis=0), mesh.points.max(axis=0)),
