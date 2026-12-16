@@ -54,6 +54,7 @@ class Step:
     needs_pick: bool = False
     check: str = ""  # optional name of a declared check (see Workflow.checks)
     each: bool = False  # run once per part, with ``{part}`` the document name
+    result_type: str = ""  # kind the active mesh must have after this step
 
 
 @dataclass
@@ -230,6 +231,9 @@ def run(
                         session, session.document()
                     ):
                         raise RuntimeError(f"check {step.check!r} failed")
+                    wrong = input_problem(session.document().mesh, step.result_type)
+                    if wrong:
+                        raise RuntimeError(f"result: {wrong}")
                 except Exception as exc:
                     info.update(status="failed", error=str(exc))
                     if policy == "stop":

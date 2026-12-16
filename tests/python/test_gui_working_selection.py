@@ -213,3 +213,22 @@ def test_pick_filters_by_region(qtbot):
     dock.region_filter.setText("Nope")
     assert dock.pick_in_view("rect", wide, size=size) == 0
     assert "No cells in region" in dock.status.text()
+
+
+def test_pick_filters_by_block(qtbot):
+    from meshioplusplus_gui import selection_ops as ops
+
+    blocks = [("triangle", 3), ("quad", 2)]
+    assert ops.filter_blocks([0, 2, 3, 4], blocks, [1]) == [3, 4]
+    assert ops.filter_blocks([0, 3], blocks, []) == [0, 3]
+    with pytest.raises(ValueError, match="block 4 does not exist"):
+        ops.filter_blocks([0], blocks, [4])
+    s, scene, dock = _flat_scene(qtbot)
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    rect = (0, 0, (pos[1, 0] + pos[2, 0]) / 2, size[1])
+    dock.block_filter.setText("0")
+    assert dock.pick_in_view("rect", rect, size=size) == 2
+    dock.block_filter.setText("3")
+    assert dock.pick_in_view("rect", rect, size=size) == 0
+    assert "does not exist" in dock.status.text()

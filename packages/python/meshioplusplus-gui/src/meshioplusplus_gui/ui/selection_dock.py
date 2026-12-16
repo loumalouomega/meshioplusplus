@@ -108,6 +108,10 @@ class SelectionSetsDock(QDockWidget):
             "region names, comma-separated (empty = all)"
         )
         form.addRow("Only in regions", self.region_filter)
+        self.block_filter = QLineEdit()
+        self.block_filter.setAccessibleName("Pick only in blocks")
+        self.block_filter.setPlaceholderText("block numbers from 0, e.g. 0, 2")
+        form.addRow("Only in blocks", self.block_filter)
         root.addLayout(form)
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
@@ -404,6 +408,16 @@ class SelectionSetsDock(QDockWidget):
         if types:
             blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
             chosen = set(ops.filter_cell_types(sorted(chosen), blocks, types))
+        wanted = [w for w in self.block_filter.text().replace(",", " ").split() if w]
+        if wanted:
+            blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
+            try:
+                chosen = set(
+                    ops.filter_blocks(sorted(chosen), blocks, [int(w) for w in wanted])
+                )
+            except ValueError as exc:
+                self.status.setText(str(exc))
+                return 0
         regions = [r.strip() for r in self.region_filter.text().split(",") if r.strip()]
         if regions:
             from ..layers import _region_cell_indices

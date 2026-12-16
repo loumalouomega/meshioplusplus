@@ -177,3 +177,23 @@ def filter_cell_types(cell_ids, blocks, allowed):
                     keep.append(c)
                 break
     return keep
+
+
+def filter_blocks(cell_ids, blocks, wanted):
+    """Keep the cells of the blocks (parts) with the given indices.
+
+    ``blocks`` is the ``(type, length)`` of each block in order and
+    ``wanted`` the block indices; an empty ``wanted`` keeps everything.
+    Raises ``ValueError`` for an index with no block."""
+    wanted = {int(b) for b in wanted or ()}
+    if not wanted:
+        return list(cell_ids)
+    bad = sorted(b for b in wanted if not 0 <= b < len(blocks))
+    if bad:
+        raise ValueError(f"block {bad[0]} does not exist ({len(blocks)} block(s))")
+    spans, start = [], 0
+    for k, (_, length) in enumerate(blocks):
+        if k in wanted:
+            spans.append((start, start + int(length)))
+        start += int(length)
+    return [c for c in cell_ids if any(lo <= c < hi for lo, hi in spans)]

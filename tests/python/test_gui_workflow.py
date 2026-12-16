@@ -250,3 +250,15 @@ def test_output_type_is_checked_after_the_last_step():
     info = rep[list(rep)[0]]
     assert info["status"] == "failed" and "output: a surface mesh" in info["error"]
     assert info["ran"] == 1  # the step ran; only the result was refused
+
+
+def test_intermediate_results_can_be_typed():
+    flow = wf.Workflow.from_log(["pass", "pass"])
+    flow.steps[0].result_type = "volume"
+    rep = wf.run(flow, [_box(2)], Session, _load)
+    assert rep[list(rep)[0]]["status"] == "ok" and rep[list(rep)[0]]["ran"] == 2
+    flow.steps[0].result_type = "surface"
+    rep = wf.run(flow, [_box(2)], Session, _load)
+    info = rep[list(rep)[0]]
+    assert info["status"] == "failed" and "result: a surface mesh" in info["error"]
+    assert info["ran"] == 1  # the second step never ran
