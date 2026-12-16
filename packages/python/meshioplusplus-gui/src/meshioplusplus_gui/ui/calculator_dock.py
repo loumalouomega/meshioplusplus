@@ -16,9 +16,11 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -217,8 +219,24 @@ class CalculatorTableDock(QDockWidget):
         self.history_btn.setToolTip(
             "Select rows and a field column to compare their time histories"
         )
-        self.history_btn.clicked.connect(self._history)
+        self.history_btn.clicked.connect(lambda: self._history())
         bottom.addWidget(self.history_btn)
+        self.region_history = QToolButton()
+        self.region_history.setText("Group history")
+        self.region_history.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.region_history)
+        for label, operations in (
+            ("Minimum, mean and maximum", ("min", "mean", "max")),
+            ("Minimum", ("min",)),
+            ("Mean", ("mean",)),
+            ("Maximum", ("max",)),
+            ("Sum of column", ("sum",)),
+        ):
+            menu.addAction(
+                label, lambda checked=False, ops=operations: self._history(ops)
+            )
+        self.region_history.setMenu(menu)
+        bottom.addWidget(self.region_history)
         self.probe_btn = QPushButton("Probe line")
         self.probe_btn.setToolTip(
             "Select two nodes and a field column to sample the line in table order. Vectors use magnitude."
@@ -432,6 +450,20 @@ class CalculatorTableDock(QDockWidget):
             and rows is not None
             and self.column.currentText() in rows.fields
         )
+        self.region_history.setVisible(doc is not None and doc.series is not None)
+        self.region_history.setEnabled(
+            bool(
+                count and rows is not None and self.column.currentText() in rows.fields
+            )
+        )
+        scope = (
+            f"{selected:,} selected rows"
+            if selected
+            else f"all {count:,} matching rows"
+        )
+        self.region_history.setToolTip(
+            f"Track {scope} by ID across the series. Statistics use finite column values with equal weight."
+        )
         self.probe_btn.setVisible(rows is not None and rows.target == "node")
         self.probe_btn.setEnabled(
             selected == 2
@@ -479,13 +511,14 @@ class CalculatorTableDock(QDockWidget):
                 )
             )
 
-    def _history(self):
+    def _history(self, statistics=()):
         rows = self.model.rows
-        indices = self.entity_table.selected_indices()
+        indices = self._chosen() if statistics else self.entity_table.selected_indices()
         if not len(indices):
             return
         if (
-            len(indices) > 32
+            not statistics
+            and len(indices) > 32
             and QMessageBox.question(
                 self,
                 "Time histories",
@@ -496,19 +529,39 @@ class CalculatorTableDock(QDockWidget):
             != QMessageBox.Yes
         ):
             return
-        ids = [int(rows.value(i, "id")) for i in indices]
+        ids = (
+            None
+            if statistics and len(indices) == len(rows)
+            else rows.columns["id"][indices].tolist()
+        )
+        options = {}
+        if statistics:
+            label = self.region.currentText() if self.region.currentData() else ""
+            if ids is None:
+                label = label or "Whole mesh"
+            elif not label:
+                label = (
+                    "Selection"
+                    if self.entity_table.selectionModel().hasSelection()
+                    else "Filtered"
+                )
+            options.update(
+                statistics=statistics, group=f"{label} · {len(indices)} {rows.target}s"
+            )
         field, component = rows.fields[self.column.currentText()]
         entity, prefix = (
             ("node", "point") if rows.target == "node" else ("cell", "cell")
         )
+        single = not statistics and len(ids) == 1
         self._run_history(
             call_text(
                 "session",
-                "time_histories" if len(ids) > 1 else "time_history",
+                "time_history" if single else "time_histories",
                 entity,
-                ids if len(ids) > 1 else ids[0],
+                ids[0] if single else ids,
                 f"{prefix}:{field}",
                 component=component,
+                **options,
             )
         )
 

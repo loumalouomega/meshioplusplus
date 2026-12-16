@@ -705,6 +705,7 @@ class MainWindow(QMainWindow):
         self.plot_dock.remove_history_requested.connect(
             lambda i: self.run_command(call_text("session", "remove_history", i))
         )
+        self.plot_dock.peak_requested.connect(self._history_peak)
         self.plot_dock.time_requested.connect(self.time_bar.seek_time)
         self.time_bar.step_requested.connect(self._on_step_requested)
         self.addToolBar(Qt.BottomToolBarArea, self.time_bar)
@@ -1981,6 +1982,18 @@ class MainWindow(QMainWindow):
         self.results_table_dock.show()
         self.results_table_dock.raise_()
         self.results_table_dock.refresh(self.session)
+
+    def _history_peak(self, index, step):
+        doc = self.session.document()
+        if doc is None or doc.series is None or self._busy:
+            return
+        curve = doc.histories[index]
+        self.time_bar.seek(step)
+        if doc.step != step or doc.modified:
+            return
+        source = curve["source_ids"][step] if "source_ids" in curve else curve.get("id")
+        if source is not None:
+            self.run_command(call_text("session", "find", curve["entity"], source))
 
     def _on_step_requested(self, step: int, final: bool):
         if self._busy:

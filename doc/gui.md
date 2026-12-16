@@ -196,12 +196,23 @@ Open **Results → Series** or **File → Open series…** to load a [time serie
 - Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
 - Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
 
+### Track a group over time
+
+![Minimum, mean and maximum temperatures of 48 nodes with sample coverage and IDs of the nodes responsible for the extrema](/images/desktop-gui-group-history.png)
+
+1. Open a series and choose **Inspect → Data**. Select a node or element field column. Choose a set, filter the table or select individual rows. **Group history** uses the selected rows when present and all matching rows otherwise. With no filters or selection it uses the whole mesh.
+2. Choose **Minimum, mean and maximum** to get three curves in one pass, or choose a single statistic. The app captures the displayed IDs once and resolves them again in every frame. A threshold therefore tracks the original group even when values later cross that threshold. Missing IDs stop the request. Files without explicit IDs need consistent entity ordering.
+3. Hover over the chart to see the finite sample count and, for minimum or maximum, the responsible ID. Missing numeric values are excluded. A frame with no finite samples leaves a gap. Each entity has equal weight. **Sum of column** adds the selected scalar values, so a magnitude column sums individual magnitudes. Use a signed component to preserve cancellation.
+4. Open **Plot → Statistics**, select an extrema curve and choose **Go to minimum** or **Go to maximum**. The app seeks the exact frame and focuses the mesh on the responsible node or element. The first occurrence wins a tie. Mean and sum curves jump to the frame only. Projects retain sampled curves, counts and source IDs.
+
+For example, `session.time_histories("cell", [12, 19, 34], "cell:S", "von_mises", statistics=("min", "mean", "max"), group="Root")` tracks three elements. Pass `None` instead of the list to use every current element ID.
+
 ### Compare curves
 
 ![Four temperature histories and their colour-matched statistics on a moving heat source](/images/desktop-gui-statistics.png)
 
 1. Open a series, choose **Inspect → Data** and select a node or element field column. Use Ctrl or Shift to select several rows, then choose **History**. The app reads each step once and adds the curves together. Missing IDs or cancellation leave the existing plot intact. The equivalent Python command is `session.time_histories("node", [282, 290, 299, 304], "point:Temperature")`. When the file supplies no IDs the rows must retain their order across frames.
-2. Open **Plot → Statistics** to pause playback and compare the curves. Colour swatches match the chart. **At min** and **At max** give the first occurrence of each extreme in time or distance. Select a history and use **Go to minimum** or **Go to maximum** to seek the nearest time. For a live line these buttons mark the sample on the mesh. Pinned profiles retain their statistics without a link to the original geometry.
+2. Open **Plot → Statistics** to pause playback and compare the curves. Colour swatches match the chart. **At min** and **At max** give the first occurrence of each extreme in time or distance. Select a history and use **Go to minimum** or **Go to maximum** to seek the exact sample and locate its source when available. For a live line these buttons mark the sample on the mesh. Pinned profiles retain their statistics without a link to the original geometry.
 3. **Copy table** puts full-precision values on the clipboard as tab-separated text. Mean and root mean square (RMS) weight each finite sample equally. The signed trapezoidal integral uses actual time or distance intervals, skips gaps and requires an increasing axis with at least one adjacent finite pair. A dash means the statistic is unavailable.
 4. **Remove history** deletes just the selected history. **Save chart** on the Plot toolbar exports the displayed figure as a 200 dpi PNG or a vector SVG or PDF. Use **CSV** for the underlying samples.
 

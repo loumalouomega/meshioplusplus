@@ -1330,8 +1330,15 @@ class Session:
         field: str,
         component: Optional[str] = None,
         document: Optional[str] = None,
+        *,
+        statistics=(),
+        group: str = "",
     ) -> list[dict]:
-        """Read a series once for several displayed IDs, committing all curves together."""
+        """Read the series once for individual IDs or fixed-group statistics.
+
+        Pass a sequence of min, mean, max or sum to aggregate the chosen
+        scalar column. With statistics, None selects all current IDs.
+        """
         from . import results_display as rd
 
         doc = self._require(document)
@@ -1343,23 +1350,54 @@ class Session:
         if not field.startswith(want + ":"):
             raise ValueError(f"a {entity} history needs a {want}:<name> field")
         n = len(doc.series)
-        ids = list(dict.fromkeys(map(int, entity_ids)))
-        if not ids:
+        statistics = tuple(dict.fromkeys(statistics))
+        if set(statistics) - {"min", "mean", "max", "sum"}:
+            raise ValueError("Choose min, mean, max or sum")
+        if entity_ids is None:
+            if not statistics:
+                raise ValueError("Select IDs for individual histories")
+            ids = rd.entity_ids(doc.mesh, entity)
+            if rd.id_source(doc.mesh, entity) is not None:
+                ids = ids[np.sort(np.unique(ids, return_index=True)[1])]
+        else:
+            ids = list(dict.fromkeys(map(int, entity_ids)))
+        if not len(ids):
             raise ValueError("Select at least one node or cell")
         title = rd.display_array_name(field, component)
-        curves = [
-            dict(
-                document=doc.name,
-                entity=entity,
-                id=item,
-                field=field,
-                component=component,
-                label=f"{entity} {item}: {title}",
-                times=[],
-                values=[],
-            )
-            for item in ids
-        ]
+        curves = []
+        if statistics:
+            selection = group or f"{len(ids)} {entity}s"
+            for operation in statistics:
+                curves.append(
+                    dict(
+                        document=doc.name,
+                        entity=entity,
+                        field=field,
+                        component=component,
+                        label=f"{selection} · {operation}: {title}",
+                        statistic=operation,
+                        size=len(ids),
+                        counts=[],
+                        source_ids=[],
+                        times=[],
+                        values=[],
+                    )
+                )
+        else:
+            for item in ids:
+                curves.append(
+                    dict(
+                        document=doc.name,
+                        entity=entity,
+                        id=item,
+                        field=field,
+                        component=component,
+                        label=f"{entity} {item}: {title}",
+                        times=[],
+                        values=[],
+                    )
+                )
+        ids = np.asarray(ids, dtype=np.int64)
         self._cancel.reset()
         try:
             for i in range(n):
@@ -1369,9 +1407,20 @@ class Session:
                 time, mesh = doc.series[i]
                 indices = rd.indices_of_ids(mesh, entity, ids)
                 _, vals = rd.field_values(mesh, field, component)
-                for curve, index in zip(curves, indices):
-                    curve["times"].append(float(time))
-                    curve["values"].append(float(vals[index]))
+                samples = vals[indices]
+                if statistics:
+                    summary = rd.sample_summary(samples, ids) or {}
+                    count = int(np.isfinite(samples).sum())
+                    for curve in curves:
+                        op = curve["statistic"]
+                        curve["counts"].append(count)
+                        curve["source_ids"].append(summary.get(op + "_id"))
+                        curve["times"].append(float(time))
+                        curve["values"].append(summary.get(op, float("nan")))
+                else:
+                    for curve, value in zip(curves, samples):
+                        curve["times"].append(float(time))
+                        curve["values"].append(float(value))
                 if self._cancel.is_cancelled:
                     raise mio.CancelledError("time history cancelled")
         finally:

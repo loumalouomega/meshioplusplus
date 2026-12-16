@@ -313,6 +313,8 @@ def indices_of_ids(mesh, entity: str, requested) -> np.ndarray:
     """Resolve displayed IDs in request order, taking the first occurrence of ties."""
     ids = entity_ids(mesh, entity)
     wanted = np.asarray(requested, dtype=np.int64)
+    if np.array_equal(ids, wanted) and id_source(mesh, entity) is None:
+        return np.arange(len(ids))
     if len(wanted) == 1:
         hits = np.flatnonzero(ids == wanted[0])
         if not len(hits):
@@ -480,6 +482,23 @@ LABEL_LIMIT = 5000
 TABLE_COLUMNS = ("group", "count", "min", "min_id", "max", "max_id", "mean", "sum")
 
 
+def sample_summary(values, ids):
+    """Finite scalar reductions and first responsible IDs in request order."""
+    finite = np.isfinite(values)
+    if not finite.any():
+        return None
+    masked = np.where(finite, values, np.nan)
+    lo, hi = int(np.nanargmin(masked)), int(np.nanargmax(masked))
+    return {
+        "min": float(values[lo]),
+        "min_id": int(ids[lo]),
+        "max": float(values[hi]),
+        "max_id": int(ids[hi]),
+        "mean": float(np.nanmean(masked)),
+        "sum": float(np.nansum(masked)),
+    }
+
+
 def group_stats(mesh, color_by, component, codes, names) -> list[dict]:
     """Per-group statistics of a field: one row per name (cells by ``codes``;
     a point field takes the nodes of those cells) and a last ``(all)`` row.
@@ -502,24 +521,11 @@ def group_stats(mesh, color_by, component, codes, names) -> list[dict]:
     rows = []
     for name, index in groups:
         sub = values[index]
-        finite = np.isfinite(sub)
-        if not finite.any():
-            continue
-        masked = np.where(finite, sub, np.nan)
-        lo, hi = int(np.nanargmin(masked)), int(np.nanargmax(masked))
-        rows.append(
-            {
-                "group": name,
-                "entity": entity,
-                "count": int(len(index)),
-                "min": float(sub[lo]),
-                "min_id": int(ids[index[lo]]),
-                "max": float(sub[hi]),
-                "max_id": int(ids[index[hi]]),
-                "mean": float(np.nanmean(masked)),
-                "sum": float(np.nansum(masked)),
-            }
-        )
+        stats = sample_summary(sub, ids[index])
+        if stats is not None:
+            rows.append(
+                {"group": name, "entity": entity, "count": int(len(index)), **stats}
+            )
     return rows
 
 

@@ -92,8 +92,10 @@ def curve_statistics(x, y):
         {
             "Minimum": y[low],
             "At min": x[low],
+            "At min index": int(low),
             "Maximum": y[high],
             "At max": x[high],
+            "At max index": int(high),
             "Mean": valid.mean(),
             "RMS": scale * np.sqrt(np.mean((valid / scale) ** 2)) if scale else 0.0,
         }

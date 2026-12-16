@@ -61,7 +61,21 @@ class CurveStats(QDialog):
                 )
                 if line in plot.profile_indices:
                     self.profiles[len(self.rows)] = plot.profile_indices[line]
-                self.rows.append((stats, plot.history_indices.get(line)))
+                index = plot.history_indices.get(line)
+                if index is not None and "At min" in stats:
+                    curve = plot.histories[index]
+                    for key in ("At min", "At max"):
+                        step = stats[key + " index"]
+                        if (
+                            "source_ids" in curve
+                            and curve["source_ids"][step] is not None
+                        ):
+                            stats[key + " source"] = (
+                                f"{curve['entity']} {curve['source_ids'][step]}"
+                            )
+                self.rows.append((stats, index))
+        if any("At min source" in stats for stats, _ in self.rows):
+            self.headers = (*self.headers, "At min source", "At max source")
         self.table = QTableWidget(len(self.rows), len(self.headers))
         self.table.setHorizontalHeaderLabels(self.headers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -118,7 +132,7 @@ class CurveStats(QDialog):
             next((i for i, (_, idx) in enumerate(self.rows) if idx is not None), 0), 0
         )
         self._selection()
-        self.resize(960, 300)
+        self.resize(1170 if len(self.headers) > 11 else 960, 300)
 
     def _selection(self):
         row = self.table.currentRow()
@@ -138,7 +152,10 @@ class CurveStats(QDialog):
                 (self.profiles[self.table.currentRow()], stats[key]),
             )
         else:
-            self.request = (key, index if key == "remove" else stats[key])
+            self.request = (
+                key,
+                index if key == "remove" else (index, stats[key + " index"]),
+            )
         self.accept()
 
     def copy_table(self):

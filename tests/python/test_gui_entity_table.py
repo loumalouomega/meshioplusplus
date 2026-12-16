@@ -275,3 +275,99 @@ def test_history_comparison_and_chart_export(qtbot, monkeypatch, tmp_path):
     monkeypatch.setattr(CurveStats, "exec", remove)
     p.stats_button.trigger()
     assert len(doc.histories) == 1 and doc.histories[0]["id"] == 1001
+
+
+def test_group_history_gaps_and_reordered_ids():
+    from meshioplusplus_gui.session import Session
+
+    class Series:
+        times = [0.0, 1.0, 2.0]
+        reads = 0
+
+        def __len__(self):
+            return 3
+
+        def __getitem__(self, step):
+            self.reads += 1
+            mesh = mixed()
+            if step == 1:
+                mesh.cell_data["mdpa:id"][0][:] = [13, 72]
+                mesh.cell_data["x"][0][:] = [-30.0, 6.0]
+            if step == 2:
+                mesh.cell_data["x"][0][:] = np.nan
+                mesh.cell_data["x"][1][:] = np.inf
+            return self.times[step], mesh
+
+    s = Session()
+    doc = s.add(mixed())
+    doc.series = Series()
+    low, avg, high, total = s.time_histories(
+        "cell",
+        [72, 13, 72],
+        "cell:x",
+        statistics=("min", "mean", "max", "sum"),
+        group="Root",
+    )
+    assert doc.series.reads == 3 and doc.step == 0
+    assert low["counts"] == [1, 2, 0] and low["size"] == 2
+    assert low["source_ids"] == [72, 13, None]
+    assert high["source_ids"] == [72, 72, None]
+    np.testing.assert_allclose(avg["values"], [2, -12, np.nan])
+    np.testing.assert_allclose(total["values"], [2, -24, np.nan])
+    assert total["source_ids"] == [None] * 3
+    with pytest.raises(ValueError):
+        s.time_histories("cell", None, "cell:x", statistics=("unknown",))
+    whole = s.time_histories("cell", None, "cell:x", statistics=("max",))[0]
+    assert whole["source_ids"] == [1001, 1001, None]
+
+
+@needs_qtbot
+def test_group_history_filter_and_peak(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.curve_stats import CurveStats
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    class Series:
+        times = [0.0, 1.0, 1.0]
+
+        def __len__(self):
+            return 3
+
+        def __getitem__(self, step):
+            mesh = mixed()
+            mesh.cell_data["stress"][0][1, 0] += step * 3
+            mesh.cell_data["stress"][1][0, 0] += step * 10
+            return self.times[step], mesh
+
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    doc = w.session.add(mixed(), "run", source="run")
+    doc.series = Series()
+    w.commands["entities"].trigger()
+    d = w.calculator_dock
+    d.target_combo.setCurrentText("element")
+    d.column.setCurrentText("stress.xx")
+    d.upper.setText("2")
+    d._render_rows()
+    assert d.region_history.isEnabled()
+    d.region_history.menu().actions()[0].trigger()
+    qtbot.waitUntil(lambda: not w._busy)
+    assert len(doc.histories) == 3
+    assert doc.histories[2]["values"] == [2, 5, 8]
+    assert doc.histories[1]["values"] == [1.5, 3, 4.5]
+    assert "statistics=" in w.session.log[-1]
+    plot = w.plot_dock
+    plot._inspect(SimpleNamespace(inaxes=plot.history_axes, xdata=0, ydata=2))
+    assert "2/2 finite" in plot.readout.text() and "cell 13" in plot.readout.text()
+
+    def jump(dialog):
+        dialog.table.setCurrentCell(2, 0)
+        assert dialog.rows[2][0]["At max source"] == "cell 13"
+        dialog.maximum.click()
+        return dialog.result()
+
+    monkeypatch.setattr(CurveStats, "exec", jump)
+    plot.stats_button.trigger()
+    assert doc.step == 2
+    assert w.session.last_result["id"] == 13
+    assert w.session.last_result["entity"] == "cell"

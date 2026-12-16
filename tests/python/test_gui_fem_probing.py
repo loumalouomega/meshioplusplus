@@ -244,11 +244,14 @@ def test_histories_are_saved_with_the_project(tmp_path):
     s = Session()
     s.open_series(_series(tmp_path), name="bar")
     curve = s.time_history("node", 2, "point:displacement", "y")
+    groups = s.time_histories(
+        "cell", None, "cell:S", "xx", statistics=("min", "mean", "max")
+    )
     path = tmp_path / "proj"
     s.save_project(str(path))
     t = Session()
     t.open_project(str(path))
-    assert t.documents["bar"].histories == [curve]
+    assert t.documents["bar"].histories == [curve, *groups]
 
 
 def test_pinned_profiles_survive_project_and_csv(tmp_path):

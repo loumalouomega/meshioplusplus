@@ -39,6 +39,7 @@ class PlotDock(QDockWidget):
     pause_requested = Signal()
     remove_history_requested = Signal(int)
     time_requested = Signal(float)
+    peak_requested = Signal(int, int)
 
     def __init__(self, parent=None):
         super().__init__("Plot", parent)
@@ -116,6 +117,7 @@ class PlotDock(QDockWidget):
         self.csv_button.clicked.connect(self.export_requested)
         bar.addWidget(self.csv_button)
         self.csv_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.histories = []
         self.history_indices = {}
         self.profile_indices = {}
         self.stats_button = bar.addAction("Statistics", self._statistics)
@@ -173,7 +175,7 @@ class PlotDock(QDockWidget):
                 self.canvas.draw_idle()
                 self.path_changed.emit()
             else:
-                self.time_requested.emit(value)
+                self.peak_requested.emit(*value)
         dialog.deleteLater()
 
     def _save_chart(self):
@@ -290,9 +292,17 @@ class PlotDock(QDockWidget):
                 continue
             distance = abs(y - event.ydata)
             if best is None or distance < best[0]:
+                details = ""
+                if line in self.history_indices:
+                    curve = self.histories[self.history_indices[line]]
+                    if "counts" in curve:
+                        details = f"    {curve['counts'][i]}/{curve['size']} finite"
+                        source = curve["source_ids"][i]
+                        if source is not None:
+                            details += f"    {curve['entity']} {source}"
                 best = (
                     distance,
-                    f"    {line.get_label()}     {axis} = {x:.6g}     value = {y:.6g}",
+                    f"    {line.get_label()}     {axis} = {x:.6g}     value = {y:.6g}{details}",
                 )
         self.readout.setText(best[1] if best else "")
 
@@ -319,6 +329,7 @@ class PlotDock(QDockWidget):
         self._profiles_action.setVisible(bool(probes))
         self._options_action.setVisible(bool(probes))
         histories = [] if doc is None else doc.histories
+        self.histories = list(histories)
         self._transient = bool(doc and doc.series is not None)
         groups = [] if doc is None else doc.pinned_profiles
         labels = [group["label"] for group in groups]
