@@ -206,3 +206,15 @@ def result_table(connectors, displacement_by_step):
             rel = relative_motion(conn, displacement_by_step[step])
             rows.append((conn.name, step, rel["axial"], rel["shear"]))
     return rows
+
+
+def channel_series(connectors, displacement_by_step):
+    """Each connector's axial and shear relative motion over the steps of a
+    run, in step order: ``{connector: {"axial": [...], "shear": [...]}}``."""
+    out = {c.name: {"axial": [], "shear": []} for c in connectors}
+    for c in connectors:
+        for step in displacement_by_step:
+            rel = relative_motion(c, displacement_by_step[step])
+            out[c.name]["axial"].append(rel["axial"])
+            out[c.name]["shear"].append(rel["shear"])
+    return out

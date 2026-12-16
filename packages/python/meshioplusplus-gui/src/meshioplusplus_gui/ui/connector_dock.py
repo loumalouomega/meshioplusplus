@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import connectors
+from .curve_dock import _Plot
 
 
 def parse_connectors(text):
@@ -69,6 +70,17 @@ class ConnectorDock(QDockWidget):
         self.motion_button = QPushButton("Report axial and shear motion from the field")
         self.motion_button.clicked.connect(self.motion)
         layout.addWidget(self.motion_button)
+        self.series = QLineEdit("")
+        self.series.setPlaceholderText(
+            "displacement fields over the run, comma separated"
+        )
+        self.series.setAccessibleName("Series fields")
+        layout.addWidget(self.series)
+        self.series_button = QPushButton("Plot axial and shear motion over the run")
+        self.series_button.clicked.connect(self.plot_series)
+        layout.addWidget(self.series_button)
+        self.plot = _Plot()
+        layout.addWidget(self.plot)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setAccessibleName("Connector report")
@@ -137,3 +149,52 @@ class ConnectorDock(QDockWidget):
             return None
         self.report.setPlainText("\n".join(rows))
         return rows
+
+    def plot_series(self):
+        """Plot each connector's axial (solid) and shear (second colour)
+        motion, as magnitudes, against the step number."""
+        from PySide6.QtGui import QColor
+
+        try:
+            items = parse_connectors(self.text.toPlainText())
+            doc = self.window.session.document()
+            names = [n.strip() for n in self.series.text().split(",") if n.strip()]
+            if len(names) < 2:
+                raise ValueError("name at least two displacement fields")
+            steps = {}
+            for n in names:
+                if n not in doc.mesh.point_data:
+                    raise KeyError(f"the model has no point field {n!r}")
+                steps[n] = doc.mesh.point_data[n]
+            series = connectors.channel_series(items, steps)
+        except (ValueError, KeyError, IndexError) as exc:
+            self.plot.curves = []
+            self.plot.update()
+            self.report.setPlainText(f"Cannot plot: {exc}")
+            return None
+        xs = list(range(len(names)))
+        self.plot.curves = []
+        for k, (name, ch) in enumerate(sorted(series.items())):
+            self.plot.curves.append(
+                (
+                    xs,
+                    [abs(v) for v in ch["axial"]],
+                    QColor.fromHsv(k * 60 % 360, 200, 200),
+                )
+            )
+            self.plot.curves.append(
+                (
+                    xs,
+                    [abs(v) for v in ch["shear"]],
+                    QColor.fromHsv(k * 60 % 360, 90, 160),
+                )
+            )
+        self.plot.update()
+        self.report.setPlainText(
+            "\n".join(
+                f"{n}: axial {', '.join(f'{v:.4g}' for v in ch['axial'])}; "
+                f"shear {', '.join(f'{v:.4g}' for v in ch['shear'])}"
+                for n, ch in sorted(series.items())
+            )
+        )
+        return series

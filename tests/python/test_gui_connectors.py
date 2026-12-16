@@ -121,6 +121,15 @@ def test_connector_dock_draws_through_the_scene():
     dock.text.setPlainText("a spring 0 1 4")
     (row,) = dock.motion()
     assert "axial 0," in row and "shear 0.5" in row and "force 0, 2, 0" in row
+    mesh.point_data["d2"] = np.array([[0, 0, 0], [1.0, 0.5, 0.0]])
+    dock.series.setText("displacement, d2")
+    out = dock.plot_series()
+    assert out["a"]["axial"] == [0.0, 1.0] and len(dock.plot.curves) == 2
+    assert dock.plot.grab().width() > 0
+    dock.series.setText("displacement")
+    assert dock.plot_series() is None and "Cannot plot" in dock.report.toPlainText()
+    dock.series.setText("displacement, missing")
+    assert dock.plot_series() is None and dock.plot.curves == []
     dock.field.setText("nope")
     assert dock.motion() is None and "no point field" in dock.report.toPlainText()
 
