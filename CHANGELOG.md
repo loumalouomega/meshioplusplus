@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Acceptance keeps each check and reports whether every metric's violating fraction is improving, worsening or flat across them (roadmap 21.16).
 - GUI: Window → Shared topology draws the leak edges of the combined shell over the model (roadmap 21.10).
 - GUI: Window → Shared topology lists the leaks of the combined shell, one per group of edges used by a single face (roadmap 21.10).
 - GUI: Window → Shared topology selects the active document's cells on a shared face so the viewport highlights them (roadmap 21.10).

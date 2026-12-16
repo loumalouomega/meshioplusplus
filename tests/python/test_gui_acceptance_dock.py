@@ -55,3 +55,46 @@ def test_dock(qtbot):
     assert dock.table.item(1, 1).text() == "FAIL"
     cells = dock.select_violations()
     assert cells and "Selected" in dock.status.text()
+
+
+def test_trend_over_successive_checks():
+    from meshioplusplus_gui.acceptance import trend
+
+    def rep(**fractions):
+        return [dict(metric=k, fraction=v) for k, v in fractions.items()]
+
+    runs = [
+        ("a", rep(x=0.4, y=0.1, z=0.2)),
+        ("b", rep(x=0.1, y=0.1)),
+        ("c", rep(x=0.0, y=0.3)),
+    ]
+    result = trend(runs)
+    assert sorted(result) == ["x", "y"]
+    assert result["x"]["direction"] == "improving"
+    assert result["x"]["fractions"] == [0.4, 0.1, 0.0]
+    assert result["y"]["direction"] == "worsening"
+    assert trend(runs[:2])["y"]["direction"] == "flat"
+    with pytest.raises(ValueError):
+        trend(runs[:1])
+
+
+def test_dock_trend(qtbot):
+    from meshioplusplus_gui.ui.acceptance_dock import AcceptanceDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_mesh(), "m")
+    dock = AcceptanceDock(win)
+    assert dock.show_trend() is None and "No trend yet" in dock.status.text()
+    metrics = win.session.acceptance_metrics()
+    if "aspect_ratio" not in metrics:
+        pytest.skip("no aspect_ratio metric")
+    dock.add_criterion(Criterion("aspect_ratio", "<=", 1e9))
+    dock.check()
+    assert dock.show_trend() is None
+    dock.check()
+    result = dock.show_trend()
+    assert result["aspect_ratio"]["direction"] == "flat"
+    assert "aspect_ratio: flat" in dock.status.text()

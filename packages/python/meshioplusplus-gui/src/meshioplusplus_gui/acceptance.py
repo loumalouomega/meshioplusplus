@@ -68,3 +68,28 @@ def adapt_loop(mesh, criteria, measure, refine, max_cycles=5):
         last = len(bad)
         mesh = refine(mesh, bad)
     return mesh, history
+
+
+def trend(runs, tolerance=1e-12):
+    """How each metric's violating fraction changed over successive checks.
+
+    ``runs`` is a list of ``(label, report)`` pairs from :func:`check`.
+    Returns ``{metric: dict(fractions=[...], change=last - first,
+    direction="improving"|"worsening"|"flat")}`` for metrics present in every
+    run, so a metric added late is not compared with a run that lacks it."""
+    if len(runs) < 2:
+        raise ValueError("a trend needs at least two checks")
+    common = set.intersection(*({r["metric"] for r in rep} for _, rep in runs))
+    out = {}
+    for metric in sorted(common):
+        fractions = [
+            next(r["fraction"] for r in rep if r["metric"] == metric) for _, rep in runs
+        ]
+        change = fractions[-1] - fractions[0]
+        direction = (
+            "flat"
+            if abs(change) <= tolerance
+            else "improving" if change < 0 else "worsening"
+        )
+        out[metric] = dict(fractions=fractions, change=change, direction=direction)
+    return out

@@ -1674,7 +1674,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.16 Mesh acceptance and adaptation cycles **L** {#gui-mesh-acceptance-and-adaptation-cycles}
 
-- **State today.** `quality.py` — Quality profiles and adaptation helpers exist. Extend inspection across successive meshes without taking over the convergence estimates in §20.7. `acceptance.py` checks criteria and runs a bounded adaptation loop, and Window → Acceptance lists each criterion's pass/fail, violating count and fraction and selects the violating cells; trend across successive meshes and remesh integration remain.
+- **State today.** `quality.py` — Quality profiles and adaptation helpers exist. Extend inspection across successive meshes without taking over the convergence estimates in §20.7. `acceptance.py` checks criteria and runs a bounded adaptation loop, and Window → Acceptance lists each criterion's pass/fail, violating count and fraction and selects the violating cells; each check is kept and a Trend button reports whether every metric's violating fraction is improving, worsening or flat across them; remesh integration remains.
 - **Steps.**
   - **21.16.1** Build a pass matrix by element family, region and metric. Distinguish missing metrics from passing cells and compare several acceptance profiles side by side.
   - **21.16.2** Cluster failed cells by shared faces and classify isolated outliers, thin bands and interface concentrations. Jump between clusters in severity order.

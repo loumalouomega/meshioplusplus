@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..acceptance import Criterion
+from ..acceptance import Criterion, trend
 
 
 class AcceptanceDock(QDockWidget):
@@ -59,6 +59,10 @@ class AcceptanceDock(QDockWidget):
         layout.addWidget(self.table)
         self.check_button = QPushButton("Check mesh")
         self.check_button.clicked.connect(self.check)
+        self.runs = []
+        self.trend_button = QPushButton("Trend over the checks so far")
+        self.trend_button.clicked.connect(self.show_trend)
+        layout.addWidget(self.trend_button)
         self.select_button = QPushButton("Select violating cells")
         self.select_button.clicked.connect(self.select_violations)
         layout.addWidget(self.check_button)
@@ -105,11 +109,28 @@ class AcceptanceDock(QDockWidget):
             self.status.setText(f"Cannot check: {exc}")
             return None
         self._fill()
+        name = self.window.session.active or "mesh"
+        self.runs.append((f"{name} #{len(self.runs) + 1}", self.report))
         failed = sum(not r["passed"] for r in self.report)
         self.status.setText(
             "Mesh accepted" if ok else f"Not accepted: {failed} criterion(s) failed"
         )
         return ok
+
+    def show_trend(self):
+        """Compare the violating fractions of every check made so far."""
+        try:
+            result = trend(self.runs)
+        except ValueError as exc:
+            self.status.setText(f"No trend yet: {exc}")
+            return None
+        self.status.setText(
+            "; ".join(
+                f"{m}: {r['direction']} ({r['fractions'][0]:.3g} -> {r['fractions'][-1]:.3g})"
+                for m, r in result.items()
+            )
+        )
+        return result
 
     def select_violations(self):
         cells = sorted({i for r in self.report if not r["passed"] for i in r["cells"]})
