@@ -7,7 +7,7 @@ import os
 from .presentation_tracks import pending_frames, record_frame
 
 #: Display properties a track can drive: camera zoom factor and orbit angles.
-PROPERTIES = ("zoom", "azimuth", "elevation")
+PROPERTIES = ("zoom", "azimuth", "elevation", "roll")
 #: Plan settings that are not tracks: ``callouts`` is a list of
 #: ``(start, end, text)`` drawn while ``start <= time <= end``.
 EXTRAS = ("time", "callouts")
@@ -52,6 +52,7 @@ def render_plan(session, plan, folder, size=(640, 480), on_frame=None):
             camera.Azimuth(float(s.get("azimuth", 0.0)))
             camera.Elevation(float(s.get("elevation", 0.0)))
             camera.OrthogonalizeViewUp()
+            camera.Roll(float(s.get("roll", 0.0)))
             zoom = float(s.get("zoom", 1.0))
             if zoom <= 0:
                 raise ValueError(f"zoom must be positive (frame {entry['frame']})")

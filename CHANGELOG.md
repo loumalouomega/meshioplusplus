@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: presentation plan tracks can animate camera `roll` (roadmap 21.34).
 - GUI: the presentation plan dock draws timed text callouts (`start end text` lines) on rendered frames (roadmap 21.34).
 - **[Desktop unmatched midsurfaces](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation can extract a midsurface from faces whose nodes and connectivity differ, pairing each top node with the closest bottom node.
 - **[Desktop fibre directions](doc/gui.md#remaining-workflow-building-blocks).** Window → Laminate assigns a material direction to every surface cell: a reference vector projected into each cell's plane and rotated by a fibre angle, stored as the undoable cell data `fibre_direction` (`session.assign_fibre_directions`).

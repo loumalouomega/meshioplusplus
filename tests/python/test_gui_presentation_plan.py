@@ -179,3 +179,11 @@ def test_render_plan_draws_callouts(tmp_path):
     assert len(out) == len(plan)
     plain = pt.plan_frames(tracks, px.output_times(0, 1, 2))
     assert [p["key"] for p in plan] != [p["key"] for p in plain]
+
+
+def test_render_plan_rolls_camera(tmp_path):
+    from meshioplusplus_gui import presentation_render as pr
+
+    tracks = px.parse_tracks("roll\n0 0\n1 45")
+    plan = pt.plan_frames(tracks, px.output_times(0, 1, 2))
+    assert len(pr.render_plan(_session(), plan, str(tmp_path), (48, 32))) == len(plan)
