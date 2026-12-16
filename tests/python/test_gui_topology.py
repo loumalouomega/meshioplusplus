@@ -284,3 +284,32 @@ def test_leak_path_leaves_the_model():
     assert len(rep["path"]) == 3
     end = np.asarray(rep["path"][2])
     assert (end < -0.0).any() or (end > 1.0).any()
+
+
+def test_cavity_preview_keeps_innermost_shell(qtbot):
+    from meshioplusplus_gui import shared_topology as st
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    outer = _box_faces(0.0)
+    inner = mio.Mesh(outer.points * 0.2 + 0.4, outer.cells)
+    s = Session()
+    s.add(outer, "outer")
+    s.add(inner, "inner")
+    res = s.preview_cavities([[0.5, 0.5, 0.5], [0.1, 0.1, 0.1], [5.0, 5.0, 5.0]])
+    assert res["shells"] == 2
+    assert len(res["enclosing"][0]) == 2 and len(res["enclosing"][1]) == 1
+    assert res["enclosing"][2] == [] and res["kept"][2] is None
+    # The seed in the hole keeps the inner shell; the other the outer one.
+    assert res["kept"][0] != res["kept"][1]
+    assert res["edges"] and max(max(e) for e in res["edges"]) < len(res["points"])
+    labels = st.shell_components([(0, 1, 2), (2, 3, 4), (7, 8, 9)])
+    assert labels.tolist() == [0, 0, 1]
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    dock = TopologyDock(win)
+    assert dock.preview_cavities() is None and "at least one" in dock.status.text()
+    dock.seeds.setPlainText("0.5 0.5 0.5\n0.1 0.1 0.1")
+    out = dock.preview_cavities()
+    assert out["kept"][0] is not None and "2 of 2 seed(s)" in dock.status.text()

@@ -226,3 +226,50 @@ def leak_path(points, seed, centre, margin=0.1):
             ends = min(ends, max(limit / d[k], 0.0))
     extra = (0.0 if np.isinf(ends) else ends) + reach * margin
     return np.array([seed, centre, centre + d * extra])
+
+
+def shell_components(triangles):
+    """Label each triangle with the connected shell it belongs to.
+
+    Triangles that share a node are in the same shell, so two bodies that
+    only touch at a point count as one. Returns an ``int`` array of labels
+    numbered from zero in order of first appearance."""
+    tri = np.asarray(triangles, int).reshape(-1, 3)
+    parent = {}
+
+    def find(a):
+        parent.setdefault(a, a)
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for t in tri:
+        r0 = find(int(t[0]))
+        for n in t[1:]:
+            parent[find(int(n))] = r0
+    names, labels = {}, []
+    for t in tri:
+        labels.append(names.setdefault(find(int(t[0])), len(names)))
+    return np.array(labels, int)
+
+
+def cavity_shells(points, triangles, seeds):
+    """The shells that enclose each seed, from the outermost to the innermost.
+
+    Returns one list per seed of ``(label, volume_proxy)`` pairs sorted by the
+    shell's bounding-box volume, largest first. A seed in a hole of a larger
+    shell sees both: the cavity it keeps is bounded by the last one."""
+    p = np.asarray(points, float)
+    tri = np.asarray(triangles, int).reshape(-1, 3)
+    labels = shell_components(tri)
+    out = []
+    for x in seeds:
+        found = []
+        for k in range(labels.max() + 1 if len(labels) else 0):
+            sub = tri[labels == k]
+            if point_in_shell(p, sub, np.asarray(x, float)):
+                box = p[np.unique(sub)]
+                found.append((k, float(np.prod(np.ptp(box, axis=0) + 1e-12))))
+        out.append(sorted(found, key=lambda e: -e[1]))
+    return out

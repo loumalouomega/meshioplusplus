@@ -3076,6 +3076,56 @@ class Session:
             inside=inside, watertight=not leaks, leaks=len(leaks), suspect=suspect
         )
 
+    def preview_cavities(self, seeds, documents=None, tolerance: float = 1e-9) -> dict:
+        """The cavity each seed would keep: the innermost closed shell that
+        encloses it.
+
+        Returns ``shells`` (shell count), ``kept`` (per seed the label of its
+        innermost shell, ``None`` outside everything), ``enclosing`` (every
+        shell around it) and ``edges``/``points`` to draw the kept shells."""
+        from . import shared_topology as st
+
+        names = sorted(documents or self.documents)
+        parts = {n: np.asarray(self.documents[n].mesh.points, float) for n in names}
+        points, maps = st.merge_nodes(parts, tolerance)
+        rows = []
+        for n in names:
+            for block in self.documents[n].mesh.cells:
+                if block.dim == 2:
+                    rows.extend(
+                        tuple(int(i) for i in maps[n][[int(j) for j in r]])
+                        for r in np.asarray(block.data)
+                    )
+        pts3 = np.zeros((len(points), 3))
+        pts3[:, : np.asarray(points).shape[1]] = points
+        tris = np.asarray(st.triangulate(rows), int).reshape(-1, 3)
+        if not len(tris):
+            return dict(
+                shells=0,
+                kept=[None] * len(seeds),
+                enclosing=[[]] * len(seeds),
+                points=[],
+                edges=[],
+            )
+        labels = st.shell_components(tris)
+        found = st.cavity_shells(pts3, tris, seeds)
+        kept = [f[-1][0] if f else None for f in found]
+        keep = sorted({k for k in kept if k is not None})
+        edges = set()
+        for k in keep:
+            for a, b, c in tris[labels == k]:
+                for u, v in ((a, b), (b, c), (c, a)):
+                    edges.add((min(int(u), int(v)), max(int(u), int(v))))
+        used = sorted({i for e in edges for i in e})
+        index = {n: k for k, n in enumerate(used)}
+        return dict(
+            shells=int(labels.max()) + 1,
+            kept=kept,
+            enclosing=[[e[0] for e in f] for f in found],
+            points=pts3[used].tolist(),
+            edges=[[index[a], index[b]] for a, b in sorted(edges)],
+        )
+
     def remesh_surface(self, num_clusters: int, document: Optional[str] = None) -> dict:
         """Remesh the document's surface to about ``num_clusters`` vertices
         (ACVD clustering) as one undoable edit; returns the cell counts."""

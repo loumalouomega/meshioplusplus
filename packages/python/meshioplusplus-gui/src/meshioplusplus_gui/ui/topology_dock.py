@@ -58,6 +58,9 @@ class TopologyDock(QDockWidget):
         self.seed_button = QPushButton("Classify the seeds")
         self.seed_button.clicked.connect(self.classify)
         layout.addWidget(self.seed_button)
+        self.cavity_button = QPushButton("Preview the kept cavities")
+        self.cavity_button.clicked.connect(self.preview_cavities)
+        layout.addWidget(self.cavity_button)
         self.axis = QComboBox()
         self.axis.addItems(("x", "y", "z"))
         self.axis.setAccessibleName("Flow direction")
@@ -200,6 +203,38 @@ class TopologyDock(QDockWidget):
                 + f". Nearest opening to seed 1: leak {found[0]['leak'] + 1} at "
                 + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g}); the path to the "
                 + "outside is drawn"
+            )
+        return res
+
+    def preview_cavities(self):
+        """Outline the shell around each seed in green in the viewport."""
+        seeds = []
+        for line in self.seeds.toPlainText().splitlines():
+            if line.strip():
+                try:
+                    seeds.append([float(w) for w in line.replace(",", " ").split()])
+                except ValueError:
+                    self.status.setText(f"Cannot read the seed '{line}'")
+                    return None
+                if len(seeds[-1]) != 3:
+                    self.status.setText("Each seed needs three numbers")
+                    return None
+        if not seeds:
+            self.status.setText("Type at least one seed point")
+            return None
+        res = self.window.session.preview_cavities(
+            seeds, tolerance=self.tolerance.value()
+        )
+        kept = sum(k is not None for k in res["kept"])
+        self.status.setText(
+            f"{kept} of {len(seeds)} seed(s) lie inside a closed shell; "
+            + f"{len(set(k for k in res['kept'] if k is not None))} of "
+            + f"{res['shells']} shell(s) kept"
+        )
+        scene = getattr(self.window, "scene", None)
+        if scene is not None and res["edges"]:
+            scene.show_overlay_lines(
+                np.asarray(res["points"], float), res["edges"], color=(0.2, 0.8, 0.3)
             )
         return res
 
