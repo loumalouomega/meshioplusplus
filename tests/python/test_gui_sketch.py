@@ -185,3 +185,23 @@ def test_tangent_line_touches_the_arc():
     for bad in ("tangent 0 1 2 3", "tangent 0 1 2 3 4 5"):
         with pytest.raises(ValueError):
             ss.build("0 0\n1 0\n2 0\n3 0\n4 0", bad)
+
+
+def test_sketch_point_from_a_click(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.sketch_dock import SketchDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.scene = SimpleNamespace(last_pick_position=None)
+    dock = SketchDock(win)
+    assert dock.append_picked() is None and "Click a point" in dock.status.text()
+    win.scene.last_pick_position = (2.0, 3.0, 0.0)
+    n = len(dock.points.toPlainText().splitlines())
+    xy = dock.append_picked()
+    assert len(dock.points.toPlainText().splitlines()) == n + 1
+    assert sorted(abs(c) for c in xy) == pytest.approx([2.0, 3.0])
+    dock.normal.setText("0 0 0")
+    assert dock.append_picked() is None and "Cannot use" in dock.status.text()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -53,10 +54,13 @@ class SketchDock(QDockWidget):
         self.create_button.clicked.connect(self.create)
         self.preview_button = QPushButton("Preview in viewport")
         self.preview_button.clicked.connect(self.preview)
+        self.pick_button = QPushButton("Add the last picked point")
+        self.pick_button.clicked.connect(self.append_picked)
         self.clear_button = QPushButton("Clear preview")
         self.clear_button.clicked.connect(self.clear_preview)
         layout.addWidget(self.solve_button)
         layout.addWidget(self.preview_button)
+        layout.addWidget(self.pick_button)
         layout.addWidget(self.clear_button)
         layout.addWidget(self.create_button)
         self.status = QLabel()
@@ -95,10 +99,36 @@ class SketchDock(QDockWidget):
         self.status.setText(text)
         return report
 
-    def _geometry(self):
+    def _plane(self):
         n = [float(p) for p in self.normal.text().replace(",", " ").split()]
+        if len(n) != 3 or not sum(c * c for c in n) > 0:
+            raise ValueError("the plane normal needs three numbers, not all zero")
         u = [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0]
-        plane = Plane([0, 0, 0], u, n)
+        return Plane([0, 0, 0], u, n)
+
+    def append_picked(self):
+        """Add the last click in the viewport as a sketch point, projected
+        onto the sketch plane."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click a point on the model first")
+            return None
+        try:
+            plane = self._plane()
+        except ValueError as exc:
+            self.status.setText(f"Cannot use the plane: {exc}")
+            return None
+        d = np.asarray(pos, float) - plane.origin
+        xy = (float(d @ plane.u), float(d @ plane.v))
+        text = self.points.toPlainText().rstrip("\n")
+        row = f"{xy[0]:.9g} {xy[1]:.9g}"
+        self.points.setPlainText(f"{text}\n{row}" if text else row)
+        self.status.setText(f"Added sketch point {row}")
+        return xy
+
+    def _geometry(self):
+        plane = self._plane()
         arcs = sketch_script.parse_arcs(
             self.arcs.toPlainText(), len(self.sketch.points)
         )
