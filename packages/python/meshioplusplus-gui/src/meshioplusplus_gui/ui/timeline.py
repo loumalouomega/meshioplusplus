@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import themed_icon
+from .parameter_help import InfoButton
 
 
 class TimeBar(QToolBar):
@@ -81,6 +82,12 @@ class TimeBar(QToolBar):
         self.mode.addItems(["Loop", "Once", "Ping-pong"])
         self.mode.setAccessibleName("Playback mode")
         self.addWidget(self.mode)
+        self.mode_info = InfoButton(
+            self.mode,
+            "Playback mode",
+            "Loop repeats the selected range. Once stops at the end. Ping-pong reverses direction at each end. From and To are inclusive step numbers.",
+        )
+        self.addWidget(self.mode_info)
         self.reverse = self._button("reverse", "Play backwards")
         self.reverse.setCheckable(True)
         self.reverse.toggled.connect(self._set_direction)
@@ -115,6 +122,7 @@ class TimeBar(QToolBar):
 
     def set_theme(self, theme):
         self.theme = theme
+        self.mode_info.setIcon(themed_icon("info", theme))
         for key, button in self._buttons.items():
             button.setIcon(themed_icon(key, theme))
         self._play_icon()

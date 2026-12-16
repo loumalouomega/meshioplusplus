@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..probe import curve_statistics
+from .appearance import themed_icon
 
 
 class CurveStats(QDialog):
@@ -110,8 +111,11 @@ class CurveStats(QDialog):
         bar = QHBoxLayout()
         layout.addLayout(bar)
         self.minimum = QPushButton("Go to minimum")
+        self.minimum.setIcon(themed_icon("down", plot.theme))
         self.maximum = QPushButton("Go to maximum")
+        self.maximum.setIcon(themed_icon("up", plot.theme))
         self.remove = QPushButton("Remove history")
+        self.remove.setIcon(themed_icon("close", plot.theme))
         for button, action in (
             (self.minimum, "At min"),
             (self.maximum, "At max"),
@@ -121,6 +125,7 @@ class CurveStats(QDialog):
             bar.addWidget(button)
         bar.addStretch()
         copy = QPushButton("Copy table")
+        copy.setIcon(themed_icon("copy", plot.theme))
         copy.clicked.connect(self.copy_table)
         bar.addWidget(copy)
         close = QPushButton("Close")

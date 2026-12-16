@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
-    QFormLayout,
     QLabel,
     QPushButton,
     QTableWidget,
@@ -15,6 +14,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .parameter_help import action_icon, group, parameter
 
 
 class AssemblyDock(QDockWidget):
@@ -25,18 +26,27 @@ class AssemblyDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Placement", "axes")
         self.part = QComboBox()
         self.part.setAccessibleName("Part")
-        form.addRow("Part", self.part)
+        parameter(
+            form,
+            "Part",
+            self.part,
+            "Choose the open document to move. The other documents keep their positions.",
+        )
         self.shift = []
         for axis in "XYZ":
             w = QDoubleSpinBox()
             w.setRange(-1e9, 1e9)
             w.setDecimals(6)
             w.setAccessibleName(f"Move {axis}")
-            form.addRow(f"Move {axis}", w)
+            parameter(
+                form,
+                f"Move {axis}",
+                w,
+                f"Translation along {axis} in model units. Use a negative value to move in the opposite direction.",
+            )
             self.shift.append(w)
         self.axis = QComboBox()
         for label, vec in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
@@ -45,18 +55,35 @@ class AssemblyDock(QDockWidget):
         self.angle = QDoubleSpinBox()
         self.angle.setRange(-360, 360)
         self.angle.setAccessibleName("Rotation angle")
-        form.addRow("Rotate about", self.axis)
-        form.addRow("Angle (deg)", self.angle)
+        parameter(
+            form,
+            "Rotate about",
+            self.axis,
+            "Select the axis for rotation of the chosen part.",
+        )
+        parameter(
+            form,
+            "Angle (deg)",
+            self.angle,
+            "Rotation in degrees. Leave zero for a translation only.",
+        )
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setDecimals(6)
         self.tolerance.setRange(0, 1e9)
         self.tolerance.setAccessibleName("Interference tolerance")
-        form.addRow("Tolerance", self.tolerance)
         self.place_button = QPushButton("Place part")
+        action_icon(self.place_button, "axes")
         self.place_button.clicked.connect(self.place)
         self.check_button = QPushButton("Check interference")
         self.check_button.clicked.connect(self.check)
         layout.addWidget(self.place_button)
+        form = group(layout, "Interference", "compare")
+        parameter(
+            form,
+            "Tolerance",
+            self.tolerance,
+            "Set the clearance used when comparing the bounds of two parts. Check reported pairs before assuming contact.",
+        )
         layout.addWidget(self.check_button)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(("Part", "Part", "Overlap"))

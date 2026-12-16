@@ -227,12 +227,14 @@ def test_window_component_deform_and_markers(qtbot):
     win.session.add(_cantilever(), "bar")
     qtbot.waitUntil(lambda: win.doc_list.count() == 1)
     assert win.commands["deform"].isEnabled()
+    assert win.component_box.isHidden() and win.scale_box.isHidden()
     assert not win.commands["extrema"].isEnabled()  # nothing coloured yet
 
     win.field_box.setCurrentText("cell:S")
     view = win.session.document().view
     assert view.component == "von_mises"
     assert win.component_box.currentText() == "von Mises"
+    assert not win.component_box.isHidden()
     index = win.component_box.findData("principal_max")
     win.component_box.setCurrentIndex(index)
     assert view.component == "principal_max"
@@ -241,6 +243,7 @@ def test_window_component_deform_and_markers(qtbot):
     win.commands["deform"].trigger()
     qtbot.waitUntil(lambda: view.warp_field == "displacement")
     assert win.deform_box.currentData() == "displacement"
+    assert not win.scale_box.isHidden() and not win.ghost_box.isHidden()
     assert win.scale_box.value() == pytest.approx(view.warp_scale)
     assert win.ghost_box.isEnabled() and win.ghost_box.isChecked()
     win.true_scale.click()
@@ -255,6 +258,7 @@ def test_window_component_deform_and_markers(qtbot):
 
     win.deform_box.setCurrentIndex(0)  # (undeformed)
     assert view.warp_field is None
+    assert win.scale_box.isHidden() and win.ghost_box.isHidden()
     win.close()
 
 

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,6 +35,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..session import Session, call_text
+from .parameter_help import action_icon, group, parameter
+from .tool_panels import section
 
 #: How a set is built, with the query keys it takes.
 KINDS = {
@@ -77,7 +80,7 @@ class SelectionSetsDock(QDockWidget):
         body = QWidget(self)
         root = QVBoxLayout(body)
 
-        form = QFormLayout()
+        form = group(root, "New selection set", "selection")
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("name of the new set")
         self.target_box = QComboBox()
@@ -93,38 +96,82 @@ class SelectionSetsDock(QDockWidget):
         self.query_edit.setToolTip("The query's keys, as a Python dict")
         self.kind_help = QLabel()
         self.kind_help.setWordWrap(True)
-        form.addRow("Name", self.name_edit)
-        form.addRow("Selects", self.target_box)
-        form.addRow("From", self.kind_box)
+        parameter(
+            form,
+            "Name",
+            self.name_edit,
+            "Give the set a name to reuse later in queries and region assignments.",
+        )
+        parameter(
+            form,
+            "Selects",
+            self.target_box,
+            "Choose elements for a mesh region or nodes for a point selection.",
+        )
+        parameter(
+            form,
+            "From",
+            self.kind_box,
+            "Choose the rule that determines which entities belong to the set.",
+        )
         form.addRow("", self.kind_help)
-        form.addRow("Query", self.query_edit)
+        parameter(
+            form,
+            "Query",
+            self.query_edit,
+            "Edit the suggested Python dictionary. Fill from view restores example keys and values for the active model.",
+        )
+        filters = section(root, "Limit viewport picks")
+        form = QFormLayout()
+        filters.addLayout(form)
         self.type_filter = QLineEdit()
         self.type_filter.setAccessibleName("Pick only cell types")
         self.type_filter.setPlaceholderText("e.g. triangle, quad (empty = all)")
-        form.addRow("Pick only", self.type_filter)
+        parameter(
+            form,
+            "Pick only",
+            self.type_filter,
+            "List cell types separated by commas. Leave blank for all types.",
+        )
         self.region_filter = QLineEdit()
         self.region_filter.setAccessibleName("Pick only in regions")
         self.region_filter.setPlaceholderText(
             "region names, comma-separated (empty = all)"
         )
-        form.addRow("Only in regions", self.region_filter)
+        parameter(
+            form,
+            "Only in regions",
+            self.region_filter,
+            "Restrict picking to the named regions. Separate multiple names with commas.",
+        )
         self.entity_filter = QLineEdit()
         self.entity_filter.setAccessibleName("Pick only on CAD entities")
         self.entity_filter.setPlaceholderText("e.g. face 3, edge 1 (empty = all)")
-        form.addRow("Pick only on CAD", self.entity_filter)
+        parameter(
+            form,
+            "Pick only on CAD",
+            self.entity_filter,
+            "Enter face or edge identifiers such as face 3, edge 1.",
+        )
         self.block_filter = QLineEdit()
         self.block_filter.setAccessibleName("Pick only in blocks")
         self.block_filter.setPlaceholderText("block numbers from 0, e.g. 0, 2")
-        form.addRow("Only in blocks", self.block_filter)
-        root.addLayout(form)
+        parameter(
+            form,
+            "Only in blocks",
+            self.block_filter,
+            "List zero-based block numbers. The first mesh block is 0.",
+        )
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
+        action_icon(self.suggest_btn, "frame")
         self.suggest_btn.setToolTip(
             "Fill the query from the active document (its bounds, first field, "
             "last queried cell)"
         )
         self.suggest_btn.clicked.connect(lambda: self.suggest_query())
         self.create_btn = QPushButton("Create")
+        action_icon(self.create_btn, "selection", primary=True)
         self.create_btn.clicked.connect(self.create_from_form)
         create_row.addWidget(self.suggest_btn)
         create_row.addStretch()
@@ -142,26 +189,33 @@ class SelectionSetsDock(QDockWidget):
         self.table.itemSelectionChanged.connect(self.highlight_selected)
         root.addWidget(self.table, 1)
 
+        combine = section(root, "Combine saved sets")
         combine_row = QHBoxLayout()
         self.op_box = QComboBox()
         self.op_box.addItems(OPERATIONS)
         self.other_box = QComboBox()
+        self.op_box.currentTextChanged.connect(
+            lambda op: self.other_box.setVisible(op != "invert")
+        )
         self.other_box.setToolTip("Second set (unused by invert)")
         self.combine_btn = QPushButton("Combine")
+        action_icon(self.combine_btn, "layers")
         self.combine_btn.setToolTip("Selected set <op> second set, as a new set")
         self.combine_btn.clicked.connect(self.combine_selected)
         combine_row.addWidget(self.op_box)
         combine_row.addWidget(self.other_box, 1)
         combine_row.addWidget(self.combine_btn)
-        root.addLayout(combine_row)
+        combine.addLayout(combine_row)
 
         action_row = QHBoxLayout()
         self.promote_btn = QPushButton("Make region")
+        action_icon(self.promote_btn, "volume")
         self.promote_btn.setToolTip(
             "Write the selected element set into the mesh as a region (undoable)"
         )
         self.promote_btn.clicked.connect(self.promote_selected)
         self.delete_btn = QPushButton("Delete")
+        action_icon(self.delete_btn, "close")
         self.delete_btn.clicked.connect(self.delete_selected)
         action_row.addStretch()
         action_row.addWidget(self.promote_btn)
@@ -171,7 +225,7 @@ class SelectionSetsDock(QDockWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
-        work = QHBoxLayout()
+        work = QGridLayout()
         self.work_buttons = {}
         for key, label in (
             ("grow", "Grow"),
@@ -184,7 +238,11 @@ class SelectionSetsDock(QDockWidget):
             button = QPushButton(label)
             button.setToolTip("Working selection: " + label.lower())
             button.clicked.connect(lambda checked=False, k=key: self.work(k))
-            work.addWidget(button)
+            index = len(self.work_buttons)
+            action_icon(
+                button, ("expand", "shrink", "flip", "undo", "redo", "save")[index]
+            )
+            work.addWidget(button, index // 3, index % 3)
             self.work_buttons[key] = button
         root.addLayout(work)
         self.setWidget(body)

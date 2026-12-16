@@ -6,7 +6,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
-    QFormLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import blocking
+from .parameter_help import action_icon, group, parameter
 
 
 class BlockingDock(QDockWidget):
@@ -33,6 +33,7 @@ class BlockingDock(QDockWidget):
         self.table.setAccessibleName("Blocks")
         layout.addWidget(self.table)
         self.add_button = QPushButton("Add block")
+        action_icon(self.add_button, "volume")
         self.add_button.clicked.connect(lambda: self.add_block())
         layout.addWidget(self.add_button)
         layout.addWidget(
@@ -45,11 +46,11 @@ class BlockingDock(QDockWidget):
         self.check_button = QPushButton("Check links")
         self.check_button.clicked.connect(self.check)
         self.fix_button = QPushButton("Propagate larger divisions")
+        action_icon(self.fix_button, "link")
         self.fix_button.clicked.connect(self.propagate)
         layout.addWidget(self.check_button)
         layout.addWidget(self.fix_button)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, "Sweep layers", "layers")
         self.length = QDoubleSpinBox()
         self.length.setRange(1e-9, 1e9)
         self.length.setValue(10.0)
@@ -66,8 +67,18 @@ class BlockingDock(QDockWidget):
             ("Growth ratio", self.ratio),
         ):
             w.setAccessibleName(label)
-            form.addRow(label, w)
+            parameter(
+                form,
+                label,
+                w,
+                (
+                    "Distance to fill with layers along the sweep direction."
+                    if w is self.length
+                    else None
+                ),
+            )
         self.sweep_button = QPushButton("Plan sweep layers")
+        action_icon(self.sweep_button, "layers")
         self.sweep_button.clicked.connect(self.sweep)
         layout.addWidget(self.sweep_button)
         self.status = QLabel()

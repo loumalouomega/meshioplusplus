@@ -28,6 +28,7 @@ from ..runner import (
     scan_completed_frames,
 )
 from ..session import Session
+from .parameter_help import InfoButton, action_icon
 
 
 class RunMonitorDock(QDockWidget):
@@ -52,10 +53,13 @@ class RunMonitorDock(QDockWidget):
 
         bar = QHBoxLayout()
         self.refresh_btn = QPushButton("Refresh")
+        action_icon(self.refresh_btn, "reset")
         self.refresh_btn.clicked.connect(self.refresh)
         self.cancel_btn = QPushButton("Cancel Run")
+        action_icon(self.cancel_btn, "close")
         self.cancel_btn.clicked.connect(self.cancel_selected)
         self.load_frames_btn = QPushButton("Load Frames")
+        action_icon(self.load_frames_btn, "series", primary=True)
         self.load_frames_btn.clicked.connect(self.load_completed_frames)
         bar.addWidget(self.refresh_btn)
         bar.addWidget(self.cancel_btn)
@@ -63,6 +67,13 @@ class RunMonitorDock(QDockWidget):
         self.auto_retry = QCheckBox("Retry failed runs automatically (3 attempts)")
         self.auto_retry.setAccessibleName("Automatic retry")
         bar.addWidget(self.auto_retry)
+        bar.addWidget(
+            InfoButton(
+                self.auto_retry,
+                "Automatic retry",
+                "Enable this to retry failed solver runs automatically. Each retry can consume additional compute time and licence seats.",
+            )
+        )
         bar.addStretch(1)
         root.addLayout(bar)
 
@@ -95,6 +106,9 @@ class RunMonitorDock(QDockWidget):
         details.addTab(self.stdout_view, "stdout")
         details.addTab(self.stderr_view, "stderr")
         details.addTab(self.conv_table, "Convergence")
+        for table in (self.runs_table, self.conv_table):
+            table.setAlternatingRowColors(True)
+            table.setShowGrid(False)
         root.addWidget(details, 2)
 
         self._timer = QTimer(self)

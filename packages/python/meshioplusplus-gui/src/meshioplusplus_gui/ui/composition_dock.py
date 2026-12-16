@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..plot_composition import Composition, Panel, grid_layout
+from .parameter_help import action_icon, parameter
 
 
 class CompositionDock(QDockWidget):
@@ -38,11 +39,22 @@ class CompositionDock(QDockWidget):
         self.columns.setRange(1, 6)
         self.columns.setValue(2)
         self.columns.setAccessibleName("Grid columns")
-        form.addRow("Cursor (time)", self.cursor)
-        form.addRow("Grid columns", self.columns)
+        parameter(
+            form,
+            "Cursor (time)",
+            self.cursor,
+            "Simulation time at which to read all linked histories.",
+        )
+        parameter(
+            form,
+            "Grid columns",
+            self.columns,
+            "Number of charts to place side by side before starting another row.",
+        )
         self.build_button = QPushButton("Build panels from histories")
         self.build_button.clicked.connect(self.build)
         self.read_button = QPushButton("Read at cursor")
+        action_icon(self.read_button, "query")
         self.read_button.clicked.connect(self.read)
         layout.addWidget(self.build_button)
         layout.addWidget(self.read_button)

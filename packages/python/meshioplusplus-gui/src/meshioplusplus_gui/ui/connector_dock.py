@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from .. import connectors
 from .curve_dock import _Plot
+from .parameter_help import action_icon, group, parameter
 from .tool_panels import section
 
 
@@ -58,12 +59,18 @@ class ConnectorDock(QDockWidget):
         self.solver = QComboBox()
         self.solver.addItems(["calculix", "abaqus"])
         self.solver.setAccessibleName("Solver")
-        layout.addWidget(QLabel("Solver for the cards"))
-        layout.addWidget(self.solver)
+        form = group(layout, "Solver output", "export")
+        parameter(
+            form,
+            "Solver",
+            self.solver,
+            "Choose the solver syntax for the connector definitions below. Review the cards before adding them to a deck.",
+        )
         self.button = QPushButton("Check and show the solver cards")
         self.button.clicked.connect(self.check)
         layout.addWidget(self.button)
         self.draw_button = QPushButton("Draw the connectors on the active model")
+        action_icon(self.draw_button, "frame")
         self.draw_button.clicked.connect(self.draw)
         layout.addWidget(self.draw_button)
         options0 = section(layout, "Motion and time histories")
@@ -82,6 +89,7 @@ class ConnectorDock(QDockWidget):
         options0.addWidget(QLabel("Fields over an opened run (one per time)"))
         options0.addWidget(self.series)
         self.series_button = QPushButton("Plot axial and shear motion over the run")
+        action_icon(self.series_button, "history")
         self.series_button.clicked.connect(self.plot_series)
         options0.addWidget(self.series_button)
         self.plot = _Plot()

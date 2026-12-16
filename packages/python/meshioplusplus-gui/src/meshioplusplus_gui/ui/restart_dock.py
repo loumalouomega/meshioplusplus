@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import restart_check
+from .parameter_help import group, parameter
 
 HINT = '{"label": "run", "solver_version": "1.0", "model_checksum": "...", "controls": {"dt": 0.1}}'
 
@@ -27,19 +28,30 @@ class RestartDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
+        form = group(layout, "Compare run settings", "compare")
         for attr, title in (
             ("parent", "Parent run (JSON)"),
             ("current", "Current setup (JSON)"),
         ):
-            layout.addWidget(QLabel(f"{title}: {HINT}"))
             box = QPlainTextEdit()
             box.setAccessibleName(title)
             setattr(self, attr, box)
-            layout.addWidget(box)
-        layout.addWidget(QLabel("Checkpoint files, one per line"))
+            box.setPlaceholderText(HINT)
+            parameter(
+                form,
+                title,
+                box,
+                f"Enter the solver version, model checksum and controls for this run. Example {HINT}",
+            )
         self.files = QPlainTextEdit()
         self.files.setAccessibleName("Checkpoint files")
-        layout.addWidget(self.files)
+        self.files.setPlaceholderText("One file per line")
+        parameter(
+            form,
+            "Checkpoints",
+            self.files,
+            "List available checkpoint files from the parent run, one per line.",
+        )
         self.check_button = QPushButton("Check restart")
         self.check_button.clicked.connect(self.check)
         layout.addWidget(self.check_button)

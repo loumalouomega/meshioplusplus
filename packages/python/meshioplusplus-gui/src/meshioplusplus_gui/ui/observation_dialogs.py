@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..observations import compare_histories, export_errors, read_table
+from .appearance import themed_icon
+from .parameter_help import InfoButton
 
 
 class ImportHistory(QDialog):
@@ -192,6 +194,14 @@ class CompareHistories(QDialog):
             ("Reference", self.reference),
         ):
             selectors.addWidget(QLabel(title))
+            explanation = (
+                "The simulated curve is interpolated at the reference times. Missing intervals are skipped."
+                if box is self.prediction
+                else "Use the measured curve here. Its times set the comparison points and its values are subtracted from the prediction."
+            )
+            info = InfoButton(box, title, explanation)
+            info.setIcon(themed_icon("info", plot.theme))
+            selectors.addWidget(info)
             selectors.addWidget(box, 1)
             box.addItems(
                 [f"{i + 1} · {c['label']}" for i, c in enumerate(plot.histories)]
@@ -221,9 +231,11 @@ class CompareHistories(QDialog):
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
         self.jump = QPushButton("Go to largest error")
+        self.jump.setIcon(themed_icon("query", plot.theme))
         self.jump.clicked.connect(self._jump)
         buttons.addWidget(self.jump)
         self.export = QPushButton("Export errors…")
+        self.export.setIcon(themed_icon("export", plot.theme))
         self.export.clicked.connect(self._export)
         buttons.addWidget(self.export)
         buttons.addStretch()

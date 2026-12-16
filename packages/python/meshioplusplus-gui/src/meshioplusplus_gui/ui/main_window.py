@@ -595,6 +595,8 @@ class MainWindow(QMainWindow):
 
     # -- widgets --------------------------------------------------------------
     def _build_panel(self):
+        from .parameter_help import group, parameter
+
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.doc_list = QListWidget()
@@ -607,10 +609,7 @@ class MainWindow(QMainWindow):
         self.summary.setTextFormat(Qt.PlainText)
         self.summary.setObjectName("summary")
         layout.addWidget(self.summary)
-        title = QLabel("DISPLAY")
-        title.setObjectName("section")
-        layout.addWidget(title)
-        form = QFormLayout()
+        form = self.display_form = group(layout, "Display", "swatch")
         self.field_box = QComboBox()
         self.field_box.currentTextChanged.connect(
             lambda text: self._set_view(
@@ -668,18 +667,31 @@ class MainWindow(QMainWindow):
             "Mark where the coloured value is smallest and largest"
         )
         self.extrema_box.toggled.connect(lambda on: self._set_view(show_extrema=on))
+        parameter(
+            form,
+            "Colour by",
+            self.field_box,
+            "Choose a point or cell field, a part grouping or a solid colour.",
+        )
+        parameter(form, "Component", self.component_box)
+        parameter(
+            form,
+            "Colour map",
+            self.cmap_box,
+            "Change how values map to colours without changing the underlying results.",
+        )
+        parameter(
+            form, "Draw", self.kind_box, "Show the volume mesh or its outer surface."
+        )
+        self.edges_box.setText("Edges")
         marks = QHBoxLayout()
-        marks.addWidget(self.ghost_box)
+        marks.addWidget(self.edges_box)
         marks.addWidget(self.extrema_box)
-        form.addRow("Colour by", self.field_box)
-        form.addRow("Component", self.component_box)
-        form.addRow("Draw", self.kind_box)
-        form.addRow("Colour map", self.cmap_box)
-        form.addRow("Edges", self.edges_box)
-        form.addRow("Deform by", self.deform_box)
+        form.addRow(marks)
+        parameter(form, "Deform by", self.deform_box)
+        self.scale_row = scale_row
         form.addRow("Scale", scale_row)
-        form.addRow("", marks)
-        layout.addLayout(form)
+        form.addRow(self.ghost_box)
         self.extrema_label = QLabel()
         self.extrema_label.setWordWrap(True)
         self.extrema_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -1414,6 +1426,11 @@ class MainWindow(QMainWindow):
                 self.ribbon.prerequisites["ghost"] = "deform"
         actions["results_table"].setEnabled(bool(doc))
         actions["compare"].setEnabled(bool(doc))
+        self.display_form.setRowVisible(self.deform_box, bool(warp_fields))
+        self.display_form.setRowVisible(self.scale_row, warped)
+        self.display_form.setRowVisible(self.ghost_box, warped)
+        if not doc:
+            self.display_form.setRowVisible(self.component_box, False)
         self.deform_box.setEnabled(bool(warp_fields))
         for control in (
             self.scale_box,
@@ -2199,6 +2216,7 @@ class MainWindow(QMainWindow):
             current = view.component
             index = self.component_box.findData(current)
             self.component_box.setCurrentIndex(max(index, 0))
+        self.display_form.setRowVisible(self.component_box, bool(options))
         self.component_box.setEnabled(bool(options))
         self.deform_box.clear()
         self.deform_box.addItem("(undeformed)", None)

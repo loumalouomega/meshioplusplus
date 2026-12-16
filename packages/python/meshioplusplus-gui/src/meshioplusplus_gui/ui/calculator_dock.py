@@ -32,6 +32,7 @@ from ..layers import _region_cell_indices
 from ..render import Scene
 from ..session import Session, call_text
 from .entity_table import EntityView
+from .parameter_help import InfoButton, action_icon, parameter
 
 
 class CalculatorTableDock(QDockWidget):
@@ -75,12 +76,23 @@ class CalculatorTableDock(QDockWidget):
         self.expr_edit = QLineEdit()
         self.expr_edit.setPlaceholderText("e.g. mag(U) or 2.0 * T + 10.0")
         self.name_edit = QLineEdit("derived")
-        form.addRow("Expression:", self.expr_edit)
-        form.addRow("Output field:", self.name_edit)
+        parameter(
+            form,
+            "Expression:",
+            self.expr_edit,
+            "Enter a field expression such as mag(U) for the magnitude of the vector U.",
+        )
+        parameter(
+            form,
+            "Output field:",
+            self.name_edit,
+            "Give the calculated field a name to use in the viewer or in another expression.",
+        )
         layout.addLayout(form)
 
         row = QHBoxLayout()
         self.eval_btn = QPushButton("Evaluate & Attach")
+        action_icon(self.eval_btn, "analysis", primary=True)
         self.eval_btn.clicked.connect(lambda: self.evaluate_and_attach())
         row.addWidget(self.eval_btn)
         row.addStretch(1)
@@ -193,11 +205,20 @@ class CalculatorTableDock(QDockWidget):
             self.upper,
         ):
             bar.addWidget(widget)
+        bar.addWidget(
+            InfoButton(
+                self.column,
+                "Numeric column",
+                "Choose a field or component. Min and Max include the endpoints. Leave either blank for an open range. Colour by applies the column to the model.",
+            )
+        )
         reset = QPushButton("Reset")
         reset.clicked.connect(self._reset)
         self.refresh_btn = QPushButton("Refresh")
+        action_icon(self.refresh_btn, "reset")
         self.refresh_btn.clicked.connect(lambda: self.refresh_table())
         self.colour_btn = QPushButton("Colour by")
+        action_icon(self.colour_btn, "swatch", primary=True)
         self.colour_btn.clicked.connect(self._colour)
         for button in (reset, self.refresh_btn, self.colour_btn):
             bar.addWidget(button)
@@ -216,6 +237,7 @@ class CalculatorTableDock(QDockWidget):
         self.table_summary.setObjectName("caption")
         bottom.addWidget(self.table_summary, 1)
         self.history_btn = QPushButton("History")
+        action_icon(self.history_btn, "history")
         self.history_btn.setToolTip(
             "Select rows and a field column to compare their time histories"
         )
@@ -223,6 +245,8 @@ class CalculatorTableDock(QDockWidget):
         bottom.addWidget(self.history_btn)
         self.region_history = QToolButton()
         self.region_history.setText("Group history")
+        self.region_history.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        action_icon(self.region_history, "layers")
         self.region_history.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.region_history)
         for label, operations in (
@@ -238,12 +262,14 @@ class CalculatorTableDock(QDockWidget):
         self.region_history.setMenu(menu)
         bottom.addWidget(self.region_history)
         self.probe_btn = QPushButton("Probe line")
+        action_icon(self.probe_btn, "probe")
         self.probe_btn.setToolTip(
             "Select two nodes and a field column to sample the line in table order. Vectors use magnitude."
         )
         self.probe_btn.clicked.connect(self._probe)
         bottom.addWidget(self.probe_btn)
         self.mark_btn = QPushButton("Highlight")
+        action_icon(self.mark_btn, "selection")
         self.mark_btn.setToolTip("Highlight selected elements or all matches")
         self.mark_btn.clicked.connect(self._mark)
         bottom.addWidget(self.mark_btn)
@@ -252,6 +278,7 @@ class CalculatorTableDock(QDockWidget):
         self.clear_btn.clicked.connect(self._clear_mark)
         bottom.addWidget(self.clear_btn)
         self.copy_btn = QPushButton("Copy rows")
+        action_icon(self.copy_btn, "copy")
         self.copy_btn.clicked.connect(self.entity_table.copy_rows)
         self.set_btn = QPushButton("Create set…")
         self.set_btn.clicked.connect(self._save_set)
@@ -259,7 +286,9 @@ class CalculatorTableDock(QDockWidget):
             "Save the selected rows, or all matches if none are selected"
         )
         self.csv_btn = QPushButton("Export…")
+        action_icon(self.csv_btn, "export")
         self.csv_btn.clicked.connect(self._export_csv_dialog)
+        bottom.addSpacing(8)
         for button in (self.copy_btn, self.set_btn, self.csv_btn):
             bottom.addWidget(button)
         layout.addLayout(bottom)

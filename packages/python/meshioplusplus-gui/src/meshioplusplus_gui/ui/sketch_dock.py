@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDockWidget,
+    QFormLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -16,6 +17,8 @@ from PySide6.QtWidgets import (
 
 from .. import sketch_script
 from ..sketch_planes import Plane
+from .parameter_help import action_icon, group, parameter
+from .tool_panels import section
 
 
 class SketchDock(QDockWidget):
@@ -27,14 +30,13 @@ class SketchDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
+        form = group(layout, "Sketch geometry", "frame")
         self.parameters = self._box(
-            layout, "Parameters (name = expression)", "w = 4\nh = w / 2"
+            form, "Parameters (name = expression)", "w = 4\nh = w / 2"
         )
-        self.points = self._box(
-            layout, "Points (x y per line)", "0 0\n3 0.2\n3.5 2\n0 2"
-        )
+        self.points = self._box(form, "Points (x y per line)", "0 0\n3 0.2\n3.5 2\n0 2")
         self.constraints = self._box(
-            layout,
+            form,
             "Constraints: distance i j value, horizontal i j, vertical i j, "
             "perpendicular a b c d, parallel a b c d, equal a b c d, coincident i j, "
             "radius a b c value (arc through three points), "
@@ -42,15 +44,24 @@ class SketchDock(QDockWidget):
             "fix 0\nhorizontal 0 1\nvertical 1 2\nhorizontal 2 3\ndistance 0 1 w\n"
             "distance 1 2 h",
         )
+        advanced = section(layout, "Arcs and sketch plane")
+        form = QFormLayout()
+        advanced.addLayout(form)
         self.arcs = self._box(
-            layout, "Arcs: arc start middle end (point numbers from 0)", ""
+            form, "Arcs: arc start middle end (point numbers from 0)", ""
         )
         self.normal = QLineEdit("0 0 1")
         self.normal.setAccessibleName("Sketch plane normal")
-        layout.addWidget(self.normal)
+        parameter(
+            form,
+            "Plane normal",
+            self.normal,
+            "Enter three direction components. Use 0 0 1 for the XY plane.",
+        )
         self.solve_button = QPushButton("Solve")
         self.solve_button.clicked.connect(self.solve)
         self.create_button = QPushButton("Create outline document")
+        action_icon(self.create_button, "project")
         self.create_button.clicked.connect(self.create)
         self.preview_button = QPushButton("Preview in viewport")
         self.preview_button.clicked.connect(self.preview)
@@ -67,15 +78,13 @@ class SketchDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+        layout.addStretch(1)
 
     def _box(self, layout, label, text):
-        caption = QLabel(label)
-        caption.setWordWrap(True)
-        layout.addWidget(caption)
         edit = QPlainTextEdit(text)
-        edit.setMaximumHeight(80)
+        edit.setMaximumHeight(125 if label.startswith("Constraints") else 82)
         edit.setAccessibleName(label.split(" (")[0].split(":")[0])
-        layout.addWidget(edit)
+        parameter(layout, edit.accessibleName(), edit, label)
         return edit
 
     def solve(self):

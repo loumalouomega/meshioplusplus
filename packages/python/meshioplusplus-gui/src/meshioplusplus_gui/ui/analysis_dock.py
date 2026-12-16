@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import accessibility, large_models, signal_analysis, size_field
+from .parameter_help import action_icon, group, parameter
 from .tool_panels import section
 
 
@@ -46,23 +47,32 @@ class AnalysisDock(QDockWidget):
         self._memory_tab()
         self._size_tab()
 
-    def _tab(self, title):
+    def _tab(self, title, caption, symbol):
         page = QWidget()
         self.tabs.addTab(page, title)
         layout = QVBoxLayout(page)
-        form = QFormLayout()
-        layout.addLayout(form)
+        form = group(layout, caption, symbol)
         return form, layout
 
     # -- signals ---------------------------------------------------------
     def _signals_tab(self):
-        form, layout = self._tab("Signals")
+        form, layout = self._tab("Signals", "Compare time histories", "wave")
         self.curve = QComboBox()
         self.curve.setAccessibleName("History")
         self.reference = QComboBox()
         self.reference.setAccessibleName("Reference history")
-        form.addRow("History", self.curve)
-        form.addRow("Compare with", self.reference)
+        parameter(
+            form,
+            "History",
+            self.curve,
+            "Select a plotted signal to analyse. Add a node or element history from the entity table first.",
+        )
+        parameter(
+            form,
+            "Compare with",
+            self.reference,
+            "Select a second signal to estimate its time lag relative to the first.",
+        )
         self.run_signal = QPushButton("Analyse")
         self.run_signal.clicked.connect(self.analyse)
         layout.addWidget(self.run_signal)
@@ -74,29 +84,45 @@ class AnalysisDock(QDockWidget):
         self.smoothing_width.setSingleStep(2)
         self.smoothing_width.setValue(5)
         self.smoothing_width.setAccessibleName("Smoothing width")
-        form.addRow("Smoothing width (odd)", self.smoothing_width)
+        parameter(
+            form,
+            "Smoothing width (odd)",
+            self.smoothing_width,
+            "Number of samples in the moving average. Larger odd values smooth more noise and may hide sharp peaks.",
+        )
         self.sigma = QDoubleSpinBox()
         self.sigma.setDecimals(6)
         self.sigma.setRange(0.0, 1e12)
         self.sigma.setAccessibleName("Reference uncertainty")
-        form.addRow("Reference uncertainty (0 = none)", self.sigma)
+        parameter(
+            form,
+            "Reference uncertainty (0 = none)",
+            self.sigma,
+            "Enter the reference uncertainty in the same units as the signal. Zero disables it.",
+        )
         self.smooth_button = QPushButton("Add smoothed history")
+        action_icon(self.smooth_button, "wave")
         self.smooth_button.clicked.connect(lambda: self.derive("smooth"))
         self.detrend_button = QPushButton("Add detrended history")
+        action_icon(self.detrend_button, "history")
         self.detrend_button.clicked.connect(lambda: self.derive("detrend"))
         self.align_button = QPushButton("Add reference aligned in time")
+        action_icon(self.align_button, "compare")
         self.align_button.clicked.connect(self.align)
         controls.addWidget(self.align_button)
         self.band_button = QPushButton("Add uncertainty band of selected history")
+        action_icon(self.band_button, "envelope")
         self.band_button.clicked.connect(self.add_band)
         controls.addWidget(self.band_button)
         self.sync_button = QPushButton("Synchronise all other histories to selected")
+        action_icon(self.sync_button, "link")
         self.sync_button.clicked.connect(self.synchronise)
         controls.addWidget(self.sync_button)
         controls.addWidget(self.smooth_button)
         controls.addWidget(self.detrend_button)
         self.signal_out = _label()
         layout.addWidget(self.signal_out)
+        layout.addStretch(1)
 
     def derive(self, kind):
         """Add a smoothed or detrended copy of the chosen history to the plot."""
@@ -312,15 +338,20 @@ class AnalysisDock(QDockWidget):
 
     # -- contrast --------------------------------------------------------
     def _contrast_tab(self):
-        form, layout = self._tab("Contrast")
+        form, layout = self._tab("Contrast", "Check text and plot colours", "swatch")
         self.fg, self.bg = QColor("#1a1a1a"), QColor("#ffffff")
         self.fg_button = QPushButton("Foreground…")
         self.bg_button = QPushButton("Background…")
         self.fg_button.clicked.connect(lambda: self._pick("fg"))
         self.bg_button.clicked.connect(lambda: self._pick("bg"))
         form.addRow(self.fg_button, self.bg_button)
+        self.preview = QLabel("Temperature  ·  78.5 °C")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(72)
+        layout.addWidget(self.preview)
         self.contrast_out = _label()
         layout.addWidget(self.contrast_out)
+        layout.addStretch(1)
         self.check_contrast()
 
     def _pick(self, which):
@@ -337,6 +368,11 @@ class AnalysisDock(QDockWidget):
         def rgb(c):
             return (c.redF(), c.greenF(), c.blueF())
 
+        self.preview.setStyleSheet(
+            f"background-color:{self.bg.name()}; color:{self.fg.name()}; font-size:18px; border-radius:6px;"
+        )
+        self.fg_button.setText(f"Foreground  {self.fg.name()}…")
+        self.bg_button.setText(f"Background  {self.bg.name()}…")
         r = accessibility.contrast_ratio(rgb(self.fg), rgb(self.bg))
         marker, text = accessibility.status_label(
             "ok" if r >= 4.5 else "warning" if r >= 3 else "error"
@@ -348,7 +384,7 @@ class AnalysisDock(QDockWidget):
 
     # -- memory ----------------------------------------------------------
     def _memory_tab(self):
-        form, layout = self._tab("Memory")
+        form, layout = self._tab("Memory", "Estimate model memory", "volume")
         self.points = QSpinBox()
         self.points.setRange(0, 2_000_000_000)
         self.points.setAccessibleName("Points")
@@ -365,8 +401,19 @@ class AnalysisDock(QDockWidget):
             ("Frames", self.frames),
             ("Point fields", self.scalars),
         ):
-            form.addRow(label, w)
+            parameter(
+                form,
+                label,
+                w,
+                {
+                    "Points": "Number of mesh vertices in one frame.",
+                    "Cells": "Number of elements in one frame.",
+                    "Frames": "Number of time steps to include in the estimate.",
+                    "Point fields": "Number of scalar values stored per point and frame.",
+                }[label],
+            )
         self.estimate_button = QPushButton("Estimate")
+        action_icon(self.estimate_button, "volume", primary=True)
         self.estimate_button.clicked.connect(self.estimate)
         layout.addWidget(self.estimate_button)
         self.memory_out = _label()
@@ -378,7 +425,12 @@ class AnalysisDock(QDockWidget):
         self.proxy_cells.setRange(1, 100_000_000)
         self.proxy_cells.setValue(500)
         self.proxy_cells.setAccessibleName("Proxy cells")
-        form.addRow("Cells in the interaction proxy", self.proxy_cells)
+        parameter(
+            form,
+            "Cells in the interaction proxy",
+            self.proxy_cells,
+            "Target number of cells in the lightweight display used while navigating.",
+        )
         self.badge_button = QPushButton("Resolution of the active document")
         self.badge_button.clicked.connect(self.resolution)
         controls.addWidget(self.badge_button)
@@ -393,6 +445,7 @@ class AnalysisDock(QDockWidget):
         self.load_paths.setPlaceholderText("a.vtu, b.vtu, c.vtu")
         layout.addWidget(self.load_paths)
         self.load_button = QPushButton("Load the files in the background")
+        action_icon(self.load_button, "open")
         self.load_button.clicked.connect(self.load_in_background)
         layout.addWidget(self.load_button)
         self.cancel_load_button = QPushButton("Cancel the loading")
@@ -424,6 +477,7 @@ class AnalysisDock(QDockWidget):
         controls.addWidget(self.bench_table)
         self.badge_out = _label()
         layout.addWidget(self.badge_out)
+        layout.addStretch(1)
 
     def estimate(self):
         e = large_models.estimate_bytes(
@@ -673,18 +727,30 @@ class AnalysisDock(QDockWidget):
 
     # -- size field ------------------------------------------------------
     def _size_tab(self):
-        form, layout = self._tab("Sizes")
+        form, layout = self._tab("Sizes", "Check neighbouring element sizes", "layers")
         self.sizes = QLineEdit("1, 2, 4")
         self.sizes.setAccessibleName("Sizes along a chain")
-        form.addRow("Sizes", self.sizes)
+        parameter(
+            form,
+            "Sizes",
+            self.sizes,
+            "Enter neighbouring cell sizes in order, separated by commas. Use one unit throughout.",
+        )
         self.size_button = QPushButton("Check gradation")
+        action_icon(self.size_button, "quality_check", primary=True)
         self.size_button.clicked.connect(self.gradation)
         layout.addWidget(self.size_button)
         self.limit = QDoubleSpinBox()
         self.limit.setValue(1.5)
-        form.addRow("Largest ratio", self.limit)
+        parameter(
+            form,
+            "Largest ratio",
+            self.limit,
+            "Maximum allowed size change between neighbours. A ratio of 1.5 allows a 50% increase.",
+        )
         self.size_out = _label()
         layout.addWidget(self.size_out)
+        layout.addStretch(1)
 
     def gradation(self):
         try:

@@ -413,6 +413,8 @@ class Ribbon(QWidget):
         layout = QVBoxLayout(dialog)
         edit = QLineEdit()
         edit.setPlaceholderText("Search commands…")
+        edit.addAction(themed_icon("search", self.theme), QLineEdit.LeadingPosition)
+        edit.setClearButtonEnabled(True)
         results = QListWidget()
         layout.addWidget(edit)
         layout.addWidget(results)

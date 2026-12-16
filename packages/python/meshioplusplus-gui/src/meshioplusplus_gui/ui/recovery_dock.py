@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .parameter_help import action_icon, group, parameter
+
 
 class RecoveryDock(QDockWidget):
     def __init__(self, window):
@@ -29,13 +31,20 @@ class RecoveryDock(QDockWidget):
         layout = QVBoxLayout(body)
         self.field = QComboBox()
         self.field.setAccessibleName("Cell field")
-        layout.addWidget(self.field)
+        form = group(layout, "Average cell results", "layers")
+        parameter(
+            form,
+            "Cell field",
+            self.field,
+            "Choose the cell result to average at shared nodes. Large jumps indicate disagreement between adjacent cells.",
+        )
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
         layout.addWidget(self.refresh_button)
         self.recover_button = QPushButton("Average to nodes")
         self.recover_button.clicked.connect(self.recover)
         self.select_button = QPushButton("Select cells at flagged nodes")
+        action_icon(self.select_button, "selection")
         self.select_button.clicked.connect(self.select_flagged)
         self.show_button = QPushButton("Colour the model by the jump index")
         self.show_button.clicked.connect(self.show_jump)
@@ -45,28 +54,48 @@ class RecoveryDock(QDockWidget):
         self.dat_path = QLineEdit()
         self.dat_path.setAccessibleName("Solver results file")
         self.dat_path.setPlaceholderText("CalculiX .dat or a .csv, .tsv or .txt table")
+        form = group(layout, "Integration-point results", "import")
         files = QHBoxLayout()
         files.addWidget(self.dat_path)
         browse = QPushButton("Browse…")
+        action_icon(browse, "open")
         browse.setAccessibleName("Browse for integration-point results")
         browse.clicked.connect(self.browse_samples)
         files.addWidget(browse)
-        layout.addLayout(files)
+        form.addRow("Results file", files)
         self.sample_time = QLineEdit()
         self.sample_time.setAccessibleName("Solver sample time")
         self.sample_time.setPlaceholderText("Time (leave blank for the last table)")
-        layout.addWidget(self.sample_time)
+        parameter(
+            form,
+            "Time",
+            self.sample_time,
+            "Enter a solver time or leave blank to read the last available table.",
+        )
         self.dat_button = QPushButton("Read the integration-point stresses")
+        action_icon(self.dat_button, "import")
         self.dat_button.clicked.connect(self.read_dat)
         layout.addWidget(self.dat_button)
         self.sample_field = QComboBox()
         self.sample_field.setAccessibleName("Integration-point field")
-        layout.addWidget(self.sample_field)
+        form = group(layout, "Inspect samples", "table")
+        parameter(
+            form,
+            "Component",
+            self.sample_field,
+            "Choose a stress component from the imported integration points.",
+        )
         self.sample_cell = QSpinBox()
         self.sample_cell.setRange(0, 2_000_000_000)
         self.sample_cell.setAccessibleName("Cell to inspect")
-        layout.addWidget(self.sample_cell)
+        parameter(
+            form,
+            "Cell index",
+            self.sample_cell,
+            "Use the zero-based mesh cell index. Index 0 selects the first element.",
+        )
         self.inspect_button = QPushButton("Inspect the integration-point samples")
+        action_icon(self.inspect_button, "query")
         self.inspect_button.clicked.connect(self.inspect_samples)
         layout.addWidget(self.inspect_button)
         self.sample_table = QTableWidget(0, 2)

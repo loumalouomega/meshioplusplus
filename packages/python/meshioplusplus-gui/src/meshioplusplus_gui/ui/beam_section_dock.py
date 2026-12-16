@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import beam_sections
+from .parameter_help import parameter
 from .tool_panels import section
 
 DEFAULTS = {
@@ -106,10 +107,20 @@ class BeamSectionDock(QDockWidget):
         self.kind.addItems(list(DEFAULTS))
         self.kind.setAccessibleName("Profile")
         self.kind.currentTextChanged.connect(self._kind_changed)
-        form.addRow("Profile", self.kind)
+        parameter(
+            form,
+            "Profile",
+            self.kind,
+            "Select the section shape to load its dimension names and example values.",
+        )
         self.dims = QLineEdit(DEFAULTS["rect"])
         self.dims.setAccessibleName("Dimensions")
-        form.addRow("Dimensions", self.dims)
+        parameter(
+            form,
+            "Dimensions",
+            self.dims,
+            "Enter name=value pairs in consistent length units. For a rectangle, b is width and h is height.",
+        )
         self.outline_label = QLabel("Custom outline, one 'y z' pair per line")
         layout.addWidget(self.outline_label)
         self.points = QPlainTextEdit("0 0\n3 0\n3 1\n1 1\n1 3\n0 3")
@@ -142,7 +153,12 @@ class BeamSectionDock(QDockWidget):
         self.chain_up = QLineEdit("0 0 1")
         self.chain_up.setAccessibleName("Start up vector")
         chain_form = QFormLayout()
-        chain_form.addRow("Start up vector", self.chain_up)
+        parameter(
+            chain_form,
+            "Start up vector",
+            self.chain_up,
+            "Enter three components to orient the first section along the beam chain.",
+        )
         options1.addLayout(chain_form)
         self.chain_button = QPushButton("Propagate the frames and show the twists")
         self.chain_button.clicked.connect(self.check_chain)
@@ -161,7 +177,12 @@ class BeamSectionDock(QDockWidget):
         self.shell_text = QLineEdit("0.01 middle")
         self.shell_text.setAccessibleName("Shell thickness and offset")
         shell_form = QFormLayout()
-        shell_form.addRow("Shell: thickness offset", self.shell_text)
+        parameter(
+            shell_form,
+            "Shell: thickness offset",
+            self.shell_text,
+            "Enter shell thickness and the offset of its reference surface in the same length units.",
+        )
         options2.addLayout(shell_form)
         self.shell_button = QPushButton("Show the shell surface heights")
         self.shell_button.clicked.connect(self.check_shell)
@@ -175,7 +196,12 @@ class BeamSectionDock(QDockWidget):
         self.seed = QLineEdit("0")
         self.seed.setAccessibleName("Seed cell")
         seed_form = QFormLayout()
-        seed_form.addRow("Shell patch: seed cell", self.seed)
+        parameter(
+            seed_form,
+            "Shell patch: seed cell",
+            self.seed,
+            "Index of the first cell used to trace the connected shell patch.",
+        )
         options3.addLayout(seed_form)
         self.seed_pick = QPushButton("Seed cell = the face nearest the last click")
         self.seed_pick.clicked.connect(self.use_picked_seed)

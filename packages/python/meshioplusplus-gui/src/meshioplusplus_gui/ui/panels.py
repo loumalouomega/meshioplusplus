@@ -72,6 +72,7 @@ class PlotDock(QDockWidget):
         self._profiles_action = bar.addWidget(self.profiles)
         self.options = QToolButton()
         self.options.setText("Line")
+        self.options.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.options.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.options)
         self.show_path = menu.addAction("Show line on mesh")
@@ -106,6 +107,7 @@ class PlotDock(QDockWidget):
         self._pins_action = bar.addWidget(self.pins)
         self.unpin_button = QToolButton()
         self.unpin_button.setText("Unpin")
+        self.unpin_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.unpin_button.clicked.connect(
             lambda: self.unpin_requested.emit(self.pins.currentIndex())
         )
@@ -152,6 +154,9 @@ class PlotDock(QDockWidget):
         self.set_theme("dark")
 
     def set_theme(self, theme):
+        self.theme = theme
+        self.options.setIcon(themed_icon("probe", theme))
+        self.unpin_button.setIcon(themed_icon("close", theme))
         self.compare_button.setIcon(themed_icon("compare", theme))
         self.stats_button.setIcon(themed_icon("table", theme))
         self.image_button.setIcon(themed_icon("plots", theme))

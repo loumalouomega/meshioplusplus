@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from ..project import MissingFileIssue, recent_projects
 from ..project_revisions import pending_recoveries
+from .appearance import themed_icon
 
 
 class MissingFileResolverDialog(QDialog):
@@ -35,6 +36,7 @@ class MissingFileResolverDialog(QDialog):
         self.issues = list(issues)
         self.relinks: dict[str, str] = {}
 
+        theme = getattr(parent, "theme", "dark")
         layout = QVBoxLayout(self)
         note = QLabel(
             "One or more study files are missing or changed. "
@@ -53,6 +55,7 @@ class MissingFileResolverDialog(QDialog):
             self.table.setItem(row, 1, QTableWidgetItem(iss.reason))
             self.table.setItem(row, 2, QTableWidgetItem(iss.expected_path))
             btn = QPushButton("Browse...")
+            btn.setIcon(themed_icon("open", theme))
             btn.clicked.connect(
                 lambda _=False, r=row, aid=iss.asset_id: self._browse(r, aid)
             )
@@ -61,6 +64,7 @@ class MissingFileResolverDialog(QDialog):
         layout.addWidget(self.table, 1)
 
         find = QPushButton("Find exact matches in a folder...")
+        find.setIcon(themed_icon("search", theme))
         find.clicked.connect(lambda: self.propose())
         layout.addWidget(find)
         self.note = QLabel("")
@@ -152,17 +156,19 @@ class StartPageDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("meshio++ — Start")
-        self.resize(640, 420)
+        self.resize(720, 490)
         self.selected_project: Optional[str] = None
 
+        theme = getattr(parent, "theme", "dark")
         layout = QVBoxLayout(self)
         begin = QHBoxLayout()
-        for text, signal in (
-            ("Open mesh...", self.open_mesh_requested),
-            ("Open series...", self.open_series_requested),
-            ("Open project...", self.open_project_requested),
+        for text, signal, symbol in (
+            ("Open mesh...", self.open_mesh_requested, "wire"),
+            ("Open series...", self.open_series_requested, "series"),
+            ("Open project...", self.open_project_requested, "project"),
         ):
             button = QPushButton(text)
+            button.setIcon(themed_icon(symbol, theme))
             button.clicked.connect(lambda _=False, sig=signal: self._begin(sig))
             begin.addWidget(button)
         begin.addStretch()
@@ -193,6 +199,7 @@ class StartPageDialog(QDialog):
             entry = QListWidgetItem(
                 f"{item.get('title', '')}  —  {item.get('path', '')}{flag}"
             )
+            entry.setIcon(themed_icon("project", theme))
             entry.setData(Qt.UserRole, item.get("path", ""))
             self.recent_list.addItem(entry)
         self.recent_list.itemDoubleClicked.connect(self._accept_selected)
@@ -204,7 +211,9 @@ class StartPageDialog(QDialog):
         self.tutorial_list = QListWidget()
         self.tutorial_list.setAccessibleName("Tutorials")
         for name, desc in TUTORIALS:
-            self.tutorial_list.addItem(f"{name} — {desc}")
+            self.tutorial_list.addItem(
+                QListWidgetItem(themed_icon("play", theme), f"{name} — {desc}")
+            )
         layout.addWidget(self.tutorial_list, 1)
 
         self.show_at_startup = QCheckBox("Show this page at startup")
@@ -213,6 +222,7 @@ class StartPageDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.show_at_startup)
         open_btn = QPushButton("Open selected project")
+        open_btn.setProperty("primaryTool", True)
         open_btn.clicked.connect(self._accept_selected)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.reject)

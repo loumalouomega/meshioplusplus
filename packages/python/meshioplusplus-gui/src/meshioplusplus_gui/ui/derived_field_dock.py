@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from .. import field_expr
 from ..field_graph import FieldGraph
+from .parameter_help import action_icon, group, parameter
 
 
 class DerivedFieldDock(QDockWidget):
@@ -37,8 +37,7 @@ class DerivedFieldDock(QDockWidget):
         body = QWidget()
         self.setWidget(body)
         layout = QVBoxLayout(body)
-        row = QHBoxLayout()
-        layout.addLayout(row)
+        form = group(layout, "Derived field", "operation")
         self.name = QLineEdit()
         self.name.setPlaceholderText("name")
         self.name.setAccessibleName("Field name")
@@ -48,9 +47,24 @@ class DerivedFieldDock(QDockWidget):
         self.assoc = QComboBox()
         self.assoc.addItems(("point", "cell"))
         self.assoc.setAccessibleName("Field association")
-        row.addWidget(self.name)
-        row.addWidget(self.assoc)
-        row.addWidget(self.expr)
+        parameter(
+            form,
+            "Name",
+            self.name,
+            "Identifier for the result. Use it in other expressions to build dependent fields.",
+        )
+        parameter(
+            form,
+            "Association",
+            self.assoc,
+            "Choose point for nodal values or cell for one value per element. Match the input fields.",
+        )
+        parameter(
+            form,
+            "Expression",
+            self.expr,
+            "Combine field names with arithmetic or functions. For example, Temperature - 20 gives the difference from a reference of 20.",
+        )
         self.define_button = QPushButton("Define")
         self.define_button.clicked.connect(lambda: self.define())
         layout.addWidget(self.define_button)
@@ -59,6 +73,7 @@ class DerivedFieldDock(QDockWidget):
         self.table.setAccessibleName("Derived fields")
         layout.addWidget(self.table)
         self.compute_button = QPushButton("Recompute stale fields")
+        action_icon(self.compute_button, "reset")
         self.compute_button.clicked.connect(self.recompute)
         layout.addWidget(self.compute_button)
         self.status = QLabel()

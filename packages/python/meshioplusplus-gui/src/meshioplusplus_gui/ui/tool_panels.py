@@ -2,6 +2,7 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -297,15 +298,17 @@ def install(window, menu, docks):
                 control = getattr(dock, name, None)
                 if control is not None and not control.property("primaryTool"):
                     window.tool_icons.append((control, glyph))
-            for label in dock.findChildren(QLabel):
-                if symbol_name := label.property("parameterIcon"):
-                    window.tool_icons.append((label, symbol_name))
-            for info in dock.findChildren(QToolButton, "parameterHelp"):
-                window.tool_icons.append((info, "info"))
             for table in dock.findChildren(QTableWidget):
                 table.setAlternatingRowColors(True)
                 table.setShowGrid(False)
                 table.horizontalHeader().setStretchLastSection(True)
+    # Include standalone panels such as Selection Sets and Solver Runs too.
+    for label in window.findChildren(QLabel):
+        if symbol := label.property("parameterIcon"):
+            window.tool_icons.append((label, symbol))
+    for button in window.findChildren(QAbstractButton):
+        if symbol := button.property("actionIcon"):
+            window.tool_icons.append((button, symbol))
     update_icons(window, window.theme)
 
 

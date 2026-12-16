@@ -6,6 +6,10 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "up": "M12 20V4m-7 7 7-7 7 7",
+    "down": "M12 4v16m-7-7 7 7 7-7",
+    "copy": "M8 8h13v13H8zM15 5V3H3v12h2",
+    "keyboard": "M2 5h20v14H2zM5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8",
     "info": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M10 10h2v7M10 17h4M12 6.5v.5",
     "fluid": "M12 2C10 6 5 10 5 14a7 7 0 0 0 14 0c0-4-5-8-7-12zM8 14q0 3 3 4",
     "force": "M4 20L19 5M9 5h10v10M3 16v5h5",

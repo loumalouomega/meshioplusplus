@@ -6,13 +6,16 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QHeaderView,
     QLabel,
+    QLineEdit,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 
 from ..workspace import CONTEXTS, shortcut_conflicts
+from .appearance import themed_icon
 
 
 class ShortcutEditor(QDialog):
@@ -24,13 +27,30 @@ class ShortcutEditor(QDialog):
     def __init__(self, window, saved=None, contexts=None):
         super().__init__(window)
         self.setWindowTitle("Keyboard shortcuts")
+        self.setWindowIcon(themed_icon("keyboard", window.theme))
         self.window = window
         self.saved = dict(saved or {})
         self.contexts = {
             k: v for k, v in (contexts or {}).items() if v in CONTEXTS and v != "global"
         }
         layout = QVBoxLayout(self)
+        self.resize(820, 520)
+        self.search = QLineEdit()
+        self.search.setAccessibleName("Filter shortcuts")
+        self.search.setPlaceholderText("Find a command, shortcut or context…")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(
+            themed_icon("search", window.theme), QLineEdit.LeadingPosition
+        )
+        layout.addWidget(self.search)
         self.table = QTableWidget(0, 4)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.setColumnWidth(0, 200)
+        self.table.setColumnWidth(2, 155)
+        self.table.setColumnWidth(3, 120)
         self.table.setHorizontalHeaderLabels(
             ("Command", "Label", "Shortcut", "Context")
         )
@@ -66,9 +86,21 @@ class ShortcutEditor(QDialog):
                 )
             ):
                 item = QTableWidgetItem(text)
+                if col == 1:
+                    item.setIcon(act.icon())
                 if col < 2:
                     item.setFlags(item.flags() & ~item.flags().ItemIsEditable)
                 self.table.setItem(row, col, item)
+
+        self.search.textChanged.connect(self.filter_commands)
+
+    def filter_commands(self, text):
+        query = text.casefold().strip()
+        for row in range(self.table.rowCount()):
+            match = any(
+                query in self.table.item(row, col).text().casefold() for col in range(4)
+            )
+            self.table.setRowHidden(row, not match)
 
     def entries(self):
         """``{command: text}`` of the current table."""

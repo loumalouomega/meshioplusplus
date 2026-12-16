@@ -15,7 +15,14 @@ from PySide6.QtWidgets import (
 from .appearance import themed_icon
 
 
-def group(layout, title, symbol):
+def action_icon(button, symbol, *, primary=False):
+    """Mark a persistent dock command for palette changes."""
+    button.setProperty("actionIcon", symbol)
+    button.setProperty("primaryTool", primary)
+    button.setIcon(themed_icon(symbol, "dark"))
+
+
+def heading(layout, title, symbol):
     line = QHBoxLayout()
     badge = QLabel()
     badge.setProperty("parameterIcon", symbol)
@@ -25,6 +32,10 @@ def group(layout, title, symbol):
     heading.setObjectName("parameterHeading")
     line.addWidget(heading, 1)
     layout.addLayout(line)
+
+
+def group(layout, title, symbol):
+    heading(layout, title, symbol)
     form = QFormLayout()
     form.setRowWrapPolicy(QFormLayout.WrapLongRows)
     form.setVerticalSpacing(5)
@@ -39,7 +50,7 @@ class InfoButton(QToolButton):
         self.setAccessibleName(f"About {title}")
         self.setAccessibleDescription(explanation)
         self.setToolTip(explanation)
-        self.setIcon(themed_icon("info", "dark"))
+        action_icon(self, "info")
         self.setFixedSize(22, 22)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)

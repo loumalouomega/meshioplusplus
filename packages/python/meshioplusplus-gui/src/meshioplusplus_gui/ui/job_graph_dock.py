@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import job_graph
+from .parameter_help import action_icon, parameter
+from .tool_panels import section
 
 
 class JobGraphDock(QDockWidget):
@@ -33,7 +35,7 @@ class JobGraphDock(QDockWidget):
         self.text.setAccessibleName("Jobs")
         layout.addWidget(self.text)
         form = QFormLayout()
-        layout.addLayout(form)
+        section(layout, "Resource limits").addLayout(form)
         self.cpu = QDoubleSpinBox()
         self.cpu.setRange(0.0, 1e6)
         self.cpu.setAccessibleName("CPU limit")
@@ -46,14 +48,35 @@ class JobGraphDock(QDockWidget):
         self.licence = QDoubleSpinBox()
         self.licence.setRange(0.0, 1e6)
         self.licence.setAccessibleName("Licence limit")
-        form.addRow("CPU limit (0 = none)", self.cpu)
-        form.addRow("Scratch space limit (0 = none)", self.scratch)
-        form.addRow("Licence seats (0 = none)", self.licence)
-        form.addRow("Memory limit (0 = none)", self.mem)
+        parameter(
+            form,
+            "CPU limit (0 = none)",
+            self.cpu,
+            "Total CPU capacity shared by concurrent jobs. Zero leaves it unlimited.",
+        )
+        parameter(
+            form,
+            "Scratch space limit (0 = none)",
+            self.scratch,
+            "Available temporary storage across jobs, in the same units as the job requests.",
+        )
+        parameter(
+            form,
+            "Licence seats (0 = none)",
+            self.licence,
+            "Maximum simultaneous solver licences. Use zero to ignore licence requests.",
+        )
+        parameter(
+            form,
+            "Memory limit (0 = none)",
+            self.mem,
+            "Memory shared across running jobs. Use the same units as the mem entries.",
+        )
         self.plan_button = QPushButton("Plan")
         self.plan_button.clicked.connect(self.plan)
         layout.addWidget(self.plan_button)
         self.launch_button = QPushButton("Launch the ready stages")
+        action_icon(self.launch_button, "play")
         self.launch_button.clicked.connect(self.launch_ready)
         layout.addWidget(self.launch_button)
         self.table = QTableWidget(0, 5)

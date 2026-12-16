@@ -358,3 +358,53 @@ def test_each_calculator_input_has_help(window):
     for fields in window.workflow_dock.fields.values():
         for field, _ in fields.values():
             assert field.whatsThis(), field.accessibleName()
+
+
+def test_filtering_customisation_keeps_hidden_edits(window):
+    from meshioplusplus_gui.ui.workspace_profiles import GroupEditor
+    from PySide6.QtCore import Qt
+
+    editor = window.edit_shortcuts(show=False)
+    rows = {editor.table.item(i, 0).text(): i for i in range(editor.table.rowCount())}
+    editor.table.item(rows["frame"], 2).setText("Ctrl+Alt+8")
+    editor.search.setText("reset")
+    assert editor.table.isRowHidden(rows["frame"])
+    assert not editor.table.isRowHidden(rows["reset"])
+    assert editor.entries()["frame"] == "Ctrl+Alt+8"
+    editor.search.setText("ctrl+alt+8")
+    assert not editor.table.isRowHidden(rows["frame"])
+    groups = GroupEditor(window.ribbon)
+    first = groups.groups.item(0)
+    first.setCheckState(Qt.Unchecked)
+    groups.search.setText("no match")
+    assert first.isHidden() and first.data(Qt.UserRole) in groups.hidden()
+    groups.search.clear()
+    assert not first.isHidden() and first.checkState() == Qt.Unchecked
+
+
+def test_panel_guidance_and_colour_preview(window):
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QToolButton
+
+    picks = window.selection_dock
+    assert not picks.type_filter.isVisibleTo(picks)
+    toggle = next(
+        b
+        for b in picks.findChildren(QToolButton, "toolSection")
+        if b.text() == "Limit viewport picks"
+    )
+    toggle.click()
+    assert picks.type_filter.isVisibleTo(picks)
+    assert picks.type_filter.whatsThis()
+    picks.type_filter.setText("triangle")
+    toggle.click()
+    assert picks.type_filter.text() == "triangle"
+    assert window.recovery_dock.sample_time.whatsThis()
+    assert window.time_bar.mode.whatsThis()
+    window.analysis_dock.set_colors(QColor("#223344"), QColor("#eeeeee"))
+    assert "#223344" in window.analysis_dock.preview.styleSheet()
+    assert "#eeeeee" in window.analysis_dock.preview.styleSheet()
+    for theme in ("light", "high_contrast", "dark"):
+        window.set_theme(theme)
+        assert not picks.create_btn.icon().isNull()
+        assert not window.time_bar.mode_info.icon().isNull()

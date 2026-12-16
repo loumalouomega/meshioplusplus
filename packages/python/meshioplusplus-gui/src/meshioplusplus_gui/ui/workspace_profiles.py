@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..workspace import Workspace, preview_import
+from .appearance import themed_icon
 from .ribbon import PAGES
 
 
@@ -154,6 +155,15 @@ class GroupEditor(QDialog):
         self.resize(450, 530)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Choose groups to show on each tab."))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter tabs and groups…")
+        self.search.setAccessibleName("Filter ribbon groups")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(
+            themed_icon("search", ribbon.theme), QLineEdit.LeadingPosition
+        )
+        self.search.textChanged.connect(self.filter_groups)
+        layout.addWidget(self.search)
         self.groups = QListWidget()
         self.groups.setAccessibleName("Ribbon groups")
         layout.addWidget(self.groups)
@@ -168,6 +178,11 @@ class GroupEditor(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def filter_groups(self, text):
+        for index in range(self.groups.count()):
+            item = self.groups.item(index)
+            item.setHidden(text.casefold().strip() not in item.text().casefold())
 
     def reset(self):
         for i in range(self.groups.count()):
@@ -193,6 +208,7 @@ class QuickEditor(QDialog):
         self.search.setPlaceholderText("Search by command or identifier…")
         self.search.setAccessibleName("Find a command to pin")
         layout.addWidget(self.search)
+        self.search.setClearButtonEnabled(True)
         self.available = QListWidget()
         self.available.setAccessibleName("Available commands")
         layout.addWidget(self.available)
@@ -200,13 +216,14 @@ class QuickEditor(QDialog):
         self.pins.setAccessibleName("Pinned commands in toolbar order")
         controls = QHBoxLayout()
         layout.addLayout(controls)
-        for label, slot in (
-            ("Pin", self.pin),
-            ("Unpin", self.unpin),
-            ("Move up", lambda: self.move(-1)),
-            ("Move down", lambda: self.move(1)),
+        for label, slot, glyph in (
+            ("Pin", self.pin, "pin"),
+            ("Unpin", self.unpin, "close"),
+            ("Move up", lambda: self.move(-1), "up"),
+            ("Move down", lambda: self.move(1), "down"),
         ):
             button = QPushButton(label)
+            button.setIcon(themed_icon(glyph, window.theme))
             button.clicked.connect(slot)
             controls.addWidget(button)
         layout.addWidget(self.pins)

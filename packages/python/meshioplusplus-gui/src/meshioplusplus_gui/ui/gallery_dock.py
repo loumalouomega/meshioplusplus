@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import gallery
+from .parameter_help import action_icon
 
 
 class GalleryDock(QDockWidget):
@@ -37,8 +38,10 @@ class GalleryDock(QDockWidget):
         self.open_button = QPushButton("Open")
         self.open_button.clicked.connect(self.open_sample)
         self.verify_button = QPushButton("Verify the open copy")
+        action_icon(self.verify_button, "quality_check")
         self.verify_button.clicked.connect(self.verify_sample)
         self.reset_button = QPushButton("Reset to the original")
+        action_icon(self.reset_button, "reset")
         self.reset_button.clicked.connect(self.reset_sample)
         for b in (self.open_button, self.verify_button, self.reset_button):
             row.addWidget(b)
@@ -68,6 +71,7 @@ class GalleryDock(QDockWidget):
             )
             for j, text in enumerate(cells):
                 self.table.setItem(i, j, QTableWidgetItem(text))
+        self.table.resizeColumnsToContents()
         if rows:
             self.table.selectRow(0)
 

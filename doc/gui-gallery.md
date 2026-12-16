@@ -18,9 +18,9 @@ In **Thermal setup**, the circled **i** explains which viscosity to enter. You c
 
 ## 21.1 Workspace profiles and command discovery {#group-1}
 
-Choose which groups appear on each ribbon tab.
+Filter by tab or group name, then choose which ribbon groups to show.
 
-[![Choose which groups appear on each ribbon tab.](./public/images/desktop/ribbon.png)](./public/images/desktop/ribbon.png)
+[![Filter by tab or group name, then choose which ribbon groups to show.](./public/images/desktop/ribbon.png)](./public/images/desktop/ribbon.png)
 
 Search for Open series, pin it and move it above Save screenshot.
 
@@ -30,9 +30,9 @@ Review a portable layout with a missing provider before applying it.
 
 [![Review a portable layout with a missing provider before applying it.](./public/images/desktop/layout.png)](./public/images/desktop/layout.png)
 
-Check command IDs, key bindings and focus contexts.
+Search for view commands and compare their key bindings and contexts.
 
-[![Check command IDs, key bindings and focus contexts.](./public/images/desktop/shortcuts.png)](./public/images/desktop/shortcuts.png)
+[![Search for view commands and compare their key bindings and contexts.](./public/images/desktop/shortcuts.png)](./public/images/desktop/shortcuts.png)
 
 Find the disabled Restore camera command and follow its Store camera shortcut.
 
@@ -48,9 +48,9 @@ Inspect the ribbon and field legend in high contrast.
 
 [![Inspect the ribbon and field legend in high contrast.](./public/images/desktop/contrast.png)](./public/images/desktop/contrast.png)
 
-Check the contrast ratio for text and plot lines.
+Preview the colour pair and check its contrast ratio for text and plot lines.
 
-[![Check the contrast ratio for text and plot lines.](./public/images/desktop/analysis-contrast.png)](./public/images/desktop/analysis-contrast.png)
+[![Preview the colour pair and check its contrast ratio for text and plot lines.](./public/images/desktop/analysis-contrast.png)](./public/images/desktop/analysis-contrast.png)
 
 ## 21.3 Viewport selection {#group-3}
 
@@ -58,9 +58,9 @@ Define a named box selection and inspect its query.
 
 [![Define a named box selection and inspect its query.](./public/images/desktop/picking.png)](./public/images/desktop/picking.png)
 
-Limit candidates by cell type, region, CAD entity or block.
+Expand Limit viewport picks to filter by cell type, region, CAD entity or block.
 
-[![Limit candidates by cell type, region, CAD entity or block.](./public/images/desktop/selection.png)](./public/images/desktop/selection.png)
+[![Expand Limit viewport picks to filter by cell type, region, CAD entity or block.](./public/images/desktop/selection.png)](./public/images/desktop/selection.png)
 
 Preview the cells inside a rectangular window.
 
@@ -284,9 +284,9 @@ Inspect recognised blocks and verify an exact round trip of the sample input.
 
 ## 21.24 Run planning and diagnostics {#group-24}
 
-Review dependencies and resource requests for a four-stage calculation.
+Expand Resource limits and review the schedule for a four-stage calculation.
 
-[![Review dependencies and resource requests for a four-stage calculation.](./public/images/desktop/job_graph.png)](./public/images/desktop/job_graph.png)
+[![Expand Resource limits and review the schedule for a four-stage calculation.](./public/images/desktop/job_graph.png)](./public/images/desktop/job_graph.png)
 
 Inspect a recorded example run and the optional retry control.
 
@@ -350,9 +350,9 @@ Drag across the chart to mark an arc-length interval on the mesh.
 
 ## 21.29 Flow exploration {#group-29}
 
-Inspect the seed line and integration controls.
+Review seed placement and integration settings before tracing.
 
-[![Inspect the seed line and integration controls.](./public/images/desktop/streamline-current.png)](./public/images/desktop/streamline-current.png)
+[![Review seed placement and integration settings before tracing.](./public/images/desktop/streamline-current.png)](./public/images/desktop/streamline-current.png)
 
 Preview the seed positions before moving either endpoint.
 

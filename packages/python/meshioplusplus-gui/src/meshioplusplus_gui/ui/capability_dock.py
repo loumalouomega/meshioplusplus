@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from .. import solver_capability as sc
+from .parameter_help import group, parameter
+from .tool_panels import section
 
 
 class CapabilityDock(QDockWidget):
@@ -30,16 +32,23 @@ class CapabilityDock(QDockWidget):
         self.problem.addItems(sorted(sc.PROBLEMS))
         self.problem.setAccessibleName("Problem type")
         self.problem.currentTextChanged.connect(lambda _t: self._fill())
-        layout.addWidget(self.problem)
+        form = group(layout, "Analysis requirements", "problem")
+        parameter(
+            form,
+            "Problem type",
+            self.problem,
+            "Choose the analysis to list the required model inputs. Tick each item already defined in your case.",
+        )
         layout.addWidget(QLabel("What the case defines"))
         self.provided = QListWidget()
         self.provided.setAccessibleName("Defined items")
         layout.addWidget(self.provided)
-        layout.addWidget(QLabel("Solver features, one per line (optional)"))
+        advanced = section(layout, "Solver features")
         self.features = QPlainTextEdit()
         self.features.setMaximumHeight(70)
         self.features.setAccessibleName("Solver features")
-        layout.addWidget(self.features)
+        self.features.setPlaceholderText("Enter one supported feature per line")
+        advanced.addWidget(self.features)
         self.check_button = QPushButton("Check")
         self.check_button.clicked.connect(self.check)
         layout.addWidget(self.check_button)

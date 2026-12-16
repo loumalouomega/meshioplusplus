@@ -29,6 +29,12 @@ Choose **Panels** beside the ribbon tabs to open tools for the current task. For
 
 **Find command** works from every tab. Pin frequent actions to [quick access](./gui-gallery.md#group-1). In **Tools → Panels → Workflow tools**, type part of a calculator name and select a suggestion. Switching calculators keeps your inputs while the window stays open.
 
+### Keep the viewport controls focused
+
+In **Documents → Display**, choose a result under **Colour by**. **Component** appears for fields with multiple components. When a point vector is available, choose it under **Deform by** to reveal **Scale** and **Undeformed**. Select **(undeformed)** to return to the original geometry. The colour settings remain available throughout.
+
+During playback, open the circled **i** beside **Loop**, **Once** or **Ping-pong** for an explanation of the range and direction. In the entity table, the **i** beside the numeric filters explains how **Min** and **Max** include their endpoints.
+
 ### Understand a parameter
 
 Look for a circled **i** beside an input. Hover for a hint, click for a longer look, or focus the input and press **F1**. Press **Esc** to dismiss the explanation. Every input in **Workflow tools** has help, including the text boxes for lists and JSON.
@@ -345,15 +351,17 @@ See the [event and report examples](./gui-gallery.md#group-33) and the [FEM note
 
 ### Workspace, presentation and workflow building blocks
 
-Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. **Customise ribbon…** selects groups for each tab. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
+Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. In **Customise ribbon…**, type a tab or group name to narrow the list. Clearing the search restores the full list and keeps your check marks. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
 
-**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. **Window → Keyboard shortcuts…** validates keys and checks conflicts by focus context.
+**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Window → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
 
 **Save current layout…** records local dock positions, the active tab, hidden groups, compact mode, quick access, viewport layout and splitter proportions. To share the arrangement, use **Export layout…** and **Import layout…**. The JSON includes panel visibility and view choices. Native window coordinates, model contents and file history stay local. Review unavailable commands before applying. Missing pins stay in the list for when their provider returns. **Reset layout** brings the panels and ribbon back without editing the model. [See the workspace controls](./gui-gallery.md#group-1).
 
 Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36](./roadmap.md#native-gui). `workspace` stores a layout and quick access strip by action identifier and finds shortcut conflicts by focus context: a global key overlaps every context, while sketch capture and the viewport do not overlap each other. It previews an import by listing unavailable actions and always keeps a recovery command reachable. `presentation_tracks` interpolates display properties with hold, linear or eased keys, snaps keys to simulation events and keeps solver samples discrete unless interpolation is requested. Its frame manifest records a checksum per frame, so an interrupted export renders only missing or changed frames. `workflow_cache` reruns a step only when its inputs, parameters or provider change, and reports why.
 
 ### Analysis building blocks
+
+The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
 
 The Selection Sets dock has a working-selection row: *Grow* adds one ring of node-sharing cells, *Shrink* removes one, *Invert* flips the set within the document, *Undo* and *Redo* step through selections only (mesh edits never touch this history) and *Save as set* promotes the result to a named set. From Python, `session.select_cells`, `grow_selection(rings=…, max_angle=…, stop_sets=[…])`, `shrink_selection`, `invert_selection`, `undo_selection`, `redo_selection` and `promote_selection` do the same. Growth by angle stops at a fold, and cells of a named seam set are never added. The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within 20 pixels, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Lasso gestures, visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 21.3](./roadmap.md#gui-precise-viewport-selection)).
 
@@ -371,7 +379,9 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Editing in the viewport
 
-Use **Window → Selection Sets** with the window, lasso or brush pick modes. Drag a rectangle or lasso to preview a count before release. Brush strokes add cells to the working selection. Narrow candidates by cell type, region, block or CAD entity. [Compare the three gestures](./gui-gallery.md#group-3).
+Use **Window → Selection Sets** with the window, lasso or brush pick modes. Drag a rectangle or lasso to preview a count before release. Brush strokes add cells to the working selection. Expand **Limit viewport picks** to restrict candidates by cell type, region, block or CAD entity. Filters stay active when collapsed. Expand **Combine saved sets** for union, intersection, subtraction or inversion. Invert needs only the selected set. [Compare the three gestures](./gui-gallery.md#group-3).
+
+In **Sketch**, open the **i** beside **Constraints** for the constraint syntax. Expand **Arcs and sketch plane** for curved edges or a different plane normal.
 
 Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
 
@@ -382,6 +392,8 @@ In **Window → Results and plots → Path probe**, sample a polyline and drag h
 ![A shaded interval across the temperature profile highlights its path on the mesh](./public/images/desktop/interval.png)
 
 ### Remaining workflow building blocks
+
+In **Job graph**, expand **Resource limits** to cap CPU, memory, scratch space or licence use. Zero leaves a resource unrestricted.
 
 Window → Solver and studies → Job graph takes one line per stage, `name: needs a b; cpu 2; mem 4; time 3`, orders the stages by their declared inputs, rejects unknown inputs and dependency cycles, and plans start and end times under CPU and memory limits with the reason each waiting job is held.
 
