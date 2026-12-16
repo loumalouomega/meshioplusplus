@@ -217,6 +217,7 @@ class MainWindow(QMainWindow):
         from .fastener_dock import FastenerDock
         from .feature_dock import FeatureDock
         from .field_dock import FieldDock
+        from .gallery_dock import GalleryDock
         from .idealisation_dock import IdealisationDock
         from .job_graph_dock import JobGraphDock
         from .layup_dock import LayupDock
@@ -368,6 +369,9 @@ class MainWindow(QMainWindow):
         self.tutorial_dock = TutorialDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.tutorial_dock)
         self.tutorial_dock.hide()
+        self.gallery_dock = GalleryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.gallery_dock)
+        self.gallery_dock.hide()
 
         self.deck_dock = DeckDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.deck_dock)
@@ -1088,6 +1092,7 @@ class MainWindow(QMainWindow):
             ("workflow_tools", self.workflow_dock),
             ("workflow_builder", self.workflow_builder_dock),
             ("tutorials", self.tutorial_dock),
+            ("sample gallery", self.gallery_dock),
             ("deck", self.deck_dock),
             ("surgery", self.surgery_dock),
             ("assembly", self.assembly_dock),
