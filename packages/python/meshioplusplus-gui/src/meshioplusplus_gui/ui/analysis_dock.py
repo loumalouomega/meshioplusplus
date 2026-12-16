@@ -69,6 +69,11 @@ class AnalysisDock(QDockWidget):
         self.width.setValue(5)
         self.width.setAccessibleName("Smoothing width")
         form.addRow("Smoothing width (odd)", self.width)
+        self.sigma = QDoubleSpinBox()
+        self.sigma.setDecimals(6)
+        self.sigma.setRange(0.0, 1e12)
+        self.sigma.setAccessibleName("Reference uncertainty")
+        form.addRow("Reference uncertainty (0 = none)", self.sigma)
         self.smooth_button = QPushButton("Add smoothed history")
         self.smooth_button.clicked.connect(lambda: self.derive("smooth"))
         self.detrend_button = QPushButton("Add detrended history")
@@ -170,7 +175,16 @@ class AnalysisDock(QDockWidget):
             t, v = signal_analysis.resample(
                 a["times"], a["values"], self._step(a["times"])
             )
+            rep = signal_analysis.sampling_report(a["times"])
             lines = [
+                f"Sampling: {rep['samples']} samples, "
+                + (
+                    "uniform"
+                    if rep["uniform"]
+                    else f"irregular, gaps after {rep['gaps']}"
+                )
+            ]
+            lines += [
                 f"Dominant frequency: {signal_analysis.dominant_frequency(t, signal_analysis.detrend(v)):g}"
             ]
             b = next(
@@ -191,6 +205,14 @@ class AnalysisDock(QDockWidget):
                 lines.append(
                     f"RMSE {m['rmse']:g}, bias {m['bias']:g}, R² {m['r2']:g}, lag {lag:g}"
                 )
+                if self.sigma.value() > 0:
+                    wm = signal_analysis.weighted_fit_metrics(
+                        w[:n], v[:n], sigma=self.sigma.value()
+                    )
+                    lines.append(
+                        f"Weighted RMSE {wm['rmse']:g}, chi² {wm['chi2']:g} "
+                        f"({len(wm['used'])} samples)"
+                    )
             self.signal_out.setText("\n".join(lines))
         except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
             self.signal_out.setText(

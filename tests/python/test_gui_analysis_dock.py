@@ -45,6 +45,10 @@ def test_signals_tab(dock):
     dock.analyse()
     text = dock.signal_out.text()
     assert "Dominant frequency: 5" in text and "lag" in text
+    assert "Sampling:" in text and "Weighted" not in text
+    dock.sigma.setValue(0.1)
+    dock.analyse()
+    assert "Weighted RMSE" in dock.signal_out.text()
     dock.window.session._require(None).histories.clear()
     dock.refresh()
     dock.analyse()

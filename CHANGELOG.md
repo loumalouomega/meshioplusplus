@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Analysis dock's Signals tab reports the sampling (gaps, uniformity) and a reference-uncertainty weighted RMSE and chi² (roadmap 21.31).
 - GUI: `signal_analysis` gains uncertainty-weighted, censor-aware fit metrics, uncertainty bands and a sampling report (roadmap 21.31).
 - GUI: presentation plan tracks can animate camera `roll` (roadmap 21.34).
 - GUI: the presentation plan dock draws timed text callouts (`start end text` lines) on rendered frames (roadmap 21.34).
