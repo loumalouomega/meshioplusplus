@@ -90,3 +90,31 @@ def test_integration_samples_of_a_cell():
         s.integration_samples("flat", 0)
     with pytest.raises(KeyError):
         s.integration_samples("nope", 0)
+
+
+def test_dock_inspects_integration_samples(qtbot):
+    from meshioplusplus_gui.ui.recovery_dock import RecoveryDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = RecoveryDock(win)
+    assert dock.inspect_samples() is None and "No integration-point" in (
+        dock.status.text()
+    )
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("triangle", np.array([[0, 1, 2]])), ("triangle", np.array([[1, 3, 2]]))],
+    )
+    mesh.cell_data["sig"] = [np.array([[1.0, 3.0, 2.0]]), np.array([[5.0, 7.0, 6.0]])]
+    win.session.add(mesh, "m")
+    dock.refresh()
+    assert dock.sample_field.count() == 1
+    dock.sample_cell.setValue(1)
+    rep = dock.inspect_samples()
+    assert rep["mean"] == pytest.approx(6.0) and dock.sample_table.rowCount() == 3
+    assert "Cell 1: 3 sample(s)" in dock.status.text()
+    dock.sample_cell.setValue(9)
+    assert dock.inspect_samples() is None and "Cannot inspect" in dock.status.text()

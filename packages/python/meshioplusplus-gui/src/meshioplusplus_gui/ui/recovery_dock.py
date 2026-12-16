@@ -8,6 +8,9 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QLabel,
     QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +36,20 @@ class RecoveryDock(QDockWidget):
         self.select_button.clicked.connect(self.select_flagged)
         layout.addWidget(self.recover_button)
         layout.addWidget(self.select_button)
+        self.sample_field = QComboBox()
+        self.sample_field.setAccessibleName("Integration-point field")
+        layout.addWidget(self.sample_field)
+        self.sample_cell = QSpinBox()
+        self.sample_cell.setRange(0, 2_000_000_000)
+        self.sample_cell.setAccessibleName("Cell to inspect")
+        layout.addWidget(self.sample_cell)
+        self.inspect_button = QPushButton("Inspect the integration-point samples")
+        self.inspect_button.clicked.connect(self.inspect_samples)
+        layout.addWidget(self.inspect_button)
+        self.sample_table = QTableWidget(0, 2)
+        self.sample_table.setHorizontalHeaderLabels(("Sample", "Value"))
+        self.sample_table.setAccessibleName("Integration-point samples")
+        layout.addWidget(self.sample_table)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -42,9 +59,17 @@ class RecoveryDock(QDockWidget):
 
     def refresh(self):
         self.field.clear()
+        self.sample_field.clear()
         doc = self.window.session.document()
         if doc is None:
             return []
+        self.sample_field.addItems(
+            sorted(
+                k
+                for k, blocks in doc.mesh.cell_data.items()
+                if blocks and all(getattr(v, "ndim", 1) >= 2 for v in blocks)
+            )
+        )
         names = sorted(
             k
             for k, blocks in doc.mesh.cell_data.items()
@@ -85,3 +110,34 @@ class RecoveryDock(QDockWidget):
         self.window.session.select_cells(cells)
         self.status.setText(f"Selected {len(cells)} cell(s) around flagged nodes")
         return cells
+
+    def inspect_samples(self):
+        """List the raw samples of one cell, with their mean and spread."""
+        name = self.sample_field.currentText()
+        if not name:
+            self.status.setText("No integration-point field in the active document")
+            return None
+        try:
+            rep = self.window.session.integration_samples(
+                name, self.sample_cell.value()
+            )
+        except (KeyError, ValueError, IndexError) as exc:
+            self.status.setText(f"Cannot inspect: {exc}")
+            return None
+        samples = rep["samples"]
+        self.sample_table.setRowCount(len(samples))
+        for i, row in enumerate(samples):
+            text = ", ".join(
+                f"{v:.6g}" for v in (row if hasattr(row, "__len__") else [row])
+            )
+            self.sample_table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+            self.sample_table.setItem(i, 1, QTableWidgetItem(text))
+        mean = rep["mean"]
+        mean_text = ", ".join(
+            f"{v:.6g}" for v in (mean if hasattr(mean, "__len__") else [mean])
+        )
+        self.status.setText(
+            f"Cell {rep['cell']}: {len(samples)} sample(s), mean {mean_text}, "
+            + f"spread {rep['spread']:.3g} of the largest magnitude"
+        )
+        return rep

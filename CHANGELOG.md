@@ -28,6 +28,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
 - GUI: Window → Surface preparation can measure midsurface thickness to the other face's surface instead of its nodes.
+- GUI: Window → Nodal recovery lists one cell's integration-point samples with their mean and spread.
 - GUI: `Session.integration_samples` reports one cell's raw integration-point samples with their mean and spread.
 - GUI: Window → Modal correlation reads the modal frequencies of the selected modes from the document's field data.
 - GUI: Window → Modal correlation browses the frequency response between two nodes over a sweep and names the resonance peaks.
