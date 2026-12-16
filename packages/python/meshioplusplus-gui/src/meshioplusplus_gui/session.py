@@ -1813,6 +1813,28 @@ class Session:
         error = float(np.linalg.norm(total - np.asarray(resultant, float)))
         return dict(nodes=len(nodes), total=total.tolist(), error=error)
 
+    def integration_samples(
+        self, field: str, cell: int, document: Optional[str] = None
+    ) -> dict:
+        """The raw integration-point samples stored in cell data ``field`` for
+        one cell (global, block-major number) with their recovered mean and
+        spread; see :func:`stress_recovery.sample_report`. Raises ``KeyError``
+        for a missing field and ``ValueError`` when the data has no sample
+        axis."""
+        from .stress_recovery import sample_report
+
+        doc = self._require(document)
+        if field not in doc.mesh.cell_data:
+            raise KeyError(f"no cell field {field!r}")
+        blocks = doc.mesh.cell_data[field]
+        try:
+            full = np.concatenate([np.asarray(b, float) for b in blocks])
+        except ValueError:
+            raise ValueError("the blocks differ in their number of samples") from None
+        rep = sample_report(full, int(cell))
+        rep["field"], rep["cell"] = field, int(cell)
+        return rep
+
     def compare_recovery(self, path: str) -> dict:
         """What an autosave would change against the last complete save of
         the project at ``path`` (no mesh is loaded); see

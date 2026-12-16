@@ -56,3 +56,37 @@ def test_dock(qtbot):
     assert dock.select_flagged() == [] and "No flagged" in dock.status.text()
     assert dock.recover()["flagged"]
     assert dock.select_flagged() == [0, 1, 2] and "3 cell" in dock.status.text()
+
+
+def test_integration_samples_of_a_cell():
+    from meshioplusplus_gui.stress_recovery import sample_report
+
+    field = np.array([[1.0, 3.0, 2.0], [5.0, 5.0, 5.0]])
+    rep = sample_report(field, 0)
+    assert rep["samples"].tolist() == [1.0, 3.0, 2.0]
+    assert rep["mean"] == pytest.approx(2.0)
+    assert rep["spread"] == pytest.approx(2.0 / 3.0)
+    assert sample_report(field, 1)["spread"] == 0.0
+    tensor = np.zeros((1, 2, 3))
+    tensor[0, 1] = [1, 2, 3]
+    rep = sample_report(tensor, 0)
+    assert rep["mean"].tolist() == [0.5, 1.0, 1.5] and rep["spread"] == pytest.approx(1)
+    with pytest.raises(ValueError, match="cells, samples"):
+        sample_report(np.zeros(4), 0)
+    with pytest.raises(IndexError):
+        sample_report(field, 2)
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    mesh = mio.Mesh(
+        pts,
+        [("triangle", np.array([[0, 1, 2]])), ("triangle", np.array([[1, 3, 2]]))],
+    )
+    mesh.cell_data["sig"] = [np.array([[1.0, 3.0]]), np.array([[5.0, 7.0]])]
+    mesh.cell_data["flat"] = [np.array([1.0]), np.array([2.0])]
+    s = Session()
+    s.add(mesh, "m")
+    got = s.integration_samples("sig", 1)
+    assert got["mean"] == pytest.approx(6.0) and got["cell"] == 1
+    with pytest.raises(ValueError):
+        s.integration_samples("flat", 0)
+    with pytest.raises(KeyError):
+        s.integration_samples("nope", 0)

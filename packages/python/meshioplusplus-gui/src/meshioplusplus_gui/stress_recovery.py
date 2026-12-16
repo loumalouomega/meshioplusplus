@@ -76,3 +76,32 @@ def nodal_average_blocks(blocks, block_values, n_points):
     used = count > 0
     out[used] = total[used] / count[used]
     return out, np.where(used, hi - lo, np.nan)
+
+
+def sample_report(field, cell):
+    """Raw integration-point samples of one cell and what they recover to.
+
+    ``field`` is cell data with a point-per-sample axis: ``(cells, samples)``
+    for a scalar or ``(cells, samples, components)`` for a tensor or vector.
+    Returns the ``samples`` of ``cell``, their ``mean`` (the cell's recovered
+    value), ``minimum`` and ``maximum`` per component, and the ``spread``
+    (maximum minus minimum) relative to the largest magnitude, the figure
+    :func:`discontinuity_index` also judges. Raises ``ValueError`` for data
+    without a sample axis and ``IndexError`` for a cell out of range."""
+    data = np.asarray(field, float)
+    if data.ndim not in (2, 3) or data.shape[1] < 1:
+        raise ValueError(
+            "integration-point data is (cells, samples) or (cells, samples, comps)"
+        )
+    if not 0 <= cell < len(data):
+        raise IndexError(f"cell {cell} is out of range ({len(data)} cells)")
+    samples = data[cell]
+    low, high = samples.min(axis=0), samples.max(axis=0)
+    scale = float(np.abs(samples).max()) or 1.0
+    return dict(
+        samples=samples,
+        mean=samples.mean(axis=0),
+        minimum=low,
+        maximum=high,
+        spread=float(np.max(high - low) / scale),
+    )
