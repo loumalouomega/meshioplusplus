@@ -1888,8 +1888,20 @@ class Session:
         if getattr(self, "_revisions", None) is None:
             self._revisions = Revisions(self._branch_state())
             self._branch_meshes = {}
+            self._branch_setups = {}
             self._store_branch_meshes()
+            self._store_branch_setup(self._revisions.heads["main"])
         return self._revisions
+
+    def _store_branch_setup(self, rid: str) -> None:
+        """Keep the saved views and the case setup as they were at ``rid``,
+        so one can be copied across branches later."""
+        import copy
+
+        self._branch_setups[rid] = dict(
+            views=copy.deepcopy(self.view_presets),
+            problem=copy.deepcopy(self.problem),
+        )
 
     @staticmethod
     def _branch_digest(mesh) -> str:
@@ -1930,7 +1942,9 @@ class Session:
         """Record the documents as they are on the current branch."""
         rev = self._branches()
         self._store_branch_meshes()
-        return rev.commit(self._branch_state())
+        rid = rev.commit(self._branch_state())
+        self._store_branch_setup(rid)
+        return rid
 
     def fork_branch(self, name: str) -> str:
         """Start a branch from the current head; edits made afterwards can
@@ -1940,7 +1954,9 @@ class Session:
     def switch_branch(self, name: str) -> dict:
         """Bring the documents to the head of branch ``name`` as undoable
         edits. Documents the branch has but this session lacks are reported
-        in ``missing``, never recreated."""
+        in ``missing``, never recreated. The saved views and the case setup
+        are replaced by the branch's last checkpoint (that part is not
+        covered by undo)."""
         rev = self._branches()
         self._store_branch_meshes()
         state = rev.switch(name)
@@ -1953,6 +1969,12 @@ class Session:
             elif self._branch_state().get(doc_name) != digest:
                 self._replace(doc, mesh, label=f"switch to branch {name}")
                 changed.append(doc_name)
+        import copy
+
+        setup = self._branch_setups.get(rev.heads[name])
+        if setup is not None:  # the saved views and case setup follow the branch
+            self.view_presets = copy.deepcopy(setup["views"])
+            self.problem = copy.deepcopy(setup["problem"])
         return dict(branch=name, changed=changed, missing=missing)
 
     def _branch_mesh(self, branch: str, document: str):
@@ -2017,6 +2039,56 @@ class Session:
         else:
             out.cell_data[field] = [v.copy() for v in values]
         self._replace(doc, out, label=f"copy {field} from {branch}")
+        return info
+
+    def _branch_setup(self, branch: str) -> dict:
+        rev = self._branches()
+        if branch not in rev.heads:
+            raise KeyError(branch)
+        return self._branch_setups[rev.heads[branch]]
+
+    def copy_view_from_branch(
+        self, branch: str, name: str, preview: bool = False
+    ) -> dict:
+        """Copy a saved view from another branch's last checkpoint into this
+        one under the same name. Returns ``overwrites``; nothing changes with
+        ``preview``. Raises ``KeyError`` for an unknown branch or view."""
+        import copy
+
+        views = self._branch_setup(branch)["views"]
+        if name not in views:
+            raise KeyError(f"branch {branch!r} has no view {name!r}")
+        info = dict(overwrites=name in self.view_presets)
+        if not preview:
+            self.view_presets[name] = copy.deepcopy(views[name])
+        return info
+
+    def copy_material_from_branch(
+        self, branch: str, name: str, preview: bool = False
+    ) -> dict:
+        """Copy a case material from another branch's last checkpoint.
+
+        The preview names what the copy does not bring: the ``used_by`` regions
+        that used it there (assignments stay as they are here) and
+        ``unused_here`` when nothing in this case's sections names it. Returns
+        ``overwrites``, ``used_by`` and ``unused_here``; raises ``ValueError``
+        when this study has no case setup and ``KeyError`` for an unknown
+        branch or material."""
+        import copy
+
+        if self.problem is None:
+            raise ValueError("this study has no case setup to copy a material into")
+        src = self._branch_setup(branch)["problem"]
+        if src is None or name not in src.materials:
+            raise KeyError(f"branch {branch!r} has no material {name!r}")
+        info = dict(
+            overwrites=name in self.problem.materials,
+            used_by=sorted(sec.region for sec in src.sections if sec.material == name),
+            unused_here=not any(sec.material == name for sec in self.problem.sections),
+        )
+        if not preview:
+            self.problem.materials[name] = copy.deepcopy(src.materials[name])
+            self.problem.stale = True
         return info
 
     def branch_report(self) -> list:

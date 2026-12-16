@@ -109,6 +109,12 @@ class ProjectRecoveryDock(QDockWidget):
         self.copy_button.clicked.connect(lambda: self.copy_field(False))
         crow.addWidget(self.copy_preview)
         crow.addWidget(self.copy_button)
+        self.copy_view_button = QPushButton("Copy the view of that name")
+        self.copy_view_button.clicked.connect(lambda: self.copy_setup("view"))
+        self.copy_material_button = QPushButton("Copy the material of that name")
+        self.copy_material_button.clicked.connect(lambda: self.copy_setup("material"))
+        crow.addWidget(self.copy_view_button)
+        crow.addWidget(self.copy_material_button)
         thumbs = QHBoxLayout()
         layout.addLayout(thumbs)
         self.saved_thumb = QLabel("")
@@ -284,3 +290,28 @@ class ProjectRecoveryDock(QDockWidget):
             + ("; it replaces the existing field" if rep["overwrites"] else "")
         )
         return rep
+
+    def copy_setup(self, what):
+        """Copy a saved view or a case material of the typed name from the
+        typed branch's last checkpoint, saying what the copy overwrites and,
+        for a material, which regions used it there."""
+        session = self.window.session
+        branch = self.branch_name.text().strip()
+        name = self.field_name.text().strip()
+        copy = (
+            session.copy_view_from_branch
+            if what == "view"
+            else session.copy_material_from_branch
+        )
+        try:
+            info = copy(branch, name)
+        except (KeyError, ValueError) as exc:
+            self.report.setPlainText(f"Cannot copy: {exc}")
+            return None
+        note = "; it replaces the one here" if info["overwrites"] else ""
+        if what == "material" and info["used_by"]:
+            note += (
+                "; its assignments to " + ", ".join(info["used_by"]) + " are not copied"
+            )
+        self.report.setPlainText(f"Copied the {what} {name}{note}")
+        return info

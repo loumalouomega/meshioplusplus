@@ -809,3 +809,108 @@ def test_an_interrupted_save_leaves_the_last_complete_revision_intact(
     )
     fresh = Session()
     assert pj.load_project(fresh, root).title == "good"
+
+
+def test_a_view_and_a_material_can_be_copied_from_another_branch():
+    import meshioplusplus as mio
+    from meshioplusplus_gui.problem import (
+        Material,
+        ProblemDefinition,
+        SectionAssignment,
+    )
+    from meshioplusplus_gui.session import Session
+
+    s = Session()
+    s.add(
+        mio.Mesh(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+            [("triangle", np.array([[0, 1, 2]]))],
+        ),
+        "part",
+    )
+    s.problem = ProblemDefinition()
+    s.problem.materials["steel"] = Material("steel", properties={"E": 2e11})
+    s.view_presets["front"] = {"camera": [0, 0, 1]}
+    s.fork_branch("alt")
+    s.problem.materials["alu"] = Material("alu", properties={"E": 7e10})
+    s.problem.sections.append(SectionAssignment(1, "Skin", "alu"))
+    s.view_presets["top"] = {"camera": [0, 1, 0]}
+    s.commit_checkpoint()
+    s.switch_branch("main")
+    assert "top" not in s.view_presets and "alu" not in s.problem.materials
+    assert s.copy_view_from_branch("alt", "top", preview=True) == dict(overwrites=False)
+    assert "top" not in s.view_presets
+    s.copy_view_from_branch("alt", "top")
+    assert s.view_presets["top"] == {"camera": [0, 1, 0]}
+    s.view_presets["top"]["camera"][0] = 9  # an independent copy
+    assert s.copy_view_from_branch("alt", "top", preview=True) == dict(overwrites=True)
+    assert s._branch_setup("alt")["views"]["top"] == {"camera": [0, 1, 0]}
+    info = s.copy_material_from_branch("alt", "alu", preview=True)
+    assert info == dict(overwrites=False, used_by=["Skin"], unused_here=True)
+    assert "alu" not in s.problem.materials
+    s.copy_material_from_branch("alt", "alu")
+    assert s.problem.materials["alu"].properties["E"] == 7e10 and s.problem.stale
+    with pytest.raises(KeyError):
+        s.copy_material_from_branch("alt", "nope")
+    with pytest.raises(KeyError):
+        s.copy_view_from_branch("zzz", "top")
+    with pytest.raises(KeyError):
+        s.copy_view_from_branch("alt", "nope")
+    s.problem = None
+    with pytest.raises(ValueError):
+        s.copy_material_from_branch("alt", "alu")
+
+
+def test_recovery_dock_copies_a_view_and_a_material():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import meshioplusplus as mio
+    from meshioplusplus_gui.problem import (
+        Material,
+        ProblemDefinition,
+        SectionAssignment,
+    )
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    QApplication.instance() or QApplication([])
+
+    class Host(QMainWindow):
+        session = Session()
+
+        def _refresh_panel(self):
+            pass
+
+    host = Host()
+    s = host.session
+    s.add(
+        mio.Mesh(
+            np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]]),
+            [("triangle", np.array([[0, 1, 2]]))],
+        ),
+        "p",
+    )
+    s.problem = ProblemDefinition()
+    dock = ProjectRecoveryDock(host)
+    dock.branch_name.setText("alt")
+    dock.fork()
+    s.view_presets["top"] = {"camera": [0, 1, 0]}
+    s.problem.materials["alu"] = Material("alu", properties={"E": 7e10})
+    s.problem.sections.append(SectionAssignment(1, "Skin", "alu"))
+    s.commit_checkpoint()
+    dock.branch_name.setText("main")
+    dock.switch()
+    dock.branch_name.setText("alt")
+    dock.field_name.setText("top")
+    assert dock.copy_setup("view") == dict(overwrites=False)
+    assert "top" in s.view_presets
+    dock.field_name.setText("alu")
+    assert dock.copy_setup("material")["used_by"] == ["Skin"]
+    assert "Skin are not copied" in dock.report.toPlainText()
+    dock.field_name.setText("nope")
+    assert (
+        dock.copy_setup("material") is None
+        and "Cannot copy" in dock.report.toPlainText()
+    )

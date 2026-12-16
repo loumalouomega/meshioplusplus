@@ -40,6 +40,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Saved projects and autosaves keep the command log as inert text (up to 500 commands), and Window → Project recovery lists the commands an autosave would bring back beyond the last complete save.
 - GUI: Window → Extensions runs the settings-migration check on the selected extension and the session-event check.
 - GUI: `extension_check.events_check` and `migration_check` extend the extension compatibility kit to session listeners and to settings kept through a project migration.
+- GUI: Window → Project recovery copies a saved view or a case material between branches (the material's assignments are not copied and are named), and switching branches restores the branch's saved views and case setup.
 - GUI: Window → Project recovery can open a project written by a newer schema read-only; saving over it is refused and a recovered copy under another name can be saved.
 - GUI: Window → Project recovery compares the active document on two branches (geometry, fields, sets) and copies a point or cell field across with a preview that refuses a length mismatch.
 - GUI: Window → Project recovery checkpoints the open documents, forks named branches from the head, switches between them (undoable, meshes shared) and lists each branch's ancestry and where it first parted from the first one.
