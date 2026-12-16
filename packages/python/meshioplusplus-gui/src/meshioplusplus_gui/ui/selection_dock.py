@@ -153,6 +153,22 @@ class SelectionSetsDock(QDockWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        work = QHBoxLayout()
+        self.work_buttons = {}
+        for key, label in (
+            ("grow", "Grow"),
+            ("shrink", "Shrink"),
+            ("invert", "Invert"),
+            ("undo", "Undo"),
+            ("redo", "Redo"),
+            ("save", "Save as set"),
+        ):
+            button = QPushButton(label)
+            button.setToolTip("Working selection: " + label.lower())
+            button.clicked.connect(lambda checked=False, k=key: self.work(k))
+            work.addWidget(button)
+            self.work_buttons[key] = button
+        root.addLayout(work)
         self.setWidget(body)
         self.suggest_query(self.kind_box.currentText())
         self.refresh()
@@ -334,6 +350,38 @@ class SelectionSetsDock(QDockWidget):
                 self.session.selection_sets[name].target != "node"
             )
         self.create_btn.setEnabled(self.session.document() is not None)
+
+    def work(self, action: str) -> int:
+        """Apply a working-selection action and draw the result."""
+        s = self.session
+        try:
+            if action == "grow":
+                cells = s.grow_selection()
+            elif action == "shrink":
+                cells = s.shrink_selection()
+            elif action == "invert":
+                cells = s.invert_selection()
+            elif action == "undo":
+                cells = s.undo_selection()
+            elif action == "redo":
+                cells = s.redo_selection()
+            else:
+                name = self.name_edit.text().strip() or self._fresh_name("work")
+                s.promote_selection(name)
+                cells = s.working_selection()
+                self.refresh()
+                self.status.setText(f"Saved {len(cells)} cell(s) as {name}")
+        except (ValueError, RuntimeError) as exc:
+            self.status.setText(str(exc))
+            return 0
+        if action != "save":
+            self.status.setText(f"Working selection: {len(cells)} cell(s)")
+        if self.scene is not None:
+            doc = s.document().name if hasattr(s, "document") else None
+            self.scene.highlight_cells(cells, color=(1.0, 0.6, 0.0), document=doc)
+            if self._on_render is not None:
+                self._on_render()
+        return len(cells)
 
     def highlight_selected(self) -> int:
         """Draw the selected set on its document; returns the cells drawn."""

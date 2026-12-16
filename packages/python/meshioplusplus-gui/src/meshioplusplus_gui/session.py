@@ -1972,6 +1972,107 @@ class Session:
         document = self.selection_sets.pop(name).document
         self._emit("selection", document)
 
+    # -- working selection: grow, shrink, invert, undo (roadmap 21.3) ----------
+    def _working_history(self, doc):
+        from .selection_ops import SelectionHistory
+
+        store = self.__dict__.setdefault("_working", {})
+        return store.setdefault(doc.name, SelectionHistory())
+
+    def working_selection(self, document: Optional[str] = None) -> list[int]:
+        """The working set of global cell indices (sorted); separate from mesh
+        and selection-set undo."""
+        return sorted(self._working_history(self._require(document)).current)
+
+    def select_cells(self, cells, document: Optional[str] = None) -> list[int]:
+        doc = self._require(document)
+        n = sum(len(b) for b in doc.mesh.cells)
+        cells = [int(c) for c in cells]
+        if any(c < 0 or c >= n for c in cells):
+            raise ValueError("cell index out of range")
+        self._working_history(doc).set(cells)
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def _stop_cells(self, doc, stop_sets):
+        stop = set()
+        for name in stop_sets:
+            stop |= set(map(int, self.selection_cells(name, doc.name)))
+        return stop
+
+    def grow_selection(
+        self,
+        rings: int = 1,
+        max_angle: Optional[float] = None,
+        stop_sets=(),
+        document: Optional[str] = None,
+    ) -> list[int]:
+        """Grow the working set by ``rings`` of node-sharing cells, or across
+        neighbours whose surface normals differ by at most ``max_angle``
+        degrees. Cells of the ``stop_sets`` (named seams) are never added."""
+        from . import selection_ops as ops
+        from .selections import _cell_adjacency, _surface_normals
+
+        doc = self._require(document)
+        hist = self._working_history(doc)
+        if not hist.current:
+            raise ValueError("Select cells first")
+        adj = _cell_adjacency(doc.mesh)
+        n = sum(len(b) for b in doc.mesh.cells)
+        adj = {i: adj.get(i, set()) for i in range(n)}
+        stop = self._stop_cells(doc, stop_sets)
+        if max_angle is None:
+            new = ops.grow(hist.current, adj, stop, rings)
+        else:
+            blocked = {i: {j for j in a if j not in stop} for i, a in adj.items()}
+            new = ops.grow_by_angle(
+                hist.current, blocked, _surface_normals(doc.mesh), max_angle
+            )
+        hist.set(new)
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def shrink_selection(self, document: Optional[str] = None) -> list[int]:
+        """Remove one ring of cells that touch the outside of the set."""
+        from . import selection_ops as ops
+        from .selections import _cell_adjacency
+
+        doc = self._require(document)
+        hist = self._working_history(doc)
+        adj = _cell_adjacency(doc.mesh)
+        adj = {i: adj.get(i, set()) for i in hist.current}
+        hist.set(ops.shrink(hist.current, adj))
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def invert_selection(self, document: Optional[str] = None) -> list[int]:
+        doc = self._require(document)
+        n = sum(len(b) for b in doc.mesh.cells)
+        self._working_history(doc).invert(range(n))
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def undo_selection(self, document: Optional[str] = None) -> list[int]:
+        doc = self._require(document)
+        self._working_history(doc).undo()
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def redo_selection(self, document: Optional[str] = None) -> list[int]:
+        doc = self._require(document)
+        self._working_history(doc).redo()
+        self._emit("selection", doc.name)
+        return self.working_selection(doc.name)
+
+    def promote_selection(self, name: str, document: Optional[str] = None):
+        """Save the working set as a named fixed element selection."""
+        cells = self.working_selection(document)
+        if not cells:
+            raise ValueError("The working selection is empty")
+        return self.define_selection(
+            name, target="element", ids=cells, document=document
+        )
+
     def selection_cells(self, name: str, document: Optional[str] = None):
         """Global cell ids of a selection set: its elements, or for a node set
         the cells that use any of its nodes."""
