@@ -63,8 +63,50 @@ class AnalysisDock(QDockWidget):
         self.run_signal = QPushButton("Analyse")
         self.run_signal.clicked.connect(self.analyse)
         layout.addWidget(self.run_signal)
+        self.width = QSpinBox()
+        self.width.setRange(1, 999)
+        self.width.setSingleStep(2)
+        self.width.setValue(5)
+        self.width.setAccessibleName("Smoothing width")
+        form.addRow("Smoothing width (odd)", self.width)
+        self.smooth_button = QPushButton("Add smoothed history")
+        self.smooth_button.clicked.connect(lambda: self.derive("smooth"))
+        self.detrend_button = QPushButton("Add detrended history")
+        self.detrend_button.clicked.connect(lambda: self.derive("detrend"))
+        layout.addWidget(self.smooth_button)
+        layout.addWidget(self.detrend_button)
         self.signal_out = _label()
         layout.addWidget(self.signal_out)
+
+    def derive(self, kind):
+        """Add a smoothed or detrended copy of the chosen history to the plot."""
+        try:
+            doc = self.window.session._require(None)
+            a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
+            v = np.asarray(a["values"], float)
+            if kind == "smooth":
+                w = self.width.value()
+                if len(v) < w:
+                    raise ValueError(f"the history has fewer than {w} samples")
+                out = signal_analysis.moving_average(v, w)
+                label = f"{a['label']} (smoothed {w})"
+            else:
+                out = signal_analysis.detrend(v)
+                label = f"{a['label']} (detrended)"
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.signal_out.setText(
+                f"Cannot derive: {exc or 'choose a plotted history'}"
+            )
+            return None
+        if any(c.get("label") == label for c in doc.histories):
+            self.signal_out.setText(f"{label} already exists")
+            return None
+        curve = dict(a, label=label, values=out.tolist(), times=list(a["times"]))
+        curve.pop("observed", None)
+        doc.histories.append(curve)
+        self.window.session._emit("probe", doc.name)
+        self.signal_out.setText(f"Added {label}")
+        return curve
 
     def refresh(self, *_):
         try:

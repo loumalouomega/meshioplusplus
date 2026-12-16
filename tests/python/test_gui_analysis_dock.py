@@ -4,8 +4,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np
-import pytest
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
 
 pytest.importorskip("PySide6")
 pytest.importorskip("meshioplusplus_gui")
@@ -76,3 +76,34 @@ def test_main_window_exposes_the_dock(qtbot):
     qtbot.addWidget(w)
     w.commands["analysis"].trigger()
     assert w.analysis_dock.objectName() == "analysisDock"
+
+
+def test_derived_histories(qtbot):
+    import numpy as np
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.derive("smooth") is None and "Cannot derive" in dock.signal_out.text()
+    doc = win.session.add(
+        mio.Mesh(np.zeros((2, 3)), [("line", np.array([[0, 1]]))]), "m"
+    )
+    t = list(range(20))
+    doc.histories.append(dict(label="raw", times=t, values=[x + (-1) ** x for x in t]))
+    dock.refresh()
+    smooth = dock.derive("smooth")
+    assert smooth["label"] == "raw (smoothed 5)" and len(smooth["values"]) == 20
+    assert abs(smooth["values"][10] - 10.2) < 1e-9  # the ±1 ripple mostly averages out
+    assert dock.derive("smooth") is None and "already exists" in dock.signal_out.text()
+    flat = dock.derive("detrend")
+    assert max(abs(v) for v in flat["values"]) < 1.5
+    dock.width.setValue(99)
+    dock.width.setValue(41)
+    assert dock.derive("smooth") is None and "fewer than 41" in dock.signal_out.text()
+    assert len(doc.histories) == 3

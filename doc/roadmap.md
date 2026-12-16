@@ -1839,7 +1839,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.31 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
 
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag. The Tools dock also exposes a calculator for it.
+- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; alignment to observations remains. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag and adds smoothed or detrended copies of a history to the plot; alignment to observations remains. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.31.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
   - **21.31.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.

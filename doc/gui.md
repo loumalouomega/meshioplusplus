@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+The Signals tab of the Analysis dock can also add derived histories: a centred moving average of the chosen width (odd; edges are held) or a linear detrend. Each becomes a new curve labelled with its source and operation, so it is plotted next to the raw one; a history with fewer samples than the width, or a repeated operation, is refused.
+
 The material curve dock also takes temperature tables, one property per line (`YOUNG_MODULUS 20:200e9 600:100e9`). They are stored on the material and interpolated linearly by temperature (end values hold), as the problem's materials already do; each table needs two or more points with strictly increasing temperatures.
 
 The Solver log dock also takes a cases box (`name: element 1 2; material steel`, kinds `element`, `node`, `material`). Which cases need a retry intersects each case's objects with those mentioned by the shown error and warning lines (notes are ignored), so filtering the table first narrows the answer. It names cases; it does not start runs.
