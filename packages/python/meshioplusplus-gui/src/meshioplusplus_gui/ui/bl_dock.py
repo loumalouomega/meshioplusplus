@@ -113,6 +113,9 @@ class BoundaryLayerDock(QDockWidget):
         self.paint_button = QPushButton("Give the selected facets this role")
         self.paint_button.clicked.connect(self.paint)
         layout.addWidget(self.paint_button)
+        self.grow_button = QPushButton("Grow the layers into a new volume mesh")
+        self.grow_button.clicked.connect(self.grow)
+        layout.addWidget(self.grow_button)
         self.explain_button = QPushButton(
             "Explain how the wall patches meet their neighbours"
         )
@@ -245,6 +248,56 @@ class BoundaryLayerDock(QDockWidget):
             )
         )
         return res
+
+    def grow(self):
+        """Grow the stack (first height, growth ratio and layer count above)
+        from the wall facets with ``meshioplusplus.boundary_layer`` and add
+        the layers as the document ``<name>-layers``. The facets are the
+        painted or assigned wall roles when there are any, else the named wall
+        region; excluded and symmetry facets get no layers. The mesh library
+        grows layers from the whole surface it is given, so a wall patch that
+        should end at a symmetry plane is cut there by leaving the plane out,
+        not by stopping the layers on it."""
+        import meshioplusplus as mio
+
+        from ..boundary_layers import _region_cell_indices, wall_surface
+
+        session = self.window.session
+        try:
+            doc = session._require(None)
+            roles = getattr(self, "layer_roles", None)
+            if roles and roles["growth"]:
+                facets = roles["growth"]
+            else:
+                name = self.wall.text().strip()
+                if not name:
+                    raise ValueError("name the wall region or assign the layer roles")
+                facets = [int(c) for c in _region_cell_indices(doc.mesh, name)]
+            surface = wall_surface(doc.mesh, facets)
+            result, report = mio.boundary_layer(
+                surface,
+                self.first_height.value(),
+                num_layers=int(self.count.value()),
+                growth=self.fields["ratio"].value(),
+                reverse=self.inward.isChecked(),
+                return_report=True,
+            )
+        except (ValueError, KeyError, RuntimeError, AttributeError) as exc:
+            self.status.setText(f"Cannot grow the layers: {exc}")
+            return None
+        name = f"{doc.name}-layers"
+        if name in session.documents:
+            session.close(name)
+        source = doc.name
+        session.add(result, name)
+        session.activate(source)  # keep designing on the surface, not the layers
+        self.status.setText(
+            f"Grew {report['num_cells']} cell(s) ({report['num_wedges']} wedge, "
+            f"{report['num_hexahedra']} hexahedron) as {name}; worst scaled "
+            f"Jacobian {report['min_scaled_jacobian']:.3g}; "
+            f"{report['num_collapsed']} collapsed point(s)"
+        )
+        return report
 
     def paint(self):
         """Turn the working selection (made with the window, lasso or brush

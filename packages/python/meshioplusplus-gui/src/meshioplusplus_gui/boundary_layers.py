@@ -561,3 +561,32 @@ def explain_neighbours(mesh, roles: dict[str, str], kink: float = 30.0) -> list:
                 )
             )
     return out
+
+
+def wall_surface(mesh, facets):
+    """A surface mesh of just the given global facets (triangles and
+    quadrilaterals), with its points renumbered, ready for
+    :func:`meshioplusplus.boundary_layer`. Facets of other cell types are
+    ignored; raises ``ValueError`` when none are left."""
+    import meshioplusplus as mio
+
+    wanted = {int(c) for c in facets}
+    rows = {"triangle": [], "quad": []}
+    offset = 0
+    for block in mesh.cells:
+        if block.type in rows:
+            for k, row in enumerate(np.asarray(block.data, dtype=np.int64)):
+                if offset + k in wanted:
+                    rows[block.type].append(row)
+        offset += len(block)
+    if not any(rows.values()):
+        raise ValueError("no triangle or quad facets to grow layers from")
+    used = np.unique(np.concatenate([np.ravel(r) for r in rows.values() if r]))
+    renumber = {int(old): new for new, old in enumerate(used)}
+    cells = [
+        (kind, np.array([[renumber[int(i)] for i in row] for row in data]))
+        for kind, data in rows.items()
+        if data
+    ]
+    pts = np.asarray(mesh.points, dtype=float)[used]
+    return mio.Mesh(pts, cells)

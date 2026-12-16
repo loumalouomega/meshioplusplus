@@ -517,3 +517,48 @@ def test_dock_paints_selected_facets_with_a_role(qtbot):
     assert set(res["regions"]) == {"Painted", "Open"} and res["blocked"] == [6]
     # the painted patches take part in the neighbour explanation
     assert any("step in thickness" in r["text"] for r in dock.explain())
+
+
+def test_wall_surface_keeps_only_the_given_facets():
+    from meshioplusplus_gui.boundary_layers import wall_surface
+
+    surf = wall_surface(_patches(), [0, 1, 4])
+    assert sum(len(b.data) for b in surf.cells) == 3
+    assert len(surf.points) == 5  # the floor's four nodes plus one of the side wall
+    assert surf.cells[0].data.max() < len(surf.points)
+    with pytest.raises(ValueError, match="no triangle or quad"):
+        wall_surface(_patches(), [])
+
+
+def test_dock_grows_layers_from_the_wall_facets(qtbot):
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.bl_dock import BoundaryLayerDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_patches(), "m")
+    dock = BoundaryLayerDock(win)
+    assert dock.grow() is None and "Cannot grow" in dock.status.text()
+    dock.wall.setText("Floor")
+    dock.first_height.setValue(0.01)
+    dock.count.setValue(3)
+    report = dock.grow()
+    assert report["num_cells"] == 6  # two triangles, three layers each
+    assert "m-layers" in win.session.documents
+    assert win.session.document().name == "m"  # the surface stays active
+    wedges = sum(
+        len(b.data)
+        for b in win.session.documents["m-layers"].mesh.cells
+        if b.type == "wedge"
+    )
+    assert wedges == 6 and "Grew 6 cell(s)" in dock.status.text()
+    # roles replace the region name: only the wall patches grow
+    dock.roles.setText("Floor=wall, Side=wall, Inlet=exclude")
+    dock.assign_roles()
+    again = dock.grow()
+    assert (
+        again["num_cells"] == 12
+        and len([n for n in win.session.documents if n.endswith("-layers")]) == 1
+    )
