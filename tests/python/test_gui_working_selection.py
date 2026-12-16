@@ -490,3 +490,49 @@ def test_dragging_moves_a_streamline_seed_end_and_closed_docks_are_ignored(
     assert z == pytest.approx(0.0, abs=1e-6) and sd.end.text() == "4 0.8 0"
     w._on_left_release(None, None)
     assert w._source_handle is None
+
+
+def test_dragging_moves_a_sketch_point_and_solves_again(qtbot, tmp_path, monkeypatch):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui import viewport_drag as vd
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    w.session.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    w.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    cam = w.scene.renderer.GetActiveCamera()
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    sk = w.sketch_dock
+    sk.normal.setText("0 0 1")
+    sk.constraints.setPlainText("")
+    sk.points.setPlainText("1 0\n3 0\n3 1")
+    handles = sk.drag_handles()
+    assert [i for i, _ in handles] == [0, 1, 2]
+    px, py, _ = vd.to_display(w.scene.renderer, handles[2][1])
+    assert sk.grab_source(px, py) == 2
+    assert sk.grab_source(0, 0) is None
+    tx, ty, _ = vd.to_display(w.scene.renderer, [4.0, 0.5, 0.0])
+    xy = sk.drag_source(2, int(round(tx)), int(round(ty)))
+    assert xy[0] == pytest.approx(4.0, abs=0.02)
+    assert xy[1] == pytest.approx(0.5, abs=0.02)
+    rows = [ln.split() for ln in sk.points.toPlainText().splitlines()]
+    assert float(rows[2][0]) == pytest.approx(4.0, abs=0.02)
+    assert sk.sketch is not None, sk.status.text()
+    # the pick mode reaches it only while the dock is open
+    w.set_pick_mode("handles")
+    w.vtk_widget.SetEventInformation(int(round(tx)), int(round(ty)))
+    w._on_left_press(None, None)
+    assert w._source_handle is None
+    sk.show()
+    w._on_left_press(None, None)
+    assert w._source_handle == (sk, 2)
+    w._on_left_release(None, None)

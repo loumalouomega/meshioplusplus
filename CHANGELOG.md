@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the handles pick mode also drags the sketch points in the viewport; each moves in the view plane, is projected onto the sketch plane and the sketch is solved again (roadmap 21.6).
 - GUI: a handles pick mode lets the draggable points of the open docks be moved with the mouse: the size-field sources (a point or either end of a line) and the two ends of the streamline seed rake. Pressing within 12 pixels grabs the nearest, dragging moves it in the plane of the view, and the dock's table, fields and markers follow; a closed dock is ignored (roadmap 21.12, 21.29).
 - GUI: Window → Size field adds a point source at the last clicked point in one step, with the size, radius and growth shown; a line source still takes both ends from the point fields (roadmap 21.12).
 - GUI: a lasso pick mode takes a free outline dragged with the button held (a point every 4 pixels), previews the cells whose centres lie inside it at most ten times a second and picks them on release; a click without an outline picks nothing and changing the mode cancels it (roadmap 21.3).

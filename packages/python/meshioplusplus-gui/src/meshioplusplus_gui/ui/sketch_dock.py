@@ -127,6 +127,56 @@ class SketchDock(QDockWidget):
         self.status.setText(f"Added sketch point {row}")
         return xy
 
+    def drag_handles(self):
+        """The sketch points on the sketch plane in world space, keyed by
+        their number; none while the plane or the point list is invalid."""
+        try:
+            plane = self._plane()
+            rows = [
+                [float(v) for v in line.replace(",", " ").split()]
+                for line in self.points.toPlainText().splitlines()
+                if line.strip()
+            ]
+            return [
+                (i, plane.origin + x * plane.u + y * plane.v)
+                for i, (x, y) in enumerate(rows)
+            ]
+        except ValueError:
+            return []
+
+    def grab_source(self, x, y, radius=None):
+        """The number of the sketch point nearest display ``(x, y)``."""
+        from .. import viewport_drag as vd
+
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            return None
+        return vd.nearest_handle(
+            scene.renderer, self.drag_handles(), x, y, radius or vd.GRAB_RADIUS
+        )
+
+    def drag_source(self, handle, x, y):
+        """Move sketch point ``handle`` to display ``(x, y)``, project it onto
+        the sketch plane, write it back and solve again, so the constraints
+        move the rest of the outline with it. Returns the new plane
+        coordinates."""
+        from .. import viewport_drag as vd
+
+        scene = getattr(self.window, "scene", None)
+        current = dict(self.drag_handles()).get(handle)
+        if scene is None or current is None:
+            return None
+        plane = self._plane()
+        world = vd.move_in_view_plane(scene.renderer, current, x, y)
+        d = world - plane.origin
+        xy = (float(d @ plane.u), float(d @ plane.v))
+        lines = [ln for ln in self.points.toPlainText().splitlines() if ln.strip()]
+        lines[handle] = f"{xy[0]:.9g} {xy[1]:.9g}"
+        self.points.setPlainText("\n".join(lines))
+        if self.solve() is not None:
+            self.preview()
+        return xy
+
     def _geometry(self):
         plane = self._plane()
         arcs = sketch_script.parse_arcs(
