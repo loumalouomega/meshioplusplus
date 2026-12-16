@@ -127,6 +127,23 @@ class BeamSectionDock(QDockWidget):
         self.release_button = QPushButton("Check the releases")
         self.release_button.clicked.connect(self.check_releases)
         layout.addWidget(self.release_button)
+        layout.addWidget(QLabel("Chain nodes: x y z per line"))
+        self.chain = QPlainTextEdit("0 0 0\n1 0 0\n1 1 0\n1 1 1")
+        self.chain.setMaximumHeight(70)
+        self.chain.setAccessibleName("Chain nodes")
+        layout.addWidget(self.chain)
+        self.chain_up = QLineEdit("0 0 1")
+        self.chain_up.setAccessibleName("Start up vector")
+        form.addRow("Start up vector", self.chain_up)
+        self.chain_button = QPushButton("Propagate the frames and show the twists")
+        self.chain_button.clicked.connect(self.check_chain)
+        layout.addWidget(self.chain_button)
+        self.shell_text = QLineEdit("0.01 middle")
+        self.shell_text.setAccessibleName("Shell thickness and offset")
+        form.addRow("Shell: thickness offset", self.shell_text)
+        self.shell_button = QPushButton("Show the shell surface heights")
+        self.shell_button.clicked.connect(self.check_shell)
+        layout.addWidget(self.shell_button)
         self.report = QLabel("")
         self.report.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.report.setWordWrap(True)
@@ -176,3 +193,44 @@ class BeamSectionDock(QDockWidget):
             "\n".join(f"{who}: {why}" for who, why in rows) or "No mechanism found"
         )
         return rows
+
+    def check_chain(self):
+        try:
+            pts = [
+                [float(v) for v in line.split()]
+                for line in self.chain.toPlainText().splitlines()
+                if line.strip()
+            ]
+            up = [float(v) for v in self.chain_up.text().replace(",", " ").split()]
+            r = beam_sections.chain_frames(pts, None, start_up=up)
+        except (ValueError, TypeError) as exc:
+            self.report.setText(f"Cannot propagate: {exc}")
+            return None
+        lines = [f"member {i + 1}: twist {t:.1f} deg" for i, t in enumerate(r["twist"])]
+        lines += [f"member {i + 1}: {why}" for i, why in r["flags"]]
+        self.report.setText("\n".join(lines))
+        return r
+
+    def check_shell(self):
+        import numpy as np
+
+        try:
+            word = self.shell_text.text().split()
+            if not 1 <= len(word) <= 2:
+                raise ValueError("give a thickness and an offset")
+            offset = word[1] if len(word) == 2 else "middle"
+            try:
+                offset = float(offset)
+            except ValueError:
+                pass
+            r = beam_sections.shell_surfaces(
+                np.zeros((1, 3)), [[0, 0, 1]], float(word[0]), offset
+            )
+        except (ValueError, TypeError) as exc:
+            self.report.setText(f"Cannot place the surfaces: {exc}")
+            return None
+        self.report.setText(
+            f"Along the normal from the reference surface: top {r['top'][0][2]:+.6g}, "
+            f"bottom {r['bottom'][0][2]:+.6g}, mid-plane {r['middle'][0][2]:+.6g}"
+        )
+        return r

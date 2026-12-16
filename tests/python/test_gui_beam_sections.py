@@ -166,3 +166,29 @@ def test_beam_dock_checks_releases():
     assert dock.check_releases() is None and "Cannot check" in dock.report.text()
     dock.members.setPlainText("bad line")
     assert dock.check_releases() is None
+
+
+def test_beam_dock_propagates_frames_and_places_shell_surfaces():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    host = QMainWindow()
+    dock = BeamSectionDock(host)
+    assert dock.check_chain()["flags"] == [] and "member 3" in dock.report.text()
+    dock.chain.setPlainText("0 0 0\n1 0 0\n0 0 0")
+    assert (1, "reversed member") in dock.check_chain()["flags"]
+    dock.chain.setPlainText("0 0 0")
+    assert dock.check_chain() is None and "Cannot propagate" in dock.report.text()
+    r = dock.check_shell()
+    assert r["top"][0][2] == pytest.approx(0.005)
+    dock.shell_text.setText("0.01 top")
+    assert dock.check_shell()["top"][0][2] == pytest.approx(0.0)
+    dock.shell_text.setText("0.01 0.25")
+    assert dock.check_shell()["shift"][0] == pytest.approx(0.0025)
+    dock.shell_text.setText("0 middle")
+    assert dock.check_shell() is None and "Cannot place" in dock.report.text()
