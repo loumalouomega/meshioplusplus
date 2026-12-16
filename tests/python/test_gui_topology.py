@@ -349,3 +349,28 @@ def test_cap_leaks_closes_the_shell(qtbot):
     win.session = s
     dock = TopologyDock(win)
     assert dock.cap_leaks()["caps"] == 1 and "Capped 1" in dock.status.text()
+
+
+def test_cap_the_leak_nearest_a_click(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    box = _box_faces(0.0)
+    s.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    k, dist = s.nearest_leak([0.5, 0.5, 1.0])
+    assert k == 0 and dist <= 1.0
+    closed = Session()
+    closed.add(_box_faces(0.0), "c")
+    assert closed.nearest_leak([0, 0, 0]) is None
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    win.scene = SimpleNamespace(last_pick_position=None)
+    dock = TopologyDock(win)
+    assert dock.cap_picked_leak() is None and "Click the opening" in dock.status.text()
+    win.scene.last_pick_position = (0.5, 0.5, 1.0)
+    assert dock.cap_picked_leak()["caps"] == 1
+    assert "Capped leak 1" in dock.status.text()

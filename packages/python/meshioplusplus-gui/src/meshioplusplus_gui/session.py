@@ -3694,15 +3694,8 @@ class Session:
             inside=inside, watertight=not leaks, leaks=len(leaks), suspect=suspect
         )
 
-    def cap_leaks(self, leaks=None, documents=None, tolerance: float = 1e-9):
-        """Cap the shell's holes with temporary fans in a new document.
-
-        ``leaks`` picks holes by index in the report's order (all when
-        ``None``). The caps live in their own document ``caps`` so closing it
-        takes them away; with it the shell is watertight. Returns the number
-        of caps and the name, or ``None`` when nothing leaks."""
-        import meshioplusplus as mio
-
+    def _leak_groups(self, documents=None, tolerance: float = 1e-9):
+        """Merged node coordinates (3-D) and the hole groups of the shell."""
         from . import shared_topology as st
 
         names = sorted(documents or self.documents)
@@ -3720,6 +3713,36 @@ class Session:
         groups = st.leak_groups(st.open_edges(faces, maps))
         pts3 = np.zeros((len(points), 3))
         pts3[:, : np.asarray(points).shape[1]] = points
+        return pts3, groups
+
+    def nearest_leak(self, point, documents=None, tolerance: float = 1e-9):
+        """The hole of the shell closest to ``point``: ``(index, distance)``
+        with the index in the report's order (the one ``cap_leaks`` takes), or
+        ``None`` when the shell has no hole."""
+        pts3, groups = self._leak_groups(documents, tolerance)
+        if not groups:
+            return None
+        x = np.zeros(3)
+        x[: len(np.ravel(point))] = np.ravel(point)[:3]
+        best = None
+        for k, g in enumerate(groups):
+            d = float(np.linalg.norm(pts3[g["nodes"]] - x, axis=1).min())
+            if best is None or d < best[1]:
+                best = (k, d)
+        return best
+
+    def cap_leaks(self, leaks=None, documents=None, tolerance: float = 1e-9):
+        """Cap the shell's holes with temporary fans in a new document.
+
+        ``leaks`` picks holes by index in the report's order (all when
+        ``None``). The caps live in their own document ``caps`` so closing it
+        takes them away; with it the shell is watertight. Returns the number
+        of caps and the name, or ``None`` when nothing leaks."""
+        import meshioplusplus as mio
+
+        from . import shared_topology as st
+
+        pts3, groups = self._leak_groups(documents, tolerance)
         chosen = range(len(groups)) if leaks is None else leaks
         all_pts, all_tris = [], []
         for k in chosen:

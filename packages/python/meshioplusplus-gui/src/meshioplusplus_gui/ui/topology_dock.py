@@ -58,8 +58,11 @@ class TopologyDock(QDockWidget):
         self.seed_button = QPushButton("Classify the seeds")
         self.seed_button.clicked.connect(self.classify)
         layout.addWidget(self.seed_button)
+        self.cap_picked_button = QPushButton("Cap the leak nearest the last click")
+        self.cap_picked_button.clicked.connect(self.cap_picked_leak)
         self.cap_button = QPushButton("Cap the leaks temporarily")
         self.cap_button.clicked.connect(self.cap_leaks)
+        layout.addWidget(self.cap_picked_button)
         layout.addWidget(self.cap_button)
         self.cavity_button = QPushButton("Preview the kept cavities")
         self.cavity_button.clicked.connect(self.preview_cavities)
@@ -207,6 +210,26 @@ class TopologyDock(QDockWidget):
                 + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g}); the path to the "
                 + "outside is drawn"
             )
+        return res
+
+    def cap_picked_leak(self):
+        """Cap only the hole nearest the last click in the viewport."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click the opening to cap in the viewport first")
+            return None
+        found = self.window.session.nearest_leak(pos, tolerance=self.tolerance.value())
+        if found is None:
+            self.status.setText("The shell has no leak to cap")
+            return None
+        res = self.window.session.cap_leaks(
+            [found[0]], tolerance=self.tolerance.value()
+        )
+        self.status.setText(
+            f"Capped leak {found[0] + 1} ({found[1]:.4g} from the click) in "
+            + f"'{res['document']}'; close it to remove the cap"
+        )
         return res
 
     def cap_leaks(self):
