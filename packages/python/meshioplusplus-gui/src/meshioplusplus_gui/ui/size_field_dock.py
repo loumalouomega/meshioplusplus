@@ -98,6 +98,12 @@ class SizeFieldDock(QDockWidget):
         self.coarsen_button = QPushButton("Coarsen cells shorter than the field")
         self.coarsen_button.clicked.connect(self.coarsen)
         layout.addWidget(self.coarsen_button)
+        self.pick_a = QPushButton("Point A = last picked point")
+        self.pick_a.clicked.connect(lambda: self.use_picked(self.a))
+        layout.addWidget(self.pick_a)
+        self.pick_b = QPushButton("Point B = last picked point")
+        self.pick_b.clicked.connect(lambda: self.use_picked(self.b))
+        layout.addWidget(self.pick_b)
         self.remesh_button = QPushButton("Remesh to the field")
         self.remesh_button.clicked.connect(self.remesh)
         layout.addWidget(self.remesh_button)
@@ -152,6 +158,17 @@ class SizeFieldDock(QDockWidget):
                 (kind, f"{s.size:g}", f"{s.radius:g}", f"{s.growth:g}")
             ):
                 self.table.setItem(r, c, QTableWidgetItem(t))
+
+    def use_picked(self, edit):
+        """Put the last click's world position into a source point field."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click a point on the model first")
+            return None
+        edit.setText(" ".join(f"{float(c):.9g}" for c in pos))
+        self.status.setText(f"Source point set to {edit.text()}")
+        return list(pos)
 
     def remesh(self):
         """Rebuild a triangle surface or tetrahedral volume at the field's

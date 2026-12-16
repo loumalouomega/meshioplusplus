@@ -191,3 +191,24 @@ def test_remesh_to_the_size_field(qtbot):
     win.session.add(_grid(), "g")
     dock.background.setValue(0.5)
     assert dock.remesh() is not None and "Remeshed" in dock.status.text()
+
+
+def test_source_points_from_a_click(qtbot):
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.scene = SimpleNamespace(last_pick_position=None)
+    dock = SizeFieldDock(win)
+    assert dock.use_picked(dock.a) is None and "Click a point" in dock.status.text()
+    win.scene.last_pick_position = (1.5, 2.0, -3.0)
+    dock.use_picked(dock.b)
+    assert dock.b.text() == "1.5 2 -3"
+    dock.kind.setCurrentText("line")
+    dock.use_picked(dock.a)
+    src = dock.add_source()
+    assert src is not None and len(dock.sources) == 1
