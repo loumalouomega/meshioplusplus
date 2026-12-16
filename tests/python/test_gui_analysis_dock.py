@@ -108,3 +108,35 @@ def test_derived_histories(qtbot):
     dock.width.setValue(41)
     assert dock.derive("smooth") is None and "fewer than 41" in dock.signal_out.text()
     assert len(doc.histories) == 3
+
+
+def test_align_reference_in_time(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.align() is None and "Cannot align" in dock.signal_out.text()
+    doc = win.session.add(
+        mio.Mesh(np.zeros((2, 3)), [("line", np.array([[0, 1]]))]), "m"
+    )
+    t = [float(x) for x in range(60)]
+    pulse = lambda c: [float(np.exp(-((x - c) ** 2) / 8.0)) for x in t]  # noqa: E731
+    doc.histories.append(dict(label="model", times=t, values=pulse(20)))
+    doc.histories.append(dict(label="test", times=t, values=pulse(25)))
+    dock.refresh()
+    dock.curve.setCurrentText("model")
+    dock.reference.setCurrentText("model")
+    assert dock.align() is None and "second history" in dock.signal_out.text()
+    dock.reference.setCurrentText("test")
+    curve = dock.align()
+    assert curve["label"] == "test (aligned by -5)"
+    peak = curve["times"][int(np.argmax(curve["values"]))]
+    assert peak == 20.0
+    assert dock.align() is None and "already exists" in dock.signal_out.text()

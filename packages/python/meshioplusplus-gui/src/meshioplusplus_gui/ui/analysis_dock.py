@@ -73,6 +73,9 @@ class AnalysisDock(QDockWidget):
         self.smooth_button.clicked.connect(lambda: self.derive("smooth"))
         self.detrend_button = QPushButton("Add detrended history")
         self.detrend_button.clicked.connect(lambda: self.derive("detrend"))
+        self.align_button = QPushButton("Add reference aligned in time")
+        self.align_button.clicked.connect(self.align)
+        layout.addWidget(self.align_button)
         layout.addWidget(self.smooth_button)
         layout.addWidget(self.detrend_button)
         self.signal_out = _label()
@@ -106,6 +109,48 @@ class AnalysisDock(QDockWidget):
         doc.histories.append(curve)
         self.window.session._emit("probe", doc.name)
         self.signal_out.setText(f"Added {label}")
+        return curve
+
+    def align(self):
+        """Add a copy of the reference history shifted by the measured lag so
+        its features line up with the chosen history."""
+        try:
+            doc = self.window.session._require(None)
+            a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
+            b = next(
+                (
+                    c
+                    for c in doc.histories
+                    if c["label"] == self.reference.currentText() and c is not a
+                ),
+                None,
+            )
+            if b is None:
+                raise ValueError("choose a second history to compare with")
+            dt = self._step(a["times"])
+            _, v = signal_analysis.resample(a["times"], a["values"], dt)
+            _, w = signal_analysis.resample(b["times"], b["values"], dt)
+            n = min(len(v), len(w))
+            shift = signal_analysis.lag(v[:n], w[:n], dt)
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.signal_out.setText(
+                f"Cannot align: {exc or 'choose a plotted history'}"
+            )
+            return None
+        label = f"{b['label']} (aligned by {-shift:g})"
+        if any(c.get("label") == label for c in doc.histories):
+            self.signal_out.setText(f"{label} already exists")
+            return None
+        curve = dict(
+            b,
+            label=label,
+            times=[t - shift for t in b["times"]],
+            values=list(b["values"]),
+        )
+        curve.pop("observed", None)
+        doc.histories.append(curve)
+        self.window.session._emit("probe", doc.name)
+        self.signal_out.setText(f"Added {label}: {b['label']} lagged by {shift:g}")
         return curve
 
     def refresh(self, *_):
