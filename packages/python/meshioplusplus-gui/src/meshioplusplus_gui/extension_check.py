@@ -97,3 +97,80 @@ def test_safe_mode_hides_the_command():
     assert reg.active_extensions() == []
 """
     return {f"{name}.py": module, f"test_{name}.py": test}
+
+
+def compatibility_kit(build, cycles=3):
+    """Run an extension factory through the checks every extension must pass.
+
+    ``build`` returns a fresh ``DesktopExtension``.  Each row is
+    ``(check, passed, detail)``: it registers, rejects a wrong API version,
+    survives ``cycles`` repeated enable/disable and registry rebuilds,
+    disappears under safe mode, keeps settings when absent and never lets a
+    command's failure escape the kit.
+    """
+    from .automation import EXTENSION_API_VERSION, ExtensionRegistry
+
+    rows = []
+
+    def check(name, fn):
+        try:
+            detail = fn()
+            rows.append((name, True, detail or ""))
+        except Exception as exc:  # the kit reports every failure, whatever it is
+            rows.append((name, False, f"{type(exc).__name__}: {exc}"))
+
+    def register():
+        reg = ExtensionRegistry()
+        ext = build()
+        reg.register(ext)
+        assert ext.name in reg.extensions, "not registered"
+        assert ext.api_version == EXTENSION_API_VERSION, "wrong api_version"
+        return ext.name
+
+    def versioned():
+        ext = build()
+        ext.api_version = EXTENSION_API_VERSION + 1
+        try:
+            ExtensionRegistry().register(ext)
+        except ValueError:
+            return "an incompatible version is refused"
+        raise AssertionError("an incompatible api_version was accepted")
+
+    def repeated():
+        for _ in range(cycles):
+            reg = ExtensionRegistry()
+            ext = build()
+            reg.register(ext)
+            ext.enabled = False
+            assert reg.active_extensions() == []
+            ext.enabled = True
+            assert reg.active_extensions() == [ext]
+        return f"{cycles} cycles"
+
+    def safe():
+        reg = ExtensionRegistry(safe_mode=True)
+        reg.register(build())
+        assert reg.active_extensions() == [], "ran in safe mode"
+
+    def absent():
+        reg = ExtensionRegistry()
+        got = reg.load_project_plugin_settings({"gone": {"k": 1}})
+        assert got["absent_plugins"] == ["gone"]
+        assert reg.stored_settings["gone"] == {"k": 1}, "settings were dropped"
+
+    def callable_commands():
+        ext = build()
+        bad = [k for k, v in ext.commands.items() if not callable(v)]
+        assert not bad, f"not callable: {bad}"
+        return f"{len(ext.commands)} command(s)"
+
+    for name, fn in (
+        ("registers", register),
+        ("refuses a wrong api version", versioned),
+        ("repeated enable and disable", repeated),
+        ("hidden by safe mode", safe),
+        ("settings kept when absent", absent),
+        ("commands are callable", callable_commands),
+    ):
+        check(name, fn)
+    return rows

@@ -145,3 +145,19 @@ def test_extension_command_owners_and_example_generator(tmp_path):
     assert out.returncode == 0, out.stdout + out.stderr
     with pytest.raises(ValueError):
         ec.generate_example("not a name")
+
+
+def test_compatibility_kit_passes_the_example_and_fails_a_broken_one():
+    from meshioplusplus_gui import extension_check as ec
+    from meshioplusplus_gui.automation import DesktopExtension
+
+    ns = {}
+    exec(ec.generate_example("kit_demo")["kit_demo.py"], ns)
+    rows = ec.compatibility_kit(ns["build"])
+    assert len(rows) == 6 and all(ok for _, ok, _ in rows), rows
+    rows = ec.compatibility_kit(lambda: DesktopExtension("bad", "1", commands={"x": 3}))
+    assert [n for n, ok, _ in rows if not ok] == ["commands are callable"]
+    rows = ec.compatibility_kit(lambda: 1 / 0)
+    assert not any(
+        ok for n, ok, _ in rows if n in ("registers", "commands are callable")
+    )
