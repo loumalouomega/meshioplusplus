@@ -302,3 +302,30 @@ def check_releases(members, restrained=None):
             if len(at_node[node]) > 1 and all(dof in r for r in at_node[node]):
                 rows.append((node, f"every member releases {dof}: hinge mechanism"))
     return rows
+
+
+def frame_overlay(points, frames, scale=0.2):
+    """Line segments drawing each member's frame for the viewport: the
+    member itself, then its up (``scale`` times the member length) and side
+    axes from the midpoint.  Returns ``(vertices, segments)`` ready for
+    ``Scene.show_overlay_lines``; zero-length members are skipped."""
+    pts = np.asarray(points, float)
+    verts, segs = [], []
+    for i, frame in enumerate(frames):
+        if frame is None:
+            continue
+        a, b = pts[i], pts[i + 1]
+        length = float(np.linalg.norm(b - a))
+        if length < 1e-12:
+            continue
+        mid = (a + b) / 2
+        base = len(verts)
+        verts += [
+            a,
+            b,
+            mid,
+            mid + frame[1] * scale * length,
+            mid + frame[2] * scale * length,
+        ]
+        segs += [(base, base + 1), (base + 2, base + 3), (base + 2, base + 4)]
+    return np.array(verts, float).reshape(-1, 3), np.array(segs, int).reshape(-1, 2)

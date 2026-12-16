@@ -192,3 +192,38 @@ def test_beam_dock_propagates_frames_and_places_shell_surfaces():
     assert dock.check_shell()["shift"][0] == pytest.approx(0.0025)
     dock.shell_text.setText("0 middle")
     assert dock.check_shell() is None and "Cannot place" in dock.report.text()
+
+
+def test_frame_overlay_and_dock_draw():
+    import numpy as np
+
+    pts = [[0, 0, 0], [2, 0, 0], [2, 0, 0]]
+    r = bs.chain_frames(pts, None)
+    verts, segs = bs.frame_overlay(pts, r["frames"], 0.5)
+    assert len(segs) == 3 and verts[2] == pytest.approx([1, 0, 0])
+    assert np.allclose(verts[3], [1, 0, 1])  # up axis, 0.5 * length 2
+
+
+def test_beam_dock_draws_the_frames_through_the_scene():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from meshioplusplus_gui.ui.beam_section_dock import BeamSectionDock
+
+    QApplication.instance() or QApplication([])
+    seen = []
+
+    class Host(QMainWindow):
+        class scene:  # noqa: N801
+            @staticmethod
+            def show_overlay_lines(v, s, color=None):
+                seen.append((len(v), len(s)))
+                return len(s)
+
+    host = Host()
+    dock = BeamSectionDock(host)
+    assert dock.draw_chain() == 9 and seen == [(15, 9)]
+    dock.chain.setPlainText("0 0 0")
+    assert dock.draw_chain() is None

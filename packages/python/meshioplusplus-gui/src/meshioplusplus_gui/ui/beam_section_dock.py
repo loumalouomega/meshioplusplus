@@ -138,6 +138,9 @@ class BeamSectionDock(QDockWidget):
         self.chain_button = QPushButton("Propagate the frames and show the twists")
         self.chain_button.clicked.connect(self.check_chain)
         layout.addWidget(self.chain_button)
+        self.chain_draw = QPushButton("Draw the frames in the viewport")
+        self.chain_draw.clicked.connect(self.draw_chain)
+        layout.addWidget(self.chain_draw)
         self.shell_text = QLineEdit("0.01 middle")
         self.shell_text.setAccessibleName("Shell thickness and offset")
         form.addRow("Shell: thickness offset", self.shell_text)
@@ -234,3 +237,19 @@ class BeamSectionDock(QDockWidget):
             f"bottom {r['bottom'][0][2]:+.6g}, mid-plane {r['middle'][0][2]:+.6g}"
         )
         return r
+
+    def draw_chain(self):
+        r = self.check_chain()
+        if r is None:
+            return None
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.report.setText("There is no viewport to draw in")
+            return None
+        pts = [
+            [float(v) for v in line.split()]
+            for line in self.chain.toPlainText().splitlines()
+            if line.strip()
+        ]
+        verts, segs = beam_sections.frame_overlay(pts, r["frames"])
+        return scene.show_overlay_lines(verts, segs, color=(0.9, 0.5, 0.1))

@@ -59,6 +59,9 @@ class ConnectorDock(QDockWidget):
         self.button = QPushButton("Check and show the solver cards")
         self.button.clicked.connect(self.check)
         layout.addWidget(self.button)
+        self.draw_button = QPushButton("Draw the connectors on the active model")
+        self.draw_button.clicked.connect(self.draw)
+        layout.addWidget(self.draw_button)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setAccessibleName("Connector report")
@@ -84,3 +87,22 @@ class ConnectorDock(QDockWidget):
             + self.cards
         )
         return problems
+
+    def draw(self):
+        """Draw each connector (a line and its local basis) between the
+        active model's nodes, whose ids are point indices."""
+        try:
+            items = parse_connectors(self.text.toPlainText())
+            doc = self.window.session.document()
+            scene = getattr(self.window, "scene", None)
+            if scene is None:
+                raise ValueError("there is no viewport to draw in")
+            pos = {i: p for i, p in enumerate(doc.mesh.points)}
+            verts, segs, missing = connectors.overlay(items, pos)
+        except (ValueError, KeyError) as exc:
+            self.report.setPlainText(f"Cannot draw: {exc}")
+            return None
+        drawn = scene.show_overlay_lines(verts, segs, color=(0.9, 0.3, 0.6))
+        note = f"; no such node for {', '.join(missing)}" if missing else ""
+        self.report.setPlainText(f"Drew {len(items) - len(missing)} connector(s){note}")
+        return drawn

@@ -66,3 +66,53 @@ def test_connector_dock_lists_conflicts_and_cards():
     assert dock.check() is None and "Cannot check" in dock.report.toPlainText()
     with pytest.raises(ValueError):
         parse_connectors("only three words")
+
+
+def test_connector_overlay_draws_lines_and_a_tripod_and_reports_missing_nodes():
+    import numpy as np
+
+    cs = [
+        cn.Connector("s1", "spring", (0, 1), value=1.0),
+        cn.Connector("s2", "spring", (0, 9), value=1.0),
+    ]
+    pos = {0: [0, 0, 0], 1: [2, 0, 0]}
+    verts, segs, missing = cn.overlay(cs, pos, scale=0.5)
+    assert missing == ["s2"] and len(segs) == 4 and len(verts) == 8
+    assert np.allclose(verts[3], [2, 0, 0]) or np.allclose(verts[3], [1, 1, 0])
+    assert np.allclose(verts[2], [1, 0, 0])  # tripod starts at the midpoint
+    assert segs.max() < len(verts)
+    v, s, m = cn.overlay([], pos)
+    assert v.shape == (0, 3) and s.shape == (0, 2) and m == []
+
+
+def test_connector_dock_draws_through_the_scene():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import numpy as np
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.connector_dock import ConnectorDock
+
+    QApplication.instance() or QApplication([])
+    drawn = []
+
+    class Scene:
+        def show_overlay_lines(self, v, s, color=None):
+            drawn.append((len(v), len(s)))
+            return len(s)
+
+    class Host(QMainWindow):
+        session = Session()
+        scene = Scene()
+
+    host = Host()
+    host.session.add(mio.Mesh(np.array([[0, 0, 0], [2, 0, 0.0]]), []), "m")
+    dock = ConnectorDock(host)
+    dock.text.setPlainText("a spring 0 1 5\nb spring 0 7 5")
+    assert dock.draw() == 4 and drawn == [(8, 4)]
+    assert "no such node for b" in dock.report.toPlainText()
+    dock.text.setPlainText("oops")
+    assert dock.draw() is None and "Cannot draw" in dock.report.toPlainText()

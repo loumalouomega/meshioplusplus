@@ -129,3 +129,31 @@ def conflicts(connectors, restraints=None):
         if shared:
             out.append(("restraint conflict", [c.name], sorted(shared)))
     return out
+
+
+def overlay(connectors, positions, scale=0.1):
+    """Line segments drawing each connector for the viewport: a line between
+    its nodes and its local basis as a tripod at the midpoint, sized
+    ``scale`` times the connector length.  ``positions`` maps node id to xyz.
+    Returns ``(vertices, segments, missing)`` where ``missing`` lists the
+    connectors with a node that has no position."""
+    verts, segs, missing = [], [], []
+    for c in connectors:
+        a, b = c.nodes
+        if a not in positions or b not in positions:
+            missing.append(c.name)
+            continue
+        pa, pb = np.asarray(positions[a], float), np.asarray(positions[b], float)
+        mid = (pa + pb) / 2
+        size = scale * max(float(np.linalg.norm(pb - pa)), 1e-12)
+        base = len(verts)
+        verts += [pa, pb]
+        segs.append((base, base + 1))
+        for axis in np.asarray(c.basis, float):
+            verts += [mid, mid + axis * size]
+            segs.append((len(verts) - 2, len(verts) - 1))
+    return (
+        np.array(verts, float).reshape(-1, 3),
+        np.array(segs, int).reshape(-1, 2),
+        missing,
+    )
