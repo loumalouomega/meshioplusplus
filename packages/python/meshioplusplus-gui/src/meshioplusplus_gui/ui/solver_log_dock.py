@@ -64,6 +64,14 @@ class SolverLogDock(QDockWidget):
         )
         self.case_table.setAccessibleName("Case status")
         layout.addWidget(self.case_table)
+        self.attempts = QPlainTextEdit()
+        self.attempts.setMaximumHeight(50)
+        self.attempts.setAccessibleName("Attempts so far")
+        self.attempts.setPlaceholderText("runs made so far, e.g. plate 2")
+        layout.addWidget(self.attempts)
+        self.rerun_button = QPushButton("Plan automatic reruns (at most 2 runs)")
+        self.rerun_button.clicked.connect(self.rerun)
+        layout.addWidget(self.rerun_button)
         self.retry_button = QPushButton("Which cases need a retry?")
         self.retry_button.clicked.connect(self.retry)
         layout.addWidget(self.retry_button)
@@ -131,6 +139,31 @@ class SolverLogDock(QDockWidget):
             + (f"; {missing} number(s) out of range" if missing else "")
         )
         return cells
+
+    def rerun(self, max_attempts=2):
+        """Queue failed cases that still have attempts left; the others are
+        reported as given up."""
+        try:
+            cases = solver_log.parse_cases(self.cases.toPlainText())
+            attempts = {}
+            for line in self.attempts.toPlainText().splitlines():
+                if line.strip():
+                    name, count = line.split()
+                    attempts[name] = int(count)
+        except ValueError as exc:
+            self.status.setText(f"Cannot plan reruns: {exc}")
+            return None
+        rows = solver_log.case_table(self.diagnostics, cases)
+        plan = solver_log.rerun_queue(rows, attempts, max_attempts)
+        self.status.setText(
+            f"Rerun {', '.join(plan['queue']) or 'nothing'}"
+            + (
+                f"; give up on {', '.join(plan['given_up'])}"
+                if plan["given_up"]
+                else ""
+            )
+        )
+        return plan
 
     def retry(self):
         """Cases whose objects appear in the shown error and warning lines."""

@@ -92,3 +92,24 @@ def parse_cases(text):
     if not cases:
         raise ValueError("no cases")
     return cases
+
+
+def rerun_queue(rows, attempts=None, max_attempts=2, include_suspect=False):
+    """Cases to rerun automatically from a :func:`case_table`.
+
+    ``attempts`` maps case -> runs already made. A failed case (and a
+    suspect one when ``include_suspect``) is queued while it has fewer than
+    ``max_attempts``; the rest are listed in ``given_up`` so a persistent
+    failure is handed to the user instead of looping."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    attempts = attempts or {}
+    wanted = ("failed", "suspect") if include_suspect else ("failed",)
+    queue, given_up = [], []
+    for row in rows:
+        if row["status"] not in wanted:
+            continue
+        (queue if attempts.get(row["case"], 1) < max_attempts else given_up).append(
+            row["case"]
+        )
+    return dict(queue=queue, given_up=given_up)

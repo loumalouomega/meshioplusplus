@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Solver log dock plans automatic reruns of failed cases with an attempt cap and lists the cases it gives up on (roadmap 21.24).
 - GUI: Window → Restart checks a parent run's solver version, model checksum, checkpoints and controls and names the fork (roadmap 21.24).
 - GUI: the Job graph planner also honours scratch-space and licence-seat limits (roadmap 21.24).
 - GUI: `restart_check` verifies solver version, model checksum, checkpoint completeness and changed controls before a restart and forks instead of overwriting (roadmap 21.24).

@@ -108,3 +108,34 @@ def test_retry_names_affected_cases(qtbot):
     assert sorted(states.values()).count("clean") == 2
     dock.level.setCurrentText("note")
     assert dock.retry() == [] and "No case is named" in dock.status.text()
+
+
+def test_rerun_queue_gives_up(qtbot):
+    from meshioplusplus_gui import solver_log
+
+    rows = [
+        dict(case="a", status="failed"),
+        dict(case="b", status="failed"),
+        dict(case="c", status="suspect"),
+        dict(case="d", status="clean"),
+    ]
+    assert solver_log.rerun_queue(rows, {"b": 2}) == dict(queue=["a"], given_up=["b"])
+    assert solver_log.rerun_queue(rows, include_suspect=True)["queue"] == [
+        "a",
+        "b",
+        "c",
+    ]
+    import pytest
+
+    with pytest.raises(ValueError):
+        solver_log.rerun_queue(rows, max_attempts=0)
+    win, dock = _dock(qtbot)
+    dock.cases.setPlainText("bad line")
+    assert dock.rerun() is None and "Cannot plan reruns" in dock.status.text()
+    dock.cases.setPlainText(CASES)
+    dock.text.setPlainText(LOG)
+    dock.parse()
+    plan = dock.rerun()
+    assert plan["queue"] == ["plate"]
+    dock.attempts.setPlainText("plate 2")
+    assert "plate" not in dock.rerun()["queue"]
