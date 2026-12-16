@@ -102,6 +102,12 @@ class SelectionSetsDock(QDockWidget):
         self.type_filter.setAccessibleName("Pick only cell types")
         self.type_filter.setPlaceholderText("e.g. triangle, quad (empty = all)")
         form.addRow("Pick only", self.type_filter)
+        self.region_filter = QLineEdit()
+        self.region_filter.setAccessibleName("Pick only in regions")
+        self.region_filter.setPlaceholderText(
+            "region names, comma-separated (empty = all)"
+        )
+        form.addRow("Only in regions", self.region_filter)
         root.addLayout(form)
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
@@ -398,6 +404,19 @@ class SelectionSetsDock(QDockWidget):
         if types:
             blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
             chosen = set(ops.filter_cell_types(sorted(chosen), blocks, types))
+        regions = [r.strip() for r in self.region_filter.text().split(",") if r.strip()]
+        if regions:
+            from ..layers import _region_cell_indices
+
+            mesh = self.session.document().mesh
+            allowed = set()
+            for name in regions:
+                found = _region_cell_indices(mesh, name)
+                if not len(found):
+                    self.status.setText(f"No cells in region {name!r}")
+                    return 0
+                allowed.update(int(c) for c in found)
+            chosen &= allowed
         if add:
             chosen |= set(self.session.working_selection())
         if preview:

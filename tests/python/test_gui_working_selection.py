@@ -198,3 +198,18 @@ def test_pick_preview_counts_without_committing(qtbot):
     assert s.working_selection() == []
     assert dock.pick_in_view("rect", rect, size=size) == 2
     assert s.working_selection() == [0, 1]
+
+
+def test_pick_filters_by_region(qtbot):
+    s, scene, dock = _flat_scene(qtbot)
+    s.documents["strip"].mesh.cell_sets = {"Left": [np.array([0, 1])]}
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    wide = (0, 0, (pos[2, 0] + pos[3, 0]) / 2, size[1])  # cells 0, 1 and 2
+    assert dock.pick_in_view("rect", wide, size=size) == 3
+    dock.region_filter.setText("Left")
+    assert dock.pick_in_view("rect", wide, size=size) == 2
+    assert s.working_selection() == [0, 1]
+    dock.region_filter.setText("Nope")
+    assert dock.pick_in_view("rect", wide, size=size) == 0
+    assert "No cells in region" in dock.status.text()
