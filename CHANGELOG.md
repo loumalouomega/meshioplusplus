@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: sketch constraints add `parallel`, `equal`, `coincident` and `radius` (an arc through three points) (roadmap 21.6).
 - GUI: Window → Solver log can relaunch the selected run as a new run from a fresh copy of its input, leaving the parent run and its logs untouched (`LocalRunManager.relaunch`; roadmap 21.24).
 - GUI: Window → Solver log loads and parses the log of the run selected in the Solver Runs dock (roadmap 21.24).
 - GUI: Window → Acceptance can refine the violating cells until the criteria pass, as one undoable edit (`session.adapt_to_criteria`; roadmap 21.16).

@@ -13,6 +13,10 @@ _KINDS = {
     "horizontal": ("horizontal", 2, False),
     "vertical": ("vertical", 2, False),
     "perpendicular": ("perpendicular", 4, False),
+    "parallel": ("parallel", 4, False),
+    "equal": ("equal_length", 4, False),
+    "coincident": ("coincident", 2, False),
+    "radius": ("radius", 3, True),
 }
 
 

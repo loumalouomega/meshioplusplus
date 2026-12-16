@@ -131,3 +131,35 @@ def test_preview_in_the_viewport(qtbot):
         win.scene.show_overlay_lines(np.zeros((2, 2)), [[0, 1]])
     with pytest.raises(ValueError):
         win.scene.show_overlay_lines(np.zeros((2, 3)), [[0, 5]])
+
+
+def test_parallel_equal_coincident_and_arc_radius():
+    from meshioplusplus_gui import sketch_script as ss
+
+    sk = ss.build(
+        "0 0\n4 0.3\n0 2\n3 2.4\n5 5\n0.1 -0.1",
+        "fix 0\nfix 1\nfix 2\nparallel 0 1 2 3\nequal 0 1 2 3\ncoincident 5 0",
+    )
+    rep = sk.solve()
+    assert rep["converged"]
+    p = sk.points
+    assert (p[1] - p[0])[0] * (p[3] - p[2])[1] - (p[1] - p[0])[1] * (p[3] - p[2])[
+        0
+    ] == pytest.approx(0, abs=1e-8)
+    assert np.linalg.norm(p[3] - p[2]) == pytest.approx(np.linalg.norm(p[1] - p[0]))
+    assert p[5] == pytest.approx(p[0], abs=1e-8)
+    arc = ss.build("1 0\n0 1.2\n-1 0", "fix 0\nfix 2\nradius 0 1 2 2")
+    assert arc.solve()["converged"]
+    q = arc.points
+    # the circle through the three points has radius 2
+    a, b, c = (np.linalg.norm(q[i] - q[j]) for i, j in ((0, 1), (1, 2), (2, 0)))
+    area2 = abs(
+        (q[1] - q[0])[0] * (q[2] - q[0])[1] - (q[1] - q[0])[1] * (q[2] - q[0])[0]
+    )
+    assert a * b * c / (2 * area2) == pytest.approx(2.0, abs=1e-6)
+    line = ss.build("0 0\n1 0\n2 0", "fix 0\nfix 1\nfix 2\nradius 0 1 2 1")
+    line.solve()
+    assert line.conflicting()
+    for bad in ("radius 0 1 2", "parallel 0 1 2", "equal 0 1"):
+        with pytest.raises(ValueError):
+            ss.build("0 0\n1 0\n2 0\n3 0", bad)

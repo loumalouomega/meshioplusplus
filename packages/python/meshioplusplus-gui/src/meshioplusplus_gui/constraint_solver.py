@@ -56,6 +56,11 @@ def resolve(definitions):
     return values
 
 
+def _cross2(u, v):
+    """The scalar z component of the cross product of two 2-D vectors."""
+    return float(u[0] * v[1] - u[1] * v[0])
+
+
 class Sketch:
     """Points are ``(x, y)`` rows of a flat variable vector. Constraints are
     residual functions of the point array; :meth:`solve` runs damped
@@ -82,6 +87,34 @@ class Sketch:
 
     def perpendicular(self, a, b, c, d):
         self.constraints.append(lambda p: [np.dot(p[b] - p[a], p[d] - p[c])])
+
+    def parallel(self, a, b, c, d):
+        """Segments ``a-b`` and ``c-d`` have the same direction (or opposite)."""
+        self.constraints.append(lambda p: [_cross2(p[b] - p[a], p[d] - p[c])])
+
+    def equal_length(self, a, b, c, d):
+        self.constraints.append(
+            lambda p: [np.linalg.norm(p[b] - p[a]) - np.linalg.norm(p[d] - p[c])]
+        )
+
+    def coincident(self, i, j):
+        self.constraints.append(lambda p, i=i, j=j: list(p[i] - p[j]))
+
+    def radius(self, a, b, c, r):
+        """The circle through three points (an arc's start, middle and end)
+        has radius ``r``. Collinear points have no circle and violate it."""
+
+        def residual(p):
+            u, v, w = p[b] - p[a], p[c] - p[b], p[a] - p[c]
+            cross = abs(u[0] * (-w[1]) - u[1] * (-w[0]))
+            if cross < 1e-12:
+                return [1e3]
+            return [
+                np.linalg.norm(u) * np.linalg.norm(v) * np.linalg.norm(w) / (2 * cross)
+                - r
+            ]
+
+        self.constraints.append(residual)
 
     def residual(self, flat):
         p = flat.reshape(-1, 2)

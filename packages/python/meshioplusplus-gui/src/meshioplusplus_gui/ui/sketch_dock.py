@@ -35,7 +35,8 @@ class SketchDock(QDockWidget):
         self.constraints = self._box(
             layout,
             "Constraints: distance i j value, horizontal i j, vertical i j, "
-            "perpendicular a b c d, fix i",
+            "perpendicular a b c d, parallel a b c d, equal a b c d, coincident i j, "
+            "radius a b c value (arc through three points), fix i",
             "fix 0\nhorizontal 0 1\nvertical 1 2\nhorizontal 2 3\ndistance 0 1 w\n"
             "distance 1 2 h",
         )
