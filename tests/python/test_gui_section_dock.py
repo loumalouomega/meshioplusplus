@@ -155,3 +155,26 @@ def test_plane_from_the_viewport(qtbot):
     assert dock.use_viewport_plane() is not None
     assert dock.origin.text() == "0 0 0.5" and dock.normal.text() == "0 0 1"
     assert len(dock.cut()) == 4
+
+
+def test_dimension_points_snap_to_corners(tmp_path):
+    square = np.array(
+        [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
+    )
+    v, d = sd.snap_to_vertices(square, [1.9, 0.1])
+    assert v.tolist() == [2.0, 0.0] and d == pytest.approx(0.1414, abs=1e-3)
+    with pytest.raises(ValueError):
+        sd.snap_to_vertices(np.zeros((0, 2, 2)), [0, 0])
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    win.session = Session()
+    win.session.add(_cube(), "cube")
+    dock = SectionDock(win)
+    dock.origin.setText("0 0 0.5")
+    dock.cut()
+    dock.path.setText(str(tmp_path / "s.svg"))
+    dock.features.setPlainText("0.05 0.02 0.97 0.03")
+    dock.snap.setChecked(True)
+    assert ">1<" in dock.export().read_text()  # snapped to a unit edge

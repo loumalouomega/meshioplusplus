@@ -86,6 +86,20 @@ def loops(segments, tol=1e-9):
     return out
 
 
+def snap_to_vertices(segments, point):
+    """The section vertex closest to ``point`` and its distance.
+
+    Lets a dimension be placed by pointing near a corner instead of typing
+    its exact coordinates."""
+    segs = np.asarray(segments, float).reshape(-1, 2, 2)
+    if not len(segs):
+        raise ValueError("there is no section to snap to")
+    verts = np.unique(segs.reshape(-1, 2), axis=0)
+    d = np.linalg.norm(verts - np.asarray(point, float), axis=1)
+    k = int(np.argmin(d))
+    return verts[k], float(d[k])
+
+
 def title_block(title, scale, units, revision, author=""):
     """Reproducible metadata; no clock time so exports are deterministic."""
     return dict(title=title, scale=scale, units=units, revision=revision, author=author)

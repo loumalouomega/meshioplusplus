@@ -69,6 +69,8 @@ class SectionDock(QDockWidget):
         self.hatch.setAccessibleName("Hatch spacing")
         layout.addWidget(QLabel("Hatch spacing in model units (0 = none)"))
         layout.addWidget(self.hatch)
+        self.snap = QCheckBox("Snap dimension points to the nearest section corner")
+        layout.addWidget(self.snap)
         layout.addWidget(QLabel("Feature dimensions: x1 y1 x2 y2 per line"))
         self.features = QPlainTextEdit()
         self.features.setMaximumHeight(60)
@@ -127,7 +129,11 @@ class SectionDock(QDockWidget):
                     continue
                 if len(nums) != 4:
                     raise ValueError(f"line {n}: expected x1 y1 x2 y2")
-                features.append((nums[:2], nums[2:]))
+                a, b = nums[:2], nums[2:]
+                if self.snap.isChecked():
+                    a = sd.snap_to_vertices(self.segments, a)[0].tolist()
+                    b = sd.snap_to_vertices(self.segments, b)[0].tolist()
+                features.append((a, b))
         except ValueError as exc:
             self.status.setText(f"Cannot read dimensions: {exc}")
             return None
