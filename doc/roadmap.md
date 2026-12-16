@@ -1652,7 +1652,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.14 Boundary layer design and inspection **L** {#gui-boundary-layer-design-and-inspection}
 
-- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop. `bl_design.py` already provides y+ sizing and layer counts; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop. `bl_design.py` provides y+ sizing and layer counts, and Window → Boundary layer designs a stack from flow conditions (first height, layer table, last layer and the jump to the core size); the face-by-face loop and viewport inspection remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.14.1** Pick wall groups and paint exclusions, symmetry boundaries and growth directions. Show inward and outward normals before choosing the extrusion side.
   - **21.14.2** Solve for one unknown among first height, total thickness, growth ratio and count. Show the full layer table and the assumptions behind a target y-plus estimate.

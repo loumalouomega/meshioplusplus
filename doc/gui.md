@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Boundary layer takes a target y+, flow velocity, reference length, kinematic viscosity, growth ratio, stack thickness and core mesh size. The first height uses a flat-plate skin-friction estimate (Cf = 0.026 Re^-1/7); the layer count is the smallest geometric stack reaching the thickness. A core-to-last-layer ratio outside 0.5 to 2 is flagged as abrupt. A first height that is not below the thickness is refused. The design does not touch the mesh yet.
+
 Window → Thermal setup takes flow velocity and length, the fluid's kinematic viscosity, diffusivity and conductivity, and the solid's conductivity, density, specific heat, volume, wetted area and mesh size, all in SI units. It reports Re and the regime, Pr, the average flat-plate Nusselt number (laminar or turbulent correlation), the film coefficient, Bi using volume/area as the length, the largest stable explicit step (a conservative 1-D bound) and the lumped time constant. Bi below 0.1 is reported as acceptable for a lumped model. The film coefficient is a flat-plate estimate, not a substitute for a conjugate simulation.
 
 Window → Fasteners takes a circular pattern (centre, radius, count, start angle) or listed `x y` positions, an in-plane force and a moment about the pattern centroid, a fastener diameter and plate thickness. Equal fasteners share the force directly and the moment as a rigid-plate twist, so the shares always sum to the applied force. The critical fastener's resultant gives the bearing stress; a tightening torque gives the short-form preload (K = 0.2). "Add fastener positions as points" creates a point document at those positions on z = 0.
