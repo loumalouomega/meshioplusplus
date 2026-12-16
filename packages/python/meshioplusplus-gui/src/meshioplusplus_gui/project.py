@@ -275,6 +275,12 @@ def save_project(
     for in-memory meshes).
     """
     target = Path(path)
+    held = getattr(session, "read_only_project", None)
+    if held and not autosave and Path(held).resolve() == target.resolve():
+        raise PermissionError(
+            f"{target.name} was written by a newer version and is open read-only; "
+            "save a recovered copy under another name"
+        )
     if archive or target.suffix == ".zip":
         with tempfile.TemporaryDirectory(prefix="mioproj_") as tmpdir:
             tmp_root = Path(tmpdir)
@@ -588,8 +594,14 @@ def load_project(
     relinks: Optional[dict[str, str | Path]] = None,
     use_autosave: bool = False,
     allow_missing: bool = True,
+    read_only: bool = False,
 ) -> ProjectInspection:
     """Restore a study into ``session`` without executing any embedded scripts.
+
+    A manifest written by a newer schema is refused unless ``read_only`` is
+    set: it is then read on a best-effort basis (keys this version does not
+    know are ignored) and the session refuses to save over it, so only a
+    recovered copy under another name can be written.
 
     ``relinks`` maps an ``asset_id`` to a replacement file path on disk.
     Returns the :class:`ProjectInspection` (listing any remaining missing files).
@@ -605,7 +617,10 @@ def load_project(
             relinks=relinks,
             use_autosave=use_autosave,
             allow_missing=allow_missing,
+            read_only=read_only,
         )
+        if getattr(session, "read_only_project", None):
+            session.read_only_project = str(p)
         # Saving again rewrites the archive, not the folder it was unpacked to.
         session.project_path = str(p)
         return inspection
@@ -617,7 +632,12 @@ def load_project(
             manifest_path = autosave_path
     if not manifest_path.is_file():
         raise FileNotFoundError(f"no project manifest at {manifest_path}")
-    manifest = migrate_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    session.read_only_project = None
+    if read_only and int(raw.get("schema_version", 0)) > SCHEMA_VERSION:
+        raw["schema_version"] = SCHEMA_VERSION
+        session.read_only_project = str(root)
+    manifest = migrate_manifest(raw)
     relinks = {k: Path(v) for k, v in (relinks or {}).items()}
 
     # Clear existing documents cleanly.

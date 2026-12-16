@@ -58,6 +58,9 @@ class ProjectRecoveryDock(QDockWidget):
         self.open_saved = QPushButton("Open the last save")
         self.open_saved.clicked.connect(lambda: self.open(False))
         row.addWidget(self.open_saved)
+        self.open_ro = QPushButton("Open read-only")
+        self.open_ro.clicked.connect(lambda: self.open(False, read_only=True))
+        row.addWidget(self.open_ro)
         self.open_auto = QPushButton("Open the autosave")
         self.open_auto.clicked.connect(lambda: self.open(True))
         row.addWidget(self.open_auto)
@@ -123,8 +126,8 @@ class ProjectRecoveryDock(QDockWidget):
         if prev["status"] == "newer":
             return (
                 f"\n\nThis project was written by a newer version (schema "
-                f"{prev['version']}, supported {prev['supported']}). Do not "
-                f"overwrite it; save a recovered copy as "
+                f"{prev['version']}, supported {prev['supported']}). Open it read-only, "
+                f"do not overwrite it, and save a recovered copy as "
                 f"{recovered_copy_path(self.path.text()).name}."
             )
         if prev["status"] == "upgrade":
@@ -156,10 +159,10 @@ class ProjectRecoveryDock(QDockWidget):
                 shown.append(caption)
         return shown
 
-    def open(self, use_autosave):
+    def open(self, use_autosave, read_only=False):
         try:
             info = self.window.session.open_project(
-                self.path.text(), use_autosave=use_autosave
+                self.path.text(), use_autosave=use_autosave, read_only=read_only
             )
         except (OSError, ValueError, KeyError) as exc:
             self.report.setPlainText(f"Cannot open: {exc}")
@@ -169,6 +172,11 @@ class ProjectRecoveryDock(QDockWidget):
         self.report.setPlainText(
             "Opened the "
             + ("autosave" if use_autosave else "last save")
+            + (
+                " read-only; save a recovered copy under another name"
+                if read_only
+                else ""
+            )
             + (f"; missing files: {', '.join(map(str, missing))}" if missing else ".")
         )
         return info

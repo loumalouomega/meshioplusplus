@@ -238,7 +238,7 @@ def test_project_recovery_dock_describes_and_opens(tmp_path):
                 raise ValueError("no path")
             return dict(has_autosave=False, saved_at="t")
 
-        def open_project(self, path, use_autosave=False):
+        def open_project(self, path, use_autosave=False, read_only=False):
             calls.append((path, use_autosave))
             return object()
 
@@ -507,6 +507,12 @@ def test_recovery_dock_explains_migration(tmp_path):
     dock.compare()
     text = dock.report.toPlainText()
     assert "newer version" in text and "x.recovered.mioproj.json" in text
+    calls = []
+    dock.window.session.open_project = lambda path, **kw: calls.append(kw) or object()
+    dock.window._refresh_panel = lambda: None
+    dock.open(False, read_only=True)
+    assert calls == [dict(use_autosave=False, read_only=True)]
+    assert "read-only" in dock.report.toPlainText()
     man.write_text(json.dumps(dict(documents=[])))
     dock.compare()
     assert "upgrades schema 0" in dock.report.toPlainText()
@@ -670,3 +676,44 @@ def test_recovery_dock_compares_a_branch_and_copies_a_field():
     assert dock.copy_field(True) is None and "Cannot copy" in dock.report.toPlainText()
     dock.branch_name.setText("zzz")
     assert dock.compare_branch() is None
+
+
+def test_a_newer_project_opens_read_only_and_only_a_copy_can_be_saved(tmp_path):
+    import json
+
+    import pytest
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui.session import Session
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    man = root / "project.mioproj.json"
+    (root / "assets").mkdir()
+    man.write_text(
+        json.dumps(
+            dict(
+                schema_version=pj.SCHEMA_VERSION + 3,
+                project_id="abc",
+                title="From the future",
+                documents=[],
+                shiny_new_key={"x": 1},
+            )
+        )
+    )
+    s = Session()
+    with pytest.raises(ValueError, match="newer"):
+        s.open_project(str(root))
+    s = Session()
+    info = s.open_project(str(root), read_only=True)
+    assert info.title == "From the future" and s.read_only_project == str(root)
+    with pytest.raises(PermissionError, match="read-only"):
+        s.save_project(str(root))
+    before = man.read_text()
+    assert man.read_text() == before
+    copy = tmp_path / "recovered"
+    s.save_project(str(copy))  # a different path is the explicit save-as
+    saved = json.loads((copy / "project.mioproj.json").read_text())
+    assert saved["schema_version"] == pj.SCHEMA_VERSION
+    # a normal open clears the flag
+    s.open_project(str(copy))
+    assert s.read_only_project is None
