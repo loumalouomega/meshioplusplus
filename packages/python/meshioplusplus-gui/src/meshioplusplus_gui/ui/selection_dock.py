@@ -98,6 +98,10 @@ class SelectionSetsDock(QDockWidget):
         form.addRow("From", self.kind_box)
         form.addRow("", self.kind_help)
         form.addRow("Query", self.query_edit)
+        self.type_filter = QLineEdit()
+        self.type_filter.setAccessibleName("Pick only cell types")
+        self.type_filter.setPlaceholderText("e.g. triangle, quad (empty = all)")
+        form.addRow("Pick only", self.type_filter)
         root.addLayout(form)
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
@@ -382,6 +386,10 @@ class SelectionSetsDock(QDockWidget):
         else:
             raise ValueError("shape must be rect, lasso or brush")
         chosen = set(map(int, finite[hit]))
+        types = [t.strip() for t in self.type_filter.text().split(",") if t.strip()]
+        if types:
+            blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
+            chosen = set(ops.filter_cell_types(sorted(chosen), blocks, types))
         if add:
             chosen |= set(self.session.working_selection())
         cells = self.session.select_cells(sorted(chosen))

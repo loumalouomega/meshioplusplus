@@ -168,3 +168,20 @@ def test_window_and_brush_gestures_on_the_main_window(qtbot, tmp_path, monkeypat
     w.vtk_widget.SetEventInformation(int(pos[4, 0]), int(pos[4, 1]))
     w._on_left_press(None, None)
     assert w.session.working_selection() == [4]
+
+
+def test_pick_filters_by_cell_type(qtbot):
+    from meshioplusplus_gui import selection_ops as ops
+
+    blocks = [("triangle", 3), ("quad", 2)]
+    assert ops.filter_cell_types([0, 2, 3, 4], blocks, ["quad"]) == [3, 4]
+    assert ops.filter_cell_types([0, 3, 9], blocks, ["triangle", "quad"]) == [0, 3]
+    assert ops.filter_cell_types([0, 3], blocks, []) == [0, 3]
+    s, scene, dock = _flat_scene(qtbot)
+    size = (600, 300)
+    pos = scene.cell_screen_positions(size=size)
+    mid = (pos[1, 0] + pos[2, 0]) / 2
+    dock.type_filter.setText("triangle")
+    assert dock.pick_in_view("rect", (0, 0, mid, size[1]), size=size) == 0
+    dock.type_filter.setText("quad")
+    assert dock.pick_in_view("rect", (0, 0, mid, size[1]), size=size) == 2

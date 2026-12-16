@@ -154,3 +154,26 @@ class SelectionHistory:
             self._undo.append(self.current)
             self.current = self._redo.pop()
         return self.current
+
+
+def filter_cell_types(cell_ids, blocks, allowed):
+    """Keep the cells whose block has a type in ``allowed``.
+
+    ``cell_ids`` are global (block-major) cell indices and ``blocks`` the
+    ``(type, length)`` of each block in order; an empty ``allowed`` keeps
+    everything. Returns the kept ids in the order given."""
+    allowed = {str(t) for t in allowed or ()}
+    if not allowed:
+        return list(cell_ids)
+    kind, start = [], 0
+    for name, length in blocks:
+        kind.append((start, start + int(length), name))
+        start += int(length)
+    keep = []
+    for c in cell_ids:
+        for lo, hi, name in kind:
+            if lo <= c < hi:
+                if name in allowed:
+                    keep.append(c)
+                break
+    return keep
