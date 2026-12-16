@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -46,6 +47,14 @@ class TopologyDock(QDockWidget):
         self.outer.setHorizontalHeaderLabels(("Part", "Outer faces"))
         self.outer.setAccessibleName("Outer faces")
         layout.addWidget(self.outer)
+        layout.addWidget(QLabel("Seed points, one 'x y z' per line"))
+        self.seeds = QPlainTextEdit()
+        self.seeds.setMaximumHeight(60)
+        self.seeds.setAccessibleName("Seed points")
+        layout.addWidget(self.seeds)
+        self.seed_button = QPushButton("Classify the seeds")
+        self.seed_button.clicked.connect(self.classify)
+        layout.addWidget(self.seed_button)
         self.show_leaks_button = QPushButton("Show leaks in viewport")
         self.show_leaks_button.clicked.connect(self.show_leaks)
         layout.addWidget(self.show_leaks_button)
@@ -57,6 +66,38 @@ class TopologyDock(QDockWidget):
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
         layout.addWidget(self.status)
+
+    def classify(self):
+        """Report whether each seed is inside the combined shell."""
+        try:
+            seeds = []
+            for n, line in enumerate(self.seeds.toPlainText().splitlines(), 1):
+                nums = [float(w) for w in line.replace(",", " ").split()]
+                if not nums:
+                    continue
+                if len(nums) != 3:
+                    raise ValueError(f"line {n}: expected x y z")
+                seeds.append(nums)
+            if not seeds:
+                raise ValueError("add at least one seed")
+            if not self.window.session.documents:
+                raise ValueError("open a surface document first")
+            res = self.window.session.classify_seeds(
+                seeds, tolerance=self.tolerance.value()
+            )
+        except ValueError as exc:
+            self.status.setText(f"Cannot classify: {exc}")
+            return None
+        words = ["inside" if i else "outside" for i in res["inside"]]
+        note = (
+            ""
+            if res["watertight"]
+            else f" (the shell has {res['leaks']} leak(s): answers are unreliable)"
+        )
+        self.status.setText(
+            "; ".join(f"seed {k + 1} {w}" for k, w in enumerate(words)) + note
+        )
+        return res
 
     def show_leaks(self):
         """Draw the open edges of the combined shell over the model."""

@@ -3013,6 +3013,46 @@ class Session:
 
         return check(criteria, self.acceptance_metrics(document))
 
+    def classify_seeds(self, seeds, documents=None, tolerance: float = 1e-9) -> dict:
+        """Say whether each seed point lies inside the combined shell of the
+        open surface documents.
+
+        ``seeds`` is a list of 3-vectors. The shell must be watertight: when
+        it has leaks the answer is returned with ``watertight`` false and the
+        number of leaks, because a ray count means nothing across a hole."""
+        from . import shared_topology as st
+
+        names = sorted(documents or self.documents)
+        parts = {n: np.asarray(self.documents[n].mesh.points, float) for n in names}
+        points, maps = st.merge_nodes(parts, tolerance)
+        faces = {}
+        for n in names:
+            rows = []
+            for block in self.documents[n].mesh.cells:
+                if block.dim == 2:
+                    rows.extend(
+                        tuple(int(i) for i in r) for r in np.asarray(block.data)
+                    )
+            faces[n] = rows
+        leaks = st.leak_groups(st.open_edges(faces, maps))
+        pts3 = np.zeros((len(points), 3))
+        pts3[:, : np.asarray(points).shape[1]] = points
+        # Faces shared by two parts are interior walls, not part of the shell.
+        owner = st.shared_faces(faces, maps)
+        tris = st.triangulate(
+            [
+                tuple(int(i) for i in maps[n][list(f)])
+                for n in names
+                for f in faces[n]
+                if st.face_key(maps[n][list(f)]) not in owner
+            ]
+        )
+        inside = [
+            st.point_in_shell(pts3, tris, np.asarray(x, float)) if tris else False
+            for x in seeds
+        ]
+        return dict(inside=inside, watertight=not leaks, leaks=len(leaks))
+
     def remesh_surface(self, num_clusters: int, document: Optional[str] = None) -> dict:
         """Remesh the document's surface to about ``num_clusters`` vertices
         (ACVD clustering) as one undoable edit; returns the cell counts."""

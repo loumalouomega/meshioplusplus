@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Shared topology classifies typed seed points as inside or outside the combined shell of the open surfaces and warns when the shell leaks (`session.classify_seeds`; roadmap 21.10).
 - GUI: the Memory tab shows the decimated proxy of a large document in the viewport and Refine steps it up to full detail, swapping the real document back in at the end (`session.show_proxy`; roadmap 21.35).
 - GUI: Window → Section drawing can snap typed dimension points to the nearest section corner (roadmap 21.11).
 - GUI: Window → Acceptance can remesh the surface to a chosen vertex count as one undoable edit and recheck the criteria (`session.remesh_surface`; roadmap 21.16).

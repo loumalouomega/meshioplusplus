@@ -89,3 +89,39 @@ def leak_groups(edges):
         for es in groups.values()
     ]
     return sorted(out, key=lambda g: (-len(g["edges"]), g["nodes"][0]))
+
+
+def triangulate(faces):
+    """Fan-triangulate polygon rows (tuples of node ids) into triangles."""
+    out = []
+    for f in faces:
+        for k in range(1, len(f) - 1):
+            out.append((f[0], f[k], f[k + 1]))
+    return out
+
+
+def point_in_shell(points, triangles, seed):
+    """Whether ``seed`` lies inside the closed shell made of ``triangles``.
+
+    Casts a ray in a fixed, off-axis direction and counts the triangles it
+    crosses (Moller-Trumbore); an odd count is inside. Only meaningful for a
+    watertight shell, so check :func:`open_edges` first."""
+    p = np.asarray(points, float)
+    tri = np.asarray(triangles, int).reshape(-1, 3)
+    o = np.asarray(seed, float)
+    d = np.array([0.5773, 0.4619, 0.6722])
+    d = d / np.linalg.norm(d)
+    a, b, c = p[tri[:, 0]], p[tri[:, 1]], p[tri[:, 2]]
+    e1, e2 = b - a, c - a
+    h = np.cross(d, e2)
+    det = np.einsum("ij,ij->i", e1, h)
+    ok = np.abs(det) > 1e-14
+    inv = np.zeros_like(det)
+    inv[ok] = 1.0 / det[ok]
+    s = o - a
+    u = np.einsum("ij,ij->i", s, h) * inv
+    q = np.cross(s, e1)
+    v = (q @ d) * inv
+    t = np.einsum("ij,ij->i", e2, q) * inv
+    hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-12)
+    return bool(int(hit.sum()) % 2)

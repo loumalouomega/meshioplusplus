@@ -141,3 +141,37 @@ def test_show_leaks_in_the_viewport(qtbot):
     win.session.add(_box_faces(5.0), "closed")
     dock.analyse()
     assert dock.show_leaks() == 0 and win.scene._overlay_actors == []
+
+
+def test_seeds_inside_and_outside_the_shell(qtbot):
+    from meshioplusplus_gui import shared_topology as st
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    s.add(_box_faces(0.0), "cube")
+    res = s.classify_seeds([[0.5, 0.5, 0.5], [3, 3, 3], [0.2, 0.7, 0.1]])
+    assert res == dict(inside=[True, False, True], watertight=True, leaks=0)
+    assert st.triangulate([(0, 1, 2, 3)]) == [(0, 1, 2), (0, 2, 3)]
+    # two touching cubes: the shared wall is interior, both halves are inside
+    s.add(_box_faces(1.0), "next")
+    both = s.classify_seeds([[0.5, 0.5, 0.5], [1.5, 0.5, 0.5], [1.0, 0.5, 0.5]])
+    assert both["inside"][:2] == [True, True] and both["watertight"]
+    # an open box is not watertight: the answer says so
+    s2 = Session()
+    box = _box_faces(0.0)
+    s2.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    rep = s2.classify_seeds([[0.5, 0.5, 0.5]])
+    assert not rep["watertight"] and rep["leaks"] == 1
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = TopologyDock(win)
+    assert dock.classify() is None and "add at least one seed" in dock.status.text()
+    dock.seeds.setPlainText("0.5 0.5")
+    assert dock.classify() is None and "expected x y z" in dock.status.text()
+    dock.seeds.setPlainText("0.5 0.5 0.5\n9 9 9")
+    assert dock.classify() is None and "open a surface" in dock.status.text()
+    win.session.add(_box_faces(0.0), "cube")
+    assert dock.classify()["inside"] == [True, False]
+    assert "seed 1 inside; seed 2 outside" in dock.status.text()
