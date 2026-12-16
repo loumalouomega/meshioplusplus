@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Study takes `name low high` lines and generates either a Latin hypercube (one sample per stratum of every parameter, reproducible from the seed) or a full factorial (capped at 100000 runs). Export plan CSV writes `run,<parameters>`. After running the cases elsewhere, paste one response per line (a blank line marks a failed run); the dock reports the summary, the failed count, R² of the linear fit and the standardised sensitivity of each parameter, ranked.
+
 Window → Solver log reads a log from a file or the text box. A line containing error, warning or note becomes a diagnostic; element, node and material references in it are listed. Select mentioned elements turns the shown diagnostics' element numbers into cells of the active document (the checkbox says whether the solver counts from 1) and tells you how many numbers fall outside the mesh.
 
 Window → Material curve reads strain and stress pairs (spaces, commas, semicolons or tabs; `#` starts a comment) from the text box or a file. Fit bilinear rejects tables whose strain does not strictly increase, then reports Young's modulus (fitted on points below 40% of the peak stress), the stress where the curve crosses the offset line, and the post-yield slope, and plots the table against the fit.

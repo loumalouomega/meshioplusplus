@@ -1773,7 +1773,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.25 Design exploration and uncertainty **XL** {#gui-design-exploration-and-uncertainty}
 
-- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7. `design_exploration.py` already provides factorial and Latin hypercube plans, summaries, sensitivities and selective reruns; the study UI and solver orchestration remain. The Tools dock also exposes a calculator for it.
+- **State today.** `studies.py` — ParameterStudy runs a sweep and retries failed rows. Extend its design and interpretation tools separately from mesh convergence in §20.7. `design_exploration.py` already provides factorial and Latin hypercube plans, summaries, sensitivities and selective reruns, and Window → Study generates a plan from named parameter ranges, exports it as CSV and reads responses back into a summary and ranked sensitivities; solver orchestration and selective reruns from the UI remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.25.1** Bind parameters to sketch dimensions, material entries, mesh settings and solver controls with declared ranges, categorical choices and feasibility rules.
   - **21.25.2** Generate factorial, Latin hypercube and seeded random designs. Show projected sample coverage, repeated points and resource estimates before submission.
