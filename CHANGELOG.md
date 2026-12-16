@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop load functions](doc/gui.md#remaining-workflow-building-blocks).** Window → Load functions defines named time functions (table, ramp, step, sine) with a plotted preview and combines point-field loads, each with a factor and optionally a function evaluated at a chosen time, into a new point field as one undoable edit (`session.combine_point_loads`).
 - **[Desktop laminate editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Laminate takes a ply list (angle and thickness, bottom to top, optionally mirrored), a ply material and its strengths and an applied mid-plane strain, then reports total thickness, whether the stack is symmetric, and the ply stresses and Tsai-Wu index of every ply with the worst one named.
 - **[Desktop linked plots](doc/gui.md#remaining-workflow-building-blocks).** Window → Linked plots groups the active document's recorded time histories into one panel per field, reports the shared time range and grid layout and reads every curve at a shared cursor time.
 - **[Desktop case readiness](doc/gui.md#remaining-workflow-building-blocks).** Window → Case readiness takes a problem type (static structural, modal, heat transfer, transient thermal, flow), lists what it requires, shows what is still missing and which required features a declared solver does not handle, and names the result fields the case produces.

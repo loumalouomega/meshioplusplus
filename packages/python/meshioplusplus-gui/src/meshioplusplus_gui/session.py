@@ -2449,6 +2449,46 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- load combinations (roadmap 21.20) ------------------------------------------
+    def combine_point_loads(
+        self,
+        name: str,
+        factors: dict,
+        functions: Optional[dict] = None,
+        t: float = 0.0,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Store ``sum(factor * f(t) * load)`` over point fields as ``name``.
+
+        ``factors`` maps point-field names to factors and ``functions`` maps
+        some of them to a ``TimeFunction`` evaluated at ``t``. One undoable edit."""
+        import copy
+
+        from .load_functions import Combination
+
+        doc = self._require(document)
+        if not name or name in factors:
+            raise ValueError("the result needs a name that is not one of the loads")
+        loads = {}
+        for k in factors:
+            if k not in doc.mesh.point_data:
+                raise KeyError(f"no point field {k!r}")
+            loads[k] = np.asarray(doc.mesh.point_data[k], float)
+        shapes = {v.shape for v in loads.values()}
+        if len(shapes) != 1:
+            raise ValueError("loads differ in shape")
+        total = np.asarray(Combination(name, factors).evaluate(loads, functions, t))
+        out = copy.deepcopy(doc.mesh)
+        out.point_data[name] = total
+        self._replace(doc, out, label=f"combine loads into {name}")
+        return dict(
+            maximum=float(np.abs(total).max()) if total.size else 0.0,
+            scales={
+                k: float(functions[k](t)) if functions and k in functions else 1.0
+                for k in factors
+            },
+        )
+
     # -- modal correlation (roadmap 21.30) -----------------------------------------
     def mode_correlation(
         self,

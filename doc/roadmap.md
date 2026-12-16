@@ -1718,7 +1718,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.20 Load paths, time functions and combinations **L** {#gui-load-paths-time-functions-and-combinations}
 
-- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case. `load_functions.py` already evaluates time functions and combinations; the editors and path loads remain. The Tools dock also exposes a calculator for it.
+- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case. `load_functions.py` already evaluates time functions and combinations, and Window → Load functions edits table, ramp, step and sine functions with a preview and combines point-field loads with factors and functions at a chosen time into an undoable result field; case-level timelines and path loads remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.20.1** Edit ramp, step, cyclic and tabulated functions with draggable knots, typed values, continuity flags and explicit behaviour outside the table.
   - **21.20.2** Arrange stage activation, imposed motion and output intervals on a shared time axis. Scrub directly to a stage boundary and inspect values on either side.
