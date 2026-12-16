@@ -197,6 +197,7 @@ class MainWindow(QMainWindow):
         self.axes.InteractiveOff()
 
         from .analysis_dock import AnalysisDock
+        from .assembly_dock import AssemblyDock
         from .deck_dock import DeckDock
         from .surgery_dock import SurgeryDock
         from .tutorial_dock import TutorialDock
@@ -345,6 +346,13 @@ class MainWindow(QMainWindow):
         self.surgery_dock = SurgeryDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.surgery_dock)
         self.surgery_dock.hide()
+
+        self.assembly_dock = AssemblyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.assembly_dock)
+        self.assembly_dock.hide()
+        self.assembly_dock.visibilityChanged.connect(
+            lambda v: v and self.assembly_dock.refresh()
+        )
         self.workflow_builder_dock.visibilityChanged.connect(
             lambda v: v and self.workflow_builder_dock.refresh()
         )
@@ -934,6 +942,7 @@ class MainWindow(QMainWindow):
             ("tutorials", self.tutorial_dock),
             ("deck", self.deck_dock),
             ("surgery", self.surgery_dock),
+            ("assembly", self.assembly_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),

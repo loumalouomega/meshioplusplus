@@ -1980,6 +1980,46 @@ class Session:
         document = self.selection_sets.pop(name).document
         self._emit("selection", document)
 
+    # -- assembly placement and interference (roadmap 21.9) --------------------
+    def place_document(
+        self,
+        name: Optional[str] = None,
+        translation=(0.0, 0.0, 0.0),
+        rotation=None,
+    ) -> dict:
+        """Move a document rigidly (``rotation`` is ``(axis, degrees)`` about
+        the origin, applied before the translation). Connectivity and data are
+        untouched; the edit is undoable."""
+        from . import interference
+
+        doc = self._require(name)
+        R = None if rotation is None else interference.rotation(*rotation)
+        points = interference.place(doc.mesh.points, R, translation)
+        mesh = mio.Mesh(
+            points,
+            list(doc.mesh.cells),
+            point_data=doc.mesh.point_data,
+            cell_data=doc.mesh.cell_data,
+            field_data=doc.mesh.field_data,
+        )
+        self._replace(doc, mesh, label="place", operation="place_document")
+        lo, hi = interference.aabb(points)
+        return dict(document=doc.name, min=lo.tolist(), max=hi.tolist())
+
+    def interference(self, tolerance: float = 0.0, documents=None) -> list[dict]:
+        """Pairs of visible documents whose bounding boxes overlap by more than
+        ``tolerance``, with the penetration depth (the smallest overlap along
+        an axis). Bounding boxes only, so a pair may be reported that does not
+        actually touch."""
+        from . import interference
+
+        names = sorted(documents or self.documents)
+        parts = {n: self.documents[n].mesh.points for n in names}
+        return [
+            dict(first=a, second=b, penetration=float(d))
+            for a, b, d in interference.pairs(parts, tolerance)
+        ]
+
     # -- mesh surgery: hole filling with a repair log (roadmap 21.15) -----------
     def _surface_rows(self, doc):
         rows = []

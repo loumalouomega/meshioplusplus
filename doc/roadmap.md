@@ -1597,7 +1597,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.9 Assembly placement and interference **XL** {#gui-assembly-placement-and-interference}
 
-- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances. `interference.py` already places parts and finds bounding-box interference; exact solid interference and the assembly UI remain. The Tools dock already exposes a calculator for it.
+- **State today.** `import_review.py` — AssemblyManager handles repeated parts and exploded offsets. Editable placement relationships and clearance checks should operate on instances. `interference.py` and the Window → Assembly dock already place documents rigidly (undoable) and list bounding-box interference; exact solid interference, mates and constraints, face-picked placement and clearance reports remain. The Tools dock already exposes a calculator for it.
 - **Steps.**
   - **21.9.1** Add a component browser for definitions, occurrences, local transforms, visibility and suppression. Distinguish editing one instance from changing every copy.
   - **21.9.2** Provide a translation and rotation manipulator with numeric increments, datum snapping and a selectable pivot.

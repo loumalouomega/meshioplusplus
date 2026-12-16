@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop assembly placement](doc/gui.md#remaining-workflow-building-blocks).** Window → Assembly moves a document rigidly and lists parts whose bounding boxes overlap (`session.place_document`, `session.interference`). Placement is undoable and leaves connectivity and data untouched.
 - **[Desktop mesh surgery](doc/gui.md#remaining-workflow-building-blocks).** Window → Mesh surgery lists open boundary loops and caps them with consistently oriented triangle fans appended as a new block, so cell numbers and named sets are preserved. Repairs are logged and undoable (`session.boundary_loops`, `fill_holes`, `repair_log`).
 - **[Desktop solver deck inspector](doc/gui.md#remaining-workflow-building-blocks).** Window → Solver deck lists the keyword blocks of a deck, shows their data, flags undefined material references, checks the normalised round trip and saves a canonical copy.
 - **[Desktop tutorials](doc/gui.md#remaining-workflow-building-blocks).** A Tutorials dock offers four offline exercises on disposable documents. Steps complete from the model's state, so ribbon, keyboard and console actions all count, with prerequisite hints and removal of the tutorial data. Help → Diagnostic bundle… previews and saves a redacted, model-free zip. `Session.subscribe_log` reports each command appended to the log.

@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+**Window → Assembly** moves a document rigidly (a translation, optionally after a rotation about the X, Y or Z axis through the origin) and lists interfering pairs. Placement leaves connectivity and data untouched and is undoable (`session.place_document`). Interference compares axis-aligned bounding boxes only (`session.interference(tolerance)`), so it can report a pair that does not touch, for example two diagonal parts. Exact solid interference, mates and constraints between parts, and placement by picking faces are not built yet.
+
 **Window → Mesh surgery** finds the open boundary loops of the active surface and caps the selected ones (or all) with triangle fans. The caps are appended as a new last block, oriented opposite to their neighbours so the surface stays consistently oriented, which keeps every existing cell number and therefore every named selection set. The report names any set that did change, each repair is recorded in a repair log and *Undo last repair* restores the mesh. Fans suit small, near-planar holes; larger or curved holes need a better fill and are not covered yet. From Python: `session.boundary_loops()`, `session.fill_holes(loops)` and `session.repair_log()`.
 
 **Window → Solver deck** opens a keyword-deck inspector: *Open deck…* lists every `*KEYWORD` block with its parameters and line, shows the data lines of the selected block, names undefined references (a section pointing at a missing material, for example) and reports whether normalising the deck changes it. *Save normalised copy…* writes the canonical form. It reads and checks only; it does not edit the deck or run a solver.
