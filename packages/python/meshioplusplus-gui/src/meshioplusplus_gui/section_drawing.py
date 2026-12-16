@@ -123,12 +123,22 @@ def section_segments(points, cells, origin, normal, tol=1e-12):
     return np.asarray(segs, float).reshape(-1, 2, 2)
 
 
-def to_svg(segments, block, size=480, margin=24, dimensions=False, hatch_spacing=0.0):
+def to_svg(
+    segments,
+    block,
+    size=480,
+    margin=24,
+    dimensions=False,
+    hatch_spacing=0.0,
+    features=(),
+):
     """A deterministic SVG of the section lines with a title block.
 
     ``dimensions`` adds the overall width and height as dimension lines
     with their lengths in model units; ``hatch_spacing`` above zero hatches
-    every closed outline with lines that far apart (in model units)."""
+    every closed outline with lines that far apart (in model units);
+    ``features`` are ``(a, b)`` pairs of in-plane points drawn as dimension
+    lines labelled with their length."""
     segs = np.asarray(segments, float).reshape(-1, 2, 2)
     lines = []
     if len(segs):
@@ -150,6 +160,19 @@ def to_svg(segments, block, size=480, margin=24, dimensions=False, hatch_spacing
                         f'<line x1="{x0:.3f}" y1="{size - y0:.3f}" '
                         f'x2="{x1:.3f}" y2="{size - y1:.3f}" stroke="gray"/>'
                     )
+        for a, b in features:
+            d = dimension(a, b)
+            p0 = (np.asarray(a, float) - lo) * scale + margin
+            p1 = (np.asarray(b, float) - lo) * scale + margin
+            mid = (np.asarray(d["label_at"]) - lo) * scale + margin
+            lines.append(
+                f'<line x1="{p0[0]:.3f}" y1="{size - p0[1]:.3f}" '
+                f'x2="{p1[0]:.3f}" y2="{size - p1[1]:.3f}" stroke="red"/>'
+            )
+            lines.append(
+                f'<text x="{mid[0]:.3f}" y="{size - mid[1] - 3:.3f}" '
+                f'font-size="10" fill="red" text-anchor="middle">{d["length"]:.6g}</text>'
+            )
         if dimensions:
             w, h = (float(v) for v in hi - lo)
             x_end, y_end = margin + w * scale, margin + h * scale

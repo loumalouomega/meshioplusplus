@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Section drawing draws dimension lines between typed point pairs, labelled with their length, in the exported SVG (roadmap 21.11).
 - GUI: Window → Section drawing can hatch the closed outlines of the exported SVG at a chosen spacing (roadmap 21.11).
 - GUI: Window → Section drawing can add the overall width and height as dimension lines to the exported SVG (roadmap 21.11).
 - GUI: Window → Size field marks its point and line sources over the model in the viewport (roadmap 21.12).

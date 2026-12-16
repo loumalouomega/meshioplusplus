@@ -112,3 +112,27 @@ def test_loops_and_hatching(tmp_path):
     dock.hatch.setValue(0.25)
     dock.path.setText(str(tmp_path / "h.svg"))
     assert 'stroke="gray"' in dock.export().read_text()
+
+
+def test_feature_dimensions(tmp_path):
+    square = np.array(
+        [[[0, 0], [2, 0]], [[2, 0], [2, 2]], [[2, 2], [0, 2]], [[0, 2], [0, 0]]], float
+    )
+    block = sd.title_block("t", "1:1", "mm", "A")
+    svg = sd.to_svg(square, block, features=[([0, 0], [2, 2])])
+    assert 'stroke="red"' in svg and ">2.82843<" in svg
+    assert svg == sd.to_svg(square, block, features=[([0, 0], [2, 2])])
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    win.session = Session()
+    win.session.add(_cube(), "cube")
+    dock = SectionDock(win)
+    dock.origin.setText("0 0 0.5")
+    dock.cut()
+    dock.path.setText(str(tmp_path / "f.svg"))
+    dock.features.setPlainText("0 0 1")
+    assert dock.export() is None and "Cannot read dimensions" in dock.status.text()
+    dock.features.setPlainText("0 0 1 0")
+    assert ">1<" in dock.export().read_text()

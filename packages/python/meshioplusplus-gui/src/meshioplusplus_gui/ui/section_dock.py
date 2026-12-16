@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -68,6 +69,11 @@ class SectionDock(QDockWidget):
         self.hatch.setAccessibleName("Hatch spacing")
         layout.addWidget(QLabel("Hatch spacing in model units (0 = none)"))
         layout.addWidget(self.hatch)
+        layout.addWidget(QLabel("Feature dimensions: x1 y1 x2 y2 per line"))
+        self.features = QPlainTextEdit()
+        self.features.setMaximumHeight(60)
+        self.features.setAccessibleName("Feature dimensions")
+        layout.addWidget(self.features)
         self.export_button = QPushButton("Export SVG")
         self.export_button.clicked.connect(self.export)
         layout.addWidget(self.export_button)
@@ -97,6 +103,18 @@ class SectionDock(QDockWidget):
         if not name:
             self.status.setText("Enter an output file")
             return None
+        try:
+            features = []
+            for n, line in enumerate(self.features.toPlainText().splitlines(), 1):
+                nums = [float(w) for w in line.replace(",", " ").split()]
+                if not nums:
+                    continue
+                if len(nums) != 4:
+                    raise ValueError(f"line {n}: expected x1 y1 x2 y2")
+                features.append((nums[:2], nums[2:]))
+        except ValueError as exc:
+            self.status.setText(f"Cannot read dimensions: {exc}")
+            return None
         block = sd.title_block(
             self.title.text(), "fit", "model units", self.revision.text()
         )
@@ -107,6 +125,7 @@ class SectionDock(QDockWidget):
                 block,
                 dimensions=self.dimensions.isChecked(),
                 hatch_spacing=self.hatch.value(),
+                features=features,
             ),
             encoding="utf-8",
         )
