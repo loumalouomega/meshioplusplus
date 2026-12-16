@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..streamlines import seeds_on_line
+from ..streamlines import seeds_on_line, seeds_on_patch, seeds_on_ring
 
 
 def _vec(text):
@@ -87,6 +87,16 @@ class StreamlineDock(QDockWidget):
         self.streak_button.clicked.connect(self.trace_streaklines)
         self.pathline_button = QPushButton("Trace pathlines (transient series)")
         self.pathline_button.clicked.connect(self.trace_pathlines)
+        self.shape = QComboBox()
+        self.shape.addItems(("line", "ring", "patch"))
+        self.shape.setAccessibleName("Seed shape")
+        form.addRow("Seed shape", self.shape)
+        self.ring_radius = QDoubleSpinBox()
+        self.ring_radius.setRange(1e-9, 1e9)
+        self.ring_radius.setDecimals(6)
+        self.ring_radius.setValue(0.5)
+        self.ring_radius.setAccessibleName("Ring radius")
+        form.addRow("Ring radius", self.ring_radius)
         self.pick_start = QPushButton("Seed start = last picked point")
         self.pick_start.clicked.connect(lambda: self.use_picked(self.start))
         self.pick_end = QPushButton("Seed end = last picked point")
@@ -121,6 +131,19 @@ class StreamlineDock(QDockWidget):
         self.field.addItems(names)
         return names
 
+    def seed_points(self):
+        """The seeds of the chosen shape: a line from start to end, a ring
+        about start whose axis points to end, or an n by n patch whose
+        opposite corners are start and end (n is the Seeds count)."""
+        a, b = _vec(self.start.text()), _vec(self.end.text())
+        shape = self.shape.currentText()
+        n = self.count.value()
+        if shape == "ring":
+            return seeds_on_ring(a, np.subtract(b, a), self.ring_radius.value(), n)
+        if shape == "patch":
+            return seeds_on_patch(a, b, n)
+        return seeds_on_line(a, b, n)
+
     def use_picked(self, edit):
         """Put the last click's world position into a seed field."""
         scene = getattr(self.window, "scene", None)
@@ -140,9 +163,7 @@ class StreamlineDock(QDockWidget):
             self.status.setText("There is no viewport to draw in")
             return None
         try:
-            seeds = seeds_on_line(
-                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
-            )
+            seeds = self.seed_points()
         except Exception as exc:
             self.status.setText(f"Cannot preview: {exc}")
             return None
@@ -164,9 +185,7 @@ class StreamlineDock(QDockWidget):
             self.status.setText("No vector point field in the active document")
             return None
         try:
-            seeds = seeds_on_line(
-                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
-            )
+            seeds = self.seed_points()
             text = self.observe.text().strip()
             doc, dropped = self.window.session.trace_streaklines(
                 name,
@@ -192,9 +211,7 @@ class StreamlineDock(QDockWidget):
             self.status.setText("No vector point field in the active document")
             return None
         try:
-            seeds = seeds_on_line(
-                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
-            )
+            seeds = self.seed_points()
             text = self.release.text().strip()
             doc, reasons = self.window.session.trace_pathlines(
                 name,
@@ -220,9 +237,7 @@ class StreamlineDock(QDockWidget):
             self.status.setText("No vector point field in the active document")
             return None
         try:
-            seeds = seeds_on_line(
-                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
-            )
+            seeds = self.seed_points()
             doc, reasons = self.window.session.trace_streamlines(
                 name, seeds, self.step.value(), self.max_steps.value()
             )

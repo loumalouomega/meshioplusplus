@@ -218,3 +218,38 @@ def test_seed_placement_from_the_viewport(qtbot):
     assert len(win.scene._overlay_actors) >= 1
     dock.start.setText("q")
     assert dock.preview_seeds() is None and "Cannot preview" in dock.status.text()
+
+
+def test_ring_and_patch_seeds(qtbot):
+    from meshioplusplus_gui.streamlines import seeds_on_patch, seeds_on_ring
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    ring = seeds_on_ring([1, 2, 3], [0, 0, 5], 2.0, 8)
+    assert ring.shape == (8, 3)
+    assert np.linalg.norm(ring - [1, 2, 3], axis=1) == pytest.approx(2.0)
+    assert ring[:, 2] == pytest.approx(3.0)
+    tilted = seeds_on_ring([0, 0, 0], [1, 1, 0], 1.0, 6)
+    assert tilted @ np.array([1, 1, 0]) == pytest.approx(np.zeros(6), abs=1e-12)
+    with pytest.raises(ValueError):
+        seeds_on_ring([0, 0, 0], [0, 0, 0], 1.0, 4)
+    patch = seeds_on_patch([0, 0, 1], [2, 4, 1], 3)
+    assert patch.shape == (9, 3) and patch[:, 2] == pytest.approx(1.0)
+    assert patch[0].tolist() == [0, 0, 1] and patch[-1].tolist() == [2, 4, 1]
+    with pytest.raises(ValueError):
+        seeds_on_patch([0, 0, 0], [1, 0, 0], 3)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow(), "flow")
+    dock = StreamlineDock(win)
+    dock.start.setText("1 1 0")
+    dock.end.setText("1 1 1")
+    dock.count.setValue(4)
+    dock.shape.setCurrentText("ring")
+    assert dock.seed_points().shape == (4, 3)
+    dock.end.setText("3 2 0")
+    dock.shape.setCurrentText("patch")
+    assert dock.seed_points().shape == (16, 3)
+    doc = dock.trace()
+    assert doc is not None and "16 streamline(s)" in dock.status.text()

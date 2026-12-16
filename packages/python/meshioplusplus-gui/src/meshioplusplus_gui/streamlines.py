@@ -36,6 +36,43 @@ def seeds_on_line(a, b, n):
     return np.linspace(np.asarray(a, float), np.asarray(b, float), n)
 
 
+def seeds_on_ring(centre, axis, radius, n):
+    """``n`` seeds on a circle about ``centre`` in the plane normal to ``axis``."""
+    a = np.asarray(axis, float)
+    if np.linalg.norm(a) == 0:
+        raise ValueError("the ring axis needs a direction")
+    a = a / np.linalg.norm(a)
+    helper = np.array([0.0, 0.0, 1.0]) if abs(a[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(a, helper)
+    u /= np.linalg.norm(u)
+    v = np.cross(a, u)
+    ang = np.linspace(0.0, 2 * np.pi, int(n), endpoint=False)
+    return np.asarray(centre, float) + radius * (
+        np.cos(ang)[:, None] * u + np.sin(ang)[:, None] * v
+    )
+
+
+def seeds_on_patch(a, b, n):
+    """An ``n`` by ``n`` grid of seeds across the rectangle whose opposite
+    corners are ``a`` and ``b``. The two corners must differ in at least two
+    coordinates; the axis they share (or the smallest extent) is the normal."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    extent = np.abs(b - a)
+    if np.count_nonzero(extent > 1e-12) < 2 and n > 1:
+        raise ValueError("a patch needs corners that differ in two coordinates")
+    flat = int(np.argmin(extent))
+    free = [k for k in range(3) if k != flat]
+    s = np.linspace(0.0, 1.0, int(n))
+    out = []
+    for u in s:
+        for v in s:
+            x = a.copy()
+            x[free[0]] = a[free[0]] + u * (b[free[0]] - a[free[0]])
+            x[free[1]] = a[free[1]] + v * (b[free[1]] - a[free[1]])
+            out.append(x)
+    return np.array(out)
+
+
 def divergence_free_error(field, points, h=1e-5):
     """Largest |div f| at the points, a check on incompressible data."""
     worst = 0.0
