@@ -156,3 +156,31 @@ def test_load_the_selected_runs_log(qtbot, tmp_path):
     assert dock.diagnostics and dock.status.text().startswith("Run r1: ")
     rec.stdout_path = str(tmp_path / "missing.log")
     assert dock.load_run_log() is None and "Cannot read" in dock.status.text()
+
+
+def test_relaunch_keeps_the_parent(qtbot, tmp_path):
+    import sys
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.runner import LocalRunManager, SolverProfile
+
+    mgr = LocalRunManager(tmp_path / "ws")
+    mgr.register_profile(SolverProfile("py", sys.executable, ["-c", "print('ok')"]))
+    src = tmp_path / "case"
+    src.mkdir()
+    (src / "model.txt").write_text("m")
+    first = mgr.submit("py", src, run_id="r1")
+    mgr.wait("r1", timeout=30)
+    again = mgr.relaunch("r1")
+    assert again.run_id == "r1_retry1" and again.input_snapshot != first.input_snapshot
+    mgr.wait("r1_retry1", timeout=30)
+    assert mgr.relaunch("r1").run_id == "r1_retry2"
+    assert (tmp_path / "ws" / "r1" / "stdout.log").is_file()
+    assert (tmp_path / "ws" / "r1_retry1" / "input" / "model.txt").read_text() == "m"
+    win, dock = _dock(qtbot)
+    assert dock.relaunch() is None and "Select a run" in dock.status.text()
+    win.run_monitor_dock = SimpleNamespace(run_manager=mgr, _selected_run_id="r1")
+    rec = dock.relaunch()
+    assert rec.run_id == "r1_retry3" and "Started r1_retry3" in dock.status.text()
+    mgr.wait("r1_retry2", timeout=30)
+    mgr.wait("r1_retry3", timeout=30)

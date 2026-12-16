@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Solver log can relaunch the selected run as a new run from a fresh copy of its input, leaving the parent run and its logs untouched (`LocalRunManager.relaunch`; roadmap 21.24).
 - GUI: Window → Solver log loads and parses the log of the run selected in the Solver Runs dock (roadmap 21.24).
 - GUI: Window → Acceptance can refine the violating cells until the criteria pass, as one undoable edit (`session.adapt_to_criteria`; roadmap 21.16).
 - GUI: Window → Section drawing can take its cutting plane from the viewport's clip plane handle (roadmap 21.11).

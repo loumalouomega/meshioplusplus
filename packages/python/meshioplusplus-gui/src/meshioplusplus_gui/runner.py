@@ -435,6 +435,26 @@ class LocalRunManager:
                     rec.progress = 100.0
             self._save_state()
 
+    def relaunch(
+        self, run_id: str, *, extra_args: Optional[list[str]] = None
+    ) -> RunRecord:
+        """Start a new run from the same input and profile as ``run_id``.
+
+        The parent keeps its record, snapshot and logs: the new run gets its
+        own id (``<parent>_retryN``) and a fresh copy of the parent's input."""
+        with self._lock:
+            parent = self.runs[run_id]
+            n = 1
+            while f"{run_id}_retry{n}" in self.runs:
+                n += 1
+        return self.submit(
+            parent.profile_name,
+            parent.input_snapshot,
+            expected_outputs=list(parent.expected_outputs),
+            extra_args=extra_args,
+            run_id=f"{run_id}_retry{n}",
+        )
+
     def cancel(self, run_id: str) -> None:
         with self._lock:
             rec = self.runs[run_id]

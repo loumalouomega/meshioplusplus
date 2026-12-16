@@ -41,6 +41,9 @@ class SolverLogDock(QDockWidget):
         self.run_button = QPushButton("Load the selected run's log")
         self.run_button.clicked.connect(self.load_run_log)
         layout.addWidget(self.run_button)
+        self.relaunch_button = QPushButton("Relaunch the selected run")
+        self.relaunch_button.clicked.connect(self.relaunch)
+        layout.addWidget(self.relaunch_button)
         self.text = QPlainTextEdit()
         self.text.setAccessibleName("Log text")
         layout.addWidget(self.text)
@@ -118,6 +121,23 @@ class SolverLogDock(QDockWidget):
         self.parse()
         self.status.setText(f"Run {run_id}: " + self.status.text())
         return run_id
+
+    def relaunch(self):
+        """Start a new run from the selected run's input; the original run
+        and its logs are left as they are."""
+        monitor = getattr(self.window, "run_monitor_dock", None)
+        manager = getattr(monitor, "run_manager", None)
+        run_id = getattr(monitor, "_selected_run_id", None)
+        if manager is None or run_id not in getattr(manager, "runs", {}):
+            self.status.setText("Select a run in the Solver Runs dock first")
+            return None
+        try:
+            rec = manager.relaunch(run_id)
+        except Exception as exc:
+            self.status.setText(f"Cannot relaunch: {exc}")
+            return None
+        self.status.setText(f"Started {rec.run_id} from {run_id}")
+        return rec
 
     def parse(self):
         self.diagnostics = solver_log.parse(self.text.toPlainText())
