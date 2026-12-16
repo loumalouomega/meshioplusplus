@@ -263,3 +263,23 @@ def test_a_plain_table_from_any_solver_loads_like_a_dat_file(tmp_path):
     rep = s.load_solver_samples(str(csv), time=1.0)
     assert rep["field"] == "stresses@1" and rep["cells"] == 2
     assert s.integration_samples("stresses@1", 1)["mean"][0] == pytest.approx(405.0)
+
+
+def test_browse_and_read_sample_time(tmp_path, qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.recovery_dock import RecoveryDock
+    from PySide6.QtWidgets import QFileDialog, QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(mio.Mesh(np.eye(3), [("triangle", np.array([[0, 1, 2]]))]), "m")
+    dock = RecoveryDock(win)
+    path = tmp_path / "stress.csv"
+    path.write_text("element,ip,time,sxx,syy\n1,1,1,15,20\n1,1,2,25,30\n")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    dock.browse_samples()
+    dock.sample_time.setText("invalid")
+    assert dock.read_dat() is None
+    dock.sample_time.setText("1")
+    assert dock.read_dat()["field"] == "stresses@1"
+    assert dock.inspect_samples()["mean"][0] == 15

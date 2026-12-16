@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
+    QFileDialog,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -42,8 +44,18 @@ class RecoveryDock(QDockWidget):
         layout.addWidget(self.select_button)
         self.dat_path = QLineEdit()
         self.dat_path.setAccessibleName("Solver results file")
-        self.dat_path.setPlaceholderText("CalculiX .dat file with *EL PRINT stresses")
-        layout.addWidget(self.dat_path)
+        self.dat_path.setPlaceholderText("CalculiX .dat or a .csv, .tsv or .txt table")
+        files = QHBoxLayout()
+        files.addWidget(self.dat_path)
+        browse = QPushButton("Browse…")
+        browse.setAccessibleName("Browse for integration-point results")
+        browse.clicked.connect(self.browse_samples)
+        files.addWidget(browse)
+        layout.addLayout(files)
+        self.sample_time = QLineEdit()
+        self.sample_time.setAccessibleName("Solver sample time")
+        self.sample_time.setPlaceholderText("Time (leave blank for the last table)")
+        layout.addWidget(self.sample_time)
         self.dat_button = QPushButton("Read the integration-point stresses")
         self.dat_button.clicked.connect(self.read_dat)
         layout.addWidget(self.dat_button)
@@ -147,15 +159,28 @@ class RecoveryDock(QDockWidget):
         self.status.setText(f"Selected {len(cells)} cell(s) around flagged nodes")
         return cells
 
+    def browse_samples(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open integration-point results",
+            self.dat_path.text(),
+            "Solver results (*.dat *.csv *.tsv *.txt);;All files (*)",
+        )
+        if path:
+            self.dat_path.setText(path)
+
     def read_dat(self):
-        """Read the stress table of a CalculiX ``.dat`` file as a cell field of
+        """Read a CalculiX or plain stress table as a cell field of
         integration-point samples and select it in the inspector."""
         path = self.dat_path.text().strip()
         if not path:
-            self.status.setText("Name the .dat file to read")
+            self.status.setText("Name the .dat, .csv, .tsv or .txt file to read")
             return None
         try:
-            rep = self.window.session.load_solver_samples(path)
+            value = self.sample_time.text().strip()
+            rep = self.window.session.load_solver_samples(
+                path, time=float(value) if value else None
+            )
         except (OSError, ValueError, KeyError) as exc:
             self.status.setText(f"Cannot read the results: {exc}")
             return None

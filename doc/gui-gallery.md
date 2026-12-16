@@ -320,6 +320,10 @@ Identify nodes where averaging cell pressure hides a large jump.
 
 [![Identify nodes where averaging cell pressure hides a large jump.](./public/images/desktop/recovery.png)](./public/images/desktop/recovery.png)
 
+Choose a solver table and inspect three integration points at time 1.
+
+[![Integration-point values and mean for the selected time](./public/images/desktop/samples.png)](./public/images/desktop/samples.png)
+
 **Workflow tools** · Inspect a stress state and its invariants.
 
 [![Inspect a stress state and its invariants.](./public/images/desktop/workflow-stress.png)](./public/images/desktop/workflow-stress.png)
