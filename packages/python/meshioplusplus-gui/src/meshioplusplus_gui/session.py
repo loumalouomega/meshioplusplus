@@ -247,6 +247,7 @@ class Session:
         self.active: Optional[str] = None
         self.log: list[str] = []
         self._listeners: list[Callable[[str, Optional[str]], None]] = []
+        self._log_listeners: list[Callable[[], None]] = []
         self._depth = 0
         self._lock = threading.RLock()
         self._cancel = mio.CancelToken()
@@ -338,6 +339,13 @@ class Session:
         code = code.strip("\n")
         if code:
             self.log.append(code)
+            for listener in self._log_listeners:
+                listener()
+
+    def subscribe_log(self, listener: Callable[[], None]) -> None:
+        """Call ``listener()`` after each command is appended to the log
+        (on the thread that ran it)."""
+        self._log_listeners.append(listener)
 
     # -- documents ----------------------------------------------------------
     def document(self, name: Optional[str] = None) -> Optional[Document]:

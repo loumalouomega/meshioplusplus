@@ -1915,7 +1915,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.38 Learning paths and release verification **M** {#gui-learning-paths-and-release-verification}
 
-- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures. `diagnostics_bundle.py` already builds redacted, model-free bundles; tutorials, the gallery and Qt replay tests remain. The Tools dock also exposes a calculator for it.
+- **State today.** `ui/start_page.py` — The start page, examples and GUI notebooks provide material for guided exercises and end-to-end regression fixtures. `diagnostics_bundle.py` already builds redacted, model-free bundles, and `tutorials.py` with the Tutorials dock provides four offline exercises that follow the model's state; the sample gallery with recorded solver outputs, resumption across restarts, light/dark/high-contrast visual checks and the diagnostic bundle dialog remain. The Tools dock also exposes a calculator for it.
 - **Steps.**
   - **21.38.1** Offer short offline tutorials for sketching a plate, repairing a mesh, setting up a heat case and comparing a sensor. Start each in a disposable project.
   - **21.38.2** Bind tutorial steps to command IDs and observable model conditions. Accept equivalent actions from the ribbon, keyboard or console and explain unmet prerequisites.
