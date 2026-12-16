@@ -268,3 +268,33 @@ def test_dock_retries_failed_runs(qtbot, tmp_path):
     assert dock.retry_failed(2) == ["x_retry1"]
     mgr.wait("x_retry1", timeout=30)
     assert dock.retry_failed(2) == [] and "No failed run" in dock.status.text()
+
+
+def test_monitor_retries_failed_runs_when_asked(qtbot, tmp_path):
+    import sys
+
+    from meshioplusplus_gui.runner import LocalRunManager, SolverProfile
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.run_monitor_dock import RunMonitorDock
+
+    mgr = LocalRunManager(tmp_path / "ws")
+    mgr.register_profile(
+        SolverProfile("bad", sys.executable, ["-c", "raise SystemExit(1)"])
+    )
+    src = tmp_path / "case"
+    src.mkdir()
+    (src / "m.txt").write_text("m")
+    mgr.submit("bad", src, run_id="j")
+    mgr.wait("j", timeout=30)
+    dock = RunMonitorDock(Session(), run_manager=mgr)
+    qtbot.addWidget(dock)
+    dock.refresh()
+    assert sorted(mgr.runs) == ["j"]  # off by default
+    dock.auto_retry.setChecked(True)
+    dock.refresh()
+    assert "j_retry1" in mgr.runs and "Retrying: j_retry1" in dock.status_label.text()
+    mgr.wait("j_retry1", timeout=30)
+    dock.refresh()
+    mgr.wait("j_retry2", timeout=30)
+    dock.refresh()
+    assert sorted(mgr.runs) == ["j", "j_retry1", "j_retry2"]  # three attempts

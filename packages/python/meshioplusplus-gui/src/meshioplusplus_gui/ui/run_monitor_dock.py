@@ -7,6 +7,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDockWidget,
     QHBoxLayout,
     QHeaderView,
@@ -59,6 +60,9 @@ class RunMonitorDock(QDockWidget):
         bar.addWidget(self.refresh_btn)
         bar.addWidget(self.cancel_btn)
         bar.addWidget(self.load_frames_btn)
+        self.auto_retry = QCheckBox("Retry failed runs automatically (3 attempts)")
+        self.auto_retry.setAccessibleName("Automatic retry")
+        bar.addWidget(self.auto_retry)
         bar.addStretch(1)
         root.addLayout(bar)
 
@@ -116,6 +120,9 @@ class RunMonitorDock(QDockWidget):
             self.runs_table.setRowCount(0)
             return
 
+        retried = (
+            self.run_manager.rerun_failed(3) if self.auto_retry.isChecked() else []
+        )
         runs = list(self.run_manager.runs.values())
         self.runs_table.setRowCount(len(runs))
         for ri, rec in enumerate(runs):
@@ -128,7 +135,10 @@ class RunMonitorDock(QDockWidget):
             self.runs_table.setItem(
                 ri, 4, QTableWidgetItem(rec.solver_convergence or "—")
             )
-        self.status_label.setText(f"{len(runs)} run(s) tracked.")
+        self.status_label.setText(
+            f"{len(runs)} run(s) tracked."
+            + (f" Retrying: {', '.join(retried)}." if retried else "")
+        )
         if self._selected_run_id is None and runs:
             self._selected_run_id = runs[-1].run_id
         if self._selected_run_id and self._selected_run_id in self.run_manager.runs:
