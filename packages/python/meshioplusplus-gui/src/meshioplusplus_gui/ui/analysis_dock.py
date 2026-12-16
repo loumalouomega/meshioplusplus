@@ -81,6 +81,9 @@ class AnalysisDock(QDockWidget):
         self.align_button = QPushButton("Add reference aligned in time")
         self.align_button.clicked.connect(self.align)
         layout.addWidget(self.align_button)
+        self.sync_button = QPushButton("Synchronise all other histories to selected")
+        self.sync_button.clicked.connect(self.synchronise)
+        layout.addWidget(self.sync_button)
         layout.addWidget(self.smooth_button)
         layout.addWidget(self.detrend_button)
         self.signal_out = _label()
@@ -157,6 +160,44 @@ class AnalysisDock(QDockWidget):
         self.window.session._emit("probe", doc.name)
         self.signal_out.setText(f"Added {label}: {b['label']} lagged by {shift:g}")
         return curve
+
+    def synchronise(self):
+        """Add a time-shifted copy of every other history, aligned to the
+        chosen one; the originals keep their own clock."""
+        try:
+            doc = self.window.session._require(None)
+            a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
+            others = [
+                c
+                for c in doc.histories
+                if c is not a and "label" in c and "(synchronised by" not in c["label"]
+            ]
+            if not others:
+                raise ValueError("there is no other history to synchronise")
+            result = signal_analysis.synchronise(
+                (a["times"], a["values"]),
+                [(c["times"], c["values"]) for c in others],
+            )
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.signal_out.setText(
+                f"Cannot synchronise: {exc or 'choose a plotted history'}"
+            )
+            return []
+        added = []
+        for c, r in zip(others, result):
+            label = f"{c['label']} (synchronised by {r['offset']:g})"
+            if any(h.get("label") == label for h in doc.histories):
+                continue
+            curve = dict(c, label=label, times=[float(t) for t in r["shifted_times"]])
+            curve.pop("observed", None)
+            doc.histories.append(curve)
+            added.append(label)
+        if added:
+            self.window.session._emit("probe", doc.name)
+        self.signal_out.setText(
+            "Added " + ", ".join(added) if added else "Already synchronised"
+        )
+        return added
 
     def refresh(self, *_):
         try:

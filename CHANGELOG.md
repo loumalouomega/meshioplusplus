@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Analysis dock's Signals tab can synchronise every other history to the selected one, adding shifted copies and leaving the originals untouched (roadmap 21.31).
 - GUI: `signal_analysis.synchronise` aligns several observations to a reference over a chosen window, keeping the original clock (roadmap 21.31).
 - GUI: the Analysis dock's Signals tab reports the sampling (gaps, uniformity) and a reference-uncertainty weighted RMSE and chi² (roadmap 21.31).
 - GUI: `signal_analysis` gains uncertainty-weighted, censor-aware fit metrics, uncertainty bands and a sampling report (roadmap 21.31).

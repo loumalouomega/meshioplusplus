@@ -144,3 +144,31 @@ def test_align_reference_in_time(qtbot):
     peak = curve["times"][int(np.argmax(curve["values"]))]
     assert peak == 20.0
     assert dock.align() is None and "already exists" in dock.signal_out.text()
+
+
+def test_synchronise_all(qtbot):
+    import numpy as np
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.analysis_dock import AnalysisDock
+    from PySide6.QtWidgets import QMainWindow
+
+    import meshioplusplus as mio
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AnalysisDock(win)
+    assert dock.synchronise() == [] and "Cannot synchronise" in dock.signal_out.text()
+    doc = win.session.add(
+        mio.Mesh(np.zeros((2, 3)), [("line", np.array([[0, 1]]))]), "m"
+    )
+    t = [float(x) for x in range(60)]
+    pulse = lambda c: [float(np.exp(-((x - c) ** 2) / 8.0)) for x in t]  # noqa: E731
+    doc.histories.append(dict(label="model", times=t, values=pulse(20)))
+    doc.histories.append(dict(label="test", times=t, values=pulse(25)))
+    dock.refresh()
+    dock.curve.setCurrentText("model")
+    added = dock.synchronise()
+    assert len(added) == 1 and "synchronised by -5" in added[0]
+    assert len(doc.histories) == 3
+    assert dock.synchronise() == [] and doc.histories[1]["times"] == t
