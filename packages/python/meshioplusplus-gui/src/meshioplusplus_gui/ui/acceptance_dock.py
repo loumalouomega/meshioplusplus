@@ -1,0 +1,121 @@
+"""Acceptance dashboard: criteria against per-cell quality metrics."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..acceptance import Criterion
+
+
+class AcceptanceDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Acceptance", window)
+        self.setObjectName("acceptanceDock")
+        self.window = window
+        self.criteria: list[Criterion] = []
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        self.metric = QComboBox()
+        self.metric.setEditable(True)
+        self.metric.addItems(("scaled_jacobian", "aspect_ratio", "skewness"))
+        self.metric.setAccessibleName("Metric")
+        self.op = QComboBox()
+        self.op.addItems((">=", "<=", ">", "<"))
+        self.op.setAccessibleName("Comparison")
+        self.limit = QDoubleSpinBox()
+        self.limit.setDecimals(6)
+        self.limit.setRange(-1e9, 1e9)
+        self.limit.setAccessibleName("Limit")
+        self.fraction = QDoubleSpinBox()
+        self.fraction.setRange(0.0, 1.0)
+        self.fraction.setDecimals(4)
+        self.fraction.setSingleStep(0.01)
+        self.fraction.setAccessibleName("Allowed fraction")
+        for w in (self.metric, self.op, self.limit, self.fraction):
+            row.addWidget(w)
+        self.add_button = QPushButton("Add criterion")
+        self.add_button.clicked.connect(lambda: self.add_criterion())
+        layout.addWidget(self.add_button)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(
+            ("Criterion", "Status", "Violating", "Fraction", "Allowed")
+        )
+        self.table.setAccessibleName("Criteria")
+        layout.addWidget(self.table)
+        self.check_button = QPushButton("Check mesh")
+        self.check_button.clicked.connect(self.check)
+        self.select_button = QPushButton("Select violating cells")
+        self.select_button.clicked.connect(self.select_violations)
+        layout.addWidget(self.check_button)
+        layout.addWidget(self.select_button)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+        self.report: list[dict] = []
+
+    def add_criterion(self, criterion: Criterion | None = None) -> Criterion:
+        c = criterion or Criterion(
+            self.metric.currentText().strip(),
+            self.op.currentText(),
+            self.limit.value(),
+            self.fraction.value(),
+        )
+        self.criteria.append(c)
+        self._fill()
+        return c
+
+    def _fill(self):
+        self.table.setRowCount(len(self.criteria))
+        for r, c in enumerate(self.criteria):
+            res = self.report[r] if r < len(self.report) else None
+            cells = (
+                f"{c.metric} {c.op} {c.limit:g}",
+                "" if res is None else ("pass" if res["passed"] else "FAIL"),
+                "" if res is None else str(res["count"]),
+                "" if res is None else f"{res['fraction']:.2%}",
+                f"{c.max_fraction:.2%}",
+            )
+            for col, text in enumerate(cells):
+                self.table.setItem(r, col, QTableWidgetItem(text))
+
+    def check(self):
+        if not self.criteria:
+            self.status.setText("Add a criterion first")
+            return None
+        try:
+            self.report, ok = self.window.session.check_acceptance(self.criteria)
+        except Exception as exc:  # no document, unknown metric, ...
+            self.report = []
+            self.status.setText(f"Cannot check: {exc}")
+            return None
+        self._fill()
+        failed = sum(not r["passed"] for r in self.report)
+        self.status.setText(
+            "Mesh accepted" if ok else f"Not accepted: {failed} criterion(s) failed"
+        )
+        return ok
+
+    def select_violations(self):
+        cells = sorted({i for r in self.report if not r["passed"] for i in r["cells"]})
+        if not cells:
+            self.status.setText("No violating cells to select")
+            return []
+        self.window.session.select_cells(cells)
+        self.status.setText(f"Selected {len(cells)} violating cell(s)")
+        return cells

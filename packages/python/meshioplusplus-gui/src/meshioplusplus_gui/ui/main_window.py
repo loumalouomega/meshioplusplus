@@ -196,6 +196,7 @@ class MainWindow(QMainWindow):
         self.axes.EnabledOn()
         self.axes.InteractiveOff()
 
+        from .acceptance_dock import AcceptanceDock
         from .analysis_dock import AnalysisDock
         from .assembly_dock import AssemblyDock
         from .blocking_dock import BlockingDock
@@ -356,6 +357,10 @@ class MainWindow(QMainWindow):
         self.blocking_dock = BlockingDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.blocking_dock)
         self.blocking_dock.hide()
+
+        self.acceptance_dock = AcceptanceDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.acceptance_dock)
+        self.acceptance_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -955,6 +960,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("acceptance", self.acceptance_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),

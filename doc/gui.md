@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection.
+
 Window → Shared topology merges nodes of the open documents within a tolerance, then reports the faces each pair of documents has in common and each document's outer faces. Faces are compared by their merged node set.
 
 **Window → Blocking** edits a table of hexahedral blocks with their i, j and k divisions and a list of linked edges (`block, axis, block, axis`). *Check links* names every pair whose divisions differ, *Propagate larger divisions* raises linked edges to the larger value until stable and reports the total cell count, and *Plan sweep layers* gives the geometric layer thicknesses that fill a sweep length exactly. Blocks are numbers only: there is no block geometry, vertex association to CAD or O-grid creation yet.

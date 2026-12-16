@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop acceptance dashboard](doc/gui.md#remaining-workflow-building-blocks).** Window → Acceptance takes criteria such as `aspect_ratio <= 5` with an allowed violating fraction, reports pass/fail per criterion and selects the violating cells (`session.check_acceptance`).
 - **[Desktop shared topology](doc/gui.md#remaining-workflow-building-blocks).** Window → Shared topology merges nodes across open documents within a tolerance and lists the faces each pair shares and each part's outer faces (`session.shared_interfaces`).
 - **[Desktop blocking editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Blocking edits block divisions and linked edges, reports mismatches, propagates the larger division and plans sweep layers.
 - **[Desktop assembly placement](doc/gui.md#remaining-workflow-building-blocks).** Window → Assembly moves a document rigidly and lists parts whose bounding boxes overlap (`session.place_document`, `session.interference`). Placement is undoable and leaves connectivity and data untouched.

@@ -2449,6 +2449,27 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- acceptance criteria (roadmap 21.16) ------------------------------------
+    def acceptance_metrics(self, document: Optional[str] = None) -> dict:
+        """Per-cell quality arrays of a document, keyed by metric name."""
+        import meshioplusplus as mio
+
+        doc = self._require(document)
+        overlay = mio.attach_quality(doc.mesh)
+        out = {}
+        for key, blocks in overlay.cell_data.items():
+            if key.startswith("quality:") and len(blocks) == len(overlay.cells):
+                out[key.split(":", 1)[1]] = np.concatenate(
+                    [np.asarray(b, float).reshape(-1) for b in blocks]
+                )
+        return out
+
+    def check_acceptance(self, criteria, document: Optional[str] = None):
+        """``(report, accepted)`` of ``criteria`` against the document."""
+        from .acceptance import check
+
+        return check(criteria, self.acceptance_metrics(document))
+
     # -- 18.4 problem & Kratos export -----------------------------------------
     def set_problem(self, problem) -> None:
         self.problem = problem
