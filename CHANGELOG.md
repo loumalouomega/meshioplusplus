@@ -27,6 +27,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder binds an interactive pick step to a saved selection set.
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
+- GUI: Window → Derived fields defines cell fields as well as point fields and can explain where one sample came from.
 - GUI: Workflow builder sets a required result type per step.
 - GUI: Selection Sets limits screen picks to chosen blocks; workflow steps can require a kind of result.
 - GUI: Selection Sets limits screen picks to named regions.
