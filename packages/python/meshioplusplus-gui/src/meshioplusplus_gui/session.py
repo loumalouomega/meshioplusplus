@@ -3065,7 +3065,12 @@ class Session:
             suspect.append(
                 None
                 if best is None
-                else dict(leak=best[1], centre=best[2], distance=best[3])
+                else dict(
+                    leak=best[1],
+                    centre=best[2],
+                    distance=best[3],
+                    path=st.leak_path(pts3, x, best[2]).tolist(),
+                )
             )
         return dict(
             inside=inside, watertight=not leaks, leaks=len(leaks), suspect=suspect

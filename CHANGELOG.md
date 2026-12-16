@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Shared topology draws the path a seed would escape along: from the seed through the nearest leak and out past the model's bounding box (`leak_path`).
 - GUI: Window → Shared topology takes a flow vector and builds the far-field box aligned with it (`oriented_farfield`), reporting the blockage ratio.
 - GUI: Window → Shared topology names the leak nearest to a seed and marks it in the viewport (roadmap 21.10).
 - GUI: Window → Shared topology sizes a far-field box around the active document in body lengths along a chosen axis and reports the blockage ratio (roadmap 21.10).

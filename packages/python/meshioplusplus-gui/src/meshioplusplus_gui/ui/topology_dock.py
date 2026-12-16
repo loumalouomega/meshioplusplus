@@ -187,15 +187,19 @@ class TopologyDock(QDockWidget):
             # Mark the nearest opening of the first seed with a small cross.
             c = np.asarray(found[0]["centre"], float)
             pts = np.array([c + e for e in np.vstack([np.eye(3), -np.eye(3)]) * 0.05])
+            path = np.asarray(found[0]["path"], float)
             scene.show_overlay_lines(
-                pts, [[0, 3], [1, 4], [2, 5]], color=(1.0, 0.2, 0.2)
+                np.vstack([pts, path]),
+                [[0, 3], [1, 4], [2, 5], [6, 7], [7, 8]],
+                color=(1.0, 0.2, 0.2),
             )
         if found:
             c = found[0]["centre"]
             self.status.setText(
                 self.status.text()
                 + f". Nearest opening to seed 1: leak {found[0]['leak'] + 1} at "
-                + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g})"
+                + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g}); the path to the "
+                + "outside is drawn"
             )
         return res
 

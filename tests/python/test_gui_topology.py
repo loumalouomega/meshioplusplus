@@ -263,3 +263,24 @@ def test_oriented_far_field(qtbot):
     res = dock.farfield()
     assert res["blockage"] == pytest.approx(1 / 25)
     assert "Aligned box" in dock.status.text()
+
+
+def test_leak_path_leaves_the_model():
+    from meshioplusplus_gui import shared_topology as st
+
+    pts = np.array([[0.0, 0, 0], [1, 1, 1]])
+    path = st.leak_path(pts, [0.5, 0.5, 0.5], [1.0, 0.5, 0.5])
+    assert path.shape == (3, 3)
+    assert path[0].tolist() == [0.5, 0.5, 0.5] and path[1].tolist() == [1.0, 0.5, 0.5]
+    # Straight along +x, ending beyond the bounding box.
+    assert path[2][0] > 1.0 and path[2][1:].tolist() == pytest.approx([0.5, 0.5])
+    # A seed on the opening still heads away from the model centre.
+    away = st.leak_path(pts, [1.0, 0.5, 0.5], [1.0, 0.5, 0.5])
+    assert away[2][0] > 1.0
+    s = Session()
+    box = _box_faces(0.0)
+    s.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    rep = s.classify_seeds([[0.5, 0.5, 0.5]])["suspect"][0]
+    assert len(rep["path"]) == 3
+    end = np.asarray(rep["path"][2])
+    assert (end < -0.0).any() or (end > 1.0).any()

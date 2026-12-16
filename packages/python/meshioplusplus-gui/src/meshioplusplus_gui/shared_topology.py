@@ -198,3 +198,31 @@ def oriented_farfield(points, direction, upstream, downstream, lateral):
         ]
     )
     return dict(frame=frame, low=dlo, high=dhi, corners=corners @ frame, blockage=ratio)
+
+
+def leak_path(points, seed, centre, margin=0.1):
+    """Polyline ``seed -> opening -> outside`` for a seed trapped behind a leak.
+
+    The path leaves through ``centre`` along the seed-to-opening direction and
+    stops ``margin`` (a fraction of the model's diagonal) beyond the model's
+    bounding box, so it ends where the fluid or heat would be outside."""
+    pts = np.asarray(points, float)
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    seed = np.asarray(seed, float)
+    centre = np.asarray(centre, float)
+    d = centre - seed
+    norm = np.linalg.norm(d)
+    if norm == 0:
+        d = centre - (lo + hi) / 2
+        norm = np.linalg.norm(d)
+        if norm == 0:
+            d, norm = np.array([1.0, 0.0, 0.0]), 1.0
+    d = d / norm
+    reach = np.linalg.norm(hi - lo) * (1 + margin)
+    ends = np.inf
+    for k in range(3):
+        if abs(d[k]) > 1e-12:
+            limit = (hi[k] if d[k] > 0 else lo[k]) - centre[k]
+            ends = min(ends, max(limit / d[k], 0.0))
+    extra = (0.0 if np.isinf(ends) else ends) + reach * margin
+    return np.array([seed, centre, centre + d * extra])
