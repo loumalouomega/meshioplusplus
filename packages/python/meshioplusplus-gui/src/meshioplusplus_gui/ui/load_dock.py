@@ -104,6 +104,16 @@ class LoadDock(QDockWidget):
         self.audit_button = QPushButton("Write the time-sampled audit table")
         self.audit_button.clicked.connect(self.write_audit)
         layout.addWidget(self.audit_button)
+        self.stage_text = QPlainTextEdit("ramp 0 1\nhold 1 2\nunload 2 3")
+        self.stage_text.setMaximumHeight(60)
+        self.stage_text.setAccessibleName("Stages")
+        layout.addWidget(QLabel("Stages: name start end, one per line"))
+        layout.addWidget(self.stage_text)
+        self.timeline_button = QPushButton(
+            "Check the stages and show the boundary values"
+        )
+        self.timeline_button.clicked.connect(self.check_timeline)
+        layout.addWidget(self.timeline_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -130,6 +140,36 @@ class LoadDock(QDockWidget):
             + f"({t[0]:.6g}, {t[1]:.6g}, {t[2]:.6g}), error {rep['error']:.2g}"
         )
         return rep
+
+    def check_timeline(self):
+        """Lay the stages on one time axis, report problems and the value of
+        every saved function either side of each boundary."""
+        from ..load_functions import boundary_values, case_timeline
+
+        try:
+            stages = []
+            for line in self.stage_text.toPlainText().splitlines():
+                w = line.split()
+                if not w:
+                    continue
+                if len(w) != 3:
+                    raise ValueError(f"expected name start end, got {line!r}")
+                stages.append((w[0], float(w[1]), float(w[2])))
+            tl = case_timeline(stages)
+        except ValueError as exc:
+            self.status.setText(f"Cannot check the stages: {exc}")
+            return None
+        rows = boundary_values(self.functions, tl["bounds"])
+        lines = [f"t={t:g} {n}: {b:.6g} -> {a:.6g}" for t, n, b, a in rows]
+        self.status.setText(
+            (
+                "Problems: " + "; ".join(tl["problems"])
+                if tl["problems"]
+                else "Stages fit"
+            )
+            + ("\n" + "\n".join(lines) if lines else "")
+        )
+        return tl, rows
 
     def write_audit(self):
         """Write each saved function's effective factor at the typed times as

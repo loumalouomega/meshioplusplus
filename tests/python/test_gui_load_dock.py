@@ -235,3 +235,50 @@ def test_a_surface_region_takes_a_pressure_like_resultant():
     s.add(mesh, "plate")
     rep = s.distribute_load("Face", force, "uniform")
     assert rep["error"] < 1e-9 and rep["nodes"] == 6
+
+
+def test_case_timeline_ramp_hold_unload_and_problems():
+    from meshioplusplus_gui.load_functions import (
+        TimeFunction,
+        boundary_values,
+        case_timeline,
+    )
+
+    stages = [("ramp", 0, 1), ("hold", 1, 2), ("unload", 2, 3)]
+    tl = case_timeline(stages, [("out", 0, 3, 0.5)])
+    assert tl["bounds"] == [0, 1, 2, 3] and tl["problems"] == []
+    assert tl["outputs"]["out"] == [0, 0.5, 1, 1.5, 2, 2.5, 3]
+    load = TimeFunction("table", times=[0, 1, 2, 3], values=[0, 100, 100, 0])
+    rows = {(t, n): (b, a) for t, n, b, a in boundary_values({"F": load}, tl["bounds"])}
+    assert rows[(1.0, "F")][0] == pytest.approx(100, abs=1e-6)
+    assert rows[(3.0, "F")][1] == pytest.approx(0)
+    step = TimeFunction("step", at=2.0, value=5.0)
+    _, _, before, after = boundary_values({"S": step}, [2.0])[0]
+    assert (before, after) == (0.0, 5.0)
+    bad = case_timeline(
+        [("a", 0, 1), ("b", 0.5, 2), ("c", 3, 4), ("d", 5, 5)],
+        [("o", 0, 9, 0.0), ("p", 0, 9, 1.0)],
+    )
+    text = " ".join(bad["problems"])
+    for word in ("overlap", "gap", "does not end", "positive interval", "outside"):
+        assert word in text
+
+
+def test_dock_checks_the_timeline(qtbot):
+    from meshioplusplus_gui.load_functions import TimeFunction
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LoadDock(win)
+    dock.functions["F"] = TimeFunction(
+        "table", times=[0, 1, 2, 3], values=[0, 100, 100, 0]
+    )
+    tl, rows = dock.check_timeline()
+    assert tl["problems"] == [] and "t=1 F: 100 -> 100" in dock.status.text()
+    dock.stage_text.setPlainText("a 0 2\nb 1 3")
+    dock.check_timeline()
+    assert "overlap" in dock.status.text()
+    dock.stage_text.setPlainText("oops")
+    assert dock.check_timeline() is None and "Cannot check" in dock.status.text()

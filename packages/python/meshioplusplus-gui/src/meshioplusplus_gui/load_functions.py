@@ -197,3 +197,49 @@ def audit_table(functions, times, factors=None):
         for t in ts
     ]
     return ["time", *names], rows
+
+
+def case_timeline(stages, outputs=()):
+    """Shared time axis of a case (no Qt).
+
+    ``stages`` is a list of ``(name, start, end)``; ``outputs`` a list of
+    ``(name, start, end, every)`` output intervals. Returns ``dict(bounds,
+    outputs, problems)``: the sorted stage boundaries, the output times
+    (name -> list) and a list of problems (a stage that ends before it
+    starts, an overlap or a gap between consecutive stages, an output outside
+    the stages or with a non-positive interval)."""
+    ordered = sorted(stages, key=lambda s: (s[1], s[2]))
+    problems = []
+    for name, a, b in ordered:
+        if not b > a:
+            problems.append(f"stage {name!r} does not end after it starts")
+    for (n0, _, e0), (n1, s1, _) in zip(ordered, ordered[1:]):
+        if s1 < e0:
+            problems.append(f"stages {n0!r} and {n1!r} overlap")
+        elif s1 > e0:
+            problems.append(f"gap between stages {n0!r} and {n1!r}")
+    lo = min((s[1] for s in ordered), default=0.0)
+    hi = max((s[2] for s in ordered), default=0.0)
+    bounds = sorted({t for _, a, b in ordered for t in (a, b)})
+    out = {}
+    for name, a, b, every in outputs:
+        if not every > 0:
+            problems.append(f"output {name!r} needs a positive interval")
+            continue
+        if a < lo or b > hi:
+            problems.append(f"output {name!r} lies outside the stages")
+        n = int(np.floor((b - a) / every + 1e-9))
+        out[name] = [float(a + k * every) for k in range(n + 1)]
+    return dict(bounds=bounds, outputs=out, problems=problems)
+
+
+def boundary_values(functions, bounds, eps=1e-9):
+    """Value of every load function just before and just after each stage
+    boundary, so a jump (a step) reads as two numbers.  Returns rows
+    ``(time, name, before, after)``."""
+    rows = []
+    for t in bounds:
+        for name in sorted(functions):
+            f = functions[name]
+            rows.append((float(t), name, float(f(t - eps)), float(f(t + eps))))
+    return rows

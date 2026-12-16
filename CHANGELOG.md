@@ -28,6 +28,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Workflow builder marks steps to repeat for every part and reports the resolved order.
 - GUI: workflows can run a step once per part (every open document); the dry run, replay and headless recipe all expand it.
 - GUI: Window → Surface preparation can measure midsurface thickness to the other face's surface instead of its nodes.
+- GUI: Window → Load functions checks typed stages on one time axis (overlaps, gaps, bad intervals) and lists each saved function's value just before and after every stage boundary.
 - GUI: Window → Load functions can also spread a resultant over a region of triangles or quadrilaterals (uniform, linear or parabolic along its longest side) as nodal loads that sum back to the resultant.
 - GUI: `extension_check.compatibility_kit` runs an extension factory through six compatibility checks and reports each as passed or failed with the reason.
 - GUI: Window → Extensions shows each extension's commands, keeps an unavailable command's owner visible and writes an example extension with a headless test to a folder.
