@@ -13,14 +13,16 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QSpinBox,
     QPushButton,
     QSlider,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+
+from .curve_dock import _Plot
 
 
 class ModalDock(QDockWidget):
@@ -96,6 +98,9 @@ class ModalDock(QDockWidget):
         self.frf_button = QPushButton("Browse the frequency response")
         self.frf_button.clicked.connect(self.frequency_response)
         layout.addWidget(self.frf_button)
+        self.frf_plot = _Plot()
+        self.frf_plot.setAccessibleName("Frequency response plot")
+        layout.addWidget(self.frf_plot)
         self.frf_table = QTableWidget(0, 3)
         self.frf_table.setHorizontalHeaderLabels(("Hz", "Magnitude", "Phase (deg)"))
         self.frf_table.setAccessibleName("Frequency response")
@@ -220,6 +225,8 @@ class ModalDock(QDockWidget):
             ):
                 self.frf_table.setItem(r, c, QTableWidgetItem(text))
         peaks = resonance_peaks(grid, h)
+        self.frf_plot.curves = [(list(grid), list(np.abs(h)), Qt.blue)]
+        self.frf_plot.update()
         self.frf_result = (grid, h, peaks)
         self.status.setText(
             "Peaks at "

@@ -127,3 +127,5 @@ def test_dock_browses_the_frequency_response(qtbot):
     assert dock.frf_table.rowCount() == 401 and len(peaks) == 1
     assert peaks[0][0] == pytest.approx(50.0, abs=0.5)  # the resonance
     assert "Peaks at" in dock.status.text()
+    xs, ys, _ = dock.frf_plot.curves[0]
+    assert len(xs) == 401 and max(ys) == pytest.approx(float(abs(h).max()))
