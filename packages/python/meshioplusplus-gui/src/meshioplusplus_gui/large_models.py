@@ -211,3 +211,17 @@ def compare_baseline(rows, path, tolerance=0.25):
         same_machine=base.get("machine") == machine_description(),
         label=base.get("label", ""),
     )
+
+
+def peak_memory_mib():
+    """Peak resident memory of this process in MiB, or ``None`` where the
+    platform does not report it."""
+    try:
+        import resource
+        import sys
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    except (ImportError, OSError):
+        return None
+    # Linux reports kibibytes, macOS bytes.
+    return peak / (1024 * 1024 if sys.platform == "darwin" else 1024)

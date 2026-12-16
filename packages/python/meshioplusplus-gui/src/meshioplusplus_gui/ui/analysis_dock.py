@@ -603,6 +603,9 @@ class AnalysisDock(QDockWidget):
                 (name, f"{t['best'] * 1e3:.3f}", f"{t['mean'] * 1e3:.3f}")
             ):
                 self.bench_table.setItem(r, c, QTableWidgetItem(text))
+        peak = large_models.peak_memory_mib()
+        if peak is not None:
+            self.badge_out.setText(f"Peak memory of the application: {peak:.0f} MiB")
         return rows
 
     # -- size field ------------------------------------------------------

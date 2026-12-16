@@ -298,6 +298,8 @@ def test_benchmark_panel(qtbot):
     ]
     assert dock.bench_table.rowCount() == 5
     assert all(r[1]["best"] >= 0 for r in rows)
+    assert "Peak memory" in dock.badge_out.text()
+    assert large_models.peak_memory_mib() > 0
 
 
 def test_benchmark_includes_viewport_rows(qtbot):

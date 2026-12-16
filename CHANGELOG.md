@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Memory tab's benchmark reports the application's peak memory.
 - GUI: the Memory tab records benchmark times as a JSON baseline with the machine's description and compares later runs with it, marking each step slower, faster or new.
 - GUI: the Memory tab's benchmark table also times a frame render, a pick at the view centre and an STL write-and-read round trip.
 - GUI: Window → Shared topology gets "Cap the leaks temporarily": each hole is closed with a triangle fan in a separate `caps` document, so closing that document removes them (`Session.cap_leaks`).
