@@ -312,7 +312,7 @@ Open **Results → Events**. Choose a simulated history, or combine all simulate
 3. Choose **Show source** to visit the governing sample and highlight the responsible node or cell when its ID and source series are available. **Set range** brackets the occurrence with recorded frames, including lead-in and follow-up. Use the normal playback controls to play or repeat that range.
 4. Use **Add to report** to copy the source, limit, interval and peak into Report Builder, or **Export table…** for CSV. **Save limits** stores the rule and numeric settings on the current document. Save the project to keep them. Recompute the table after reopening. Saved histories alone cannot restore a missing source series.
 
-![The selected temperature event locates node 115 at the governing frame](/images/desktop/timeline.png)
+![The selected temperature event locates node 115 at the governing frame](./public/images/desktop/timeline.png)
 
 See the [event and report examples](./gui-gallery.md#group-33) and the [FEM notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) for a stress-limit example.
 
@@ -350,7 +350,7 @@ Choose **Handles** with the relevant tool visible. Drag a sketch point, a size s
 
 In **Window → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
 
-![A shaded interval across the temperature profile highlights its path on the mesh](/images/desktop/interval.png)
+![A shaded interval across the temperature profile highlights its path on the mesh](./public/images/desktop/interval.png)
 
 ### Remaining workflow building blocks
 
