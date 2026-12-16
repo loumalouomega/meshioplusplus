@@ -99,5 +99,12 @@ def test_retry_names_affected_cases(qtbot):
     dock.parse()
     assert dock.retry() == ["plate"]
     assert "Retry 1 of 3 case(s): plate" in dock.status.text()
+    assert dock.case_table.rowCount() == 3
+    states = {
+        dock.case_table.item(r, 0).text(): dock.case_table.item(r, 1).text()
+        for r in range(3)
+    }
+    assert states["plate"] in ("failed", "suspect")
+    assert sorted(states.values()).count("clean") == 2
     dock.level.setCurrentText("note")
     assert dock.retry() == [] and "No case is named" in dock.status.text()

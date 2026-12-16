@@ -58,6 +58,12 @@ class SolverLogDock(QDockWidget):
         self.cases.setMaximumHeight(70)
         self.cases.setAccessibleName("Cases")
         layout.addWidget(self.cases)
+        self.case_table = QTableWidget(0, 4)
+        self.case_table.setHorizontalHeaderLabels(
+            ("Case", "Status", "Errors", "Warnings")
+        )
+        self.case_table.setAccessibleName("Case status")
+        layout.addWidget(self.case_table)
         self.retry_button = QPushButton("Which cases need a retry?")
         self.retry_button.clicked.connect(self.retry)
         layout.addWidget(self.retry_button)
@@ -135,6 +141,12 @@ class SolverLogDock(QDockWidget):
             return None
         shown = [d for d in self._shown() if d["level"] != "note"]
         hit = solver_log.affected_cases(shown, cases)
+        rows = solver_log.case_table(self.diagnostics, cases)
+        self.case_table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            vals = (row["case"], row["status"], str(row["error"]), str(row["warning"]))
+            for c, t in enumerate(vals):
+                self.case_table.setItem(r, c, QTableWidgetItem(t))
         self.status.setText(
             f"Retry {len(hit)} of {len(cases)} case(s): {', '.join(hit)}"
             if hit

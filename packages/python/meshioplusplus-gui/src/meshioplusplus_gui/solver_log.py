@@ -38,6 +38,23 @@ def affected_cases(diagnostics, case_objects):
     return sorted(hit)
 
 
+def case_table(diagnostics, case_objects):
+    """One row per case: error, warning and note counts of the diagnostics
+    that mention its objects, and its ``status`` (``failed``, ``suspect``,
+    ``clean``)."""
+    rows = []
+    for case in case_objects:
+        mine = [
+            d for d in diagnostics if affected_cases([d], {case: case_objects[case]})
+        ]
+        counts = summary(mine)
+        status = (
+            "failed" if counts["error"] else "suspect" if counts["warning"] else "clean"
+        )
+        rows.append(dict(case=case, status=status, **counts))
+    return rows
+
+
 def summary(diagnostics):
     return {k: sum(d["level"] == k for d in diagnostics) for k in LEVELS}
 
