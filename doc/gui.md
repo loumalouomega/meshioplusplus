@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Material curve reads strain and stress pairs (spaces, commas, semicolons or tabs; `#` starts a comment) from the text box or a file. Fit bilinear rejects tables whose strain does not strictly increase, then reports Young's modulus (fitted on points below 40% of the peak stress), the stress where the curve crosses the offset line, and the post-yield slope, and plots the table against the fit.
+
 Window → Surface preparation compares a wall thickness with the smallest span (under 10% suggests a shell), lists node pairs within the seam tolerance, and sews them by keeping the lowest index of each cluster. Point data follows the kept nodes, cell data the surviving cells, and cells with repeated nodes after merging are dropped. Seam search and sewing are limited to 5000 nodes.
 
 Window → Features edits a feature dependency list: add a feature with the features it reads, suppress or unsuppress the selected one (the status names the dependents that stop rebuilding), roll back to a feature so later ones are inactive, or delete a feature nothing reads. The list is not yet bound to geometry.
