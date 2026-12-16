@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: the Size field dock exports the mesh and its size field as a Medit `.mesh` and `.sol` pair for an external mesher such as MMG (`Session.export_size_field`; roadmap 21.12).
 - GUI: the Section drawing dock adds the last viewport click as a dimension point; two clicks make one feature dimension, optionally snapped to a section corner (roadmap 21.28).
 - GUI: dragging across the Path probe chart picks the arc-length interval to highlight on the path, shading it on the chart (roadmap 21.29).
 - GUI: the Boundary layer dock takes a symmetry plane (point and normal) and keeps the grown layers above wall points on that plane in it (roadmap 21.14).

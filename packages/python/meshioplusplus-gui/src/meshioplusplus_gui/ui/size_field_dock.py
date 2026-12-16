@@ -110,6 +110,13 @@ class SizeFieldDock(QDockWidget):
         self.remesh_button = QPushButton("Remesh to the field")
         self.remesh_button.clicked.connect(self.remesh)
         layout.addWidget(self.remesh_button)
+        self.export_path = QLineEdit()
+        self.export_path.setPlaceholderText("sizes.mesh (the sizes go to sizes.sol)")
+        self.export_path.setAccessibleName("Size map file")
+        layout.addWidget(self.export_path)
+        self.export_button = QPushButton("Export the size map for a mesher")
+        self.export_button.clicked.connect(self.export_map)
+        layout.addWidget(self.export_button)
         self.show_button = QPushButton("Show sources in viewport")
         self.show_button.clicked.connect(self.show_sources)
         layout.addWidget(self.show_button)
@@ -286,6 +293,26 @@ class SizeFieldDock(QDockWidget):
                 f"Refined {rep['before']} -> {rep['after']} cell(s) in "
                 + f"{len(rep['history'])} cycle(s)"
             )
+        return rep
+
+    def export_map(self):
+        """Write the mesh and its size field as a Medit pair for an external
+        mesher (MMG reads the ``.sol`` as a size map)."""
+        name = self.export_path.text().strip()
+        if not name:
+            self.status.setText("Enter the .mesh file to write")
+            return None
+        try:
+            rep = self.window.session.export_size_field(
+                name, self.sources, self.background.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot export: {exc}")
+            return None
+        self.status.setText(
+            f"Wrote {rep['mesh']} and {rep['sol']}; sizes "
+            f"{rep['minimum']:.4g} to {rep['maximum']:.4g}"
+        )
         return rep
 
     def evaluate(self):

@@ -3859,6 +3859,43 @@ class Session:
             self._replace(doc, mesh, label="attach size field")
         return report
 
+    def export_size_field(
+        self,
+        path,
+        sources,
+        background: float,
+        document: Optional[str] = None,
+    ) -> dict:
+        """Write the document and its size field for an external mesher.
+
+        The mesh goes to ``path`` (a ``.mesh`` or ``.meshb`` file) and the
+        sizes at its nodes to the Medit solution file beside it (``.sol`` or
+        ``.solb``), the pair MMG reads as a size map with ``-sol``. Only the
+        size field is written, never the mesh's other point data; the open
+        document is not changed. Returns ``{"mesh": path, "sol": path,
+        "minimum", "maximum"}``."""
+        import copy
+        from pathlib import Path
+
+        import meshioplusplus as mio
+
+        path = Path(path)
+        if path.suffix not in (".mesh", ".meshb"):
+            raise ValueError("write a .mesh or .meshb file")
+        rep = self.evaluate_size_field(sources, background, document)
+        doc = self._require(document)
+        mesh = copy.deepcopy(doc.mesh)
+        mesh.point_data = {"size_field": np.asarray(rep["sizes"], float)}
+        mesh.cell_data = {}
+        mio.write(str(path), mesh, sol=True)
+        sol = path.with_suffix(".sol" if path.suffix == ".mesh" else ".solb")
+        return {
+            "mesh": str(path),
+            "sol": str(sol),
+            "minimum": rep["minimum"],
+            "maximum": rep["maximum"],
+        }
+
     @staticmethod
     def _size_field_cells(mesh, sources, background):
         """Cells a triangle surface or tetrahedral volume would have at the

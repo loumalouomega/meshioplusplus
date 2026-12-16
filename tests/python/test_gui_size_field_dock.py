@@ -235,3 +235,36 @@ def test_a_source_is_added_at_the_last_click_in_one_step(qtbot):
     dock.kind.setCurrentText("line")
     assert dock.add_source_at_click() is None and "both ends" in dock.status.text()
     assert len(dock.sources) == 1
+
+
+def test_size_map_is_written_for_a_mesher(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.size_field_dock import SizeFieldDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    m = _mesh()
+    m.point_data["other"] = np.arange(4.0)
+    s.add(m, "m")
+    out = tmp_path / "sizes.mesh"
+    rep = s.export_size_field(out, [Source([0, 0, 0], 0.1)], 1.0)
+    assert rep["minimum"] == pytest.approx(0.1) and rep["maximum"] <= 1.0
+    assert out.exists() and (tmp_path / "sizes.sol").exists()
+    back = mio.medit.read(str(out), sol=True)
+    sol = [v for k, v in back.point_data.items() if "sol" in k]
+    assert len(sol) == 1  # only the size field, not "other"
+    assert np.asarray(sol[0]).ravel() == pytest.approx(
+        s.evaluate_size_field([Source([0, 0, 0], 0.1)], 1.0)["sizes"]
+    )
+    assert set(s.documents["m"].mesh.point_data) == {"other"}  # untouched
+    with pytest.raises(ValueError):
+        s.export_size_field(tmp_path / "x.vtu", [], 1.0)
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    dock = SizeFieldDock(win)
+    assert dock.export_map() is None and "Enter" in dock.status.text()
+    dock.export_path.setText(str(tmp_path / "d.mesh"))
+    assert dock.export_map()["sol"].endswith("d.sol")
+    assert "Wrote" in dock.status.text()
+    dock.export_path.setText(str(tmp_path / "d.vtu"))
+    assert dock.export_map() is None and "Cannot export" in dock.status.text()
