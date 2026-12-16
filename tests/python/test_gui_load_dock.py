@@ -311,3 +311,30 @@ def test_dock_lists_imposed_motion_at_the_boundaries(qtbot):
     assert tl["problems"] == [] and "t=1 motion lift: 3" in dock.status.text()
     dock.motion_text.setPlainText("lift 0 3")
     assert dock.check_timeline() is None and "Cannot check" in dock.status.text()
+
+
+def test_scrubbing_snaps_to_stage_boundaries_and_shows_values(qtbot):
+    from meshioplusplus_gui.load_functions import TimeFunction, nearest_boundary
+    from meshioplusplus_gui.ui.load_dock import LoadDock
+    from PySide6.QtWidgets import QMainWindow
+
+    assert nearest_boundary([0, 1, 2, 3], 1.4) == 1
+    assert nearest_boundary([0, 1, 2, 3], 1.4, 1) == 2
+    assert nearest_boundary([0, 1, 2, 3], 1.4, -1) == 1
+    assert nearest_boundary([0, 1, 2, 3], 3, 1) == 3
+    assert nearest_boundary([], 5) == 5
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LoadDock(win)
+    dock.functions["F"] = TimeFunction(
+        "table", times=[0, 1, 2, 3], values=[0, 100, 100, 0]
+    )
+    assert dock.step_boundary(1) is None  # nothing checked yet
+    dock.check_timeline()
+    assert dock.scrub_label.text().startswith("t = 0")
+    assert dock.step_boundary(1) == 1.0
+    assert "t = 1: F 100" in dock.scrub_label.text()
+    dock.step_boundary(1)
+    dock.step_boundary(1)
+    assert dock.scrub.value() == 1000 and "F 0" in dock.scrub_label.text()
+    assert dock.step_boundary(-1) == 2.0 and "F 100" in dock.scrub_label.text()

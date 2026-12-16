@@ -265,3 +265,26 @@ def boundary_values(functions, bounds, eps=1e-9):
             f = functions[name]
             rows.append((float(t), name, float(f(t - eps)), float(f(t + eps))))
     return rows
+
+
+def nearest_boundary(bounds, t, direction=0):
+    """Stage boundary to scrub to: the closest one (``direction`` 0), the
+    next one after ``t`` (1) or the previous one before it (-1).  Stays put
+    when there is none in that direction."""
+    b = sorted(bounds)
+    if not b:
+        return float(t)
+    if direction > 0:
+        later = [x for x in b if x > t + 1e-12]
+        return float(later[0] if later else t)
+    if direction < 0:
+        earlier = [x for x in b if x < t - 1e-12]
+        return float(earlier[-1] if earlier else t)
+    return float(min(b, key=lambda x: abs(x - t)))
+
+
+def values_at(functions, motions, t):
+    """Every load function's factor and every motion's value at ``t``."""
+    out = {name: float(functions[name](t)) for name in sorted(functions)}
+    out.update({f"motion {k}": v for k, v in motion_at(motions, t).items()})
+    return out

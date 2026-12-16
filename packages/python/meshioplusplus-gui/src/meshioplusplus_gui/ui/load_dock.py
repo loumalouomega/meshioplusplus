@@ -8,10 +8,12 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -114,6 +116,22 @@ class LoadDock(QDockWidget):
         self.motion_text.setMaximumHeight(50)
         self.motion_text.setAccessibleName("Imposed motions")
         layout.addWidget(self.motion_text)
+        self.scrub = QSlider(Qt.Horizontal)
+        self.scrub.setRange(0, 1000)
+        self.scrub.setAccessibleName("Scrub the case time")
+        self.scrub.valueChanged.connect(self._scrubbed)
+        layout.addWidget(self.scrub)
+        row = QHBoxLayout()
+        self.prev_stage = QPushButton("Previous boundary")
+        self.prev_stage.clicked.connect(lambda: self.step_boundary(-1))
+        self.next_stage = QPushButton("Next boundary")
+        self.next_stage.clicked.connect(lambda: self.step_boundary(1))
+        row.addWidget(self.prev_stage)
+        row.addWidget(self.next_stage)
+        layout.addLayout(row)
+        self.scrub_label = QLabel("")
+        self.scrub_label.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.scrub_label)
         self.timeline_button = QPushButton(
             "Check the stages and show the boundary values"
         )
@@ -186,7 +204,52 @@ class LoadDock(QDockWidget):
             )
             + ("\n" + "\n".join(lines) if lines else "")
         )
+        self._timeline = (tl, motions)
+        self._scrubbed(self.scrub.value())
         return tl, rows
+
+    def _scrub_time(self, value=None):
+        tl = getattr(self, "_timeline", None)
+        if not tl or not tl[0]["bounds"]:
+            return None
+        lo, hi = tl[0]["bounds"][0], tl[0]["bounds"][-1]
+        v = self.scrub.value() if value is None else value
+        snap = getattr(self, "_snap", None)
+        if snap and snap[0] == v:  # the slider is too coarse to hit a boundary
+            return snap[1]
+        return lo + (hi - lo) * v / 1000.0
+
+    def _scrubbed(self, value):
+        """Show every function's factor and motion at the scrubbed time."""
+        from ..load_functions import values_at
+
+        t = self._scrub_time(value)
+        if t is None:
+            self.scrub_label.setText("")
+            return None
+        vals = values_at(self.functions, self._timeline[1], t)
+        self.scrub_label.setText(
+            f"t = {t:.6g}: " + ", ".join(f"{k} {v:.6g}" for k, v in vals.items())
+        )
+        return t
+
+    def step_boundary(self, direction):
+        """Move the scrubber to the next or previous stage boundary."""
+        from ..load_functions import nearest_boundary
+
+        t = self._scrub_time()
+        if t is None:
+            return None
+        bounds = self._timeline[0]["bounds"]
+        target = nearest_boundary(bounds, t, direction)
+        lo, hi = bounds[0], bounds[-1]
+        pos = round(1000 * (target - lo) / (hi - lo)) if hi > lo else 0
+        self._snap = (pos, target)
+        if self.scrub.value() == pos:
+            self._scrubbed(pos)
+        else:
+            self.scrub.setValue(pos)
+        return target
 
     def write_audit(self):
         """Write each saved function's effective factor at the typed times as
