@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop linked plots](doc/gui.md#remaining-workflow-building-blocks).** Window → Linked plots groups the active document's recorded time histories into one panel per field, reports the shared time range and grid layout and reads every curve at a shared cursor time.
 - **[Desktop case readiness](doc/gui.md#remaining-workflow-building-blocks).** Window → Case readiness takes a problem type (static structural, modal, heat transfer, transient thermal, flow), lists what it requires, shows what is still missing and which required features a declared solver does not handle, and names the result fields the case produces.
 - **[Desktop modal correlation](doc/gui.md#remaining-workflow-building-blocks).** Window → Modal correlation takes mode shapes stored as point fields in two documents, shows the modal assurance criterion matrix and lists the best matches above a threshold; ordering, scale and sign do not matter (`session.mode_correlation`).
 - **[Desktop streamlines](doc/gui.md#remaining-workflow-building-blocks).** Window → Streamlines seeds along a line, integrates streamlines through a vector point field with RK4 and adds them as a line document; each line reports why it stopped (left domain, stagnation or step limit) (`session.trace_streamlines`).

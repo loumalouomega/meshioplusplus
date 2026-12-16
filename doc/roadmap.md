@@ -1850,7 +1850,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.32 Plot composition and linked exploration **L** {#gui-plot-composition-and-linked-exploration}
 
-- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` already provides linked panels and shared cursors; the interface and viewport integration remain.
+- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` provides linked panels and shared cursors, and Window → Linked plots groups the recorded histories into one panel per field, lays them out on a grid and reads every curve at one shared cursor time; drawn multi-panel figures and saving a composition for reuse remain.
 - **Steps.**
   - **21.32.1** Compose a grid of panels with shared or independent axes. Move curves between panels and retain axis quantities when a source changes.
   - **21.32.2** Add XY phase plots, step responses, scatter plots, histograms, cumulative distributions and heat maps with appropriate controls for each chart type.

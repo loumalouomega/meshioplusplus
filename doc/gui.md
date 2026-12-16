@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Linked plots builds panels from the active document's time histories (one panel per field, histories with a single step are ignored). The shared cursor range is the union of all curves' times, and Read at cursor interpolates every curve at that time and lists the values per panel. The panels are listed, not yet drawn side by side.
+
 Window → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
 
 Window → Modal correlation takes two documents and the point fields in each that hold mode shapes (one field per mode; vector fields are flattened). Both sets must have the same number of values. The table is the MAC matrix (1 for the same shape up to scale and sign, near 0 for orthogonal ones) and the status lists greedy best matches above the threshold. A mode shape that is all zero is rejected.
