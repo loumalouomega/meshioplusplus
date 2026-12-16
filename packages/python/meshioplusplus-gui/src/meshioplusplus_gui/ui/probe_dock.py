@@ -46,7 +46,13 @@ class ProbeDock(QDockWidget):
         self.refresh_button.clicked.connect(self.refresh)
         self.probe_button = QPushButton("Probe")
         self.probe_button.clicked.connect(self.probe)
+        self.pick_button = QPushButton("Append the last picked point")
+        self.pick_button.clicked.connect(self.append_picked)
+        self.show_button = QPushButton("Show path in viewport")
+        self.show_button.clicked.connect(self.show_path)
         layout.addWidget(self.refresh_button)
+        layout.addWidget(self.pick_button)
+        layout.addWidget(self.show_button)
         layout.addWidget(self.probe_button)
         self.plot = _Plot()
         layout.addWidget(self.plot)
@@ -85,6 +91,38 @@ class ProbeDock(QDockWidget):
             vals = [float(p) for p in parts]
             rows.append(vals + [0.0] * (3 - len(vals)))
         return rows
+
+    def append_picked(self):
+        """Add the world position of the last click in the viewport as the
+        next path vertex."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click a point on the model first")
+            return None
+        row = " ".join(f"{float(c):.9g}" for c in pos)
+        text = self.vertices.toPlainText().rstrip("\n")
+        self.vertices.setPlainText(f"{text}\n{row}" if text else row)
+        self.status.setText(f"Added vertex {row}")
+        return list(pos)
+
+    def show_path(self):
+        """Draw the path over the model; an empty path clears it."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        try:
+            rows = self._vertices()
+            if len(rows) < 2:
+                scene.show_overlay_lines(None)
+                self.status.setText("A path needs at least two vertices")
+                return 0
+            segs = [[i, i + 1] for i in range(len(rows) - 1)]
+            return scene.show_overlay_lines(rows, segs, color=(1.0, 0.4, 0.8))
+        except ValueError as exc:
+            self.status.setText(f"Cannot show path: {exc}")
+            return None
 
     def probe(self):
         name = self.field.currentText()

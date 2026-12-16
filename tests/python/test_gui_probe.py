@@ -62,3 +62,25 @@ def test_dock(qtbot, tmp_path):
     assert dock.export().read_text().splitlines()[0] == "s,value,distance_to_node"
     dock.vertices.setPlainText("1 2 3 4")
     assert dock.probe() is None and "Cannot probe" in dock.status.text()
+
+
+def test_pick_and_show_path(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = ProbeDock(win)
+    assert dock.append_picked() is None and "Click a point" in dock.status.text()
+    assert dock.show_path() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    assert dock.append_picked() is None
+    win.scene.last_pick_position = (0.5, 0.25, 0.0)
+    assert dock.append_picked() == [0.5, 0.25, 0.0]
+    assert dock.vertices.toPlainText().splitlines()[-1] == "0.5 0.25 0"
+    assert dock.show_path() == 2 and len(win.scene._overlay_actors) == 1
+    dock.vertices.setPlainText("0 0 0")
+    assert dock.show_path() == 0 and win.scene._overlay_actors == []

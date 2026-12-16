@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Path probe appends the last viewport click as a path vertex and draws the path over the model (roadmap 21.28).
 - GUI: Window → Sketch previews the solved outline in the viewport without creating a document (`Scene.show_overlay_lines`) (roadmap 21.5, 21.6).
 - GUI: assigning fibre directions in Window → Laminate draws them as arrows in the viewport (`Scene.show_cell_vectors`), with a Hide button (roadmap 21.18).
 - GUI: the Solver log dock plans automatic reruns of failed cases with an attempt cap and lists the cases it gives up on (roadmap 21.24).
