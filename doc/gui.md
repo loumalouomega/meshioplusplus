@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Fasteners takes a circular pattern (centre, radius, count, start angle) or listed `x y` positions, an in-plane force and a moment about the pattern centroid, a fastener diameter and plate thickness. Equal fasteners share the force directly and the moment as a rigid-plate twist, so the shares always sum to the applied force. The critical fastener's resultant gives the bearing stress; a tightening torque gives the short-form preload (K = 0.2). "Add fastener positions as points" creates a point document at those positions on z = 0.
+
 Window → Load functions saves named time functions: `table` takes `time:value` pairs, `ramp` `start= end= [value=]`, `step` `at= [value=]`, `sine` `frequency= [amplitude= phase=]`; bad or missing parameters are rejected by name. The combination box takes `field factor [function]` lines over point fields of the active document; the result is `sum(factor * function(t) * field)` stored under the result name. Functions live in the dock and are not saved with the project.
 
 Window → Laminate takes plies as `angle thickness` lines (bottom to top), one orthotropic ply material (`E1 E2 G12 nu12`) with its strengths (`Xt Xc Yt Yc S`, in the same units) and an applied mid-plane strain. The ABD matrix tells whether the stack is symmetric (no extension-bending coupling); each ply gets its material-axis stresses and a Tsai-Wu index, where 1 or more fails. Curvature is not applied and all plies share one material.

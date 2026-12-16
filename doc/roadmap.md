@@ -1729,7 +1729,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.21 Connections and fastener definitions **L** {#gui-connections-and-fastener-definitions}
 
-- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations. `connections.py` already provides fastener patterns and rigid-plate load sharing; the interface and viewport integration remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
+- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations. `connections.py` provides fastener patterns and rigid-plate load sharing, and Window → Fasteners lays out a circular or listed pattern, shares an in-plane force and moment, names the critical fastener with its bearing stress and preload and adds the positions as a point document; connector elements and solver representations remain. The Tools dock (`ui/workflow_dock.py`) already exposes a calculator for it.
 - **Steps.**
   - **21.21.1** Recognise candidate coaxial holes and opposed pads. Show diameter, separation and axis mismatch before grouping a bolt pattern.
   - **21.21.2** Place springs, dampers, rigid links and reference points with an explicit local basis and released degrees of freedom. Draw each connection at a selectable scale.
