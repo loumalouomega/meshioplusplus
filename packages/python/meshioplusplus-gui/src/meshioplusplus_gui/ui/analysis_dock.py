@@ -1,0 +1,226 @@
+"""Signals, contrast, memory and size-field checks in one tabbed dock."""
+
+from __future__ import annotations
+
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QColorDialog,
+    QComboBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import accessibility, large_models, signal_analysis, size_field
+
+
+def _label():
+    w = QLabel()
+    w.setWordWrap(True)
+    w.setTextFormat(Qt.PlainText)
+    w.setTextInteractionFlags(Qt.TextSelectableByKeyboard | Qt.TextSelectableByMouse)
+    return w
+
+
+class AnalysisDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Analysis", window)
+        self.setObjectName("analysisDock")
+        self.window = window
+        self.tabs = QTabWidget()
+        self.setWidget(self.tabs)
+        self._signals_tab()
+        self._contrast_tab()
+        self._memory_tab()
+        self._size_tab()
+
+    def _tab(self, title):
+        page = QWidget()
+        self.tabs.addTab(page, title)
+        layout = QVBoxLayout(page)
+        form = QFormLayout()
+        layout.addLayout(form)
+        return form, layout
+
+    # -- signals ---------------------------------------------------------
+    def _signals_tab(self):
+        form, layout = self._tab("Signals")
+        self.curve = QComboBox()
+        self.curve.setAccessibleName("History")
+        self.reference = QComboBox()
+        self.reference.setAccessibleName("Reference history")
+        form.addRow("History", self.curve)
+        form.addRow("Compare with", self.reference)
+        self.run_signal = QPushButton("Analyse")
+        self.run_signal.clicked.connect(self.analyse)
+        layout.addWidget(self.run_signal)
+        self.signal_out = _label()
+        layout.addWidget(self.signal_out)
+
+    def refresh(self, *_):
+        try:
+            doc = self.window.session._require(None)
+            names = [c["label"] for c in doc.histories if "label" in c]
+        except Exception:
+            names = []
+        for box in (self.curve, self.reference):
+            box.clear()
+            box.addItems(names)
+
+    def analyse(self):
+        try:
+            doc = self.window.session._require(None)
+            a = next(c for c in doc.histories if c["label"] == self.curve.currentText())
+            t, v = signal_analysis.resample(
+                a["times"], a["values"], self._step(a["times"])
+            )
+            lines = [
+                f"Dominant frequency: {signal_analysis.dominant_frequency(t, signal_analysis.detrend(v)):g}"
+            ]
+            b = next(
+                (
+                    c
+                    for c in doc.histories
+                    if c["label"] == self.reference.currentText() and c is not a
+                ),
+                None,
+            )
+            if b is not None:
+                _, w = signal_analysis.resample(
+                    b["times"], b["values"], self._step(a["times"])
+                )
+                n = min(len(v), len(w))
+                m = signal_analysis.fit_metrics(w[:n], v[:n])
+                lag = signal_analysis.lag(w[:n], v[:n], self._step(a["times"]))
+                lines.append(
+                    f"RMSE {m['rmse']:g}, bias {m['bias']:g}, R² {m['r2']:g}, lag {lag:g}"
+                )
+            self.signal_out.setText("\n".join(lines))
+        except (StopIteration, ValueError, RuntimeError, KeyError) as exc:
+            self.signal_out.setText(
+                f"Cannot analyse: {exc or 'choose a plotted history'}"
+            )
+
+    @staticmethod
+    def _step(times):
+        return float(np.min(np.diff(np.asarray(times, float))))
+
+    # -- contrast --------------------------------------------------------
+    def _contrast_tab(self):
+        form, layout = self._tab("Contrast")
+        self.fg, self.bg = QColor("#1a1a1a"), QColor("#ffffff")
+        self.fg_button = QPushButton("Foreground…")
+        self.bg_button = QPushButton("Background…")
+        self.fg_button.clicked.connect(lambda: self._pick("fg"))
+        self.bg_button.clicked.connect(lambda: self._pick("bg"))
+        form.addRow(self.fg_button, self.bg_button)
+        self.contrast_out = _label()
+        layout.addWidget(self.contrast_out)
+        self.check_contrast()
+
+    def _pick(self, which):
+        color = QColorDialog.getColor(getattr(self, which), self)
+        if color.isValid():
+            self.set_colors(**{which: color})
+
+    def set_colors(self, fg=None, bg=None):
+        self.fg = fg or self.fg
+        self.bg = bg or self.bg
+        self.check_contrast()
+
+    def check_contrast(self):
+        def rgb(c):
+            return (c.redF(), c.greenF(), c.blueF())
+
+        r = accessibility.contrast_ratio(rgb(self.fg), rgb(self.bg))
+        marker, text = accessibility.status_label(
+            "ok" if r >= 4.5 else "warning" if r >= 3 else "error"
+        )
+        self.contrast_out.setText(
+            f"{marker} {text}: contrast {r:.2f}:1 (text needs 4.5, plot lines 3)"
+        )
+        return r
+
+    # -- memory ----------------------------------------------------------
+    def _memory_tab(self):
+        form, layout = self._tab("Memory")
+        self.points = QSpinBox()
+        self.points.setRange(0, 2_000_000_000)
+        self.points.setAccessibleName("Points")
+        self.cells = QSpinBox()
+        self.cells.setRange(0, 2_000_000_000)
+        self.cells.setAccessibleName("Cells")
+        self.frames = QSpinBox()
+        self.frames.setRange(1, 1_000_000)
+        self.scalars = QSpinBox()
+        self.scalars.setRange(0, 100)
+        for label, w in (
+            ("Points", self.points),
+            ("Cells", self.cells),
+            ("Frames", self.frames),
+            ("Point fields", self.scalars),
+        ):
+            form.addRow(label, w)
+        self.estimate_button = QPushButton("Estimate")
+        self.estimate_button.clicked.connect(self.estimate)
+        layout.addWidget(self.estimate_button)
+        self.memory_out = _label()
+        layout.addWidget(self.memory_out)
+
+    def estimate(self):
+        e = large_models.estimate_bytes(
+            self.points.value(),
+            self.cells.value(),
+            fields=[("point", 1)] * self.scalars.value(),
+            frames=self.frames.value(),
+        )
+        mib = {k: v / 2**20 for k, v in e.items()}
+        self.memory_out.setText(
+            f"Geometry {mib['geometry']:.1f} MiB, connectivity {mib['connectivity']:.1f} MiB, "
+            f"fields {mib['fields']:.1f} MiB, GPU {mib['gpu']:.1f} MiB. Total {mib['total']:.1f} MiB"
+        )
+        return e
+
+    # -- size field ------------------------------------------------------
+    def _size_tab(self):
+        form, layout = self._tab("Sizes")
+        self.sizes = QLineEdit("1, 2, 4")
+        self.sizes.setAccessibleName("Sizes along a chain")
+        form.addRow("Sizes", self.sizes)
+        self.size_button = QPushButton("Check gradation")
+        self.size_button.clicked.connect(self.gradation)
+        layout.addWidget(self.size_button)
+        self.limit = QDoubleSpinBox()
+        self.limit.setValue(1.5)
+        form.addRow("Largest ratio", self.limit)
+        self.size_out = _label()
+        layout.addWidget(self.size_out)
+
+    def gradation(self):
+        try:
+            s = [
+                float(x)
+                for x in self.sizes.text().replace(";", ",").split(",")
+                if x.strip()
+            ]
+            if len(s) < 2 or min(s) <= 0:
+                raise ValueError("enter at least two positive sizes")
+        except ValueError as exc:
+            self.size_out.setText(f"Cannot check: {exc}")
+            return None
+        edges = np.array([[i, i + 1] for i in range(len(s) - 1)])
+        ratio = size_field.gradation(s, edges)
+        verdict = "within" if ratio <= self.limit.value() else "exceeds"
+        self.size_out.setText(
+            f"Largest neighbour ratio {ratio:g} {verdict} {self.limit.value():g}"
+        )
+        return ratio

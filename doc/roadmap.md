@@ -1520,7 +1520,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.2 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
-- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain.
+- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain. The Analysis dock's Contrast tab already rates colour pairs.
 - **Steps.**
   - **21.2.1** Give ribbon groups predictable arrow-key travel, mnemonic hints and a visible focus ring. Return focus to the invoking control after a dialog closes.
   - **21.2.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
@@ -1630,7 +1630,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.12 Mesh size field editor **L** {#gui-mesh-size-field-editor}
 
-- **State today.** `meshing.py` — MeshingRecipe and cell-count estimates provide a starting point for interactive spatial sizing. `size_field.py` already evaluates point and line size sources with gradation checks; the editor and meshing hand-off remain.
+- **State today.** `meshing.py` — MeshingRecipe and cell-count estimates provide a starting point for interactive spatial sizing. `size_field.py` already evaluates point and line size sources with gradation checks; the editor and meshing hand-off remain. The Analysis dock's Sizes tab already checks gradation.
 - **Steps.**
   - **21.12.1** Paint target lengths on faces and volumes, place distance sources around points and curves, and define boxes or cylinders of influence.
   - **21.12.2** Derive candidate sizes from curvature, gap width and requested elements across a thickness. Expose lower bounds and growth limits.
@@ -1839,7 +1839,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.31 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
 
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain.
+- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag.
 - **Steps.**
   - **21.31.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
   - **21.31.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.
@@ -1882,7 +1882,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.35 Large models and progressive loading **XL** {#gui-large-models-and-progressive-loading}
 
-- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable. `large_models.py` already provides memory estimates, a budgeted cache with eviction reasons and stale-read handling; the resolution badge, progressive refinement and benchmark panel remain.
+- **State today.** `reliability.py` — DecimatedProxy and BoundedFrameCache provide building blocks. Make the active resolution and cost of a view visible and controllable. `large_models.py` already provides memory estimates, a budgeted cache with eviction reasons and stale-read handling; the resolution badge, progressive refinement and benchmark panel remain. The Analysis dock's Memory tab already shows the pre-open estimate.
 - **Steps.**
   - **21.35.1** Show a pre-open estimate for geometry, connectivity, fields, GPU copies and transient caches. Let users request a subset of blocks, fields and time steps where the reader supports it.
   - **21.35.2** Display coarse geometry first with a persistent resolution badge. Refine visible blocks after camera motion and retain source IDs for precise picking.
