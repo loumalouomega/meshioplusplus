@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDockWidget,
     QFormLayout,
     QLabel,
@@ -58,6 +59,8 @@ class SectionDock(QDockWidget):
         self.path.setPlaceholderText("section.svg")
         self.path.setAccessibleName("Output file")
         layout.addWidget(self.path)
+        self.dimensions = QCheckBox("Add overall width and height dimensions")
+        layout.addWidget(self.dimensions)
         self.export_button = QPushButton("Export SVG")
         self.export_button.clicked.connect(self.export)
         layout.addWidget(self.export_button)
@@ -91,6 +94,9 @@ class SectionDock(QDockWidget):
             self.title.text(), "fit", "model units", self.revision.text()
         )
         out = Path(name)
-        out.write_text(sd.to_svg(self.segments, block), encoding="utf-8")
+        out.write_text(
+            sd.to_svg(self.segments, block, dimensions=self.dimensions.isChecked()),
+            encoding="utf-8",
+        )
         self.status.setText(f"Wrote {out}")
         return out

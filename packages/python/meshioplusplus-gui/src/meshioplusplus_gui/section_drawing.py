@@ -86,8 +86,11 @@ def section_segments(points, cells, origin, normal, tol=1e-12):
     return np.asarray(segs, float).reshape(-1, 2, 2)
 
 
-def to_svg(segments, block, size=480, margin=24):
-    """A deterministic SVG of the section lines with a title block."""
+def to_svg(segments, block, size=480, margin=24, dimensions=False):
+    """A deterministic SVG of the section lines with a title block.
+
+    ``dimensions`` adds the overall width and height as dimension lines
+    with their lengths in model units."""
     segs = np.asarray(segments, float).reshape(-1, 2, 2)
     lines = []
     if len(segs):
@@ -100,6 +103,20 @@ def to_svg(segments, block, size=480, margin=24):
                 f'<line x1="{x0:.3f}" y1="{size - y0:.3f}" '
                 f'x2="{x1:.3f}" y2="{size - y1:.3f}" stroke="black"/>'
             )
+        if dimensions:
+            w, h = (float(v) for v in hi - lo)
+            x_end, y_end = margin + w * scale, margin + h * scale
+            below, right = size - margin / 2, size - margin / 2
+            lines += [
+                f'<line x1="{margin:.3f}" y1="{below:.3f}" x2="{x_end:.3f}" '
+                f'y2="{below:.3f}" stroke="blue"/>',
+                f'<text x="{(margin + x_end) / 2:.3f}" y="{below - 3:.3f}" '
+                f'font-size="10" fill="blue" text-anchor="middle">{w:.6g}</text>',
+                f'<line x1="{right:.3f}" y1="{size - margin:.3f}" x2="{right:.3f}" '
+                f'y2="{size - y_end:.3f}" stroke="blue"/>',
+                f'<text x="{right - 3:.3f}" y="{(size - margin + size - y_end) / 2:.3f}" '
+                f'font-size="10" fill="blue" text-anchor="end">{h:.6g}</text>',
+            ]
     text = " | ".join(f"{k}: {v}" for k, v in block.items() if v != "")
     text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return (

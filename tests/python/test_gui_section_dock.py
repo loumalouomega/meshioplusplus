@@ -63,3 +63,25 @@ def test_dock(qtbot, tmp_path):
     assert out.read_text().count("<line") == 4
     dock.normal.setText("x")
     assert dock.cut() is None
+
+
+def test_svg_dimensions(tmp_path):
+    segs = np.array([[[0, 0], [3, 0]], [[3, 0], [3, 2]]], float)
+    block = sd.title_block("t", "1:1", "mm", "A")
+    plain = sd.to_svg(segs, block)
+    dimmed = sd.to_svg(segs, block, dimensions=True)
+    assert dimmed == sd.to_svg(segs, block, dimensions=True)
+    assert plain.count("<line") == 2 and dimmed.count("<line") == 4
+    assert ">3<" in dimmed and ">2<" in dimmed and 'stroke="blue"' not in plain
+    from meshioplusplus_gui.ui.section_dock import SectionDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    win.session = Session()
+    win.session.add(_cube(), "cube")
+    dock = SectionDock(win)
+    dock.origin.setText("0 0 0.5")
+    dock.cut()
+    dock.dimensions.setChecked(True)
+    dock.path.setText(str(tmp_path / "d.svg"))
+    assert dock.export().read_text().count("<line") == 6
