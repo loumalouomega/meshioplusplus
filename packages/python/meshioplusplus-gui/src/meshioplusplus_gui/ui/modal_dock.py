@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QPushButton,
+    QSlider,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -53,6 +54,22 @@ class ModalDock(QDockWidget):
         self.compare_button.clicked.connect(self.compare)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.compare_button)
+        self.amplitude = QDoubleSpinBox()
+        self.amplitude.setRange(0.0, 1e9)
+        self.amplitude.setValue(1.0)
+        self.amplitude.setAccessibleName("Mode amplitude")
+        form.addRow("Mode amplitude (display scale)", self.amplitude)
+        self.phase = QSlider(Qt.Horizontal)
+        self.phase.setRange(0, 360)
+        self.phase.setAccessibleName("Mode phase")
+        self.phase.valueChanged.connect(lambda _v: self.show_mode("A"))
+        form.addRow("Phase (degrees)", self.phase)
+        self.show_a = QPushButton("Show the selected mode of set A")
+        self.show_a.clicked.connect(lambda: self.show_mode("A"))
+        self.show_b = QPushButton("Show the selected mode of set B")
+        self.show_b.clicked.connect(lambda: self.show_mode("B"))
+        layout.addWidget(self.show_a)
+        layout.addWidget(self.show_b)
         self.table = QTableWidget(0, 0)
         self.table.setAccessibleName("MAC matrix")
         layout.addWidget(self.table)
@@ -97,6 +114,32 @@ class ModalDock(QDockWidget):
 
     def _chosen(self, lst):
         return [i.text() for i in lst.selectedItems()]
+
+    def show_mode(self, side="A"):
+        """Draw the first selected mode of set ``side`` as a deformed shape
+        whose scale follows ``amplitude * sin(phase)``; sweeping the phase
+        slider animates the mode."""
+        import math
+
+        doc, lst = (
+            (self.doc_a, self.list_a) if side == "A" else (self.doc_b, self.list_b)
+        )
+        chosen = self._chosen(lst)
+        if not chosen:
+            self.status.setText("Select a mode to show")
+            return None
+        scale = self.amplitude.value() * math.sin(math.radians(self.phase.value()))
+        try:
+            self.window.session.set_view(
+                doc.currentText(), warp_field=chosen[0], warp_scale=scale
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot show mode: {exc}")
+            return None
+        self.status.setText(
+            f"{chosen[0]} at phase {self.phase.value()}°, scale {scale:.4g}"
+        )
+        return scale
 
     def compare(self):
         try:

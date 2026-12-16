@@ -72,3 +72,30 @@ def test_dock(qtbot):
     dock.threshold.setValue(1.0)
     dock.list_b.item(0).setSelected(False)
     assert dock.compare() is not None
+
+
+def test_show_mode_sweeps_the_phase(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    mesh = _beam({})
+    mesh.point_data["shape"] = np.column_stack(
+        [np.zeros(8), np.sin(np.pi * X), np.zeros(8)]
+    )
+    mesh.point_data["scalar"] = np.arange(8.0)
+    win.session.add(mesh, "model")
+    dock = ModalDock(win)
+    assert dock.show_mode("A") is None and "Select a mode" in dock.status.text()
+    dock.list_a.item(1).setSelected(True)
+    dock.amplitude.setValue(2.0)
+    dock.phase.setValue(90)
+    view = win.session.documents["model"].view
+    assert view.warp_field == "shape" and view.warp_scale == pytest.approx(2.0)
+    dock.phase.setValue(270)
+    assert view.warp_scale == pytest.approx(-2.0)
+    dock.list_a.clearSelection()
+    dock.list_a.item(0).setSelected(True)
+    assert dock.show_mode("A") is None and "Cannot show mode" in dock.status.text()
