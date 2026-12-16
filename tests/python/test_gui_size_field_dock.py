@@ -141,6 +141,16 @@ def test_coarsen_to_the_size_field(qtbot):
     quads.add(mio.Mesh(_mesh().points, [("quad", np.array([[0, 1, 3, 2]]))]), "q")
     with pytest.raises(ValueError):
         quads.coarsen_to_size_field([], 1.0)
+    solid = Session()
+    cube = mio.box(dims=(5, 5, 5), cell_type="tetra")
+    solid.add(cube, "cube")
+    n3 = len(cube.cells[0].data)
+    rep3 = solid.coarsen_to_size_field([Source([0, 0, 0], 0.5)], 0.5)
+    assert rep3["before"] == n3 and 4 <= rep3["after"] < n3
+    assert solid.documents["cube"].mesh.cells[0].type == "tetra"
+    solid.undo()
+    keep = solid.coarsen_to_size_field([Source([0, 0, 0], 0.01)], 0.01)
+    assert keep["after"] == keep["before"] == n3
     win = QMainWindow()
     qtbot.addWidget(win)
     win.session = Session()

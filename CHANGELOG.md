@@ -30,6 +30,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Streamlines sets the seed rake's ends from the last click in the viewport and previews the seeds there before tracing.
 - GUI: Window → Streamlines traces streaklines for a transient series: particles released at evenly spaced times from each seed are followed to an observation time and joined in release order (`Session.trace_streaklines`).
 - GUI: Window → Streamlines traces pathlines through a transient series: particles are released at a chosen time and followed forward or backward, with the velocity interpolated in time and each point carrying its time (`Session.trace_pathlines`).
+- GUI: "Coarsen cells shorter than the field" also coarsens tetrahedral volumes (decimation to the cell count the field implies).
 - GUI: Window → Size field gets "Coarsen cells shorter than the field": a triangle surface is decimated to the face count the field implies (`Session.coarsen_to_size_field`).
 - GUI: Window → Size field gets "Refine cells longer than the field": cells whose mean edge length exceeds the field at their centroid are refined for up to three cycles within a cell budget (`Session.refine_to_size_field`).
 - GUI: Window → Acceptance can retetrahedralise the volume at a chosen cell size (`Session.remesh_volume`, undoable) and the surface remesh takes a gradation.

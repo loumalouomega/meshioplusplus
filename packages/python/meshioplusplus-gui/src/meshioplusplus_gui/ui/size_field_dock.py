@@ -163,7 +163,7 @@ class SizeFieldDock(QDockWidget):
             self.status.setText("The surface is already as coarse as the field")
         else:
             self.status.setText(
-                f"Coarsened {rep['before']} -> {rep['after']} triangle(s) "
+                f"Coarsened {rep['before']} -> {rep["after"]} cell(s) "
                 + f"(target {rep['target']})"
             )
         return rep
