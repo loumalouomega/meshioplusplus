@@ -262,3 +262,24 @@ def test_intermediate_results_can_be_typed():
     info = rep[list(rep)[0]]
     assert info["status"] == "failed" and "result: a surface mesh" in info["error"]
     assert info["ran"] == 1  # the second step never ran
+
+
+def test_builder_sets_step_result_types(qtbot):
+    pytest.importorskip("PySide6")
+    from meshioplusplus_gui.ui.workflow_builder_dock import WorkflowBuilderDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_box(2), "plate")
+    win.session.execute("x = 1")
+    dock = WorkflowBuilderDock(win)
+    dock.refresh()
+    dock.log_list.selectAll()
+    dock.result_edit.setText("1=blob")
+    assert dock.promote() is None and "kind must be" in dock.summary.text()
+    dock.result_edit.setText("4=volume")
+    assert dock.promote() is None and "does not exist" in dock.summary.text()
+    dock.result_edit.setText("1=volume")
+    assert dock.promote().steps[0].result_type == "volume"

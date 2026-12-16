@@ -49,6 +49,10 @@ class WorkflowBuilderDock(QDockWidget):
         self.output_type.addItems(("any", *wf.INPUT_TYPES))
         self.output_type.setAccessibleName("Output type")
         layout.addWidget(self.output_type)
+        self.result_edit = QLineEdit()
+        self.result_edit.setAccessibleName("Step result types")
+        self.result_edit.setPlaceholderText("step=kind, e.g. 2=volume")
+        layout.addWidget(self.result_edit)
         self.bind_edit = QLineEdit()
         self.bind_edit.setAccessibleName("Bind picks to saved sets")
         self.bind_edit.setPlaceholderText("step=saved set, e.g. 3=Flange")
@@ -113,6 +117,19 @@ class WorkflowBuilderDock(QDockWidget):
         except ValueError as exc:
             self.flow = None
             self.summary.setText(f"Cannot bind: {exc}")
+            return None
+        try:
+            for word in self.result_edit.text().replace(",", " ").split():
+                step, _, kind_name = word.partition("=")
+                if kind_name not in wf.INPUT_TYPES:
+                    raise ValueError(f"kind must be one of {', '.join(wf.INPUT_TYPES)}")
+                n = int(step)
+                if not 1 <= n <= len(self.flow.steps):
+                    raise ValueError(f"step {n} does not exist")
+                self.flow.steps[n - 1].result_type = kind_name
+        except ValueError as exc:
+            self.flow = None
+            self.summary.setText(f"Cannot set result types: {exc}")
             return None
         kind = self.input_type.currentText()
         self.flow.input_type = "" if kind == "any" else kind
