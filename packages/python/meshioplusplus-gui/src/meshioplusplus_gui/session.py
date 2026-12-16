@@ -3076,6 +3076,45 @@ class Session:
             inside=inside, watertight=not leaks, leaks=len(leaks), suspect=suspect
         )
 
+    def cap_leaks(self, leaks=None, documents=None, tolerance: float = 1e-9):
+        """Cap the shell's holes with temporary fans in a new document.
+
+        ``leaks`` picks holes by index in the report's order (all when
+        ``None``). The caps live in their own document ``caps`` so closing it
+        takes them away; with it the shell is watertight. Returns the number
+        of caps and the name, or ``None`` when nothing leaks."""
+        import meshioplusplus as mio
+
+        from . import shared_topology as st
+
+        names = sorted(documents or self.documents)
+        parts = {n: np.asarray(self.documents[n].mesh.points, float) for n in names}
+        points, maps = st.merge_nodes(parts, tolerance)
+        faces = {
+            n: [
+                tuple(int(i) for i in r)
+                for b in self.documents[n].mesh.cells
+                if b.dim == 2
+                for r in np.asarray(b.data)
+            ]
+            for n in names
+        }
+        groups = st.leak_groups(st.open_edges(faces, maps))
+        pts3 = np.zeros((len(points), 3))
+        pts3[:, : np.asarray(points).shape[1]] = points
+        chosen = range(len(groups)) if leaks is None else leaks
+        all_pts, all_tris = [], []
+        for k in chosen:
+            cp, ct = st.cap_triangles(pts3, groups[int(k)]["edges"])
+            base = sum(len(a) for a in all_pts)
+            all_pts.append(cp)
+            all_tris.extend(tuple(base + i for i in t) for t in ct)
+        if not all_tris:
+            return None
+        mesh = mio.Mesh(np.vstack(all_pts), [("triangle", np.array(all_tris, int))])
+        doc = self.add(mesh, "caps")
+        return dict(caps=len(list(chosen)), document=doc.name if doc else "caps")
+
     def preview_cavities(self, seeds, documents=None, tolerance: float = 1e-9) -> dict:
         """The cavity each seed would keep: the innermost closed shell that
         encloses it.

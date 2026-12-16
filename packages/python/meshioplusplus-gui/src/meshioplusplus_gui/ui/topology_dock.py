@@ -58,6 +58,9 @@ class TopologyDock(QDockWidget):
         self.seed_button = QPushButton("Classify the seeds")
         self.seed_button.clicked.connect(self.classify)
         layout.addWidget(self.seed_button)
+        self.cap_button = QPushButton("Cap the leaks temporarily")
+        self.cap_button.clicked.connect(self.cap_leaks)
+        layout.addWidget(self.cap_button)
         self.cavity_button = QPushButton("Preview the kept cavities")
         self.cavity_button.clicked.connect(self.preview_cavities)
         layout.addWidget(self.cavity_button)
@@ -204,6 +207,18 @@ class TopologyDock(QDockWidget):
                 + f"({c[0]:.4g}, {c[1]:.4g}, {c[2]:.4g}); the path to the "
                 + "outside is drawn"
             )
+        return res
+
+    def cap_leaks(self):
+        """Add a ``caps`` document that closes every hole of the shell."""
+        res = self.window.session.cap_leaks(tolerance=self.tolerance.value())
+        if res is None:
+            self.status.setText("The shell has no leak to cap")
+            return None
+        self.status.setText(
+            f"Capped {res['caps']} leak(s) in '{res['document']}'; close it to "
+            + "remove the caps"
+        )
         return res
 
     def preview_cavities(self):

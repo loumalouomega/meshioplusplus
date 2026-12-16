@@ -290,3 +290,19 @@ def nested_shells(points, triangles):
             if i != j and point_in_shell(p, subs[j], probe):
                 pairs.append((i, j))
     return pairs
+
+
+def cap_triangles(points, edges):
+    """Close one hole with a fan of triangles around its centroid.
+
+    ``edges`` are the merged node pairs of a single leak (one closed loop is
+    expected; a branched group is capped edge by edge, which still closes
+    the shell). Returns ``(points, triangles)``: the loop's nodes followed by
+    the centroid, and one triangle per edge."""
+    p = np.asarray(points, float)
+    nodes = sorted({int(n) for e in edges for n in e})
+    index = {n: k for k, n in enumerate(nodes)}
+    pts = np.vstack([p[nodes], p[nodes].mean(axis=0)])
+    hub = len(nodes)
+    tris = [(index[int(a)], index[int(b)], hub) for a, b in edges]
+    return pts, tris

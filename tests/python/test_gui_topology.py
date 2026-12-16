@@ -325,3 +325,27 @@ def test_trapped_void_is_reported():
     assert len(res["nested"]) == 1 and len(res["voids"]) == 1
     reached = s.preview_cavities([[0.5, 0.5, 0.5]])
     assert reached["voids"] == [] and reached["nested"] == res["nested"]
+
+
+def test_cap_leaks_closes_the_shell(qtbot):
+    from meshioplusplus_gui.ui.topology_dock import TopologyDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = Session()
+    box = _box_faces(0.0)
+    s.add(mio.Mesh(box.points, [("quad", box.cells[0].data[:5])]), "open")
+    assert s.classify_seeds([[0.5, 0.5, 0.5]])["watertight"] is False
+    res = s.cap_leaks()
+    assert res["caps"] == 1 and res["document"] in s.documents
+    assert s.classify_seeds([[0.5, 0.5, 0.5]])["watertight"] is True
+    assert s.classify_seeds([[0.5, 0.5, 0.5]])["inside"] == [True]
+    s.close(res["document"])
+    assert s.classify_seeds([[0.5, 0.5, 0.5]])["watertight"] is False
+    closed = Session()
+    closed.add(_box_faces(0.0), "c")
+    assert closed.cap_leaks() is None
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = s
+    dock = TopologyDock(win)
+    assert dock.cap_leaks()["caps"] == 1 and "Capped 1" in dock.status.text()
