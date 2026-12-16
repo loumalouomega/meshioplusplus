@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -86,11 +87,20 @@ class StreamlineDock(QDockWidget):
         self.streak_button.clicked.connect(self.trace_streaklines)
         self.pathline_button = QPushButton("Trace pathlines (transient series)")
         self.pathline_button.clicked.connect(self.trace_pathlines)
+        self.pick_start = QPushButton("Seed start = last picked point")
+        self.pick_start.clicked.connect(lambda: self.use_picked(self.start))
+        self.pick_end = QPushButton("Seed end = last picked point")
+        self.pick_end.clicked.connect(lambda: self.use_picked(self.end))
+        self.preview_button = QPushButton("Preview the seeds in the viewport")
+        self.preview_button.clicked.connect(self.preview_seeds)
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
         self.trace_button = QPushButton("Trace")
         self.trace_button.clicked.connect(self.trace)
         layout.addWidget(self.refresh_button)
+        layout.addWidget(self.pick_start)
+        layout.addWidget(self.pick_end)
+        layout.addWidget(self.preview_button)
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
         layout.addWidget(self.streak_button)
@@ -110,6 +120,42 @@ class StreamlineDock(QDockWidget):
         )
         self.field.addItems(names)
         return names
+
+    def use_picked(self, edit):
+        """Put the last click's world position into a seed field."""
+        scene = getattr(self.window, "scene", None)
+        pos = getattr(scene, "last_pick_position", None)
+        if pos is None:
+            self.status.setText("Click a point on the model first")
+            return None
+        edit.setText(" ".join(f"{float(c):.9g}" for c in pos))
+        self.status.setText(f"Seed point set to {edit.text()}")
+        return list(pos)
+
+    def preview_seeds(self):
+        """Mark the seed rake with a line and a cross at every seed, so the
+        release can be judged before any integration."""
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            self.status.setText("There is no viewport to draw in")
+            return None
+        try:
+            seeds = seeds_on_line(
+                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot preview: {exc}")
+            return None
+        seeds = np.asarray(seeds, float).reshape(-1, 3)
+        arm = 0.02 * max(float(np.ptp(seeds, axis=0).max()), 1.0)
+        pts, cells = [], []
+        for c in seeds:
+            base = len(pts)
+            pts.extend(c + e for e in np.vstack([np.eye(3), -np.eye(3)]) * arm)
+            cells.extend([[base, base + 3], [base + 1, base + 4], [base + 2, base + 5]])
+        scene.show_overlay_lines(np.array(pts), cells, color=(0.1, 0.5, 1.0))
+        self.status.setText(f"Previewing {len(seeds)} seed(s)")
+        return seeds
 
     def trace_streaklines(self):
         """Show where dye released from each seed would be at one time."""

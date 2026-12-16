@@ -191,3 +191,30 @@ def test_streaklines_connect_the_released_particles(qtbot):
     dock.observe.setText("zz")
     assert dock.trace_streaklines() is None
     assert "Cannot trace streaklines" in dock.status.text()
+
+
+def test_seed_placement_from_the_viewport(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow(), "flow")
+    dock = StreamlineDock(win)
+    assert dock.use_picked(dock.start) is None
+    assert "Click a point" in dock.status.text()
+    assert dock.preview_seeds() is None and "no viewport" in dock.status.text()
+    win.scene = Scene(win.session)
+    win.scene.last_pick_position = (0.5, 0.25, 0.0)
+    assert dock.use_picked(dock.start) == [0.5, 0.25, 0.0]
+    assert dock.start.text() == "0.5 0.25 0"
+    win.scene.last_pick_position = (0.5, 2.0, 0.0)
+    dock.use_picked(dock.end)
+    dock.count.setValue(3)
+    seeds = dock.preview_seeds()
+    assert seeds.shape == (3, 3) and seeds[1].tolist() == pytest.approx([0.5, 1.125, 0])
+    assert len(win.scene._overlay_actors) >= 1
+    dock.start.setText("q")
+    assert dock.preview_seeds() is None and "Cannot preview" in dock.status.text()
