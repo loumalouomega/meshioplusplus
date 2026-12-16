@@ -91,6 +91,13 @@ class LayupDock(QDockWidget):
         self.samples.setPlaceholderText("x y z dx dy dz per line (interpolated)")
         self.samples.setFixedHeight(70)
         orient.addRow("Direction samples", self.samples)
+        self.samples_file = QLineEdit()
+        self.samples_file.setAccessibleName("Samples file")
+        self.samples_file.setPlaceholderText("samples.csv (x y z dx dy dz per line)")
+        orient.addRow("Samples file", self.samples_file)
+        self.samples_button = QPushButton("Load the samples from the file")
+        self.samples_button.clicked.connect(self.load_samples)
+        orient.addRow("", self.samples_button)
         orient.addRow("Fibre angle (deg)", self.offset)
         layout.addLayout(orient)
         self.orient_button = QPushButton("Assign fibre directions to the surface cells")
@@ -162,6 +169,37 @@ class LayupDock(QDockWidget):
 
     def hide_directions(self):
         self._show_directions(hide=True)
+
+    def load_samples(self):
+        """Read direction samples from a text or CSV file into the samples
+        box; ``#`` comments, blank lines and a non-numeric header line are
+        skipped."""
+        path = self.samples_file.text().strip()
+        try:
+            lines = []
+            with open(path, encoding="utf-8") as handle:
+                for raw in handle:
+                    line = raw.split("#", 1)[0].strip()
+                    if not line:
+                        continue
+                    words = line.replace(",", " ").replace(";", " ").split()
+                    try:
+                        nums = [float(w) for w in words]
+                    except ValueError:
+                        if lines:
+                            raise
+                        continue  # a header line
+                    if len(nums) != 6:
+                        raise ValueError(f"expected 6 numbers, got {len(nums)}")
+                    lines.append(" ".join(f"{n:.9g}" for n in nums))
+            if not lines:
+                raise ValueError("the file has no sample rows")
+        except (OSError, ValueError) as exc:
+            self.status.setText(f"Cannot load samples: {exc}")
+            return None
+        self.samples.setPlainText("\n".join(lines))
+        self.status.setText(f"Loaded {len(lines)} sample row(s)")
+        return len(lines)
 
     def orient(self):
         try:

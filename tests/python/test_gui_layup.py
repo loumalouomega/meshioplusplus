@@ -226,3 +226,22 @@ def test_direction_field_from_samples(qtbot):
     assert got[0][0] > 0.9 and got[1][1] > 0.9
     dock.samples.setPlainText("1 2 3")
     assert dock.orient() is None and "Cannot assign" in dock.status.text()
+
+
+def test_samples_load_from_a_file(qtbot, tmp_path):
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    dock = LayupDock(win)
+    assert dock.load_samples() is None and "Cannot load" in dock.status.text()
+    good = tmp_path / "s.csv"
+    good.write_text("x,y,z,dx,dy,dz\n# c\n0,0,0,1,0,0\n\n1,0,0,0,1,0\n")
+    dock.samples_file.setText(str(good))
+    assert dock.load_samples() == 2
+    assert len(dock.samples.toPlainText().splitlines()) == 2
+    bad = tmp_path / "b.csv"
+    bad.write_text("0 0 0 1 0\n")
+    dock.samples_file.setText(str(bad))
+    assert dock.load_samples() is None and "expected 6" in dock.status.text()
