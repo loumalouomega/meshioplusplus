@@ -68,7 +68,7 @@ def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
 
     Unlike a streamline the velocity changes while the particle moves, so each
     stage is sampled at its own time. ``dt`` may be negative to integrate
-    backward. Stops on leaving ``bounds``, when ``field`` returns ``None`` (the
+    backward; with ``t_end`` the last step is shortened to land on it. Stops on leaving ``bounds``, when ``field`` returns ``None`` (the
     recorded time range ended, or the particle left the mesh), at ``t_end`` or
     after ``max_steps``. Returns the points, their times and the stop reason."""
     x = np.asarray(seed, float)
@@ -79,19 +79,22 @@ def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
         if t_end is not None and (t - t_end) * np.sign(dt) >= 0:
             reason = "end time"
             break
+        h = dt
+        if t_end is not None and abs(t_end - t) < abs(dt):
+            h = t_end - t  # land exactly on the end time
         stages = []
         probe = ((0.0, 0.0), (0.5, 0.5), (0.5, 0.5), (1.0, 1.0))
         k = np.zeros(3)
         for n, (tf, xf) in enumerate(probe):
-            v = field(x + xf * dt * k if n else x, t + tf * dt)
+            v = field(x + xf * h * k if n else x, t + tf * h)
             if v is None:
                 reason = "left time range"
                 break
             k = np.asarray(v, float)
             stages.append(k)
         else:
-            x = x + dt / 6 * (stages[0] + 2 * stages[1] + 2 * stages[2] + stages[3])
-            t += dt
+            x = x + h / 6 * (stages[0] + 2 * stages[1] + 2 * stages[2] + stages[3])
+            t += h
             if bounds is not None and (np.any(x < bounds[0]) or np.any(x > bounds[1])):
                 reason = "left domain"
                 break

@@ -158,3 +158,36 @@ def test_pathline_dock(qtbot):
     dock.release.setText("")
     win.session.add(_flow(), "plain")
     assert dock.trace_pathlines() is None and "not a series" in dock.status.text()
+
+
+def test_streaklines_connect_the_released_particles(qtbot):
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    s = _series_session()
+    doc, dropped = s.trace_streaklines(
+        "u", [[0, 1, 0]], 0.1, observe_time=1.5, releases=4
+    )
+    pts = doc.mesh.points
+    t = doc.mesh.point_data["release_time"]
+    assert dropped == [0] and len(pts) == 4 and len(doc.mesh.cells[0].data) == 3
+    # u = 1 + t: a particle released at r is, at 1.5, at (1.5 + 1.125) - (r + r^2/2);
+    # the earliest release is farthest downstream.
+    expect = (1.5 + 1.125) - (t + t**2 / 2)
+    assert pts[:, 0] == pytest.approx(expect, abs=0.2)
+    assert pts[0][0] > pts[-1][0]
+    with pytest.raises(ValueError):
+        s.trace_streaklines("u", [[0, 1, 0]], 0.1, observe_time=0.0, document="flow")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series_session()
+    dock = StreamlineDock(win)
+    dock.start.setText("0 1")
+    dock.end.setText("0 1")
+    dock.count.setValue(2)
+    dock.step.setValue(0.1)
+    assert dock.trace_streaklines() is not None
+    assert "2 streakline(s)" in dock.status.text()
+    dock.observe.setText("zz")
+    assert dock.trace_streaklines() is None
+    assert "Cannot trace streaklines" in dock.status.text()

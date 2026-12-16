@@ -73,6 +73,17 @@ class StreamlineDock(QDockWidget):
         form.addRow("Release time", self.release)
         self.backward = QCheckBox("Integrate backward in time")
         form.addRow("", self.backward)
+        self.observe = QLineEdit()
+        self.observe.setAccessibleName("Observation time")
+        self.observe.setPlaceholderText("last recorded time")
+        form.addRow("Observe at", self.observe)
+        self.releases = QSpinBox()
+        self.releases.setRange(2, 1000)
+        self.releases.setValue(20)
+        self.releases.setAccessibleName("Particles released per seed")
+        form.addRow("Releases", self.releases)
+        self.streak_button = QPushButton("Trace streaklines (transient series)")
+        self.streak_button.clicked.connect(self.trace_streaklines)
         self.pathline_button = QPushButton("Trace pathlines (transient series)")
         self.pathline_button.clicked.connect(self.trace_pathlines)
         self.refresh_button = QPushButton("Refresh fields")
@@ -82,6 +93,7 @@ class StreamlineDock(QDockWidget):
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.trace_button)
         layout.addWidget(self.pathline_button)
+        layout.addWidget(self.streak_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -98,6 +110,34 @@ class StreamlineDock(QDockWidget):
         )
         self.field.addItems(names)
         return names
+
+    def trace_streaklines(self):
+        """Show where dye released from each seed would be at one time."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No vector point field in the active document")
+            return None
+        try:
+            seeds = seeds_on_line(
+                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
+            )
+            text = self.observe.text().strip()
+            doc, dropped = self.window.session.trace_streaklines(
+                name,
+                seeds,
+                self.step.value(),
+                observe_time=float(text) if text else None,
+                releases=self.releases.value(),
+                max_steps=self.max_steps.value(),
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot trace streaklines: {exc}")
+            return None
+        self.status.setText(
+            f"{len(dropped)} streakline(s) in {doc.name}; "
+            + f"{sum(dropped)} particle(s) left the domain before the observation"
+        )
+        return doc
 
     def trace_pathlines(self):
         """Release particles at a time and follow them through the steps."""

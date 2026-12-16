@@ -2644,35 +2644,15 @@ class Session:
         )
         return out, reasons
 
-    def trace_pathlines(
-        self,
-        field: str,
-        seeds,
-        step: float,
-        release_time=None,
-        max_steps: int = 500,
-        backward: bool = False,
-        document: Optional[str] = None,
-        name: str = "pathlines",
-    ):
-        """Trace particles through a transient vector point field.
+    def _transient_velocity(self, doc, field: str):
+        """``(times, base points, velocity(x, t))`` for a vector point field
+        recorded at every step of a series document; ``velocity`` is the
+        inverse-distance average of the four nearest nodes, linearly
+        interpolated in time, and ``None`` outside the recorded range."""
+        from .streamlines import interpolate_in_time
 
-        The document must be a series whose steps share the node positions;
-        the velocity at a point is the inverse-distance average of its four
-        nearest nodes, linearly interpolated between the recorded times. A
-        particle is released at ``release_time`` (the first step, or the last
-        one when ``backward``) and followed by ``step`` of time, stopping when
-        the time range or the bounding box is left. Adds the lines as a new
-        document with point data ``time`` and returns ``(document, reasons)``."""
-        import meshioplusplus as mio
-
-        from .streamlines import interpolate_in_time, pathline
-
-        doc = self._require(document)
         if doc.series is None:
             raise RuntimeError(f"{doc.name!r} is not a series")
-        if step <= 0 or max_steps < 1:
-            raise ValueError("step and max_steps must be positive")
         times, fields, base = [], [], None
         for i in range(len(doc.series)):
             t, mesh = doc.series[i]
@@ -2706,6 +2686,90 @@ class Session:
             w = 1.0 / d[near]
             return (w[:, None] * now[near]).sum(axis=0) / w.sum()
 
+        return times, base, velocity
+
+    def trace_streaklines(
+        self,
+        field: str,
+        seeds,
+        step: float,
+        observe_time=None,
+        releases: int = 20,
+        max_steps: int = 500,
+        document: Optional[str] = None,
+        name: str = "streaklines",
+    ):
+        """Where the particles released from each seed are at ``observe_time``.
+
+        ``releases`` particles leave every seed at evenly spaced times from the
+        first recorded step to ``observe_time`` (default: the last step) and
+        are followed to that time; joining their positions in release order
+        gives the streakline, as dye injected at the seed would show. A
+        particle that left the domain or the time range before the observation
+        time is left out and counted. Adds the lines as a new document with
+        point data ``release_time`` and returns ``(document, dropped)`` where
+        ``dropped`` is the number of particles lost per seed."""
+        import meshioplusplus as mio
+
+        from .streamlines import pathline
+
+        doc = self._require(document)
+        if step <= 0 or max_steps < 1 or releases < 2:
+            raise ValueError("step and max_steps must be positive, releases at least 2")
+        times, base, velocity = self._transient_velocity(doc, field)
+        end = float(times[-1] if observe_time is None else observe_time)
+        if not times[0] < end <= times[-1] + 1e-12:
+            raise ValueError("the observation time must follow the first step")
+        bounds = (base.min(axis=0), base.max(axis=0))
+        points, cells, stamps, dropped = [], [], [], []
+        for seed in np.atleast_2d(np.asarray(seeds, float)):
+            first, lost, kept = len(points), 0, 0
+            for t0 in np.linspace(times[0], end, int(releases), endpoint=False):
+                line, when, _ = pathline(
+                    velocity, seed, t0, step, max_steps, bounds, t_end=end
+                )
+                if abs(when[-1] - end) > 1e-9:
+                    lost += 1
+                    continue
+                points.append(line[-1].tolist())
+                stamps.append(float(t0))
+                kept += 1
+            dropped.append(lost)
+            cells.extend([first + i, first + i + 1] for i in range(kept - 1))
+        if not cells:
+            raise ValueError("no streakline has two particles left")
+        out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
+        out_mesh.point_data["release_time"] = np.array(stamps)
+        return self.add(out_mesh, name), dropped
+
+    def trace_pathlines(
+        self,
+        field: str,
+        seeds,
+        step: float,
+        release_time=None,
+        max_steps: int = 500,
+        backward: bool = False,
+        document: Optional[str] = None,
+        name: str = "pathlines",
+    ):
+        """Trace particles through a transient vector point field.
+
+        The document must be a series whose steps share the node positions;
+        the velocity at a point is the inverse-distance average of its four
+        nearest nodes, linearly interpolated between the recorded times. A
+        particle is released at ``release_time`` (the first step, or the last
+        one when ``backward``) and followed by ``step`` of time, stopping when
+        the time range or the bounding box is left. Adds the lines as a new
+        document with point data ``time`` and returns ``(document, reasons)``."""
+        import meshioplusplus as mio
+
+        from .streamlines import pathline
+
+        doc = self._require(document)
+        if step <= 0 or max_steps < 1:
+            raise ValueError("step and max_steps must be positive")
+        times, base, velocity = self._transient_velocity(doc, field)
         t0 = (
             (times[-1] if backward else times[0])
             if release_time is None
