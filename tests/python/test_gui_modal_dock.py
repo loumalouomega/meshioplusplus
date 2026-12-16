@@ -161,3 +161,33 @@ def test_modal_frequencies_from_field_data(qtbot):
     assert dock.read_frequencies() is None and "No frequency recorded" in (
         dock.status.text()
     )
+
+
+def test_dock_records_the_phase_sweep_as_a_video(qtbot, tmp_path):
+    pytest.importorskip("PIL")
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    mesh = mio.box(dims=(4, 2, 1), size=(4.0, 2.0, 1.0), cell_type="hexahedron")
+    mesh.point_data["bend"] = np.column_stack(
+        [np.zeros(len(mesh.points)), np.zeros(len(mesh.points)), mesh.points[:, 0] / 4]
+    )
+    win.session.add(mesh, "model")
+    dock = ModalDock(win)
+    assert dock.record_sweep() is None and "Select a mode" in dock.status.text()
+    dock.list_a.item(0).setSelected(True)
+    assert dock.record_sweep() is None and "Name the video" in dock.status.text()
+    dock.sweep_path.setText(str(tmp_path / "mode.avi"))
+    assert dock.record_sweep() is None and "Use a .gif" in dock.status.text()
+    dock.sweep_path.setText(str(tmp_path / "mode.gif"))
+    dock.sweep_frames.setValue(4)
+    out = dock.record_sweep()
+    assert out == tmp_path / "mode.gif" and out.stat().st_size > 0
+    frames = sorted((tmp_path / "mode_frames").glob("modal_*.png"))
+    assert len(frames) == 4
+    assert "Recorded 4 frames of bend" in dock.status.text()
+    # frames at different phases differ (the mode really moves)
+    assert len({f.read_bytes() for f in frames}) >= 2

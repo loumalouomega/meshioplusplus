@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Modal correlation records the phase sweep of the selected mode as a GIF (or MP4 / WebM when ffmpeg is installed), keeping the PNG frames in a folder beside it so a missing encoder still leaves a sequence (roadmap 21.30).
 - GUI: a Sample gallery dock (`gallery.py`) offers three offline models with recorded closed-form results (heated plate, tip-loaded cantilever, channel flow); each lists its expected counts, field range, dependencies and download size, and can be opened, verified against them and reset (roadmap 21.38).
 - GUI: every dock is rendered in the light, dark and high-contrast themes by a test that checks the text contrast; it found the Acceptance dock's `metric` and the Analysis dock's `width` attributes hiding Qt methods, so those docks could not be painted or grabbed, and they are renamed `metric_box` and `smoothing_width` (roadmap 21.38).
 - GUI: the Tutorials dock wraps its step text instead of scrolling sideways, and a test renders it in the light, dark and high-contrast themes and checks the text contrast (roadmap 21.38).

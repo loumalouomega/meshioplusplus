@@ -74,6 +74,18 @@ class ModalDock(QDockWidget):
         self.show_b.clicked.connect(lambda: self.show_mode("B"))
         layout.addWidget(self.show_a)
         layout.addWidget(self.show_b)
+        self.sweep_frames = QSpinBox()
+        self.sweep_frames.setRange(2, 360)
+        self.sweep_frames.setValue(16)
+        self.sweep_frames.setAccessibleName("Sweep frames")
+        form.addRow("Frames in the sweep", self.sweep_frames)
+        self.sweep_path = QLineEdit()
+        self.sweep_path.setAccessibleName("Sweep video file")
+        self.sweep_path.setPlaceholderText("mode.gif (or .mp4 / .webm with ffmpeg)")
+        form.addRow("Video file", self.sweep_path)
+        self.record_button = QPushButton("Record the phase sweep of the selected mode")
+        self.record_button.clicked.connect(self.record_sweep)
+        layout.addWidget(self.record_button)
         self.modal_freqs = QLineEdit()
         self.modal_freqs.setAccessibleName("Modal frequencies")
         self.modal_freqs.setPlaceholderText("Hz, one per selected mode of set A")
@@ -178,6 +190,50 @@ class ModalDock(QDockWidget):
             f"{chosen[0]} at phase {self.phase.value()}°, scale {scale:.4g}"
         )
         return scale
+
+    def record_sweep(self):
+        """Render one full harmonic cycle of the first selected mode of set A
+        off-screen and join the frames into the typed video file. The frames
+        stay in ``<file stem>_frames`` next to it, so a missing encoder still
+        leaves a PNG sequence. Returns the video path, or ``None``."""
+        from pathlib import Path
+
+        from ..animation import assemble_video, export_modal_frames
+
+        chosen = self._chosen(self.list_a)
+        if not chosen:
+            self.status.setText("Select a mode to record")
+            return None
+        target = self.sweep_path.text().strip()
+        if not target:
+            self.status.setText("Name the video file to write")
+            return None
+        out = Path(target)
+        if out.suffix.lower() not in (".gif", ".mp4", ".webm"):
+            self.status.setText("Use a .gif, .mp4 or .webm file name")
+            return None
+        mesh = self.window.session.documents[self.doc_a.currentText()].mesh
+        folder = out.with_name(out.stem + "_frames")
+        try:
+            frames = export_modal_frames(
+                mesh,
+                chosen[0],
+                folder,
+                n_frames=self.sweep_frames.value(),
+                amplitude=self.amplitude.value(),
+            )
+        except (ValueError, KeyError, OSError) as exc:
+            self.status.setText(f"Cannot record the sweep: {exc}")
+            return None
+        try:
+            video = assemble_video(frames, out, fps=12)
+        except (RuntimeError, ImportError, OSError) as exc:
+            self.status.setText(
+                f"Wrote {len(frames)} frames to {folder} but no video: {exc}"
+            )
+            return None
+        self.status.setText(f"Recorded {len(frames)} frames of {chosen[0]} to {video}")
+        return video
 
     def read_frequencies(self):
         """Fill the modal frequencies of the selected modes of set A from the
