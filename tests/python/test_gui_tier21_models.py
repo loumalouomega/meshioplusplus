@@ -768,3 +768,44 @@ def test_save_project_keeps_the_command_log_as_inert_text(tmp_path):
         len(pj.save_project(s, tmp_path / "proj", _record=False)["operations"])
         == pj.OPERATION_LIMIT
     )
+
+
+def test_an_interrupted_save_leaves_the_last_complete_revision_intact(
+    tmp_path, monkeypatch
+):
+    import json
+    import os
+
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.session import Session
+
+    root = tmp_path / "proj"
+    s = Session()
+    s.record("first = 1")
+    pj.save_project(s, root, title="good", _record=False)
+    manifest = root / "project.mioproj.json"
+    good = manifest.read_text()
+    s.record("second = 2")
+    real_replace = os.replace
+
+    def cut(src, dst, *a, **k):
+        if str(dst).endswith(".mioproj.json"):
+            raise OSError("power lost")
+        return real_replace(src, dst, *a, **k)
+
+    monkeypatch.setattr(pj.os, "replace", cut)
+    with pytest.raises(OSError, match="power lost"):
+        pj.save_project(s, root, title="half written", _record=False)
+    monkeypatch.undo()
+    assert manifest.read_text() == good  # the last complete save is untouched
+    assert not [p for p in root.iterdir() if p.name.endswith(".tmp")]
+    assert json.loads(manifest.read_text())["title"] == "good"
+    # an autosave taken after the interruption is a clean candidate to recover
+    pj.save_project(s, root, autosave=True, _record=False)
+    cmp = pr.compare_recovery(manifest)
+    assert cmp["has_autosave"] and cmp["operations"] == dict(
+        new=["second = 2"], diverged=False
+    )
+    fresh = Session()
+    assert pj.load_project(fresh, root).title == "good"
