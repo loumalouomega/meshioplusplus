@@ -184,3 +184,33 @@ def test_relaunch_keeps_the_parent(qtbot, tmp_path):
     assert rec.run_id == "r1_retry3" and "Started r1_retry3" in dock.status.text()
     mgr.wait("r1_retry2", timeout=30)
     mgr.wait("r1_retry3", timeout=30)
+
+
+def test_relaunch_only_the_planned_cases(qtbot, tmp_path):
+    import sys
+    from types import SimpleNamespace
+
+    from meshioplusplus_gui.runner import LocalRunManager, SolverProfile
+
+    win, dock = _dock(qtbot)
+    dock.cases.setPlainText(CASES)
+    dock.text.setPlainText(LOG)
+    dock.parse()
+    assert dock.relaunch_planned() is None
+    assert "no run manager" in dock.status.text()
+    mgr = LocalRunManager(tmp_path / "ws")
+    mgr.register_profile(SolverProfile("py", sys.executable, ["-c", "pass"]))
+    src = tmp_path / "case"
+    src.mkdir()
+    (src / "m.txt").write_text("m")
+    mgr.submit("py", src, run_id="bracket")
+    mgr.wait("bracket", timeout=30)
+    win.run_monitor_dock = SimpleNamespace(run_manager=mgr, _selected_run_id=None)
+    res = dock.relaunch_planned()
+    assert res == dict(started=[], missing=["plate"])
+    mgr.submit("py", src, run_id="plate")
+    mgr.wait("plate", timeout=30)
+    res = dock.relaunch_planned()
+    assert res == dict(started=["plate_retry1"], missing=[])
+    assert "bracket_retry1" not in mgr.runs  # a clean case is left alone
+    mgr.wait("plate_retry1", timeout=30)

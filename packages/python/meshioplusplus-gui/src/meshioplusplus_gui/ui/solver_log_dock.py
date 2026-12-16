@@ -44,6 +44,11 @@ class SolverLogDock(QDockWidget):
         self.relaunch_button = QPushButton("Relaunch the selected run")
         self.relaunch_button.clicked.connect(self.relaunch)
         layout.addWidget(self.relaunch_button)
+        self.relaunch_plan_button = QPushButton(
+            "Relaunch the runs the rerun plan names"
+        )
+        self.relaunch_plan_button.clicked.connect(self.relaunch_planned)
+        layout.addWidget(self.relaunch_plan_button)
         self.text = QPlainTextEdit()
         self.text.setAccessibleName("Log text")
         layout.addWidget(self.text)
@@ -138,6 +143,29 @@ class SolverLogDock(QDockWidget):
             return None
         self.status.setText(f"Started {rec.run_id} from {run_id}")
         return rec
+
+    def relaunch_planned(self):
+        """Relaunch every run whose id is a case in the rerun plan; cases
+        without a run of that id are reported, not guessed at."""
+        monitor = getattr(self.window, "run_monitor_dock", None)
+        manager = getattr(monitor, "run_manager", None)
+        plan = self.rerun()
+        if plan is None:
+            return None
+        if manager is None:
+            self.status.setText("There is no run manager to relaunch with")
+            return None
+        started, missing = [], []
+        for case in plan["queue"]:
+            if case in manager.runs:
+                started.append(manager.relaunch(case).run_id)
+            else:
+                missing.append(case)
+        self.status.setText(
+            f"Started {', '.join(started) or 'nothing'}"
+            + (f"; no run named {', '.join(missing)}" if missing else "")
+        )
+        return dict(started=started, missing=missing)
 
     def parse(self):
         self.diagnostics = solver_log.parse(self.text.toPlainText())
