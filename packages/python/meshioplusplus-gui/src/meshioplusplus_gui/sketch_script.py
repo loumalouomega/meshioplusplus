@@ -17,6 +17,7 @@ _KINDS = {
     "equal": ("equal_length", 4, False),
     "coincident": ("coincident", 2, False),
     "radius": ("radius", 3, True),
+    "tangent": ("tangent", 5, False),
 }
 
 

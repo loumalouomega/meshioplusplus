@@ -163,3 +163,25 @@ def test_parallel_equal_coincident_and_arc_radius():
     for bad in ("radius 0 1 2", "parallel 0 1 2", "equal 0 1"):
         with pytest.raises(ValueError):
             ss.build("0 0\n1 0\n2 0\n3 0", bad)
+
+
+def test_tangent_line_touches_the_arc():
+    from meshioplusplus_gui import constraint_solver as cs
+    from meshioplusplus_gui import sketch_script as ss
+
+    # arc through (1,0), (0,1), (-1,0) is the unit circle; the line starts
+    # above it and the solver lowers the line's endpoints to touch it
+    sk = ss.build(
+        "1 0\n0 1\n-1 0\n-1 1.4\n1 1.3",
+        "fix 0\nfix 1\nfix 2\nfix 3\ntangent 3 4 0 1 2",
+    )
+    assert sk.solve()["converged"]
+    centre, radius = cs._circle(*sk.points[:3])
+    a, b = sk.points[3], sk.points[4]
+    d = b - a
+    gap = abs(d[0] * (centre - a)[1] - d[1] * (centre - a)[0]) / np.linalg.norm(d)
+    assert radius == pytest.approx(1.0) and gap == pytest.approx(radius, abs=1e-7)
+    assert cs._circle(np.zeros(2), np.ones(2), 2 * np.ones(2)) is None
+    for bad in ("tangent 0 1 2 3", "tangent 0 1 2 3 4 5"):
+        with pytest.raises(ValueError):
+            ss.build("0 0\n1 0\n2 0\n3 0\n4 0", bad)

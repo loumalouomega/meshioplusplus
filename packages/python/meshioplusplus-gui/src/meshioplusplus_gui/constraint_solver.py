@@ -61,6 +61,22 @@ def _cross2(u, v):
     return float(u[0] * v[1] - u[1] * v[0])
 
 
+def _circle(a, b, c):
+    """Centre and radius of the circle through three 2-D points, or ``None``
+    when they are collinear."""
+    d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+    if abs(d) < 1e-12:
+        return None
+    sa, sb, sc = a @ a, b @ b, c @ c
+    centre = np.array(
+        [
+            (sa * (b[1] - c[1]) + sb * (c[1] - a[1]) + sc * (a[1] - b[1])) / d,
+            (sa * (c[0] - b[0]) + sb * (a[0] - c[0]) + sc * (b[0] - a[0])) / d,
+        ]
+    )
+    return centre, float(np.linalg.norm(a - centre))
+
+
 class Sketch:
     """Points are ``(x, y)`` rows of a flat variable vector. Constraints are
     residual functions of the point array; :meth:`solve` runs damped
@@ -113,6 +129,23 @@ class Sketch:
                 np.linalg.norm(u) * np.linalg.norm(v) * np.linalg.norm(w) / (2 * cross)
                 - r
             ]
+
+        self.constraints.append(residual)
+
+    def tangent(self, a, b, c, d, e):
+        """The line through points ``a`` and ``b`` touches the arc through
+        ``c``, ``d`` and ``e``: the circle's centre is one radius from the
+        line."""
+
+        def residual(p):
+            circle = _circle(p[c], p[d], p[e])
+            direction = p[b] - p[a]
+            length = np.linalg.norm(direction)
+            if circle is None or length < 1e-12:
+                return [1e3]
+            centre, radius = circle
+            gap = abs(_cross2(direction, centre - p[a])) / length
+            return [gap - radius]
 
         self.constraints.append(residual)
 

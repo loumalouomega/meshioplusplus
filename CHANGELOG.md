@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: sketches add a `tangent a b c d e` constraint that makes line a-b touch the arc through c, d and e (roadmap 21.6).
 - GUI: Window → Solver log relaunches only the runs named by the rerun plan, leaving clean cases and the parents untouched (roadmap 21.24).
 - GUI: sketch constraints add `parallel`, `equal`, `coincident` and `radius` (an arc through three points) (roadmap 21.6).
 - GUI: Window → Solver log can relaunch the selected run as a new run from a fresh copy of its input, leaving the parent run and its logs untouched (`LocalRunManager.relaunch`; roadmap 21.24).
