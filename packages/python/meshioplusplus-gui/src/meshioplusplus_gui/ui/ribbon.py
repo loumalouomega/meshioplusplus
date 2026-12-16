@@ -67,7 +67,7 @@ PAGES = {
     "Inspect": {
         "Picking": "off faces pick_edges query clear_selection",
         "Sets": "selections",
-        "Model": "find node_ids cell_ids shrink free_edges non_manifold",
+        "Model": "entities find node_ids cell_ids shrink free_edges non_manifold",
         "Analysis": "quality quality_dock measure probe plots",
         "Layers": "documents tree frame isolate show_all",
     },
@@ -109,6 +109,7 @@ _SYMBOLS = {
     "clip": "surface",
     "split_view": "layers",
     "calculator": "operation",
+    "entities": "table",
     "style": "plots",
     "runs": "run",
     "graph": "pipeline",

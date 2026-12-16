@@ -266,6 +266,20 @@ The *Inspect* ribbon tab checks a model before it is solved.
 
 ![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)
 
+### Entity data table
+
+Open **Inspect → Data** or the **Entity Table** tab under **Results → Calc**. The table follows the active document and time step. Choose **node** for coordinates or **element** for cell types and connectivity. The **id** column and connectivity use the IDs shown in the viewport. The **index** column gives the zero-based mesh position, with elements ordered by block.
+
+![The element table filters 2,016 hexahedra to 168 matches above a temperature threshold, highlighted in the viewport](/images/desktop-gui-entities.png)
+
+1. Choose a mesh region, a point or cell set, or a named selection. Search across columns, or choose a numeric column and enter inclusive **Min** and **Max** limits. Leave either bound blank for an open interval. Column headers sort the entire filtered table. The footer reports the count and finite minimum, mean and maximum of the chosen data column for selected rows or all matches.
+2. Select **Colour by** for a supported field or component. Vectors have magnitude and component columns. Six- and nine-component tensors also have a von Mises column. With a time series open, select a single row and choose **History** to plot that field at the entity's ID across the series.
+3. Click a row to mark the entity or double-click to frame it. **Inspect → Query** selects the corresponding row when you pick the active mesh in the viewport. **Highlight** outlines the selected elements or all matching elements if the selection is empty. **Clear mark** removes the overlay.
+4. Choose **Create set** to save selected rows or, with no selection, all matches as a fixed selection in the active document. The set becomes available in the table filter and **Inspect → Sets**. Save the project to keep it.
+5. **Copy rows** (`Ctrl+C`) copies the selected rows with headers. **Export** writes all matching rows in their current order. CSV is built in. Install `meshioplusplus-gui[excel]` for XLSX export. Large Excel IDs are written as text to preserve their digits.
+
+The [FEM notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) demonstrates the same selection workflow using `EntityTable.from_mesh` and `session.define_selection`.
+
 ## Probing, tables and comparison
 
 - **Time history.** With a series coloured by a node or cell field, *History* plots that value at the last queried node or cell (or one typed in) over every step, beside the line probes in the plot dock, with a dashed line at the current time: `session.time_history('cell', 24, 'cell:S', component='xx')`. The read shows progress and can be cancelled; the curves are saved with the project. The plot dock's *CSV…* writes every curve in long form (`plot,label,x,y`) through `session.export_plot_csv(path)`.
@@ -321,7 +335,7 @@ Use the ribbon, **Window** menu or **Find command** (`Ctrl+Shift+P`) to access t
 - **Clip Plane dock (`ui/viewport_grid.py`):** **Home → Clip** opens a non-mutating display clip plane controller with origin/normal spinboxes, X/Y/Z presets, invert, crinkle (whole-cell) mode, and a 3D plane gizmo in `Scene` that leaves the source mesh untouched.
 - **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and runs `diagnose_mesh` with one-click stitch-repair preview and undoable apply.
 - **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles and radii, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
-- **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and provides a filterable/sortable node and element spreadsheet with viewport cell highlighting and CSV export.
+- **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and shares a panel with the [entity data table](#entity-data-table).
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
 - **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).
 - **Pipeline Graph editor (`ui/pipeline_graph_dock.py`):** **Tools → Graph** builds a visual operation DAG over `pipeline_steps.json` with non-mutating intermediate node previews, undoable full-graph execution through `session.apply`, and export to JSON pipelines or Python macros.

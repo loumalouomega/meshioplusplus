@@ -317,7 +317,11 @@ class MainWindow(QMainWindow):
         self.mesh_edit_dock.hide()
 
         self.calculator_dock = CalculatorTableDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session,
+            self.scene,
+            on_render=self._render_canvas,
+            parent=self,
+            run=self.run_command,
         )
         self.addDockWidget(Qt.BottomDockWidgetArea, self.calculator_dock)
         self.calculator_dock.hide()
@@ -765,6 +769,11 @@ class MainWindow(QMainWindow):
             "Time history of the coloured field at the queried node or cell",
             self._history_here,
         )
+        add(
+            "entities",
+            "Browse node and element data",
+            self.calculator_dock.show_entities,
+        )
         add("results_table", "Results table per part", self._show_results_table)
         add(
             "compare",
@@ -892,6 +901,7 @@ class MainWindow(QMainWindow):
             "quality_dock": "Inspector",
             "measure": "Measure",
             "calculator": "Calc",
+            "entities": "Data",
             "style": "Style",
             "envelope": "Envelope",
             "cad_model": "CAD model",
@@ -1388,6 +1398,7 @@ class MainWindow(QMainWindow):
         self._last_query_cell = None if hit is None else hit.cell
         self._last_hit = hit
         self.envelope_dock.pick(hit)
+        self.calculator_dock.reveal(hit)
         if hit is None:
             self.readout.setText("Nothing under the cursor")
             self.readout.setToolTip("")
@@ -1502,6 +1513,7 @@ class MainWindow(QMainWindow):
         self.documents_dock.setEnabled(False)
         self.time_bar.setEnabled(False)
         self.plot_dock.setEnabled(False)
+        self.calculator_dock.setEnabled(False)
         self.model_tree_dock.setEnabled(False)
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
@@ -1522,6 +1534,7 @@ class MainWindow(QMainWindow):
         self.documents_dock.setEnabled(True)
         self.time_bar.setEnabled(True)
         self.plot_dock.setEnabled(True)
+        self.calculator_dock.setEnabled(True)
         self.model_tree_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
         self.cad_dock.setEnabled(True)
@@ -1794,6 +1807,8 @@ class MainWindow(QMainWindow):
             self.console_dock.show()
             self.console.echo(f"-> {text}")
             return
+        if event == "selection":
+            self.calculator_dock.refresh_sets()
         if event == "find":
             self._show_found(self.session.last_result)
         if event == "added" and name in self.session.documents:
@@ -1813,6 +1828,7 @@ class MainWindow(QMainWindow):
         if event in ("changed", "added", "removed", "active", "dimensions", "view"):
             self.measurement_dock.refresh(render=False)
         if event in ("probe", "changed", "active", "added", "removed"):
+            self.calculator_dock.sync()
             self._refresh_plot(event)
             self.viewport_grid.refresh()
             self.presentation_dock.refresh_fields()

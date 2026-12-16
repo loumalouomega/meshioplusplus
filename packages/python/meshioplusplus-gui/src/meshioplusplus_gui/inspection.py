@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -18,8 +19,115 @@ import numpy as np
 
 import meshioplusplus as mio
 
+from . import results_display as rd
 from .layers import _region_cell_indices
 from .selections import _original_cell_ids, _original_node_ids
+
+
+class EntityRows(Sequence):
+    """Column arrays with on-demand rows and block-major element connectivity."""
+
+    def __init__(self, mesh, target, time=None, *, display_ids=False):
+        if target not in ("node", "element"):
+            raise ValueError("target must be 'node' or 'element'")
+        self.mesh = mesh
+        self.target = target
+        node = target == "node"
+        if display_ids:
+            ids = rd.entity_ids(mesh, "node" if node else "cell")
+        else:
+            ids = _original_node_ids(mesh) if node else _original_cell_ids(mesh)
+        count = len(ids)
+        self.columns = {"index": np.arange(count), "id": ids}
+        self.fields = {}
+        if node:
+            points = np.asarray(mesh.points)
+            for i, key in enumerate("xyz"):
+                self.columns[key] = (
+                    points[:, i] if points.shape[1] > i else np.zeros(count)
+                )
+            fields = mesh.point_data
+        else:
+            self.node_ids = rd.entity_ids(mesh, "node") if display_ids else None
+            self.columns["type"] = (
+                np.repeat(
+                    np.array([b.type for b in mesh.cells], dtype=object),
+                    [len(b) for b in mesh.cells],
+                )
+                if mesh.cells
+                else np.array([], dtype=object)
+            )
+            self.columns["connectivity"] = None
+            fields = mesh.cell_data
+        if time is not None:
+            self.columns["time"] = np.broadcast_to(float(time), (count,))
+        for name, data in sorted(fields.items()):
+            if not node:
+                if not len(data) or len(data) != len(mesh.cells):
+                    continue
+                try:
+                    data = np.concatenate(data)
+                except (ValueError, TypeError):
+                    continue
+            values = np.asarray(data)
+            if values.ndim == 0 or len(values) != count or not count:
+                continue
+            if values.ndim == 1:
+                self._add(name, values, name, None)
+            elif values.dtype.kind in "biuf":
+                flat = values.reshape(count, -1)
+                n = flat.shape[1]
+                if not n:
+                    continue
+                self._add(name, rd.component_values(flat, None), name, None)
+                if n > 1:
+                    labels = list("xyz"[:n]) if n <= 3 else [f"c{i}" for i in range(n)]
+                    if n == 6:
+                        labels = ["xx", "yy", "zz", "xy", "yz", "xz"]
+                    elif n == 9:
+                        labels = [a + b for a in "xyz" for b in "xyz"]
+                    available = set(rd.component_options(n))
+                    for i, label in enumerate(labels):
+                        key = self._add(f"{name}.{label}", flat[:, i], name, label)
+                        if label not in available:
+                            self.fields.pop(key, None)
+                    if n in (6, 9):
+                        self._add(
+                            f"{name}.von_mises",
+                            rd.component_values(flat, "von_mises"),
+                            name,
+                            "von_mises",
+                        )
+
+    def _add(self, key, values, field_name, component):
+        while key in self.columns:
+            key = "field:" + key
+        self.columns[key] = values
+        if values.dtype.kind in "iuf":
+            self.fields[key] = (field_name, component)
+        return key
+
+    def __len__(self):
+        return len(self.columns["id"])
+
+    def value(self, index, key):
+        column = self.columns[key]
+        if column is None:
+            nodes = rd.cell_nodes(self.mesh, index)
+            return (
+                self.node_ids[nodes] if self.node_ids is not None else nodes
+            ).tolist()
+        value = column[index]
+        return value.item() if isinstance(value, np.generic) else value
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        return {key: self.value(index, key) for key in self.columns}
 
 
 @dataclass
@@ -27,57 +135,14 @@ class EntityTable:
     """Virtualised/paginated node or element inspection table with filter/sort/CSV."""
 
     target: str  # "node" or "element"
-    rows: list[dict[str, Any]] = field(default_factory=list)
+    rows: Sequence[dict[str, Any]] = field(default_factory=list)
     selected_ids: set[int] = field(default_factory=set)
 
     @classmethod
     def from_mesh(
         cls, mesh, target: str = "node", *, time: Optional[float] = None
     ) -> EntityTable:
-        rows: list[dict[str, Any]] = []
-        pts = np.asarray(mesh.points, dtype=float)
-        if target == "node":
-            orig = _original_node_ids(mesh)
-            for i in range(len(pts)):
-                row: dict[str, Any] = {
-                    "index": i,
-                    "id": int(orig[i]),
-                    "x": float(pts[i, 0]),
-                    "y": float(pts[i, 1]) if pts.shape[1] > 1 else 0.0,
-                    "z": float(pts[i, 2]) if pts.shape[1] > 2 else 0.0,
-                }
-                if time is not None:
-                    row["time"] = float(time)
-                for fname, arr in sorted(mesh.point_data.items()):
-                    v = np.asarray(arr)[i]
-                    row[fname] = (
-                        float(v) if np.ndim(v) == 0 else float(np.linalg.norm(v))
-                    )
-                rows.append(row)
-        elif target == "element":
-            orig = _original_cell_ids(mesh)
-            offset = 0
-            for b in mesh.cells:
-                data = np.asarray(b.data)
-                for li in range(len(b)):
-                    gid = offset + li
-                    row = {
-                        "index": gid,
-                        "id": int(orig[gid]),
-                        "type": b.type,
-                        "connectivity": [int(n) for n in data[li]],
-                    }
-                    if time is not None:
-                        row["time"] = float(time)
-                    for fname, blocks in sorted(mesh.cell_data.items()):
-                        v = np.asarray(blocks[0])[0] if False else None
-                        # Index directly into matching block
-                        _ = v
-                    rows.append(row)
-                offset += len(b)
-        else:
-            raise ValueError("target must be 'node' or 'element'")
-        return cls(target=target, rows=rows)
+        return cls(target=target, rows=list(EntityRows(mesh, target, time)))
 
     def query(
         self,

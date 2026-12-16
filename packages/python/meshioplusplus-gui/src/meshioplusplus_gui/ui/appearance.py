@@ -207,7 +207,7 @@ def style_window(window, theme: str = "dark"):
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
         QMenu, QListWidget, QTreeWidget, QLineEdit, QAbstractItemView, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{ background:{t["base"]}; }}
-        #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
+        #calculatorTableDock QTableView, #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
         #model_tree_dock QTreeWidget::item {{ padding:3px 0; }}
         #model_tree_dock QListWidget::item {{ padding:4px; }}
         #timeline QSlider::groove:horizontal, #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
