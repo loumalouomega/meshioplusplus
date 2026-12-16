@@ -1,0 +1,124 @@
+"""Laminate layup editor with ABD summary and ply failure indices."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDockWidget,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import layup_text
+
+# (key, label, default) in SI units
+MATERIAL = (
+    ("E1", "E1 (Pa)", 140e9),
+    ("E2", "E2 (Pa)", 10e9),
+    ("G12", "G12 (Pa)", 5e9),
+    ("nu12", "nu12", 0.3),
+)
+STRENGTH = (
+    ("Xt", "Xt (Pa)", 1500e6),
+    ("Xc", "Xc (Pa)", 1200e6),
+    ("Yt", "Yt (Pa)", 50e6),
+    ("Yc", "Yc (Pa)", 250e6),
+    ("S", "S (Pa)", 70e6),
+)
+
+
+class LayupDock(QDockWidget):
+    def __init__(self, window):
+        super().__init__("Laminate", window)
+        self.setObjectName("layupDock")
+        self.window = window
+        self.result = None
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        layout.addLayout(form)
+        self.fields = {}
+        for key, label, default in MATERIAL + STRENGTH:
+            box = QDoubleSpinBox()
+            box.setDecimals(4 if key == "nu12" else 0)
+            box.setRange(0.0, 1e15)
+            box.setValue(default)
+            box.setAccessibleName(label)
+            self.fields[key] = box
+            form.addRow(label, box)
+        layout.addWidget(QLabel("Plies, bottom to top: angle thickness"))
+        self.plies = QPlainTextEdit("0 0.000125\n90 0.000125\n45 0.000125")
+        self.plies.setMaximumHeight(80)
+        self.plies.setAccessibleName("Plies")
+        layout.addWidget(self.plies)
+        self.symmetric = QCheckBox("Mirror the plies about the mid-plane")
+        layout.addWidget(self.symmetric)
+        self.strain = QLineEdit("0.002 0 0")
+        self.strain.setAccessibleName("Mid-plane strain")
+        form2 = QFormLayout()
+        form2.addRow("Strain ex ey gxy", self.strain)
+        layout.addLayout(form2)
+        self.button = QPushButton("Analyse")
+        self.button.clicked.connect(self.analyse)
+        layout.addWidget(self.button)
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(("Ply", "Angle", "s1", "s2", "Tsai-Wu"))
+        self.table.setAccessibleName("Ply results")
+        layout.addWidget(self.table)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.status)
+
+    def analyse(self):
+        try:
+            strain = [float(x) for x in self.strain.text().replace(",", " ").split()]
+            if len(strain) != 3:
+                raise ValueError("three strain components are needed")
+            res = layup_text.analyse(
+                layup_text.parse_plies(self.plies.toPlainText()),
+                {k: self.fields[k].value() for k, *_ in MATERIAL},
+                {k: self.fields[k].value() for k, *_ in STRENGTH},
+                strain,
+                symmetric=self.symmetric.isChecked(),
+            )
+        except (ValueError, ZeroDivisionError) as exc:
+            self.result = None
+            self.status.setText(f"Cannot analyse: {exc}")
+            return None
+        self.result = res
+        self.table.setRowCount(res["ply_count"])
+        for i in range(res["ply_count"]):
+            s = res["stresses"][i]
+            for c, t in enumerate(
+                (
+                    str(i + 1),
+                    f"{res['angles'][i]:g}",
+                    f"{s[0]:.4g}",
+                    f"{s[1]:.4g}",
+                    f"{res['index'][i]:.4g}",
+                )
+            ):
+                self.table.setItem(i, c, QTableWidgetItem(t))
+        verdict = (
+            f"ply {', '.join(str(i + 1) for i in res['failed'])} fail(s)"
+            if res["failed"]
+            else "no ply fails"
+        )
+        self.status.setText(
+            f"{res['ply_count']} ply(ies), thickness {res['thickness']:.6g}, "
+            + ("symmetric" if res["symmetric"] else "unsymmetric (coupled)")
+            + f"; worst Tsai-Wu {res['index'][res['worst']]:.3g} in ply "
+            f"{res['worst'] + 1}; {verdict}"
+        )
+        return res

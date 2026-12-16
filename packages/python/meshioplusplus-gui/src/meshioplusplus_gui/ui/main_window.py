@@ -211,6 +211,7 @@ class MainWindow(QMainWindow):
         from .modal_dock import ModalDock
         from .capability_dock import CapabilityDock
         from .composition_dock import CompositionDock
+        from .layup_dock import LayupDock
         from .size_field_dock import SizeFieldDock
         from .streamline_dock import StreamlineDock
         from .study_dock import StudyDock
@@ -436,6 +437,10 @@ class MainWindow(QMainWindow):
         self.composition_dock = CompositionDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.composition_dock)
         self.composition_dock.hide()
+
+        self.layup_dock = LayupDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.layup_dock)
+        self.layup_dock.hide()
 
         self.topology_dock = TopologyDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
@@ -1035,6 +1040,7 @@ class MainWindow(QMainWindow):
             ("assembly", self.assembly_dock),
             ("blocking", self.blocking_dock),
             ("topology", self.topology_dock),
+            ("laminate", self.layup_dock),
             ("linked plots", self.composition_dock),
             ("case readiness", self.capability_dock),
             ("modal", self.modal_dock),

@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Laminate takes plies as `angle thickness` lines (bottom to top), one orthotropic ply material (`E1 E2 G12 nu12`) with its strengths (`Xt Xc Yt Yc S`, in the same units) and an applied mid-plane strain. The ABD matrix tells whether the stack is symmetric (no extension-bending coupling); each ply gets its material-axis stresses and a Tsai-Wu index, where 1 or more fails. Curvature is not applied and all plies share one material.
+
 Window → Linked plots builds panels from the active document's time histories (one panel per field, histories with a single step are ignored). The shared cursor range is the union of all curves' times, and Read at cursor interpolates every curve at that time and lists the values per panel. The panels are listed, not yet drawn side by side.
 
 Window → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
