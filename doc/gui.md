@@ -329,6 +329,8 @@ Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revi
 
 ### Remaining workflow building blocks
 
+Window → Surface preparation compares a wall thickness with the smallest span (under 10% suggests a shell), lists node pairs within the seam tolerance, and sews them by keeping the lowest index of each cluster. Point data follows the kept nodes, cell data the surviving cells, and cells with repeated nodes after merging are dropped. Seam search and sewing are limited to 5000 nodes.
+
 Window → Features edits a feature dependency list: add a feature with the features it reads, suppress or unsuppress the selected one (the status names the dependents that stop rebuilding), roll back to a feature so later ones are inactive, or delete a feature nothing reads. The list is not yet bound to geometry.
 
 Window → Sketch holds three text blocks: parameters (`name = expression`, resolved in dependency order, cycles rejected), points (`x y` per line) and constraints (`distance i j value`, `horizontal i j`, `vertical i j`, `perpendicular a b c d`, `fix i`). Solve moves the points, reports the remaining degrees of freedom and names conflicting constraint lines; unsolved points are replaced by the solution so the next edit starts from it. Create outline document writes the closed polyline on a plane through the origin with the given normal.

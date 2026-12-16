@@ -2449,6 +2449,61 @@ class Session:
         doc = self._require(document)
         return review_quality(doc.mesh, profile=profile, **kwargs)
 
+    # -- surface idealisation: seams and sewing (roadmap 21.8) ---------------------
+    SEAM_LIMIT = 5000
+
+    def find_seams(self, tolerance: float, document: Optional[str] = None) -> list:
+        """Node pairs closer than ``tolerance`` yet not coincident."""
+        from .idealisation import gaps
+
+        pts = np.asarray(self._require(document).mesh.points, float)
+        if len(pts) > self.SEAM_LIMIT:
+            raise ValueError(
+                f"seam search is limited to {self.SEAM_LIMIT} nodes ({len(pts)} here)"
+            )
+        return gaps(pts, tolerance)
+
+    def sew_document(self, tolerance: float, document: Optional[str] = None) -> dict:
+        """Merge nodes within ``tolerance``; drop cells that collapse.
+
+        Point data follows the surviving nodes and cell data the surviving
+        cells. The edit is undoable."""
+        import copy
+
+        from .idealisation import sew
+
+        doc = self._require(document)
+        mesh = doc.mesh
+        pts = np.asarray(mesh.points, float)
+        if len(pts) > self.SEAM_LIMIT:
+            raise ValueError(
+                f"sewing is limited to {self.SEAM_LIMIT} nodes ({len(pts)} here)"
+            )
+        rep = sew(pts, tolerance)
+        keep = np.flatnonzero(rep == np.arange(len(pts)))
+        new_index = np.full(len(pts), -1, int)
+        new_index[keep] = np.arange(len(keep))
+        merged = len(pts) - len(keep)
+        out = copy.deepcopy(mesh)
+        out.points = pts[keep]
+        for name, arr in list(mesh.point_data.items()):
+            out.point_data[name] = np.asarray(arr)[keep]
+        dropped, blocks = 0, []
+        for b, block in enumerate(mesh.cells):
+            data = new_index[rep[np.asarray(block.data)]]
+            ok = np.array([len(set(r)) == len(r) for r in data.tolist()], bool)
+            dropped += int((~ok).sum())
+            blocks.append((block.type, data[ok]))
+            for name, arrays in mesh.cell_data.items():
+                out.cell_data[name][b] = np.asarray(arrays[b])[ok]
+        out.cells = [
+            type(c)(t, d, getattr(c, "tags", None))
+            for c, (t, d) in zip(out.cells, blocks)
+        ]
+        if merged:
+            self._replace(doc, out, label="sew nodes")
+        return dict(merged=merged, dropped_cells=dropped, nodes=len(keep))
+
     # -- section drawings (roadmap 21.11) -----------------------------------------
     def section_view(self, origin, normal, document: Optional[str] = None):
         """Segments (``(n, 2, 2)``, in-plane coordinates) where a plane cuts the

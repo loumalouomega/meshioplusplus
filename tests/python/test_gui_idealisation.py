@@ -1,0 +1,83 @@
+"""Seam search and sewing for surface preparation."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+
+def _seamed():
+    """Two triangles whose shared edge is duplicated 1e-7 apart."""
+    pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 0, 1e-7], [0, 1, 1e-7], [1, 1, 0.0]]
+    )
+    m = mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [3, 5, 4]]))])
+    m.point_data["id"] = np.arange(6.0)
+    return m
+
+
+def test_find_and_sew():
+    s = Session()
+    s.add(_seamed(), "m")
+    assert len(s.find_seams(1e-9)) == 0
+    assert [(a, b) for a, b, _ in s.find_seams(1e-6)] == [(1, 3), (2, 4)]
+    rep = s.sew_document(1e-6)
+    assert rep == dict(merged=2, dropped_cells=0, nodes=4)
+    mesh = s.documents["m"].mesh
+    assert len(mesh.points) == 4 and len(mesh.point_data["id"]) == 4
+    assert np.asarray(mesh.cells[0].data).max() == 3
+    s.undo()
+    assert len(s.documents["m"].mesh.points) == 6
+    assert s.sew_document(1e-12)["merged"] == 0
+
+
+def test_collapsed_cells_are_dropped():
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1e-8, 0], [0, 1, 0.0]])
+    m = mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [0, 1, 3]]))])
+    m.cell_data["c"] = [np.array([1.0, 2.0])]
+    s = Session()
+    s.add(m, "m")
+    rep = s.sew_document(1e-6)
+    assert rep["merged"] == 1 and rep["dropped_cells"] == 1
+    mesh = s.documents["m"].mesh
+    assert np.asarray(mesh.cells[0].data).shape == (1, 3)
+    assert list(mesh.cell_data["c"][0]) == [2.0]
+    pts = np.array([[0, 0, 0], [1e-9, 0, 0], [0, 1, 0], [1, 1, 0.0]])
+    m = mio.Mesh(pts, [("triangle", np.array([[0, 1, 2], [1, 2, 3]]))])
+    m.cell_data["c"] = [np.array([1.0, 2.0])]
+    s.add(m, "n")
+    rep = s.sew_document(1e-6, document="n")
+    assert rep["dropped_cells"] == 1
+    m2 = mio.Mesh(
+        np.array([[0, 0, 0], [1e-9, 0, 0], [1, 0, 0]]),
+        [("triangle", np.array([[0, 1, 2]]))],
+    )
+    s.add(m2, "o")
+    assert s.sew_document(1e-6, document="o") == dict(
+        merged=1, dropped_cells=1, nodes=2
+    )
+
+
+def test_dock(qtbot):
+    from meshioplusplus_gui.ui.idealisation_dock import IdealisationDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = IdealisationDock(win)
+    assert dock.find() is None and "Cannot search" in dock.status.text()
+    assert dock.sew() is None and "Cannot sew" in dock.status.text()
+    assert dock.check_thin() is True and "shell candidate" in dock.status.text()
+    dock.thickness.setValue(30.0)
+    assert dock.check_thin() is False
+    win.session.add(_seamed(), "m")
+    assert len(dock.find()) == 2 and dock.table.rowCount() == 2
+    assert dock.sew()["merged"] == 2 and "Merged 2" in dock.status.text()

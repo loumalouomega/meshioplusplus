@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop surface preparation](doc/gui.md#remaining-workflow-building-blocks).** Window → Surface preparation tests whether a wall is thin enough for a shell, lists node pairs closer than a tolerance but not coincident and sews them (`session.find_seams`, `session.sew_document`); cells that collapse are dropped and the edit is undoable.
 - **[Desktop feature tree](doc/gui.md#remaining-workflow-building-blocks).** Window → Features lists features and their dependencies, shows each as active, suppressed, blocked by a suppressed feature or rolled back, names what a suppression also disables and refuses to delete a feature others read.
 - **[Desktop sketch editor](doc/gui.md#remaining-workflow-building-blocks).** Window → Sketch takes named parameters (`h = w / 2`), points and constraints (distance, horizontal, vertical, perpendicular, fix) as text, solves them with degree-of-freedom and conflict reports and creates a line-outline document on a chosen plane.
 - **[Desktop section drawing](doc/gui.md#remaining-workflow-building-blocks).** Window → Section drawing cuts the active surface with a plane (origin and normal), lists the section segments and exports them with a title block as an SVG that is identical on every run (`session.section_view`).
