@@ -121,3 +121,29 @@ def sampling_report(times, tolerance=1e-6):
         fft_ready=uniform,
         nyquist=0.5 / median,
     )
+
+
+def synchronise(reference, observations, window=None):
+    """Clock offsets that align several observations to ``reference``.
+
+    ``reference`` and every entry of ``observations`` are ``(times, values)``
+    pairs. Each is resampled to the reference's smallest step and its lag is
+    estimated inside ``window`` (``(start, end)`` in reference time, default
+    the whole record). Returns one dict per observation with ``offset`` (add
+    it to the observation's times to align it), ``shifted_times`` and the
+    unchanged original ``times``, so the approved transform stays separate
+    from the original clock."""
+    rt = np.asarray(reference[0], float)
+    step = float(np.min(np.diff(rt)))
+    lo, hi = (rt[0], rt[-1]) if window is None else window
+    if hi <= lo:
+        raise ValueError("window end must be after its start")
+    grid = np.arange(lo, hi + step * 0.5, step)
+    ref = np.interp(grid, rt, reference[1])
+    out = []
+    for times, values in observations:
+        t = np.asarray(times, float)
+        obs = np.interp(grid, t, values)
+        offset = -lag(ref, obs, step)
+        out.append(dict(offset=offset, times=t, shifted_times=t + offset))
+    return out

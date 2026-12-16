@@ -27,3 +27,16 @@ def test_band_and_sampling_report():
     assert not rep["fft_ready"] and rep["gaps"] == [3]
     with pytest.raises(ValueError):
         sa.sampling_report([0, 1, 1])
+
+
+def test_synchronise_several_observations():
+    t = np.arange(0, 10, 0.1)
+    f = lambda x: np.exp(-((x - 5) ** 2))  # noqa: E731
+    res = sa.synchronise(
+        (t, f(t)), [(t, f(t - 0.5)), (t + 0.3, f(t))], window=(0.0, 9.0)
+    )
+    assert res[0]["offset"] == pytest.approx(-0.5, abs=0.11)
+    assert res[1]["offset"] == pytest.approx(-0.3, abs=0.11)
+    assert np.allclose(res[0]["times"], t)
+    with pytest.raises(ValueError):
+        sa.synchronise((t, f(t)), [], window=(2, 1))
