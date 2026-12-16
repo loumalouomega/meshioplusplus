@@ -510,3 +510,77 @@ def test_recovery_dock_explains_migration(tmp_path):
     man.write_text(json.dumps(dict(documents=[])))
     dock.compare()
     assert "upgrades schema 0" in dock.report.toPlainText()
+
+
+def test_session_branches_fork_switch_and_report_divergence():
+    import copy
+
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    s = Session()
+    s.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "part")
+    base = s.documents["part"].mesh
+    s.commit_checkpoint()  # main-2
+    s.fork_branch("thick")
+
+    def move(dx):
+        m = copy.deepcopy(s.documents["part"].mesh)
+        m.points = m.points + dx
+        s._replace(s.documents["part"], m, label="move")
+
+    move(1.0)
+    s.commit_checkpoint()  # thick-1
+    assert s.switch_branch("main") == dict(branch="main", changed=["part"], missing=[])
+    assert np.allclose(s.documents["part"].mesh.points, base.points)
+    rep = {r[0]: r for r in s.branch_report()}
+    assert rep["thick"][3] == "main-2" and rep["thick"][4] == ["thick-1"]
+    assert rep["main"][4] == []
+    assert s.switch_branch("thick")["changed"] == ["part"]
+    assert np.allclose(s.documents["part"].mesh.points, base.points + 1.0)
+    s.undo()
+    assert np.allclose(s.documents["part"].mesh.points, base.points)
+    with pytest.raises(ValueError):
+        s.fork_branch("main")
+    with pytest.raises(KeyError):
+        s.switch_branch("nope")
+    del s.documents["part"]
+    assert s.switch_branch("main")["missing"] == ["part"]
+
+
+def test_recovery_dock_forks_switches_and_lists_branches():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import meshioplusplus as mio
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.project_recovery_dock import ProjectRecoveryDock
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    QApplication.instance() or QApplication([])
+
+    class Host(QMainWindow):
+        session = Session()
+
+        def _refresh_panel(self):
+            pass
+
+    host = Host()
+    pts = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0.0]])
+    host.session.add(mio.Mesh(pts, [("triangle", np.array([[0, 1, 2]]))]), "part")
+    dock = ProjectRecoveryDock(host)
+    assert dock.checkpoint() == "main-2"
+    dock.branch_name.setText("alt")
+    assert dock.fork() == "alt"
+    dock.fork()
+    assert "Cannot fork" in dock.report.toPlainText()
+    host.session.commit_checkpoint()
+    dock.branch_name.setText("main")
+    assert dock.switch()["branch"] == "main"
+    rows = dock.show_branches()
+    assert (
+        len(rows) == 2 and "parted from main after main-2" in dock.report.toPlainText()
+    )
+    dock.branch_name.setText("zzz")
+    assert dock.switch() is None and "no such branch" in dock.report.toPlainText()

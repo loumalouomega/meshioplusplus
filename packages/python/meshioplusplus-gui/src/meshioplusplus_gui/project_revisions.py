@@ -60,6 +60,17 @@ class Revisions:
             rid = self.nodes[rid]["parent"]
         return out
 
+    def divergence(self, a, b):
+        """Where two branches part: ``(common ancestor id, ids only on a,
+        ids only on b)``, newest first. The ancestor is ``None`` when the
+        branches share no revision."""
+        ha, hb = self.history(a), self.history(b)
+        shared = [r for r in ha if r in set(hb)]
+        base = shared[0] if shared else None
+        only_a = [r for r in ha if r not in set(hb)]
+        only_b = [r for r in hb if r not in set(ha)]
+        return base, only_a, only_b
+
     def diff(self, a, b):
         """Keys changed between two branch heads: added, removed, changed."""
         sa = self.nodes[self.heads[a]]["state"]

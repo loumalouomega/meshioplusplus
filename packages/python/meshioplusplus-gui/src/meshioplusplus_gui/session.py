@@ -1881,6 +1881,69 @@ class Session:
         rep["field"], rep["cell"] = field, int(cell)
         return rep
 
+    # -- 21.4.2 named branches of checkpoints -----------------------------------
+    def _branches(self):
+        from .project_revisions import Revisions
+
+        if getattr(self, "_revisions", None) is None:
+            self._revisions = Revisions(self._branch_state())
+            self._branch_meshes = {}
+            self._store_branch_meshes()
+        return self._revisions
+
+    def _branch_state(self) -> dict:
+        from .workflow import mesh_digest
+
+        return {n: mesh_digest(d.mesh) for n, d in sorted(self.documents.items())}
+
+    def _store_branch_meshes(self) -> None:
+        # Meshes are replaced, never edited in place, so a checkpoint shares
+        # them with the live documents instead of copying.
+        from .workflow import mesh_digest
+
+        for d in self.documents.values():
+            self._branch_meshes.setdefault(mesh_digest(d.mesh), d.mesh)
+
+    def commit_checkpoint(self) -> str:
+        """Record the documents as they are on the current branch."""
+        rev = self._branches()
+        self._store_branch_meshes()
+        return rev.commit(self._branch_state())
+
+    def fork_branch(self, name: str) -> str:
+        """Start a branch from the current head; edits made afterwards can
+        be checkpointed on it while the other branch is kept as it was."""
+        return self._branches().branch(name.strip())
+
+    def switch_branch(self, name: str) -> dict:
+        """Bring the documents to the head of branch ``name`` as undoable
+        edits. Documents the branch has but this session lacks are reported
+        in ``missing``, never recreated."""
+        rev = self._branches()
+        self._store_branch_meshes()
+        state = rev.switch(name)
+        changed, missing = [], []
+        for doc_name, digest in state.items():
+            doc = self.documents.get(doc_name)
+            mesh = self._branch_meshes.get(digest)
+            if doc is None or mesh is None:
+                missing.append(doc_name)
+            elif self._branch_state().get(doc_name) != digest:
+                self._replace(doc, mesh, label=f"switch to branch {name}")
+                changed.append(doc_name)
+        return dict(branch=name, changed=changed, missing=missing)
+
+    def branch_report(self) -> list:
+        """One row per branch: ``(branch, head, ancestry, base against the
+        first branch, commits since that base)``."""
+        rev = self._branches()
+        names = list(rev.heads)
+        rows = []
+        for n in names:
+            base, only, _ = rev.divergence(n, names[0])
+            rows.append((n, rev.heads[n], rev.history(n), base, only))
+        return rows
+
     def compare_recovery(self, path: str) -> dict:
         """What an autosave would change against the last complete save of
         the project at ``path`` (no mesh is loaded); see

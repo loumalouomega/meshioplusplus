@@ -61,6 +61,21 @@ class ProjectRecoveryDock(QDockWidget):
         self.open_auto = QPushButton("Open the autosave")
         self.open_auto.clicked.connect(lambda: self.open(True))
         row.addWidget(self.open_auto)
+        self.branch_name = QLineEdit()
+        self.branch_name.setPlaceholderText("Branch name")
+        self.branch_name.setAccessibleName("Branch name")
+        layout.addWidget(self.branch_name)
+        brow = QHBoxLayout()
+        layout.addLayout(brow)
+        for text, slot in (
+            ("Checkpoint", self.checkpoint),
+            ("Fork a branch", self.fork),
+            ("Switch to the branch", self.switch),
+            ("Show the branches", self.show_branches),
+        ):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            brow.addWidget(button)
         thumbs = QHBoxLayout()
         layout.addLayout(thumbs)
         self.saved_thumb = QLabel("")
@@ -144,3 +159,44 @@ class ProjectRecoveryDock(QDockWidget):
             + (f"; missing files: {', '.join(map(str, missing))}" if missing else ".")
         )
         return info
+
+    def checkpoint(self):
+        rid = self.window.session.commit_checkpoint()
+        self.report.setPlainText(f"Checkpoint {rid}")
+        return rid
+
+    def fork(self):
+        try:
+            name = self.window.session.fork_branch(self.branch_name.text())
+        except ValueError as exc:
+            self.report.setPlainText(f"Cannot fork: {exc}")
+            return None
+        self.report.setPlainText(f"On branch {name}")
+        return name
+
+    def switch(self):
+        try:
+            rep = self.window.session.switch_branch(self.branch_name.text().strip())
+        except KeyError:
+            self.report.setPlainText("There is no such branch")
+            return None
+        self.window._refresh_panel()
+        self.report.setPlainText(
+            f"Switched to {rep['branch']}; changed: {', '.join(rep['changed']) or 'none'}"
+            + (f"; missing here: {', '.join(rep['missing'])}" if rep["missing"] else "")
+        )
+        return rep
+
+    def show_branches(self):
+        rows = self.window.session.branch_report()
+        lines = []
+        for name, head, history, base, only in rows:
+            line = f"{name}: head {head}, ancestry {' <- '.join(history)}"
+            if name != rows[0][0]:
+                line += (
+                    f"; parted from {rows[0][0]} after {base}, "
+                    f"first own commit {only[-1] if only else 'none yet'}"
+                )
+            lines.append(line)
+        self.report.setPlainText("\n".join(lines))
+        return rows

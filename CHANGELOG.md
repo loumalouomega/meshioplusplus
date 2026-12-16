@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: Window → Project recovery checkpoints the open documents, forks named branches from the head, switches between them (undoable, meshes shared) and lists each branch's ancestry and where it first parted from the first one.
 - GUI: Window → Project recovery previews a manifest migration without touching the file, warns that a newer project must not be overwritten and proposes a numbered recovered-copy name (`project_revisions.preview_migration`, `recovered_copy_path`).
 - GUI: The missing-file dialog can search a folder for files with the expected checksum and applies only exact matches (same-name files with other content are listed, not applied); `project_revisions.directory_substitution` previews a directory move.
 - GUI: Saving a project or autosave from the window keeps a thumbnail of the view beside the manifest, and Window → Project recovery shows the thumbnails of the last save and the autosave.
