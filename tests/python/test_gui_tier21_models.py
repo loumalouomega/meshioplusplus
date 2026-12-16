@@ -155,3 +155,48 @@ def test_revisions():
     assert rv.missing_dependencies({"files": ["x.step", "y.msh"]}, ["x.step"]) == [
         "y.msh"
     ]
+
+
+def test_compare_recovery_lists_what_an_autosave_would_change(tmp_path):
+    import json
+
+    from meshioplusplus_gui.project import AUTOSAVE_SUFFIX
+    from meshioplusplus_gui.session import Session
+
+    path = tmp_path / "study.mioproj.json"
+    path.write_text(
+        json.dumps(
+            dict(
+                saved_at="2026-01-01T10:00:00Z",
+                documents=[
+                    dict(name="a", sha256="1"),
+                    dict(name="b", sha256="2"),
+                    dict(name="c", sha256="3"),
+                ],
+            )
+        )
+    )
+    s = Session()
+    none = s.compare_recovery(str(path))
+    assert none["has_autosave"] is False and none["added"] == [] and not none["newer"]
+    (tmp_path / ("study.mioproj" + AUTOSAVE_SUFFIX)).write_text(
+        json.dumps(
+            dict(
+                saved_at="2026-01-01T11:30:00Z",
+                documents=[
+                    dict(name="a", sha256="1"),
+                    dict(name="b", sha256="9"),
+                    dict(name="d", sha256="4"),
+                ],
+            )
+        )
+    )
+    res = s.compare_recovery(str(path))
+    assert res["newer"] and res["autosave_at"] == "2026-01-01T11:30:00Z"
+    assert res["added"] == ["d"] and res["removed"] == ["c"]
+    assert res["changed"] == ["b"] and res["unchanged"] == ["a"]
+    path.write_text("{")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        s.compare_recovery(str(path))
+    with pytest.raises(FileNotFoundError):
+        s.compare_recovery(str(tmp_path / "missing.mioproj.json"))

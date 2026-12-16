@@ -76,3 +76,53 @@ def missing_dependencies(state, available_files):
     working model."""
     have = set(available_files)
     return sorted(f for f in state.get("files", []) if f not in have)
+
+
+def compare_recovery(manifest_path):
+    """Compare the last complete save of a project with its autosave.
+
+    Reads ``<name>.mioproj.json`` and the ``<name>.mioproj.autosave.json``
+    beside it, without loading any mesh. Returns ``has_autosave``, the two
+    ``saved_at`` stamps, whether the autosave is ``newer``, and the documents
+    ``added`` to, ``removed`` from and ``changed`` in the autosave (by name
+    and checksum) as well as the ``unchanged`` ones. Without an autosave the
+    lists are empty. Raises ``FileNotFoundError`` for a missing save and
+    ``ValueError`` for a manifest or autosave that is not valid JSON."""
+    from pathlib import Path
+
+    from .project import AUTOSAVE_SUFFIX
+
+    path = Path(manifest_path)
+    auto = path.with_name(path.stem + AUTOSAVE_SUFFIX)
+
+    def load(p):
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"{p.name} is not valid JSON: {exc}") from None
+
+    saved = load(path)
+    out = dict(
+        has_autosave=auto.is_file(),
+        saved_at=saved.get("saved_at"),
+        autosave_at=None,
+        newer=False,
+        added=[],
+        removed=[],
+        changed=[],
+        unchanged=[],
+    )
+    if not out["has_autosave"]:
+        return out
+    recovered = load(auto)
+    out["autosave_at"] = recovered.get("saved_at")
+    out["newer"] = bool(
+        out["autosave_at"] and out["autosave_at"] > (out["saved_at"] or "")
+    )
+    old = {d["name"]: d.get("sha256") for d in saved.get("documents", [])}
+    new = {d["name"]: d.get("sha256") for d in recovered.get("documents", [])}
+    out["added"] = sorted(set(new) - set(old))
+    out["removed"] = sorted(set(old) - set(new))
+    for name in sorted(set(old) & set(new)):
+        (out["unchanged"] if old[name] == new[name] else out["changed"]).append(name)
+    return out

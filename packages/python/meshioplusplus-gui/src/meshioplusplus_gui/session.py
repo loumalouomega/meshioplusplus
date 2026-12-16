@@ -1769,6 +1769,14 @@ class Session:
         record_recent_project(path, title=inspection.title)
         return inspection
 
+    def compare_recovery(self, path: str) -> dict:
+        """What an autosave would change against the last complete save of
+        the project at ``path`` (no mesh is loaded); see
+        :func:`project_revisions.compare_recovery`."""
+        from .project_revisions import compare_recovery
+
+        return compare_recovery(path)
+
     def inspect_project(self, path: str):
         """Read-only inspection of a project manifest and its asset checksums."""
         from .project import inspect_project
