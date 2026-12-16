@@ -378,3 +378,39 @@ def test_tubes_coloured_by_speed(qtbot):
     with pytest.raises(ValueError):
         win.scene.show_tubes(pts, [[0, 1]], 0.1, [1, 2])
     assert win.scene.show_tubes(None) == 0 and not win.scene._tube_actors
+
+
+def test_grid_seeds_and_clipping(qtbot):
+    from meshioplusplus_gui.streamlines import clip_seeds, seeds_in_grid
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    grid = seeds_in_grid([0, 0, 0], [1, 2, 3], 3)
+    assert grid.shape == (27, 3) and grid[0].tolist() == [0, 0, 0]
+    assert grid[-1].tolist() == [1, 2, 3]
+    assert seeds_in_grid([0, 0, 1], [1, 1, 1], 2).shape == (4, 3)
+    with pytest.raises(ValueError):
+        seeds_in_grid([0, 0, 0], [1, 1, 1], 0)
+    pts = np.array([[x, y, 0.0] for x in range(5) for y in range(3)])
+    seeds = np.array([[1, 1, 0], [1, 1, 5], [20, 20, 0], [1.2, 1.1, 0.1]])
+    kept, mask = clip_seeds(seeds, pts)
+    assert mask.tolist() == [True, False, False, True] and len(kept) == 2
+    assert len(clip_seeds(seeds, pts, within=100.0)[0]) == 4
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow(), "flow")
+    dock = StreamlineDock(win)
+    dock.start.setText("-5 -5 0")
+    dock.end.setText("5 5 0")
+    dock.shape.setCurrentText("grid")
+    dock.count.setValue(5)
+    assert len(dock.seed_points()) == 25
+    dock.clip.setChecked(True)
+    clipped = dock.seed_points()
+    assert 0 < len(clipped) < 25
+    dock.start.setText("50 50 0")
+    dock.end.setText("60 60 0")
+    with pytest.raises(ValueError):
+        dock.seed_points()
+    assert dock.trace() is None and "clipped away" in dock.status.text()

@@ -248,3 +248,34 @@ def exit_patches(ends, patches, within=None):
             name = "none"
         out.append((name, best))
     return out
+
+
+def seeds_in_grid(a, b, n):
+    """An ``n`` per side lattice of seeds filling the box with opposite
+    corners ``a`` and ``b`` (a degenerate side gives a flat patch)."""
+    n = int(n)
+    if n < 1:
+        raise ValueError("at least one seed per side")
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    axes = [np.linspace(a[k], b[k], n) if a[k] != b[k] else [a[k]] for k in range(3)]
+    return np.array(np.meshgrid(*axes, indexing="ij")).reshape(3, -1).T
+
+
+def clip_seeds(seeds, points, within=None):
+    """Keep the seeds that lie within ``within`` of a mesh node.
+
+    By default ``within`` is the typical node spacing (the bounding-box
+    diagonal over the cube root of the node count), which drops seeds in
+    the empty space around the model. Returns the kept seeds and a boolean
+    mask over the input."""
+    seeds = np.asarray(seeds, float).reshape(-1, 3)
+    pts = np.asarray(points, float)
+    pts3 = np.zeros((len(pts), 3))
+    pts3[:, : pts.shape[1]] = pts
+    if within is None:
+        span = np.linalg.norm(pts3.max(axis=0) - pts3.min(axis=0))
+        within = span / max(len(pts3), 1) ** (1 / 3)
+    keep = np.array(
+        [np.linalg.norm(pts3 - x, axis=1).min() <= within for x in seeds], bool
+    )
+    return seeds[keep], keep

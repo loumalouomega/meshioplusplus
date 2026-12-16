@@ -22,9 +22,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..streamlines import (
+    clip_seeds,
     exit_patches,
     group_trajectories,
     patch_centres,
+    seeds_in_grid,
     seeds_on_line,
     seeds_on_patch,
     seeds_on_ring,
@@ -99,9 +101,11 @@ class StreamlineDock(QDockWidget):
         self.pathline_button = QPushButton("Trace pathlines (transient series)")
         self.pathline_button.clicked.connect(self.trace_pathlines)
         self.shape = QComboBox()
-        self.shape.addItems(("line", "ring", "patch"))
+        self.shape.addItems(("line", "ring", "patch", "grid"))
         self.shape.setAccessibleName("Seed shape")
         form.addRow("Seed shape", self.shape)
+        self.clip = QCheckBox("Keep only seeds near the mesh")
+        form.addRow("", self.clip)
         self.ring_radius = QDoubleSpinBox()
         self.ring_radius.setRange(1e-9, 1e9)
         self.ring_radius.setDecimals(6)
@@ -277,8 +281,18 @@ class StreamlineDock(QDockWidget):
         if shape == "ring":
             return seeds_on_ring(a, np.subtract(b, a), self.ring_radius.value(), n)
         if shape == "patch":
-            return seeds_on_patch(a, b, n)
-        return seeds_on_line(a, b, n)
+            pts = seeds_on_patch(a, b, n)
+        elif shape == "grid":
+            pts = seeds_in_grid(a, b, n)
+        else:
+            return seeds_on_line(a, b, n)
+        if self.clip.isChecked():
+            doc = self.window.session.document()
+            if doc is not None:
+                pts, _ = clip_seeds(pts, doc.mesh.points)
+            if not len(pts):
+                raise ValueError("every seed was clipped away from the mesh")
+        return pts
 
     def use_picked(self, edit):
         """Put the last click's world position into a seed field."""
