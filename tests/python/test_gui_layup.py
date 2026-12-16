@@ -102,3 +102,25 @@ def test_session_and_dock_assign(qtbot):
     assert "fibre_direction" not in win.session.documents["p"].mesh.cell_data
     dock.reference.setText("1 0")
     assert dock.orient() is None
+
+
+def test_fibre_arrows_in_the_scene(qtbot):
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.layup_dock import LayupDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.scene = Scene(win.session)
+    dock = LayupDock(win)
+    win.session.add(_plate(), "p")
+    assert dock.orient()["cells"] == 2
+    assert "Showing 2 arrow(s)" in dock.status.text()
+    assert len(win.scene._vector_actors) == 1
+    dock.hide_directions()
+    assert win.scene._vector_actors == []
+    with pytest.raises(ValueError, match="no cell data"):
+        win.scene.show_cell_vectors("missing")
+    assert win.scene.show_cell_vectors("fibre_direction") == 2

@@ -87,6 +87,9 @@ class LayupDock(QDockWidget):
         self.table.setHorizontalHeaderLabels(("Ply", "Angle", "s1", "s2", "Tsai-Wu"))
         self.table.setAccessibleName("Ply results")
         layout.addWidget(self.table)
+        self.hide_button = QPushButton("Hide fibre arrows")
+        self.hide_button.clicked.connect(self.hide_directions)
+        layout.addWidget(self.hide_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -135,6 +138,18 @@ class LayupDock(QDockWidget):
         )
         return res
 
+    def _show_directions(self, hide=False):
+        scene = getattr(self.window, "scene", None)
+        if scene is None:
+            return 0
+        try:
+            return scene.show_cell_vectors(None if hide else "fibre_direction")
+        except ValueError:
+            return 0
+
+    def hide_directions(self):
+        self._show_directions(hide=True)
+
     def orient(self):
         try:
             ref = [float(x) for x in self.reference.text().replace(",", " ").split()]
@@ -147,7 +162,9 @@ class LayupDock(QDockWidget):
             if rep["fallback"]
             else ""
         )
+        shown = self._show_directions()
         self.status.setText(
-            f"Fibre directions stored for {rep['cells']} cell(s) as 'fibre_direction'{note}"
+            (f"Showing {shown} arrow(s). " if shown else "")
+            + f"Fibre directions stored for {rep['cells']} cell(s) as 'fibre_direction'{note}"
         )
         return rep

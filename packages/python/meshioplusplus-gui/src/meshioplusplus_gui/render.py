@@ -372,6 +372,7 @@ class Scene:
         self.renderer.AddActor(self._hover_actor)
         self._grid_actor: Optional[vtkActor] = None
         self._bc_actors: list[vtkActor] = []
+        self._vector_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
         #: Colour ranges shared between panes (split view's *Link range*):
@@ -1355,6 +1356,68 @@ class Scene:
             self.renderer.AddActor(actor)
             self._bc_actors.append(actor)
         return len(self._bc_actors)
+
+    def show_cell_vectors(self, name=None, document=None, limit=2000) -> int:
+        """Draw the cell data ``name`` (one 3-vector per cell) as arrows at
+        the cell centroids; ``name=None`` removes them. Returns the number of
+        arrows drawn (at most ``limit``, evenly spread; zero vectors are
+        skipped)."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkFloatArray, vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkPolyData
+        from vtkmodules.vtkFiltersCore import vtkGlyph3D
+        from vtkmodules.vtkFiltersSources import vtkArrowSource
+
+        for actor in self._vector_actors:
+            self.renderer.RemoveActor(actor)
+        self._vector_actors.clear()
+        if name is None:
+            return 0
+        doc = self.session.document(document)
+        if doc is None or name not in doc.mesh.cell_data:
+            raise ValueError(f"no cell data {name!r}")
+        pts = np.asarray(doc.mesh.points, float)
+        centres, vecs = [], []
+        for block, values in zip(doc.mesh.cells, doc.mesh.cell_data[name]):
+            v = np.asarray(values, float)
+            if v.ndim != 2 or v.shape[1] != 3:
+                raise ValueError(f"{name!r} is not a vector field")
+            data = np.asarray(block.data)
+            keep = np.linalg.norm(v, axis=1) > 0
+            centres.append(pts[data[keep]].mean(axis=1))
+            vecs.append(v[keep] / np.linalg.norm(v[keep], axis=1)[:, None])
+        centres = np.vstack(centres) if centres else np.zeros((0, 3))
+        vecs = np.vstack(vecs) if vecs else np.zeros((0, 3))
+        if len(centres) > limit:
+            pick = np.linspace(0, len(centres) - 1, limit).astype(int)
+            centres, vecs = centres[pick], vecs[pick]
+        if not len(centres):
+            return 0
+        diag = float(np.linalg.norm(pts.max(0) - pts.min(0))) or 1.0
+        vtk_pts, vtk_vecs = vtkPoints(), vtkFloatArray()
+        vtk_vecs.SetNumberOfComponents(3)
+        for c, v in zip(centres, vecs):
+            vtk_pts.InsertNextPoint(*map(float, c))
+            vtk_vecs.InsertNextTuple3(*map(float, v))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.GetPointData().SetVectors(vtk_vecs)
+        glyph = vtkGlyph3D()
+        arrow = vtkArrowSource()
+        glyph.SetSourceConnection(arrow.GetOutputPort())
+        glyph.SetInputData(poly)
+        glyph.SetVectorModeToUseVector()
+        glyph.SetScaleFactor(diag * 0.04)
+        glyph.Update()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(glyph.GetOutputPort())
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(0.95, 0.75, 0.1)
+        self.renderer.AddActor(actor)
+        self._vector_actors.append(actor)
+        return len(centres)
 
     def set_bc_glyphs_visible(self, visible: bool) -> None:
         self._bc_glyphs_visible = bool(visible)
