@@ -170,6 +170,52 @@ def test_window_and_brush_gestures_on_the_main_window(qtbot, tmp_path, monkeypat
     assert w.session.working_selection() == [4]
 
 
+def test_dragging_a_window_previews_what_it_would_pick(qtbot, tmp_path, monkeypatch):
+    pytest.importorskip("vtkmodules")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    qtbot.addWidget(w)
+    xs = np.arange(6.0)
+    pts = np.array([[x, y, 0.0] for y in (0.0, 1.0) for x in xs])
+    quads = [[i, i + 1, 6 + i + 1, 6 + i] for i in range(5)]
+    w.session.add(mio.Mesh(pts, [("quad", np.array(quads))]), "strip")
+    w.vtk_widget.GetRenderWindow().SetSize(600, 300)
+    cam = w.scene.renderer.GetActiveCamera()
+    cam.SetPosition(2.5, 0.5, 10)
+    cam.SetFocalPoint(2.5, 0.5, 0)
+    cam.SetViewUp(0, 1, 0)
+    cam.ParallelProjectionOn()
+    cam.SetParallelScale(1.5)
+    pos = w.scene.cell_screen_positions()
+    mid = int((pos[1, 0] + pos[2, 0]) / 2)
+    w.session.select_cells([4])
+    w.set_pick_mode("window")
+    w.vtk_widget.SetEventInformation(0, 0)
+    w._on_left_press(None, None)
+    w.PREVIEW_INTERVAL = 0.0
+    w.vtk_widget.SetEventInformation(mid, 300)
+    w._on_mouse_move(None, None)  # dragging: only a preview
+    assert "Would pick 2 cell" in w.statusBar().currentMessage()
+    assert w.session.working_selection() == [4]  # nothing committed yet
+    w.vtk_widget.SetEventInformation(1, 1)  # a box too small to pick
+    assert w.preview_window((0, 0), (1, 1)) == 0
+    w.PREVIEW_INTERVAL = 10.0  # throttled: a second move is skipped
+    w._last_preview = __import__("time").monotonic()
+    w.vtk_widget.SetEventInformation(int(pos[4, 0]), 300)
+    w._on_mouse_move(None, None)
+    assert "Would pick 2 cell" in w.statusBar().currentMessage()
+    w.vtk_widget.SetEventInformation(mid, 300)
+    w._on_left_release(None, None)
+    assert w.session.working_selection() == [0, 1]
+    # abandoning a half-dragged box by changing mode drops the gesture
+    w.vtk_widget.SetEventInformation(0, 0)
+    w._on_left_press(None, None)
+    w.set_pick_mode("off")
+    assert w._window_start is None
+
+
 def test_pick_filters_by_cell_type(qtbot):
     from meshioplusplus_gui import selection_ops as ops
 

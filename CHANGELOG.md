@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: dragging a window pick previews the cells the box would select, counted in the status bar and highlighted at most ten times a second, and the working selection changes only on release; changing the pick mode mid-drag abandons the box (roadmap 21.3).
 - GUI: Window → Boundary layer grows the designed stack from the wall facets with `meshioplusplus.boundary_layer` into a new `<name>-layers` document, using the assigned or painted wall roles (excluded and symmetry facets get no layers) and the chosen growth side, and reports the cell counts, worst scaled Jacobian and collapsed points (roadmap 21.14).
 - GUI: Window → Boundary layer turns the facets picked in the viewport (window, lasso or brush) into a named patch with a wall, exclude or symmetry role, as an undoable region added to the roles already assigned; cells that are not surface facets are refused (roadmap 21.14).
 - GUI: Window → Boundary layer explains, for each wall, what its layers do where it meets another patch with a role: continue across a smooth join, close in at a corner (with its angle), step against an excluded patch, or end on a symmetry plane (roadmap 21.14).

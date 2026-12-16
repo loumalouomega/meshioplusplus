@@ -184,8 +184,11 @@ class MainWindow(QMainWindow):
         # rotates (the default) unless a pick mode is on.
         self.style.AddObserver("LeftButtonPressEvent", self._on_left_press)
         self.style.AddObserver("LeftButtonReleaseEvent", self._on_left_release)
+        self.style.AddObserver("MouseMoveEvent", self._on_mouse_move)
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
+        self._window_start = None
+        self._last_preview = 0.0
         self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
         self._axes_actor = vtkAxesActor()
@@ -1753,6 +1756,9 @@ class MainWindow(QMainWindow):
         if mode not in PICK_MODES:
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
+        if getattr(self, "_window_start", None) is not None:
+            self._window_start = None  # a half-dragged box is abandoned
+            self._restore_highlight()
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
 
@@ -1786,6 +1792,47 @@ class MainWindow(QMainWindow):
             mode = "remove"
         self.pick_at(x, y, mode)
 
+    PREVIEW_INTERVAL = 0.1  # seconds between live previews while a box is dragged
+
+    def _on_mouse_move(self, obj, event):
+        """While a window pick is being dragged, preview the cells the box
+        would pick (at most every ``PREVIEW_INTERVAL`` seconds); otherwise the
+        camera style handles the move as before."""
+        start = getattr(self, "_window_start", None)
+        if self.pick_mode != "window" or start is None:
+            self.style.OnMouseMove()
+            return
+        import time
+
+        now = time.monotonic()
+        if now - self._last_preview < self.PREVIEW_INTERVAL:
+            return
+        self._last_preview = now
+        x, y = self.vtk_widget.GetEventPosition()
+        self.preview_window(start, (x, y))
+
+    def preview_window(self, start, end):
+        """Highlight and count the cells a window pick from ``start`` to
+        ``end`` would select, leaving the working selection alone."""
+        if abs(end[0] - start[0]) < 3 and abs(end[1] - start[1]) < 3:
+            return 0
+        n = self.selection_dock.pick_in_view(
+            "rect",
+            (start[0], start[1], end[0], end[1]),
+            crossing=end[0] < start[0],
+            add=bool(self.vtk_widget.GetShiftKey()),
+            preview=True,
+        )
+        self.statusBar().showMessage(f"Would pick {n} cell(s)")
+        return n
+
+    def _restore_highlight(self):
+        """Show the working selection again after a preview."""
+        self.scene.highlight_cells(
+            self.session.working_selection(), color=(1.0, 0.6, 0.0)
+        )
+        self._render()
+
     def _on_left_release(self, obj, event):
         start = getattr(self, "_window_start", None)
         if self.pick_mode != "window" or start is None:
@@ -1794,6 +1841,7 @@ class MainWindow(QMainWindow):
         self._window_start = None
         x, y = self.vtk_widget.GetEventPosition()
         if abs(x - start[0]) < 3 and abs(y - start[1]) < 3:
+            self._restore_highlight()
             return
         self.pick_region(
             "rect",
