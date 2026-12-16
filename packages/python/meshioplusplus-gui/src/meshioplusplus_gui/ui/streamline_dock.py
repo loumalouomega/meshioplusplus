@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
@@ -66,12 +67,21 @@ class StreamlineDock(QDockWidget):
             ("Max steps", self.max_steps),
         ):
             form.addRow(label, w)
+        self.release = QLineEdit()
+        self.release.setAccessibleName("Release time")
+        self.release.setPlaceholderText("first (or last) recorded time")
+        form.addRow("Release time", self.release)
+        self.backward = QCheckBox("Integrate backward in time")
+        form.addRow("", self.backward)
+        self.pathline_button = QPushButton("Trace pathlines (transient series)")
+        self.pathline_button.clicked.connect(self.trace_pathlines)
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
         self.trace_button = QPushButton("Trace")
         self.trace_button.clicked.connect(self.trace)
         layout.addWidget(self.refresh_button)
         layout.addWidget(self.trace_button)
+        layout.addWidget(self.pathline_button)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.PlainText)
@@ -88,6 +98,35 @@ class StreamlineDock(QDockWidget):
         )
         self.field.addItems(names)
         return names
+
+    def trace_pathlines(self):
+        """Release particles at a time and follow them through the steps."""
+        name = self.field.currentText()
+        if not name:
+            self.status.setText("No vector point field in the active document")
+            return None
+        try:
+            seeds = seeds_on_line(
+                _vec(self.start.text()), _vec(self.end.text()), self.count.value()
+            )
+            text = self.release.text().strip()
+            doc, reasons = self.window.session.trace_pathlines(
+                name,
+                seeds,
+                self.step.value(),
+                release_time=float(text) if text else None,
+                max_steps=self.max_steps.value(),
+                backward=self.backward.isChecked(),
+            )
+        except Exception as exc:
+            self.status.setText(f"Cannot trace pathlines: {exc}")
+            return None
+        kinds = {r: reasons.count(r) for r in sorted(set(reasons))}
+        self.status.setText(
+            f"{len(reasons)} pathline(s) in {doc.name}: "
+            + ", ".join(f"{n} {r}" for r, n in kinds.items())
+        )
+        return doc
 
     def trace(self):
         name = self.field.currentText()

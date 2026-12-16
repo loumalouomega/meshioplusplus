@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Streamlines traces pathlines through a transient series: particles are released at a chosen time and followed forward or backward, with the velocity interpolated in time and each point carrying its time (`Session.trace_pathlines`).
 - GUI: Window → Size field gets "Refine cells longer than the field": cells whose mean edge length exceeds the field at their centroid are refined for up to three cycles within a cell budget (`Session.refine_to_size_field`).
 - GUI: Window → Acceptance can retetrahedralise the volume at a chosen cell size (`Session.remesh_volume`, undoable) and the surface remesh takes a gradation.
 - GUI: the Memory tab's benchmark reports the application's peak memory.

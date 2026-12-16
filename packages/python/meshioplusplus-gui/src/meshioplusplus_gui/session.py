@@ -2644,6 +2644,97 @@ class Session:
         )
         return out, reasons
 
+    def trace_pathlines(
+        self,
+        field: str,
+        seeds,
+        step: float,
+        release_time=None,
+        max_steps: int = 500,
+        backward: bool = False,
+        document: Optional[str] = None,
+        name: str = "pathlines",
+    ):
+        """Trace particles through a transient vector point field.
+
+        The document must be a series whose steps share the node positions;
+        the velocity at a point is the inverse-distance average of its four
+        nearest nodes, linearly interpolated between the recorded times. A
+        particle is released at ``release_time`` (the first step, or the last
+        one when ``backward``) and followed by ``step`` of time, stopping when
+        the time range or the bounding box is left. Adds the lines as a new
+        document with point data ``time`` and returns ``(document, reasons)``."""
+        import meshioplusplus as mio
+
+        from .streamlines import interpolate_in_time, pathline
+
+        doc = self._require(document)
+        if doc.series is None:
+            raise RuntimeError(f"{doc.name!r} is not a series")
+        if step <= 0 or max_steps < 1:
+            raise ValueError("step and max_steps must be positive")
+        times, fields, base = [], [], None
+        for i in range(len(doc.series)):
+            t, mesh = doc.series[i]
+            if field not in mesh.point_data:
+                raise KeyError(f"no point field {field!r} at step {i}")
+            vec = np.asarray(mesh.point_data[field], float)
+            if vec.ndim != 2:
+                raise ValueError("a vector field is needed")
+            pts = np.asarray(mesh.points, float)
+            if base is None:
+                base = np.zeros((len(pts), 3))
+                base[:, : pts.shape[1]] = pts
+            elif pts.shape[0] != len(base):
+                raise ValueError("the steps must share the node positions")
+            v3 = np.zeros((len(pts), 3))
+            v3[:, : vec.shape[1]] = vec
+            times.append(float(t))
+            fields.append(v3)
+        times = np.asarray(times)
+        stack = np.stack(fields)
+        k = min(4, len(base))
+
+        def velocity(x, t):
+            now = interpolate_in_time(times, stack, t)
+            if now is None:
+                return None
+            d = np.linalg.norm(base - x, axis=1)
+            near = np.argpartition(d, k - 1)[:k]
+            if d[near].min() < 1e-12:
+                return now[near[np.argmin(d[near])]]
+            w = 1.0 / d[near]
+            return (w[:, None] * now[near]).sum(axis=0) / w.sum()
+
+        t0 = (
+            (times[-1] if backward else times[0])
+            if release_time is None
+            else (float(release_time))
+        )
+        bounds = (base.min(axis=0), base.max(axis=0))
+        points, cells, stamps, reasons = [], [], [], []
+        for seed in np.atleast_2d(np.asarray(seeds, float)):
+            line, when, why = pathline(
+                velocity,
+                seed,
+                t0,
+                -step if backward else step,
+                max_steps,
+                bounds,
+            )
+            reasons.append(why)
+            if len(line) < 2:
+                continue
+            first = len(points)
+            points.extend(line.tolist())
+            stamps.extend(when.tolist())
+            cells.extend([first + i, first + i + 1] for i in range(len(line) - 1))
+        if not cells:
+            raise ValueError("no pathline could leave its seed")
+        out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
+        out_mesh.point_data["time"] = np.array(stamps)
+        return self.add(out_mesh, name), reasons
+
     # -- probing along a path (roadmap 21.28) ------------------------------------
     def probe_path(
         self, path_points, field: str, samples: int = 50, document: Optional[str] = None

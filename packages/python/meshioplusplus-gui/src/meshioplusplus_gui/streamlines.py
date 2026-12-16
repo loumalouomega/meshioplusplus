@@ -47,3 +47,56 @@ def divergence_free_error(field, points, h=1e-5):
             d += (field(p + e)[k] - field(p - e)[k]) / (2 * h)
         worst = max(worst, abs(d))
     return worst
+
+
+def interpolate_in_time(times, values, t):
+    """Linear interpolation of per-step ``values`` (shape ``(steps, ...)``) at
+    time ``t``; ``None`` outside the recorded interval."""
+    times = np.asarray(times, float)
+    if t < times[0] - 1e-12 or t > times[-1] + 1e-12:
+        return None
+    if len(times) == 1:
+        return values[0]
+    k = int(np.clip(np.searchsorted(times, t, side="right") - 1, 0, len(times) - 2))
+    span = times[k + 1] - times[k]
+    w = 0.0 if span == 0 else (t - times[k]) / span
+    return (1 - w) * values[k] + w * values[k + 1]
+
+
+def pathline(field, seed, t0, dt, max_steps=1000, bounds=None, t_end=None):
+    """Trace a particle through a time-dependent ``field(x, t)`` with RK4.
+
+    Unlike a streamline the velocity changes while the particle moves, so each
+    stage is sampled at its own time. ``dt`` may be negative to integrate
+    backward. Stops on leaving ``bounds``, when ``field`` returns ``None`` (the
+    recorded time range ended, or the particle left the mesh), at ``t_end`` or
+    after ``max_steps``. Returns the points, their times and the stop reason."""
+    x = np.asarray(seed, float)
+    t = float(t0)
+    pts, times = [x.copy()], [t]
+    reason = "max_steps"
+    for _ in range(max_steps):
+        if t_end is not None and (t - t_end) * np.sign(dt) >= 0:
+            reason = "end time"
+            break
+        stages = []
+        probe = ((0.0, 0.0), (0.5, 0.5), (0.5, 0.5), (1.0, 1.0))
+        k = np.zeros(3)
+        for n, (tf, xf) in enumerate(probe):
+            v = field(x + xf * dt * k if n else x, t + tf * dt)
+            if v is None:
+                reason = "left time range"
+                break
+            k = np.asarray(v, float)
+            stages.append(k)
+        else:
+            x = x + dt / 6 * (stages[0] + 2 * stages[1] + 2 * stages[2] + stages[3])
+            t += dt
+            if bounds is not None and (np.any(x < bounds[0]) or np.any(x > bounds[1])):
+                reason = "left domain"
+                break
+            pts.append(x.copy())
+            times.append(t)
+            continue
+        break
+    return np.array(pts), np.array(times), reason

@@ -76,3 +76,85 @@ def test_dock(qtbot):
     assert "5 left domain" in dock.status.text()
     dock.start.setText("a")
     assert dock.trace() is None and "Cannot trace" in dock.status.text()
+
+
+class _Series:
+    """Three steps of a uniform flow whose speed doubles each second."""
+
+    times = [0.0, 1.0, 2.0]
+
+    def __init__(self, base):
+        self.base = base
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, i):
+        m = mio.Mesh(self.base.points.copy(), self.base.cells)
+        m.point_data["u"] = np.tile([1.0 + i, 0.0, 0.0], (len(m.points), 1))
+        return self.times[i], m
+
+
+def _series_session():
+    s = Session()
+    doc = s.add(_flow(), "flow")
+    doc.series = _Series(doc.mesh)
+    doc.step = 0
+    return s
+
+
+def test_pathlines_follow_a_changing_field():
+    from meshioplusplus_gui.streamlines import interpolate_in_time, pathline
+
+    assert interpolate_in_time([0, 1, 2], np.array([0.0, 10.0, 20.0]), 1.5) == 15.0
+    assert interpolate_in_time([0, 1], np.array([0.0, 1.0]), 3.0) is None
+    # x' = t gives x = t^2 / 2 (RK4 is exact for it).
+    line, when, why = pathline(
+        lambda x, t: np.array([t, 0.0, 0.0]) if t <= 2.0 + 1e-9 else None,
+        [0, 0, 0],
+        0.0,
+        0.5,
+        max_steps=10,
+    )
+    assert why == "left time range"
+    assert line[-1][0] == pytest.approx(when[-1] ** 2 / 2)
+    assert when[-1] == pytest.approx(2.0)
+    s = _series_session()
+    doc, reasons = s.trace_pathlines("u", [[0, 1, 0]], 0.25, max_steps=100)
+    pts = doc.mesh.points
+    # u = 1 + t, so x = t + t^2/2: it reaches the grid's far side (x = 4) just
+    # as the recorded time ends.
+    assert reasons == ["left time range"] and "time" in doc.mesh.point_data
+    t = doc.mesh.point_data["time"]
+    assert pts[-1][0] == pytest.approx(t[-1] + t[-1] ** 2 / 2, rel=1e-6)
+    back, why = s.trace_pathlines(
+        "u", [[3, 1, 0]], 0.25, backward=True, document="flow"
+    )
+    assert why == ["left time range"] or why == ["left domain"]
+    assert back.mesh.point_data["time"][0] == pytest.approx(2.0)
+    assert pts[-1][0] == pytest.approx(4.0, rel=1e-6)
+    plain = Session()
+    plain.add(_flow(), "x")
+    with pytest.raises(RuntimeError):
+        plain.trace_pathlines("u", [[0, 0, 0]], 0.1)
+
+
+def test_pathline_dock(qtbot):
+    from meshioplusplus_gui.ui.streamline_dock import StreamlineDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _series_session()
+    dock = StreamlineDock(win)
+    dock.start.setText("0 0")
+    dock.end.setText("0 2")
+    dock.step.setValue(0.25)
+    doc = dock.trace_pathlines()
+    assert doc is not None and "5 pathline(s)" in dock.status.text()
+    dock.release.setText("later")
+    assert dock.trace_pathlines() is None
+    assert "Cannot trace pathlines" in dock.status.text()
+    dock.release.setText("")
+    win.session.add(_flow(), "plain")
+    assert dock.trace_pathlines() is None and "not a series" in dock.status.text()
