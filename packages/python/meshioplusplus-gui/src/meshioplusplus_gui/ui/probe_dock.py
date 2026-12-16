@@ -7,8 +7,10 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDockWidget,
+    QDoubleSpinBox,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -44,6 +46,18 @@ class ProbeDock(QDockWidget):
         self.samples.setValue(50)
         self.samples.setAccessibleName("Samples")
         layout.addWidget(self.samples)
+        self.mode = QComboBox()
+        self.mode.addItems(("samples", "spacing", "segment"))
+        self.mode.setAccessibleName("Sampling")
+        layout.addWidget(self.mode)
+        self.spacing = QDoubleSpinBox()
+        self.spacing.setDecimals(6)
+        self.spacing.setRange(1e-9, 1e9)
+        self.spacing.setValue(0.1)
+        self.spacing.setAccessibleName("Spacing")
+        layout.addWidget(self.spacing)
+        self.corners = QCheckBox("Sample every vertex exactly")
+        layout.addWidget(self.corners)
         self.refresh_button = QPushButton("Refresh fields")
         self.refresh_button.clicked.connect(self.refresh)
         self.position = QSlider(Qt.Horizontal)
@@ -197,8 +211,13 @@ class ProbeDock(QDockWidget):
             self.status.setText("No scalar point field in the active document")
             return None
         try:
+            mode = self.mode.currentText()
             res = self.window.session.probe_path(
-                self._vertices(), name, self.samples.value()
+                self._vertices(),
+                name,
+                self.spacing.value() if mode == "spacing" else self.samples.value(),
+                mode=mode,
+                keep_corners=self.corners.isChecked(),
             )
         except Exception as exc:
             self.result = None
@@ -211,8 +230,9 @@ class ProbeDock(QDockWidget):
         self.plot.update()
         self.status.setText(
             f"{name}: {res['value'].min():.6g} to {res['value'].max():.6g} over "
-            f"length {res['length']:.6g}; farthest sample {res['distance'].max():.3g} "
-            "from a node"
+            f"length {res['length']:.6g}; {len(res['s'])} sample(s), "
+            f"{int(res['corner'].sum())} on a vertex; farthest sample "
+            f"{res['distance'].max():.3g} from a node"
         )
         return res
 

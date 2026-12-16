@@ -2801,15 +2801,26 @@ class Session:
 
     # -- probing along a path (roadmap 21.28) ------------------------------------
     def probe_path(
-        self, path_points, field: str, samples: int = 50, document: Optional[str] = None
+        self,
+        path_points,
+        field: str,
+        samples: int = 50,
+        document: Optional[str] = None,
+        mode: str = "samples",
+        keep_corners: bool = False,
     ) -> dict:
         """Sample a scalar point field along a polyline.
 
         The value at a sample is the inverse-distance average of the four
         nearest nodes (the node value itself when a sample lands on one);
         ``distance`` is the gap to the nearest node, a measure of how far the
-        sample is from the mesh data."""
-        from .paths import Path
+        sample is from the mesh data.
+
+        ``mode`` picks how ``samples`` is read: ``"samples"`` (that many, evenly
+        spread), ``"spacing"`` (one every ``samples`` length units) or
+        ``"segment"`` (that many per segment); ``keep_corners`` also samples
+        every vertex exactly. ``corner`` flags the samples on a vertex."""
+        from .paths import Path, sample_positions
 
         doc = self._require(document)
         mesh = doc.mesh
@@ -2822,9 +2833,9 @@ class Session:
         pts3 = np.zeros((len(pts), 3))
         pts3[:, : pts.shape[1]] = pts
         path = Path(np.asarray(path_points, float))
-        if samples < 2:
-            raise ValueError("at least two samples")
-        xs = path.resample(samples)
+        arc, corner = sample_positions(path, mode, samples, keep_corners)
+        xs = path.at(arc)
+        samples = len(arc)
         out, gap = np.empty(samples), np.empty(samples)
         k = min(4, len(pts3))
         for i, x in enumerate(xs):
@@ -2837,11 +2848,12 @@ class Session:
                 w = 1.0 / d[near]
                 out[i] = float((w * values[near]).sum() / w.sum())
         return dict(
-            s=np.linspace(0.0, path.length, samples),
+            s=arc,
             points=np.asarray(xs, float),
             value=out,
             distance=gap,
             length=path.length,
+            corner=corner,
         )
 
     def probe_gauges(

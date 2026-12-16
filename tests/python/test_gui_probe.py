@@ -260,3 +260,57 @@ def test_dock_gauges_and_vector(qtbot):
     assert (
         dock.probe_gauges() is None and "Cannot probe the gauges" in dock.status.text()
     )
+
+
+def test_sampling_modes_and_exact_corners():
+    from meshioplusplus_gui.paths import Path, sample_positions
+
+    path = Path([[0, 0, 0], [2, 0, 0], [2, 1, 0]])  # length 3, corner at s = 2
+    s, c = sample_positions(path, "samples", 4)
+    assert s.tolist() == pytest.approx([0, 1, 2, 3]) and c.tolist() == [
+        True,
+        False,
+        True,
+        True,
+    ]
+    s, c = sample_positions(path, "spacing", 0.8)
+    assert s[-1] == 3.0 and 2.0 not in s.tolist()
+    s, c = sample_positions(path, "spacing", 0.8, keep_corners=True)
+    assert 2.0 in s.tolist() and c.sum() == 3
+    s, c = sample_positions(path, "segment", 2)
+    assert s.tolist() == pytest.approx([0, 1, 2, 2.5, 3]) and c.sum() == 3
+    for bad in (("samples", 1), ("spacing", 0), ("segment", 0), ("bogus", 3)):
+        with pytest.raises(ValueError):
+            sample_positions(path, *bad)
+    sess = Session()
+    sess.add(_flow_mesh(), "flow")
+    out = sess.probe_path(
+        [[0.5, 0, 0], [2.5, 0, 0], [2.5, 1, 0]],
+        "p",
+        0.7,
+        mode="spacing",
+        keep_corners=True,
+    )
+    assert out["corner"].sum() == 3 and out["s"][-1] == pytest.approx(3.0)
+    assert len(out["value"]) == len(out["s"]) == len(out["distance"])
+    assert sess.probe_path([[0, 0, 0], [1, 0, 0]], "p", 5)["value"].shape == (5,)
+
+
+def test_dock_sampling_choices(qtbot):
+    from meshioplusplus_gui.ui.probe_dock import ProbeDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    win.session.add(_flow_mesh(), "flow")
+    dock = ProbeDock(win)
+    dock.vertices.setPlainText("0.5 0 0\n2.5 0 0\n2.5 1 0")
+    dock.mode.setCurrentText("spacing")
+    dock.spacing.setValue(0.7)
+    dock.corners.setChecked(True)
+    res = dock.probe()
+    assert res["corner"].sum() == 3 and "on a vertex" in dock.status.text()
+    dock.mode.setCurrentText("segment")
+    dock.samples.setValue(4)
+    assert len(dock.probe()["s"]) == 9

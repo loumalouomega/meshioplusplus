@@ -130,3 +130,42 @@ def project(vectors, tangent, component="tangent", normal=None):
         n = np.asarray(normal, float)
         return v @ (n / np.linalg.norm(n))
     raise ValueError("component is 'tangent', 'normal' or 'magnitude'")
+
+
+def sample_positions(path, mode="samples", value=50, keep_corners=False):
+    """Arc lengths at which to sample a path.
+
+    ``mode="samples"`` spreads ``value`` samples evenly over the length;
+    ``"spacing"`` places one every ``value`` (the end is always included);
+    ``"segment"`` puts ``value`` samples in each segment, with the vertices
+    themselves among them. ``keep_corners`` adds every interior vertex to the
+    list so a corner is sampled exactly whatever the mode. Positions are
+    sorted and de-duplicated. Returns ``(s, corner_flags)`` where the flag
+    marks samples that sit on a vertex."""
+    length = path.length
+    if mode == "samples":
+        n = int(value)
+        if n < 2:
+            raise ValueError("at least two samples")
+        s = np.linspace(0.0, length, n)
+    elif mode == "spacing":
+        step = float(value)
+        if not step > 0:
+            raise ValueError("the spacing must be positive")
+        s = np.append(np.arange(0.0, length, step), length)
+    elif mode == "segment":
+        n = int(value)
+        if n < 1:
+            raise ValueError("at least one sample per segment")
+        pieces = [
+            np.linspace(path.s[i], path.s[i + 1], n + 1)[:-1]
+            for i in range(len(path.s) - 1)
+        ]
+        s = np.append(np.concatenate(pieces), length)
+    else:
+        raise ValueError("mode is 'samples', 'spacing' or 'segment'")
+    if keep_corners:
+        s = np.concatenate([s, path.s[1:-1]])
+    s = np.unique(np.round(s, 12))
+    corner = np.isin(s, np.round(path.s, 12))
+    return s, corner
