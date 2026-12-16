@@ -36,6 +36,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 - GUI: Window → Connectors takes one connector per line and shows the conflicts and the CalculiX or Abaqus-style deck lines.
 - GUI: `connectors` defines spring, damper and rigid connectors with a local basis and released DOFs, writes CalculiX and Abaqus-style deck lines for them and reports duplicate attachments, over-constrained nodes and restraint conflicts.
 - GUI: `beam_sections.shell_surfaces` offsets a shell's reference surface to its top and bottom at physical thickness, and `reverse_patch` finds the connected patch of cells a normal reversal would flip.
+- GUI: Window → Connectors reports each connector's axial and shear relative motion and spring force in its local basis from a displacement point field (`connectors.relative_motion`, `result_table`).
 - GUI: Window → Beam section can draw the propagated frames, and Window → Connectors draws each connector with its local basis, on the active model in the viewport.
 - GUI: Window → Beam section propagates a typed chain of nodes into frames with the twist of each member, and shows where a shell's top, bottom and mid-plane lie for a thickness and offset.
 - GUI: The start page flags recent projects whose autosave is newer than the last complete save (`project_revisions.pending_recoveries`).

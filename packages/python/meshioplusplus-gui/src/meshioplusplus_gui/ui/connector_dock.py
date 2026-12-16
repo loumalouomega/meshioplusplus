@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -62,6 +63,12 @@ class ConnectorDock(QDockWidget):
         self.draw_button = QPushButton("Draw the connectors on the active model")
         self.draw_button.clicked.connect(self.draw)
         layout.addWidget(self.draw_button)
+        self.field = QLineEdit("displacement")
+        self.field.setAccessibleName("Displacement field")
+        layout.addWidget(self.field)
+        self.motion_button = QPushButton("Report axial and shear motion from the field")
+        self.motion_button.clicked.connect(self.motion)
+        layout.addWidget(self.motion_button)
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setAccessibleName("Connector report")
@@ -106,3 +113,27 @@ class ConnectorDock(QDockWidget):
         note = f"; no such node for {', '.join(missing)}" if missing else ""
         self.report.setPlainText(f"Drew {len(items) - len(missing)} connector(s){note}")
         return drawn
+
+    def motion(self):
+        """Axial and shear relative motion of every connector, in its local
+        basis, from a point displacement field of the active model."""
+        try:
+            items = parse_connectors(self.text.toPlainText())
+            doc = self.window.session.document()
+            name = self.field.text().strip()
+            data = doc.mesh.point_data.get(name)
+            if data is None:
+                raise KeyError(f"the model has no point field {name!r}")
+            rows = []
+            for c in items:
+                rel = connectors.relative_motion(c, data)
+                f = connectors.connector_force(c, data)
+                rows.append(
+                    f"{c.name}: axial {rel['axial']:.6g}, shear {rel['shear']:.6g}"
+                    + (f", force {', '.join(f'{v:.6g}' for v in f)}" if f else "")
+                )
+        except (ValueError, KeyError, IndexError) as exc:
+            self.report.setPlainText(f"Cannot report: {exc}")
+            return None
+        self.report.setPlainText("\n".join(rows))
+        return rows

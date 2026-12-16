@@ -157,3 +157,52 @@ def overlay(connectors, positions, scale=0.1):
         np.array(segs, int).reshape(-1, 2),
         missing,
     )
+
+
+def relative_motion(conn, displacement, rotation=None):
+    """Relative motion of a connector's second node against its first, in
+    the connector's local basis (the basis rows are local x, y, z).
+
+    ``displacement`` is the ``(n_points, 3)`` nodal displacement (indexed by
+    node id); ``rotation`` optionally the matching rotations.  Returns
+    ``dict(axial, shear, local)``: ``local`` the three components, ``axial``
+    the local x one and ``shear`` the magnitude of the other two.  A released
+    DOF is reported as measured, so a free connector shows its stroke."""
+    conn.validate()
+    a, b = conn.nodes
+    basis = np.asarray(conn.basis, float)
+    d = np.asarray(displacement, float)
+    local = basis @ (d[b] - d[a])
+    out = dict(
+        local=local.tolist(),
+        axial=float(local[0]),
+        shear=float(np.hypot(local[1], local[2])),
+    )
+    if rotation is not None:
+        r = np.asarray(rotation, float)
+        out["local_rotation"] = (basis @ (r[b] - r[a])).tolist()
+    return out
+
+
+def connector_force(conn, displacement):
+    """Force a spring or damper carries from the relative motion: stiffness
+    times the local relative displacement on each transmitted translation
+    (a damper gives the same value per unit rate, a rigid link carries
+    whatever it must, so ``None``).  Returns the local force triple."""
+    if conn.kind == "rigid":
+        return None
+    rel = relative_motion(conn, displacement)["local"]
+    on = [d not in conn.released for d in DOFS[:3]]
+    return [conn.value * v if o else 0.0 for v, o in zip(rel, on)]
+
+
+def result_table(connectors, displacement_by_step):
+    """One row per connector and step: ``(connector, step, axial, shear)``.
+    ``displacement_by_step`` maps a step label to the displacement array, so
+    the same definition is traced through the run."""
+    rows = []
+    for conn in connectors:
+        for step in displacement_by_step:
+            rel = relative_motion(conn, displacement_by_step[step])
+            rows.append((conn.name, step, rel["axial"], rel["shear"]))
+    return rows

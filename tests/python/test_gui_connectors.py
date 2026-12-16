@@ -116,3 +116,28 @@ def test_connector_dock_draws_through_the_scene():
     assert "no such node for b" in dock.report.toPlainText()
     dock.text.setPlainText("oops")
     assert dock.draw() is None and "Cannot draw" in dock.report.toPlainText()
+    mesh = host.session.document().mesh
+    mesh.point_data["displacement"] = np.array([[0, 0, 0], [0, 0.5, 0.0]])
+    dock.text.setPlainText("a spring 0 1 4")
+    (row,) = dock.motion()
+    assert "axial 0," in row and "shear 0.5" in row and "force 0, 2, 0" in row
+    dock.field.setText("nope")
+    assert dock.motion() is None and "no point field" in dock.report.toPlainText()
+
+
+def test_relative_motion_force_and_result_table_in_the_local_basis():
+    import numpy as np
+
+    rot = ((0, 1, 0), (-1, 0, 0), (0, 0, 1))  # local x along global y
+    c = cn.Connector("s", "spring", (0, 1), basis=rot, released=("uz",), value=10.0)
+    disp = np.array([[0, 0, 0], [0.3, 0.5, 0.7]])
+    rel = cn.relative_motion(c, disp)
+    assert rel["axial"] == pytest.approx(0.5)
+    assert rel["local"] == pytest.approx([0.5, -0.3, 0.7])
+    assert rel["shear"] == pytest.approx(np.hypot(0.3, 0.7))
+    assert cn.connector_force(c, disp) == pytest.approx([5.0, -3.0, 0.0])
+    assert cn.connector_force(cn.Connector("r", "rigid", (0, 1)), disp) is None
+    assert "local_rotation" in cn.relative_motion(c, disp, np.zeros((2, 3)))
+    rows = cn.result_table([c], {"t1": disp, "t2": 2 * disp})
+    assert [r[:2] for r in rows] == [("s", "t1"), ("s", "t2")]
+    assert rows[1][2] == pytest.approx(1.0)
