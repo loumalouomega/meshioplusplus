@@ -1553,7 +1553,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.5 Sketch planes and geometric construction **L** {#gui-sketch-planes-and-geometric-construction}
 
-- **State today.** `ui/profile_dialog.py` — The polygon and revolve editors accept coordinate pairs. Extend the interactive editor to create reusable planar geometry on the part.
+- **State today.** `ui/profile_dialog.py` — The polygon and revolve editors accept coordinate pairs. Extend the interactive editor to create reusable planar geometry on the part. `sketch_planes.py` already provides planes from points or normals, local and world transforms and snapping; the interface and viewport integration remain.
 - **Steps.**
   - **21.5.1** Start sketches on datum planes, planar faces or three picked points. Display local axes, normal direction and the transform back to model space.
   - **21.5.2** Draw construction lines, centre marks, circles, tangent arcs, slots and interpolating splines. Support typed relative, polar and absolute coordinates.
@@ -1575,7 +1575,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.7 Feature dependencies and solid editing **L** {#gui-feature-dependencies-and-solid-editing}
 
-- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate.
+- **State today.** `ui/cad_dock.py` — Feature suppression, reorder and rebuild are available. Users need to understand which references a proposed edit will invalidate. `feature_tree.py` already provides dependencies, suppression, rollback and rebuild failure reports; the interface and viewport integration remain.
 - **Steps.**
   - **21.7.1** Add an adjustable history marker and a parent/child graph. Highlight the geometry contributed by a feature at the selected point in the history.
   - **21.7.2** Offer symmetric, up-to-face, through-all and offset termination for additive and subtractive features. Preview the retained side and direction.
@@ -1586,7 +1586,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.8 Surface preparation and idealisation **L** {#gui-surface-preparation-and-idealisation}
 
-- **State today.** `diagnostics.py` — Mesh defect groups and protected openings are available. A simulation model often needs intentional simplification of the source CAD before tessellation.
+- **State today.** `diagnostics.py` — Mesh defect groups and protected openings are available. A simulation model often needs intentional simplification of the source CAD before tessellation. `idealisation.py` already provides thin-wall tests, midsurfaces and gap sewing; the interface and viewport integration remain.
 - **Steps.**
   - **21.8.1** Inventory small holes, short edges, sliver faces, narrow channels and blends relative to a target mesh size. Group repeated candidates by dimensions and neighbourhood.
   - **21.8.2** Allow keep rules for load faces, sealing surfaces, bolt seats and named ports. Show the reason a candidate is protected.
@@ -1608,7 +1608,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.10 Fluid domains and shared topology **L** {#gui-fluid-domains-and-shared-topology}
 
-- **State today.** `construction.py` — An enclosing flow domain can be constructed. Internal passage extraction needs seed selection, leak diagnosis and a durable mapping to boundary patches.
+- **State today.** `construction.py` — An enclosing flow domain can be constructed. Internal passage extraction needs seed selection, leak diagnosis and a durable mapping to boundary patches. `shared_topology.py` already provides node merging, conformal interfaces and enclosures; the interface and viewport integration remain.
 - **Steps.**
   - **21.10.1** Cap selected ports temporarily and place interior or exterior seeds. Preview connected cavities, trapped voids and the domain that will be kept.
   - **21.10.2** Trace a leak from a seed to the outside and zoom to the smallest suspect opening. Offer local repair while preserving physical ports.
@@ -1619,7 +1619,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.11 Section drawings and manufacturing references **M** {#gui-section-drawings-and-manufacturing-references}
 
-- **State today.** `measurements.py` — The measurement helpers export geometry and dimensions. Build associative drawing sheets from these objects for preparation and verification.
+- **State today.** `measurements.py` — The measurement helpers export geometry and dimensions. Build associative drawing sheets from these objects for preparation and verification. `section_drawing.py` already provides plane sections, dimensions, hatching and title data; the interface and viewport integration remain.
 - **Steps.**
   - **21.11.1** Place front, side, auxiliary and isometric views at declared scales. Align projections and choose first-angle or third-angle conventions.
   - **21.11.2** Draw section arrows, break lines and detail bubbles linked to the source cut. Hatch separate parts with independent orientations.
@@ -1641,7 +1641,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.13 Structured blocking and swept mesh setup **XL** {#gui-structured-blocking-and-swept-mesh-setup}
 
-- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available.
+- **State today.** `structured_mesh.py` — Mapped blocks, edge compatibility checks and order elevation exist. Build a visual block editor around them and consume §16.3 when its sweep kernel is available. `blocking.py` already provides division checks and propagation and sweep layers; the interface and viewport integration remain.
 - **Steps.**
   - **21.13.1** Create a block from corners, opposite faces or a section stack. Split, merge and collapse blocks with a live connectivity diagram.
   - **21.13.2** Assign edge counts, one-sided bias, symmetric bias or spacing tables. Propagate equality constraints and show the shortest chain behind a count conflict.
@@ -1652,7 +1652,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.14 Boundary layer design and inspection **L** {#gui-boundary-layer-design-and-inspection}
 
-- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop.
+- **State today.** `boundary_layers.py` — Layer stacks, first-height estimates and collision tests exist. Turn these calculations into a face-by-face design loop. `bl_design.py` already provides y+ sizing and layer counts; the interface and viewport integration remain.
 - **Steps.**
   - **21.14.1** Pick wall groups and paint exclusions, symmetry boundaries and growth directions. Show inward and outward normals before choosing the extrusion side.
   - **21.14.2** Solve for one unknown among first height, total thickness, growth ratio and count. Show the full layer table and the assumptions behind a target y-plus estimate.
@@ -1663,7 +1663,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.15 Mesh surgery and repair history **L** {#gui-mesh-surgery-and-repair-history}
 
-- **State today.** `local_edit.py` — Vertex moves, edge swaps, splits, capping and brush operations run individually. Multi-step repairs need local previews and a traceable change record.
+- **State today.** `local_edit.py` — Vertex moves, edge swaps, splits, capping and brush operations run individually. Multi-step repairs need local previews and a traceable change record. `repair_history.py` already provides boundary loops, hole fill, set-preservation checks and replay; the interface and viewport integration remain.
 - **Steps.**
   - **21.15.1** Create a repair patch from a quality failure, seed element or free-edge loop. Lock its perimeter, CAD projections and assigned features independently.
   - **21.15.2** Drag vertices along a surface, an edge or a custom axis with a local Jacobian and minimum-angle preview. Offer tangent-plane smoothing for the selected ring.
@@ -1685,7 +1685,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.17 Problem type and solver capability editor **L** {#gui-problem-type-and-solver-capability-editor}
 
-- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter.
+- **State today.** `problem.py` — ProblemTypeSpec and the problem tree expose built-in analyses. A specialist needs a way to define a reusable form and validate it against a particular exporter. `solver_capability.py` already provides missing and unsupported requirements per problem type; the interface and viewport integration remain.
 - **Steps.**
   - **21.17.1** Define typed inputs, defaults, ranges, enumerations, conditional visibility and help text in a versioned declarative schema.
   - **21.17.2** Preview the generated form on a small model. Explain why a control is hidden or disabled and link each required field to the relevant entity type.
@@ -1729,7 +1729,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.21 Connections and fastener definitions **L** {#gui-connections-and-fastener-definitions}
 
-- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations.
+- **State today.** `interfaces.py` — Pair previews and dependency-cycle checks cover parts of interface setup. Add editable engineering connectors and their solver-specific representations. `connections.py` already provides fastener patterns and rigid-plate load sharing; the interface and viewport integration remain.
 - **Steps.**
   - **21.21.1** Recognise candidate coaxial holes and opposed pads. Show diameter, separation and axis mismatch before grouping a bolt pattern.
   - **21.21.2** Place springs, dampers, rigid links and reference points with an explicit local basis and released degrees of freedom. Draw each connection at a selectable scale.
@@ -1740,7 +1740,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.22 Thermal and flow case preparation **XL** {#gui-thermal-and-flow-case-preparation}
 
-- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data.
+- **State today.** `ui/problem_dock.py` — Heat stages and solver adapters provide a base for guided setup of supported thermal and flow boundary data. `thermal_setup.py` already provides dimensionless numbers and stable time steps; the interface and viewport integration remain.
 - **Steps.**
   - **21.22.1** Offer a patch editor for inlet profiles, outlets, walls and symmetry. Filter controls by the selected solver and show local normal conventions.
   - **21.22.2** Map tabulated inlet data to patch coordinates. Preview interpolation coverage, unmapped points and the change in integrated flow before accepting.
@@ -1751,7 +1751,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.23 Solver deck inspection and round trips **L** {#gui-solver-deck-inspection-and-round-trips}
 
-- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records.
+- **State today.** `solver_import.py` — Solver import and export adapters stage cases. Add a linked source view so a user can audit how model entities became solver records. `deck_inspect.py` already provides keyword deck parsing, reference checks and round trips; the interface and viewport integration remain.
 - **Steps.**
   - **21.23.1** Display a tree of include files and a searchable text view with paths relative to the case root. Preserve the source location of each mapped record.
   - **21.23.2** Synchronise selection between a deck line, mesh entities and problem tree objects. Show original and exported numbering side by side.
@@ -1806,7 +1806,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.28 Interactive paths and moving probes **L** {#gui-interactive-paths-and-moving-probes}
 
-- **State today.** `inspection.py` — Bent paths, circular sections and moving-mesh probes are available as helpers. The Plot panel currently exposes fixed straight segments and entity histories.
+- **State today.** `inspection.py` — Bent paths, circular sections and moving-mesh probes are available as helpers. The Plot panel currently exposes fixed straight segments and entity histories. `paths.py` already provides arc-length paths and moving probes; the interface and viewport integration remain.
 - **Steps.**
   - **21.28.1** Create a path by picking vertices, following a feature edge chain, intersecting a plane or fitting a circle through three points. Edit handles in the viewport.
   - **21.28.2** Choose arc length, angle, spacing or samples per segment. Keep exact corners, expose duplicate positions and report unsupported portions of a path.
@@ -1850,7 +1850,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.32 Plot composition and linked exploration **L** {#gui-plot-composition-and-linked-exploration}
 
-- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies.
+- **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` already provides linked panels and shared cursors; the interface and viewport integration remain.
 - **Steps.**
   - **21.32.1** Compose a grid of panels with shared or independent axes. Move curves between panels and retain axis quantities when a source changes.
   - **21.32.2** Add XY phase plots, step responses, scatter plots, histograms, cumulative distributions and heat maps with appropriate controls for each chart type.

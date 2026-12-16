@@ -1,0 +1,56 @@
+"""Dimensionless numbers and time-step guidance for thermal and flow cases."""
+
+from __future__ import annotations
+
+
+def biot(h, length, k):
+    """Bi < 0.1 suggests a lumped (uniform-temperature) body."""
+    return h * length / k
+
+
+def reynolds(velocity, length, nu):
+    return velocity * length / nu
+
+
+def prandtl(nu, alpha):
+    return nu / alpha
+
+
+def nusselt_flat_plate(re, pr, laminar_limit=5e5):
+    """Average Nusselt for a flat plate, laminar or turbulent correlation."""
+    if re < laminar_limit:
+        return 0.664 * re**0.5 * pr ** (1 / 3)
+    return (0.037 * re**0.8 - 871) * pr ** (1 / 3)
+
+
+def film_coefficient(nu_number, k_fluid, length):
+    return nu_number * k_fluid / length
+
+
+def fourier_step(alpha, dx, safety=0.5):
+    """Largest stable explicit step: dt <= safety * dx^2 / (2 d alpha) with
+    d = 1 (conservative 1-D bound)."""
+    return safety * dx**2 / (2 * alpha)
+
+
+def time_constant(rho, cp, volume, h, area):
+    """Lumped-body time constant."""
+    return rho * cp * volume / (h * area)
+
+
+def regime(re):
+    return "laminar" if re < 2300 else "transitional" if re < 4000 else "turbulent"
+
+
+def recommend(bi, re):
+    notes = []
+    notes.append(
+        "lumped model acceptable" if bi < 0.1 else "resolve temperature gradients"
+    )
+    notes.append(f"flow is {regime(re)}")
+    return notes
+
+
+def sensor_delay(tau, steps=5):
+    """Time for a first-order sensor to reach 1 - exp(-steps)."""
+    return float(tau * steps)
