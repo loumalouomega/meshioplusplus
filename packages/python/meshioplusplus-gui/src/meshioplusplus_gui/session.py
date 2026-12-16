@@ -2982,6 +2982,17 @@ class Session:
 
         return check(criteria, self.acceptance_metrics(document))
 
+    def remesh_surface(self, num_clusters: int, document: Optional[str] = None) -> dict:
+        """Remesh the document's surface to about ``num_clusters`` vertices
+        (ACVD clustering) as one undoable edit; returns the cell counts."""
+        import meshioplusplus as mio
+
+        doc = self._require(document)
+        before = sum(len(b.data) for b in doc.mesh.cells)
+        out = mio.remesh(doc.mesh, int(num_clusters))
+        self._replace(doc, out, label="remesh surface")
+        return dict(before=before, after=sum(len(b.data) for b in out.cells))
+
     def adapt_to_criteria(
         self, criteria, max_cycles: int = 3, document: Optional[str] = None
     ) -> dict:

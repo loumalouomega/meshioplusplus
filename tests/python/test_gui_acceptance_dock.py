@@ -125,3 +125,29 @@ def test_adapt_refines_until_accepted(qtbot):
     assert len(win.session.documents["m"].mesh.cells[0].data) > 3
     win.session.undo()
     assert len(win.session.documents["m"].mesh.cells[0].data) == 3
+
+
+def test_remesh_the_surface(qtbot):
+    from meshioplusplus_gui.ui.acceptance_dock import AcceptanceDock
+    from PySide6.QtWidgets import QMainWindow
+
+    n = 12
+    xs, ys = np.meshgrid(np.linspace(0, 1, n), np.linspace(0, 1, n))
+    pts = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(n * n)])
+    tris = []
+    for j in range(n - 1):
+        for i in range(n - 1):
+            a = j * n + i
+            tris += [[a, a + 1, a + n], [a + 1, a + n + 1, a + n]]
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    dock = AcceptanceDock(win)
+    assert dock.remesh() is None and "Cannot remesh" in dock.status.text()
+    win.session.add(mio.Mesh(pts, [("triangle", np.array(tris))]), "grid")
+    dock.clusters.setValue(40)
+    rep = dock.remesh()
+    assert rep["before"] == 2 * (n - 1) ** 2 and 0 < rep["after"] < rep["before"]
+    assert "Remeshed" in dock.status.text()
+    win.session.undo()
+    assert len(win.session.documents["grid"].mesh.cells[0].data) == rep["before"]

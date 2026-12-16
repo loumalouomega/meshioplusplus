@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -66,6 +67,14 @@ class AcceptanceDock(QDockWidget):
         self.adapt_button = QPushButton("Refine the violating cells until accepted")
         self.adapt_button.clicked.connect(self.adapt)
         layout.addWidget(self.adapt_button)
+        self.clusters = QSpinBox()
+        self.clusters.setRange(4, 10_000_000)
+        self.clusters.setValue(200)
+        self.clusters.setAccessibleName("Remesh vertices")
+        layout.addWidget(self.clusters)
+        self.remesh_button = QPushButton("Remesh the surface to this many vertices")
+        self.remesh_button.clicked.connect(self.remesh)
+        layout.addWidget(self.remesh_button)
         self.select_button = QPushButton("Select violating cells")
         self.select_button.clicked.connect(self.select_violations)
         layout.addWidget(self.check_button)
@@ -140,6 +149,20 @@ class AcceptanceDock(QDockWidget):
         )
         self.check()
         return result
+
+    def remesh(self):
+        """Replace the surface by an ACVD remesh, then check the criteria."""
+        try:
+            rep = self.window.session.remesh_surface(self.clusters.value())
+        except Exception as exc:
+            self.status.setText(f"Cannot remesh: {exc}")
+            return None
+        self.status.setText(f"Remeshed: {rep['before']} -> {rep['after']} cell(s)")
+        if self.criteria:
+            text = self.status.text()
+            self.check()
+            self.status.setText(f"{text}. {self.status.text()}")
+        return rep
 
     def show_trend(self):
         """Compare the violating fractions of every check made so far."""

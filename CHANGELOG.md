@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- GUI: Window → Acceptance can remesh the surface to a chosen vertex count as one undoable edit and recheck the criteria (`session.remesh_surface`; roadmap 21.16).
 - GUI: the Solver Runs dock has a checkbox that retries failed runs automatically on each refresh, up to three attempts per original run (roadmap 21.24).
 - GUI: Window → Solver log retries failed runs up to a total of three attempts per original run, each retry a new run that leaves its parent intact (roadmap 21.24).
 - GUI: sketches add a `tangent a b c d e` constraint that makes line a-b touch the arc through c, d and e (roadmap 21.6).
