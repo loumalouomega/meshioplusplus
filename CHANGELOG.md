@@ -11,6 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **[Desktop analysis kernels](doc/gui.md#analysis-building-blocks).** Selection windows, lasso, growth and a separate selection history; time functions and load combinations; signal spectra, lag and fit metrics; modal assurance and receptance; and extension shortcut-conflict checks. Qt-free, with the interface tracked in the roadmap.
 - **[Desktop workspace, presentation and workflow kernels](doc/gui.md#workspace-presentation-and-workflow-building-blocks).** Workspace profiles keyed by action ID with context-aware shortcut conflicts and import previews, presentation tracks with resumable checksummed frame manifests, and a workflow step cache that explains invalidation. The interface for each is tracked in the roadmap.
 - **[Desktop limit episodes](doc/gui.md#limit-episodes-and-events).** Find upper, lower and band episodes in plotted histories with hysteresis, minimum duration and linear or hold crossings. Data gaps and edge-truncated episodes are marked unresolved. Combine channels by any, all or sequence rules, navigate occurrences with lead-in and follow-up windows and export an occurrence table as CSV (`session.history_events`).
 - **[Desktop observation overlays](doc/gui.md#compare-simulation-and-measurements).** Preview delimited tables, convert times and values, save observed curves with the project and compare histories using bias, MAE, RMSE and peak absolute error. Export residuals and seek the frame nearest the largest mismatch.

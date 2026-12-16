@@ -1531,7 +1531,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.3 Precise viewport selection **L** {#gui-precise-viewport-selection}
 
-- **State today.** `ui/main_window.py` — The current pick modes, entity readout and saved sets provide targets for a richer interactive selector.
+- **State today.** `ui/main_window.py` — The current pick modes, entity readout and saved sets provide targets for a richer interactive selector. `selection_ops.py` already holds windows, lasso, brush, depth candidates, growth, shrink, inversion and a separate selection history; the viewport interaction, filters and previews remain.
 - **Steps.**
   - **21.3.1** Unify node, edge, face, element, part and CAD selection filters. Show the effective filter at the pointer and in the status bar.
   - **21.3.2** Add left-to-right containment and right-to-left crossing windows, polygon lasso and a radius brush. Preview the count before committing.
@@ -1718,7 +1718,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.20 Load paths, time functions and combinations **L** {#gui-load-paths-time-functions-and-combinations}
 
-- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case.
+- **State today.** `ui/problem_dock.py` — Conditions, stage editing, time functions and load glyphs exist. A coordinated timeline should explain the effective loading of a specific case. `load_functions.py` already evaluates time functions and combinations; the editors and path loads remain.
 - **Steps.**
   - **21.20.1** Edit ramp, step, cyclic and tabulated functions with draggable knots, typed values, continuity flags and explicit behaviour outside the table.
   - **21.20.2** Arrange stage activation, imposed motion and output intervals on a shared time axis. Scrub directly to a stage boundary and inspect values on either side.
@@ -1828,7 +1828,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.30 Modal and harmonic response **L** {#gui-modal-and-harmonic-response}
 
-- **State today.** `animation.py` — Harmonic phase meshes and modal frame export exist. Analysts need an interactive browser for compatible mode shapes and frequency-response data.
+- **State today.** `animation.py` — Harmonic phase meshes and modal frame export exist. Analysts need an interactive browser for compatible mode shapes and frequency-response data. `modal.py` already provides MAC, mode matching and modal receptance; mode animation and result integration remain.
 - **Steps.**
   - **21.30.1** List modes by case, frequency, damping and reported participation factors. Distinguish rigid modes, repeated frequencies and unavailable metadata.
   - **21.30.2** Scrub phase, control amplitude and loop a normalised shape about its reference configuration. Keep display exaggeration separate from physical values.
@@ -1839,7 +1839,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.31 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
 
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content.
+- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics; the dock and alignment to observations remain.
 - **Steps.**
   - **21.31.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
   - **21.31.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.
@@ -1904,7 +1904,7 @@ The goal is to take a model from its first sketch to a reproducible engineering 
 
 ### 21.37 Extension development and distribution **M** {#gui-extension-development-and-distribution}
 
-- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock.
+- **State today.** `automation.py` — ExtensionRegistry and safe mode exist. Give maintainers a way to diagnose contributions without guessing which extension owns a command or dock. `extension_check.py` already detects shortcut conflicts, previews enabling and keeps absent settings; the manager UI, example generator and test kit remain.
 - **Steps.**
   - **21.37.1** Display extension identity, version, compatibility, declared dependencies, contributed actions and installation location in one manager.
   - **21.37.2** Generate a small example extension with a typed operation form, icon, translated label, deterministic fixture and headless test.
