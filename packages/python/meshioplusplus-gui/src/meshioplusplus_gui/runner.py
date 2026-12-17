@@ -435,6 +435,51 @@ class LocalRunManager:
                     rec.progress = 100.0
             self._save_state()
 
+    def relaunch(
+        self, run_id: str, *, extra_args: Optional[list[str]] = None
+    ) -> RunRecord:
+        """Start a new run from the same input and profile as ``run_id``.
+
+        The parent keeps its record, snapshot and logs: the new run gets its
+        own id (``<original>_retryN``) and a fresh copy of the parent's input."""
+        root = run_id.split("_retry", 1)[0]
+        with self._lock:
+            parent = self.runs[run_id]
+            n = 1
+            while f"{root}_retry{n}" in self.runs:
+                n += 1
+        return self.submit(
+            parent.profile_name,
+            parent.input_snapshot,
+            expected_outputs=list(parent.expected_outputs),
+            extra_args=extra_args,
+            run_id=f"{root}_retry{n}",
+        )
+
+    def rerun_failed(self, max_attempts: int = 2) -> list[str]:
+        """Relaunch each failed run that has no retry yet, up to
+        ``max_attempts`` runs in total per original run.
+
+        A run counts as a retry of ``<id>`` when its id is ``<id>_retryN``;
+        only the newest run of a chain is considered, so a chain that already
+        used its attempts is left for the user. Returns the new run ids."""
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be at least 1")
+        with self._lock:
+            runs = dict(self.runs)
+        chains: dict[str, list[str]] = {}
+        for rid in runs:
+            root = rid.split("_retry", 1)[0]
+            chains.setdefault(root, []).append(rid)
+        started = []
+        for root, ids in sorted(chains.items()):
+            newest = max(
+                ids, key=lambda r: int(r.split("_retry")[1]) if "_retry" in r else 0
+            )
+            if runs[newest].status == "failed" and len(ids) < max_attempts:
+                started.append(self.relaunch(newest).run_id)
+        return started
+
     def cancel(self, run_id: str) -> None:
         with self._lock:
             rec = self.runs[run_id]

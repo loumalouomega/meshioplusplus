@@ -11,6 +11,14 @@ export default defineConfig({
   // Project site served from https://loumalouomega.github.io/meshioplusplus/
   base: "/meshioplusplus/",
   lastUpdated: true,
+  markdown: {
+    config(md) {
+      // Keep gallery links usable in GitHub and serve public assets at the site root.
+      md.core.ruler.before("normalize", "desktop-gallery", (state) => {
+        state.src = state.src.replaceAll("](./public/images/desktop/", "](/images/desktop/");
+      });
+    },
+  },
   ignoreDeadLinks: true,
 
   // Source-directory READMEs (TikZ icons, logo, diagram generator) are
@@ -247,6 +255,7 @@ export default defineConfig({
           { text: "CLI reference", link: "/cli" },
           { text: "MCP server", link: "/mcp" },
           { text: "Desktop GUI", link: "/gui" },
+          { text: "Desktop workflow gallery", link: "/gui-gallery" },
           { text: "Interactive viewer", link: "/viewer" },
           { text: "Terminal rendering", link: "/tui" },
         ],

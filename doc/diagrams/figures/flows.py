@@ -1190,6 +1190,45 @@ def roadmap_map():
             ],
             [(1, 2), (6, 7)],
         ),
+        (
+            "§21 GUI · preparation",
+            [
+                ("workspace and selection", "L"),
+                ("sketches and constraints", "XL"),
+                ("features and assemblies", "XL"),
+                ("idealisation and domains", "L"),
+                ("sizing and blocking", "XL"),
+                ("layers and local repairs", "L"),
+                ("mesh acceptance", "L"),
+            ],
+            [(1, 2), (5, 6)],
+        ),
+        (
+            "§21 GUI · analysis setup",
+            [
+                ("problem type editor", "L"),
+                ("materials and sections", "L"),
+                ("loads and connections", "L"),
+                ("thermal and flow cases", "XL"),
+                ("solver deck inspection", "L"),
+                ("run orchestration", "L"),
+                ("design exploration", "XL"),
+            ],
+            [(4, 5), (5, 6)],
+        ),
+        (
+            "§21 GUI · results and scale",
+            [
+                ("fields and stress recovery", "L"),
+                ("paths, flow and modes", "L"),
+                ("signals and linked figures", "L"),
+                ("events and presentations", "M"),
+                ("progressive loading", "XL"),
+                ("reusable workflows", "L"),
+                ("extensions and tutorials", "M"),
+            ],
+            [],
+        ),
     ]
     per_row = 4
     col_w = 176

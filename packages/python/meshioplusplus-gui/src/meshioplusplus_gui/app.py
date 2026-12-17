@@ -92,6 +92,10 @@ def main(argv=None) -> int:
 
         # After the event loop starts, so the window is drawn behind the page.
         QTimer.singleShot(0, window.show_start_page)
+    elif not commands:
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(0, window.startup_recovery)
     return app.exec()
 
 

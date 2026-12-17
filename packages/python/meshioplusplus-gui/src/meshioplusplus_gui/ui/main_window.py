@@ -65,7 +65,13 @@ from .ribbon import Ribbon
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
-PICK_MODES = ("off", "faces", "edges", "query")
+PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso", "handles")
+
+#: Smallest distance in pixels between two points of a lasso outline.
+LASSO_STEP = 4
+
+#: Pixel radius of the brush pick mode.
+BRUSH_RADIUS = 20
 
 #: Minutes between autosaves of an open project folder (0 turns them off).
 AUTOSAVE_MINUTES = 5
@@ -174,14 +180,23 @@ class MainWindow(QMainWindow):
         self.vtk_widget = QVTKRenderWindowInteractor(self)
         self.vtk_widget.setAccessibleName("3D mesh viewport")
         self.scene = Scene(self.session)
+        self.scene.overlay_changed = self.vtk_widget.update
         window = self.vtk_widget.GetRenderWindow()
         window.AddRenderer(self.scene.renderer)
         self.style = vtkInteractorStyleTrackballCamera()
         # Observing the press overrides the style's own handler: _on_left_press
         # rotates (the default) unless a pick mode is on.
         self.style.AddObserver("LeftButtonPressEvent", self._on_left_press)
+        self.style.AddObserver("LeftButtonReleaseEvent", self._on_left_release)
+        self.style.AddObserver("MouseMoveEvent", self._on_mouse_move)
         self.vtk_widget.SetInteractorStyle(self.style)
         self.pick_mode = "off"
+        self._window_start = None
+        self._brushing = False
+        self._lasso = None
+        self._source_handle = None
+        self._last_preview = 0.0
+        self._probe_start = None
         self.axes = vtkOrientationMarkerWidget()
         self._axes_actor = vtkAxesActor()
         self._color_axes_labels(BACKGROUND)
@@ -191,21 +206,60 @@ class MainWindow(QMainWindow):
         self.axes.EnabledOn()
         self.axes.InteractiveOff()
 
+        from .acceptance_dock import AcceptanceDock
+        from .analysis_dock import AnalysisDock
+        from .assembly_dock import AssemblyDock
         from .assistant_dock import AssistantDock
+        from .beam_section_dock import BeamSectionDock
+        from .bl_dock import BoundaryLayerDock
+        from .blocking_dock import BlockingDock
         from .cad_dock import CadDock
         from .calculator_dock import CalculatorTableDock
+        from .capability_dock import CapabilityDock
+        from .composition_dock import CompositionDock
+        from .connector_dock import ConnectorDock
+        from .curve_dock import CurveDock
+        from .deck_dock import DeckDock
+        from .derived_field_dock import DerivedFieldDock
         from .envelope_dock import EnvelopeDock
+        from .events_dock import EventsDock
+        from .extension_dock import ExtensionDock
+        from .fastener_dock import FastenerDock
+        from .feature_dock import FeatureDock
         from .field_dock import FieldDock
+        from .gallery_dock import GalleryDock
+        from .idealisation_dock import IdealisationDock
+        from .job_graph_dock import JobGraphDock
+        from .layup_dock import LayupDock
+        from .load_dock import LoadDock
         from .measurement_dock import MeasurementDock
         from .mesh_edit_dock import MeshEditDock
+        from .modal_dock import ModalDock
         from .pipeline_graph_dock import PipelineGraphDock
         from .presentation_dock import PresentationDock
+        from .presentation_plan_dock import PresentationPlanDock
+        from .probe_dock import ProbeDock
         from .problem_dock import ProblemTreeDock
+        from .project_recovery_dock import ProjectRecoveryDock
         from .quality_dock import QualityDiagnosticsDock
+        from .recovery_dock import RecoveryDock
+        from .restart_dock import RestartDock
         from .run_monitor_dock import RunMonitorDock
+        from .section_dock import SectionDock
         from .selection_dock import SelectionSetsDock
+        from .size_field_dock import SizeFieldDock
+        from .sketch_dock import SketchDock
+        from .solver_log_dock import SolverLogDock
+        from .streamline_dock import StreamlineDock
+        from .study_dock import StudyDock
         from .study_report_dock import StudyReportDock
+        from .surgery_dock import SurgeryDock
+        from .thermal_dock import ThermalDock
+        from .topology_dock import TopologyDock
+        from .tutorial_dock import TutorialDock
         from .viewport_grid import ClipPlaneDock, ViewportGrid
+        from .workflow_builder_dock import WorkflowBuilderDock
+        from .workflow_dock import WorkflowDock
 
         self.viewport_grid = ViewportGrid(
             self.session, self.scene, self.vtk_widget, self
@@ -224,7 +278,26 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.BottomDockWidgetArea, self.plot_dock)
         self.splitDockWidget(dock, self.plot_dock, Qt.Horizontal)
         self.plot_dock.hide()
+        self.plot_dock.visibilityChanged.connect(self._plot_visibility)
+        self.plot_dock.path_changed.connect(self._display_probe)
+        self.plot_dock.reverse_requested.connect(
+            lambda i: self.run_command(
+                call_text("session", "update_probe", i, reverse=True)
+            )
+        )
+        self.plot_dock.intervals_requested.connect(
+            lambda i, n: self.run_command(call_text("session", "update_probe", i, n=n))
+        )
+        self.plot_dock.remove_requested.connect(
+            lambda i: self.run_command(call_text("session", "remove_probe", i))
+        )
         self.plot_dock.export_requested.connect(self._export_plot)
+        self.plot_dock.pin_requested.connect(
+            lambda: self.run_command("session.pin_profiles()")
+        )
+        self.plot_dock.unpin_requested.connect(
+            lambda i: self.run_command(call_text("session", "unpin_profiles", i))
+        )
         self.results_table_dock = ResultsTableDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.results_table_dock)
         self.results_table_dock.hide()
@@ -287,6 +360,162 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea, self.envelope_dock)
         self.envelope_dock.hide()
 
+        self.events_dock = EventsDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.events_dock)
+        self.events_dock.hide()
+
+        self.analysis_dock = AnalysisDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.analysis_dock)
+        self.analysis_dock.hide()
+
+        self.workflow_dock = WorkflowDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.workflow_dock)
+        self.workflow_dock.hide()
+
+        self.workflow_builder_dock = WorkflowBuilderDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.workflow_builder_dock)
+        self.workflow_builder_dock.hide()
+
+        self.tutorial_dock = TutorialDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.tutorial_dock)
+        self.tutorial_dock.hide()
+        self.gallery_dock = GalleryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.gallery_dock)
+        self.gallery_dock.hide()
+
+        self.deck_dock = DeckDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.deck_dock)
+        self.deck_dock.hide()
+
+        self.surgery_dock = SurgeryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.surgery_dock)
+        self.surgery_dock.hide()
+
+        self.assembly_dock = AssemblyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.assembly_dock)
+        self.assembly_dock.hide()
+
+        self.blocking_dock = BlockingDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.blocking_dock)
+        self.blocking_dock.hide()
+
+        self.acceptance_dock = AcceptanceDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.acceptance_dock)
+        self.acceptance_dock.hide()
+
+        self.size_field_dock = SizeFieldDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.size_field_dock)
+        self.size_field_dock.hide()
+
+        self.section_dock = SectionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.section_dock)
+        self.section_dock.hide()
+
+        self.sketch_dock = SketchDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.sketch_dock)
+        self.sketch_dock.hide()
+
+        self.feature_dock = FeatureDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.feature_dock)
+        self.feature_dock.hide()
+
+        self.idealisation_dock = IdealisationDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.idealisation_dock)
+        self.idealisation_dock.hide()
+
+        self.curve_dock = CurveDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.curve_dock)
+        self.curve_dock.hide()
+
+        self.solver_log_dock = SolverLogDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.solver_log_dock)
+        self.solver_log_dock.hide()
+
+        self.study_dock = StudyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.study_dock)
+        self.study_dock.hide()
+
+        self.derived_field_dock = DerivedFieldDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.derived_field_dock)
+        self.derived_field_dock.hide()
+
+        self.recovery_dock = RecoveryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.recovery_dock)
+        self.recovery_dock.hide()
+
+        self.probe_dock = ProbeDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.probe_dock)
+        self.probe_dock.hide()
+
+        self.streamline_dock = StreamlineDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.streamline_dock)
+        self.streamline_dock.hide()
+
+        self.modal_dock = ModalDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.modal_dock)
+        self.modal_dock.hide()
+
+        self.capability_dock = CapabilityDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.capability_dock)
+        self.capability_dock.hide()
+
+        self.composition_dock = CompositionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.composition_dock)
+        self.composition_dock.hide()
+
+        self.layup_dock = LayupDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.layup_dock)
+        self.layup_dock.hide()
+        self.beam_section_dock = BeamSectionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.beam_section_dock)
+        self.beam_section_dock.hide()
+        self.connector_dock = ConnectorDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.connector_dock)
+        self.connector_dock.hide()
+        self.project_recovery_dock = ProjectRecoveryDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.project_recovery_dock)
+        self.project_recovery_dock.hide()
+
+        self.load_dock = LoadDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.load_dock)
+        self.load_dock.hide()
+
+        self.fastener_dock = FastenerDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.fastener_dock)
+        self.fastener_dock.hide()
+
+        self.thermal_dock = ThermalDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.thermal_dock)
+        self.thermal_dock.hide()
+
+        self.boundary_layer_dock = BoundaryLayerDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.boundary_layer_dock)
+        self.boundary_layer_dock.hide()
+
+        self.extension_dock = ExtensionDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.extension_dock)
+        self.extension_dock.hide()
+
+        self.presentation_plan_dock = PresentationPlanDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_plan_dock)
+        self.presentation_plan_dock.hide()
+
+        self.job_graph_dock = JobGraphDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.job_graph_dock)
+        self.job_graph_dock.hide()
+        self.restart_dock = RestartDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.restart_dock)
+        self.restart_dock.hide()
+        self.topology_dock = TopologyDock(self)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.topology_dock)
+        self.topology_dock.hide()
+        self.assembly_dock.visibilityChanged.connect(
+            lambda v: v and self.assembly_dock.refresh()
+        )
+        self.workflow_builder_dock.visibilityChanged.connect(
+            lambda v: v and self.workflow_builder_dock.refresh()
+        )
+
         self.field_dock = FieldDock(self)
         self.addDockWidget(Qt.RightDockWidgetArea, self.field_dock)
         self.field_dock.hide()
@@ -310,7 +539,11 @@ class MainWindow(QMainWindow):
         self.mesh_edit_dock.hide()
 
         self.calculator_dock = CalculatorTableDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session,
+            self.scene,
+            on_render=self._render_canvas,
+            parent=self,
+            run=self.run_command,
         )
         self.addDockWidget(Qt.BottomDockWidgetArea, self.calculator_dock)
         self.calculator_dock.hide()
@@ -343,8 +576,11 @@ class MainWindow(QMainWindow):
         self._build_panel()
         self._build_menus()
         self._build_ribbon()
+        self._build_quick_access()
         self._refresh_panel()
         self._name_dock_objects()
+        self._fit_tool_panels()
+        self._default_state = self.saveState()
         self.session.screenshot_provider = self._capture
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.autosave)
@@ -359,6 +595,8 @@ class MainWindow(QMainWindow):
 
     # -- widgets --------------------------------------------------------------
     def _build_panel(self):
+        from .parameter_help import group, parameter
+
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.doc_list = QListWidget()
@@ -371,10 +609,7 @@ class MainWindow(QMainWindow):
         self.summary.setTextFormat(Qt.PlainText)
         self.summary.setObjectName("summary")
         layout.addWidget(self.summary)
-        title = QLabel("DISPLAY")
-        title.setObjectName("section")
-        layout.addWidget(title)
-        form = QFormLayout()
+        form = self.display_form = group(layout, "Display", "swatch")
         self.field_box = QComboBox()
         self.field_box.currentTextChanged.connect(
             lambda text: self._set_view(
@@ -432,18 +667,31 @@ class MainWindow(QMainWindow):
             "Mark where the coloured value is smallest and largest"
         )
         self.extrema_box.toggled.connect(lambda on: self._set_view(show_extrema=on))
+        parameter(
+            form,
+            "Colour by",
+            self.field_box,
+            "Choose a point or cell field, a part grouping or a solid colour.",
+        )
+        parameter(form, "Component", self.component_box)
+        parameter(
+            form,
+            "Colour map",
+            self.cmap_box,
+            "Change how values map to colours without changing the underlying results.",
+        )
+        parameter(
+            form, "Draw", self.kind_box, "Show the volume mesh or its outer surface."
+        )
+        self.edges_box.setText("Edges")
         marks = QHBoxLayout()
-        marks.addWidget(self.ghost_box)
+        marks.addWidget(self.edges_box)
         marks.addWidget(self.extrema_box)
-        form.addRow("Colour by", self.field_box)
-        form.addRow("Component", self.component_box)
-        form.addRow("Draw", self.kind_box)
-        form.addRow("Colour map", self.cmap_box)
-        form.addRow("Edges", self.edges_box)
-        form.addRow("Deform by", self.deform_box)
+        form.addRow(marks)
+        parameter(form, "Deform by", self.deform_box)
+        self.scale_row = scale_row
         form.addRow("Scale", scale_row)
-        form.addRow("", marks)
-        layout.addLayout(form)
+        form.addRow(self.ghost_box)
         self.extrema_label = QLabel()
         self.extrema_label.setWordWrap(True)
         self.extrema_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -669,6 +917,19 @@ class MainWindow(QMainWindow):
                 {
                     "off": "click rotates the view",
                     "query": "click reads the cell and point under the cursor",
+                    "window": (
+                        "drag left to right to select cells inside, right to left "
+                        "for cells touched; shift adds"
+                    ),
+                    "brush": "click selects cells within a radius; shift adds",
+                    "handles": (
+                        "drag the size-field sources, streamline seed ends and "
+                        "sketch points of the docks that are open"
+                    ),
+                    "lasso": (
+                        "drag a free outline to select the cells whose centres "
+                        "lie inside; shift adds"
+                    ),
                 }.get(mode, "click selects; shift-click adds, ctrl-click removes")
             )
             act.triggered.connect(lambda _=False, m=mode: self.set_pick_mode(m))
@@ -677,7 +938,15 @@ class MainWindow(QMainWindow):
             self.pick_actions[mode] = act
 
         self.time_bar = TimeBar(self)
+        self.plot_dock.pause_requested.connect(self.time_bar.pause)
+        self.plot_dock.remove_history_requested.connect(
+            lambda i: self.run_command(call_text("session", "remove_history", i))
+        )
+        self.plot_dock.peak_requested.connect(self._history_peak)
+        self.plot_dock.time_requested.connect(self.time_bar.seek_time)
         self.time_bar.step_requested.connect(self._on_step_requested)
+        self.addToolBar(Qt.BottomToolBarArea, self.events_dock.bar)
+        self.addToolBarBreak(Qt.BottomToolBarArea)
         self.addToolBar(Qt.BottomToolBarArea, self.time_bar)
 
     def _build_ribbon(self):
@@ -709,10 +978,25 @@ class MainWindow(QMainWindow):
                 key.title() + " view",
                 lambda checked=False, d=direction: self._orient(d),
             )
+        add(
+            "pick_probe",
+            "Pick two nodes to sample the active point field or all numeric point fields",
+            self._toggle_probe,
+            True,
+        )
+        self._escape_probe = QAction(self)
+        self._escape_probe.setShortcut(QKeySequence("Esc"))
+        self._escape_probe.setEnabled(False)
+        self._escape_probe.triggered.connect(self._cancel_probe)
+        self.addAction(self._escape_probe)
+        self.measurement_dock.pick_button.toggled.connect(
+            lambda active: self._cancel_probe() if active else None
+        )
         add("axes", "Orientation axes", self._toggle_axes, True)
         actions["axes"].setChecked(True)
         actions["axes"].setIconText("Axes")
         add("ortho", "Orthographic projection", self._projection, True)
+        add("choose_field", "Choose a result field…", self._choose_field)
         add("bookmark", "Store camera", self._store_camera)
         add("restore", "Restore camera", self._restore_camera)
         add("theme", "Cycle theme (dark/light/high-contrast)", self.cycle_theme)
@@ -756,6 +1040,16 @@ class MainWindow(QMainWindow):
             "history",
             "Time history of the coloured field at the queried node or cell",
             self._history_here,
+        )
+        add(
+            "entities",
+            "Browse node and element data",
+            self.calculator_dock.show_entities,
+        )
+        add(
+            "import_history",
+            "Overlay observations from CSV or TSV",
+            self._import_history,
         )
         add("results_table", "Results table per part", self._show_results_table)
         add(
@@ -809,7 +1103,16 @@ class MainWindow(QMainWindow):
         self.switch_menu = panels.addMenu("&Switch document")
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
+        self.workspace_menu = panels.addMenu("&Workspaces")
+        self.quick_menu = panels.addMenu("&Quick access")
+        self.quick_menu.aboutToShow.connect(self._fill_quick_menu)
+        panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
+        self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
+        from . import tool_panels
+
+        grouped = {key for tools in tool_panels.TOOLS.values() for key in tools}
+        docks = {}
         for key, dock in (
             ("cad_model", self.cad_dock),
             ("console", self.console_dock),
@@ -822,6 +1125,45 @@ class MainWindow(QMainWindow):
             ("calculator", self.calculator_dock),
             ("style", self.presentation_dock),
             ("envelope", self.envelope_dock),
+            ("events", self.events_dock),
+            ("analysis", self.analysis_dock),
+            ("workflow_tools", self.workflow_dock),
+            ("workflow_builder", self.workflow_builder_dock),
+            ("tutorials", self.tutorial_dock),
+            ("sample gallery", self.gallery_dock),
+            ("deck", self.deck_dock),
+            ("surgery", self.surgery_dock),
+            ("assembly", self.assembly_dock),
+            ("blocking", self.blocking_dock),
+            ("topology", self.topology_dock),
+            ("restart", self.restart_dock),
+            ("job graph", self.job_graph_dock),
+            ("presentation plan", self.presentation_plan_dock),
+            ("extensions", self.extension_dock),
+            ("boundary layer", self.boundary_layer_dock),
+            ("thermal setup", self.thermal_dock),
+            ("fasteners", self.fastener_dock),
+            ("load functions", self.load_dock),
+            ("laminate", self.layup_dock),
+            ("beam section", self.beam_section_dock),
+            ("connectors", self.connector_dock),
+            ("project recovery", self.project_recovery_dock),
+            ("linked plots", self.composition_dock),
+            ("case readiness", self.capability_dock),
+            ("modal", self.modal_dock),
+            ("streamlines", self.streamline_dock),
+            ("path probe", self.probe_dock),
+            ("nodal recovery", self.recovery_dock),
+            ("derived fields", self.derived_field_dock),
+            ("study", self.study_dock),
+            ("solver log", self.solver_log_dock),
+            ("material curve", self.curve_dock),
+            ("surface preparation", self.idealisation_dock),
+            ("features", self.feature_dock),
+            ("sketch", self.sketch_dock),
+            ("section", self.section_dock),
+            ("size field", self.size_field_dock),
+            ("acceptance", self.acceptance_dock),
             ("explore", self.field_dock),
             ("runs", self.run_monitor_dock),
             ("graph", self.pipeline_graph_dock),
@@ -832,7 +1174,12 @@ class MainWindow(QMainWindow):
             ("selections", self.selection_dock),
         ):
             actions[key] = dock.toggleViewAction()
-            panels.addAction(actions[key])
+            if key in grouped:
+                docks[key] = dock
+            else:
+                panels.addAction(actions[key])
+        panels.addSeparator()
+        tool_panels.install(self, panels, docks)
         for key, label in {
             "open": "Open",
             "series": "Series",
@@ -868,6 +1215,7 @@ class MainWindow(QMainWindow):
             "range_steps": "All steps",
             "deform": "Deform",
             "find": "Find ID",
+            "import_history": "Import data",
             "history": "History",
             "results_table": "Table",
             "compare": "Compare",
@@ -878,14 +1226,20 @@ class MainWindow(QMainWindow):
             "non_manifold": "Non-manif.",
             "ghost": "Undeformed",
             "extrema": "Min/Max",
+            "pick_probe": "Pick line",
             "probe": "Probe",
             "plots": "Plots",
             "tree": "Tree",
             "quality_dock": "Inspector",
             "measure": "Measure",
             "calculator": "Calc",
+            "entities": "Data",
             "style": "Style",
             "envelope": "Envelope",
+            "events": "Events",
+            "analysis": "Analysis",
+            "workflow_tools": "Tools",
+            "workflow_builder": "Workflow",
             "cad_model": "CAD model",
             "explore": "Explore",
             "runs": "Runs",
@@ -953,6 +1307,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction("Keyboard &shortcuts…", self._show_shortcuts)
         help_menu.addAction("Desktop &guide", self._open_guide)
         help_menu.addSeparator()
+        help_menu.addAction("&Diagnostic bundle…", self.show_diagnostics)
         help_menu.addAction("&About meshio++", self._about)
         self.setAcceptDrops(True)
         bar = QToolBar("Ribbon", self)
@@ -961,6 +1316,8 @@ class MainWindow(QMainWindow):
         self.addToolBar(bar)
 
     def _sync_commands(self, doc):
+        import numpy as np
+
         actions = self.commands
         always = {
             "open",
@@ -983,6 +1340,7 @@ class MainWindow(QMainWindow):
             "theme",
             "presentation",
         }
+        self.ribbon.prerequisites = {}
         for key, action in actions.items():
             if key not in always:
                 enabled = doc is not None
@@ -991,6 +1349,7 @@ class MainWindow(QMainWindow):
                     action.setToolTip(self._command_tips[key])
                 elif not enabled and not key.startswith("cad_"):
                     action.setToolTip("Open a document to use this command")
+                    self.ribbon.prerequisites[key] = "open"
         from ..solid import PROFILES, TOOLS, model
 
         editable = bool(doc and model(doc.mesh))
@@ -1003,6 +1362,7 @@ class MainWindow(QMainWindow):
         actions["restore"].setEnabled(doc is not None and self.bookmark is not None)
         if not actions["restore"].isEnabled():
             actions["restore"].setToolTip("Store a camera first to restore it")
+            self.ribbon.prerequisites["restore"] = "bookmark"
         actions["undo"].setEnabled(bool(doc and doc.undo))
         if not actions["undo"].isEnabled():
             actions["undo"].setToolTip("No edits to undo")
@@ -1013,7 +1373,19 @@ class MainWindow(QMainWindow):
         actions["wire"].setChecked(bool(doc and doc.view.representation == "wireframe"))
         actions["points"].setChecked(bool(doc and doc.view.representation == "points"))
         actions["translucent"].setChecked(bool(doc and doc.view.opacity < 1))
-        actions["clear_probes"].setEnabled(bool(doc and (doc.probes or doc.histories)))
+        if doc is not None:
+            action = actions["pick_probe"]
+            if not doc.view.visible or doc.view.warp_field:
+                action.setEnabled(False)
+                action.setToolTip("Show the undeformed mesh to pick a line")
+            elif not any(
+                np.asarray(v).dtype.kind in "iuf" for v in doc.mesh.point_data.values()
+            ):
+                action.setEnabled(False)
+                action.setToolTip("Line sampling needs numeric point data")
+        actions["clear_probes"].setEnabled(
+            bool(doc and (doc.probes or doc.histories or doc.pinned_profiles))
+        )
         actions["clear_selection"].setEnabled(bool(doc and any(doc.selection.values())))
         self.summary.setToolTip("")
         self.summary.setText("Drop mesh files here or use File → Open.")
@@ -1035,8 +1407,30 @@ class MainWindow(QMainWindow):
             actions[key].setEnabled(fielded)
         actions["range_steps"].setEnabled(bool(fielded and doc.series is not None))
         actions["history"].setEnabled(bool(fielded and doc.series is not None))
+        if doc is not None:
+            for key in ("history", "range_steps"):
+                if doc.series is None:
+                    actions[key].setToolTip("Open a time series")
+                    self.ribbon.prerequisites[key] = "series"
+                elif not fielded:
+                    actions[key].setToolTip("Colour by a node or cell field")
+                    self.ribbon.prerequisites[key] = "choose_field"
+            for key in ("range_data", "range_visible", "auto", "extrema"):
+                if not fielded:
+                    actions[key].setToolTip("Colour by a node or cell field")
+                    self.ribbon.prerequisites[key] = "choose_field"
+            if not warp_fields:
+                actions["deform"].setToolTip("Open a mesh with a displacement vector")
+            if not warped:
+                actions["ghost"].setToolTip("Enable deformation first")
+                self.ribbon.prerequisites["ghost"] = "deform"
         actions["results_table"].setEnabled(bool(doc))
         actions["compare"].setEnabled(bool(doc))
+        self.display_form.setRowVisible(self.deform_box, bool(warp_fields))
+        self.display_form.setRowVisible(self.scale_row, warped)
+        self.display_form.setRowVisible(self.ghost_box, warped)
+        if not doc:
+            self.display_form.setRowVisible(self.component_box, False)
         self.deform_box.setEnabled(bool(warp_fields))
         for control in (
             self.scale_box,
@@ -1098,8 +1492,14 @@ class MainWindow(QMainWindow):
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
         self.theme = theme
+        from .tool_panels import update_icons
+
         self.ribbon.set_theme(theme)
+        update_icons(self, theme)
         self.model_tree_dock.set_theme(theme)
+        self.time_bar.set_theme(theme)
+        self.plot_dock.set_theme(theme)
+        self.plot_dock.refresh(self.session.document())
         # The viewport stays plain white (the model reads best on it), except
         # in high contrast, which draws on black.
         bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
@@ -1228,6 +1628,31 @@ class MainWindow(QMainWindow):
         if not projects and not self.recent_files:
             self.recent_menu.addAction("Nothing opened yet").setEnabled(False)
 
+    def startup_recovery(self):
+        """At launch, when the start page is off, offer the newest recent
+        project whose autosave is newer than its last save. Returns the
+        project path that was opened, or ``None``."""
+        from ..project import recent_projects
+        from ..project_revisions import pending_recoveries
+
+        found = pending_recoveries([i.get("path", "") for i in recent_projects()])
+        if not found:
+            return None
+        path, when = found[0]
+        if not self._ask(
+            "Recover unsaved work",
+            f"{path}\n\nhas an autosave from {when} that is newer than its last "
+            "save. Open the autosave? (Window > Project recovery compares the two "
+            "first.)",
+        ):
+            return None
+        if not self._confirm_discard():
+            return None
+        self.run_command(
+            call_text("session", "open_project", path, use_autosave=True), True
+        )
+        return path
+
     def show_start_page(self) -> None:
         """Recent projects and the ways in: open a mesh, a series or a project."""
         from .start_page import StartPageDialog
@@ -1257,6 +1682,12 @@ class MainWindow(QMainWindow):
         if on:
             self.axes.InteractiveOff()
         self._render()
+
+    def _choose_field(self):
+        self.documents_dock.show()
+        self.documents_dock.raise_()
+        self.field_box.setFocus()
+        self.field_box.showPopup()
 
     def _projection(self, on):
         camera = self.scene.renderer.GetActiveCamera()
@@ -1327,14 +1758,93 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.progress_bar)
         self.statusBar().addPermanentWidget(self.cancel_button)
 
+    def _display_probe(self):
+        doc = self.session.document()
+        plot = self.plot_dock
+        spec = plot.selected_profile()
+        if self.commands["pick_probe"].isChecked():
+            self.scene.show_probe(self._probe_start[1] if self._probe_start else None)
+        elif (
+            spec
+            and plot.isVisible()
+            and plot.show_path.isChecked()
+            and doc
+            and doc.view.visible
+            and not doc.view.warp_field
+        ):
+            self.scene.show_probe(spec.start, spec.end, plot.sample, plot.sample_label)
+        else:
+            self.scene.show_probe()
+        self._render()
+
+    def _toggle_probe(self, active):
+        if active:
+            self.time_bar.pause()
+            self.commands["pick_probe"].setChecked(True)
+            self.measurement_dock.cancel_pick()
+            self.statusBar().showMessage(
+                "Pick start node A on the active mesh · Esc to cancel"
+            )
+        else:
+            self.statusBar().clearMessage()
+            self.scene.set_hover_cell(None, None)
+        self._escape_probe.setEnabled(active)
+        self._probe_start = None
+        self._display_probe()
+
+    def _cancel_probe(self):
+        if self.commands["pick_probe"].isChecked():
+            self.commands["pick_probe"].setChecked(False)
+            self._toggle_probe(False)
+
+    def _capture_probe(self, hit):
+        doc = self.session.document()
+        if not doc or not hit or hit.document != doc.name or hit.point < 0:
+            self.statusBar().showMessage(
+                "Pick a node on the active mesh · Esc to cancel"
+            )
+            return
+        position = rd.entity_location(doc.mesh, "node", hit.point)
+        node = hit.point_id if hit.point_id is not None else hit.point + 1
+        if self._probe_start is None:
+            self._probe_start = (node, position)
+            self.statusBar().showMessage(
+                f"A = node {node} · Pick end node B · Esc to cancel"
+            )
+            self._display_probe()
+            return
+        start, location = self._probe_start
+        if tuple(location) == tuple(position):
+            self.statusBar().showMessage(
+                "Pick a different position for B · Esc to cancel"
+            )
+            return
+        colour = doc.view.color_by or ""
+        field = colour.split(":", 1)[1] if colour.startswith("point:") else None
+        self._cancel_probe()
+        self.plot_dock.show_path.setChecked(True)
+        self.run_command(call_text("session", "probe_nodes", start, node, field=field))
+
     def set_pick_mode(self, mode: str) -> None:
+        self._cancel_probe()
         if mode not in PICK_MODES:
             raise ValueError(mode)
         self.measurement_dock.cancel_pick()
+        self._brushing = False
+        self._source_handle = None
+        if getattr(self, "_lasso", None) is not None:
+            self._lasso = None
+            self._restore_highlight()
+        if getattr(self, "_window_start", None) is not None:
+            self._window_start = None  # a half-dragged box is abandoned
+            self._restore_highlight()
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
 
     def _on_left_press(self, obj, event):
+        if self.commands["pick_probe"].isChecked():
+            self._capture_probe(self.scene.query(*self.vtk_widget.GetEventPosition()))
+            return
         if self.measurement_dock.pick_kind:
             self.measurement_dock.capture(
                 self.query_at(*self.vtk_widget.GetEventPosition())
@@ -1345,6 +1855,25 @@ class MainWindow(QMainWindow):
             return
         interactor = self.vtk_widget
         x, y = interactor.GetEventPosition()
+        if self.pick_mode == "window":
+            self._window_start = (x, y)
+            return
+        if self.pick_mode == "handles":
+            self._source_handle = self._grab_handle(x, y)
+            if self._source_handle is None:
+                self.statusBar().showMessage(
+                    "No draggable point under the cursor", 3000
+                )
+            return
+        if self.pick_mode == "lasso":
+            self._lasso = [(x, y)]
+            return
+        if self.pick_mode == "brush":
+            self._brushing = True
+            self.pick_region(
+                "brush", (x, y, BRUSH_RADIUS), add=bool(interactor.GetShiftKey())
+            )
+            return
         if self.pick_mode == "query":
             self.query_at(x, y)
             return
@@ -1352,6 +1881,134 @@ class MainWindow(QMainWindow):
         if interactor.GetControlKey():
             mode = "remove"
         self.pick_at(x, y, mode)
+
+    def _grab_handle(self, x, y):
+        """The ``(dock, handle)`` of the draggable point nearest display
+        ``(x, y)`` among the open docks that offer some (the size-field
+        sources and the streamline seed ends), or ``None``."""
+        for dock in (self.size_field_dock, self.streamline_dock, self.sketch_dock):
+            if not dock.isHidden():  # only docks the user has open
+                handle = dock.grab_source(x, y)
+                if handle is not None:
+                    return dock, handle
+        return None
+
+    PREVIEW_INTERVAL = 0.1  # seconds between live previews while a box is dragged
+
+    def _on_mouse_move(self, obj, event):
+        """While a window pick is being dragged, preview the cells the box
+        would pick (at most every ``PREVIEW_INTERVAL`` seconds); otherwise the
+        camera style handles the move as before."""
+        start = getattr(self, "_window_start", None)
+        if self.pick_mode == "handles":
+            if getattr(self, "_source_handle", None) is not None:
+                x, y = self.vtk_widget.GetEventPosition()
+                dock, handle = self._source_handle
+                dock.drag_source(handle, x, y)
+                self._render()
+            return
+        if self.pick_mode == "lasso" and getattr(self, "_lasso", None) is not None:
+            x, y = self.vtk_widget.GetEventPosition()
+            lx, ly = self._lasso[-1]
+            if (x - lx) ** 2 + (y - ly) ** 2 >= LASSO_STEP**2:
+                self._lasso.append((x, y))
+                import time
+
+                now = time.monotonic()
+                if len(self._lasso) >= 3 and now - self._last_preview >= (
+                    self.PREVIEW_INTERVAL
+                ):
+                    self._last_preview = now
+                    n = self.selection_dock.pick_in_view(
+                        "lasso",
+                        list(self._lasso),
+                        add=bool(self.vtk_widget.GetShiftKey()),
+                        preview=True,
+                    )
+                    self.statusBar().showMessage(f"Would pick {n} cell(s)")
+            return
+        if self.pick_mode == "brush" and getattr(self, "_brushing", False):
+            import time
+
+            now = time.monotonic()
+            if now - self._last_preview >= self.PREVIEW_INTERVAL:
+                self._last_preview = now
+                x, y = self.vtk_widget.GetEventPosition()
+                self.pick_region("brush", (x, y, BRUSH_RADIUS), add=True)
+            return
+        if self.pick_mode != "window" or start is None:
+            self.style.OnMouseMove()
+            return
+        import time
+
+        now = time.monotonic()
+        if now - self._last_preview < self.PREVIEW_INTERVAL:
+            return
+        self._last_preview = now
+        x, y = self.vtk_widget.GetEventPosition()
+        self.preview_window(start, (x, y))
+
+    def preview_window(self, start, end):
+        """Highlight and count the cells a window pick from ``start`` to
+        ``end`` would select, leaving the working selection alone."""
+        if abs(end[0] - start[0]) < 3 and abs(end[1] - start[1]) < 3:
+            return 0
+        n = self.selection_dock.pick_in_view(
+            "rect",
+            (start[0], start[1], end[0], end[1]),
+            crossing=end[0] < start[0],
+            add=bool(self.vtk_widget.GetShiftKey()),
+            preview=True,
+        )
+        self.statusBar().showMessage(f"Would pick {n} cell(s)")
+        return n
+
+    def _restore_highlight(self):
+        """Show the working selection again after a preview."""
+        self.scene.highlight_cells(
+            self.session.working_selection(), color=(1.0, 0.6, 0.0)
+        )
+        self._render()
+
+    def _on_left_release(self, obj, event):
+        if self.pick_mode == "handles":
+            self._source_handle = None
+            return
+        if getattr(self, "_brushing", False):
+            self._brushing = False  # the strokes are already in the selection
+            return
+        outline = getattr(self, "_lasso", None)
+        if self.pick_mode == "lasso" and outline is not None:
+            self._lasso = None
+            if len(outline) < 3:  # a click, not an outline
+                self._restore_highlight()
+                return
+            self.pick_region("lasso", outline, add=bool(self.vtk_widget.GetShiftKey()))
+            return
+        start = getattr(self, "_window_start", None)
+        if self.pick_mode != "window" or start is None:
+            self.style.OnLeftButtonUp()
+            return
+        self._window_start = None
+        x, y = self.vtk_widget.GetEventPosition()
+        if abs(x - start[0]) < 3 and abs(y - start[1]) < 3:
+            self._restore_highlight()
+            return
+        self.pick_region(
+            "rect",
+            (start[0], start[1], x, y),
+            crossing=x < start[0],
+            add=bool(self.vtk_widget.GetShiftKey()),
+        )
+
+    def pick_region(self, shape, geometry, *, crossing=False, add=False):
+        """Select cells by screen region through the Selection Sets dock."""
+        n = self.selection_dock.pick_in_view(
+            shape, geometry, crossing=crossing, add=add
+        )
+        self.statusBar().showMessage(f"{n} cell(s) in the working selection", 3000)
+        self._render()
+        return n
 
     def pick_at(self, x, y, mode: str = "replace"):
         """Pick at display ``(x, y)`` in the current pick mode; returns the hit."""
@@ -1375,6 +2032,7 @@ class MainWindow(QMainWindow):
         self._last_query_cell = None if hit is None else hit.cell
         self._last_hit = hit
         self.envelope_dock.pick(hit)
+        self.calculator_dock.reveal(hit)
         if hit is None:
             self.readout.setText("Nothing under the cursor")
             self.readout.setToolTip("")
@@ -1465,12 +2123,17 @@ class MainWindow(QMainWindow):
                 3000,
             )
             return
+        # Commit the current frame before logging a command that depends on it.
+        if record and self.time_bar.timer.isActive():
+            self.time_bar.pause()
         if record:
             self.console.echo(code)
         if not background:
             try:
                 self.session.execute(code, record=record)
             except Exception as exc:
+                self.time_bar.stop()
+                self.time_bar.refresh(self.session.document())
                 self._report(code, exc)
             else:
                 if then is not None:
@@ -1482,11 +2145,16 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(False)
         self.ribbon.setEnabled(False)
         self.documents_dock.setEnabled(False)
+        self.time_bar.setEnabled(False)
+        self.plot_dock.setEnabled(False)
+        self.calculator_dock.setEnabled(False)
         self.model_tree_dock.setEnabled(False)
+        self._cancel_probe()
         self.measurement_dock.setEnabled(False)
         self.measurement_dock.cancel_pick()
         self.cad_dock.setEnabled(False)
         self.envelope_dock.setEnabled(False)
+        self.events_dock.setEnabled(False)
         self.field_dock.setEnabled(False)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
@@ -1500,10 +2168,14 @@ class MainWindow(QMainWindow):
         self.console.setEnabled(True)
         self.ribbon.setEnabled(True)
         self.documents_dock.setEnabled(True)
+        self.time_bar.setEnabled(True)
+        self.plot_dock.setEnabled(True)
+        self.calculator_dock.setEnabled(True)
         self.model_tree_dock.setEnabled(True)
         self.measurement_dock.setEnabled(True)
         self.cad_dock.setEnabled(True)
         self.envelope_dock.setEnabled(True)
+        self.events_dock.setEnabled(True)
         self.field_dock.setEnabled(True)
         self.progress_bar.hide()
         self.cancel_button.hide()
@@ -1544,6 +2216,7 @@ class MainWindow(QMainWindow):
             current = view.component
             index = self.component_box.findData(current)
             self.component_box.setCurrentIndex(max(index, 0))
+        self.display_form.setRowVisible(self.component_box, bool(options))
         self.component_box.setEnabled(bool(options))
         self.deform_box.clear()
         self.deform_box.addItem("(undeformed)", None)
@@ -1680,9 +2353,28 @@ class MainWindow(QMainWindow):
         self._render()
         return added
 
+    def _import_history(self):
+        from .observation_dialogs import ImportHistory
+
+        self.time_bar.pause()
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import observations",
+            filter="Tables (*.csv *.tsv *.txt *.dat);;All files (*)",
+        )
+        if not path:
+            return
+        dialog = ImportHistory(path, self)
+        if dialog.exec():
+            self.run_command(
+                call_text("session", "import_history", path, **dialog.options),
+                background=True,
+            )
+        dialog.deleteLater()
+
     def _export_plot(self) -> None:
         doc = self.session.document()
-        if doc is None or not (doc.probes or doc.histories):
+        if doc is None or not (doc.probes or doc.histories or doc.pinned_profiles):
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Export plot data", f"{doc.name}_plot.csv", "CSV (*.csv)"
@@ -1750,7 +2442,7 @@ class MainWindow(QMainWindow):
             )
             return
         if event == "scene":
-            self.time_bar.play_button.setChecked(False)
+            self.time_bar.stop()
             scene = self.session.view_presets.get(name)
             if scene:
                 self.clip_dock.restore_clip(scene.get("clip"))
@@ -1772,12 +2464,16 @@ class MainWindow(QMainWindow):
             self.console_dock.show()
             self.console.echo(f"-> {text}")
             return
+        if event == "selection":
+            self.calculator_dock.refresh_sets()
         if event == "find":
             self._show_found(self.session.last_result)
         if event == "added" and name in self.session.documents:
             source = self.session.documents[name].source
             if source and self.session.documents[name].series is None:
                 self._remember_file(source)
+        if event in ("changed", "added", "removed", "active", "view", "probe"):
+            self._cancel_probe()
         self.scene.on_event(event, name)
         self._refresh_panel()
         self.field_dock.refresh()
@@ -1791,18 +2487,35 @@ class MainWindow(QMainWindow):
         if event in ("changed", "added", "removed", "active", "dimensions", "view"):
             self.measurement_dock.refresh(render=False)
         if event in ("probe", "changed", "active", "added", "removed"):
-            self._refresh_plot()
+            self.events_dock.sync()
+            self.calculator_dock.sync()
+            self._refresh_plot(event)
             self.viewport_grid.refresh()
             self.presentation_dock.refresh_fields()
         elif event == "view":
             self.viewport_grid.refresh()  # the other panes, shared ranges
-        self._render()
+        if event in ("probe", "changed", "active", "added", "removed", "view"):
+            self._display_probe()
+        else:
+            self._render()
 
-    def _refresh_plot(self):
+    def _plot_visibility(self, visible):
+        if visible:
+            self.plot_dock.refresh(self.session.document())
+        if "pick_probe" in self.commands:
+            self._display_probe()
+
+    def _refresh_plot(self, event):
         doc = self.session.document()
-        if doc is not None and (doc.probes or doc.histories):
+        if (
+            self.plot_dock.isHidden()
+            and event != "changed"
+            and doc is not None
+            and (doc.probes or doc.histories or doc.pinned_profiles)
+        ):
             self.plot_dock.show()
-        self.plot_dock.refresh(doc)
+        if event != "changed" or not self.plot_dock.isHidden():
+            self.plot_dock.refresh(doc)
         if self.results_table_dock.isVisible():
             self.results_table_dock.refresh(self.session)
 
@@ -1811,13 +2524,44 @@ class MainWindow(QMainWindow):
         self.results_table_dock.raise_()
         self.results_table_dock.refresh(self.session)
 
+    def _history_peak(self, index, step):
+        doc = self.session.document()
+        if doc is None or doc.series is None or self._busy:
+            return
+        curve = doc.histories[index]
+        if curve.get("observed"):
+            self.time_bar.seek_time(curve["times"][step])
+            return
+        self.time_bar.seek(step)
+        if doc.step != step or doc.modified:
+            return
+        source = curve["source_ids"][step] if "source_ids" in curve else curve.get("id")
+        if source is not None:
+            self.run_command(call_text("session", "find", curve["entity"], source))
+
     def _on_step_requested(self, step: int, final: bool):
         if self._busy:
             return
-        self.run_command(call_text("session", "set_step", step), record=final)
         doc = self.session.document()
-        if doc is not None:
+        if doc is None or doc.series is None:
+            return
+        if doc.modified:
+            self.time_bar.stop()
+            self.time_bar.refresh(doc)
+            self.statusBar().showMessage(
+                "Save your mesh edits before changing steps.", 5000
+            )
+            return
+        self.run_command(call_text("session", "set_step", step), record=final)
+        if doc.step == step:
             for name, other in self.viewport_grid.linked_steps(doc.name):
+                if self.session.documents[name].modified:
+                    self.time_bar.stop()
+                    self.statusBar().showMessage(
+                        f"Linked document {name} has unsaved edits. Playback stopped.",
+                        5000,
+                    )
+                    return
                 self.run_command(
                     call_text("session", "set_step", other, document=name),
                     record=final,
@@ -2090,6 +2834,31 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Viewport layout: {nxt.replace('_', ' ')}", 3000)
 
     # -- workspace, recent files and closing -------------------------------------
+    def _fit_tool_panels(self):
+        """Keep long forms reachable on small screens and at large font sizes."""
+        from PySide6.QtWidgets import QScrollArea
+
+        for dock in self._dock_widgets().values():
+            body = dock.widget()
+            if (
+                self.dockWidgetArea(dock) != Qt.RightDockWidgetArea
+                or isinstance(body, QScrollArea)
+                or body is None
+            ):
+                continue
+            hint = body.minimumSizeHint()
+            if (
+                hint.height() <= 470
+                and hint.width() <= 500
+                and not body.findChild(QWidget, "toolSection")
+            ):
+                continue
+            area = QScrollArea(dock)
+            area.setWidgetResizable(True)
+            area.setFrameShape(QScrollArea.NoFrame)
+            area.setWidget(body)
+            dock.setWidget(area)
+
     def _name_dock_objects(self):
         # saveState/restoreState find docks and toolbars by object name.
         for attr, value in vars(self).items():
@@ -2099,14 +2868,228 @@ class MainWindow(QMainWindow):
             if not bar.objectName():
                 bar.setObjectName(bar.windowTitle().lower().replace(" ", "_"))
 
+    def edit_shortcuts(self, show: bool = True):
+        """Open the shortcut editor; applied changes persist with the
+        workspace preferences, keyed by command identifier."""
+        from .i18n import load_workspace_prefs
+        from .shortcut_editor import ShortcutEditor
+
+        prefs = load_workspace_prefs()
+        editor = ShortcutEditor(
+            self, prefs.get("shortcuts", {}), prefs.get("shortcut_contexts", {})
+        )
+        editor.finished.connect(
+            lambda *_: self._store_shortcuts(editor.saved, editor.contexts)
+        )
+        if show:
+            editor.exec()
+        return editor
+
+    def _store_shortcuts(self, saved: dict, contexts: Optional[dict] = None) -> None:
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+
+        prefs = load_workspace_prefs()
+        prefs["shortcuts"] = dict(saved)
+        prefs["shortcut_contexts"] = dict(contexts or {})
+        try:
+            save_workspace_prefs(prefs)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Shortcuts not saved: {exc}", 3000)
+
+    def show_diagnostics(self, show: bool = True):
+        """Open the diagnostic bundle preview (Help menu)."""
+        from .diagnostic_dialog import DiagnosticDialog
+
+        dialog = DiagnosticDialog(self)
+        if show:
+            dialog.exec()
+        return dialog
+
+    def _dock_widgets(self) -> dict:
+        return {a: v for a, v in vars(self).items() if isinstance(v, QDockWidget)}
+
+    def apply_workspace_preset(self, preset: str) -> list:
+        """Show only the docks a preset lists; returns the visible dock names.
+        The Window menu (with *Reset layout*) is always reachable."""
+        from ..workspace import preset_visibility
+
+        docks = self._dock_widgets()
+        vis = preset_visibility(preset, docks)
+        for name, dock in docks.items():
+            dock.setVisible(vis[name])
+        return sorted(n for n, v in vis.items() if v)
+
+    QUICK_ACCESS_DEFAULTS = ("open", "save", "capture")
+
+    def _build_quick_access(self) -> None:
+        from ..workspace import Workspace
+
+        self.quick_workspace = Workspace()
+        self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
+        self.quick_bar = QToolBar("Quick access", self)
+        self.quick_bar.setObjectName("quick_access")
+        self.addToolBar(Qt.TopToolBarArea, self.quick_bar)
+        self._rebuild_quick_access()
+
+    def _rebuild_quick_access(self) -> None:
+        """Fill the strip from the pinned command identifiers; one that no
+        longer exists is skipped but stays stored."""
+        self.quick_bar.clear()
+        for key in self.quick_workspace.quick_access:
+            act = self.commands.get(key)
+            if act is not None:
+                self.quick_bar.addAction(act)
+        self.quick_bar.setVisible(bool(self.quick_bar.actions()))
+
+    def pin_command(self, key: str, position=None) -> None:
+        if key not in self.commands:
+            raise KeyError(key)
+        self.quick_workspace.pin(key, position)
+        self._rebuild_quick_access()
+
+    def unpin_command(self, key: str) -> None:
+        self.quick_workspace.unpin(key)
+        self._rebuild_quick_access()
+
+    def move_pinned(self, key: str, offset: int) -> None:
+        pins = self.quick_workspace.quick_access
+        if key in pins:
+            self.quick_workspace.pin(
+                key, max(0, min(len(pins) - 1, pins.index(key) + offset))
+            )
+            self._rebuild_quick_access()
+
+    def reset_quick_access(self) -> None:
+        self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
+        self._rebuild_quick_access()
+
+    def _fill_quick_menu(self) -> None:
+        menu = self.quick_menu
+        menu.clear()
+        menu.addAction("Customise quick access…", self._customise_quick)
+        menu.addSeparator()
+        for key in self.quick_workspace.quick_access:
+            action = self.commands.get(key)
+            act = menu.addAction(
+                action.text().replace("&", "") if action else "Unavailable · " + key
+            )
+            act.setCheckable(True)
+            act.setChecked(True)
+            act.triggered.connect(lambda _, k=key: self.unpin_command(k))
+        menu.addSeparator()
+        menu.addAction("Reset the strip", self.reset_quick_access)
+
+    def _customise_quick(self):
+        from .workspace_profiles import QuickEditor
+
+        dialog = QuickEditor(self)
+        if dialog.exec():
+            self.quick_workspace.quick_access = dialog.keys()
+            self._rebuild_quick_access()
+        dialog.deleteLater()
+
+    def reset_layout(self) -> None:
+        """Restore the layout the window started with, leaving the model alone."""
+        self.ribbon.compact.setChecked(False)
+        self.ribbon.set_hidden_groups([])
+        self.ribbon.tabs.setCurrentIndex(0)
+        self.ribbon._collapse(False)
+        self.viewport_grid.set_mode("1_pane")
+        self.restoreState(self._default_state)
+        self._recover_panels()
+        self.statusBar().showMessage("Layout reset", 3000)
+
+    def save_named_workspace(self, name: str) -> None:
+        from .i18n import load_workspace_prefs, save_workspace_prefs
+
+        name = name.strip()
+        if not name:
+            raise ValueError("Name the workspace")
+        prefs = load_workspace_prefs()
+        prefs.setdefault("workspaces", {})[name] = bytes(
+            self.saveState().toBase64()
+        ).decode("ascii")
+        from .workspace_profiles import snapshot
+
+        prefs.setdefault("workspace_views", {})[name] = snapshot(self)
+        save_workspace_prefs(prefs)
+
+    def load_named_workspace(self, name: str) -> bool:
+        from .i18n import load_workspace_prefs
+
+        data = load_workspace_prefs().get("workspaces", {}).get(name)
+        if not data:
+            self.statusBar().showMessage(f"Workspace {name!r} not found", 3000)
+            return False
+        from .workspace_profiles import restore
+
+        view = load_workspace_prefs().get("workspace_views", {}).get(name)
+        if view:
+            restore(self, view)
+        ok = self.restoreState(QByteArray.fromBase64(data.encode("ascii")))
+        self._recover_panels()
+        return ok
+
+    def _recover_panels(self):
+        result = self.events_dock.result
+        self.events_dock.bar.setVisible(bool(result and result["occurrences"]))
+        for dock in self._dock_widgets().values():
+            if dock.isFloating() and not any(
+                screen.availableGeometry().intersects(dock.frameGeometry())
+                for screen in QApplication.screens()
+            ):
+                dock.setFloating(False)
+
+    def _fill_workspace_menu(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        from ..workspace import PRESET_DOCKS
+        from .i18n import load_workspace_prefs
+
+        menu = self.workspace_menu
+        menu.clear()
+        for preset in PRESET_DOCKS:
+            menu.addAction(
+                preset.capitalize(),
+                lambda checked=False, p=preset: self.apply_workspace_preset(p),
+            )
+        menu.addSeparator()
+        for name in sorted(load_workspace_prefs().get("workspaces", {})):
+            menu.addAction(
+                name, lambda checked=False, n=name: self.load_named_workspace(n)
+            )
+        menu.addAction(
+            "Save current layout…",
+            lambda: self._ask_save_workspace(QInputDialog),
+        )
+        from .workspace_profiles import exchange
+
+        menu.addAction("Customise ribbon…", self.ribbon.customise)
+        menu.addAction("Import layout…", lambda: exchange(self, True))
+        menu.addAction("Export layout…", lambda: exchange(self, False))
+        menu.addAction("Reset layout", self.reset_layout)
+
+    def _ask_save_workspace(self, dialog) -> None:
+        name, ok = dialog.getText(self, "Save workspace", "Name")
+        if ok and name.strip():
+            try:
+                self.save_named_workspace(name)
+            except (ValueError, OSError) as exc:
+                self.statusBar().showMessage(str(exc), 3000)
+
     def workspace_state(self) -> dict:
         """The window's layout, theme and recent files, as stored on close."""
+        from .workspace_profiles import snapshot
+
         return {
+            "workspace_view": snapshot(self),
             "theme": self.theme,
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
             "show_start_page": self.start_page_at_launch,
+            "quick_access": list(self.quick_workspace.quick_access),
+            "tutorial": self.tutorial_dock.saved_progress(),
         }
 
     def restore_workspace(self, prefs: Optional[dict] = None) -> None:
@@ -2122,10 +3105,26 @@ class MainWindow(QMainWindow):
         ):
             if prefs.get(key):
                 restore(QByteArray.fromBase64(prefs[key].encode("ascii")))
+        if isinstance(prefs.get("workspace_view"), dict):
+            from .workspace_profiles import restore, review
+
+            view = prefs["workspace_view"]
+            try:
+                review(self, dict(version=1, view=view, docks=[]))
+            except (ValueError, OverflowError):
+                pass
+            else:
+                restore(self, view)
+        self._recover_panels()
         self.recent_files = [str(p) for p in prefs.get("recent_files", [])][
             :_RECENT_FILES
         ]
         self.start_page_at_launch = bool(prefs.get("show_start_page", True))
+        if isinstance(prefs.get("tutorial"), dict):
+            self.tutorial_dock.resume(prefs["tutorial"])
+        if isinstance(prefs.get("quick_access"), list):
+            self.quick_workspace.quick_access = [str(k) for k in prefs["quick_access"]]
+            self._rebuild_quick_access()
 
     def save_workspace(self) -> None:
         from .i18n import load_workspace_prefs, save_workspace_prefs
@@ -2154,7 +3153,11 @@ class MainWindow(QMainWindow):
             self._busy
             or not path
             or not Path(path).is_dir()  # archives are rewritten whole: no autosave
-            or not (self.session.modified_documents() or self.session.scenes_modified)
+            or not (
+                self.session.modified_documents()
+                or self.session.scenes_modified
+                or self.session.profiles_modified
+            )
         ):
             return False
         try:
@@ -2168,7 +3171,9 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         """Ask what to do with unsaved documents; ``False`` keeps the window."""
         modified = self.session.modified_documents()
-        if not self.confirm_close or not (modified or self.session.scenes_modified):
+        if not self.confirm_close or not (
+            modified or self.session.scenes_modified or self.session.profiles_modified
+        ):
             return True
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
@@ -2176,6 +3181,10 @@ class MainWindow(QMainWindow):
         changes = []
         if modified:
             changes.append("Modified documents: " + ", ".join(modified))
+        if self.session.profiles_modified:
+            changes.append(
+                "Pinned profiles, observations or event limits have changed."
+            )
         if self.session.scenes_modified:
             changes.append("Saved scenes have changed.")
         box.setTextFormat(Qt.PlainText)

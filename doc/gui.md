@@ -11,7 +11,42 @@ It covers post-processing (colour by field, volume or boundary, edges, colour ma
 
 ![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
 
+Browse the [desktop workflow gallery](./gui-gallery.md) for a visual guide to workspace settings, sketches, mesh controls, solver tools, result analysis and offline examples.
+
 ## Desktop workspace
+
+### Find a tool
+
+Choose **Panels** beside the ribbon tabs to open tools for the current task. For example, on **Results** choose **Path probe**, enter the vertices, choose a point field and press **Probe**. The chart appears directly under the button. Expand **Sampling options** to adjust spacing or **Build from geometry** to use an existing edge or section. Collapsing a section keeps its values active. Expand it again to review or change them.
+
+| Ribbon tab | Panel groups in Window |
+| --- | --- |
+| CAD | Geometry |
+| Mesh | Mesh |
+| Solve | Materials and loads, Solver and studies |
+| Results | Results and plots |
+| Tools | Workflows and learning |
+
+**Find command** works from every tab. Pin frequent actions to [quick access](./gui-gallery.md#group-1). In **Tools → Panels → Workflow tools**, type part of a calculator name and select a suggestion. Switching calculators keeps your inputs while the window stays open.
+
+### Keep the viewport controls focused
+
+In **Documents → Display**, choose a result under **Colour by**. **Component** appears for fields with multiple components. When a point vector is available, choose it under **Deform by** to reveal **Scale** and **Undeformed**. Select **(undeformed)** to return to the original geometry. The colour settings remain available throughout.
+
+During playback, open the circled **i** beside **Loop**, **Once** or **Ping-pong** for an explanation of the range and direction. In the entity table, the **i** beside the numeric filters explains how **Min** and **Max** include their endpoints.
+
+### Understand a parameter
+
+Look for a circled **i** beside an input. Hover for a hint, click for a longer look, or focus the input and press **F1**. Press **Esc** to dismiss the explanation. Every input in **Workflow tools** has help, including the text boxes for lists and JSON.
+
+- In **Thermal setup**, work through **Flow conditions**, **Heat transfer**, then **Thermal inertia and time step**. Open the help for **Kinematic viscosity** to check how to convert dynamic viscosity. [See the example](./gui-gallery.md#parameter-help).
+- In **Study**, choose **latin** to set the number of runs and the seed, or **factorial** to set the number of levels per parameter. Switching back restores the values you entered.
+- In **Fasteners**, choose **listed** to type positions instead of specifying a circle. In **Streamlines**, expand **Seed shape and clipping** and choose **ring** to set its radius.
+
+
+![Results panels and a temperature event on the mesh](./public/images/desktop/task-panels.png)
+
+### Open a model
 
 Open one or more files with **Ctrl+O** or drop them into the window. The application reads them in order. Click a document name to make it active. Its checkbox controls visibility independently. The panel lists the most common cell types, with the full breakdown in the tooltip. The status bar counts points, cells and fields in the active document.
 
@@ -186,9 +221,65 @@ A meshed surface keeps its `cad:face` / `cad:edge` ids, so faces stay pickable a
 
 ## Transient results
 
-*File → Open series…* (or `--series 'run/*.vtu'`, or `session.open_series(...)`) opens a [time series](./sequences.md) as one document; steps are read on demand. The time toolbar steps through it with a slider and *Play*; a step change is logged once (`session.set_step(12)`), not every frame of playback. The colour field is kept across steps, and *Post → Fixed colour range* (`session.set_view(range=(0.0, 1.0))`) holds the colour bar still while the field changes.
+Open **Results → Series** or **File → Open series…** to load a [time series](./sequences.md) as one document. The command line accepts `--series 'run/*.vtu'` and the console accepts `session.open_series('run/*.vtu')`. The viewer reads steps on demand. **Results → Set range** fixes the colour scale so the same colour represents the same value throughout playback.
 
-*Results → Probe* (Ctrl+L, prefilled with the bounding-box diagonal) runs `session.probe(start, end, n=200, field=None)`: the fields are interpolated along the line and plotted against arc length in the plot dock, which redraws when the step changes.
+![A moving heat source with its live temperature profile, a pinned earlier profile and a node history linked to the playback bar](/images/desktop-gui-playback.png)
+
+### Review a time interval
+
+- Drag the slider to preview a step number and its time. Release to load that frame. Type a **Step** number or enter a physical time in **t** and press Enter to jump to the nearest available sample. The toolbar counts from 1. Python uses zero-based indices, so step 8 corresponds to `session.set_step(7)`.
+- Set **From** and **To** to limit playback. The outer step buttons jump to these endpoints. The arrows beside Play move one frame at a time. Reset restores the full interval.
+- Choose **Once**, **Loop** or **Ping-pong** and toggle the double left arrow for reverse playback. Adjust the target speed from 1 to 30 frames per second. Loading and rendering large frames can reduce the actual rate. Playback records the final step in the macro log. Save mesh edits before switching steps.
+
+### Compare simulation and measurements
+
+![A simulated temperature history and synthetic thermocouple readings with the largest absolute error marked in orange](/images/desktop-gui-errors.png)
+
+1. Open a mesh or series. Choose **Results → Import data** and select a UTF-8 table. The preview shows up to eight records. Check the delimiter (comma, tab, semicolon or pipe), header setting and time column. Check one or more value columns. Each data row must have the same number of columns.
+2. Match the time and value units to the simulation. Each conversion multiplies by a scale and then adds an offset. For example, enter `0.001` as the time scale to convert milliseconds to seconds. Value settings apply to all checked columns. Unit labels in headers are descriptive. The app does not infer conversions.
+3. Choose **Import**. Times must be finite and strictly increasing. Empty cells, `NA`, `N/A`, `null` and nonfinite numeric readings give gaps. An invalid column cancels the entire import. Dashed curves show observations. Saving the project embeds the converted samples, so reopening does not require the table. Replaying a recorded import command still needs the file.
+4. Add a simulation history or import another curve. With at least two time histories, choose **Plot → Errors** and select **Prediction** and **Reference**. Prediction times must increase strictly. The app linearly interpolates the prediction at each reference time without extrapolating or filling gaps. Each matched pair carries equal weight. The signed error is prediction minus reference.
+5. The chart reports matched samples, bias (mean signed error), mean absolute error (MAE), root mean square error (RMSE) and peak absolute error. **Go to largest error** seeks the nearest available simulation frame. **Export errors** writes time, reference, interpolated prediction and signed residual. Unmatched readings remain in the file with unavailable values left blank.
+
+The equivalent import command is `session.import_history("sensor.csv", 0, [1, 2], time_scale=0.001)`. Column indices start at zero. **Plot → CSV** labels imported samples as `observed`. Remove one curve from **Statistics** or use **Results → Clear** to clear all plot data.
+
+### Track a group over time
+
+![Minimum, mean and maximum temperatures of 48 nodes with sample coverage and IDs of the nodes responsible for the extrema](/images/desktop-gui-group-history.png)
+
+1. Open a series and choose **Inspect → Data**. Select a node or element field column. Choose a set, filter the table or select individual rows. **Group history** uses the selected rows when present and all matching rows otherwise. With no filters or selection it uses the whole mesh.
+2. Choose **Minimum, mean and maximum** to get three curves in one pass, or choose a single statistic. The app captures the displayed IDs once and resolves them again in every frame. A threshold therefore tracks the original group even when values later cross that threshold. Missing IDs stop the request. Files without explicit IDs need consistent entity ordering.
+3. Hover over the chart to see the finite sample count and, for minimum or maximum, the responsible ID. Missing numeric values are excluded. A frame with no finite samples leaves a gap. Each entity has equal weight. **Sum of column** adds the selected scalar values, so a magnitude column sums individual magnitudes. Use a signed component to preserve cancellation.
+4. Open **Plot → Statistics**, select an extrema curve and choose **Go to minimum** or **Go to maximum**. The app seeks the exact frame and focuses the mesh on the responsible node or element. The first occurrence wins a tie. Mean and sum curves jump to the frame only. Projects retain sampled curves, counts and source IDs.
+
+For example, `session.time_histories("cell", [12, 19, 34], "cell:S", "von_mises", statistics=("min", "mean", "max"), group="Root")` tracks three elements. Pass `None` instead of the list to use every current element ID.
+
+### Compare curves
+
+![Four temperature histories and their colour-matched statistics on a moving heat source](/images/desktop-gui-statistics.png)
+
+1. Open a series, choose **Inspect → Data** and select a node or element field column. Use Ctrl or Shift to select several rows, then choose **History**. The app reads each step once and adds the curves together. Missing IDs or cancellation leave the existing plot intact. The equivalent Python command is `session.time_histories("node", [282, 290, 299, 304], "point:Temperature")`. When the file supplies no IDs the rows must retain their order across frames.
+2. Open **Plot → Statistics** to pause playback and compare the curves. Colour swatches match the chart. **At min** and **At max** give the first occurrence of each extreme in time or distance. Select a history and use **Go to minimum** or **Go to maximum** to seek the exact sample and locate its source when available. For a live line these buttons mark the sample on the mesh. Pinned profiles retain their statistics without a link to the original geometry.
+3. **Copy table** puts full-precision values on the clipboard as tab-separated text. Mean and root mean square (RMS) weight each finite sample equally. The signed trapezoidal integral uses actual time or distance intervals, skips gaps and requires an increasing axis with at least one adjacent finite pair. A dash means the statistic is unavailable.
+4. **Remove history** deletes just the selected history. **Save chart** on the Plot toolbar exports the displayed figure as a 200 dpi PNG or a vector SVG or PDF. Use **CSV** for the underlying samples.
+
+### Pick a line on the mesh
+
+![The line from A to B across a heated bar with a selected sample, its live temperature and a dashed reference profile](/images/desktop-gui-probe.png)
+
+1. Display an undeformed mesh with numeric point data. Choose a point field and click **Results → Pick line**. Playback pauses. Click near a node on the active mesh to mark **A**, then a second node for **B**. Press **Esc** to cancel. Picking uses the nearest node of the hit cell. With no point field active the plot samples all numeric point arrays. Vector curves show magnitude.
+2. Alternatively, open **Inspect → Data**, choose **node** and a field column, select two rows and click **Probe line**. The first row in the current table order defines A. This works for interior nodes too. Both methods record `session.probe_nodes(start_id, end_id, field=...)` using the displayed IDs. The line stays at the coordinates of the picked nodes in that frame, even on a moving mesh.
+3. Choose a live line in **Plot** and click the profile chart. The cursor snaps to the nearest sample along that line. The viewport shows distance from A and, for a single curve, the current value. Play the series to track that distance through time. The overlay appears in the main view while the Plot panel and undeformed mesh are visible.
+4. Use the **Line** menu to hide the overlay, reverse A and B, change the interval count or remove just that line. The default 200 intervals give 201 samples. Pinned curves keep their original direction and values. The equivalent commands for the first line are `session.update_probe(0, reverse=True)`, `session.update_probe(0, n=100)` and `session.remove_probe(0)`.
+
+### Compare line profiles
+
+1. Choose **Results → Probe** (`Ctrl+L`). Enter two endpoints, a segment count and an optional point field. Each curve shows values along the line, using magnitude for vectors. Gaps indicate samples outside the mesh.
+2. Select **Pin frame** in the Plot panel. Change the step to compare the live solid curves with the dashed reference curves. Pin more frames to compare several times. Choose a frame in the list and click **Unpin** to remove only its reference curves. **Results → Clear** removes live probes, pinned profiles and histories.
+3. Add a **Results → History** curve and click the chart to jump to the nearest time. Hover over either chart to read a sampled value. The vertical marker shows the current time.
+4. Save the project to keep the sampled references alongside the saved mesh. **CSV** exports rows labelled `probe`, `pinned` and `history`. A pinned profile needs no source series to reopen. Interactive playback still needs the series.
+
+The [FEM post-processing notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) uses `session.pin_profiles()` to compare deflection along a beam at two loads. Use `session.unpin_profiles(0)` to remove the first reference.
 
 ## Results post-processing
 
@@ -234,6 +325,170 @@ result = session.envelope("point:Temperature", documents=["Inlet", "Centre", "Ou
 source = session.governing_source(905, "maximum", open_source=True)
 ```
 
+### Limit episodes and events
+
+A history that hovers around a limit is easier to review as episodes than as raw samples. `session.history_events` scans the plotted simulated histories (never measured curves) for stretches beyond an upper, lower or band limit. Hysteresis keeps a noisy pulse as one episode: it ends only after the value returns by that distance inside the limit. A minimum duration drops short episodes. Linear interpolation places entry and exit between samples, while hold uses the sample times.
+
+An episode reports its entry, exit, peak time and value, and recovery time (peak to exit). An episode already active at the first sample, or still active at the last, is marked unresolved and has no recovery time. A non-finite sample or a spacing above the maximum gap splits an episode there and lists the interval as unresolved, so missing data is never filled.
+
+Combine channels with `any` (overlap merged), `all` (simultaneous) or `sequence` (each next channel starts within a given time of the previous one). Each occurrence names its earliest contributor and the governing source with the largest excess. Navigate with `next_occurrence`, `previous_occurrence` and `playback_window` (lead-in and follow-up, clamped to the series). The CSV export lists thresholds, durations, source IDs, evidence frames and the unresolved intervals.
+
+```python
+from meshioplusplus_gui.events import Limit
+out = session.history_events(Limit(upper=75, hysteresis=2, min_duration=0.5), rule="any", path="events.csv")
+```
+
+Open **Results → Events**. Choose a simulated history, or combine all simulated histories. To check a region directly, open a series, colour by a cell field, select cells and press **Use selected cells and active cell field**. The dock collects maxima for an upper limit, minima for a lower limit and both for a band. The source list distinguishes even identically named histories. Check the units before combining channels.
+
+1. Set the thresholds, hysteresis, minimum duration and crossing convention. Expand **Crossings and combination rules** for these options. For sequences, set the allowed time between successive entries independently of playback padding.
+2. Select **Find events**, then click an interval under the time slider or a row in the table. The taller interval is the current occurrence. **Previous** and **Next** step through the list. **Loop** wraps at its ends.
+3. Choose **Show source** to visit the governing sample and highlight the responsible node or cell when its ID and source series are available. **Set range** brackets the occurrence with recorded frames, including lead-in and follow-up from **Playback padding**. Use the normal playback controls to play or repeat that range.
+4. Use **Add to report** to copy the source, limit, interval and peak into Report Builder, or **Export table…** for CSV. **Save limits** stores the rule and numeric settings on the current document. Save the project to keep them. Recompute the table after reopening. Saved histories alone cannot restore a missing source series.
+
+![The selected temperature event locates node 115 at the governing frame](./public/images/desktop/timeline.png)
+
+See the [event and report examples](./gui-gallery.md#group-33) and the [FEM notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) for a stress-limit example.
+
+### Workspace, presentation and workflow building blocks
+
+Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. In **Customise ribbon…**, type a tab or group name to narrow the list. Clearing the search restores the full list and keeps your check marks. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
+
+**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Window → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
+
+**Save current layout…** records local dock positions, the active tab, hidden groups, compact mode, quick access, viewport layout and splitter proportions. To share the arrangement, use **Export layout…** and **Import layout…**. The JSON includes panel visibility and view choices. Native window coordinates, model contents and file history stay local. Review unavailable commands before applying. Missing pins stay in the list for when their provider returns. **Reset layout** brings the panels and ribbon back without editing the model. [See the workspace controls](./gui-gallery.md#group-1).
+
+Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36](./roadmap.md#native-gui). `workspace` stores a layout and quick access strip by action identifier and finds shortcut conflicts by focus context: a global key overlaps every context, while sketch capture and the viewport do not overlap each other. It previews an import by listing unavailable actions and always keeps a recovery command reachable. `presentation_tracks` interpolates display properties with hold, linear or eased keys, snaps keys to simulation events and keeps solver samples discrete unless interpolation is requested. Its frame manifest records a checksum per frame, so an interrupted export renders only missing or changed frames. `workflow_cache` reruns a step only when its inputs, parameters or provider change, and reports why.
+
+### Analysis building blocks
+
+The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
+
+The Selection Sets dock has a working-selection row: *Grow* adds one ring of node-sharing cells, *Shrink* removes one, *Invert* flips the set within the document, *Undo* and *Redo* step through selections only (mesh edits never touch this history) and *Save as set* promotes the result to a named set. From Python, `session.select_cells`, `grow_selection(rings=…, max_angle=…, stop_sets=[…])`, `shrink_selection`, `invert_selection`, `undo_selection`, `redo_selection` and `promote_selection` do the same. Growth by angle stops at a fold, and cells of a named seam set are never added. The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within 20 pixels, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Lasso gestures, visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 21.3](./roadmap.md#gui-precise-viewport-selection)).
+
+Further Qt-free modules back the roadmap groups [21.3](./roadmap.md#gui-precise-viewport-selection), [21.20](./roadmap.md#gui-load-paths-time-functions-and-combinations), [21.30](./roadmap.md#gui-modal-and-harmonic-response), [21.31](./roadmap.md#gui-signal-analysis-and-experimental-correlation) and [21.37](./roadmap.md#gui-extension-development-and-distribution). `selection_ops` provides containment and crossing windows, polygon lasso, radius brush, depth-ordered candidates, growth by adjacency or angle that stops at named cells, one-ring shrink, inversion within a scope, and a selection history separate from mesh undo. `load_functions` evaluates table, ramp, step and sine time functions and linear load combinations, and reports the governing combination at an entry. `signal_analysis` resamples, detrends, filters, computes amplitude spectra, cross-correlation lag and fit metrics. `modal` computes the modal assurance criterion, matches modes between two sets and builds a receptance by modal superposition with its resonance peaks. `extension_check` finds shortcut conflicts among enabled extensions, previews what enabling one would introduce and keeps the settings of absent extensions.
+
+### Review and scale building blocks
+
+**Results → Analysis** opens a tabbed dock over four of these modules. *Signals* reports the dominant frequency of a plotted history and, against a second history, RMSE, bias, R² and lag. *Contrast* rates a foreground and background pair with a shape-plus-text verdict. *Memory* estimates geometry, connectivity, fields and GPU copies from counts before a large model is opened. *Sizes* checks the largest neighbour ratio of a chain of mesh sizes.
+
+More Qt-free modules back [21.2](./roadmap.md#gui-accessible-navigation-and-visual-consistency), [21.12](./roadmap.md#gui-mesh-size-field-editor), [21.16](./roadmap.md#gui-mesh-acceptance-and-adaptation-cycles), [21.25](./roadmap.md#gui-design-exploration-and-uncertainty), [21.35](./roadmap.md#gui-large-models-and-progressive-loading) and [21.38](./roadmap.md#gui-learning-paths-and-release-verification). `accessibility` checks WCAG contrast, previews colour-vision deficiencies and flags colours that become indistinguishable. `size_field` evaluates point and line sources with growth against a background size and reports gradation. `acceptance` tests per-cell criteria with an allowed violating fraction and runs a bounded measure-and-refine loop that stops when it stalls. `design_exploration` builds factorial and Latin hypercube plans, summarises outcomes, ranks standardised sensitivities and selects only the cases whose parameters changed. `large_models` estimates memory before opening, keeps a byte-budgeted cache that records why it evicted each entry, and discards late reads for superseded seeks. `diagnostics_bundle` previews a bundle, redacts home directories and refuses model files.
+
+### Modelling and result building blocks
+
+Nine more Qt-free modules back [21.4](./roadmap.md#gui-project-recovery-and-revision-branches), [21.6](./roadmap.md#gui-constraint-solving-and-design-parameters), [21.9](./roadmap.md#gui-assembly-placement-and-interference), [21.18](./roadmap.md#gui-material-curves-and-orientation-fields), [21.19](./roadmap.md#gui-beams-shells-and-laminate-layups), [21.24](./roadmap.md#gui-run-orchestration-and-diagnostic-navigation), [21.26](./roadmap.md#gui-field-expressions-and-derived-data-dependencies), [21.27](./roadmap.md#gui-integration-points-and-stress-recovery) and [21.29](./roadmap.md#gui-flow-exploration-and-transport). `project_revisions` keeps named branches of snapshots, compares two heads and lists referenced files missing on this machine. `constraint_solver` resolves named parameters from safe arithmetic expressions and solves 2-D sketches with distance, horizontal, vertical, fixed and perpendicular constraints, reporting remaining degrees of freedom and conflicting constraints. `interference` places parts rigidly and finds penetrating pairs and points by bounding box. `material_curves` validates a stress-strain curve, measures the modulus and offset yield and fits a bilinear law. `laminate` builds the ABD matrix of a layup, ply stresses and a Tsai-Wu index. `solver_log` links warnings to element, node and material names and selects the cases to retry. `field_graph` marks only the transitive dependents of a changed field stale and explains why. `stress_recovery` averages element values at nodes with their spread and computes von Mises and principal values. `streamlines` integrates a vector field with RK4 and reports why each line stopped.
+
+### Editing in the viewport
+
+Use **Window → Selection Sets** with the window, lasso or brush pick modes. Drag a rectangle or lasso to preview a count before release. Brush strokes add cells to the working selection. Expand **Limit viewport picks** to restrict candidates by cell type, region, block or CAD entity. Filters stay active when collapsed. Expand **Combine saved sets** for union, intersection, subtraction or inversion. Invert needs only the selected set. [Compare the three gestures](./gui-gallery.md#group-3).
+
+In **Sketch**, open the **i** beside **Constraints** for the constraint syntax. Expand **Arcs and sketch plane** for curved edges or a different plane normal.
+
+Choose **Handles** with the relevant tool visible. Drag a sketch point, a size source or a streamline seed endpoint. The sketch projects the point back onto its plane and solves again. For boundary layers, enter a point and normal as six numbers in **Symmetry plane** to hold boundary points on that plane as layers grow.
+
+In **Window → Mesh → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Geometry → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
+
+In **Window → Results and plots → Path probe**, sample a polyline and drag horizontally across its chart. The two interval fields follow the selected arc lengths. The viewport highlights the corresponding path segment and the status line gives the sample count, range and mean.
+
+![A shaded interval across the temperature profile highlights its path on the mesh](./public/images/desktop/interval.png)
+
+### Remaining workflow building blocks
+
+In **Job graph**, expand **Resource limits** to cap CPU, memory, scratch space or licence use. Zero leaves a resource unrestricted.
+
+Window → Solver and studies → Job graph takes one line per stage, `name: needs a b; cpu 2; mem 4; time 3`, orders the stages by their declared inputs, rejects unknown inputs and dependency cycles, and plans start and end times under CPU and memory limits with the reason each waiting job is held.
+
+The presentation plan dock also takes a Callouts box of `start end text` lines; each label is drawn at the top left of every frame whose time falls within the range, and it takes part in the frame key so resuming re-renders only changed frames.
+
+With "Faces do not match" ticked, midsurface extraction pairs each top node with the nearest node of the bottom face instead of requiring identical connectivity. The thickness is the distance between the paired nodes, so it overestimates where the bottom face is coarse; the result keeps the top face's cells.
+
+The laminate dock's fibre direction takes a reference vector and an angle. For each surface cell the vector is projected into the cell's plane and rotated about the normal by the angle (right-hand rule); the result is the cell data `fibre_direction`. A cell whose normal is parallel to the reference uses its first edge instead and is counted in the status. The direction is uniform in space, not a field that follows curvature.
+
+"Select cells at seams" in the surface preparation dock runs the seam search and selects every cell that uses a node of a seam pair, which the viewport draws as a selection. It replaces the working selection.
+
+"Add reference aligned in time" in the Signals tab measures the lag of the Compare-with history against the chosen one (peak of the cross-correlation, on the finer of the two time steps) and adds the reference with its times shifted by that lag, labelled with the shift. The original is untouched; the shift is one number for the whole curve, so it will not fix a drifting clock.
+
+Assemble video in the presentation plan dock joins `frame_*.png` in plan order into the named file (`.gif` through Pillow; `.mp4` and `.webm` need ffmpeg on the PATH). A relative name is placed inside the output folder. It refuses until every planned frame is rendered and current, so a video never mixes frames from different settings.
+
+The sketch dock's arcs box takes `arc i j k`: the circle through points i, j and k, drawn from i to k on the side that passes through j. Arcs are added to the created document as extra open polylines of 16 segments; they are not constraints and do not move when the sketch is re-solved after creation.
+
+Render pending frames in the presentation plan dock writes `frame_00000.png`, `frame_00001.png` and so on for the frames the folder's manifest has not verified. Tracks may drive `zoom` (multiplies the fitted view), `azimuth` and `elevation` (degrees of orbit from it); any other track name is refused before anything is drawn, and so is a non-positive zoom. A frame is recorded after its file is written, so re-running after an interruption renders only what is missing.
+
+The Signals tab of the Analysis dock can also add derived histories: a centred moving average of the chosen width (odd; edges are held) or a linear detrend. Each becomes a new curve labelled with its source and operation, so it is plotted next to the raw one; a history with fewer samples than the width, or a repeated operation, is refused.
+
+The material curve dock also takes temperature tables, one property per line (`YOUNG_MODULUS 20:200e9 600:100e9`). They are stored on the material and interpolated linearly by temperature (end values hold), as the problem's materials already do; each table needs two or more points with strictly increasing temperatures.
+
+The Solver log dock also takes a cases box (`name: element 1 2; material steel`, kinds `element`, `node`, `material`). Which cases need a retry intersects each case's objects with those mentioned by the shown error and warning lines (notes are ignored), so filtering the table first narrows the answer. It names cases; it does not start runs.
+
+After a fit, Window → Materials and loads → Material curve can add the law to the current problem (start one first): `YOUNG_MODULUS`, `YIELD_STRESS`, `ISOTROPIC_HARDENING_MODULUS` and the chosen `POISSON_RATIO`, with provenance "fitted from curve". A material of the same name is replaced and the problem is revalidated; the units are whatever the table used.
+
+Surface preparation also extracts a midsurface: choose the top and bottom face documents, which must have the same number of nodes and identical connectivity (node i of one faces node i of the other). The result takes the node-wise midpoints and stores the distance between each node pair as the point data `thickness`; faces that do not match are refused with the reason.
+
+Window → Results and plots → Presentation plan takes tracks as a header `name [hold|linear|ease]` followed by `time value` lines (one value, or three for a vector; blank line between tracks). Plan frames samples every track at each output time and gives each frame a checksum of its settings. With an output folder set, frames already verified by that folder's manifest are not counted again, so an interrupted export resumes. Save plan writes `plan.json`; the dock does not render frames itself.
+
+Window → Workflows and learning → Extensions shows the window's extension registry (`window.extensions`, created empty when nothing registered one). Each row has the extension's state and the shortcuts it declares in an optional `shortcuts` attribute. Enabling an extension reports the keys it shares with an already enabled one instead of refusing, and the conflict list always names every key claimed twice. Safe mode holds every extension without disabling it. Settings stored for plugins that are not installed are listed and kept, never discarded.
+
+Window → Mesh → Boundary layer takes a target y+, flow velocity, reference length, kinematic viscosity, growth ratio, stack thickness and core mesh size. The first height uses a flat-plate skin-friction estimate (Cf = 0.026 Re^-1/7); the layer count is the smallest geometric stack reaching the thickness. A core-to-last-layer ratio outside 0.5 to 2 is flagged as abrupt. A first height that is not below the thickness is refused. The design does not touch the mesh yet.
+
+Window → Materials and loads → Thermal setup takes flow velocity and length, the fluid's kinematic viscosity, diffusivity and conductivity, and the solid's conductivity, density, specific heat, volume, wetted area and mesh size, all in SI units. It reports Re and the regime, Pr, the average flat-plate Nusselt number (laminar or turbulent correlation), the film coefficient, Bi using volume/area as the length, the largest stable explicit step (a conservative 1-D bound) and the lumped time constant. Bi below 0.1 is reported as acceptable for a lumped model. The film coefficient is a flat-plate estimate, not a substitute for a conjugate simulation.
+
+Window → Materials and loads → Fasteners takes a circular pattern (centre, radius, count, start angle) or listed `x y` positions, an in-plane force and a moment about the pattern centroid, a fastener diameter and plate thickness. Equal fasteners share the force directly and the moment as a rigid-plate twist, so the shares always sum to the applied force. The critical fastener's resultant gives the bearing stress; a tightening torque gives the short-form preload (K = 0.2). "Add fastener positions as points" creates a point document at those positions on z = 0.
+
+Window → Materials and loads → Load functions saves named time functions: `table` takes `time:value` pairs, `ramp` `start= end= [value=]`, `step` `at= [value=]`, `sine` `frequency= [amplitude= phase=]`; bad or missing parameters are rejected by name. The combination box takes `field factor [function]` lines over point fields of the active document; the result is `sum(factor * function(t) * field)` stored under the result name. Functions live in the dock and are not saved with the project.
+
+Window → Materials and loads → Laminate takes plies as `angle thickness` lines (bottom to top), one orthotropic ply material (`E1 E2 G12 nu12`) with its strengths (`Xt Xc Yt Yc S`, in the same units) and an applied mid-plane strain. The ABD matrix tells whether the stack is symmetric (no extension-bending coupling); each ply gets its material-axis stresses and a Tsai-Wu index, where 1 or more fails. Curvature is not applied and all plies share one material.
+
+Window → Results and plots → Linked plots builds panels from the active document's time histories (one panel per field, histories with a single step are ignored). The shared cursor range is the union of all curves' times, and Read at cursor interpolates every curve at that time and lists the values per panel. The panels are listed, not yet drawn side by side.
+
+Window → Solver and studies → Case readiness lists the items a problem type requires (materials, boundary conditions, loads). Tick the ones the case defines and Check names what is missing; typing a solver's supported features, one per line, also names the required items it does not declare. The check does not read the open case yet; ticking is manual.
+
+Window → Results and plots → Modal correlation takes two documents and the point fields in each that hold mode shapes (one field per mode; vector fields are flattened). Both sets must have the same number of values. The table is the MAC matrix (1 for the same shape up to scale and sign, near 0 for orthogonal ones) and the status lists greedy best matches above the threshold. A mode shape that is all zero is rejected.
+
+Window → Results and plots → Streamlines takes a vector point field, a seed line (start, end, count), a step length and a step limit. The field at a point is the inverse-distance average of the four nearest nodes, so lines are only as good as the nodal data. Integration is fixed-step RK4 and stops on leaving the mesh bounding box, at stagnation or at the step limit; the status counts lines per reason. The result is a new line document.
+
+Window → Results and plots → Path probe takes polyline vertices (`x y [z]` per line), a scalar point field and a sample count. Samples are evenly spaced in arc length; the value is the inverse-distance average of the four nearest nodes (the node value itself on a node), so it is a nodal estimate, not an element interpolation. The reported distance to the nearest node shows how far a sample is from real data. Export CSV writes `s,value,distance_to_node`.
+
+In **Window → Results and plots → Nodal recovery**, browse for a CalculiX `.dat` or a `.csv`, `.tsv` or `.txt` table. Plain tables start with the element and integration-point numbers followed by components. A header can identify a time column, for example `element,ip,time,sxx,syy`. Enter a time or leave it blank for the last table. Read the stresses, choose a zero-based cell index and inspect the raw samples, mean and spread. Solver element numbers default to the cell index plus one. [See the sample values](./gui-gallery.md#group-27).
+
+Window → Results and plots → Nodal recovery averages a scalar cell field over the cells that share each node and stores `<field>:nodal` and `<field>:jump` as point data in one undoable edit. The jump index is the spread of the contributing cells relative to the local scale; nodes above 0.5 are flagged, because averaging hides a real jump there (a material interface or a singular corner). Nodes used by no cell are NaN. Vector and tensor cell fields are not averaged.
+
+Window → Results and plots → Derived fields defines a point-data field from an expression over existing fields. Expressions allow arithmetic, `**` and the functions `sqrt abs exp log sin cos maximum minimum`; nothing else is evaluated. Definitions that would depend on themselves are refused. Any mesh edit marks the derived fields stale; Recompute writes them in dependency order as a single undoable edit, and skips only the fields that read one that failed.
+
+Window → Solver and studies → Study takes `name low high` lines and generates either a Latin hypercube (one sample per stratum of every parameter, reproducible from the seed) or a full factorial (capped at 100000 runs). Export plan CSV writes `run,<parameters>`. After running the cases elsewhere, paste one response per line (a blank line marks a failed run); the dock reports the summary, the failed count, R² of the linear fit and the standardised sensitivity of each parameter, ranked.
+
+Window → Solver and studies → Solver log reads a log from a file or the text box. A line containing error, warning or note becomes a diagnostic; element, node and material references in it are listed. Select mentioned elements turns the shown diagnostics' element numbers into cells of the active document (the checkbox says whether the solver counts from 1) and tells you how many numbers fall outside the mesh.
+
+Window → Materials and loads → Material curve reads strain and stress pairs (spaces, commas, semicolons or tabs; `#` starts a comment) from the text box or a file. Fit bilinear rejects tables whose strain does not strictly increase, then reports Young's modulus (fitted on points below 40% of the peak stress), the stress where the curve crosses the offset line, and the post-yield slope, and plots the table against the fit.
+
+Window → Geometry → Surface preparation compares a wall thickness with the smallest span (under 10% suggests a shell), lists node pairs within the seam tolerance, and sews them by keeping the lowest index of each cluster. Point data follows the kept nodes, cell data the surviving cells, and cells with repeated nodes after merging are dropped. Seam search and sewing are limited to 5000 nodes.
+
+Window → Geometry → Features edits a feature dependency list: add a feature with the features it reads, suppress or unsuppress the selected one (the status names the dependents that stop rebuilding), roll back to a feature so later ones are inactive, or delete a feature nothing reads. The list is not yet bound to geometry.
+
+Window → Geometry → Sketch holds three text blocks: parameters (`name = expression`, resolved in dependency order, cycles rejected), points (`x y` per line) and constraints (`distance i j value`, `horizontal i j`, `vertical i j`, `perpendicular a b c d`, `fix i`). Solve moves the points, reports the remaining degrees of freedom and names conflicting constraint lines; unsolved points are replaced by the solution so the next edit starts from it. Create outline document writes the closed polyline on a plane through the origin with the given normal.
+
+Window → Geometry → Section drawing cuts the active document's surface cells with a plane given by an origin and a normal and shows how many segments result. Export SVG writes the segments, fitted to the sheet, with a title block (title, revision); the file has no timestamp so repeated exports are byte-identical. Volume cells are not cut.
+
+Window → Mesh → Size field edits point and line size sources (size, radius, growth) with a background size and evaluates them at the active document's nodes, reporting the size range, the worst gradation across edges (above 1.5 is flagged) and a rough cell count. Optionally the sizes are stored as the point data `size_field`; that is an undoable edit.
+
+Window → Mesh → Acceptance checks the active document's per-cell quality metrics against criteria (metric, comparison, limit, allowed violating fraction). Each row shows pass or FAIL with the violating count and fraction, and "Select violating cells" puts them in the working selection.
+
+Window → Geometry → Shared topology merges nodes of the open documents within a tolerance, then reports the faces each pair of documents has in common and each document's outer faces. Faces are compared by their merged node set.
+
+**Window → Mesh → Blocking** edits a table of hexahedral blocks with their i, j and k divisions and a list of linked edges (`block, axis, block, axis`). *Check links* names every pair whose divisions differ, *Propagate larger divisions* raises linked edges to the larger value until stable and reports the total cell count, and *Plan sweep layers* gives the geometric layer thicknesses that fill a sweep length exactly. Blocks are numbers only: there is no block geometry, vertex association to CAD or O-grid creation yet.
+
+**Window → Geometry → Assembly** moves a document rigidly (a translation, optionally after a rotation about the X, Y or Z axis through the origin) and lists interfering pairs. Placement leaves connectivity and data untouched and is undoable (`session.place_document`). Interference compares axis-aligned bounding boxes only (`session.interference(tolerance)`), so it can report a pair that does not touch, for example two diagonal parts. Exact solid interference, mates and constraints between parts, and placement by picking faces are not built yet.
+
+**Window → Mesh → Mesh surgery** finds the open boundary loops of the active surface and caps the selected ones (or all) with triangle fans. The caps are appended as a new last block, oriented opposite to their neighbours so the surface stays consistently oriented, which keeps every existing cell number and therefore every named selection set. The report names any set that did change, each repair is recorded in a repair log and *Undo last repair* restores the mesh. Fans suit small, near-planar holes; larger or curved holes need a better fill and are not covered yet. From Python: `session.boundary_loops()`, `session.fill_holes(loops)` and `session.repair_log()`.
+
+**Window → Solver and studies → Solver deck** opens a keyword-deck inspector: *Open deck…* lists every `*KEYWORD` block with its parameters and line, shows the data lines of the selected block, names undefined references (a section pointing at a missing material, for example) and reports whether normalising the deck changes it. *Save normalised copy…* writes the canonical form. It reads and checks only; it does not edit the deck or run a solver.
+
+**Results → Tutorials** (the *Tutorials* dock) offers four short offline exercises: inspecting a plate, repairing a mesh, setting up a heat case and comparing a sensor with a simulation. Each starts on a disposable `tutorial-…` document, and a step completes when the model reaches its condition (a document opened, a command in the log, a selection set defined), so the ribbon, a shortcut or the console all count. The dock names the ribbon command for each step and explains a missing prerequisite. *Remove tutorial data* deletes only the tutorial documents. Progress is stored with the workspace, so a tutorial resumes after a restart (its disposable model is added again). The *Sample gallery* dock lists three generated models with a recorded result from a closed-form solution (a heated plate, a tip-loaded cantilever and channel flow), each with its expected point and cell counts, field range, dependencies and download size (none: nothing is downloaded); *Open*, *Verify the open copy* and *Reset to the original* work on the selected row (`gallery`). **Help → Diagnostic bundle…** previews everything a bundle would contain (application versions, the rendering backend, the number of documents and the commands taken with quoted names such as file paths replaced by a placeholder) before it writes a zip. The command log is added only when ticked and has home folders redacted. Model files and project data are never included. Recorded solver outputs, the sample gallery and automated visual checks are not built yet.
+
+**Results → Workflow** turns recorded commands into a reusable workflow. Select log lines and *Promote selected*: quoted document names become roles, and any step that needs an interactive pick is reported so a saved selection can be bound instead. List input files, one per line, and *Run on inputs*: each file replays in its own session, a failure stops only that file, and steps whose code, input geometry and provider version are unchanged come from the cache, so editing a late step reruns only the downstream work. *Export recipe…* writes a headless script and names the steps that still need the desktop. Conditional branches and per-part iteration are not implemented yet.
+
+**Results → Tools** opens form-driven calculators over several of these modules: a thermal case (Reynolds, Prandtl, film coefficient, Biot), boundary-layer sizing from a target y+, a fastener group under force and moment, a laminate stiffness summary, a material curve fit from strain and stress pairs, a solver capability check, a keyword deck check, sweep layer planning, solver log review, design plans, load combinations with time functions, parameter expressions, spectra, extension and shortcut conflict checks, log redaction, a rotation-flow streamline, a constrained sketch rectangle driven by parameter expressions, part interference, block division checks, feature suppression, idealisation screening, section hatching, derived-field recompute order, stress invariants and mode matching. The same calculations run headless through `meshioplusplus_gui.workflow_tools.run`.
+
+The last 14 groups of [roadmap section 21](./roadmap.md#native-gui) each have a Qt-free core. `sketch_planes` builds planes from three points or a face normal and converts between local and world coordinates. `feature_tree` records feature dependencies, suppression and rollback and reports the first failure of a rebuild. `idealisation` flags thin walls, builds a midsurface and finds and sews small gaps. `shared_topology` merges coincident nodes across parts and separates conformal interfaces from the outer boundary. `section_drawing` cuts edges with a plane, measures dimensions and hatches regions. `blocking` checks and propagates linked block divisions and plans geometric sweep layers. `bl_design` sizes the first layer from a target y+ and counts layers for a thickness. `repair_history` finds boundary loops, fills holes, checks that named sets survive and replays a log. `solver_capability` lists what a problem type still needs. `connections` lays out fastener patterns and shares an in-plane force and moment over them. `thermal_setup` computes Biot, Reynolds and Nusselt numbers and stable time steps. `deck_inspect` parses keyword decks, finds undefined references and checks a normalised round trip. `paths` parametrises a path by arc length and moves a probe along it. `plot_composition` links panels through a shared cursor.
+
 ### Measure reference geometry
 
 Open **Inspect → Measure**, choose *Distance*, *Angle* or *Radius* and click **Pick in view**. Pick distinct nodes on the active document in the main view with deformation off. The second node is the angle vertex. Three non-collinear nodes define a circle. To reproduce a measurement exactly, enter zero-based point indices and choose *Use indices*. The file IDs shown by Query can differ from these indices.
@@ -250,6 +505,20 @@ The *Inspect* ribbon tab checks a model before it is solved.
 - **Shrink and mesh checks.** *Shrink* draws each cell apart (`session.set_view(shrink=0.8)`); *Free edges* and *Non-manif.* draw the boundary and non-manifold edges in red, with their count in the display panel.
 
 ![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)
+
+### Entity data table
+
+Open **Inspect → Data** or the **Entity Table** tab under **Results → Calc**. The table follows the active document and time step. Choose **node** for coordinates or **element** for cell types and connectivity. The **id** column and connectivity use the IDs shown in the viewport. The **index** column gives the zero-based mesh position, with elements ordered by block.
+
+![The element table filters 2,016 hexahedra to 168 matches above a temperature threshold, highlighted in the viewport](/images/desktop-gui-entities.png)
+
+1. Choose a mesh region, a point or cell set, or a named selection. Search across columns, or choose a numeric column and enter inclusive **Min** and **Max** limits. Leave either bound blank for an open interval. Column headers sort the entire filtered table. The footer reports the count and finite minimum, mean and maximum of the chosen data column for selected rows or all matches.
+2. Select **Colour by** for a supported field or component. Vectors have magnitude and component columns. Six- and nine-component tensors also have a von Mises column. With a time series open, select one or more rows and choose **History** to compare the field at those IDs across the series.
+3. Click a row to mark the entity or double-click to frame it. **Inspect → Query** selects the corresponding row when you pick the active mesh in the viewport. **Highlight** outlines the selected elements or all matching elements if the selection is empty. **Clear mark** removes the overlay.
+4. Choose **Create set** to save selected rows or, with no selection, all matches as a fixed selection in the active document. The set becomes available in the table filter and **Inspect → Sets**. Save the project to keep it.
+5. **Copy rows** (`Ctrl+C`) copies the selected rows with headers. **Export** writes all matching rows in their current order. CSV is built in. Install `meshioplusplus-gui[excel]` for XLSX export. Large Excel IDs are written as text to preserve their digits.
+
+The [FEM notebook](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/82_desktop_fem_postprocessing.ipynb) demonstrates the same selection workflow using `EntityTable.from_mesh` and `session.define_selection`.
 
 ## Probing, tables and comparison
 
@@ -306,7 +575,7 @@ Use the ribbon, **Window** menu or **Find command** (`Ctrl+Shift+P`) to access t
 - **Clip Plane dock (`ui/viewport_grid.py`):** **Home → Clip** opens a non-mutating display clip plane controller with origin/normal spinboxes, X/Y/Z presets, invert, crinkle (whole-cell) mode, and a 3D plane gizmo in `Scene` that leaves the source mesh untouched.
 - **Quality & Diagnostics inspector (`ui/quality_dock.py`):** **Inspect → Inspector** runs `review_quality` against built-in acceptance profiles, displays an interactive histogram (click a bin to highlight those cells in the viewport) and sortable failure table (double-click to focus), and runs `diagnose_mesh` with one-click stitch-repair preview and undoable apply.
 - **Measurements dock (`ui/measurement_dock.py`):** **Inspect → Measure** computes anchored point-to-point distances, 3-point angles and radii, and mass/section properties, draws 3D leader-line and caption overlays in `Scene`, and exports dimensions to CSV.
-- **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and provides a filterable/sortable node and element spreadsheet with viewport cell highlighting and CSV export.
+- **Calculator & Entity Table (`ui/calculator_dock.py`):** **Results → Calc** evaluates typed field expressions (`evaluate_formula`), attaches and colours the derived field undoably with min/max/mean reductions, and shares a panel with the [entity data table](#entity-data-table).
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
 - **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).
 - **Pipeline Graph editor (`ui/pipeline_graph_dock.py`):** **Tools → Graph** builds a visual operation DAG over `pipeline_steps.json` with non-mutating intermediate node previews, undoable full-graph execution through `session.apply`, and export to JSON pipelines or Python macros.
