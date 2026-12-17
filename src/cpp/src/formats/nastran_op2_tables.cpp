@@ -492,7 +492,7 @@ Op2Fields op2_fields_of(const char* pCard) {
 
 std::vector<detail::NastranCardRows> op2_read_elements(
     const Op2Stream& rS, const std::vector<Op2Table>& rTables,
-    const std::unordered_set<std::int64_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
+    const detail::FlatIdMap<std::size_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
     std::vector<std::vector<double>>& rBar) {
     const Op2Words& w = rS.Words();
     std::map<std::string, detail::NastranCardRows> cards;
@@ -545,7 +545,7 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                 const std::int64_t* row = words.data() + i * size;
                 ok = row[0] > 0 && (i == 0 || row[0] > words[(i - 1) * size]);
                 for (std::size_t c = 0; c < corners && ok; ++c)
-                    ok = row[first + c] > 0 && rGrids.count(row[first + c]) != 0;
+                    ok = row[first + c] > 0 && rGrids.Contains(row[first + c]);
             }
             if (ok)
                 chosen = size;

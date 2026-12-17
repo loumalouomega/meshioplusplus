@@ -31,6 +31,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/nastran_model.hpp"
+#include "nastran_model_flat.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
@@ -145,15 +146,45 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                              nullptr);
 }
 
-NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-                               const std::unordered_map<std::int64_t, std::size_t>& rGridIndex,
-                               const std::unordered_set<std::int64_t>& rScalarPoints,
-                               const std::map<std::int64_t, std::string>& rPtype,
-                               const std::string& rWho,
-                               const std::vector<std::vector<std::int64_t>>& rComps,
-                               const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+template <class Map>
+const std::size_t* nm_find_grid(const Map& rM, std::int64_t Key) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>) {
+        return rM.Find(Key);
+    } else {
+        const auto it = rM.find(Key);
+        return it == rM.end() ? nullptr : &it->second;
+    }
+}
+
+template <class Map>
+void nm_reserve_cells(Map& rM, std::size_t N) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>)
+        rM.Reserve(N);
+    else
+        rM.reserve(N);
+}
+
+template <class Map>
+bool nm_insert_cell(Map& rM, std::int64_t Key, std::size_t Val) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>) {
+        rM.Push(Key, Val);
+        return true;
+    } else {
+        return rM.emplace(Key, Val).second;
+    }
+}
+
+template <class OutT, class GridMap>
+OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                            const GridMap& rGridIndex,
+                            const std::unordered_set<std::int64_t>& rScalarPoints,
+                            const std::map<std::int64_t, std::string>& rPtype,
+                            const std::string& rWho,
+                            const std::vector<std::vector<std::int64_t>>& rComps,
+                            const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
     std::vector<NmBlock> blocks;
     std::size_t dropped = 0;
+    std::vector<std::int64_t> conn;
     for (std::size_t ci = 0; ci < rCards.size(); ++ci) {
         const NastranCardRows& card = rCards[ci];
         const NastranCardSpec* spec = nastran_card_spec(card.mCard);
@@ -173,6 +204,13 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                           {},
                           {},
                           {}};
+        if (spec->mQuadratic == nullptr) {
+            linear.mConn.reserve(n * linear.mNodes);
+            linear.mEid.reserve(n);
+            linear.mPid.reserve(n);
+            linear.mComp.reserve(n * 2);
+            linear.mBar.reserve(n * kNmBarWidth);
+        }
         std::size_t partial = 0;
         // A spring or damper grounded at its first end: the other end leads.
         const bool grounded_first =
@@ -205,14 +243,14 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
             // A vertex has one end: no second component.
             if (&b == &linear && spec->mLinearNodes == 1)
                 comp[1] = 0;
-            std::vector<std::int64_t> conn(b.mNodes);
+            conn.resize(b.mNodes);
             bool ok = true;
             for (std::size_t k = 0; k < b.mNodes && ok; ++k) {
                 const std::size_t src = (quad && spec->mPermutation)
                                             ? static_cast<std::size_t>(spec->mPermutation[k])
                                             : k;
-                const auto it = rGridIndex.find(row[src]);
-                if (it == rGridIndex.end()) {
+                const std::size_t* it = nm_find_grid(rGridIndex, row[src]);
+                if (it == nullptr) {
                     if (rScalarPoints.count(row[src]) == 0)
                         throw ReadError(rWho + ": " + card.mCard + " " +
                                         std::to_string(card.mEid[i]) + " references " +
@@ -222,7 +260,7 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                                         " as its node " + std::to_string(src + 1));
                     ok = false;  // a scalar point, not a GRID
                 } else {
-                    conn[k] = static_cast<std::int64_t>(it->second);
+                    conn[k] = static_cast<std::int64_t>(*it);
                 }
             }
             if (!ok) {
@@ -247,8 +285,13 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
     if (dropped != 0)
         log::warn("{}: skipped {} element(s) that connect scalar points", rWho, dropped);
 
-    NastranCells out;
+    OutT out;
     {
+        std::size_t total_eids = 0;
+        for (const NmBlock& b : blocks)
+            if (b.mCard != "CONM2")
+                total_eids += b.mEid.size();
+        nm_reserve_cells(out.mCellIndex, total_eids);
         std::vector<NDArray> eids;
         std::vector<NDArray> pids;
         std::size_t shared = 0;
@@ -257,7 +300,7 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
             out.mSizes.push_back(b.mEid.size());
             if (b.mCard != "CONM2")
                 for (std::size_t i = 0; i < b.mEid.size(); ++i)
-                    shared += out.mCellIndex.emplace(b.mEid[i], out.mNumCells + i).second ? 0U : 1U;
+                    shared += nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
             NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
             std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
@@ -393,6 +436,28 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
         rMesh.AddRegion(Region(name, RegionKind::Cell, entry.second, p, nm_int_array(entry.first)));
     }
     return out;
+}
+
+NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                               const std::unordered_map<std::int64_t, std::size_t>& rGridIndex,
+                               const std::unordered_set<std::int64_t>& rScalarPoints,
+                               const std::map<std::int64_t, std::string>& rPtype,
+                               const std::string& rWho,
+                               const std::vector<std::vector<std::int64_t>>& rComps,
+                               const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+    return nastran_add_cells_impl<NastranCells>(rMesh, rCards, rGridIndex, rScalarPoints, rPtype,
+                                                rWho, rComps, rBar, pIds);
+}
+
+NastranCellsFlat nastran_add_cells_flat(
+    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+    const FlatIdMap<std::size_t>& rGridIndex,
+    const std::unordered_set<std::int64_t>& rScalarPoints,
+    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
+    const std::vector<std::vector<std::int64_t>>& rComps,
+    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+    return nastran_add_cells_impl<NastranCellsFlat>(rMesh, rCards, rGridIndex, rScalarPoints,
+                                                    rPtype, rWho, rComps, rBar, pIds);
 }
 
 namespace {

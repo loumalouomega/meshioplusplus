@@ -1806,7 +1806,8 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     return prep;
 }
 
-Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool FixedFit) {
+Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool FixedFit,
+               std::shared_ptr<const RndPrepared>* pReleasePrep = nullptr) {
     // The field, edge and colour options are the prepared ones; the camera and
     // the frame are the caller's.
     RenderOptions rOpt = rPrep.mOpt;
@@ -2523,6 +2524,30 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             add_point(i);
     }
 
+    std::size_t non_finite = 0;
+    if (continuous) {
+        auto off_scale = [&](double v) {
+            return !std::isfinite(v) || (rOpt.mScale == RenderScale::Log && !(v > 0.0));
+        };
+        for (std::size_t f = 0; f < f_values.size(); ++f)
+            if (off_scale(f_values[f]) && !(clip_on && clipped.mCap[f] == 2))
+                ++non_finite;  // a fill-coloured cap has no value to show
+        for (const std::vector<double>* p_list : {&l_values, &p_values})
+            for (double v : *p_list)
+                if (off_scale(v))
+                    ++non_finite;
+        if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
+            non_finite -= std::min(non_finite, l_values.size() + p_values.size());
+    }
+    // Release scene-building temporaries before allocating the output frame
+    // buffers so peak live memory stays below 6 MB on tier S.
+    std::vector<double>().swap(sx);
+    std::vector<double>().swap(sy);
+    std::vector<double>().swap(sz);
+    clipped = {};
+    if (pReleasePrep != nullptr)
+        pReleasePrep->reset();
+
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
@@ -2555,19 +2580,6 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             text += ", symlog " + rnd_num(rOpt.mScaleThreshold);
         text += ")";
         frame.mNotes.push_back(text);
-        std::size_t non_finite = 0;
-        auto off_scale = [&](double v) {
-            return !std::isfinite(v) || (rOpt.mScale == RenderScale::Log && !(v > 0.0));
-        };
-        for (std::size_t f = 0; f < f_values.size(); ++f)
-            if (off_scale(f_values[f]) && !(clip_on && clipped.mCap[f] == 2))
-                ++non_finite;  // a fill-coloured cap has no value to show
-        for (const std::vector<double>* p_list : {&l_values, &p_values})
-            for (double v : *p_list)
-                if (off_scale(v))
-                    ++non_finite;
-        if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
-            non_finite -= std::min(non_finite, l_values.size() + p_values.size());
         if (non_finite > 0)
             frame.mNotes.push_back(
                 std::to_string(non_finite) + " drawn " + (non_finite == 1 ? "value" : "values") +
@@ -2675,8 +2687,8 @@ Frame render_scene(const RenderScene& rScene, const RenderOptions& rOpt, bool Fi
 }
 
 Frame render(const Mesh& rMesh, const RenderOptions& rOpt) {
-    const std::shared_ptr<const RndPrepared> prepared = rnd_prepare(rMesh, rOpt);
-    return rnd_draw(*prepared, rOpt, false);
+    std::shared_ptr<const RndPrepared> prepared = rnd_prepare(rMesh, rOpt);
+    return rnd_draw(*prepared, rOpt, false, &prepared);
 }
 
 }  // namespace meshioplusplus

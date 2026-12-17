@@ -119,27 +119,52 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
         }
         const std::string type(cb.Type());
         if (cb.IsPolyhedron()) {
-            std::vector<std::vector<std::vector<std::int64_t>>> cells(kept.size());
+            std::vector<std::int64_t> cell_offsets(kept.size() + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i)
+                cell_offsets[i + 1] =
+                    cell_offsets[i] +
+                    static_cast<std::int64_t>(cb.NumFaces(static_cast<std::size_t>(kept[i])));
+            std::vector<std::int64_t> face_offsets(
+                static_cast<std::size_t>(cell_offsets.back()) + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                const std::size_t c = static_cast<std::size_t>(kept[i]);
+                const std::size_t nf = cb.NumFaces(c);
+                const std::size_t fbase = static_cast<std::size_t>(cell_offsets[i]);
+                for (std::size_t f = 0; f < nf; ++f)
+                    face_offsets[fbase + f + 1] = static_cast<std::int64_t>(cb.Face(c, f).second);
+            }
+            for (std::size_t f = 0; f + 1 < face_offsets.size(); ++f)
+                face_offsets[f + 1] += face_offsets[f];
+            std::vector<std::int64_t> flat(static_cast<std::size_t>(face_offsets.back()));
             parallel_for_bw(kept.size(), [&](std::size_t i) {
                 const std::size_t c = static_cast<std::size_t>(kept[i]);
-                cells[i].resize(cb.NumFaces(c));
-                for (std::size_t f = 0; f < cb.NumFaces(c); ++f) {
-                    auto face = cb.Face(c, f);
-                    cells[i][f].reserve(face.second);
+                const std::size_t nf = cb.NumFaces(c);
+                const std::size_t fbase = static_cast<std::size_t>(cell_offsets[i]);
+                for (std::size_t f = 0; f < nf; ++f) {
+                    const auto face = cb.Face(c, f);
+                    std::size_t dst = static_cast<std::size_t>(face_offsets[fbase + f]);
                     for (std::size_t k = 0; k < face.second; ++k)
-                        cells[i][f].push_back(new_point[static_cast<std::size_t>(face.first[k])]);
+                        flat[dst++] = new_point[static_cast<std::size_t>(face.first[k])];
                 }
             });
-            out.AddPolyhedronBlock(type, std::move(cells));
+            out.AddPolyhedronBlock(type, std::move(flat), std::move(face_offsets),
+                                   std::move(cell_offsets));
         } else if (cb.IsRagged()) {
-            std::vector<std::vector<std::int64_t>> rows(kept.size());
+            std::vector<std::int64_t> row_offsets(kept.size() + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i)
+                row_offsets[i + 1] =
+                    row_offsets[i] +
+                    static_cast<std::int64_t>(cb.RowSize(static_cast<std::size_t>(kept[i])));
+            std::vector<std::int64_t> flat(static_cast<std::size_t>(row_offsets.back()));
             parallel_for_bw(kept.size(), [&](std::size_t i) {
                 const std::size_t c = static_cast<std::size_t>(kept[i]);
-                rows[i].reserve(cb.RowSize(c));
-                for (std::size_t k = 0; k < cb.RowSize(c); ++k)
-                    rows[i].push_back(new_point[static_cast<std::size_t>(cb.Row(c)[k])]);
+                const std::size_t rs = cb.RowSize(c);
+                const std::int64_t* row = cb.Row(c);
+                std::size_t dst = static_cast<std::size_t>(row_offsets[i]);
+                for (std::size_t k = 0; k < rs; ++k)
+                    flat[dst++] = new_point[static_cast<std::size_t>(row[k])];
             });
-            out.AddPolygonBlock(type, std::move(rows));
+            out.AddPolygonBlock(type, std::move(flat), std::move(row_offsets));
         } else {
             const NDArray& conn = cb.Conn();
             const std::size_t npc = cb.NodesPerCell();

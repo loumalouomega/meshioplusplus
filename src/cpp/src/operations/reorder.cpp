@@ -344,7 +344,7 @@ ReorderResult reorder_apply(const Mesh& rMesh, std::vector<std::int64_t> node_pe
             });
         } else {
             parallel_for_bw(nc, [&](std::size_t c) {
-                std::vector<std::int64_t> nodes;
+                static thread_local std::vector<std::int64_t> nodes;
                 detail::cell_node_ids(cb, c, n, nodes);
                 key[c] = reorder_cell_key(nodes, node_perm);
             });

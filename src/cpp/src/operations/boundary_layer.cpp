@@ -362,7 +362,6 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
     // offset_surface.
     detail::OffsetNormals normals =
         detail::offset_normals(x, faces, o.mReverse ? -1.0 : 1.0, o.mNormalSmoothIterations);
-    const std::vector<std::vector<std::int64_t>>& nbrs = normals.mNeighbours;
     const std::vector<Vec3>& dir = normals.mDirections;
     const std::vector<double>& stretch = normals.mStretch;
     const std::vector<char>& used = normals.mUsed;
@@ -407,7 +406,7 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
             if (!(sigma[P] > 0.0))
                 return;
             double shortest = std::numeric_limits<double>::infinity();
-            for (const std::int64_t q : nbrs[P])
+            for (const std::int64_t q : normals.Neighbours(P))
                 shortest = std::min(shortest, detail::vec3_norm(detail::vec3_sub(
                                                   point(q), point(static_cast<std::int64_t>(P)))));
             const double want = total * stretch[P];
@@ -422,12 +421,13 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
     for (int it = 0; it < o.mSmoothIterations; ++it) {
         std::vector<double> next = sigma;
         for (std::size_t p = 0; p < np; ++p) {
-            if (!used[p] || nbrs[p].empty())
+            const auto pnbrs = normals.Neighbours(p);
+            if (!used[p] || pnbrs.empty())
                 continue;
             double mean = 0.0;
-            for (const std::int64_t q : nbrs[p])
+            for (const std::int64_t q : pnbrs)
                 mean += sigma[static_cast<std::size_t>(q)];
-            mean /= double(nbrs[p].size());
+            mean /= double(pnbrs.size());
             next[p] = std::min(sigma[p], 0.5 * (sigma[p] + mean));
         }
         sigma = std::move(next);

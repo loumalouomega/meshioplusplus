@@ -119,11 +119,21 @@ const FacetHit* FacetIndex::Find(const std::int64_t* pCorners, std::size_t N) co
 
 bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet, CellType& rType,
                  std::vector<std::int64_t>& rNodes) {
-    const auto [block, row] = global_to_block_row(block_bases(rMesh), Cell);
-    if (block == static_cast<std::size_t>(-1) || Facet < 0)
+    if (Cell < 0 || Facet < 0)
+        return false;
+    std::size_t block = 0;
+    std::int64_t base = 0;
+    const std::size_t nblocks = rMesh.NumCellBlocks();
+    for (; block < nblocks; ++block) {
+        const std::int64_t nc = static_cast<std::int64_t>(rMesh.Cells(block).NumCells());
+        if (Cell < base + nc)
+            break;
+        base += nc;
+    }
+    if (block == nblocks)
         return false;
     const auto cb = rMesh.Cells(block);
-    const std::size_t r_row = static_cast<std::size_t>(row);
+    const std::size_t r_row = static_cast<std::size_t>(Cell - base);
     if (cb.IsRagged()) {
         // A polyhedron's facet k is its face k; a polygon's is its edge k,
         // from node k to node k + 1 (the Side numbering, doc/regions.md).
@@ -148,7 +158,7 @@ bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet, CellT
     const CellType type = cell_type_from_name(std::string(cb.Type()));
     const NDArray& conn = cb.Conn();
     const std::size_t k = cb.NodesPerCell();
-    const std::size_t r = static_cast<std::size_t>(row);
+    const std::size_t r = r_row;
     const int dim = cell_type_dimension(type);
     rNodes.clear();
     if (dim == 3) {

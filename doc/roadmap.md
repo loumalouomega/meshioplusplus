@@ -911,16 +911,6 @@ At tier XL (10.37M tetrahedra), `interpolate_cells` previously took **268.24 s**
 - **ABI.** Core-private implementation change: ABI unchanged.
 - **Done when.** `interpolate_cells` at tier L/XL speeds up by `> 5×` (XL under 30 s, `interpolate` XL extra RSS cut by `> 1.5 GB`), and all `bench_ops --hash` digests match `before.csv` bit-for-bit across backends and thread counts.
 
-### 5.31 Continuous AABB pre-filter, thread-local candidate scratch, and hoisted views in `conservative_interpolate` {#perf-conservative-interpolate}
-
-`conservative_interpolate` is the #6 heaviest row in `benchmark/instructions_S.csv` at **2.25 B** instructions, **987** allocations, and **8.87 MB** peak live bytes at tier S on 10,368 tets (down from 3.13 G instructions and 11,594 allocations before the first pass). **S–M**
-
-- **State today.** Landed: the bounding-box pre-filter, a target-face and source-face separating-plane reject in `cons_clip_tetra_tetra_volume` (every source corner beyond one target face plane by twice the clip's tolerance gives exactly 0), a chunked CSR (`mOffsets`/`mEntries`) replacing `mBySimplex`'s vector-of-vectors, single `sqrt` via `scale_sq`, and hoisted `DoubleView`s and block tables. Tier S fell from 3.13 G to 2.25 B instructions (-28%), allocations from 1,506 to 987 (-34.5%), and peak live bytes from 10.93 MB to 8.87 MB (-18.8%) with identical digests at tier S (culling face-touching pairs via `<=`/`>=` cut instructions to 786 M but changed the digest, so strict `<`/`>` was kept).
-- **Steps.**
-  - **5.31.3 Cheaper clip for overlapping pairs.** Reduce tier-S instructions below 2.25 B (target `> 40%` below the 3.13 G baseline) and allocations below `300` without changing face-touching boundary tie-breaks.
-- **ABI.** Core-private (`operations/conservative_interpolate.cpp`): ABI unchanged.
-- **Done when.** `conservative_interpolate` tier-S allocations drop to `< 300`, tier-S instructions drop by `> 40%` from the 3.13 G baseline (now -28%), and every `bench_ops --hash` digest matches `before.csv` bit-for-bit.
-
 ### 5.32 XL peak-memory and scratch reduction in `feature_edges`, `agglomerate`, and `region_adjacency` {#perf-xl-peak-rss}
 
 In the 10.37M-tet XL study (`doc/spikes.md` lines 56, 57, and 64), the three highest resident-memory spikes above the 6.3 GB setup baseline are `feature_edges` (**11.3 GB**, **+5.0 GB**, 56.85 s), `agglomerate` (**11.0 GB**, **+4.8 GB**, 51.66 s), and `region_adjacency` (**10.3 GB**, **+4.1 GB**, 39.25 s). **M**
@@ -934,18 +924,6 @@ In the 10.37M-tet XL study (`doc/spikes.md` lines 56, 57, and 64), the three hig
 - **ABI.** Core-private: ABI unchanged.
 - **Done when.** Extra RSS above setup at tier L and XL drops by `> 45%` across `feature_edges`, `agglomerate`, and `region_adjacency` (bringing all three under 8.8 GB at XL) with identical `bench_ops --hash` digests.
 
-### 5.34 Reusable record/model buffers in `ansys_rst` {#perf-readers-csr}
-
-`read_rst` (**66,901** allocs at tier S, down from `131,350`) is the last remaining high-allocation reader from the original four (`read_openfoam` 284,676 -> 2,154, `read_ragged_tecplot` 176,580 -> 336, and `read_nastran` 255,884 -> 206 all met the `< 5,000` target and are closed). **M**
-
-- **State today (verified in `src/cpp/src/`).**
-  - `openfoam` (`formats/openfoam.cpp`, `formats/face_cells_common.hpp`), `tecplot` (`formats/tecplot.cpp`), and `nastran` (`formats/nastran.cpp`) are done and meet `< 5,000` allocations at tier S with bit-identical digests.
-  - `detail/ansys_model.cpp`: `amod_resolve` and `amod_midside_edges` now return `std::span` over `static constexpr` arrays, `row` scratch is hoisted, and `element_loc` uses a sorted `ElLoc` vector built only when cell components exist (`read_rst` tier-S allocations `131,350 -> 66,901` (-49.1%), peak live `7.15 MB -> 6.66 MB`, instructions `74.1 M -> 54.3 M` (-26.7%), digests unchanged).
-- **Steps.**
-  - **5.34.2 Remaining `ansys_rst` / `ansys_model` block-assembly allocations.** Eliminate the remaining per-element / per-block allocations in `ansys_rst.cpp` and `detail/ansys_model.cpp` to bring `read_rst` below `5,000` allocations at tier S.
-- **ABI.** Core-private reader bodies: ABI unchanged.
-- **Done when.** Tier-S `alloc_calls` fall to `< 5,000` in `read_rst` (and XL extra RSS of `read_openfoam` and `read_ragged_tecplot` is verified on an XL host), with all parsed mesh digests matching `before.csv` across `SEQ`, `OPENMP`, and `TBB`.
-
 ### 5.35 Parallel sweeps in `optimize_volume` and `adapt_volume`: the remaining serial passes {#perf-parallel-tet-sweeps}
 
 `optimize_volume` and `adapt_volume` now run their worst-cell smoothing and their 2-3, edge-removal, and multi-face passes in parallel with results bit-identical to the serial sweep; what is left serial caps their thread scaling below the target. **M–L**
@@ -956,16 +934,6 @@ In the 10.37M-tet XL study (`doc/spikes.md` lines 56, 57, and 64), the three hig
   - **5.35.5 Measure on 8 threads.** Repeat the timings with `OPENMP` and `THREADS` on an 8-core machine. **S**
 - **ABI.** Core-private (`detail/tet_flips.*`, `operations/adapt_volume.cpp`): ABI unchanged.
 - **Done when.** On 8 threads (`OPENMP` and `THREADS`), `optimize_volume` and `adapt_volume` achieve `>= 3.5×` wall-clock speedup over one thread at tiers M and L, `SEQ` is no slower than today, and digests at 1, 4, and 8 threads agree bit-for-bit with the serial code.
-
-### 5.36 Tile-binned software rasterizer in `operations/render.cpp` (`render_ss4` peak `< 6 MB` stretch) {#perf-tile-rasterizer}
-
-`render_ss4_800x480` dropped from **104.4 MB** peak live bytes and **830.5 M** instructions to **6.72 MB** (-93.6%) and **641.7 M** (-22.7%, `2,131` allocs); only the optional `< 6 MB` stretch target remains. **S**
-
-- **State today.** `detail/raster.cpp` bins primitives into 32 px tiles via flat CSR (`RstCsrBins`), shrinks `RstTri`/`RstSeg`, draws each tile into a tile-local buffer in `rasterize_downsampled` (skipping empty tiles), and uses branchless inside tests + scanline early-exit in `rst_draw_tri`. All four render digests are unchanged at tiers S and M.
-- **Steps.**
-  - **5.36.2 Trim remaining 0.72 MB to reach `< 6 MB` peak live bytes** (optional low-priority stretch target; the `-20%` instruction target is already met at `-22.7%`).
-- **ABI.** Core-private (`detail/raster.cpp`, `operations/render.cpp`): ABI unchanged.
-- **Done when.** `render_ss4_800x480` peak live bytes in `allocs_S.csv` drop below `6 MB` (now 6.72 MB), with all four render benchmark digests and golden PNG/TTY frames remaining byte-for-byte unchanged.
 
 ### 5.38 Chunked parallel number parsing for the remaining large ASCII readers {#perf-ascii-chunked}
 
@@ -990,49 +958,6 @@ The December 2026 pass (shared kernels, CSR staging, and flat-table rewrites) wa
 - **ABI.** Core-private throughout: ABI unchanged.
 - **Done when.** Each site above is either reduced with identical digests and no gate row slower than 1%, or recorded here with the reason it was left.
 
-### 5.40 Eliminate per-cell heap allocations in `stats`, `mass_properties`, and `diff` {#perf-per-cell-scratch}
-
-Three core inspection operations sit near the top of `benchmark/allocs_S.csv` solely because they construct temporary `std::vector`s inside per-cell `parallel_for` loops: `stats` (**115,837** allocs, #5 overall, 73.1 M instructions), `mass_properties` (**115,801** allocs, #6 overall, 121.0 M instructions), and `diff` / `diff_narrow` (**62,211** / **62,215** allocs, 17.1 M / 18.2 M instructions) on 10,368 cells. **XS–S**
-
-- **State today (verified in `src/cpp/src/operations/`).**
-  - `stats.cpp`: `stats_surface_area` (lines 63, 79) and `compute_stats` (lines 168, 202, 221, 237) allocate `std::vector<Vec3> coords` (and `detail::CellRings` for solid cells) per cell inside `parallel_for(nc, ...)`.
-  - `mass_properties.cpp`: `mp_solid_cell` (lines 156–158) allocates `detail::CellRings rings` and `std::vector<Vec3> coords` per solid cell, and `mp_surface_cell` (lines 192–194) allocates `std::vector<Vec3> c` per surface cell inside `parallel_for`.
-  - `diff.cpp`: `diff_compare_block` (lines 212–217) allocates `std::vector<std::int64_t> na, nb` per cell inside `parallel_for(nc, ...)`, even when both blocks are rectangular and unmapped (`pconn_a && pconn_b && !pNodeMap`).
-- **Steps.**
-  - **5.40.1 Stack and chunk-hoisted scratch in `stats` and `mass_properties`.** Read corner coordinates for rectangular standard cells (`cc <= 27`) into a stack `std::array<Vec3, 27>` and hoist `detail::CellRings` + `coords` per chunk via `parallel_for_chunks` for solid/ragged cells (with a direct 4-node tet fast path using `detail::tet_volume6` where bit-identical).
-  - **5.40.2 Rectangular fast path and chunk-hoisted scratch in `diff`.** Compare rectangular unmapped blocks (`pconn_a && pconn_b && !pNodeMap`) directly row-by-row with zero heap allocations, and hoist `na`/`nb` per chunk (or stack `std::array<std::int64_t, 64>` for `npc <= 64`) for mapped and ragged blocks.
-- **ABI.** Core-private (`operations/{stats,mass_properties,diff}.cpp`): ABI unchanged.
-- **Done when.** Tier-S `allocs` drop below `500` for `stats` (from `115,837`), `mass_properties` (from `115,801`), and `diff`/`diff_narrow` (from `62,211`), `instructions_S.csv` drops by `> 15%` on each, and `tools/bench_ops.sh --hash` digests are unchanged across `SEQ`, `OPENMP`, `TBB`, and `THREADS`.
-
-### 5.41 Flat-buffer and zero-`istringstream` rewrites for `read_abaqus`, `read_gmsh22_ascii`, and `read_op2` {#perf-reader-allocs-2}
-
-After `read_openfoam`, `read_nastran`, and `read_ragged_tecplot` closed under 5.34, three widely used readers remain above 35,000 allocations at tier S (10,368 cells) in `benchmark/allocs_S.csv`: `read_abaqus` / `read_abaqus_sparse` (**67,350** allocs, 41.2 M instructions), `read_gmsh22_ascii` / `read_gmsh22_sparse` (**62,324** allocs), and `read_op2` (**38,238** allocs, **10.96 MB** peak live bytes, 43.1 M instructions). **S**
-
-- **State today (verified in `src/cpp/src/formats/`).**
-  - `abaqus.cpp`: `mPoints` is `std::vector<std::vector<double>>` (line 158, one heap vector per vertex), `abq_expand_lines` (line 411) materialises one `std::string` per input line, and `abq_read_lines` allocates `split(line, ',')`, `std::vector<double> c` (line 269), and `std::vector<std::int64_t> vals` (line 290) per line.
-  - `gmsh.cpp`: `read_elements` (lines 1017–1037) falls back to a serial loop whenever `gmsh22_parallel_elements` declines (including tier S), allocating `std::string line`, `detail::TextStream iss(line)`, and `std::vector<std::int64_t> v` on every element line even though `gmsh22_int_token` (line 834) already exists in the same file.
-  - `nastran_op2.cpp` and its split units: per-record and per-block scratch vectors hold `10.96 MB` peak live bytes across `38,238` allocations at tier S.
-- **Steps.**
-  - **5.41.1 Flatten `abaqus.cpp` points and line scanning.** Store points in a flat `std::vector<double>` over `std::string_view` slices from `detail::FileSource` (keeping owned storage only for `*INCLUDE` files) and hoist row-parse scratch vectors out of the node and element loops.
-  - **5.41.2 Replace `TextStream` in `gmsh.cpp`'s serial `$Elements` fallback.** Scan each line via `rCur.Line(true)` (`std::string_view`) and `gmsh22_int_token` into one hoisted `std::vector<std::int64_t> v`.
-  - **5.41.3 Profile and hoist `read_op2` record scratch.** Run `valgrind --tool=dhat` on `read_op2` at tier S and hoist the top per-element/per-record buffers.
-- **ABI.** Core-private format readers: ABI unchanged.
-- **Done when.** Tier-S `allocs` drop below `2,000` for `read_abaqus`, `read_gmsh22_ascii`, and `read_op2`, `instructions_S.csv` drops on all three, and all `bench_ops --hash` digests and reader fuzz regressions pass unchanged.
-
-### 5.42 Scratch hoisting in `split_interface` and ragged `partition` / `reorder` {#perf-ragged-and-split-allocs}
-
-Three topology operations allocate 40,000–65,000 small vectors at tier S (10,368 cells) in `benchmark/allocs_S.csv`: `partition_ragged` (**63,107** allocs, 80.8 M instructions, 4.45 MB peak), `split_interface` (**60,495** allocs, 135.5 M instructions, **13.05 MB** peak live bytes — #8 peak live bytes in the suite), and `reorder_ragged` (**41,725** allocs, 58.0 M instructions, 2.08 MB peak). **S**
-
-- **State today (verified in `src/cpp/src/operations/`).**
-  - `interfaces.cpp` (`split_interface`, lines 1635–1715): allocates `std::vector<std::int64_t> full_nodes` and `key` per selected facet and `nodes_b` inside the facet-group loop.
-  - `reorder.cpp` (`reorder_apply`, line 348): allocates `std::vector<std::int64_t> nodes` per ragged cell inside `parallel_for` to compute `reorder_cell_key`.
-  - `partition.cpp`: `partition_ragged` incurs `63,107` allocations across its polyhedron adjacency and partition extraction path (exact call sites to confirm with `valgrind --tool=dhat`).
-- **Steps.**
-  - **5.42.1 Hoist scratch in `split_interface` and `reorder_apply`.** Reuse per-loop / per-chunk `full_nodes`, `key`, and `nodes` buffers in `interfaces.cpp` and `reorder.cpp` (in the pattern of `detail/cell_centroids.cpp` line 46).
-  - **5.42.2 Profile and flatten `partition_ragged` allocations.** Run `valgrind --tool=dhat` on `partition_ragged` at tier S and hoist or CSR-flatten the per-cell allocations in its polyhedron graph and extraction path.
-- **ABI.** Core-private (`operations/{interfaces,reorder,partition}.cpp`): ABI unchanged.
-- **Done when.** Tier-S `allocs` drop below `2,000` for `split_interface`, `reorder_ragged`, and `partition_ragged`, `split_interface` peak live bytes drop by `> 25%`, and `bench_ops --hash` digests are unchanged across backends and thread counts.
-
 ### 5.43 Instruction and peak-memory reduction in `compute_sdf` and `boundary_layer` {#perf-sdf-and-bl}
 
 Two core geometry operations remain in the top 8 heaviest rows of `benchmark/instructions_S.csv` without an open item: `compute_sdf` (**1.24 B** instructions, #7 overall; **26.99 MB** peak live bytes, #2 overall behind only `tetrahedralize_octree`) and `boundary_layer` (**1.08 B** instructions, #8 overall; **35,131** allocations) at tier S. **S–M, measure first**
@@ -1041,8 +966,7 @@ Two core geometry operations remain in the top 8 heaviest rows of `benchmark/ins
   - `sdf.cpp` (`compute_sdf`, lines 253–320): materialises full `std::vector<detail::Vec3> queries(n)` and `std::vector<detail::DistanceHit> hits(n)` buffers before scattering `mSignedDistance` (and optional band/inside/source-cell arrays) into output `NDArray`s, holding `queries` + `hits` + outputs simultaneously (`26.99 MB` peak at tier S).
   - `boundary_layer.cpp`: runs `35,131` heap allocations and `1.08 B` instructions at tier S across front-collision BVH queries, normal smoothing, and prism/hex extrusion (the exact breakdown has not been profiled since the December 2026 BVH-stack reuse).
 - **Steps.**
-  - **5.43.1 Chunked streaming query in `compute_sdf`.** Profile `compute_sdf` (`perf` / `callgrind` + `dhat`), then evaluate `detail::query_distances` in fixed-size chunks (e.g. 4,096 queries per chunk via `parallel_for_chunks`) writing directly into the output `NDArray`s without full-mesh `queries`/`hits` vectors; check whether `tri_bvh` distance queries can early-exit outside `mBandWidth` in narrow-band mode.
-  - **5.43.2 Profile and trim `boundary_layer` allocations and collision checks.** Run `valgrind --tool=dhat` and `callgrind` on `boundary_layer` at tier S to locate the remaining `35,131` allocations and top instruction hotspots, hoist per-layer/per-face scratch, and re-record baselines.
+  - **5.43.2 Profile and trim `boundary_layer` allocations and collision checks.** Run `valgrind --tool=dhat` and `callgrind` on `boundary_layer` at tier S to locate the remaining `25,565` allocations (about 20,000 sit in the two `mesh_cad_surface_*` calls inside the benchmark row; see 5.39.1) and top instruction hotspots, hoist per-layer/per-face scratch, and re-record baselines.
 - **ABI.** Core-private (`operations/{sdf,boundary_layer}.cpp`, `detail/surface_query.*`): ABI unchanged.
 - **Done when.** `compute_sdf` tier-S peak live bytes drop by `> 40%` (from `26.99 MB`) and `boundary_layer` tier-S allocations drop below `5,000` (from `35,131`) with `>= 15%` instruction reduction on at least one of the two, and all `bench_ops --hash` digests remain identical across `SEQ`, `OPENMP`, `TBB`, and `THREADS`.
 

@@ -88,17 +88,21 @@ std::string_view abaqus_trim_view(std::string_view rS) {
 std::string abaqus_trim(std::string_view rS) {
     return std::string(abaqus_trim_view(rS));
 }
-std::vector<std::string_view> split(std::string_view rS, char sep) {
-    std::vector<std::string_view> out;
+void split_into(std::string_view rS, char sep, std::vector<std::string_view>& rOut) {
+    rOut.clear();
     std::size_t first = 0;
     while (first < rS.size()) {
         const auto last = rS.find(sep, first);
-        out.push_back(abaqus_trim_view(
+        rOut.push_back(abaqus_trim_view(
             rS.substr(first, last == std::string_view::npos ? last : last - first)));
         if (last == std::string_view::npos)
             break;
         first = last + 1;
     }
+}
+std::vector<std::string_view> split(std::string_view rS, char sep) {
+    std::vector<std::string_view> out;
+    split_into(rS, sep, out);
     return out;
 }
 
@@ -153,10 +157,63 @@ struct AbqRawSet {
     std::vector<std::string> mRefs;
 };
 
+struct AbqIdMap {
+    std::vector<std::pair<std::int64_t, std::int64_t>> mEntries;
+    bool mSorted = true;
+    bool mContiguous = true;
+    std::int64_t mBaseId = 0;
+
+    void Reserve(std::size_t N) { mEntries.reserve(N); }
+
+    void Insert(std::int64_t Key, std::int64_t Val) {
+        if (mEntries.empty()) {
+            mBaseId = Key;
+            mContiguous = (Val == 0);
+        } else {
+            if (Key <= mEntries.back().first)
+                mSorted = false;
+            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
+                Val != static_cast<std::int64_t>(mEntries.size()))
+                mContiguous = false;
+        }
+        mEntries.emplace_back(Key, Val);
+    }
+
+    const std::int64_t* Find(std::int64_t Key) {
+        if (mContiguous) {
+            const std::int64_t idx = Key - mBaseId;
+            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
+                return &mEntries[static_cast<std::size_t>(idx)].second;
+            return nullptr;
+        }
+        if (!mSorted) {
+            // Last-wins on duplicate keys (matches unordered_map::operator[]).
+            std::stable_sort(mEntries.begin(), mEntries.end(),
+                             [](const auto& a, const auto& b) { return a.first < b.first; });
+            std::size_t w = 0;
+            for (std::size_t r = 0; r < mEntries.size(); ++r) {
+                if (w > 0 && mEntries[w - 1].first == mEntries[r].first)
+                    mEntries[w - 1] = mEntries[r];
+                else
+                    mEntries[w++] = mEntries[r];
+            }
+            mEntries.resize(w);
+            mSorted = true;
+        }
+        const auto it = std::lower_bound(
+            mEntries.begin(), mEntries.end(), Key,
+            [](const auto& a, std::int64_t k) { return a.first < k; });
+        if (it != mEntries.end() && it->first == Key)
+            return &it->second;
+        return nullptr;
+    }
+};
+
 /// Everything one `.inp` file (and everything it `*INCLUDE`s) contributes.
 struct AbqFile {
-    std::vector<std::vector<double>> mPoints;
-    std::unordered_map<std::int64_t, std::int64_t> mPointIds;  // file id -> point index
+    std::vector<std::array<double, 3>> mPoints;
+    std::size_t mFirstPointDim = 0;
+    AbqIdMap mPointIds;  // file id -> point index
     std::vector<AbqBlock> mBlocks;
     // Named groups, kept as *file ids* until the very end: an ELSET may name
     // another ELSET declared later, and a SURFACE may name an ELSET, so the
@@ -261,16 +318,24 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
 
         if (kw == "NODE") {
             ++i;
+            std::vector<std::string_view> tok;
             for (const auto row : abq_data_lines(rLines, i)) {
-                const auto tok = split(row, ',');
+                split_into(row, ',', tok);
                 detail::need_tokens(tok, 1, "Abaqus");
                 const std::int64_t id = detail::strtoll_token(tok[0]);
-                rOut.mPointIds[id] = static_cast<std::int64_t>(rOut.mPoints.size());
-                std::vector<double> c;
+                rOut.mPointIds.Insert(id, static_cast<std::int64_t>(rOut.mPoints.size()));
+                std::array<double, 3> c{0.0, 0.0, 0.0};
+                std::size_t dim = 0;
                 for (std::size_t k = 1; k < tok.size(); ++k)
-                    if (!tok[k].empty())
-                        c.push_back(detail::parse_double_prefix(tok[k]));
-                rOut.mPoints.push_back(std::move(c));
+                    if (!tok[k].empty()) {
+                        const double val = detail::parse_double_prefix(tok[k]);
+                        if (dim < 3)
+                            c[dim] = val;
+                        ++dim;
+                    }
+                if (rOut.mPoints.empty())
+                    rOut.mFirstPointDim = dim;
+                rOut.mPoints.push_back(c);
             }
         } else if (kw == "ELEMENT") {
             const std::string etype = abq_param(params, "TYPE");
@@ -288,10 +353,13 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
 
             ++i;
             std::vector<std::int64_t> vals;
-            for (const auto row : abq_data_lines(rLines, i))
-                for (const auto t : split(row, ','))
+            std::vector<std::string_view> tok;
+            for (const auto row : abq_data_lines(rLines, i)) {
+                split_into(row, ',', tok);
+                for (const auto t : tok)
                     if (!t.empty())
                         vals.push_back(detail::strtoll_token(t));
+            }
 
             const std::size_t stride = static_cast<std::size_t>(n) + 1;
             if (vals.size() % stride != 0)
@@ -306,10 +374,10 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
                 block.mElementIds.push_back(vals[r * stride]);
                 for (int j = 0; j < n; ++j) {
                     const std::int64_t node = vals[r * stride + 1 + static_cast<std::size_t>(j)];
-                    auto pit = rOut.mPointIds.find(node);
-                    if (pit == rOut.mPointIds.end())
+                    const std::int64_t* pit = rOut.mPointIds.Find(node);
+                    if (pit == nullptr)
                         throw ReadError("Abaqus: unknown node id");
-                    block.mConn.push_back(pit->second);
+                    block.mConn.push_back(*pit);
                 }
             }
             // `*ELEMENT, ELSET=name` declares a set covering exactly this block.
@@ -774,13 +842,11 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::size_t dim = 0;
     auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
         rScope.mPointBase = static_cast<std::int64_t>(points.size());
-        for (const auto& [id, local] : rFile.mPointIds)
+        for (const auto& [id, local] : rFile.mPointIds.mEntries)
             rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
-        for (const std::vector<double>& row : rFile.mPoints) {
-            std::array<double, 3> x{0, 0, 0};
-            for (std::size_t k = 0; k < 3 && k < row.size(); ++k)
-                x[k] = row[k];
-            dim = std::max(dim, std::min<std::size_t>(row.size(), 3));
+        for (const std::array<double, 3>& row : rFile.mPoints) {
+            std::array<double, 3> x = row;
+            dim = std::max(dim, std::min<std::size_t>(rFile.mFirstPointDim, 3));
             if (rP.mMoved) {
                 std::array<double, 3> y{};
                 for (std::size_t i = 0; i < 3; ++i)
@@ -883,7 +949,7 @@ Mesh read_abaqus(const std::string& rPath) {
     // --- points -------------------------------------------------------------
     std::size_t dim = 3;
     if (!file.mPoints.empty()) {
-        dim = file.mPoints[0].size();
+        dim = file.mFirstPointDim;
         if (dim == 0)
             dim = 3;
     }
@@ -891,13 +957,14 @@ Mesh read_abaqus(const std::string& rPath) {
     double* pp = points.As<double>();
     for (std::size_t r = 0; r < file.mPoints.size(); ++r)
         for (std::size_t c = 0; c < dim; ++c) {
-            const double v = (c < file.mPoints[r].size()) ? file.mPoints[r][c] : 0.0;
+            const double v = (c < 3) ? file.mPoints[r][c] : 0.0;
             pp[r * dim + c] = v;  // NOSONAR(cpp:S3519)
         }
     mesh.AssignPoints(std::move(points));
 
     // --- cells, plus element id -> global (block-major) cell index -----------
-    std::unordered_map<std::int64_t, std::int64_t> elem_index;
+    AbqIdMap elem_index;
+    const bool need_elem_index = !file.mElemSets.empty() || !file.mSurfaces.empty();
     std::vector<std::string> block_types;
     std::int64_t global = 0;
     for (const AbqBlock& block : file.mBlocks) {
@@ -908,8 +975,10 @@ Mesh read_abaqus(const std::string& rPath) {
             dp[k] = block.mConn[k];  // NOSONAR(cpp:S3519)
         mesh.AddCellBlock(block.mType, std::move(data));
         block_types.push_back(block.mType);
-        for (std::size_t c = 0; c < ncells; ++c)
-            elem_index[block.mElementIds[c]] = global + static_cast<std::int64_t>(c);
+        if (need_elem_index) {
+            for (std::size_t c = 0; c < ncells; ++c)
+                elem_index.Insert(block.mElementIds[c], global + static_cast<std::int64_t>(c));
+        }
         global += static_cast<std::int64_t>(ncells);
     }
 
@@ -920,9 +989,9 @@ Mesh read_abaqus(const std::string& rPath) {
         std::vector<std::int64_t> idx;
         idx.reserve(ids.size());
         for (std::int64_t id : ids) {
-            auto it = file.mPointIds.find(id);
-            if (it != file.mPointIds.end())
-                idx.push_back(it->second);
+            const std::int64_t* it = file.mPointIds.Find(id);
+            if (it != nullptr)
+                idx.push_back(*it);
         }
         NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
         for (std::size_t k = 0; k < idx.size(); ++k)
@@ -935,9 +1004,9 @@ Mesh read_abaqus(const std::string& rPath) {
         std::vector<std::int64_t> idx;
         idx.reserve(ids.size());
         for (std::int64_t id : ids) {
-            auto it = elem_index.find(id);
-            if (it != elem_index.end())
-                idx.push_back(it->second);
+            const std::int64_t* it = elem_index.Find(id);
+            if (it != nullptr)
+                idx.push_back(*it);
         }
         NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
         for (std::size_t k = 0; k < idx.size(); ++k)
@@ -963,9 +1032,9 @@ Mesh read_abaqus(const std::string& rPath) {
                 cells = sit->second;
             } else {
                 const std::int64_t id = std::strtoll(who.c_str(), nullptr, 10);
-                auto eit = elem_index.find(id);
-                if (eit != elem_index.end())
-                    cells.push_back(eit->second);
+                const std::int64_t* eit = elem_index.Find(id);
+                if (eit != nullptr)
+                    cells.push_back(*eit);
             }
             for (std::int64_t g : cells) {
                 const int facet = detail::abaqus_face_index(type_of(g), face);

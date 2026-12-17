@@ -35,6 +35,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/surface_distance.hpp"
+#include "surface_distance_chunk.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/point_triangle.hpp"
@@ -615,13 +616,11 @@ Vec3 sd_feature_normal(const DistanceQuery& rQuery, const TriangleSoup& rSoup, s
 
 }  // namespace
 
-std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
-                                         const std::vector<Vec3>& rPoints,
-                                         const SurfaceDistanceOptions& rOptions) {
+void query_distances_range(const DistanceQuery& rQuery, const Vec3* pPoints, std::size_t Count,
+                           const SurfaceDistanceOptions& rOptions, DistanceHit* pOut) {
     const TriangleSoup& soup = *rQuery.mpSoup;
     const std::size_t ntri = soup.NumTriangles();
-    const std::size_t n = rPoints.size();
-    std::vector<DistanceHit> out(n);
+    const std::size_t n = Count;
 
     if (rOptions.mSign == SdfSign::WindingNumber && rOptions.mMaxWindingWork > 0.0) {
         const double work = static_cast<double>(n) * static_cast<double>(ntri);
@@ -641,13 +640,13 @@ std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
     const double limit2 = banded ? band2 : std::numeric_limits<double>::infinity();
 
     parallel_for(n, [&](std::size_t p) {
-        const Vec3& query = rPoints[p];
+        const Vec3& query = pPoints[p];
         const SdNearestTriangle found = sd_nearest_triangle(rQuery, soup, query, limit2);
         const std::int64_t best_tri = found.mTri;
         const PointTriangleHit& best_hit = found.mHit;
         const double best_d2 = best_hit.mDistanceSq;
 
-        DistanceHit& res = out[p];
+        DistanceHit& res = pOut[p];
         if (best_tri < 0) {
             // Nothing within reach: only possible under a band.
             res.mSignedDistance = band;
@@ -700,6 +699,13 @@ std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
 #ifdef MESHIOPLUSPLUS_SD_COUNT_PROBES
     sd_report_probes("query_distances");
 #endif
+}
+
+std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
+                                         const std::vector<Vec3>& rPoints,
+                                         const SurfaceDistanceOptions& rOptions) {
+    std::vector<DistanceHit> out(rPoints.size());
+    query_distances_range(rQuery, rPoints.data(), rPoints.size(), rOptions, out.data());
     return out;
 }
 

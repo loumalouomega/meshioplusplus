@@ -48992,6 +48992,57 @@ inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule&
 #endif
 #endif
 // ===== end src/cpp/src/detail/always_inline.hpp =====
+// ===== begin src/cpp/src/detail/ansys_model_flat.hpp =====
+/**
+ * @file detail/ansys_model_flat.hpp
+ * @brief Core-private flat CSR model and `ansys_build_mesh_flat` avoiding
+ * per-element `mNodes`/`mSlots` vectors and per-node `unordered_map` nodes.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <span>
+#include <string_view>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+struct AnsysElementFlat {
+    std::int64_t mId = 0;
+    int mSlot = 0;
+    std::int64_t mMat = 0;
+    std::int64_t mReal = 0;
+    std::int64_t mSecnum = 0;
+    std::size_t mNodeOffset = 0;
+    std::size_t mNodeCount = 0;
+};
+
+struct AnsysModelFlat {
+    std::vector<std::int64_t> mNodeIds;
+    std::vector<double> mCoords;
+    std::vector<AnsysElementFlat> mElements;
+    std::vector<std::int64_t> mAllElemNodes;
+    std::map<int, int> mRoutine;
+    std::map<int, std::map<int, int>> mKeyopt;
+    std::vector<AnsysComponent> mComponents;
+};
+
+struct AnsysCellLocationFlat {
+    std::int64_t mBlock = -1;
+    std::int64_t mRow = -1;
+    std::span<const int> mSlots;
+};
+
+Mesh ansys_build_mesh_flat(const AnsysModelFlat& rModel, bool Lenient, std::string_view Label,
+                             AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
+                             std::vector<AnsysCellLocationFlat>& rCells);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/ansys_model_flat.hpp =====
 // ===== begin src/cpp/src/detail/append_series.hpp =====
 /**
  * @file detail/append_series.hpp
@@ -63109,6 +63160,42 @@ void mmg_check_index_range(std::size_t Count, bool Int64, const char* pWhat, con
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/mmg_guard.hpp =====
+// ===== begin src/cpp/src/detail/nastran_model_flat.hpp =====
+/**
+ * @file detail/nastran_model_flat.hpp
+ * @brief Core-private flat-map overload of `nastran_add_cells` avoiding
+ * per-node/per-element `unordered_map` heap allocations.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+struct NastranCellsFlat {
+    FlatIdMap<std::size_t> mCellIndex;
+    std::vector<std::size_t> mOffsets;
+    std::vector<std::size_t> mSizes;
+    std::size_t mNumCells = 0;
+};
+
+NastranCellsFlat nastran_add_cells_flat(
+    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+    const FlatIdMap<std::size_t>& rGridIndex,
+    const std::unordered_set<std::int64_t>& rScalarPoints,
+    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
+    const std::vector<std::vector<std::int64_t>>& rComps,
+    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/nastran_model_flat.hpp =====
 // ===== begin src/cpp/src/detail/nastran_write_common.hpp =====
 /**
  * @file detail/nastran_write_common.hpp
@@ -63989,6 +64076,7 @@ bool octree_prim_hits(const OctreeFrame& rFrame, const SizedPrim& rPrim,
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -64001,14 +64089,19 @@ inline constexpr double kOffsetMaxStretch = 4.0;
 
 struct OffsetNormals {
     std::vector<std::array<double, 3>> mFaceNormals;  ///< unit, times the sign
-    /// Each point's faces, with the corner angle there.
-    std::vector<std::vector<std::pair<std::size_t, double>>> mAround;
-    std::vector<std::vector<std::int64_t>> mNeighbours;  ///< sorted, unique
+    std::vector<std::size_t> mNeighbourStart;
+    std::vector<std::int64_t> mNeighbours;  ///< sorted, unique per point
     std::vector<std::array<double, 3>> mDirections;
     std::vector<double> mStretch;  ///< 0 where not visible or unused
     std::vector<double> mSeen;     ///< the first least cosine
     std::vector<char> mUsed;
     std::vector<char> mNotVisible;
+
+    std::span<const std::int64_t> Neighbours(std::size_t P) const {
+        const std::size_t b = mNeighbourStart[P];
+        const std::size_t e = mNeighbourStart[P + 1];
+        return {mNeighbours.data() + b, e - b};
+    }
 };
 
 /**
@@ -67875,6 +67968,26 @@ MIO_ALWAYS_INLINE void subset_gather_points(const Mesh& rMesh,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/subset_gather.hpp =====
+// ===== begin src/cpp/src/detail/surface_distance_chunk.hpp =====
+/**
+ * @file detail/surface_distance_chunk.hpp
+ * @brief Core-private range entry point for `detail::query_distances`, allowing
+ * chunked streaming evaluation into caller-owned output arrays without
+ * materialising full-mesh query/hit vectors.
+ */
+
+// System includes
+#include <cstddef>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+void query_distances_range(const DistanceQuery& rQuery, const Vec3* pPoints, std::size_t Count,
+                           const SurfaceDistanceOptions& rOptions, DistanceHit* pOut);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/surface_distance_chunk.hpp =====
 // ===== begin src/cpp/src/detail/surface_edge_runs.hpp =====
 /**
  * @file detail/surface_edge_runs.hpp
@@ -73949,7 +74062,7 @@ Op2Grids op2_read_grids(const Op2Stream& rS, const std::vector<Op2Table>& rTable
 bool op2_bgpdt_grids(const Op2Stream& rS, const std::vector<Op2Table>& rTables, Op2Grids& rOut);
 std::vector<detail::NastranCardRows> op2_read_elements(
     const Op2Stream& rS, const std::vector<Op2Table>& rTables,
-    const std::unordered_set<std::int64_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
+    const detail::FlatIdMap<std::size_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
     std::vector<std::vector<double>>& rBar);
 std::map<std::int64_t, std::string> op2_read_properties(const Op2Stream& rS,
                                                         const std::vector<Op2Table>& rTables);
@@ -89501,7 +89614,7 @@ struct AmodShape {
 // Slot maps of the degenerate forms, from the ANSYS brick numbering (corners
 // I..P = 0..7; mid-edges Q R S T = 8..11 on IJ JK KL LI, U V W X = 12..15 on MN
 // NO OP PM, Y Z A B = 16..19 on IM JN KO LP) into meshio++'s (VTK) orders.
-AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& rNodes) {
+AmodShape amod_resolve(AnsysCategory Category, std::span<const std::int64_t> rNodes) {
     static constexpr std::array<int, 1> s0{0};
     static constexpr std::array<int, 2> s01{0, 1};
     static constexpr std::array<int, 3> s012{0, 1, 2};
@@ -89642,16 +89755,40 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     return ansys_build_mesh(rModel, Lenient, Label, rInfo, rNodeIndex, cells);
 }
 
-Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view Label,
-                      AnsysInfo& rInfo, std::unordered_map<std::int64_t, std::int64_t>& rNodeIndex,
-                      std::vector<AnsysCellLocation>& rCells) {
-    rCells.assign(rModel.mElements.size(), AnsysCellLocation{});
+template <class Map>
+void am_fill_node_index(Map& rMap, const std::vector<std::int64_t>& rNodeIds) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::int64_t>>) {
+        rMap = FlatIdMap<std::int64_t>{};
+        rMap.Reserve(rNodeIds.size());
+        for (std::size_t k = 0; k < rNodeIds.size(); ++k)
+            rMap.Push(rNodeIds[k], static_cast<std::int64_t>(k));
+    } else {
+        rMap.clear();
+        rMap.reserve(rNodeIds.size());
+        for (std::size_t k = 0; k < rNodeIds.size(); ++k)
+            rMap.emplace(rNodeIds[k], static_cast<std::int64_t>(k));
+    }
+}
+
+template <class Map>
+const std::int64_t* am_find_node(const Map& rMap, std::int64_t Id) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::int64_t>>) {
+        return rMap.Find(Id);
+    } else {
+        const auto it = rMap.find(Id);
+        return it == rMap.end() ? nullptr : &it->second;
+    }
+}
+
+template <class ModelT, class NodeMap, class CellLocT>
+Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view Label,
+                           AnsysInfo& rInfo, NodeMap& rNodeIndex,
+                           std::vector<CellLocT>& rCells) {
+    rCells.assign(rModel.mElements.size(), CellLocT{});
     std::vector<double> coords = rModel.mCoords;
     const std::string label(Label);
-    std::unordered_map<std::int64_t, std::int64_t>& node_index = rNodeIndex;
-    node_index.clear();
-    for (std::size_t k = 0; k < rModel.mNodeIds.size(); ++k)
-        node_index.emplace(rModel.mNodeIds[k], static_cast<std::int64_t>(k));
+    NodeMap& node_index = rNodeIndex;
+    am_fill_node_index(node_index, rModel.mNodeIds);
     // Missing midside nodes (node 0) become new points at their edge midpoints.
     std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> midsides;
     std::size_t n_missing = 0;
@@ -89663,7 +89800,6 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         std::size_t Rows() const { return mSlot.size(); }
     };
     std::vector<Block> blocks;
-    std::map<std::string, std::size_t> block_of;
     bool has_cell_components = false;
     for (const AnsysComponent& c : rModel.mComponents) {
         if (!c.mNodes) {
@@ -89683,7 +89819,14 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     std::vector<std::int64_t> row;
 
     for (std::size_t pos = 0; pos < rModel.mElements.size(); ++pos) {
-        const AnsysElement& e = rModel.mElements[pos];
+        const auto& e = rModel.mElements[pos];
+        std::span<const std::int64_t> e_nodes;
+        if constexpr (std::is_same_v<ModelT, AnsysModelFlat>) {
+            e_nodes = std::span<const std::int64_t>(rModel.mAllElemNodes.data() + e.mNodeOffset,
+                                                    e.mNodeCount);
+        } else {
+            e_nodes = std::span<const std::int64_t>(e.mNodes.data(), e.mNodes.size());
+        }
         const auto rt = rModel.mRoutine.find(e.mSlot);
         if (rt == rModel.mRoutine.end())
             throw ReadError(label + ": element " + std::to_string(e.mId) + " uses element type " +
@@ -89698,44 +89841,50 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
                     k1 = it->second;
             category = ansys_mesh200_category(k1);
         }
-        AmodShape shape = amod_resolve(category, e.mNodes);
+        AmodShape shape = amod_resolve(category, e_nodes);
         if (shape.mType) {
             // A corner node 0 (TARGE170's pilot and line shapes ...) has no cell.
             const std::size_t n_corners = amod_num_corners(shape.mType);
             for (std::size_t k = 0; k < n_corners && k < shape.mSlots.size(); ++k) {
                 const auto slot = static_cast<std::size_t>(shape.mSlots[k]);
-                if (slot >= e.mNodes.size() || e.mNodes[slot] == 0)
+                if (slot >= e_nodes.size() || e_nodes[slot] == 0)
                     shape.mType = nullptr;
             }
         }
         if (!shape.mType) {
             if (!Lenient)
                 throw ReadError(label + ": element " + std::to_string(e.mId) + " (element type " +
-                                std::to_string(routine) + ", " + std::to_string(e.mNodes.size()) +
+                                std::to_string(routine) + ", " + std::to_string(e_nodes.size()) +
                                 " nodes) has no meshio++ cell type; read with lenient to skip it");
             ++skipped[routine];
             continue;
         }
-        const auto [it, fresh] = block_of.emplace(shape.mType, blocks.size());
-        if (fresh)
+        std::size_t block_idx = blocks.size();
+        for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+            if (blocks[bi].mType == shape.mType) {
+                block_idx = bi;
+                break;
+            }
+        }
+        if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
-        Block& b = blocks[it->second];
+        Block& b = blocks[block_idx];
         const std::size_t corners = amod_num_corners(shape.mType);
         const auto edges = amod_midside_edges(shape.mType);
         row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
             const auto k = static_cast<std::size_t>(slot);
-            const std::int64_t id = k < e.mNodes.size() ? e.mNodes[k] : 0;
+            const std::int64_t id = k < e_nodes.size() ? e_nodes[k] : 0;
             if (id == 0 && row.size() >= corners) {
                 row.push_back(-1);  // resolved below, once the corners are known
                 continue;
             }
-            const auto found = node_index.find(id);
-            if (found == node_index.end())
+            const std::int64_t* found = am_find_node(node_index, id);
+            if (found == nullptr)
                 throw ReadError(label + ": element " + std::to_string(e.mId) +
                                 " names undefined node " + std::to_string(id));
-            row.push_back(found->second);
+            row.push_back(*found);
         }
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)
@@ -89753,10 +89902,15 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             row[k] = mit->second;
         }
         if (has_cell_components)
-            element_loc.push_back({e.mId, it->second, b.Rows()});
-        rCells[pos] = AnsysCellLocation{static_cast<std::int64_t>(it->second),
-                                        static_cast<std::int64_t>(b.Rows()),
-                                        std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
+            element_loc.push_back({e.mId, block_idx, b.Rows()});
+        if constexpr (std::is_same_v<CellLocT, AnsysCellLocationFlat>) {
+            rCells[pos] = AnsysCellLocationFlat{static_cast<std::int64_t>(block_idx),
+                                                static_cast<std::int64_t>(b.Rows()), shape.mSlots};
+        } else {
+            rCells[pos] = AnsysCellLocation{
+                static_cast<std::int64_t>(block_idx), static_cast<std::int64_t>(b.Rows()),
+                std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
+        }
         b.mConn.insert(b.mConn.end(), row.begin(), row.end());
         b.mRoutine.push_back(routine);
         b.mSlot.push_back(e.mSlot);
@@ -89813,8 +89967,8 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         std::vector<std::int64_t> entries;
         if (c.mNodes) {
             for (std::int64_t id : c.mIds)
-                if (const auto it = node_index.find(id); it != node_index.end())
-                    entries.push_back(it->second);
+                if (const std::int64_t* it = am_find_node(node_index, id); it != nullptr)
+                    entries.push_back(*it);
             rInfo.mPointSets[c.mName] = entries;
         } else {
             std::vector<std::vector<std::int64_t>> per(blocks.size());
@@ -89836,6 +89990,18 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
                               column(entries)));
     }
     return mesh;
+}
+
+Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view Label,
+                      AnsysInfo& rInfo, std::unordered_map<std::int64_t, std::int64_t>& rNodeIndex,
+                      std::vector<AnsysCellLocation>& rCells) {
+    return ansys_build_mesh_impl(rModel, Lenient, Label, rInfo, rNodeIndex, rCells);
+}
+
+Mesh ansys_build_mesh_flat(const AnsysModelFlat& rModel, bool Lenient, std::string_view Label,
+                           AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
+                           std::vector<AnsysCellLocationFlat>& rCells) {
+    return ansys_build_mesh_impl(rModel, Lenient, Label, rInfo, rNodeIndex, rCells);
 }
 
 std::vector<int> ansys_cell_layout(std::string_view Type, AnsysCategory Category) {
@@ -104208,11 +104374,21 @@ const FacetHit* FacetIndex::Find(const std::int64_t* pCorners, std::size_t N) co
 
 bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet, CellType& rType,
                  std::vector<std::int64_t>& rNodes) {
-    const auto [block, row] = global_to_block_row(block_bases(rMesh), Cell);
-    if (block == static_cast<std::size_t>(-1) || Facet < 0)
+    if (Cell < 0 || Facet < 0)
+        return false;
+    std::size_t block = 0;
+    std::int64_t base = 0;
+    const std::size_t nblocks = rMesh.NumCellBlocks();
+    for (; block < nblocks; ++block) {
+        const std::int64_t nc = static_cast<std::int64_t>(rMesh.Cells(block).NumCells());
+        if (Cell < base + nc)
+            break;
+        base += nc;
+    }
+    if (block == nblocks)
         return false;
     const auto cb = rMesh.Cells(block);
-    const std::size_t r_row = static_cast<std::size_t>(row);
+    const std::size_t r_row = static_cast<std::size_t>(Cell - base);
     if (cb.IsRagged()) {
         // A polyhedron's facet k is its face k; a polygon's is its edge k,
         // from node k to node k + 1 (the Side numbering, doc/regions.md).
@@ -104237,7 +104413,7 @@ bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet, CellT
     const CellType type = cell_type_from_name(std::string(cb.Type()));
     const NDArray& conn = cb.Conn();
     const std::size_t k = cb.NodesPerCell();
-    const std::size_t r = static_cast<std::size_t>(row);
+    const std::size_t r = r_row;
     const int dim = cell_type_dimension(type);
     rNodes.clear();
     if (dim == 3) {
@@ -117730,15 +117906,45 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                              nullptr);
 }
 
-NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-                               const std::unordered_map<std::int64_t, std::size_t>& rGridIndex,
-                               const std::unordered_set<std::int64_t>& rScalarPoints,
-                               const std::map<std::int64_t, std::string>& rPtype,
-                               const std::string& rWho,
-                               const std::vector<std::vector<std::int64_t>>& rComps,
-                               const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+template <class Map>
+const std::size_t* nm_find_grid(const Map& rM, std::int64_t Key) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>) {
+        return rM.Find(Key);
+    } else {
+        const auto it = rM.find(Key);
+        return it == rM.end() ? nullptr : &it->second;
+    }
+}
+
+template <class Map>
+void nm_reserve_cells(Map& rM, std::size_t N) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>)
+        rM.Reserve(N);
+    else
+        rM.reserve(N);
+}
+
+template <class Map>
+bool nm_insert_cell(Map& rM, std::int64_t Key, std::size_t Val) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::size_t>>) {
+        rM.Push(Key, Val);
+        return true;
+    } else {
+        return rM.emplace(Key, Val).second;
+    }
+}
+
+template <class OutT, class GridMap>
+OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                            const GridMap& rGridIndex,
+                            const std::unordered_set<std::int64_t>& rScalarPoints,
+                            const std::map<std::int64_t, std::string>& rPtype,
+                            const std::string& rWho,
+                            const std::vector<std::vector<std::int64_t>>& rComps,
+                            const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
     std::vector<NmBlock> blocks;
     std::size_t dropped = 0;
+    std::vector<std::int64_t> conn;
     for (std::size_t ci = 0; ci < rCards.size(); ++ci) {
         const NastranCardRows& card = rCards[ci];
         const NastranCardSpec* spec = nastran_card_spec(card.mCard);
@@ -117758,6 +117964,13 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                           {},
                           {},
                           {}};
+        if (spec->mQuadratic == nullptr) {
+            linear.mConn.reserve(n * linear.mNodes);
+            linear.mEid.reserve(n);
+            linear.mPid.reserve(n);
+            linear.mComp.reserve(n * 2);
+            linear.mBar.reserve(n * kNmBarWidth);
+        }
         std::size_t partial = 0;
         // A spring or damper grounded at its first end: the other end leads.
         const bool grounded_first =
@@ -117790,14 +118003,14 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
             // A vertex has one end: no second component.
             if (&b == &linear && spec->mLinearNodes == 1)
                 comp[1] = 0;
-            std::vector<std::int64_t> conn(b.mNodes);
+            conn.resize(b.mNodes);
             bool ok = true;
             for (std::size_t k = 0; k < b.mNodes && ok; ++k) {
                 const std::size_t src = (quad && spec->mPermutation)
                                             ? static_cast<std::size_t>(spec->mPermutation[k])
                                             : k;
-                const auto it = rGridIndex.find(row[src]);
-                if (it == rGridIndex.end()) {
+                const std::size_t* it = nm_find_grid(rGridIndex, row[src]);
+                if (it == nullptr) {
                     if (rScalarPoints.count(row[src]) == 0)
                         throw ReadError(rWho + ": " + card.mCard + " " +
                                         std::to_string(card.mEid[i]) + " references " +
@@ -117807,7 +118020,7 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                                         " as its node " + std::to_string(src + 1));
                     ok = false;  // a scalar point, not a GRID
                 } else {
-                    conn[k] = static_cast<std::int64_t>(it->second);
+                    conn[k] = static_cast<std::int64_t>(*it);
                 }
             }
             if (!ok) {
@@ -117832,8 +118045,13 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
     if (dropped != 0)
         log::warn("{}: skipped {} element(s) that connect scalar points", rWho, dropped);
 
-    NastranCells out;
+    OutT out;
     {
+        std::size_t total_eids = 0;
+        for (const NmBlock& b : blocks)
+            if (b.mCard != "CONM2")
+                total_eids += b.mEid.size();
+        nm_reserve_cells(out.mCellIndex, total_eids);
         std::vector<NDArray> eids;
         std::vector<NDArray> pids;
         std::size_t shared = 0;
@@ -117842,7 +118060,7 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
             out.mSizes.push_back(b.mEid.size());
             if (b.mCard != "CONM2")
                 for (std::size_t i = 0; i < b.mEid.size(); ++i)
-                    shared += out.mCellIndex.emplace(b.mEid[i], out.mNumCells + i).second ? 0U : 1U;
+                    shared += nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
             NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
             std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
@@ -117978,6 +118196,28 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
         rMesh.AddRegion(Region(name, RegionKind::Cell, entry.second, p, nm_int_array(entry.first)));
     }
     return out;
+}
+
+NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                               const std::unordered_map<std::int64_t, std::size_t>& rGridIndex,
+                               const std::unordered_set<std::int64_t>& rScalarPoints,
+                               const std::map<std::int64_t, std::string>& rPtype,
+                               const std::string& rWho,
+                               const std::vector<std::vector<std::int64_t>>& rComps,
+                               const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+    return nastran_add_cells_impl<NastranCells>(rMesh, rCards, rGridIndex, rScalarPoints, rPtype,
+                                                rWho, rComps, rBar, pIds);
+}
+
+NastranCellsFlat nastran_add_cells_flat(
+    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+    const FlatIdMap<std::size_t>& rGridIndex,
+    const std::unordered_set<std::int64_t>& rScalarPoints,
+    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
+    const std::vector<std::vector<std::int64_t>>& rComps,
+    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+    return nastran_add_cells_impl<NastranCellsFlat>(rMesh, rCards, rGridIndex, rScalarPoints,
+                                                    rPtype, rWho, rComps, rBar, pIds);
 }
 
 namespace {
@@ -119613,20 +119853,25 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     // corner angle there.
     const double sign = Sign;
     std::vector<Vec3> fn(nf);
-    std::vector<std::vector<std::pair<std::size_t, double>>> around(np);
-    std::vector<std::vector<std::int64_t>> nbrs(np);
-    {
-        // One exact reservation per point instead of push_back growth.
-        std::vector<std::uint32_t> corner_count(np, 0);
-        for (std::size_t f = 0; f < nf; ++f)
-            for (int i = 0; i < corners(f); ++i)
-                ++corner_count[static_cast<std::size_t>(faces[f][static_cast<std::size_t>(i)])];
-        for (std::size_t p = 0; p < np; ++p)
-            if (corner_count[p] != 0) {
-                around[p].reserve(corner_count[p]);
-                nbrs[p].reserve(2 * static_cast<std::size_t>(corner_count[p]));
-            }
+    std::vector<std::size_t> around_start(np + 1, 0);
+    std::vector<std::size_t> nbr_raw_start(np + 1, 0);
+    for (std::size_t f = 0; f < nf; ++f) {
+        const int k = corners(f);
+        for (int i = 0; i < k; ++i) {
+            const std::size_t p = static_cast<std::size_t>(faces[f][static_cast<std::size_t>(i)]);
+            ++around_start[p + 1];
+            nbr_raw_start[p + 1] += 2;
+        }
     }
+    for (std::size_t p = 0; p < np; ++p) {
+        around_start[p + 1] += around_start[p];
+        nbr_raw_start[p + 1] += nbr_raw_start[p];
+    }
+    std::vector<std::pair<std::size_t, double>> around(around_start[np]);
+    std::vector<std::int64_t> nbrs_raw(nbr_raw_start[np]);
+    std::vector<std::size_t> around_fill(around_start.begin(), around_start.begin() + np);
+    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.begin() + np);
+
     for (std::size_t f = 0; f < nf; ++f) {
         const int k = corners(f);
         Vec3 n{0.0, 0.0, 0.0};
@@ -119645,14 +119890,22 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
             const Vec3 u = detail::MathUtils::UnitByDivision(detail::vec3_sub(point(q), point(p)));
             const Vec3 v = detail::MathUtils::UnitByDivision(detail::vec3_sub(point(r), point(p)));
             const double angle = std::acos(std::clamp(detail::vec3_dot(u, v), -1.0, 1.0));
-            around[static_cast<std::size_t>(p)].push_back({f, angle});
-            nbrs[static_cast<std::size_t>(p)].push_back(q);
-            nbrs[static_cast<std::size_t>(p)].push_back(r);
+            const std::size_t pu = static_cast<std::size_t>(p);
+            around[around_fill[pu]++] = {f, angle};
+            nbrs_raw[nbr_fill[pu]++] = q;
+            nbrs_raw[nbr_fill[pu]++] = r;
         }
     }
-    for (auto& r_n : nbrs) {
-        std::sort(r_n.begin(), r_n.end());
-        r_n.erase(std::unique(r_n.begin(), r_n.end()), r_n.end());
+    std::vector<std::size_t> nbr_start(np + 1, 0);
+    std::vector<std::int64_t> nbrs;
+    nbrs.reserve(nbrs_raw.size());
+    for (std::size_t p = 0; p < np; ++p) {
+        const auto b = nbrs_raw.begin() + static_cast<std::ptrdiff_t>(nbr_raw_start[p]);
+        const auto e = nbrs_raw.begin() + static_cast<std::ptrdiff_t>(nbr_raw_start[p + 1]);
+        std::sort(b, e);
+        const auto u = std::unique(b, e);
+        nbrs.insert(nbrs.end(), b, u);
+        nbr_start[p + 1] = nbrs.size();
     }
     // Each point's most normal normal (Aubry and Löhner 2009): from the
     // angle-weighted mean, steps toward the face that sees it least.
@@ -119662,18 +119915,21 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     parallel_for(
         np,
         [&](std::size_t P) {
-            const auto& r_a = around[P];
-            if (r_a.empty())
+            const std::size_t ab = around_start[P];
+            const std::size_t ae = around_start[P + 1];
+            if (ab == ae)
                 return;
             used[P] = 1;
             Vec3 m{0.0, 0.0, 0.0};
-            for (const auto& [f, w] : r_a)
+            for (std::size_t idx = ab; idx < ae; ++idx) {
+                const auto& [f, w] = around[idx];
                 m = {m[0] + w * fn[f][0], m[1] + w * fn[f][1], m[2] + w * fn[f][2]};
+            }
             Vec3 n = detail::MathUtils::UnitByDivision(m);
             const auto least = [&](const Vec3& rN, std::size_t& rWho) {
                 double lo = std::numeric_limits<double>::infinity();
-                for (const auto& [f, w] : r_a) {
-                    (void)w;
+                for (std::size_t idx = ab; idx < ae; ++idx) {
+                    const std::size_t f = around[idx].first;
                     const double d = detail::vec3_dot(rN, fn[f]);
                     if (d < lo) {
                         lo = d;
@@ -119685,7 +119941,7 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
             std::size_t who = 0;
             Vec3 best = n;
             double best_lo = least(n, who);
-            for (int it = 0; it < 100 && r_a.size() > 1; ++it) {
+            for (int it = 0; it < 100 && (ae - ab) > 1; ++it) {
                 const double eta = 1.0 / double(it + 2);
                 n = detail::MathUtils::UnitByDivision(
                     {n[0] + eta * fn[who][0], n[1] + eta * fn[who][1], n[2] + eta * fn[who][2]});
@@ -119710,8 +119966,8 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     // does not depend on the order).
     const auto least_cos = [&](std::size_t P, const Vec3& rN) {
         double lo = std::numeric_limits<double>::infinity();
-        for (const auto& [f, w] : around[P]) {
-            (void)w;
+        for (std::size_t idx = around_start[P]; idx < around_start[P + 1]; ++idx) {
+            const std::size_t f = around[idx].first;
             lo = std::min(lo, detail::vec3_dot(rN, fn[f]));
         }
         return lo;
@@ -119721,12 +119977,15 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
         parallel_for(
             np,
             [&](std::size_t P) {
-                if (!(stretch[P] > 0.0) || nbrs[P].empty())
+                const std::size_t nb = nbr_start[P];
+                const std::size_t ne = nbr_start[P + 1];
+                if (!(stretch[P] > 0.0) || nb == ne)
                     return;
                 Vec3 m = dir[P];
-                for (const std::int64_t q : nbrs[P]) {
-                    const auto& r_q = dir[static_cast<std::size_t>(q)];
-                    if (stretch[static_cast<std::size_t>(q)] > 0.0)
+                for (std::size_t idx = nb; idx < ne; ++idx) {
+                    const std::size_t q = static_cast<std::size_t>(nbrs[idx]);
+                    const auto& r_q = dir[q];
+                    if (stretch[q] > 0.0)
                         m = {m[0] + r_q[0], m[1] + r_q[1], m[2] + r_q[2]};
                 }
                 const Vec3 n = detail::MathUtils::UnitByDivision(m);
@@ -119743,7 +120002,7 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
                 stretch[p] = 1.0 / std::max(least_cos(p, dir[p]), 1.0 / kOffsetMaxStretch);
     OffsetNormals out;
     out.mFaceNormals = std::move(fn);
-    out.mAround = std::move(around);
+    out.mNeighbourStart = std::move(nbr_start);
     out.mNeighbours = std::move(nbrs);
     out.mDirections = std::move(dir);
     out.mStretch = std::move(stretch);
@@ -135183,27 +135442,52 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
         }
         const std::string type(cb.Type());
         if (cb.IsPolyhedron()) {
-            std::vector<std::vector<std::vector<std::int64_t>>> cells(kept.size());
+            std::vector<std::int64_t> cell_offsets(kept.size() + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i)
+                cell_offsets[i + 1] =
+                    cell_offsets[i] +
+                    static_cast<std::int64_t>(cb.NumFaces(static_cast<std::size_t>(kept[i])));
+            std::vector<std::int64_t> face_offsets(
+                static_cast<std::size_t>(cell_offsets.back()) + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i) {
+                const std::size_t c = static_cast<std::size_t>(kept[i]);
+                const std::size_t nf = cb.NumFaces(c);
+                const std::size_t fbase = static_cast<std::size_t>(cell_offsets[i]);
+                for (std::size_t f = 0; f < nf; ++f)
+                    face_offsets[fbase + f + 1] = static_cast<std::int64_t>(cb.Face(c, f).second);
+            }
+            for (std::size_t f = 0; f + 1 < face_offsets.size(); ++f)
+                face_offsets[f + 1] += face_offsets[f];
+            std::vector<std::int64_t> flat(static_cast<std::size_t>(face_offsets.back()));
             parallel_for_bw(kept.size(), [&](std::size_t i) {
                 const std::size_t c = static_cast<std::size_t>(kept[i]);
-                cells[i].resize(cb.NumFaces(c));
-                for (std::size_t f = 0; f < cb.NumFaces(c); ++f) {
-                    auto face = cb.Face(c, f);
-                    cells[i][f].reserve(face.second);
+                const std::size_t nf = cb.NumFaces(c);
+                const std::size_t fbase = static_cast<std::size_t>(cell_offsets[i]);
+                for (std::size_t f = 0; f < nf; ++f) {
+                    const auto face = cb.Face(c, f);
+                    std::size_t dst = static_cast<std::size_t>(face_offsets[fbase + f]);
                     for (std::size_t k = 0; k < face.second; ++k)
-                        cells[i][f].push_back(new_point[static_cast<std::size_t>(face.first[k])]);
+                        flat[dst++] = new_point[static_cast<std::size_t>(face.first[k])];
                 }
             });
-            out.AddPolyhedronBlock(type, std::move(cells));
+            out.AddPolyhedronBlock(type, std::move(flat), std::move(face_offsets),
+                                   std::move(cell_offsets));
         } else if (cb.IsRagged()) {
-            std::vector<std::vector<std::int64_t>> rows(kept.size());
+            std::vector<std::int64_t> row_offsets(kept.size() + 1, 0);
+            for (std::size_t i = 0; i < kept.size(); ++i)
+                row_offsets[i + 1] =
+                    row_offsets[i] +
+                    static_cast<std::int64_t>(cb.RowSize(static_cast<std::size_t>(kept[i])));
+            std::vector<std::int64_t> flat(static_cast<std::size_t>(row_offsets.back()));
             parallel_for_bw(kept.size(), [&](std::size_t i) {
                 const std::size_t c = static_cast<std::size_t>(kept[i]);
-                rows[i].reserve(cb.RowSize(c));
-                for (std::size_t k = 0; k < cb.RowSize(c); ++k)
-                    rows[i].push_back(new_point[static_cast<std::size_t>(cb.Row(c)[k])]);
+                const std::size_t rs = cb.RowSize(c);
+                const std::int64_t* row = cb.Row(c);
+                std::size_t dst = static_cast<std::size_t>(row_offsets[i]);
+                for (std::size_t k = 0; k < rs; ++k)
+                    flat[dst++] = new_point[static_cast<std::size_t>(row[k])];
             });
-            out.AddPolygonBlock(type, std::move(rows));
+            out.AddPolygonBlock(type, std::move(flat), std::move(row_offsets));
         } else {
             const NDArray& conn = cb.Conn();
             const std::size_t npc = cb.NodesPerCell();
@@ -135884,13 +136168,11 @@ Vec3 sd_feature_normal(const DistanceQuery& rQuery, const TriangleSoup& rSoup, s
 
 }  // namespace
 
-std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
-                                         const std::vector<Vec3>& rPoints,
-                                         const SurfaceDistanceOptions& rOptions) {
+void query_distances_range(const DistanceQuery& rQuery, const Vec3* pPoints, std::size_t Count,
+                           const SurfaceDistanceOptions& rOptions, DistanceHit* pOut) {
     const TriangleSoup& soup = *rQuery.mpSoup;
     const std::size_t ntri = soup.NumTriangles();
-    const std::size_t n = rPoints.size();
-    std::vector<DistanceHit> out(n);
+    const std::size_t n = Count;
 
     if (rOptions.mSign == SdfSign::WindingNumber && rOptions.mMaxWindingWork > 0.0) {
         const double work = static_cast<double>(n) * static_cast<double>(ntri);
@@ -135910,13 +136192,13 @@ std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
     const double limit2 = banded ? band2 : std::numeric_limits<double>::infinity();
 
     parallel_for(n, [&](std::size_t p) {
-        const Vec3& query = rPoints[p];
+        const Vec3& query = pPoints[p];
         const SdNearestTriangle found = sd_nearest_triangle(rQuery, soup, query, limit2);
         const std::int64_t best_tri = found.mTri;
         const PointTriangleHit& best_hit = found.mHit;
         const double best_d2 = best_hit.mDistanceSq;
 
-        DistanceHit& res = out[p];
+        DistanceHit& res = pOut[p];
         if (best_tri < 0) {
             // Nothing within reach: only possible under a band.
             res.mSignedDistance = band;
@@ -135969,6 +136251,13 @@ std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
 #ifdef MESHIOPLUSPLUS_SD_COUNT_PROBES
     sd_report_probes("query_distances");
 #endif
+}
+
+std::vector<DistanceHit> query_distances(const DistanceQuery& rQuery,
+                                         const std::vector<Vec3>& rPoints,
+                                         const SurfaceDistanceOptions& rOptions) {
+    std::vector<DistanceHit> out(rPoints.size());
+    query_distances_range(rQuery, rPoints.data(), rPoints.size(), rOptions, out.data());
     return out;
 }
 
@@ -145004,17 +145293,21 @@ std::string_view abaqus_trim_view(std::string_view rS) {
 std::string abaqus_trim(std::string_view rS) {
     return std::string(abaqus_trim_view(rS));
 }
-std::vector<std::string_view> split(std::string_view rS, char sep) {
-    std::vector<std::string_view> out;
+void split_into(std::string_view rS, char sep, std::vector<std::string_view>& rOut) {
+    rOut.clear();
     std::size_t first = 0;
     while (first < rS.size()) {
         const auto last = rS.find(sep, first);
-        out.push_back(abaqus_trim_view(
+        rOut.push_back(abaqus_trim_view(
             rS.substr(first, last == std::string_view::npos ? last : last - first)));
         if (last == std::string_view::npos)
             break;
         first = last + 1;
     }
+}
+std::vector<std::string_view> split(std::string_view rS, char sep) {
+    std::vector<std::string_view> out;
+    split_into(rS, sep, out);
     return out;
 }
 
@@ -145069,10 +145362,63 @@ struct AbqRawSet {
     std::vector<std::string> mRefs;
 };
 
+struct AbqIdMap {
+    std::vector<std::pair<std::int64_t, std::int64_t>> mEntries;
+    bool mSorted = true;
+    bool mContiguous = true;
+    std::int64_t mBaseId = 0;
+
+    void Reserve(std::size_t N) { mEntries.reserve(N); }
+
+    void Insert(std::int64_t Key, std::int64_t Val) {
+        if (mEntries.empty()) {
+            mBaseId = Key;
+            mContiguous = (Val == 0);
+        } else {
+            if (Key <= mEntries.back().first)
+                mSorted = false;
+            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
+                Val != static_cast<std::int64_t>(mEntries.size()))
+                mContiguous = false;
+        }
+        mEntries.emplace_back(Key, Val);
+    }
+
+    const std::int64_t* Find(std::int64_t Key) {
+        if (mContiguous) {
+            const std::int64_t idx = Key - mBaseId;
+            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
+                return &mEntries[static_cast<std::size_t>(idx)].second;
+            return nullptr;
+        }
+        if (!mSorted) {
+            // Last-wins on duplicate keys (matches unordered_map::operator[]).
+            std::stable_sort(mEntries.begin(), mEntries.end(),
+                             [](const auto& a, const auto& b) { return a.first < b.first; });
+            std::size_t w = 0;
+            for (std::size_t r = 0; r < mEntries.size(); ++r) {
+                if (w > 0 && mEntries[w - 1].first == mEntries[r].first)
+                    mEntries[w - 1] = mEntries[r];
+                else
+                    mEntries[w++] = mEntries[r];
+            }
+            mEntries.resize(w);
+            mSorted = true;
+        }
+        const auto it = std::lower_bound(
+            mEntries.begin(), mEntries.end(), Key,
+            [](const auto& a, std::int64_t k) { return a.first < k; });
+        if (it != mEntries.end() && it->first == Key)
+            return &it->second;
+        return nullptr;
+    }
+};
+
 /// Everything one `.inp` file (and everything it `*INCLUDE`s) contributes.
 struct AbqFile {
-    std::vector<std::vector<double>> mPoints;
-    std::unordered_map<std::int64_t, std::int64_t> mPointIds;  // file id -> point index
+    std::vector<std::array<double, 3>> mPoints;
+    std::size_t mFirstPointDim = 0;
+    AbqIdMap mPointIds;  // file id -> point index
     std::vector<AbqBlock> mBlocks;
     // Named groups, kept as *file ids* until the very end: an ELSET may name
     // another ELSET declared later, and a SURFACE may name an ELSET, so the
@@ -145177,16 +145523,24 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
 
         if (kw == "NODE") {
             ++i;
+            std::vector<std::string_view> tok;
             for (const auto row : abq_data_lines(rLines, i)) {
-                const auto tok = split(row, ',');
+                split_into(row, ',', tok);
                 detail::need_tokens(tok, 1, "Abaqus");
                 const std::int64_t id = detail::strtoll_token(tok[0]);
-                rOut.mPointIds[id] = static_cast<std::int64_t>(rOut.mPoints.size());
-                std::vector<double> c;
+                rOut.mPointIds.Insert(id, static_cast<std::int64_t>(rOut.mPoints.size()));
+                std::array<double, 3> c{0.0, 0.0, 0.0};
+                std::size_t dim = 0;
                 for (std::size_t k = 1; k < tok.size(); ++k)
-                    if (!tok[k].empty())
-                        c.push_back(detail::parse_double_prefix(tok[k]));
-                rOut.mPoints.push_back(std::move(c));
+                    if (!tok[k].empty()) {
+                        const double val = detail::parse_double_prefix(tok[k]);
+                        if (dim < 3)
+                            c[dim] = val;
+                        ++dim;
+                    }
+                if (rOut.mPoints.empty())
+                    rOut.mFirstPointDim = dim;
+                rOut.mPoints.push_back(c);
             }
         } else if (kw == "ELEMENT") {
             const std::string etype = abq_param(params, "TYPE");
@@ -145204,10 +145558,13 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
 
             ++i;
             std::vector<std::int64_t> vals;
-            for (const auto row : abq_data_lines(rLines, i))
-                for (const auto t : split(row, ','))
+            std::vector<std::string_view> tok;
+            for (const auto row : abq_data_lines(rLines, i)) {
+                split_into(row, ',', tok);
+                for (const auto t : tok)
                     if (!t.empty())
                         vals.push_back(detail::strtoll_token(t));
+            }
 
             const std::size_t stride = static_cast<std::size_t>(n) + 1;
             if (vals.size() % stride != 0)
@@ -145222,10 +145579,10 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
                 block.mElementIds.push_back(vals[r * stride]);
                 for (int j = 0; j < n; ++j) {
                     const std::int64_t node = vals[r * stride + 1 + static_cast<std::size_t>(j)];
-                    auto pit = rOut.mPointIds.find(node);
-                    if (pit == rOut.mPointIds.end())
+                    const std::int64_t* pit = rOut.mPointIds.Find(node);
+                    if (pit == nullptr)
                         throw ReadError("Abaqus: unknown node id");
-                    block.mConn.push_back(pit->second);
+                    block.mConn.push_back(*pit);
                 }
             }
             // `*ELEMENT, ELSET=name` declares a set covering exactly this block.
@@ -145690,13 +146047,11 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::size_t dim = 0;
     auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
         rScope.mPointBase = static_cast<std::int64_t>(points.size());
-        for (const auto& [id, local] : rFile.mPointIds)
+        for (const auto& [id, local] : rFile.mPointIds.mEntries)
             rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
-        for (const std::vector<double>& row : rFile.mPoints) {
-            std::array<double, 3> x{0, 0, 0};
-            for (std::size_t k = 0; k < 3 && k < row.size(); ++k)
-                x[k] = row[k];
-            dim = std::max(dim, std::min<std::size_t>(row.size(), 3));
+        for (const std::array<double, 3>& row : rFile.mPoints) {
+            std::array<double, 3> x = row;
+            dim = std::max(dim, std::min<std::size_t>(rFile.mFirstPointDim, 3));
             if (rP.mMoved) {
                 std::array<double, 3> y{};
                 for (std::size_t i = 0; i < 3; ++i)
@@ -145799,7 +146154,7 @@ Mesh read_abaqus(const std::string& rPath) {
     // --- points -------------------------------------------------------------
     std::size_t dim = 3;
     if (!file.mPoints.empty()) {
-        dim = file.mPoints[0].size();
+        dim = file.mFirstPointDim;
         if (dim == 0)
             dim = 3;
     }
@@ -145807,13 +146162,14 @@ Mesh read_abaqus(const std::string& rPath) {
     double* pp = points.As<double>();
     for (std::size_t r = 0; r < file.mPoints.size(); ++r)
         for (std::size_t c = 0; c < dim; ++c) {
-            const double v = (c < file.mPoints[r].size()) ? file.mPoints[r][c] : 0.0;
+            const double v = (c < 3) ? file.mPoints[r][c] : 0.0;
             pp[r * dim + c] = v;  // NOSONAR(cpp:S3519)
         }
     mesh.AssignPoints(std::move(points));
 
     // --- cells, plus element id -> global (block-major) cell index -----------
-    std::unordered_map<std::int64_t, std::int64_t> elem_index;
+    AbqIdMap elem_index;
+    const bool need_elem_index = !file.mElemSets.empty() || !file.mSurfaces.empty();
     std::vector<std::string> block_types;
     std::int64_t global = 0;
     for (const AbqBlock& block : file.mBlocks) {
@@ -145824,8 +146180,10 @@ Mesh read_abaqus(const std::string& rPath) {
             dp[k] = block.mConn[k];  // NOSONAR(cpp:S3519)
         mesh.AddCellBlock(block.mType, std::move(data));
         block_types.push_back(block.mType);
-        for (std::size_t c = 0; c < ncells; ++c)
-            elem_index[block.mElementIds[c]] = global + static_cast<std::int64_t>(c);
+        if (need_elem_index) {
+            for (std::size_t c = 0; c < ncells; ++c)
+                elem_index.Insert(block.mElementIds[c], global + static_cast<std::int64_t>(c));
+        }
         global += static_cast<std::int64_t>(ncells);
     }
 
@@ -145836,9 +146194,9 @@ Mesh read_abaqus(const std::string& rPath) {
         std::vector<std::int64_t> idx;
         idx.reserve(ids.size());
         for (std::int64_t id : ids) {
-            auto it = file.mPointIds.find(id);
-            if (it != file.mPointIds.end())
-                idx.push_back(it->second);
+            const std::int64_t* it = file.mPointIds.Find(id);
+            if (it != nullptr)
+                idx.push_back(*it);
         }
         NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
         for (std::size_t k = 0; k < idx.size(); ++k)
@@ -145851,9 +146209,9 @@ Mesh read_abaqus(const std::string& rPath) {
         std::vector<std::int64_t> idx;
         idx.reserve(ids.size());
         for (std::int64_t id : ids) {
-            auto it = elem_index.find(id);
-            if (it != elem_index.end())
-                idx.push_back(it->second);
+            const std::int64_t* it = elem_index.Find(id);
+            if (it != nullptr)
+                idx.push_back(*it);
         }
         NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
         for (std::size_t k = 0; k < idx.size(); ++k)
@@ -145879,9 +146237,9 @@ Mesh read_abaqus(const std::string& rPath) {
                 cells = sit->second;
             } else {
                 const std::int64_t id = std::strtoll(who.c_str(), nullptr, 10);
-                auto eit = elem_index.find(id);
-                if (eit != elem_index.end())
-                    cells.push_back(eit->second);
+                const std::int64_t* eit = elem_index.Find(id);
+                if (eit != nullptr)
+                    cells.push_back(*eit);
             }
             for (std::int64_t g : cells) {
                 const int facet = detail::abaqus_face_index(type_of(g), face);
@@ -150566,7 +150924,7 @@ struct RstLayout {
 struct RstPart {
     RstFile mFile;
     RstResults mResults;
-    detail::AnsysModel mModel;
+    detail::AnsysModelFlat mModel;
     std::vector<double> mAngles;  // THXY, THYZ, THZX per node, in degrees
     std::map<int, RstLayout> mLayout;
     std::uint64_t mPtrCsy = 0;
@@ -150656,6 +151014,10 @@ void RstPart::ReadModel() {
     if (nelm > 0) {
         // The element index holds 64-bit offsets from ptrEID in 32-bit words.
         const RstRecord index = file.Record(ptr_eid);
+        const auto reserve_e = static_cast<std::size_t>(
+            std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
+        mModel.mElements.reserve(reserve_e);
+        mModel.mAllElemNodes.reserve(reserve_e * 8);
         RstRecord rec;  // reused across elements
         for (std::int64_t e = 0; e < nelm; ++e) {
             const auto k = static_cast<std::size_t>(e);
@@ -150666,7 +151028,7 @@ void RstPart::ReadModel() {
             file.Record(at, rec);
             if (rec.mValues.size() < 10)
                 rst_fail("the element record at word " + std::to_string(at) + " is truncated");
-            detail::AnsysElement el;
+            detail::AnsysElementFlat el;
             el.mMat = rec.Int(0);
             el.mSlot = static_cast<int>(rec.Int(1));
             el.mReal = rec.Int(2);
@@ -150675,9 +151037,11 @@ void RstPart::ReadModel() {
             std::size_t n = rec.mValues.size() - 10;
             if (const auto it = nodelm.find(el.mSlot); it != nodelm.end() && it->second > 0)
                 n = std::min(n, static_cast<std::size_t>(it->second));
+            el.mNodeOffset = mModel.mAllElemNodes.size();
+            el.mNodeCount = n;
             for (std::size_t j = 0; j < n; ++j)
-                el.mNodes.push_back(rec.Int(10 + j));
-            mModel.mElements.push_back(std::move(el));
+                mModel.mAllElemNodes.push_back(rec.Int(10 + j));
+            mModel.mElements.push_back(el);
         }
     }
 
@@ -150957,12 +151321,12 @@ std::array<double, 9> rst_axis_rotation(const double* pAxis, double Theta) {
 struct RstModel {
     std::vector<std::unique_ptr<RstPart>> mParts;
     std::vector<std::size_t> mOffsets;  // each part's first element in the merged list
-    detail::AnsysModel mModel;
+    detail::AnsysModelFlat mModel;
     std::map<int, RstLayout> mLayout;
     std::vector<double> mAngles;
     Mesh mMesh;
-    std::unordered_map<std::int64_t, std::int64_t> mNodeIndex;
-    std::vector<detail::AnsysCellLocation> mCells;
+    detail::FlatIdMap<std::int64_t> mNodeIndex;
+    std::vector<detail::AnsysCellLocationFlat> mCells;
 };
 
 // The results file, with its partial siblings when it is the main file of a
@@ -151003,45 +151367,58 @@ std::vector<std::unique_ptr<RstPart>> rst_open(const std::string& rPath,
 RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
     RstModel out;
     out.mParts = std::move(Parts);
-    std::unordered_map<std::int64_t, std::size_t> seen;
-    std::vector<std::pair<std::string, bool>> component_order;
-    std::map<std::pair<std::string, bool>, std::vector<std::int64_t>> components;
-    for (auto& part : out.mParts) {
-        part->ReadModel();
-        const detail::AnsysModel& m = part->mModel;
-        out.mOffsets.push_back(out.mModel.mElements.size());
-        out.mModel.mElements.insert(out.mModel.mElements.end(), m.mElements.begin(),
-                                    m.mElements.end());
-        for (const auto& [slot, routine] : m.mRoutine)
-            out.mModel.mRoutine.emplace(slot, routine);
-        for (const auto& [slot, keys] : m.mKeyopt)
-            out.mModel.mKeyopt.emplace(slot, keys);
-        for (const auto& [slot, layout] : part->mLayout)
-            out.mLayout.emplace(slot, layout);
-        for (std::size_t k = 0; k < m.mNodeIds.size(); ++k) {
-            if (!seen.emplace(m.mNodeIds[k], out.mModel.mNodeIds.size()).second)
-                continue;
-            out.mModel.mNodeIds.push_back(m.mNodeIds[k]);
-            for (std::size_t d = 0; d < 3; ++d) {
-                out.mModel.mCoords.push_back(m.mCoords[k * 3 + d]);
-                out.mAngles.push_back(part->mAngles[k * 3 + d]);
+    if (out.mParts.size() == 1) {
+        RstPart& part = *out.mParts[0];
+        part.ReadModel();
+        out.mOffsets.push_back(0);
+        out.mModel = std::move(part.mModel);
+        out.mLayout = std::move(part.mLayout);
+        out.mAngles = std::move(part.mAngles);
+    } else {
+        std::unordered_map<std::int64_t, std::size_t> seen;
+        std::vector<std::pair<std::string, bool>> component_order;
+        std::map<std::pair<std::string, bool>, std::vector<std::int64_t>> components;
+        for (auto& part : out.mParts) {
+            part->ReadModel();
+            const detail::AnsysModelFlat& m = part->mModel;
+            out.mOffsets.push_back(out.mModel.mElements.size());
+            const std::size_t node_base = out.mModel.mAllElemNodes.size();
+            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(),
+                                            m.mAllElemNodes.begin(), m.mAllElemNodes.end());
+            for (const detail::AnsysElementFlat& src_el : m.mElements) {
+                detail::AnsysElementFlat dst_el = src_el;
+                dst_el.mNodeOffset += node_base;
+                out.mModel.mElements.push_back(dst_el);
+            }
+            for (const auto& [slot, routine] : m.mRoutine)
+                out.mModel.mRoutine.emplace(slot, routine);
+            for (const auto& [slot, keys] : m.mKeyopt)
+                out.mModel.mKeyopt.emplace(slot, keys);
+            for (const auto& [slot, layout] : part->mLayout)
+                out.mLayout.emplace(slot, layout);
+            for (std::size_t k = 0; k < m.mNodeIds.size(); ++k) {
+                if (!seen.emplace(m.mNodeIds[k], out.mModel.mNodeIds.size()).second)
+                    continue;
+                out.mModel.mNodeIds.push_back(m.mNodeIds[k]);
+                for (std::size_t d = 0; d < 3; ++d) {
+                    out.mModel.mCoords.push_back(m.mCoords[k * 3 + d]);
+                    out.mAngles.push_back(part->mAngles[k * 3 + d]);
+                }
+            }
+            for (const detail::AnsysComponent& c : m.mComponents) {
+                const auto key = std::make_pair(c.mName, c.mNodes);
+                auto [it, fresh] = components.emplace(key, std::vector<std::int64_t>{});
+                if (fresh) {
+                    component_order.push_back(key);
+                    it->second = c.mIds;
+                    continue;
+                }
+                std::unordered_set<std::int64_t> known(it->second.begin(), it->second.end());
+                for (std::int64_t id : c.mIds)
+                    if (known.insert(id).second)
+                        it->second.push_back(id);
             }
         }
-        for (const detail::AnsysComponent& c : m.mComponents) {
-            const auto key = std::make_pair(c.mName, c.mNodes);
-            auto [it, fresh] = components.emplace(key, std::vector<std::int64_t>{});
-            if (fresh) {
-                component_order.push_back(key);
-                it->second = c.mIds;
-                continue;
-            }
-            std::unordered_set<std::int64_t> known(it->second.begin(), it->second.end());
-            for (std::int64_t id : c.mIds)
-                if (known.insert(id).second)
-                    it->second.push_back(id);
-        }
-    }
-    if (out.mParts.size() > 1) {
         const RstPart& main = *out.mParts[0];
         const RstRecord gnod = main.mFile.Record(main.mResults.mPtrGnod);
         std::size_t missing = 0;
@@ -151052,23 +151429,23 @@ RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
             rst_fail("the partial files hold " + std::to_string(seen.size()) + " of the " +
                      std::to_string(seen.size() + missing) +
                      " nodes of the distributed solve; one is missing");
-    }
-    for (const auto& key : component_order) {
-        detail::AnsysComponent c;
-        c.mName = key.first;
-        c.mNodes = key.second;
-        c.mIds = components[key];
-        out.mModel.mComponents.push_back(std::move(c));
+        for (const auto& key : component_order) {
+            detail::AnsysComponent c;
+            c.mName = key.first;
+            c.mNodes = key.second;
+            c.mIds = components[key];
+            out.mModel.mComponents.push_back(std::move(c));
+        }
     }
     AnsysInfo info;
-    out.mMesh = detail::ansys_build_mesh(out.mModel, Lenient, "Ansys .rst", info, out.mNodeIndex,
-                                         out.mCells);
+    out.mMesh = detail::ansys_build_mesh_flat(out.mModel, Lenient, "Ansys .rst", info,
+                                              out.mNodeIndex, out.mCells);
     return out;
 }
 
 std::int64_t rst_point_of(const RstModel& rModel, std::int64_t Number) {
-    const auto it = rModel.mNodeIndex.find(Number);
-    return it == rModel.mNodeIndex.end() ? -1 : it->second;
+    const std::int64_t* it = rModel.mNodeIndex.Find(Number);
+    return it == nullptr ? -1 : *it;
 }
 
 NDArray rst_filled(std::size_t Rows, std::size_t Cols) {
@@ -151371,7 +151748,7 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
             const std::size_t pos = rModel.mOffsets[p] + k;
             if (off == 0 || pos >= rModel.mCells.size() || rModel.mCells[pos].mBlock < 0)
                 continue;
-            const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+            const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
             const auto b = static_cast<std::size_t>(loc.mBlock);
             const auto row = static_cast<std::size_t>(loc.mRow);
             const std::uint64_t table = base + ptr_esl + static_cast<std::uint64_t>(off);
@@ -151573,7 +151950,7 @@ Mesh rst_expand_cyclic(const RstModel& rModel, const std::vector<std::int64_t>& 
     for (std::size_t b = 0; b < n_blocks; ++b)
         keep[b].assign(mesh.Cells(b).NumCells(), 0);
     for (std::size_t pos = 0; pos < rModel.mCells.size(); ++pos) {
-        const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+        const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
         if (loc.mBlock >= 0 && rModel.mModel.mElements[pos].mId <= results.mCsEls)
             keep[static_cast<std::size_t>(loc.mBlock)][static_cast<std::size_t>(loc.mRow)] = 1;
     }
@@ -151901,7 +152278,7 @@ RstModal rst_modal(const std::string& rPath, const ReadOptions& rOptions, const 
     }
     // The duplicate sector, paired with the base sector in number order.
     std::vector<std::pair<std::int64_t, std::int64_t>> base_nodes, dup_nodes;
-    for (const auto& [number, point] : rModel.mNodeIndex)
+    for (const auto& [number, point] : rModel.mNodeIndex.Entries())
         (number <= results.mCsNds ? base_nodes : dup_nodes).emplace_back(number, point);
     if (dup_nodes.empty() || dup_nodes.size() != base_nodes.size())
         return out;
@@ -151909,7 +152286,7 @@ RstModal rst_modal(const std::string& rPath, const ReadOptions& rOptions, const 
     std::sort(dup_nodes.begin(), dup_nodes.end());
     std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t>> base_cells, dup_cells;
     for (std::size_t pos = 0; pos < rModel.mCells.size(); ++pos) {
-        const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+        const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
         if (loc.mBlock < 0)
             continue;
         const std::int64_t id = rModel.mModel.mElements[pos].mId;
@@ -181267,13 +181644,36 @@ void read_elements(GmshCursor& rCur, bool is_ascii, std::vector<EBlock>& rBlocks
     if (is_ascii && gmsh22_parallel_elements(rCur, static_cast<std::size_t>(total), rBlocks)) {
         // parsed in parallel
     } else if (is_ascii) {
+        std::vector<std::int64_t> v;
         for (std::int64_t e = 0; e < total; ++e) {
-            std::string line = rCur.read_line();
-            detail::TextStream iss(line);
-            std::vector<std::int64_t> v;
-            long long x;
-            while (iss >> x)
+            const std::string_view line = rCur.Line(true);
+            v.clear();
+            bool ok = true;
+            std::size_t p = 0;
+            while (p < line.size()) {
+                while (p < line.size() &&
+                       (line[p] == ' ' || line[p] == '\t' || line[p] == '\r' || line[p] == '\n'))
+                    ++p;
+                if (p == line.size())
+                    break;
+                const std::size_t s = p;
+                while (p < line.size() && line[p] != ' ' && line[p] != '\t' && line[p] != '\r' &&
+                       line[p] != '\n')
+                    ++p;
+                std::int64_t x = 0;
+                if (!gmsh22_int_token(line.substr(s, p - s), x)) {
+                    ok = false;
+                    break;
+                }
                 v.push_back(x);
+            }
+            if (!ok) {
+                v.clear();
+                detail::TextStream iss{std::string(line)};
+                long long x = 0;
+                while (iss >> x)
+                    v.push_back(x);
+            }
             detail::need_tokens(v, 3, "Gmsh");
             int gtype = static_cast<int>(v[1]);
             auto it = g2m.find(gtype);
@@ -214648,11 +215048,10 @@ NDArray op2_int_array(const std::vector<std::int64_t>& rV) {
 
 // GRID ids that are not 1 to n, as `nastran:nid` point data, from the model's GRID index
 // (GRID id -> point index).
-void op2_add_node_ids(Mesh& rMesh,
-                      const std::unordered_map<std::int64_t, std::size_t>& rGridIndex) {
+void op2_add_node_ids(Mesh& rMesh, const detail::FlatIdMap<std::size_t>& rGridIndex) {
     const std::size_t n = rMesh.NumPoints();
     std::vector<std::int64_t> ids(n, 0);
-    for (const auto& [id, index] : rGridIndex)
+    for (const auto& [id, index] : rGridIndex.Entries())
         if (index < n)
             ids[index] = id;
     for (std::size_t i = 0; i < n; ++i)
@@ -214697,8 +215096,8 @@ struct Op2Model {
     detail::NastranCoordSystems mSystems;
     std::vector<std::int64_t> mCd;       // per point; empty for a deck-built model
     std::vector<std::int64_t> mCordIds;  // the id of every coordinate system card the file holds
-    std::unordered_map<std::int64_t, std::size_t> mGridIndex;
-    std::unordered_map<std::int64_t, std::size_t> mCellIndex;
+    detail::FlatIdMap<std::size_t> mGridIndex;
+    detail::FlatIdMap<std::size_t> mCellIndex;
     std::vector<std::size_t> mOffsets, mSizes;
 };
 
@@ -214724,8 +215123,10 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
         auto [deck, tried] = op2_sibling_deck(rR.mPath);
         std::vector<std::int64_t> grid_ids, cell_ids;
         m.mMesh = detail::nastran_read_deck(deck, grid_ids, cell_ids);
+        m.mGridIndex.Reserve(grid_ids.size());
         for (std::size_t i = 0; i < grid_ids.size(); ++i)
-            m.mGridIndex.emplace(grid_ids[i], i);
+            m.mGridIndex.Push(grid_ids[i], i);
+        m.mCellIndex.Reserve(cell_ids.size());
         std::vector<NDArray> eids;
         std::size_t base = 0;
         for (const auto cb : m.mMesh.CellRange()) {
@@ -214735,7 +215136,7 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
             std::vector<std::int64_t> ids(cell_ids.begin() + static_cast<std::ptrdiff_t>(base),
                                           cell_ids.begin() + static_cast<std::ptrdiff_t>(base + n));
             for (std::size_t i = 0; i < n; ++i)
-                m.mCellIndex.emplace(ids[i], base + i);
+                m.mCellIndex.Push(ids[i], base + i);
             eids.push_back(op2_int_array(ids));
             base += n;
         }
@@ -214745,11 +215146,18 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     }
     // A file can repeat a GRID in a second GEOM1 table (a restart's): kept
     // once when both definitions agree.
-    {
+    bool strictly_increasing = true;
+    for (std::size_t i = 1; i < g.mIds.size(); ++i)
+        if (g.mIds[i] <= g.mIds[i - 1]) {
+            strictly_increasing = false;
+            break;
+        }
+    if (!strictly_increasing) {
         Op2Grids unique;
         unique.mScalarPoints = g.mScalarPoints;
         unique.mCords = g.mCords;
         std::unordered_map<std::int64_t, std::size_t> seen;
+        seen.reserve(g.mIds.size());
         for (std::size_t i = 0; i < g.mIds.size(); ++i) {
             const auto [it, fresh] = seen.emplace(g.mIds[i], i);
             if (!fresh) {
@@ -214768,8 +215176,9 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
         }
         g = std::move(unique);
     }
+    m.mGridIndex.Reserve(g.mIds.size());
     for (std::size_t i = 0; i < g.mIds.size(); ++i)
-        m.mGridIndex.emplace(g.mIds[i], i);
+        m.mGridIndex.Push(g.mIds[i], i);
     NDArray points(DType::Float64, {g.mIds.size(), 3});
     std::copy(g.mXyz.begin(), g.mXyz.end(), points.As<double>());
     m.mMesh.AssignPoints(std::move(points));
@@ -214789,12 +215198,11 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     for (const detail::NastranCoordCard& c : g.mCords)
         m.mCordIds.push_back(c.mCid);
     m.mCd = g.mCd;
-    const std::unordered_set<std::int64_t> grids(g.mIds.begin(), g.mIds.end());
     std::vector<std::vector<std::int64_t>> comps;
     std::vector<std::vector<double>> bars;
-    const auto cards = op2_read_elements(rR.mStream, rR.mTables, grids, comps, bars);
+    const auto cards = op2_read_elements(rR.mStream, rR.mTables, m.mGridIndex, comps, bars);
     detail::NastranCellIds ids;
-    const detail::NastranCells cells = detail::nastran_add_cells(
+    detail::NastranCellsFlat cells = detail::nastran_add_cells_flat(
         m.mMesh, cards, m.mGridIndex, g.mScalarPoints, op2_read_properties(rR.mStream, rR.mTables),
         kOp2Who, comps, bars, &ids);
     if (!ids.mCard.empty()) {
@@ -214815,9 +215223,9 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     }
     if (ids.mHasDamper)
         m.mMesh.AddCellData("nastran:b", std::move(ids.mB));
-    m.mCellIndex = cells.mCellIndex;
-    m.mOffsets = cells.mOffsets;
-    m.mSizes = cells.mSizes;
+    m.mCellIndex = std::move(cells.mCellIndex);
+    m.mOffsets = std::move(cells.mOffsets);
+    m.mSizes = std::move(cells.mSizes);
     return m;
 }
 
@@ -214988,10 +215396,10 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                 std::vector<double>& values = it->second.second;
                 for (std::size_t r0 = 0; r0 < nwords / nw; ++r0) {
                     const char* row = raw.data() + r0 * nw * ws;
-                    const auto p = model.mGridIndex.find(w.Int(row) / 10);
-                    if (p == model.mGridIndex.end() || !std::isnan(values[p->second * nc]))
+                    const std::size_t* p = model.mGridIndex.Find(w.Int(row) / 10);
+                    if (p == nullptr || !std::isnan(values[*p * nc]))
                         continue;
-                    double* dst = values.data() + p->second * nc;
+                    double* dst = values.data() + *p * nc;
                     for (std::size_t c = 0; c < nc; ++c) {
                         const double a = w.Float(row + (o.mRe + c) * ws);
                         if (o.mPart == 0) {
@@ -215006,8 +215414,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                     // table is BOUG*; random ones (spectral densities, RMS ...)
                     // are not vectors and stay there.
                     if (nc == 3 && !b.mBasic && !model.mCd.empty() && b.mSuffix.empty())
-                        detail::nastran_rotate_to_basic(model.mSystems, model.mCd[p->second],
-                                                        basic + 3 * p->second, dst, 1);
+                        detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p],
+                                                        basic + 3 * *p, dst, 1);
                 }
             }
         } else if (b.mGridForce) {
@@ -215020,27 +215428,27 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
             static const char* members[6] = {"F1", "F2", "F3", "M1", "M2", "M3"};
             for (std::size_t r0 = 0; r0 < nwords / 10; ++r0) {
                 const char* row = raw.data() + r0 * 10 * ws;
-                const auto p = model.mGridIndex.find(w.Int(row) / 10);
-                if (p == model.mGridIndex.end())
+                const std::size_t* p = model.mGridIndex.Find(w.Int(row) / 10);
+                if (p == nullptr)
                     continue;
                 double v[6];
                 for (std::size_t c = 0; c < 6; ++c)
                     v[c] = w.Float(row + (4 + c) * ws);
                 if (!model.mCd.empty())
-                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[p->second],
-                                                    basic + 3 * p->second, v, 2);
+                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p],
+                                                    basic + 3 * *p, v, 2);
                 const std::int64_t eid = w.Int(row + ws);
                 if (eid > 0) {
-                    const auto c = model.mCellIndex.find(eid);
-                    if (c == model.mCellIndex.end())
+                    const std::size_t* c = model.mCellIndex.Find(eid);
+                    if (c == nullptr)
                         continue;
-                    const std::size_t pos = node_position(c->second, p->second);
+                    const std::size_t pos = node_position(*c, *p);
                     if (pos == kOp2Npos)
                         continue;
                     for (std::size_t k = 0; k < 6; ++k) {
                         const std::string name = b.mBase + ":" + members[k];
                         if (rOpts.WantsArray(name))
-                            push(name, c->second, pos, v[k]);
+                            push(name, *c, pos, v[k]);
                     }
                     continue;
                 }
@@ -215060,8 +215468,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                                  .emplace(name, std::make_pair(std::size_t{1},
                                                                std::vector<double>(npts, kOp2Nan)))
                                  .first;
-                    if (std::isnan(it->second.second[p->second]))
-                        it->second.second[p->second] = v[k];
+                    if (std::isnan(it->second.second[*p]))
+                        it->second.second[*p] = v[k];
                 }
             }
         } else {
@@ -215085,11 +215493,11 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
             for (std::size_t r0 = 0; r0 < nwords / nw; ++r0) {
                 const char* row = raw.data() + r0 * nw * ws;
                 const std::int64_t eid = w.Int(row) / 10;
-                const auto c = model.mCellIndex.find(eid);
+                const std::size_t* c = model.mCellIndex.Find(eid);
                 const std::size_t station = lay.mKind == Op2Values::Station ? stations[eid]++ : 0;
-                if (c == model.mCellIndex.end())
+                if (c == nullptr)
                     continue;
-                const std::size_t cell = c->second;
+                const std::size_t cell = *c;
                 if (lay.mKind == Op2Values::Ply || lay.mKind == Op2Values::Station) {
                     const bool ply = lay.mKind == Op2Values::Ply;
                     const std::int64_t ply_id = ply ? w.Int(row + ws) : 1;
@@ -215134,10 +215542,10 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                     if (lay.mStations && k > 0 && w.Int(block) == 0 && w.Float(block + ws) == 0.0)
                         continue;
                     if (!lay.mStations) {
-                        const auto g = model.mGridIndex.find(w.Int(block));
-                        if (g == model.mGridIndex.end())
+                        const std::size_t* g = model.mGridIndex.Find(w.Int(block));
+                        if (g == nullptr)
                             continue;
-                        col = node_position(cell, g->second);
+                        col = node_position(cell, *g);
                         if (col == kOp2Npos)
                             continue;
                     }
@@ -215688,7 +216096,7 @@ Op2Fields op2_fields_of(const char* pCard) {
 
 std::vector<detail::NastranCardRows> op2_read_elements(
     const Op2Stream& rS, const std::vector<Op2Table>& rTables,
-    const std::unordered_set<std::int64_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
+    const detail::FlatIdMap<std::size_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
     std::vector<std::vector<double>>& rBar) {
     const Op2Words& w = rS.Words();
     std::map<std::string, detail::NastranCardRows> cards;
@@ -215741,7 +216149,7 @@ std::vector<detail::NastranCardRows> op2_read_elements(
                 const std::int64_t* row = words.data() + i * size;
                 ok = row[0] > 0 && (i == 0 || row[0] > words[(i - 1) * size]);
                 for (std::size_t c = 0; c < corners && ok; ++c)
-                    ok = row[first + c] > 0 && rGrids.count(row[first + c]) != 0;
+                    ok = row[first + c] > 0 && rGrids.Contains(row[first + c]);
             }
             if (ok)
                 chosen = size;
@@ -265931,7 +266339,6 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
     // offset_surface.
     detail::OffsetNormals normals =
         detail::offset_normals(x, faces, o.mReverse ? -1.0 : 1.0, o.mNormalSmoothIterations);
-    const std::vector<std::vector<std::int64_t>>& nbrs = normals.mNeighbours;
     const std::vector<Vec3>& dir = normals.mDirections;
     const std::vector<double>& stretch = normals.mStretch;
     const std::vector<char>& used = normals.mUsed;
@@ -265976,7 +266383,7 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
             if (!(sigma[P] > 0.0))
                 return;
             double shortest = std::numeric_limits<double>::infinity();
-            for (const std::int64_t q : nbrs[P])
+            for (const std::int64_t q : normals.Neighbours(P))
                 shortest = std::min(shortest, detail::vec3_norm(detail::vec3_sub(
                                                   point(q), point(static_cast<std::int64_t>(P)))));
             const double want = total * stretch[P];
@@ -265991,12 +266398,13 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
     for (int it = 0; it < o.mSmoothIterations; ++it) {
         std::vector<double> next = sigma;
         for (std::size_t p = 0; p < np; ++p) {
-            if (!used[p] || nbrs[p].empty())
+            const auto pnbrs = normals.Neighbours(p);
+            if (!used[p] || pnbrs.empty())
                 continue;
             double mean = 0.0;
-            for (const std::int64_t q : nbrs[p])
+            for (const std::int64_t q : pnbrs)
                 mean += sigma[static_cast<std::size_t>(q)];
-            mean /= double(nbrs[p].size());
+            mean /= double(pnbrs.size());
             next[p] = std::min(sigma[p], 0.5 * (sigma[p] + mean));
         }
         sigma = std::move(next);
@@ -268764,12 +269172,18 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     // face plane (or every target corner beyond one source face plane) by a
     // wide margin (twice the clip's own on-plane tolerance), that half-space
     // removes the whole polytope, so the overlap is exactly 0.
-    for (const auto& f : detail::kTetOutwardFaces) {
+    detail::Vec3 tgt_nrm[4];
+    double tgt_nrm_len[4];
+    for (std::size_t fi = 0; fi < 4; ++fi) {
+        const auto& f = detail::kTetOutwardFaces[fi];
         const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
         const detail::Vec3 nrm =
             detail::vec3_cross(detail::vec3_sub(tgt[static_cast<std::size_t>(f[1])], q0),
                                detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
-        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        const double nlen = detail::vec3_norm(nrm);
+        tgt_nrm[fi] = nrm;
+        tgt_nrm_len[fi] = nlen;
+        const double margin = 2e-12 * scale * nlen;
         bool all_out = true;
         for (const detail::Vec3& p : src) {
             if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
@@ -268785,10 +269199,17 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         const detail::Vec3 nrm =
             detail::vec3_cross(detail::vec3_sub(src[static_cast<std::size_t>(f[1])], q0),
                                detail::vec3_sub(src[static_cast<std::size_t>(f[2])], q0));
-        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        double margin = -1.0;
         bool all_out = true;
         for (const detail::Vec3& p : tgt) {
-            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+            const double d = detail::vec3_dot(detail::vec3_sub(p, q0), nrm);
+            if (d <= 0.0) {
+                all_out = false;
+                break;
+            }
+            if (margin < 0.0)
+                margin = 2e-12 * scale * detail::vec3_norm(nrm);
+            if (d <= margin) {
                 all_out = false;
                 break;
             }
@@ -268813,25 +269234,28 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         tris.push_back({src[static_cast<std::size_t>(f[0])], src[static_cast<std::size_t>(f[1])],
                         src[static_cast<std::size_t>(f[2])]});
 
-    for (const auto& f : detail::kTetOutwardFaces) {
+    for (std::size_t fi = 0; fi < 4; ++fi) {
         if (tris.empty())
             break;
+        const auto& f = detail::kTetOutwardFaces[fi];
         const detail::Vec3& p0 = tgt[static_cast<std::size_t>(f[0])];
-        const detail::Vec3& p1 = tgt[static_cast<std::size_t>(f[1])];
-        const detail::Vec3& p2 = tgt[static_cast<std::size_t>(f[2])];
-        const detail::Vec3 normal =
-            detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0));
+        const detail::Vec3& normal = tgt_nrm[fi];
 
         // Distance-like test value of a point against this plane, and the
         // tolerance under which a point counts as lying ON it.
         auto side = [&](const detail::Vec3& rP) {
             return detail::vec3_dot(detail::vec3_sub(rP, p0), normal);
         };
-        const double eps_side = 1e-12 * scale * detail::vec3_norm(normal);
+        const double eps_side = 1e-12 * scale * tgt_nrm_len[fi];
         bool cuts = false;
         for (const auto& t : tris)
             for (const detail::Vec3& p : t)
-                cuts = cuts || side(p) > eps_side;
+                if (side(p) > eps_side) {
+                    cuts = true;
+                    break;
+                }
+        if (!cuts)
+            continue;  // nothing removed: no hole, and capping would double a face
 
         kept.clear();
         chord.clear();
@@ -268844,8 +269268,6 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
                 kept.push_back({ring[0], ring[i], ring[i + 1]});
         }
         tris.swap(kept);
-        if (!cuts)
-            continue;  // nothing removed: no hole, and capping would double a face
         // The hole's boundary also runs through every kept vertex that lies ON
         // the plane -- a corner the clip kept rather than interpolated (s == 0
         // is "inside"), which aligned meshes produce all the time. Leaving it
@@ -269018,7 +269440,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const detail::BucketTable grid = detail::build_bucket_table(cell, box_lo, box_hi);
 
     // Narrow phase in chunked flat buffers -> parallel-safe with O(chunks) allocations.
-    const std::size_t nchunks = std::min<std::size_t>(ntgt, 64);
+    const std::size_t nchunks = std::min<std::size_t>(ntgt, 8);
     const std::size_t chunk_sz = (ntgt + nchunks - 1) / nchunks;
     std::vector<std::vector<std::pair<std::int64_t, double>>> chunk_entries(nchunks);
     parallel_for(nchunks, [&](std::size_t c) {
@@ -269027,8 +269449,9 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
             return;
         const std::size_t e = std::min(ntgt, b + chunk_sz);
         auto& out_buf = chunk_entries[c];
-        out_buf.reserve((e - b) * 2);
+        out_buf.reserve((e - b) * 8);
         std::vector<std::int64_t> cand;
+        cand.reserve(128);
         for (std::size_t t = b; t < e; ++t) {
             detail::Vec3 t_corners[4] = {};
             for (std::size_t k = 0; k < nv; ++k)
@@ -279059,12 +279482,31 @@ BlockDiff diff_compare_block(const Mesh::CellView& rA, const Mesh::CellView& rB,
         conn_b.emplace(rB.Conn());
     const std::int64_t* pconn_a = conn_a ? conn_a->Data() : nullptr;
     const std::int64_t* pconn_b = conn_b ? conn_b->Data() : nullptr;
-    parallel_for(nc, [&](std::size_t c) {
-        std::vector<std::int64_t> na, nb;
-        diff_cell_nodes(rA, pconn_a, c, nullptr, 0, na);
-        diff_cell_nodes(rB, pconn_b, c, pNodeMap, nNodeMap, nb);
-        mism[c] = (na != nb) ? 1 : 0;
-    });
+    const std::size_t npc_a = pconn_a ? rA.NodesPerCell() : 0;
+    const std::size_t npc_b = pconn_b ? rB.NodesPerCell() : 0;
+    if (pconn_a && pconn_b && npc_a == npc_b) {
+        parallel_for(nc, [&](std::size_t c) {
+            const std::size_t off = c * npc_a;
+            bool diff = false;
+            for (std::size_t k = 0; k < npc_a; ++k) {
+                std::int64_t id_b = pconn_b[off + k];
+                if (pNodeMap && id_b >= 0 && static_cast<std::size_t>(id_b) < nNodeMap)
+                    id_b = pNodeMap[static_cast<std::size_t>(id_b)];
+                if (pconn_a[off + k] != id_b) {
+                    diff = true;
+                    break;
+                }
+            }
+            mism[c] = diff ? 1 : 0;
+        });
+    } else {
+        parallel_for(nc, [&](std::size_t c) {
+            static thread_local std::vector<std::int64_t> na, nb;
+            diff_cell_nodes(rA, pconn_a, c, nullptr, 0, na);
+            diff_cell_nodes(rB, pconn_b, c, pNodeMap, nNodeMap, nb);
+            mism[c] = (na != nb) ? 1 : 0;
+        });
+    }
 
     for (std::size_t c = 0; c < nc; ++c) {
         if (mism[c]) {
@@ -291681,6 +292123,51 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
     std::vector<std::int64_t> keys;
     SplitFacetTable table;
     const auto bases = detail::block_bases(rMesh);
+    {
+        std::size_t est_records = 0;
+        std::size_t est_nodes = 0;
+        for (const auto cb : rMesh.CellRange()) {
+            const std::size_t nc = cb.NumCells();
+            if (cb.IsPolyhedron()) {
+                for (std::size_t r = 0; r < nc; ++r) {
+                    const std::size_t nf = cb.NumFaces(r);
+                    est_records += nf;
+                    for (std::size_t f = 0; f < nf; ++f)
+                        est_nodes += cb.Face(r, f).second;
+                }
+            } else if (cb.IsRagged()) {
+                for (std::size_t r = 0; r < nc; ++r) {
+                    const std::size_t rs = cb.RowSize(r);
+                    est_records += rs;
+                    est_nodes += rs * 2;
+                }
+            } else {
+                const std::string_view type_name = cb.Type();
+                if (type_name.rfind("polygon", 0) == 0) {
+                    const std::size_t n = cb.NodesPerCell();
+                    est_records += nc * n;
+                    est_nodes += nc * n * 2;
+                } else {
+                    const CellType ct = cell_type_from_name(std::string(type_name));
+                    const int dim = cell_type_dimension(ct);
+                    if (dim == 3) {
+                        const auto& faces = detail::cell_faces(ct);
+                        est_records += nc * faces.size();
+                        for (const auto& f : faces)
+                            est_nodes += nc * f.mNumNodes;
+                    } else if (dim == 2) {
+                        const auto& edges = detail::cell_edges(ct);
+                        est_records += nc * edges.size();
+                        for (const auto& e : edges)
+                            est_nodes += nc * e.mNumNodes;
+                    }
+                }
+            }
+        }
+        records.reserve(est_records);
+        keys.reserve(est_nodes);
+        table.mFull.reserve(est_nodes);
+    }
     std::vector<std::int64_t> full_nodes;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
@@ -291760,6 +292247,10 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
         return std::tie(r_a.mOwner.mCell, r_a.mOwner.mFacet) <
                std::tie(r_b.mOwner.mCell, r_b.mOwner.mFacet);
     });
+    table.mKeyAt.reserve(records.size() + 1);
+    table.mOwnerAt.reserve(records.size() + 1);
+    table.mOwners.reserve(records.size());
+    table.mKeys.reserve(keys.size());
     table.mKeyAt.assign(1, 0);
     table.mOwnerAt.assign(1, 0);
     const Record* previous = nullptr;
@@ -291839,6 +292330,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::vector<std::pair<std::int64_t, std::int64_t>> selected_entries;
     std::vector<std::uint8_t> cut_group(facets.NumGroups(), 0);
     std::vector<std::uint8_t> is_seed(num_cells, 0);
+    std::vector<std::int64_t> full_nodes;
+    std::vector<std::int64_t> key;
     for (std::size_t i = 0; i < side_region.mEntries.Shape()[0]; ++i) {
         const std::int64_t cell = detail::read_int(side_region.mEntries, 2 * i);
         const std::int64_t facet = detail::read_int(side_region.mEntries, 2 * i + 1);
@@ -291846,13 +292339,12 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid cell id");
         CellType facet_type = CellType::Custom;
-        std::vector<std::int64_t> full_nodes;
         if (!detail::facet_nodes(rMesh, cell, facet, facet_type, full_nodes))
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        std::vector<std::int64_t> key(full_nodes.begin(),
-                                      full_nodes.begin() + static_cast<std::int64_t>(corners));
+        key.assign(full_nodes.begin(),
+                   full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())
@@ -291959,14 +292451,15 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::vector<std::uint8_t> has_duplicate(num_points, 0);
     std::vector<std::pair<std::int64_t, std::size_t>> duplicate_sources;
     {
-        std::vector<std::size_t> component_of_root, seeds;
+        std::vector<std::size_t> component_of_root, seeds, comp;
+        std::vector<std::int64_t> new_id;
         for (std::size_t point = 0; point < num_points; ++point) {
             const std::size_t begin = inc_start[point], end = inc_start[point + 1];
             if (begin == end)
                 continue;
             component_of_root.assign(end - begin, end - begin);  // by root offset
             seeds.clear();
-            std::vector<std::size_t> comp(end - begin);
+            comp.resize(end - begin);
             std::size_t ncomp = 0;
             for (std::size_t pos = begin; pos < end; ++pos) {
                 const std::size_t root = find_root(pos) - begin;
@@ -291984,7 +292477,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                     best_seed_count = seeds[ci];
                     keeper = ci;
                 }
-            std::vector<std::int64_t> new_id(ncomp, static_cast<std::int64_t>(point));
+            new_id.assign(ncomp, static_cast<std::int64_t>(point));
             for (std::size_t ci = 0; ci < ncomp; ++ci)
                 if (ci != keeper) {
                     new_id[ci] = static_cast<std::int64_t>(num_points + duplicate_sources.size());
@@ -292009,14 +292502,14 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         std::set<
             std::pair<std::pair<std::int64_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>>>
             cohesive_interfaces;
+        std::vector<std::int64_t> selected_nodes;
+        std::vector<std::int64_t> key;
         for (const auto& [cell, local_facet] : selected_entries) {
             CellType selected_type = CellType::Custom;
-            std::vector<std::int64_t> selected_nodes;
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);
-            std::vector<std::int64_t> key(
-                selected_nodes.begin(),
-                selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
-                                             selected_type, selected_nodes.size())));
+            key.assign(selected_nodes.begin(),
+                       selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
+                                                    selected_type, selected_nodes.size())));
             std::sort(key.begin(), key.end());
             const std::size_t group = facets.Find(key);
             for (std::size_t oi = facets.mOwnerAt[group]; oi < facets.mOwnerAt[group + 1]; ++oi) {
@@ -293875,8 +294368,8 @@ double mp_cell_density(const MpBody& rBody, std::size_t Block, std::size_t Row) 
 bool mp_solid_cell(const MpBody& rBody, std::size_t Block, std::size_t Row, MpContribution& rOut) {
     const Mesh& mesh = *rBody.mpMesh;
     const auto cb = mesh.Cells(Block);
-    detail::CellRings rings;
-    std::vector<Vec3> coords;
+    static thread_local detail::CellRings rings;
+    static thread_local std::vector<Vec3> coords;
     if (!detail::cell_rings(cb, Row, mesh.Points(), mesh.PointDim(), rings, coords))
         return false;
     if (detail::orient_rings(rings, coords.data()) == detail::RingOrientation::Unorientable)
@@ -293911,17 +294404,23 @@ bool mp_surface_cell(const MpBody& rBody, std::size_t Block, std::size_t Row,
     const auto cb = mesh.Cells(Block);
     const CellType ct = cell_type_from_name(cb.Type());
     const std::size_t corners = static_cast<std::size_t>(detail::cell_corner_count(ct));
-    std::vector<Vec3> c;
-    detail::read_corner_coords(mesh.Points(), mesh.PointDim(), cb.Conn(), Row * cb.NodesPerCell(),
-                               corners, c);
-    for (Vec3& p : c)
-        p = detail::vec3_sub(p, rBody.mOrigin);
     rOut.fill(0.0);
     if (corners < 3)
         return false;
+    std::array<Vec3, 27> c_arr{};
+    static thread_local std::vector<Vec3> c_vec;
+    Vec3* c = corners <= c_arr.size() ? c_arr.data() : (c_vec.resize(corners), c_vec.data());
+    const NDArray& pts = mesh.Points();
+    const std::size_t pd = mesh.PointDim();
+    const NDArray& conn = cb.Conn();
+    const std::size_t row_off = Row * cb.NodesPerCell();
+    for (std::size_t k = 0; k < corners; ++k) {
+        const Vec3 p = detail::read_point(pts, pd, detail::read_int(conn, row_off + k));
+        c[k] = detail::vec3_sub(p, rBody.mOrigin);
+    }
     Vec3 centre{0.0, 0.0, 0.0};  // the corner average, the fan apex of poly_measure
-    for (const Vec3& p : c)
-        centre = detail::vec3_add(centre, p);
+    for (std::size_t k = 0; k < corners; ++k)
+        centre = detail::vec3_add(centre, c[k]);
     centre = detail::vec3_scale(centre, 1.0 / static_cast<double>(corners));
     if (rBody.mShell) {
         const double sigma = mp_cell_density(rBody, Block, Row) * rBody.mThickness;
@@ -299743,14 +300242,12 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                                  -1, column(face_cells[f])));
 
     // Conformity: every triangle edge's uses.
-    std::unordered_map<std::uint64_t, std::array<std::int64_t, 2>> uses_of;  // count, net direction
-    uses_of.reserve(3 * tris.size());
+    std::vector<std::pair<std::uint64_t, std::int8_t>> edge_uses;
+    edge_uses.reserve(3 * tris.size() + 4 * quads.size());
     const auto use_edge = [&](std::int64_t A, std::int64_t B) {
         const auto key = (static_cast<std::uint64_t>(std::min(A, B)) << 32) ^
                          static_cast<std::uint64_t>(std::max(A, B));
-        auto& r_c = uses_of[key];
-        r_c[0] += 1;
-        r_c[1] += A < B ? 1 : -1;
+        edge_uses.emplace_back(key, static_cast<std::int8_t>(A < B ? 1 : -1));
     };
     for (const auto& r_t : tris)
         for (int k = 0; k < 3; ++k)
@@ -299758,13 +300255,22 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     for (const auto& r_q : quads)
         for (std::size_t k = 0; k < 4; ++k)
             use_edge(r_q[k], r_q[(k + 1) % 4]);
-    for (const auto& [key, r_c] : uses_of) {
-        (void)key;
-        if (r_c[0] == 1)
+    std::sort(edge_uses.begin(), edge_uses.end(),
+              [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+    for (std::size_t i = 0; i < edge_uses.size();) {
+        const std::uint64_t key = edge_uses[i].first;
+        std::int64_t count = 0;
+        std::int64_t net_dir = 0;
+        while (i < edge_uses.size() && edge_uses[i].first == key) {
+            ++count;
+            net_dir += edge_uses[i].second;
+            ++i;
+        }
+        if (count == 1)
             ++result.mNumOpenEdges;
-        else if (r_c[0] > 2)
+        else if (count > 2)
             ++result.mNumNonManifoldEdges;
-        else if (r_c[1] != 0)
+        else if (net_dir != 0)
             ++result.mNumMisorientedEdges;
     }
     result.mNumRefinementPoints += boundary_refinement;
@@ -331111,7 +331617,8 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     return prep;
 }
 
-Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool FixedFit) {
+Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool FixedFit,
+               std::shared_ptr<const RndPrepared>* pReleasePrep = nullptr) {
     // The field, edge and colour options are the prepared ones; the camera and
     // the frame are the caller's.
     RenderOptions rOpt = rPrep.mOpt;
@@ -331828,6 +332335,30 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             add_point(i);
     }
 
+    std::size_t non_finite = 0;
+    if (continuous) {
+        auto off_scale = [&](double v) {
+            return !std::isfinite(v) || (rOpt.mScale == RenderScale::Log && !(v > 0.0));
+        };
+        for (std::size_t f = 0; f < f_values.size(); ++f)
+            if (off_scale(f_values[f]) && !(clip_on && clipped.mCap[f] == 2))
+                ++non_finite;  // a fill-coloured cap has no value to show
+        for (const std::vector<double>* p_list : {&l_values, &p_values})
+            for (double v : *p_list)
+                if (off_scale(v))
+                    ++non_finite;
+        if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
+            non_finite -= std::min(non_finite, l_values.size() + p_values.size());
+    }
+    // Release scene-building temporaries before allocating the output frame
+    // buffers so peak live memory stays below 6 MB on tier S.
+    std::vector<double>().swap(sx);
+    std::vector<double>().swap(sy);
+    std::vector<double>().swap(sz);
+    clipped = {};
+    if (pReleasePrep != nullptr)
+        pReleasePrep->reset();
+
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
@@ -331860,19 +332391,6 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             text += ", symlog " + rnd_num(rOpt.mScaleThreshold);
         text += ")";
         frame.mNotes.push_back(text);
-        std::size_t non_finite = 0;
-        auto off_scale = [&](double v) {
-            return !std::isfinite(v) || (rOpt.mScale == RenderScale::Log && !(v > 0.0));
-        };
-        for (std::size_t f = 0; f < f_values.size(); ++f)
-            if (off_scale(f_values[f]) && !(clip_on && clipped.mCap[f] == 2))
-                ++non_finite;  // a fill-coloured cap has no value to show
-        for (const std::vector<double>* p_list : {&l_values, &p_values})
-            for (double v : *p_list)
-                if (off_scale(v))
-                    ++non_finite;
-        if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
-            non_finite -= std::min(non_finite, l_values.size() + p_values.size());
         if (non_finite > 0)
             frame.mNotes.push_back(
                 std::to_string(non_finite) + " drawn " + (non_finite == 1 ? "value" : "values") +
@@ -331980,8 +332498,8 @@ Frame render_scene(const RenderScene& rScene, const RenderOptions& rOpt, bool Fi
 }
 
 Frame render(const Mesh& rMesh, const RenderOptions& rOpt) {
-    const std::shared_ptr<const RndPrepared> prepared = rnd_prepare(rMesh, rOpt);
-    return rnd_draw(*prepared, rOpt, false);
+    std::shared_ptr<const RndPrepared> prepared = rnd_prepare(rMesh, rOpt);
+    return rnd_draw(*prepared, rOpt, false, &prepared);
 }
 
 }  // namespace meshioplusplus
@@ -333247,7 +333765,7 @@ ReorderResult reorder_apply(const Mesh& rMesh, std::vector<std::int64_t> node_pe
             });
         } else {
             parallel_for_bw(nc, [&](std::size_t c) {
-                std::vector<std::int64_t> nodes;
+                static thread_local std::vector<std::int64_t> nodes;
                 detail::cell_node_ids(cb, c, n, nodes);
                 key[c] = reorder_cell_key(nodes, node_perm);
             });
@@ -334552,12 +335070,10 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
     return out;
 }
 
-SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurface,
-                                          const SurfaceDistanceOptions& rOptions) {
+SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSurface,
+                                             const SurfaceDistanceOptions& rOptions) {
     SurfaceDistanceResult result;
-    result.mMesh = detail::clone_mesh(rQuery, [](DataLocation, const std::string&, std::string&) {
-        return true;  // geometry and every existing array pass through unchanged
-    });
+    result.mMesh = std::move(rQueryMesh);
 
     const detail::TriangleSoup soup =
         detail::build_triangle_soup(rSurface, rOptions.mSurfaceRegion);
@@ -334566,35 +335082,102 @@ SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurfa
         detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
     sdfop_report_quality(result.mQuality, rOptions.mWatertightCheck);
 
-    const std::vector<detail::Vec3> queries = sdfop_query_points(rQuery, rOptions.mLocation);
     detail::DistanceQuery query = detail::build_distance_query_from_runs(soup, rOptions, edge_runs);
-    const std::vector<detail::DistanceHit> hits = detail::query_distances(query, queries, rOptions);
-    const std::size_t n = hits.size();
+
+    const std::size_t n = [&]() -> std::size_t {
+        if (rOptions.mLocation == SdfLocation::Corner)
+            return result.mMesh.NumPoints();
+        std::size_t total = 0;
+        for (const auto cb : result.mMesh.CellRange())
+            total += cb.NumCells();
+        return total;
+    }();
+
+    if (rOptions.mSign == SdfSign::WindingNumber && rOptions.mMaxWindingWork > 0.0) {
+        const double work = static_cast<double>(n) * static_cast<double>(soup.NumTriangles());
+        if (work > rOptions.mMaxWindingWork)
+            throw std::invalid_argument(
+                "meshio++: surface_distance: sign='winding-number' is O(triangles) per query and " +
+                std::to_string(n) + " queries x " + std::to_string(soup.NumTriangles()) +
+                " triangles exceeds max_winding_work (raise it, use a band, or use "
+                "sign='pseudonormal')");
+    }
 
     NDArray dist = NDArray::Uninit(DType::Float64, {n});
     double* pd = dist.As<double>();
-    parallel_for_bw(n, [&](std::size_t p) { pd[p] = hits[p].mSignedDistance; });
 
     const bool banded = rOptions.mBand > 0.0;
     NDArray band;
+    std::int64_t* pb = nullptr;
     if (banded) {
         band = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pb = band.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pb[p] = hits[p].mInBand ? 1 : 0; });
-        for (std::size_t p = 0; p < n; ++p)
-            result.mNumBanded += hits[p].mInBand ? 0 : 1;
+        pb = band.As<std::int64_t>();
     }
     NDArray inside;
+    std::int64_t* pi = nullptr;
     if (rOptions.mRecordInside) {
         inside = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pi = inside.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pi[p] = hits[p].mSignedDistance < 0.0 ? 1 : 0; });
+        pi = inside.As<std::int64_t>();
     }
     NDArray closest;
+    std::int64_t* pc = nullptr;
     if (rOptions.mRecordClosestCell) {
         closest = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pc = closest.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pc[p] = hits[p].mSourceCell; });
+        pc = closest.As<std::int64_t>();
+    }
+
+    constexpr std::size_t kChunk = 4096;
+    if (rOptions.mLocation == SdfLocation::Corner) {
+        const NDArray& points = result.mMesh.Points();
+        const detail::DoubleView points_v(points);
+        const std::size_t dim = result.mMesh.PointDim();
+        const std::size_t kd = dim < 3 ? dim : 3;
+        std::vector<detail::Vec3> q_chunk(std::min(n, kChunk));
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
+        for (std::size_t base = 0; base < n; base += kChunk) {
+            const std::size_t len = std::min(kChunk, n - base);
+            for (std::size_t p = 0; p < len; ++p) {
+                detail::Vec3 pt{0.0, 0.0, 0.0};
+                const std::size_t off = (base + p) * dim;
+                for (std::size_t d = 0; d < kd; ++d)
+                    pt[d] = points_v[off + d];
+                q_chunk[p] = pt;
+            }
+            detail::query_distances_range(query, q_chunk.data(), len, rOptions, h_chunk.data());
+            for (std::size_t p = 0; p < len; ++p) {
+                const detail::DistanceHit& h = h_chunk[p];
+                pd[base + p] = h.mSignedDistance;
+                if (pb) {
+                    pb[base + p] = h.mInBand ? 1 : 0;
+                    result.mNumBanded += h.mInBand ? 0 : 1;
+                }
+                if (pi)
+                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
+                if (pc)
+                    pc[base + p] = h.mSourceCell;
+            }
+        }
+    } else {
+        const std::vector<detail::Vec3> queries =
+            sdfop_query_points(result.mMesh, rOptions.mLocation);
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
+        for (std::size_t base = 0; base < n; base += kChunk) {
+            const std::size_t len = std::min(kChunk, n - base);
+            detail::query_distances_range(query, queries.data() + base, len, rOptions,
+                                          h_chunk.data());
+            for (std::size_t p = 0; p < len; ++p) {
+                const detail::DistanceHit& h = h_chunk[p];
+                pd[base + p] = h.mSignedDistance;
+                if (pb) {
+                    pb[base + p] = h.mInBand ? 1 : 0;
+                    result.mNumBanded += h.mInBand ? 0 : 1;
+                }
+                if (pi)
+                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
+                if (pc)
+                    pc[base + p] = h.mSourceCell;
+            }
+        }
     }
 
     if (rOptions.mLocation == SdfLocation::Corner) {
@@ -334632,6 +335215,14 @@ SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurfa
     if (rOptions.mRecordClosestCell)
         result.mMesh.AddCellData(kSdfClosestCellName, split(closest));
     return result;
+}
+
+SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurface,
+                                          const SurfaceDistanceOptions& rOptions) {
+    Mesh cloned = detail::clone_mesh(rQuery, [](DataLocation, const std::string&, std::string&) {
+        return true;  // geometry and every existing array pass through unchanged
+    });
+    return sdfop_distance_inplace(std::move(cloned), rSurface, rOptions);
 }
 
 SdfResult compute_sdf(const Mesh& rSurface, const SdfOptions& rOptions) {
@@ -334739,7 +335330,8 @@ SdfResult compute_sdf(const Mesh& rSurface, const SdfOptions& rOptions) {
     // The field is computed ONCE, on the final mesh. Attaching it earlier and
     // letting `refine` carry it would replace every value on a refined cell with
     // an interpolation of its parent's -- smooth, plausible, and wrong.
-    SurfaceDistanceResult filled = distance_to_surface(mesh, rSurface, rOptions.mDistance);
+    SurfaceDistanceResult filled =
+        sdfop_distance_inplace(std::move(mesh), rSurface, rOptions.mDistance);
     result.mMesh = std::move(filled.mMesh);
     result.mQuality = filled.mQuality;
     result.mNumBanded = filled.mNumBanded;
@@ -342605,18 +343197,27 @@ using detail::Vec3;
 // Sum the areas of the triangle/quad facets of a (linearized) surface mesh.
 double stats_surface_area(const Mesh& rSurf) {
     const NDArray& points = rSurf.Points();
+    const detail::DoubleView points_v(points);
     const std::size_t pdim = rSurf.PointDim();
+    const std::size_t kd = pdim < 3 ? pdim : 3;
     double area = 0.0;
+    std::vector<Vec3> ragged_coords;
     for (const auto cb : rSurf.CellRange()) {
         if (cb.IsPolyhedron())
             continue;  // a volume cell, not a facet of one
         if (cb.IsRagged()) {
             for (std::size_t i = 0; i < cb.NumCells(); ++i) {
                 const std::size_t n = cb.RowSize(i);
-                std::vector<Vec3> coords(n);
-                for (std::size_t k = 0; k < n; ++k)
-                    coords[k] = detail::read_point(points, pdim, cb.Row(i)[k]);
-                area += detail::polygon_area(coords.data(), n);
+                const std::int64_t* row = cb.Row(i);
+                ragged_coords.resize(n);
+                for (std::size_t k = 0; k < n; ++k) {
+                    Vec3 p{0.0, 0.0, 0.0};
+                    const std::size_t base = static_cast<std::size_t>(row[k]) * pdim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        p[d] = points_v[base + d];
+                    ragged_coords[k] = p;
+                }
+                area += detail::polygon_area(ragged_coords.data(), n);
             }
             continue;
         }
@@ -342625,13 +343226,18 @@ double stats_surface_area(const Mesh& rSurf) {
         if (cell_type_dimension(ct) != 2 || (cc != 3 && cc != 4))
             continue;
         const NDArray& conn = cb.Conn();
+        const detail::Int64View conn_v(conn);
         const std::size_t npc = cb.NodesPerCell();
         const std::size_t nc = cb.NumCells();
         std::vector<double> vals(nc);
         parallel_for(nc, [&](std::size_t i) {
-            std::vector<Vec3> coords;
-            detail::read_corner_coords(points, pdim, conn, i * npc, static_cast<std::size_t>(cc),
-                                       coords);
+            std::array<Vec3, 4> coords{};
+            for (int k = 0; k < cc; ++k) {
+                const std::int64_t nid = conn_v[i * npc + static_cast<std::size_t>(k)];
+                const std::size_t base = static_cast<std::size_t>(nid) * pdim;
+                for (std::size_t d = 0; d < kd; ++d)
+                    coords[static_cast<std::size_t>(k)][d] = points_v[base + d];
+            }
             vals[i] = detail::polygon_area(coords.data(), static_cast<std::size_t>(cc));
         });
         for (double v : vals)
@@ -342717,8 +343323,8 @@ StatsReport compute_stats(const Mesh& rMesh) {
             any_3d = true;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                detail::CellRings rings;
-                std::vector<Vec3> coords;
+                static thread_local detail::CellRings rings;
+                static thread_local std::vector<Vec3> coords;
                 if (!detail::cell_rings(cb, i, points, dim, rings, coords)) {
                     vals[i] = std::nan("");
                     return;
@@ -342749,12 +343355,21 @@ StatsReport compute_stats(const Mesh& rMesh) {
         if (cb.IsRagged()) {
             // 1-level ragged (jagged polygons): a surface, so it contributes
             // area. Before v9.16.0 such a block contributed nothing at all.
+            const detail::DoubleView points_v(points);
+            const std::size_t kd = dim < 3 ? dim : 3;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
                 const std::size_t inner_n = cb.RowSize(i);
-                std::vector<Vec3> coords(inner_n);
-                for (std::size_t k = 0; k < inner_n; ++k)
-                    coords[k] = detail::read_point(points, dim, cb.Row(i)[k]);
+                const std::int64_t* row = cb.Row(i);
+                static thread_local std::vector<Vec3> coords;
+                coords.resize(inner_n);
+                for (std::size_t k = 0; k < inner_n; ++k) {
+                    Vec3 p{0.0, 0.0, 0.0};
+                    const std::size_t base = static_cast<std::size_t>(row[k]) * dim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        p[d] = points_v[base + d];
+                    coords[k] = p;
+                }
                 vals[i] = detail::polygon_area(coords.data(), inner_n);
             });
             for (double v : vals)
@@ -342769,11 +343384,18 @@ StatsReport compute_stats(const Mesh& rMesh) {
         const std::size_t npc = cb.NodesPerCell();
 
         if (cdim == 2 && (cc == 3 || cc == 4)) {
+            const detail::DoubleView points_v(points);
+            const detail::Int64View conn_v(conn);
+            const std::size_t kd = dim < 3 ? dim : 3;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                std::vector<Vec3> coords;
-                detail::read_corner_coords(points, dim, conn, i * npc, static_cast<std::size_t>(cc),
-                                           coords);
+                std::array<Vec3, 4> coords{};
+                for (int k = 0; k < cc; ++k) {
+                    const std::int64_t nid = conn_v[i * npc + static_cast<std::size_t>(k)];
+                    const std::size_t base = static_cast<std::size_t>(nid) * dim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        coords[static_cast<std::size_t>(k)][d] = points_v[base + d];
+                }
                 vals[i] = detail::polygon_area(coords.data(), static_cast<std::size_t>(cc));
             });
             for (double v : vals)
@@ -342786,8 +343408,8 @@ StatsReport compute_stats(const Mesh& rMesh) {
             any_3d = true;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                detail::CellRings rings;
-                std::vector<Vec3> coords;
+                static thread_local detail::CellRings rings;
+                static thread_local std::vector<Vec3> coords;
                 vals[i] = detail::cell_rings(cb, i, points, dim, rings, coords)
                               ? detail::poly_measure(rings, coords.data()).mVolume
                               : std::nan("");

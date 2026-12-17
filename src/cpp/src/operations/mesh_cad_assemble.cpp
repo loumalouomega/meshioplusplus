@@ -1341,14 +1341,12 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
                                  -1, column(face_cells[f])));
 
     // Conformity: every triangle edge's uses.
-    std::unordered_map<std::uint64_t, std::array<std::int64_t, 2>> uses_of;  // count, net direction
-    uses_of.reserve(3 * tris.size());
+    std::vector<std::pair<std::uint64_t, std::int8_t>> edge_uses;
+    edge_uses.reserve(3 * tris.size() + 4 * quads.size());
     const auto use_edge = [&](std::int64_t A, std::int64_t B) {
         const auto key = (static_cast<std::uint64_t>(std::min(A, B)) << 32) ^
                          static_cast<std::uint64_t>(std::max(A, B));
-        auto& r_c = uses_of[key];
-        r_c[0] += 1;
-        r_c[1] += A < B ? 1 : -1;
+        edge_uses.emplace_back(key, static_cast<std::int8_t>(A < B ? 1 : -1));
     };
     for (const auto& r_t : tris)
         for (int k = 0; k < 3; ++k)
@@ -1356,13 +1354,22 @@ MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn) {
     for (const auto& r_q : quads)
         for (std::size_t k = 0; k < 4; ++k)
             use_edge(r_q[k], r_q[(k + 1) % 4]);
-    for (const auto& [key, r_c] : uses_of) {
-        (void)key;
-        if (r_c[0] == 1)
+    std::sort(edge_uses.begin(), edge_uses.end(),
+              [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+    for (std::size_t i = 0; i < edge_uses.size();) {
+        const std::uint64_t key = edge_uses[i].first;
+        std::int64_t count = 0;
+        std::int64_t net_dir = 0;
+        while (i < edge_uses.size() && edge_uses[i].first == key) {
+            ++count;
+            net_dir += edge_uses[i].second;
+            ++i;
+        }
+        if (count == 1)
             ++result.mNumOpenEdges;
-        else if (r_c[0] > 2)
+        else if (count > 2)
             ++result.mNumNonManifoldEdges;
-        else if (r_c[1] != 0)
+        else if (net_dir != 0)
             ++result.mNumMisorientedEdges;
     }
     result.mNumRefinementPoints += boundary_refinement;
