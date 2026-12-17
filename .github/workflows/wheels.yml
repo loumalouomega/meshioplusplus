@@ -91,7 +91,7 @@ jobs:
         # directory" before the actual build ever started. v3.1.0 added _2_34 alias
         # support and v4.0.0 dropped cibuildwheel's own cp38 dependency; neither
         # change affects us since CIBW_BUILD never targets cp38 wheels.
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           # Portable wheels: the native HDF5, netCDF, cgnslib, zstd, lz4, bzip2 and
           # KaHIP paths are linked from the static archives built above (Linux and
@@ -240,7 +240,7 @@ jobs:
           echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
 
       - name: Build the add-on wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: packages/python/meshioplusplus-occt
         env:
@@ -337,7 +337,7 @@ jobs:
           echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
 
       - name: Build the add-on wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: packages/python/meshioplusplus-netgen
         env:
@@ -437,7 +437,7 @@ jobs:
           echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
 
       - name: Build the add-on wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: packages/python/meshioplusplus-mmg
         env:
@@ -525,7 +525,7 @@ jobs:
           echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
 
       - name: Build the add-on wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         with:
           package-dir: packages/python/meshioplusplus-manifold
         env:
@@ -623,7 +623,7 @@ jobs:
             --local-wheel 'wheelhouse/${{ matrix.wheel }}' \
             --outdir dist
 
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: dist/*.zip
           generate_release_notes: true
@@ -673,7 +673,7 @@ jobs:
             --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
             --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp${{ matrix.python }}-*${{ matrix.tag }}.whl' \
             --outdir dist
-      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: dist/*.zip
 
