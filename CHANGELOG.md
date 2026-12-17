@@ -46,7 +46,7 @@ A minor release: the [`meshioplusplus-gui`](doc/gui.md) desktop application (a n
 - The desktop adds search to the shortcut and ribbon editors, a live contrast preview, contextual display controls and grouped settings for selection, sketches, resource limits and nodal recovery. More inputs support the circled information button and F1. The [workflow gallery](doc/gui-gallery.md) shows the refreshed controls.
 
 - The [desktop GUI](doc/gui.md#understand-a-parameter) adds circled information buttons and F1 help for engineering inputs, including every workflow calculator. Icon headings group related settings. Fastener patterns, study plans and streamline seeds show only the options for the selected mode and retain values when switching.
-- CI runs the desktop tests under a virtual display on Linux and handles missing optional GUI dependencies in the core test matrix. Extension subprocesses use the platform path separator on Windows.
+- CI runs Linux desktop tests with Qt offscreen and VTK software EGL. Coverage uses a virtual display for standalone renders and gives each parallel C++ test a private temporary directory. The core test matrix handles missing optional GUI dependencies, and extension subprocesses use the platform path separator on Windows.
 
 - Desktop GUI groups engineering panels by task in Window and on the ribbon. Panel guides, themed icons, prominent primary actions, collapsible settings, a searchable calculator picker and clearer charts simplify common workflows.
 

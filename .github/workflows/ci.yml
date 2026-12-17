@@ -2379,14 +2379,18 @@ jobs:
         if: steps.lfs.outputs.available != 'false'
         run: pytest tests/python/ --codeblocks
 
-      - name: Exercise desktop panels and rendering under Xvfb
+      - name: Exercise desktop panels and offscreen rendering
         if: runner.os == 'Linux' && matrix.python-version == '3.12' && steps.lfs.outputs.available != 'false'
         env:
           QT_QPA_PLATFORM: offscreen
+          # Qt's offscreen widgets do not have X11 window IDs. Match them
+          # with VTK's EGL backend to keep VTK from treating those IDs as X11.
+          VTK_DEFAULT_OPENGL_WINDOW: vtkEGLRenderWindow
+          LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
-          sudo apt-get install -y xvfb xauth libegl1 libgl1-mesa-dri libxkbcommon0
+          sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libxkbcommon0
           pip install pytest-qt openpyxl ./packages/python/meshioplusplus-gui
-          xvfb-run -a python -m pytest tests/python/test_gui*.py
+          env -u DISPLAY python -m pytest -ra tests/python/test_gui*.py
 
       - name: Verify installed package typing (mypy --strict, roadmap 3.7)
         if: runner.os == 'Linux' && matrix.python-version == '3.12'
@@ -2511,12 +2515,12 @@ jobs:
             -DMESHIOPLUSPLUS_WITH_OCCT=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DCMAKE_CROSSCOMPILING_EMULATOR="$GITHUB_WORKSPACE/tools/ci/private_tmpdir.sh" \
+            -DCMAKE_TEST_LAUNCHER="$GITHUB_WORKSPACE/tools/ci/private_tmpdir.sh" \
             -DPython_EXECUTABLE=$(which python)
           cmake --build build-cpp-cov
-          # tools/ci/private_tmpdir.sh (the emulator above) gives each test process its own
-          # TMPDIR: several helpers name scratch directories from a per-process counter or
-          # seed, which two concurrent processes would share.
+          # The native CTest launcher gives each test its own TMPDIR. Formats
+          # such as EnSight can emit sidecars with the same basename even
+          # when two tests use different primary filenames.
           # One process per gtest case, each starting the instrumented binary: in
           # parallel (libgcov merges the .gcda files of concurrent processes under a
           # file lock) the cases fit the step's budget; serially they did not.
