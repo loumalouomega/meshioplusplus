@@ -16,15 +16,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@kitware/vtk.js": "38.2.10",
+    "@kitware/vtk.js": "38.2.19",
     "@meshioplusplus/wasm": "file:../wasm"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "esbuild": "0.28.2",
     "events": "3.3.0",
     "typescript": "^7.0.2",
-    "vite": "8.4.1",
+    "vite": "8.4.2",
     "vite-plugin-singlefile": "2.3.4"
   },
   "overrides": {
