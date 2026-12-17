@@ -1686,8 +1686,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        key.assign(full_nodes.begin(),
-                   full_nodes.begin() + static_cast<std::int64_t>(corners));
+        key.assign(full_nodes.begin(), full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())

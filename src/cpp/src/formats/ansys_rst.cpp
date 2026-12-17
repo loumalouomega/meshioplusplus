@@ -458,8 +458,8 @@ void RstPart::ReadModel() {
     if (nelm > 0) {
         // The element index holds 64-bit offsets from ptrEID in 32-bit words.
         const RstRecord index = file.Record(ptr_eid);
-        const auto reserve_e = static_cast<std::size_t>(
-            std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
+        const auto reserve_e =
+            static_cast<std::size_t>(std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
         mModel.mElements.reserve(reserve_e);
         mModel.mAllElemNodes.reserve(reserve_e * 8);
         RstRecord rec;  // reused across elements
@@ -827,8 +827,8 @@ RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
             const detail::AnsysModelFlat& m = part->mModel;
             out.mOffsets.push_back(out.mModel.mElements.size());
             const std::size_t node_base = out.mModel.mAllElemNodes.size();
-            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(),
-                                            m.mAllElemNodes.begin(), m.mAllElemNodes.end());
+            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(), m.mAllElemNodes.begin(),
+                                            m.mAllElemNodes.end());
             for (const detail::AnsysElementFlat& src_el : m.mElements) {
                 detail::AnsysElementFlat dst_el = src_el;
                 dst_el.mNodeOffset += node_base;

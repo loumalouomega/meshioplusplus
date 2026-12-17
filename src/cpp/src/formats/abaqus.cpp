@@ -200,9 +200,8 @@ struct AbqIdMap {
             mEntries.resize(w);
             mSorted = true;
         }
-        const auto it = std::lower_bound(
-            mEntries.begin(), mEntries.end(), Key,
-            [](const auto& a, std::int64_t k) { return a.first < k; });
+        const auto it = std::lower_bound(mEntries.begin(), mEntries.end(), Key,
+                                         [](const auto& a, std::int64_t k) { return a.first < k; });
         if (it != mEntries.end() && it->first == Key)
             return &it->second;
         return nullptr;

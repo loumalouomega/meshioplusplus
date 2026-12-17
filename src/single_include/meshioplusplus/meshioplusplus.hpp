@@ -49038,8 +49038,8 @@ struct AnsysCellLocationFlat {
 };
 
 Mesh ansys_build_mesh_flat(const AnsysModelFlat& rModel, bool Lenient, std::string_view Label,
-                             AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
-                             std::vector<AnsysCellLocationFlat>& rCells);
+                           AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
+                           std::vector<AnsysCellLocationFlat>& rCells);
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/ansys_model_flat.hpp =====
@@ -63186,13 +63186,14 @@ struct NastranCellsFlat {
     std::size_t mNumCells = 0;
 };
 
-NastranCellsFlat nastran_add_cells_flat(
-    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-    const FlatIdMap<std::size_t>& rGridIndex,
-    const std::unordered_set<std::int64_t>& rScalarPoints,
-    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
-    const std::vector<std::vector<std::int64_t>>& rComps,
-    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds);
+NastranCellsFlat nastran_add_cells_flat(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                                        const FlatIdMap<std::size_t>& rGridIndex,
+                                        const std::unordered_set<std::int64_t>& rScalarPoints,
+                                        const std::map<std::int64_t, std::string>& rPtype,
+                                        const std::string& rWho,
+                                        const std::vector<std::vector<std::int64_t>>& rComps,
+                                        const std::vector<std::vector<double>>& rBar,
+                                        NastranCellIds* pIds);
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/nastran_model_flat.hpp =====
@@ -89782,8 +89783,7 @@ const std::int64_t* am_find_node(const Map& rMap, std::int64_t Id) {
 
 template <class ModelT, class NodeMap, class CellLocT>
 Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view Label,
-                           AnsysInfo& rInfo, NodeMap& rNodeIndex,
-                           std::vector<CellLocT>& rCells) {
+                           AnsysInfo& rInfo, NodeMap& rNodeIndex, std::vector<CellLocT>& rCells) {
     rCells.assign(rModel.mElements.size(), CellLocT{});
     std::vector<double> coords = rModel.mCoords;
     const std::string label(Label);
@@ -118060,7 +118060,8 @@ OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCa
             out.mSizes.push_back(b.mEid.size());
             if (b.mCard != "CONM2")
                 for (std::size_t i = 0; i < b.mEid.size(); ++i)
-                    shared += nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
+                    shared +=
+                        nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
             NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
             std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
@@ -118209,13 +118210,14 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                                                 rWho, rComps, rBar, pIds);
 }
 
-NastranCellsFlat nastran_add_cells_flat(
-    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-    const FlatIdMap<std::size_t>& rGridIndex,
-    const std::unordered_set<std::int64_t>& rScalarPoints,
-    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
-    const std::vector<std::vector<std::int64_t>>& rComps,
-    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+NastranCellsFlat nastran_add_cells_flat(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                                        const FlatIdMap<std::size_t>& rGridIndex,
+                                        const std::unordered_set<std::int64_t>& rScalarPoints,
+                                        const std::map<std::int64_t, std::string>& rPtype,
+                                        const std::string& rWho,
+                                        const std::vector<std::vector<std::int64_t>>& rComps,
+                                        const std::vector<std::vector<double>>& rBar,
+                                        NastranCellIds* pIds) {
     return nastran_add_cells_impl<NastranCellsFlat>(rMesh, rCards, rGridIndex, rScalarPoints,
                                                     rPtype, rWho, rComps, rBar, pIds);
 }
@@ -145405,9 +145407,8 @@ struct AbqIdMap {
             mEntries.resize(w);
             mSorted = true;
         }
-        const auto it = std::lower_bound(
-            mEntries.begin(), mEntries.end(), Key,
-            [](const auto& a, std::int64_t k) { return a.first < k; });
+        const auto it = std::lower_bound(mEntries.begin(), mEntries.end(), Key,
+                                         [](const auto& a, std::int64_t k) { return a.first < k; });
         if (it != mEntries.end() && it->first == Key)
             return &it->second;
         return nullptr;
@@ -151014,8 +151015,8 @@ void RstPart::ReadModel() {
     if (nelm > 0) {
         // The element index holds 64-bit offsets from ptrEID in 32-bit words.
         const RstRecord index = file.Record(ptr_eid);
-        const auto reserve_e = static_cast<std::size_t>(
-            std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
+        const auto reserve_e =
+            static_cast<std::size_t>(std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
         mModel.mElements.reserve(reserve_e);
         mModel.mAllElemNodes.reserve(reserve_e * 8);
         RstRecord rec;  // reused across elements
@@ -151383,8 +151384,8 @@ RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
             const detail::AnsysModelFlat& m = part->mModel;
             out.mOffsets.push_back(out.mModel.mElements.size());
             const std::size_t node_base = out.mModel.mAllElemNodes.size();
-            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(),
-                                            m.mAllElemNodes.begin(), m.mAllElemNodes.end());
+            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(), m.mAllElemNodes.begin(),
+                                            m.mAllElemNodes.end());
             for (const detail::AnsysElementFlat& src_el : m.mElements) {
                 detail::AnsysElementFlat dst_el = src_el;
                 dst_el.mNodeOffset += node_base;
@@ -215435,8 +215436,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                 for (std::size_t c = 0; c < 6; ++c)
                     v[c] = w.Float(row + (4 + c) * ws);
                 if (!model.mCd.empty())
-                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p],
-                                                    basic + 3 * *p, v, 2);
+                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p], basic + 3 * *p,
+                                                    v, 2);
                 const std::int64_t eid = w.Int(row + ws);
                 if (eid > 0) {
                     const std::size_t* c = model.mCellIndex.Find(eid);
@@ -292343,8 +292344,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        key.assign(full_nodes.begin(),
-                   full_nodes.begin() + static_cast<std::int64_t>(corners));
+        key.assign(full_nodes.begin(), full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())

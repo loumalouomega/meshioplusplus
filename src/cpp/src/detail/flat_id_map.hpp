@@ -98,9 +98,9 @@ public:
             return nullptr;
         }
         Finalize();
-        const auto it = std::lower_bound(
-            mEntries.begin(), mEntries.end(), Key,
-            [](const Entry& rA, std::int64_t K) { return rA.first < K; });
+        const auto it =
+            std::lower_bound(mEntries.begin(), mEntries.end(), Key,
+                             [](const Entry& rA, std::int64_t K) { return rA.first < K; });
         if (it != mEntries.end() && it->first == Key)
             return &it->second;
         return nullptr;

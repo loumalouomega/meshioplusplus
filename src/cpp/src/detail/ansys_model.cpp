@@ -276,8 +276,7 @@ const std::int64_t* am_find_node(const Map& rMap, std::int64_t Id) {
 
 template <class ModelT, class NodeMap, class CellLocT>
 Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view Label,
-                           AnsysInfo& rInfo, NodeMap& rNodeIndex,
-                           std::vector<CellLocT>& rCells) {
+                           AnsysInfo& rInfo, NodeMap& rNodeIndex, std::vector<CellLocT>& rCells) {
     rCells.assign(rModel.mElements.size(), CellLocT{});
     std::vector<double> coords = rModel.mCoords;
     const std::string label(Label);

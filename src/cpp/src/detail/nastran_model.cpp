@@ -300,7 +300,8 @@ OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCa
             out.mSizes.push_back(b.mEid.size());
             if (b.mCard != "CONM2")
                 for (std::size_t i = 0; i < b.mEid.size(); ++i)
-                    shared += nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
+                    shared +=
+                        nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
             NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
             std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
@@ -449,13 +450,14 @@ NastranCells nastran_add_cells(Mesh& rMesh, const std::vector<NastranCardRows>& 
                                                 rWho, rComps, rBar, pIds);
 }
 
-NastranCellsFlat nastran_add_cells_flat(
-    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-    const FlatIdMap<std::size_t>& rGridIndex,
-    const std::unordered_set<std::int64_t>& rScalarPoints,
-    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
-    const std::vector<std::vector<std::int64_t>>& rComps,
-    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds) {
+NastranCellsFlat nastran_add_cells_flat(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                                        const FlatIdMap<std::size_t>& rGridIndex,
+                                        const std::unordered_set<std::int64_t>& rScalarPoints,
+                                        const std::map<std::int64_t, std::string>& rPtype,
+                                        const std::string& rWho,
+                                        const std::vector<std::vector<std::int64_t>>& rComps,
+                                        const std::vector<std::vector<double>>& rBar,
+                                        NastranCellIds* pIds) {
     return nastran_add_cells_impl<NastranCellsFlat>(rMesh, rCards, rGridIndex, rScalarPoints,
                                                     rPtype, rWho, rComps, rBar, pIds);
 }

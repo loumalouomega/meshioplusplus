@@ -45,12 +45,13 @@ struct NastranCellsFlat {
     std::size_t mNumCells = 0;
 };
 
-NastranCellsFlat nastran_add_cells_flat(
-    Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
-    const FlatIdMap<std::size_t>& rGridIndex,
-    const std::unordered_set<std::int64_t>& rScalarPoints,
-    const std::map<std::int64_t, std::string>& rPtype, const std::string& rWho,
-    const std::vector<std::vector<std::int64_t>>& rComps,
-    const std::vector<std::vector<double>>& rBar, NastranCellIds* pIds);
+NastranCellsFlat nastran_add_cells_flat(Mesh& rMesh, const std::vector<NastranCardRows>& rCards,
+                                        const FlatIdMap<std::size_t>& rGridIndex,
+                                        const std::unordered_set<std::int64_t>& rScalarPoints,
+                                        const std::map<std::int64_t, std::string>& rPtype,
+                                        const std::string& rWho,
+                                        const std::vector<std::vector<std::int64_t>>& rComps,
+                                        const std::vector<std::vector<double>>& rBar,
+                                        NastranCellIds* pIds);
 
 }  // namespace meshioplusplus::detail

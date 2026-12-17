@@ -65,7 +65,7 @@ struct AnsysCellLocationFlat {
 };
 
 Mesh ansys_build_mesh_flat(const AnsysModelFlat& rModel, bool Lenient, std::string_view Label,
-                             AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
-                             std::vector<AnsysCellLocationFlat>& rCells);
+                           AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
+                           std::vector<AnsysCellLocationFlat>& rCells);
 
 }  // namespace meshioplusplus::detail

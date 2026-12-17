@@ -1208,8 +1208,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                 for (std::size_t c = 0; c < 6; ++c)
                     v[c] = w.Float(row + (4 + c) * ws);
                 if (!model.mCd.empty())
-                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p],
-                                                    basic + 3 * *p, v, 2);
+                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p], basic + 3 * *p,
+                                                    v, 2);
                 const std::int64_t eid = w.Int(row + ws);
                 if (eid > 0) {
                     const std::size_t* c = model.mCellIndex.Find(eid);
