@@ -318,3 +318,137 @@ def test_start_page_buttons_and_close_guard(qtbot, monkeypatch):
     assert win._confirm_discard() is True
     win.confirm_close = False
     win.close()
+
+
+def test_startup_offers_the_newest_unsaved_autosave(qtbot, monkeypatch):
+    from meshioplusplus_gui import project as pj
+    from meshioplusplus_gui import project_revisions as pr
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.confirm_close = False
+    ran = []
+    monkeypatch.setattr(win, "run_command", lambda code, *a, **k: ran.append(code))
+    monkeypatch.setattr(pj, "recent_projects", lambda: [{"path": "/p/a"}])
+    monkeypatch.setattr(pr, "pending_recoveries", lambda paths: [])
+    assert win.startup_recovery() is None and ran == []  # nothing newer: no prompt
+    monkeypatch.setattr(
+        pr, "pending_recoveries", lambda paths: [("/p/a", "2026-01-01 10:00")]
+    )
+    questions = []
+    monkeypatch.setattr(win, "_ask", lambda t, m: questions.append(m) or False)
+    assert win.startup_recovery() is None and ran == []  # declined
+    assert "2026-01-01 10:00" in questions[0]
+    monkeypatch.setattr(win, "_ask", lambda t, m: True)
+    assert win.startup_recovery() == "/p/a"
+    assert "use_autosave=True" in ran[0] and "/p/a" in ran[0]
+
+
+def test_a_tutorial_resumes_after_a_restart(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    first = MainWindow()
+    qtbot.addWidget(first)
+    first.confirm_close = False
+    assert first.workspace_state()["tutorial"] is None
+    first.tutorial_dock.choice.setCurrentIndex(
+        first.tutorial_dock.choice.findData("repair")
+    )
+    first.tutorial_dock.start()
+    done = first.tutorial_dock.progress.done
+    state = first.workspace_state()
+    assert state["tutorial"] == dict(key="repair", done=done)
+
+    second = MainWindow()  # a new session: the disposable model is gone
+    qtbot.addWidget(second)
+    second.confirm_close = False
+    assert "tutorial-repair" not in second.session.documents
+    second.restore_workspace(state)
+    assert "tutorial-repair" in second.session.documents
+    assert second.tutorial_dock.progress.done >= done
+    assert second.tutorial_dock.choice.currentData() == "repair"
+    second.restore_workspace({"tutorial": {"key": "nope", "done": 1}})  # ignored
+    assert second.tutorial_dock.progress.tutorial.key == "repair"
+
+
+def test_tutorial_dock_is_legible_in_every_theme(qtbot):
+    from meshioplusplus_gui.ui.main_window import THEMES, MainWindow
+    from PySide6.QtGui import QImage
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.confirm_close = False
+    win.tutorial_dock.start()
+
+    def luminance(a):
+        c = a / 255.0
+        c = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * c[..., 0] + 0.7152 * c[..., 1] + 0.0722 * c[..., 2]
+
+    backgrounds = {}
+    for theme in THEMES:
+        win.set_theme(theme)
+        img = win.tutorial_dock.grab().toImage().convertToFormat(QImage.Format_RGB888)
+        raw = np.frombuffer(img.constBits(), np.uint8)
+        rows = raw.reshape(img.height(), img.bytesPerLine())
+        a = rows[:, : img.width() * 3].reshape(img.height(), img.width(), 3)
+        lum = luminance(a.astype(float))
+        values, counts = np.unique(np.round(lum, 3), return_counts=True)
+        bg = float(values[counts.argmax()])
+        fg = float(lum.min() if bg > 0.5 else lum.max())
+        ratio = (max(bg, fg) + 0.05) / (min(bg, fg) + 0.05)
+        assert ratio >= 7.0, (theme, ratio)  # WCAG AAA for body text
+        backgrounds[theme] = bg
+    assert backgrounds["light"] > 0.5 > backgrounds["dark"]
+    assert backgrounds["high_contrast"] < 0.05
+
+
+def test_every_dock_renders_in_every_theme_and_shadows_no_qt_method(qtbot):
+    from meshioplusplus_gui.ui.main_window import THEMES, MainWindow
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QDockWidget, QWidget
+
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.confirm_close = False
+    docks = win.findChildren(QDockWidget)
+    assert len(docks) > 40
+    # an attribute named like a Qt method (``self.width = QSpinBox()``) breaks
+    # painting and grabbing, which call the method
+    virtual = {
+        "metric", "event", "eventFilter", "paintEvent", "resizeEvent", "showEvent",
+        "closeEvent", "changeEvent", "sizeHint", "minimumSizeHint", "paintEngine",
+        "devType", "initPainter", "heightForWidth", "hasHeightForWidth",
+        "setVisible", "focusNextPrevChild", "nativeEvent", "inputMethodQuery",
+    }  # fmt: skip
+    shadowed = []
+    for widget in [win, *win.findChildren(QWidget)]:
+        for name, value in vars(widget).items():
+            if name in virtual and not callable(value):
+                shadowed.append((type(widget).__name__, name))
+    assert shadowed == []
+
+    def luminance(a):
+        c = a / 255.0
+        c = np.where(c <= 0.03928, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * c[..., 0] + 0.7152 * c[..., 1] + 0.0722 * c[..., 2]
+
+    weak = []
+    for theme in THEMES:
+        win.set_theme(theme)
+        for dock in docks:
+            img = dock.grab().toImage().convertToFormat(QImage.Format_RGB888)
+            if img.width() < 20:
+                continue
+            raw = np.frombuffer(img.constBits(), np.uint8)
+            rows = raw.reshape(img.height(), img.bytesPerLine())
+            a = rows[:, : img.width() * 3].reshape(img.height(), img.width(), 3)
+            lum = luminance(a.astype(float))
+            values, counts = np.unique(np.round(lum, 3), return_counts=True)
+            bg = float(values[counts.argmax()])
+            fg = float(lum.min() if bg > 0.5 else lum.max())
+            ratio = (max(bg, fg) + 0.05) / (min(bg, fg) + 0.05)
+            if ratio < 7.0:
+                weak.append((theme, dock.windowTitle(), round(ratio, 1)))
+    assert weak == []

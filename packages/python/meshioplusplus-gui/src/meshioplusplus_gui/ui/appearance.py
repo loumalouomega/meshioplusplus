@@ -6,11 +6,34 @@ from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "up": "M12 20V4m-7 7 7-7 7 7",
+    "down": "M12 4v16m-7-7 7 7 7-7",
+    "copy": "M8 8h13v13H8zM15 5V3H3v12h2",
+    "keyboard": "M2 5h20v14H2zM5 9h1m3 0h1m3 0h1m3 0h1M5 12h1m3 0h1m3 0h1m3 0h1M8 15h8",
+    "info": "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M10 10h2v7M10 17h4M12 6.5v.5",
+    "fluid": "M12 2C10 6 5 10 5 14a7 7 0 0 0 14 0c0-4-5-8-7-12zM8 14q0 3 3 4",
+    "force": "M4 20L19 5M9 5h10v10M3 16v5h5",
+    "material": "M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5",
+    "pattern": "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 8h1v1H8zM15 8h1v1h-1zM8 15h1v1H8zM15 15h1v1h-1z",
+    "heat": "M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0M12 9v9M18 5h3M18 9h2",
+    "link": "M9 14l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M10 7l3-3a5 5 0 0 1 7 7l-3 3",
+    "quality_check": "M4 3h16v18H4zM7 12l3 3 7-7",
+    "flow": "M2 6c10 0 10 12 20 12M2 12c8 0 8 9 15 9M7 3c7 0 7 9 15 9M18 7l4 5-6 1",
+    "wave": "M2 12c4-26 6 26 10 0s6 26 10 0",
+    "beam": "M4 3h16v3h-6v12h6v3H4v-3h6V6H4z",
     "frame": "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M8 8h8v8H8z",
     "scenes": "M3 6h15v14H3z M6 16l4-5 3 3 2-2 3 4 M7 3h14v14",
     "swatch": "M3 4h18v16H3z M6 7h12M6 9h12M6 11h12M6 13h12M6 15h12M6 17h12",
     "explore": "M2 21h20M4 18v-5h3v5M10 18V4h3v14M16 18V9h3v9",
     "open": "M2 19V5h7l3 3h7v3 M2 19l3-8h17l-3 8z",
+    "play": "M6 4l13 8L6 20z",
+    "pause": "M6 4h4v16H6z M14 4h4v16h-4z",
+    "first": "M5 4v16 M19 4L8 12l11 8z",
+    "last": "M19 4v16 M5 4l11 8-11 8z",
+    "previous": "M16 5l-8 7 8 7",
+    "next": "M8 5l8 7-8 7",
+    "reverse": "M3 12l8-7v14z M12 12l8-7v14z",
+    "pin": "M10 3h10v10l-4-1-4 4-1 5-8-8 5-1 4-4z M7 17l-5 5",
     "series": "M3 5h14v10H3z M7 19h14V9 M9 8l3 2-3 2z",
     "save": "M3 3h14l4 4v14H3z M7 3v6h9V3 M7 21v-8h10v8",
     "capture": "M2 7h5l2-3h6l2 3h5v13H2z M16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
@@ -24,6 +47,7 @@ _PATHS = {
     "pipeline": "M2 3h7v6H2z M15 15h7v6h-7z M9 6h9v5m-3-3 3 3 3-3",
     "volume": _CUBE,
     "layers": "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+    "pick_probe": "M2 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M16 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0 M7 17L17 7 M3 12V3h9 M3 10l4-4 3 2 3-4",
     "probe": "M3 16h5v5H3z M16 3h5v5h-5z M8 16l8-8 M11 10l3 3",
     "range": "M7 4H3v16h4M17 4h4v16h-4M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3",
     "auto": "M3 18l10-10 3 3L6 21zM6 3v6M3 6h6M18 14v6m-3-3h6M18 2v4m-2-2h4",
@@ -68,6 +92,10 @@ _PATHS = {
     "free_edges": "M3 20V4h12 M21 9v11H9 M18 4l3 3",
     "compare": "M3 4h7v16H3z M14 4h7v16h-7z M12 2v20",
     "table": "M3 4h18v16H3z M3 9h18M3 14h18M9 4v16",
+    "workflow_builder": "M4 6h6v4H4zM14 14h6v4h-6zM7 10v4h7M10 8h4",
+    "workflow_tools": "M4 20h16M7 20V10M12 20V4M17 20v-7",
+    "analysis": "M3 3v18h18M6 15c2-8 4-8 6 0s4 8 6 0",
+    "events": "M3 3v18h18M6 16h4V8h4v8h4M3 12h18",
     "envelope": "M3 3v18h18M5 10l5-6 5 4 6-5M5 18l5-5 5 4 6-6M10 4v9M15 8v9",
     "history": "M3 3v18h18M6 17c3-8 5-8 7-3s4 1 7-9M13 3v18",
     "slice": "M3 7l9-5 9 5-9 5z M3 7v10l9 5 9-5V7 M2 14l10-4 10 4",
@@ -199,12 +227,12 @@ def style_window(window, theme: str = "dark"):
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
         QMenu, QListWidget, QTreeWidget, QLineEdit, QAbstractItemView, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{ background:{t["base"]}; }}
-        #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
+        #calculatorTableDock QTableView, #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
         #model_tree_dock QTreeWidget::item {{ padding:3px 0; }}
         #model_tree_dock QListWidget::item {{ padding:4px; }}
-        #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
-        #model_tree_dock QSlider::sub-page:horizontal {{ background:{t["highlight"]}; }}
-        #model_tree_dock QSlider::handle:horizontal {{ background:{t["accent"]}; width:12px; margin:-4px 0; border-radius:6px; }}
+        #timeline QSlider::groove:horizontal, #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
+        #timeline QSlider::sub-page:horizontal, #model_tree_dock QSlider::sub-page:horizontal {{ background:{t["highlight"]}; }}
+        #timeline QSlider::handle:horizontal, #model_tree_dock QSlider::handle:horizontal {{ background:{t["accent"]}; width:12px; margin:-4px 0; border-radius:6px; }}
         QComboBox, QPushButton {{ background:{t["button"]}; border:1px solid {t["border"]}; border-radius:4px; padding:5px; }}
         QPushButton:hover, QComboBox:hover {{ border-color:{t["accent"]}; }}
         QMainWindow::separator {{ background:{t["bar"]}; width:3px; height:3px; }}
@@ -217,8 +245,8 @@ def style_window(window, theme: str = "dark"):
         #ribbon QTabBar::tab {{ padding:6px 15px; border-bottom:2px solid transparent; }}
         #ribbon QTabBar::tab:selected {{ color:{t["accent"]}; border-bottom-color:{t["accent"]}; }}
         #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:3px; }}
-        #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
-        #ribbon QToolButton:checked {{ background:{t["highlight"]}; color:{t["hi_text"]}; border-color:{t["accent"]}; }}
+        #timeline QToolButton:hover, #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
+        #timeline QToolButton:checked, #ribbon QToolButton:checked {{ background:{t["highlight"]}; color:{t["hi_text"]}; border-color:{t["accent"]}; }}
         #ribbon QToolButton:focus {{ border-color:{t["accent"]}; }}
         #group {{ border-right:1px solid {t["border"]}; }}
         #caption {{ color:{t["caption"]}; font-size:11px; }}
@@ -228,6 +256,17 @@ def style_window(window, theme: str = "dark"):
         QListWidget::item {{ padding:6px; }}
         QListWidget::item:selected, QTreeWidget::item:selected {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
         QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{ padding:4px; }}
+        #parameterHelp {{ border:1px solid transparent; border-radius:10px; padding:1px; }}
+        #parameterHelp:focus, #parameterHelp:hover {{ background:{t["base"]}; border-color:{t["accent"]}; }}
+        #parameterHeading {{ color:{t["accent"]}; font-weight:bold; padding:4px 0; }}
+        #toolGuide {{ color:{t["summary"]}; background:transparent; padding:6px; }}
+        #toolBadge {{ background:{t["base"]}; border-radius:6px; padding:7px; }}
+        #toolSection {{ text-align:left; background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:4px; padding:6px; font-weight:bold; }}
+        #toolSection:checked {{ color:{t["accent"]}; }}
+        QPushButton[primaryTool="true"]:enabled {{ background:{t["highlight"]}; color:{t["hi_text"]}; font-weight:bold; padding:7px; }}
+        #toolSection:hover, #toolSection:focus, QPushButton:focus, QPushButton[primaryTool="true"]:hover {{ border:1px solid {t["accent"]}; }}
+        QTableWidget {{ alternate-background-color:{t["alt"]}; border:1px solid {t["border"]}; }}
+        QHeaderView::section {{ background:{t["dock"]}; padding:5px; border:0; border-right:1px solid {t["border"]}; }}
         QStatusBar::item {{ border:0; }}
     """
     )

@@ -23,6 +23,7 @@ from typing import Any, Optional
 from . import solid
 
 SCHEMA_VERSION = 1
+OPERATION_LIMIT = 500
 MANIFEST_FILENAME = "project.mioproj.json"
 AUTOSAVE_SUFFIX = ".autosave.json"
 
@@ -253,6 +254,44 @@ def _doc_id(doc) -> str:
     return doc_id
 
 
+def _write_branch_assets(session, root: Path, doc_entries) -> dict:
+    """Write the meshes of checkpoints no open document still matches under
+    ``branch_assets/`` so another branch can be switched to after a reload.
+    Returns ``{checkpoint digest: {rel_path, sha256}}``; empty when nothing
+    is kept apart or a mesh cannot be written."""
+    meshes = getattr(session, "_branch_meshes", None) or {}
+    live = {session._branch_digest(d.mesh) for d in session.documents.values()}
+    out = {}
+    for digest, mesh in sorted(meshes.items()):
+        if digest in live:
+            continue
+        target = root / "branch_assets" / f"{digest}.vtu"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            written = solid.write_asset(target, mesh)
+            out[digest] = dict(
+                rel_path=written.relative_to(root).as_posix(),
+                sha256=sha256_file(written),
+            )
+        except Exception:  # NOSONAR: a branch that cannot be stored stays missing
+            continue
+    return out
+
+
+def read_branch_assets(root: Path, entries) -> dict:
+    """Read the meshes written by :func:`_write_branch_assets`; an entry whose
+    file is missing or whose SHA-256 differs is left out."""
+    out = {}
+    for digest, e in (entries or {}).items():
+        try:
+            f = Path(root) / e["rel_path"]
+            if f.is_file() and sha256_file(f) == e["sha256"]:
+                out[digest] = solid.read_asset(f)
+        except Exception:  # NOSONAR: a damaged branch asset stays missing
+            continue
+    return out
+
+
 def save_project(
     session,
     path: str | Path,
@@ -275,6 +314,12 @@ def save_project(
     for in-memory meshes).
     """
     target = Path(path)
+    held = getattr(session, "read_only_project", None)
+    if held and not autosave and Path(held).resolve() == target.resolve():
+        raise PermissionError(
+            f"{target.name} was written by a newer version and is open read-only; "
+            "save a recovered copy under another name"
+        )
     if archive or target.suffix == ".zip":
         with tempfile.TemporaryDirectory(prefix="mioproj_") as tmpdir:
             tmp_root = Path(tmpdir)
@@ -378,7 +423,9 @@ def save_project(
                     for p in doc.probes
                 ],
                 # Curves already read: reopening does not re-read every step.
+                "event_settings": doc.event_settings,
                 "histories": [dict(h) for h in doc.histories],
+                "pinned_profiles": doc.pinned_profiles,
                 "step": doc.step,
                 "envelope": doc.envelope_info,
             }
@@ -447,6 +494,13 @@ def save_project(
         ],
         # Embedded scripts are stored purely as inert text; load_project never executes them.
         "embedded_scripts": scripts,
+        # The commands run so far, so an autosave can show what a recovery
+        # would bring back beyond the last complete save. Text only; never run.
+        "operations": [str(c) for c in getattr(session, "log", [])][-OPERATION_LIMIT:],
+        "branches": (
+            session.branches_to_dict() if hasattr(session, "branches_to_dict") else None
+        ),
+        "branch_assets": _write_branch_assets(session, root, doc_entries),
     }
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
@@ -456,11 +510,34 @@ def save_project(
         else manifest_path
     )
     atomic_write_text(out_path, text)
+    write_thumbnail(session, out_path)
     if not autosave:
         session.project_path = str(root)
         if _record:
             record_recent_project(root, title=manifest["title"])
     return manifest
+
+
+def thumbnail_path(manifest_path: str | Path) -> Path:
+    """Where the thumbnail of a manifest or autosave file is kept: the same
+    name with ``.thumb.png`` in place of ``.json``."""
+    p = Path(manifest_path)
+    return p.with_name(p.stem + ".thumb.png")
+
+
+def write_thumbnail(session, manifest_path: str | Path) -> bool:
+    """Save the window's current view beside a manifest so recovery and the
+    start page can show it. Best effort: without a window (no screenshot
+    provider) or when the capture fails, nothing is written and False is
+    returned; saving a project never fails because of it."""
+    if getattr(session, "screenshot_provider", None) is None:
+        return False
+    target = thumbnail_path(manifest_path)
+    try:
+        session.screenshot(str(target))
+    except (RuntimeError, OSError, ValueError):
+        return False
+    return target.is_file()
 
 
 def _check_asset(
@@ -564,8 +641,14 @@ def load_project(
     relinks: Optional[dict[str, str | Path]] = None,
     use_autosave: bool = False,
     allow_missing: bool = True,
+    read_only: bool = False,
 ) -> ProjectInspection:
     """Restore a study into ``session`` without executing any embedded scripts.
+
+    A manifest written by a newer schema is refused unless ``read_only`` is
+    set: it is then read on a best-effort basis (keys this version does not
+    know are ignored) and the session refuses to save over it, so only a
+    recovered copy under another name can be written.
 
     ``relinks`` maps an ``asset_id`` to a replacement file path on disk.
     Returns the :class:`ProjectInspection` (listing any remaining missing files).
@@ -581,7 +664,10 @@ def load_project(
             relinks=relinks,
             use_autosave=use_autosave,
             allow_missing=allow_missing,
+            read_only=read_only,
         )
+        if getattr(session, "read_only_project", None):
+            session.read_only_project = str(p)
         # Saving again rewrites the archive, not the folder it was unpacked to.
         session.project_path = str(p)
         return inspection
@@ -593,7 +679,12 @@ def load_project(
             manifest_path = autosave_path
     if not manifest_path.is_file():
         raise FileNotFoundError(f"no project manifest at {manifest_path}")
-    manifest = migrate_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    session.read_only_project = None
+    if read_only and int(raw.get("schema_version", 0)) > SCHEMA_VERSION:
+        raw["schema_version"] = SCHEMA_VERSION
+        session.read_only_project = str(root)
+    manifest = migrate_manifest(raw)
     relinks = {k: Path(v) for k, v in (relinks or {}).items()}
 
     # Clear existing documents cleanly.
@@ -652,6 +743,9 @@ def load_project(
                 )
                 for pr in doc_entry["probes"]
             ]
+        doc.pinned_profiles = list(doc_entry.get("pinned_profiles") or [])
+        if isinstance(doc_entry.get("event_settings"), dict):
+            doc.event_settings = doc_entry["event_settings"]
         doc.histories = [dict(h) for h in doc_entry.get("histories") or ()]
 
     companions: list[AssetRef] = []
@@ -692,6 +786,11 @@ def load_project(
         session.dimensions = [Dimension.from_dict(d) for d in manifest["dimensions"]]
         for name in session.documents:
             session.validate_dimensions(name)
+    if hasattr(session, "restore_branches"):
+        session.restore_branches(
+            manifest.get("branches"),
+            meshes=read_branch_assets(root, manifest.get("branch_assets")),
+        )
     if manifest.get("problem") is not None:
         from .problem import ProblemDefinition
 

@@ -372,6 +372,10 @@ class Scene:
         self.renderer.AddActor(self._hover_actor)
         self._grid_actor: Optional[vtkActor] = None
         self._bc_actors: list[vtkActor] = []
+        self._vector_actors: list[vtkActor] = []
+        self.overlay_changed = None
+        self._overlay_actors: list[vtkActor] = []
+        self._tube_actors: list[vtkActor] = []
         self._bc_glyphs_visible: bool = True
         self._clip_state: Optional[dict] = None
         #: Colour ranges shared between panes (split view's *Link range*):
@@ -388,6 +392,24 @@ class Scene:
         self._highlighted: dict[str, tuple] = {}
         #: The entity found by :meth:`Session.find`.
         self._found = _marker_pair(FIND_COLOR)
+        self._probe_path = vtkActor2D()
+        mapper = vtkPolyDataMapper2D()
+        coordinate = vtkCoordinate()
+        coordinate.SetCoordinateSystemToWorld()
+        mapper.SetTransformCoordinate(coordinate)
+        self._probe_path.SetMapper(mapper)
+        self._probe_path.GetProperty().SetLineWidth(3)
+        self._probe_path.GetProperty().SetColor(0.12, 0.88, 0.76)
+        self._probe_path.PickableOff()
+        self._probe_path.VisibilityOff()
+        self.renderer.AddActor(self._probe_path)
+        self._probe_marks = [
+            _marker_pair(c)
+            for c in ((0.02, 0.42, 0.38), (0.02, 0.42, 0.38), (0.69, 0.24, 0.05))
+        ]
+        for pair in self._probe_marks:
+            for actor in pair:
+                self.renderer.AddActor(actor)
         for actor in self._found:
             self.renderer.AddActor(actor)
         self._scalar_bar_cfg: dict = {
@@ -968,6 +990,27 @@ class Scene:
             return None if hit is None else (name, hit[0], hit[1])
         return None
 
+    def show_probe(self, start=None, end=None, sample=None, sample_label="Sample"):
+        """Draw a world-anchored overlay, even through the interior of a solid."""
+        self._probe_path.SetVisibility(end is not None)
+        if end is not None:
+            points = vtkPoints()
+            points.InsertNextPoint(*start)
+            points.InsertNextPoint(*end)
+            lines = vtkCellArray()
+            lines.InsertNextCell(2, (0, 1))
+            poly = vtkPolyData()
+            poly.SetPoints(points)
+            poly.SetLines(lines)
+            self._probe_path.GetMapper().SetInputData(poly)
+        for pair, location, label in zip(
+            self._probe_marks, (start, end, sample), ("A", "B", sample_label)
+        ):
+            if location is not None:
+                _place_marker(pair, location, label)
+            for actor in pair:
+                actor.SetVisibility(location is not None)
+
     def query(self, x: float, y: float):
         """Describe the cell under display position ``(x, y)`` and its point
         nearest the hit (:class:`~.readout.EntityReadout`), or ``None``; the
@@ -1317,6 +1360,176 @@ class Scene:
             self._bc_actors.append(actor)
         return len(self._bc_actors)
 
+    def show_cell_vectors(self, name=None, document=None, limit=2000) -> int:
+        """Draw the cell data ``name`` (one 3-vector per cell) as arrows at
+        the cell centroids; ``name=None`` removes them. Returns the number of
+        arrows drawn (at most ``limit``, evenly spread; zero vectors are
+        skipped)."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkFloatArray, vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkPolyData
+        from vtkmodules.vtkFiltersCore import vtkGlyph3D
+        from vtkmodules.vtkFiltersSources import vtkArrowSource
+
+        for actor in self._vector_actors:
+            self.renderer.RemoveActor(actor)
+        self._vector_actors.clear()
+        if name is None:
+            return 0
+        doc = self.session.document(document)
+        if doc is None or name not in doc.mesh.cell_data:
+            raise ValueError(f"no cell data {name!r}")
+        pts = np.asarray(doc.mesh.points, float)
+        centres, vecs = [], []
+        for block, values in zip(doc.mesh.cells, doc.mesh.cell_data[name]):
+            v = np.asarray(values, float)
+            if v.ndim != 2 or v.shape[1] != 3:
+                raise ValueError(f"{name!r} is not a vector field")
+            data = np.asarray(block.data)
+            keep = np.linalg.norm(v, axis=1) > 0
+            centres.append(pts[data[keep]].mean(axis=1))
+            vecs.append(v[keep] / np.linalg.norm(v[keep], axis=1)[:, None])
+        centres = np.vstack(centres) if centres else np.zeros((0, 3))
+        vecs = np.vstack(vecs) if vecs else np.zeros((0, 3))
+        if len(centres) > limit:
+            pick = np.linspace(0, len(centres) - 1, limit).astype(int)
+            centres, vecs = centres[pick], vecs[pick]
+        if not len(centres):
+            return 0
+        diag = float(np.linalg.norm(pts.max(0) - pts.min(0))) or 1.0
+        vtk_pts, vtk_vecs = vtkPoints(), vtkFloatArray()
+        vtk_vecs.SetNumberOfComponents(3)
+        for c, v in zip(centres, vecs):
+            vtk_pts.InsertNextPoint(*map(float, c))
+            vtk_vecs.InsertNextTuple3(*map(float, v))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.GetPointData().SetVectors(vtk_vecs)
+        glyph = vtkGlyph3D()
+        arrow = vtkArrowSource()
+        glyph.SetSourceConnection(arrow.GetOutputPort())
+        glyph.SetInputData(poly)
+        glyph.SetVectorModeToUseVector()
+        glyph.SetScaleFactor(diag * 0.04)
+        glyph.Update()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(glyph.GetOutputPort())
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(0.95, 0.75, 0.1)
+        self.renderer.AddActor(actor)
+        self._vector_actors.append(actor)
+        return len(centres)
+
+    def show_tubes(self, points=None, cells=None, radius=0.02, scalar=None):
+        """Draw line segments as tubes of ``radius``, coloured by ``scalar``
+        (one value per point) with a blue-to-red ramp, without adding a
+        document; ``points=None`` clears them. Returns the segment count."""
+        import numpy as np
+        from vtkmodules.util.numpy_support import numpy_to_vtk
+        from vtkmodules.vtkFiltersCore import vtkTubeFilter
+
+        for actor in self._tube_actors:
+            self.renderer.RemoveActor(actor)
+        self._tube_actors.clear()
+        if points is None:
+            return 0
+        pts = np.asarray(points, float)
+        segs = np.asarray(cells, int).reshape(-1, 2)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError("tube points must be 3-D")
+        if not radius > 0:
+            raise ValueError("the tube radius must be positive")
+        if len(segs) and (segs.min() < 0 or segs.max() >= len(pts)):
+            raise ValueError("a tube segment refers to a missing point")
+        vtk_pts, lines = vtkPoints(), vtkCellArray()
+        for q in pts:
+            vtk_pts.InsertNextPoint(*map(float, q))
+        for a, c in segs:
+            lines.InsertNextCell(2)
+            lines.InsertCellPoint(int(a))
+            lines.InsertCellPoint(int(c))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.SetLines(lines)
+        lo = hi = 0.0
+        if scalar is not None:
+            values = np.asarray(scalar, float)
+            if values.shape != (len(pts),):
+                raise ValueError("give one scalar per tube point")
+            poly.GetPointData().SetScalars(numpy_to_vtk(values, deep=True))
+            lo, hi = float(values.min()), float(values.max())
+        tube = vtkTubeFilter()
+        tube.SetInputData(poly)
+        tube.SetRadius(float(radius))
+        tube.SetNumberOfSides(8)
+        tube.Update()
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputConnection(tube.GetOutputPort())
+        if scalar is not None:
+            table = vtkLookupTable()
+            table.SetHueRange(0.667, 0.0)
+            table.SetRange(lo, hi if hi > lo else lo + 1.0)
+            table.Build()
+            mapper.SetLookupTable(table)
+            mapper.SetScalarRange(lo, hi if hi > lo else lo + 1.0)
+            mapper.ScalarVisibilityOn()
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        self.renderer.AddActor(actor)
+        self._tube_actors.append(actor)
+        return len(segs)
+
+    def show_overlay_lines(self, points=None, cells=None, color=(0.1, 0.8, 0.9)):
+        """Draw line segments over the model (a sketch preview) without
+        adding a document; ``points=None`` clears them. ``cells`` holds
+        pairs of point indices. Returns the number of segments drawn."""
+        import numpy as np
+        from vtkmodules.vtkCommonCore import vtkPoints
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+
+        if points is None:
+            self._replace_overlay(None)
+            return 0
+        pts = np.asarray(points, float)
+        segs = np.asarray(cells, int).reshape(-1, 2)
+        if pts.ndim != 2 or pts.shape[1] != 3:
+            raise ValueError("overlay points must be 3-D")
+        if len(segs) and (segs.min() < 0 or segs.max() >= len(pts)):
+            raise ValueError("overlay segment refers to a missing point")
+        vtk_pts, lines = vtkPoints(), vtkCellArray()
+        for q in pts:
+            vtk_pts.InsertNextPoint(*map(float, q))
+        for a, c in segs:
+            lines.InsertNextCell(2)
+            lines.InsertCellPoint(int(a))
+            lines.InsertCellPoint(int(c))
+        poly = vtkPolyData()
+        poly.SetPoints(vtk_pts)
+        poly.SetLines(lines)
+        mapper = vtkPolyDataMapper()
+        mapper.SetInputData(poly)
+        actor = vtkActor()
+        actor.SetMapper(mapper)
+        actor.PickableOff()
+        actor.GetProperty().SetColor(*color)
+        actor.GetProperty().SetLineWidth(3)
+        self._replace_overlay(actor)
+        return len(segs)
+
+    def _replace_overlay(self, actor):
+        """Schedule one redraw after replacing or clearing a preview."""
+        for old in self._overlay_actors:
+            self.renderer.RemoveActor(old)
+        self._overlay_actors.clear()
+        if actor is not None:
+            self.renderer.AddActor(actor)
+            self._overlay_actors.append(actor)
+        if self.overlay_changed is not None:
+            self.overlay_changed()
+
     def set_bc_glyphs_visible(self, visible: bool) -> None:
         self._bc_glyphs_visible = bool(visible)
         for actor in self._bc_actors:
@@ -1564,6 +1777,58 @@ class Scene:
         return widget
 
     # -- cell highlight & focus (19.1.2 / 19.1.6) -----------------------------
+    def cell_screen_positions(self, document: Optional[str] = None, size=None):
+        """Display pixel position of every cell centroid of a document under
+        the current camera, as an (n, 2) array (``nan`` behind the eye)."""
+        from .selection_ops import project
+        from .selections import _cell_centroids
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        return project(_cell_centroids(doc.mesh), matrix, width, height)
+
+    def cell_screen_bounds(self, document: Optional[str] = None, size=None):
+        """Screen bounding box ``(x0, y0, x1, y1)`` of every cell, from its
+        nodes; ``nan`` rows for cells with a node behind the eye or ragged
+        cells."""
+        from .selection_ops import project
+
+        doc = self.session.document(document)
+        if doc is None:
+            raise ValueError("No document")
+        width, height = size or self.renderer.GetSize()
+        if width <= 0 or height <= 0:
+            raise ValueError("The view has no size yet")
+        cam = self.renderer.GetActiveCamera()
+        m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
+        matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
+        nodes = project(doc.mesh.points, matrix, width, height)
+        out = []
+        for block in doc.mesh.cells:
+            data = np.asarray(block.data)
+            if data.ndim != 2:
+                out.append(np.full((len(block), 4), np.nan))
+                continue
+            xy = nodes[data]
+            out.append(
+                np.column_stack(
+                    [
+                        xy[..., 0].min(1),
+                        xy[..., 1].min(1),
+                        xy[..., 0].max(1),
+                        xy[..., 1].max(1),
+                    ]
+                )
+            )
+        return np.vstack(out) if out else np.empty((0, 4))
+
     def highlight_cells(
         self,
         cell_indices,

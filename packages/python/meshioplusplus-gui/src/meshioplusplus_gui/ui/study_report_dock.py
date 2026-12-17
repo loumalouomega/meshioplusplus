@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from ..reports import EngineeringReport
 from ..session import Session
 from ..studies import ParameterStudy, mesh_convergence_estimate
+from .parameter_help import action_icon
 
 
 class StudyReportDock(QDockWidget):
@@ -60,8 +61,10 @@ class StudyReportDock(QDockWidget):
 
         bar = QHBoxLayout()
         self.retry_btn = QPushButton("Retry Failed Rows")
+        action_icon(self.retry_btn, "reset")
         self.retry_btn.clicked.connect(self.retry_failed)
         self.gci_btn = QPushButton("Compute GCI")
+        action_icon(self.gci_btn, "analysis")
         self.gci_btn.clicked.connect(self.compute_gci_from_study)
         bar.addWidget(self.retry_btn)
         bar.addWidget(self.gci_btn)
@@ -185,10 +188,13 @@ class StudyReportDock(QDockWidget):
 
         row = QHBoxLayout()
         self.add_note_btn = QPushButton("Add Note")
+        action_icon(self.add_note_btn, "bookmark")
         self.add_note_btn.clicked.connect(self.add_note_from_ui)
         self.refresh_html_btn = QPushButton("Refresh Preview")
+        action_icon(self.refresh_html_btn, "reset")
         self.refresh_html_btn.clicked.connect(self.refresh_report_preview)
         self.export_html_btn = QPushButton("Export HTML…")
+        action_icon(self.export_html_btn, "export", primary=True)
         self.export_html_btn.clicked.connect(self._export_html_dialog)
         row.addWidget(self.add_note_btn)
         row.addWidget(self.refresh_html_btn)
@@ -196,6 +202,9 @@ class StudyReportDock(QDockWidget):
         layout.addLayout(row)
 
         self.html_preview = QTextBrowser()
+        self.html_preview.setStyleSheet(
+            "QTextBrowser { background: white; color: #233446; }"
+        )
         layout.addWidget(self.html_preview, 1)
         return page
 

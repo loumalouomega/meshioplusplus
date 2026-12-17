@@ -7,6 +7,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDockWidget,
     QHBoxLayout,
     QHeaderView,
@@ -27,6 +28,7 @@ from ..runner import (
     scan_completed_frames,
 )
 from ..session import Session
+from .parameter_help import InfoButton, action_icon
 
 
 class RunMonitorDock(QDockWidget):
@@ -51,14 +53,27 @@ class RunMonitorDock(QDockWidget):
 
         bar = QHBoxLayout()
         self.refresh_btn = QPushButton("Refresh")
+        action_icon(self.refresh_btn, "reset")
         self.refresh_btn.clicked.connect(self.refresh)
         self.cancel_btn = QPushButton("Cancel Run")
+        action_icon(self.cancel_btn, "close")
         self.cancel_btn.clicked.connect(self.cancel_selected)
         self.load_frames_btn = QPushButton("Load Frames")
+        action_icon(self.load_frames_btn, "series", primary=True)
         self.load_frames_btn.clicked.connect(self.load_completed_frames)
         bar.addWidget(self.refresh_btn)
         bar.addWidget(self.cancel_btn)
         bar.addWidget(self.load_frames_btn)
+        self.auto_retry = QCheckBox("Retry failed runs automatically (3 attempts)")
+        self.auto_retry.setAccessibleName("Automatic retry")
+        bar.addWidget(self.auto_retry)
+        bar.addWidget(
+            InfoButton(
+                self.auto_retry,
+                "Automatic retry",
+                "Enable this to retry failed solver runs automatically. Each retry can consume additional compute time and licence seats.",
+            )
+        )
         bar.addStretch(1)
         root.addLayout(bar)
 
@@ -91,6 +106,9 @@ class RunMonitorDock(QDockWidget):
         details.addTab(self.stdout_view, "stdout")
         details.addTab(self.stderr_view, "stderr")
         details.addTab(self.conv_table, "Convergence")
+        for table in (self.runs_table, self.conv_table):
+            table.setAlternatingRowColors(True)
+            table.setShowGrid(False)
         root.addWidget(details, 2)
 
         self._timer = QTimer(self)
@@ -116,6 +134,9 @@ class RunMonitorDock(QDockWidget):
             self.runs_table.setRowCount(0)
             return
 
+        retried = (
+            self.run_manager.rerun_failed(3) if self.auto_retry.isChecked() else []
+        )
         runs = list(self.run_manager.runs.values())
         self.runs_table.setRowCount(len(runs))
         for ri, rec in enumerate(runs):
@@ -128,7 +149,10 @@ class RunMonitorDock(QDockWidget):
             self.runs_table.setItem(
                 ri, 4, QTableWidgetItem(rec.solver_convergence or "—")
             )
-        self.status_label.setText(f"{len(runs)} run(s) tracked.")
+        self.status_label.setText(
+            f"{len(runs)} run(s) tracked."
+            + (f" Retrying: {', '.join(retried)}." if retried else "")
+        )
         if self._selected_run_id is None and runs:
             self._selected_run_id = runs[-1].run_id
         if self._selected_run_id and self._selected_run_id in self.run_manager.runs:

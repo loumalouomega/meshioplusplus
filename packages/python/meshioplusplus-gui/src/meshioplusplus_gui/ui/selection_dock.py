@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,6 +35,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..session import Session, call_text
+from .parameter_help import action_icon, group, parameter
+from .tool_panels import section
 
 #: How a set is built, with the query keys it takes.
 KINDS = {
@@ -77,7 +80,7 @@ class SelectionSetsDock(QDockWidget):
         body = QWidget(self)
         root = QVBoxLayout(body)
 
-        form = QFormLayout()
+        form = group(root, "New selection set", "selection")
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("name of the new set")
         self.target_box = QComboBox()
@@ -93,20 +96,82 @@ class SelectionSetsDock(QDockWidget):
         self.query_edit.setToolTip("The query's keys, as a Python dict")
         self.kind_help = QLabel()
         self.kind_help.setWordWrap(True)
-        form.addRow("Name", self.name_edit)
-        form.addRow("Selects", self.target_box)
-        form.addRow("From", self.kind_box)
+        parameter(
+            form,
+            "Name",
+            self.name_edit,
+            "Give the set a name to reuse later in queries and region assignments.",
+        )
+        parameter(
+            form,
+            "Selects",
+            self.target_box,
+            "Choose elements for a mesh region or nodes for a point selection.",
+        )
+        parameter(
+            form,
+            "From",
+            self.kind_box,
+            "Choose the rule that determines which entities belong to the set.",
+        )
         form.addRow("", self.kind_help)
-        form.addRow("Query", self.query_edit)
-        root.addLayout(form)
+        parameter(
+            form,
+            "Query",
+            self.query_edit,
+            "Edit the suggested Python dictionary. Fill from view restores example keys and values for the active model.",
+        )
+        filters = section(root, "Limit viewport picks")
+        form = QFormLayout()
+        filters.addLayout(form)
+        self.type_filter = QLineEdit()
+        self.type_filter.setAccessibleName("Pick only cell types")
+        self.type_filter.setPlaceholderText("e.g. triangle, quad (empty = all)")
+        parameter(
+            form,
+            "Pick only",
+            self.type_filter,
+            "List cell types separated by commas. Leave blank for all types.",
+        )
+        self.region_filter = QLineEdit()
+        self.region_filter.setAccessibleName("Pick only in regions")
+        self.region_filter.setPlaceholderText(
+            "region names, comma-separated (empty = all)"
+        )
+        parameter(
+            form,
+            "Only in regions",
+            self.region_filter,
+            "Restrict picking to the named regions. Separate multiple names with commas.",
+        )
+        self.entity_filter = QLineEdit()
+        self.entity_filter.setAccessibleName("Pick only on CAD entities")
+        self.entity_filter.setPlaceholderText("e.g. face 3, edge 1 (empty = all)")
+        parameter(
+            form,
+            "Pick only on CAD",
+            self.entity_filter,
+            "Enter face or edge identifiers such as face 3, edge 1.",
+        )
+        self.block_filter = QLineEdit()
+        self.block_filter.setAccessibleName("Pick only in blocks")
+        self.block_filter.setPlaceholderText("block numbers from 0, e.g. 0, 2")
+        parameter(
+            form,
+            "Only in blocks",
+            self.block_filter,
+            "List zero-based block numbers. The first mesh block is 0.",
+        )
         create_row = QHBoxLayout()
         self.suggest_btn = QPushButton("Fill from view")
+        action_icon(self.suggest_btn, "frame")
         self.suggest_btn.setToolTip(
             "Fill the query from the active document (its bounds, first field, "
             "last queried cell)"
         )
         self.suggest_btn.clicked.connect(lambda: self.suggest_query())
         self.create_btn = QPushButton("Create")
+        action_icon(self.create_btn, "selection", primary=True)
         self.create_btn.clicked.connect(self.create_from_form)
         create_row.addWidget(self.suggest_btn)
         create_row.addStretch()
@@ -124,26 +189,33 @@ class SelectionSetsDock(QDockWidget):
         self.table.itemSelectionChanged.connect(self.highlight_selected)
         root.addWidget(self.table, 1)
 
+        combine = section(root, "Combine saved sets")
         combine_row = QHBoxLayout()
         self.op_box = QComboBox()
         self.op_box.addItems(OPERATIONS)
         self.other_box = QComboBox()
+        self.op_box.currentTextChanged.connect(
+            lambda op: self.other_box.setVisible(op != "invert")
+        )
         self.other_box.setToolTip("Second set (unused by invert)")
         self.combine_btn = QPushButton("Combine")
+        action_icon(self.combine_btn, "layers")
         self.combine_btn.setToolTip("Selected set <op> second set, as a new set")
         self.combine_btn.clicked.connect(self.combine_selected)
         combine_row.addWidget(self.op_box)
         combine_row.addWidget(self.other_box, 1)
         combine_row.addWidget(self.combine_btn)
-        root.addLayout(combine_row)
+        combine.addLayout(combine_row)
 
         action_row = QHBoxLayout()
         self.promote_btn = QPushButton("Make region")
+        action_icon(self.promote_btn, "volume")
         self.promote_btn.setToolTip(
             "Write the selected element set into the mesh as a region (undoable)"
         )
         self.promote_btn.clicked.connect(self.promote_selected)
         self.delete_btn = QPushButton("Delete")
+        action_icon(self.delete_btn, "close")
         self.delete_btn.clicked.connect(self.delete_selected)
         action_row.addStretch()
         action_row.addWidget(self.promote_btn)
@@ -153,6 +225,26 @@ class SelectionSetsDock(QDockWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        work = QGridLayout()
+        self.work_buttons = {}
+        for key, label in (
+            ("grow", "Grow"),
+            ("shrink", "Shrink"),
+            ("invert", "Invert"),
+            ("undo", "Undo"),
+            ("redo", "Redo"),
+            ("save", "Save as set"),
+        ):
+            button = QPushButton(label)
+            button.setToolTip("Working selection: " + label.lower())
+            button.clicked.connect(lambda checked=False, k=key: self.work(k))
+            index = len(self.work_buttons)
+            action_icon(
+                button, ("expand", "shrink", "flip", "undo", "redo", "save")[index]
+            )
+            work.addWidget(button, index // 3, index % 3)
+            self.work_buttons[key] = button
+        root.addLayout(work)
         self.setWidget(body)
         self.suggest_query(self.kind_box.currentText())
         self.refresh()
@@ -334,6 +426,132 @@ class SelectionSetsDock(QDockWidget):
                 self.session.selection_sets[name].target != "node"
             )
         self.create_btn.setEnabled(self.session.document() is not None)
+
+    def pick_in_view(
+        self,
+        shape: str,
+        geometry,
+        *,
+        crossing=False,
+        add=False,
+        size=None,
+        preview=False,
+    ):
+        """Select cells by their screen position: ``"rect"`` with
+        ``(x0, y0, x1, y1)``, ``"lasso"`` with a polygon or ``"brush"`` with
+        ``(x, y, radius)``. ``add`` extends the working set; ``preview`` only counts and highlights the cells
+        the gesture would pick, leaving the working set alone. Returns the count."""
+        from .. import selection_ops as ops
+
+        if self.scene is None:
+            self.status.setText("No view to pick in")
+            return 0
+        try:
+            pos = self.scene.cell_screen_positions(size=size)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return 0
+        finite = np.flatnonzero(np.isfinite(pos).all(axis=1))
+        p = pos[finite]
+        if shape == "rect":
+            try:
+                boxes = self.scene.cell_screen_bounds(size=size)[finite]
+            except ValueError:
+                boxes = None
+            hit = ops.window_select(p, geometry, crossing=crossing, bounds=boxes)
+        elif shape == "lasso":
+            hit = ops.lasso_select(p, geometry)
+        elif shape == "brush":
+            hit = ops.brush_select(p, geometry[:2], geometry[2])
+        else:
+            raise ValueError("shape must be rect, lasso or brush")
+        chosen = set(map(int, finite[hit]))
+        types = [t.strip() for t in self.type_filter.text().split(",") if t.strip()]
+        if types:
+            blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
+            chosen = set(ops.filter_cell_types(sorted(chosen), blocks, types))
+        wanted = [w for w in self.block_filter.text().replace(",", " ").split() if w]
+        if wanted:
+            blocks = [(b.type, len(b.data)) for b in self.session.document().mesh.cells]
+            try:
+                chosen = set(
+                    ops.filter_blocks(sorted(chosen), blocks, [int(w) for w in wanted])
+                )
+            except ValueError as exc:
+                self.status.setText(str(exc))
+                return 0
+        regions = [r.strip() for r in self.region_filter.text().split(",") if r.strip()]
+        if regions:
+            from ..layers import _region_cell_indices
+
+            mesh = self.session.document().mesh
+            allowed = set()
+            for name in regions:
+                found = _region_cell_indices(mesh, name)
+                if not len(found):
+                    self.status.setText(f"No cells in region {name!r}")
+                    return 0
+                allowed.update(int(c) for c in found)
+            chosen &= allowed
+        entities = self.entity_filter.text().strip()
+        if entities:
+            from .. import cad
+
+            try:
+                faces, edges = cad.parse_entities(entities)
+            except ValueError as exc:
+                self.status.setText(str(exc))
+                return 0
+            on_entity = cad.cells_of(self.session.document().mesh, faces, edges)
+            if not len(on_entity):
+                self.status.setText(f"No cells on the CAD entities {entities!r}")
+                return 0
+            chosen &= {int(c) for c in on_entity}
+        if add:
+            chosen |= set(self.session.working_selection())
+        if preview:
+            cells = sorted(chosen)
+            self.status.setText(f"Would pick {len(cells)} cell(s)")
+        else:
+            cells = self.session.select_cells(sorted(chosen))
+            self.status.setText(f"Picked {len(cells)} cell(s)")
+        if self.scene is not None:
+            self.scene.highlight_cells(cells, color=(1.0, 0.6, 0.0))
+            if self._on_render is not None:
+                self._on_render()
+        return len(cells)
+
+    def work(self, action: str) -> int:
+        """Apply a working-selection action and draw the result."""
+        s = self.session
+        try:
+            if action == "grow":
+                cells = s.grow_selection()
+            elif action == "shrink":
+                cells = s.shrink_selection()
+            elif action == "invert":
+                cells = s.invert_selection()
+            elif action == "undo":
+                cells = s.undo_selection()
+            elif action == "redo":
+                cells = s.redo_selection()
+            else:
+                name = self.name_edit.text().strip() or self._fresh_name("work")
+                s.promote_selection(name)
+                cells = s.working_selection()
+                self.refresh()
+                self.status.setText(f"Saved {len(cells)} cell(s) as {name}")
+        except (ValueError, RuntimeError) as exc:
+            self.status.setText(str(exc))
+            return 0
+        if action != "save":
+            self.status.setText(f"Working selection: {len(cells)} cell(s)")
+        if self.scene is not None:
+            doc = s.document().name if hasattr(s, "document") else None
+            self.scene.highlight_cells(cells, color=(1.0, 0.6, 0.0), document=doc)
+            if self._on_render is not None:
+                self._on_render()
+        return len(cells)
 
     def highlight_selected(self) -> int:
         """Draw the selected set on its document; returns the cells drawn."""

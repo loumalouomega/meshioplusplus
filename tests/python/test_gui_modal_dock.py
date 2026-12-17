@@ -1,0 +1,193 @@
+"""Modal assurance criterion between mode shapes stored as point fields."""
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+import pytest  # noqa: E402
+
+import meshioplusplus as mio  # noqa: E402
+
+pytest.importorskip("meshioplusplus_gui")
+from meshioplusplus_gui.session import Session  # noqa: E402
+
+X = np.linspace(0, 1, 8)
+
+
+def _beam(modes, scale=1.0):
+    pts = np.column_stack([X, np.zeros(8), np.zeros(8)])
+    m = mio.Mesh(pts, [("line", np.array([[i, i + 1] for i in range(7)]))])
+    for name, k in modes.items():
+        m.point_data[name] = scale * np.sin(k * np.pi * X)
+    return m
+
+
+def _session():
+    s = Session()
+    s.add(_beam({"m1": 1, "m2": 2}), "model")
+    s.add(_beam({"t1": 2, "t2": 1}, scale=-3.0), "test")  # swapped, scaled, flipped
+    return s
+
+
+def test_mac_pairs_modes_regardless_of_order_and_scale():
+    s = _session()
+    r = s.mode_correlation("model", ["m1", "m2"], "test", ["t1", "t2"])
+    assert r["mac"][0, 1] == pytest.approx(1.0) and r["mac"][0, 0] < 0.2
+    assert [(i, j) for i, j, _ in r["matches"]] == [(0, 1), (1, 0)]
+
+
+def test_errors():
+    s = _session()
+    s.add(mio.Mesh(np.zeros((3, 3)), [("line", np.array([[0, 1]]))]), "small")
+    s.documents["small"].mesh.point_data["z"] = np.ones(3)
+    zero = s.documents["test"].mesh
+    zero.point_data["zero"] = np.zeros(8)
+    for args, exc in (
+        (("model", [], "test", ["t1"]), ValueError),
+        (("model", ["nope"], "test", ["t1"]), KeyError),
+        (("model", ["m1"], "small", ["z"]), ValueError),
+        (("model", ["m1"], "test", ["zero"]), ValueError),
+    ):
+        with pytest.raises(exc):
+            s.mode_correlation(*args)
+
+
+def test_dock(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = ModalDock(win)
+    assert dock.compare() is None and "Cannot compare" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.doc_b.setCurrentText("test")
+    for lst in (dock.list_a, dock.list_b):
+        for i in range(lst.count()):
+            lst.item(i).setSelected(True)
+    res = dock.compare()
+    assert res and dock.table.rowCount() == 2 and "m1↔t2" in dock.status.text()
+    dock.threshold.setValue(1.0)
+    dock.list_b.item(0).setSelected(False)
+    assert dock.compare() is not None
+
+
+def test_show_mode_sweeps_the_phase(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    mesh = _beam({})
+    mesh.point_data["shape"] = np.column_stack(
+        [np.zeros(8), np.sin(np.pi * X), np.zeros(8)]
+    )
+    mesh.point_data["scalar"] = np.arange(8.0)
+    win.session.add(mesh, "model")
+    dock = ModalDock(win)
+    assert dock.show_mode("A") is None and "Select a mode" in dock.status.text()
+    dock.list_a.item(1).setSelected(True)
+    dock.amplitude.setValue(2.0)
+    dock.phase.setValue(90)
+    view = win.session.documents["model"].view
+    assert view.warp_field == "shape" and view.warp_scale == pytest.approx(2.0)
+    dock.phase.setValue(270)
+    assert view.warp_scale == pytest.approx(-2.0)
+    dock.list_a.clearSelection()
+    dock.list_a.item(0).setSelected(True)
+    assert dock.show_mode("A") is None and "Cannot show mode" in dock.status.text()
+
+
+def test_dock_browses_the_frequency_response(qtbot):
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    dock = ModalDock(win)
+    assert dock.frequency_response() is None
+    assert "select the modes" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.list_a.item(0).setSelected(True)
+    assert dock.frequency_response() is None and "modal frequenc" in dock.status.text()
+    dock.modal_freqs.setText("50")
+    dock.f_range.setText("10 90 5")
+    dock.drive_node.setValue(3)
+    dock.response_node.setValue(999)
+    assert dock.frequency_response() is None and "out of range" in dock.status.text()
+    dock.response_node.setValue(3)  # an anti-node: the response is not zero
+    dock.f_range.setText("1 2")
+    assert dock.frequency_response() is None
+    dock.f_range.setText("0 100 401")
+    grid, h, peaks = dock.frequency_response()
+    assert dock.frf_table.rowCount() == 401 and len(peaks) == 1
+    assert peaks[0][0] == pytest.approx(50.0, abs=0.5)  # the resonance
+    assert "Peaks at" in dock.status.text()
+    xs, ys, _ = dock.frf_plot.curves[0]
+    assert len(xs) == 401 and max(ys) == pytest.approx(float(abs(h).max()))
+
+
+def test_modal_frequencies_from_field_data(qtbot):
+    from meshioplusplus_gui.modal import modal_frequency
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    fd = {
+        "m1_frequency": np.array([12.5]),
+        "eigenvalue_m2": np.array([(2 * np.pi * 40.0) ** 2]),
+        "m3:eigenvalue": np.array([-1.0]),
+    }
+    assert modal_frequency(fd, "m1") == 12.5
+    assert modal_frequency(fd, "m2") == pytest.approx(40.0)
+    assert modal_frequency(fd, "zzz") is None
+    with pytest.raises(ValueError, match="negative"):
+        modal_frequency(fd, "m3")
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = _session()
+    mesh = win.session.documents["model"].mesh
+    mesh.field_data["m1_frequency"] = np.array([12.5])
+    dock = ModalDock(win)
+    assert dock.read_frequencies() is None and "Select the modes" in dock.status.text()
+    dock.doc_a.setCurrentText("model")
+    dock.list_a.item(0).setSelected(True)  # m1
+    assert dock.read_frequencies() == [12.5]
+    assert dock.modal_freqs.text() == "12.5"
+    dock.list_a.item(1).setSelected(True)  # m2 has none
+    assert dock.read_frequencies() is None and "No frequency recorded" in (
+        dock.status.text()
+    )
+
+
+def test_dock_records_the_phase_sweep_as_a_video(qtbot, tmp_path):
+    pytest.importorskip("PIL")
+    from meshioplusplus_gui.ui.modal_dock import ModalDock
+    from PySide6.QtWidgets import QMainWindow
+
+    win = QMainWindow()
+    qtbot.addWidget(win)
+    win.session = Session()
+    mesh = mio.box(dims=(4, 2, 1), size=(4.0, 2.0, 1.0), cell_type="hexahedron")
+    mesh.point_data["bend"] = np.column_stack(
+        [np.zeros(len(mesh.points)), np.zeros(len(mesh.points)), mesh.points[:, 0] / 4]
+    )
+    win.session.add(mesh, "model")
+    dock = ModalDock(win)
+    assert dock.record_sweep() is None and "Select a mode" in dock.status.text()
+    dock.list_a.item(0).setSelected(True)
+    assert dock.record_sweep() is None and "Name the video" in dock.status.text()
+    dock.sweep_path.setText(str(tmp_path / "mode.avi"))
+    assert dock.record_sweep() is None and "Use a .gif" in dock.status.text()
+    dock.sweep_path.setText(str(tmp_path / "mode.gif"))
+    dock.sweep_frames.setValue(4)
+    out = dock.record_sweep()
+    assert out == tmp_path / "mode.gif" and out.stat().st_size > 0
+    frames = sorted((tmp_path / "mode_frames").glob("modal_*.png"))
+    assert len(frames) == 4
+    assert "Recorded 4 frames of bend" in dock.status.text()
+    # frames at different phases differ (the mode really moves)
+    assert len({f.read_bytes() for f in frames}) >= 2
