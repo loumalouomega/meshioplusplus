@@ -331,16 +331,16 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
         pc = closest.As<std::int64_t>();
     }
 
-    constexpr std::size_t kChunk = 4096;
+    constexpr std::size_t chunk_size = 4096;
     if (rOptions.mLocation == SdfLocation::Corner) {
         const NDArray& points = result.mMesh.Points();
         const detail::DoubleView points_v(points);
         const std::size_t dim = result.mMesh.PointDim();
         const std::size_t kd = dim < 3 ? dim : 3;
-        std::vector<detail::Vec3> q_chunk(std::min(n, kChunk));
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
-        for (std::size_t base = 0; base < n; base += kChunk) {
-            const std::size_t len = std::min(kChunk, n - base);
+        std::vector<detail::Vec3> q_chunk(std::min(n, chunk_size));
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
             for (std::size_t p = 0; p < len; ++p) {
                 detail::Vec3 pt{0.0, 0.0, 0.0};
                 const std::size_t off = (base + p) * dim;
@@ -365,9 +365,9 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
     } else {
         const std::vector<detail::Vec3> queries =
             sdfop_query_points(result.mMesh, rOptions.mLocation);
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
-        for (std::size_t base = 0; base < n; base += kChunk) {
-            const std::size_t len = std::min(kChunk, n - base);
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
             detail::query_distances_range(query, queries.data() + base, len, rOptions,
                                           h_chunk.data());
             for (std::size_t p = 0; p < len; ++p) {

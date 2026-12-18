@@ -335,10 +335,10 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
             category = ansys_mesh200_category(k1);
         }
         AmodShape shape = amod_resolve(category, e_nodes);
+        const std::size_t corners = shape.mType ? amod_num_corners(shape.mType) : 0;
         if (shape.mType) {
             // A corner node 0 (TARGE170's pilot and line shapes ...) has no cell.
-            const std::size_t n_corners = amod_num_corners(shape.mType);
-            for (std::size_t k = 0; k < n_corners && k < shape.mSlots.size(); ++k) {
+            for (std::size_t k = 0; k < corners && k < shape.mSlots.size(); ++k) {
                 const auto slot = static_cast<std::size_t>(shape.mSlots[k]);
                 if (slot >= e_nodes.size() || e_nodes[slot] == 0)
                     shape.mType = nullptr;
@@ -362,8 +362,6 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
         Block& b = blocks[block_idx];
-        const std::size_t corners = amod_num_corners(shape.mType);
-        const auto edges = amod_midside_edges(shape.mType);
         row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
@@ -382,7 +380,7 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)
                 continue;
-            const auto [a, c] = edges[k - corners];
+            const auto [a, c] = amod_midside_edges(shape.mType)[k - corners];
             std::int64_t p = row[static_cast<std::size_t>(a)], q = row[static_cast<std::size_t>(c)];
             const auto key = std::make_pair(std::min(p, q), std::max(p, q));
             auto [mit, added] = midsides.emplace(key, static_cast<std::int64_t>(coords.size() / 3));

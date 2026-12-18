@@ -311,6 +311,22 @@ TEST(Render, ColoursByCellDataAndReportsTheRange) {
     EXPECT_THROW(render(m, o), std::invalid_argument);
 }
 
+TEST(Render, FieldNotesSurviveReleaseOfThePreparedScene) {
+    Mesh m = cube_quads();
+    RenderOptions o;
+    o.mWidth = 32;
+    o.mHeight = 32;
+    // Force a heap-backed label and exercise the component stored with it.
+    o.mColorBy = "displacement_in_local_coordinates";
+    o.mComponent = 1;
+    m.AddCellData(o.mColorBy, {mt::points_from({{7, 0}, {7, 1}, {7, 2}, {7, 3}, {7, 4}, {7, 5}})});
+    const Frame direct = render(m, o);
+    const RenderScene scene = prepare_render(m, o);
+    ASSERT_EQ(direct.mNotes.size(), 1u);
+    EXPECT_EQ(direct.mNotes.front(), o.mColorBy + "[1]: 0 .. 5 (viridis)");
+    EXPECT_EQ(direct.mNotes, render_scene(scene, o).mNotes);
+}
+
 TEST(Render, ConstantFieldGivesOneColour) {
     Mesh m = cube_quads();
     m.AddPointData("c", mt::points_from({{2}, {2}, {2}, {2}, {2}, {2}, {2}, {2}}));

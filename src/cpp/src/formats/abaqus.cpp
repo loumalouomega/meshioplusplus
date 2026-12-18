@@ -47,6 +47,7 @@
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
+#include "../detail/flat_id_map.hpp"
 #include "../detail/row_writer.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/text_cursor.hpp"
@@ -157,56 +158,8 @@ struct AbqRawSet {
     std::vector<std::string> mRefs;
 };
 
-struct AbqIdMap {
-    std::vector<std::pair<std::int64_t, std::int64_t>> mEntries;
-    bool mSorted = true;
-    bool mContiguous = true;
-    std::int64_t mBaseId = 0;
-
-    void Reserve(std::size_t N) { mEntries.reserve(N); }
-
-    void Insert(std::int64_t Key, std::int64_t Val) {
-        if (mEntries.empty()) {
-            mBaseId = Key;
-            mContiguous = (Val == 0);
-        } else {
-            if (Key <= mEntries.back().first)
-                mSorted = false;
-            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
-                Val != static_cast<std::int64_t>(mEntries.size()))
-                mContiguous = false;
-        }
-        mEntries.emplace_back(Key, Val);
-    }
-
-    const std::int64_t* Find(std::int64_t Key) {
-        if (mContiguous) {
-            const std::int64_t idx = Key - mBaseId;
-            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
-                return &mEntries[static_cast<std::size_t>(idx)].second;
-            return nullptr;
-        }
-        if (!mSorted) {
-            // Last-wins on duplicate keys (matches unordered_map::operator[]).
-            std::stable_sort(mEntries.begin(), mEntries.end(),
-                             [](const auto& a, const auto& b) { return a.first < b.first; });
-            std::size_t w = 0;
-            for (std::size_t r = 0; r < mEntries.size(); ++r) {
-                if (w > 0 && mEntries[w - 1].first == mEntries[r].first)
-                    mEntries[w - 1] = mEntries[r];
-                else
-                    mEntries[w++] = mEntries[r];
-            }
-            mEntries.resize(w);
-            mSorted = true;
-        }
-        const auto it = std::lower_bound(mEntries.begin(), mEntries.end(), Key,
-                                         [](const auto& a, std::int64_t k) { return a.first < k; });
-        if (it != mEntries.end() && it->first == Key)
-            return &it->second;
-        return nullptr;
-    }
-};
+// Abaqus resolves duplicate IDs to their last definition.
+using AbqIdMap = detail::FlatIdMap<std::int64_t, false>;
 
 /// Everything one `.inp` file (and everything it `*INCLUDE`s) contributes.
 struct AbqFile {
@@ -322,7 +275,7 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
                 split_into(row, ',', tok);
                 detail::need_tokens(tok, 1, "Abaqus");
                 const std::int64_t id = detail::strtoll_token(tok[0]);
-                rOut.mPointIds.Insert(id, static_cast<std::int64_t>(rOut.mPoints.size()));
+                rOut.mPointIds.Push(id, static_cast<std::int64_t>(rOut.mPoints.size()));
                 std::array<double, 3> c{0.0, 0.0, 0.0};
                 std::size_t dim = 0;
                 for (std::size_t k = 1; k < tok.size(); ++k)
@@ -841,7 +794,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::size_t dim = 0;
     auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
         rScope.mPointBase = static_cast<std::int64_t>(points.size());
-        for (const auto& [id, local] : rFile.mPointIds.mEntries)
+        for (const auto& [id, local] : rFile.mPointIds.Entries())
             rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
         for (const std::array<double, 3>& row : rFile.mPoints) {
             std::array<double, 3> x = row;
@@ -976,7 +929,7 @@ Mesh read_abaqus(const std::string& rPath) {
         block_types.push_back(block.mType);
         if (need_elem_index) {
             for (std::size_t c = 0; c < ncells; ++c)
-                elem_index.Insert(block.mElementIds[c], global + static_cast<std::int64_t>(c));
+                elem_index.Push(block.mElementIds[c], global + static_cast<std::int64_t>(c));
         }
         global += static_cast<std::int64_t>(ncells);
     }

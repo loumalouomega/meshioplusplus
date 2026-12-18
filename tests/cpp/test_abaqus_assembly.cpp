@@ -79,6 +79,22 @@ const Region* abq_assembly_region(const Mesh& rMesh, const std::string& rName) {
 
 }  // namespace
 
+TEST(Abaqus, SparseDuplicateNodeIdsUseTheLastDefinition) {
+    const auto path = abq_assembly_write("mio_abq_duplicate_node.inp", R"(*Node
+90, 8., 8.
+10, 0., 0.
+90, 1., 0.
+40, 1., 1.
+20, 0., 1.
+*Element, type=CPS4
+1, 10, 90, 40, 20
+)");
+    const Mesh mesh = read_abaqus(path.string());
+    std::filesystem::remove(path);
+    ASSERT_EQ(mesh.NumCellBlocks(), 1u);
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.Cells(0).Conn(), 1), 2);
+}
+
 TEST(AbaqusAssembly, InstancesPlaceTheirPartsUnderAssemblyPaths) {
     const auto path = abq_assembly_write("mio_abq_assembly.inp", kAbqAssemblyDeck);
     const Mesh mesh = read_abaqus(path.string());

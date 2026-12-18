@@ -170,7 +170,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
                 continue;
             }
 
-            if (ragged_polygon || type_name.rfind("polygon", 0) == 0) {
+            if (ragged_polygon || type_name.starts_with("polygon")) {
                 const std::size_t n = ragged_polygon ? cb.RowSize(row) : cb.NodesPerCell();
                 const std::int64_t* p_nodes = nullptr;
                 if (ragged_polygon) {
@@ -1486,7 +1486,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
                 }
             } else {
                 const std::string_view type_name = cb.Type();
-                if (type_name.rfind("polygon", 0) == 0) {
+                if (type_name.starts_with("polygon")) {
                     const std::size_t n = cb.NodesPerCell();
                     est_records += nc * n;
                     est_nodes += nc * n * 2;
@@ -1521,7 +1521,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
             continue;
         for (std::size_t row = 0; row < cb.NumCells(); ++row) {
             const std::int64_t cell = bases[b] + static_cast<std::int64_t>(row);
-            if (!cb.IsRagged() && type_name.rfind("polygon", 0) == 0) {
+            if (!cb.IsRagged() && type_name.starts_with("polygon")) {
                 const std::size_t n = cb.NodesPerCell();
                 for (std::size_t edge = 0; edge < n; ++edge) {
                     const std::int64_t a = detail::read_int(cb.Conn(), row * n + edge);
@@ -1845,7 +1845,6 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             std::pair<std::pair<std::int64_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>>>
             cohesive_interfaces;
         std::vector<std::int64_t> selected_nodes;
-        std::vector<std::int64_t> key;
         for (const auto& [cell, local_facet] : selected_entries) {
             CellType selected_type = CellType::Custom;
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);

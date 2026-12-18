@@ -48992,6 +48992,105 @@ inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule&
 #endif
 #endif
 // ===== end src/cpp/src/detail/always_inline.hpp =====
+// ===== begin src/cpp/src/detail/flat_id_map.hpp =====
+/**
+ * @file detail/flat_id_map.hpp
+ * @brief Flat sorted/contiguous integer-key map for reader id-to-index tables
+ * without per-entry heap node allocations.
+ *
+ * Core-private header: not installed, no ABI impact.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Flat int64_t -> V lookup table with O(1) contiguous fast-path and
+ * sorted `std::lower_bound` fallback.
+ *
+ * @tparam V Mapped value type.
+ * @tparam FirstWins If true, duplicate keys keep the first inserted entry
+ *                   (matching `unordered_map::emplace`); if false, the last
+ *                   entry wins (matching `unordered_map::operator[]`).
+ */
+template <class V, bool FirstWins = true>
+class FlatIdMap {
+public:
+    using Entry = std::pair<std::int64_t, V>;
+
+    void Reserve(std::size_t N) { mEntries.reserve(N); }
+
+    bool Empty() const { return mEntries.empty(); }
+    std::size_t Size() const { return mEntries.size(); }
+
+    const std::vector<Entry>& Entries() const { return mEntries; }
+
+    /// Append an entry. Finalize resolves duplicate keys in insertion order.
+    void Push(std::int64_t Key, V Val) {
+        if (mEntries.empty()) {
+            mBaseId = Key;
+            mContiguous = (static_cast<std::int64_t>(Val) == 0);
+        } else {
+            if (Key <= mEntries.back().first)
+                mSorted = false;
+            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
+                static_cast<std::int64_t>(Val) != static_cast<std::int64_t>(mEntries.size()))
+                mContiguous = false;
+        }
+        mEntries.emplace_back(Key, Val);
+    }
+
+    void Finalize() const {
+        if (mSorted)
+            return;
+        std::stable_sort(mEntries.begin(), mEntries.end(),
+                         [](const Entry& rA, const Entry& rB) { return rA.first < rB.first; });
+        std::size_t w = 0;
+        for (const auto& entry : mEntries) {
+            if (w > 0 && mEntries[w - 1].first == entry.first) {
+                if constexpr (!FirstWins)
+                    mEntries[w - 1] = entry;
+            } else {
+                mEntries[w++] = entry;
+            }
+        }
+        mEntries.resize(w);
+        mSorted = true;
+    }
+
+    const V* Find(std::int64_t Key) const {
+        if (mContiguous) {
+            const std::int64_t idx = Key - mBaseId;
+            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
+                return &mEntries[static_cast<std::size_t>(idx)].second;
+            return nullptr;
+        }
+        Finalize();
+        const auto it =
+            std::lower_bound(mEntries.begin(), mEntries.end(), Key,
+                             [](const Entry& rA, std::int64_t K) { return rA.first < K; });
+        if (it != mEntries.end() && it->first == Key)
+            return &it->second;
+        return nullptr;
+    }
+
+    bool Contains(std::int64_t Key) const { return Find(Key) != nullptr; }
+
+private:
+    mutable std::vector<Entry> mEntries;
+    mutable bool mSorted = true;
+    bool mContiguous = true;
+    std::int64_t mBaseId = 0;
+};
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/flat_id_map.hpp =====
 // ===== begin src/cpp/src/detail/ansys_model_flat.hpp =====
 /**
  * @file detail/ansys_model_flat.hpp
@@ -89842,10 +89941,10 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
             category = ansys_mesh200_category(k1);
         }
         AmodShape shape = amod_resolve(category, e_nodes);
+        const std::size_t corners = shape.mType ? amod_num_corners(shape.mType) : 0;
         if (shape.mType) {
             // A corner node 0 (TARGE170's pilot and line shapes ...) has no cell.
-            const std::size_t n_corners = amod_num_corners(shape.mType);
-            for (std::size_t k = 0; k < n_corners && k < shape.mSlots.size(); ++k) {
+            for (std::size_t k = 0; k < corners && k < shape.mSlots.size(); ++k) {
                 const auto slot = static_cast<std::size_t>(shape.mSlots[k]);
                 if (slot >= e_nodes.size() || e_nodes[slot] == 0)
                     shape.mType = nullptr;
@@ -89869,8 +89968,6 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
         Block& b = blocks[block_idx];
-        const std::size_t corners = amod_num_corners(shape.mType);
-        const auto edges = amod_midside_edges(shape.mType);
         row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
@@ -89889,7 +89986,7 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)
                 continue;
-            const auto [a, c] = edges[k - corners];
+            const auto [a, c] = amod_midside_edges(shape.mType)[k - corners];
             std::int64_t p = row[static_cast<std::size_t>(a)], q = row[static_cast<std::size_t>(c)];
             const auto key = std::make_pair(std::min(p, q), std::max(p, q));
             auto [mit, added] = midsides.emplace(key, static_cast<std::int64_t>(coords.size() / 3));
@@ -118063,9 +118160,9 @@ OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCa
                     shared +=
                         nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
-            NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
-            std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
-            rMesh.AddCellBlock(b.mType, std::move(conn));
+            NDArray connectivity(DType::Int64, {b.mEid.size(), b.mNodes});
+            std::copy(b.mConn.begin(), b.mConn.end(), connectivity.As<std::int64_t>());
+            rMesh.AddCellBlock(b.mType, std::move(connectivity));
             eids.push_back(nm_int_array(b.mEid));
             pids.push_back(nm_int_array(b.mPid));
         }
@@ -119871,8 +119968,8 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     }
     std::vector<std::pair<std::size_t, double>> around(around_start[np]);
     std::vector<std::int64_t> nbrs_raw(nbr_raw_start[np]);
-    std::vector<std::size_t> around_fill(around_start.begin(), around_start.begin() + np);
-    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.begin() + np);
+    std::vector<std::size_t> around_fill(around_start.begin(), around_start.end() - 1);
+    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.end() - 1);
 
     for (std::size_t f = 0; f < nf; ++f) {
         const int k = corners(f);
@@ -145364,56 +145461,8 @@ struct AbqRawSet {
     std::vector<std::string> mRefs;
 };
 
-struct AbqIdMap {
-    std::vector<std::pair<std::int64_t, std::int64_t>> mEntries;
-    bool mSorted = true;
-    bool mContiguous = true;
-    std::int64_t mBaseId = 0;
-
-    void Reserve(std::size_t N) { mEntries.reserve(N); }
-
-    void Insert(std::int64_t Key, std::int64_t Val) {
-        if (mEntries.empty()) {
-            mBaseId = Key;
-            mContiguous = (Val == 0);
-        } else {
-            if (Key <= mEntries.back().first)
-                mSorted = false;
-            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
-                Val != static_cast<std::int64_t>(mEntries.size()))
-                mContiguous = false;
-        }
-        mEntries.emplace_back(Key, Val);
-    }
-
-    const std::int64_t* Find(std::int64_t Key) {
-        if (mContiguous) {
-            const std::int64_t idx = Key - mBaseId;
-            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
-                return &mEntries[static_cast<std::size_t>(idx)].second;
-            return nullptr;
-        }
-        if (!mSorted) {
-            // Last-wins on duplicate keys (matches unordered_map::operator[]).
-            std::stable_sort(mEntries.begin(), mEntries.end(),
-                             [](const auto& a, const auto& b) { return a.first < b.first; });
-            std::size_t w = 0;
-            for (std::size_t r = 0; r < mEntries.size(); ++r) {
-                if (w > 0 && mEntries[w - 1].first == mEntries[r].first)
-                    mEntries[w - 1] = mEntries[r];
-                else
-                    mEntries[w++] = mEntries[r];
-            }
-            mEntries.resize(w);
-            mSorted = true;
-        }
-        const auto it = std::lower_bound(mEntries.begin(), mEntries.end(), Key,
-                                         [](const auto& a, std::int64_t k) { return a.first < k; });
-        if (it != mEntries.end() && it->first == Key)
-            return &it->second;
-        return nullptr;
-    }
-};
+// Abaqus resolves duplicate IDs to their last definition.
+using AbqIdMap = detail::FlatIdMap<std::int64_t, false>;
 
 /// Everything one `.inp` file (and everything it `*INCLUDE`s) contributes.
 struct AbqFile {
@@ -145529,7 +145578,7 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
                 split_into(row, ',', tok);
                 detail::need_tokens(tok, 1, "Abaqus");
                 const std::int64_t id = detail::strtoll_token(tok[0]);
-                rOut.mPointIds.Insert(id, static_cast<std::int64_t>(rOut.mPoints.size()));
+                rOut.mPointIds.Push(id, static_cast<std::int64_t>(rOut.mPoints.size()));
                 std::array<double, 3> c{0.0, 0.0, 0.0};
                 std::size_t dim = 0;
                 for (std::size_t k = 1; k < tok.size(); ++k)
@@ -146048,7 +146097,7 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::size_t dim = 0;
     auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
         rScope.mPointBase = static_cast<std::int64_t>(points.size());
-        for (const auto& [id, local] : rFile.mPointIds.mEntries)
+        for (const auto& [id, local] : rFile.mPointIds.Entries())
             rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
         for (const std::array<double, 3>& row : rFile.mPoints) {
             std::array<double, 3> x = row;
@@ -146183,7 +146232,7 @@ Mesh read_abaqus(const std::string& rPath) {
         block_types.push_back(block.mType);
         if (need_elem_index) {
             for (std::size_t c = 0; c < ncells; ++c)
-                elem_index.Insert(block.mElementIds[c], global + static_cast<std::int64_t>(c));
+                elem_index.Push(block.mElementIds[c], global + static_cast<std::int64_t>(c));
         }
         global += static_cast<std::int64_t>(ncells);
     }
@@ -290828,7 +290877,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
                 continue;
             }
 
-            if (ragged_polygon || type_name.rfind("polygon", 0) == 0) {
+            if (ragged_polygon || type_name.starts_with("polygon")) {
                 const std::size_t n = ragged_polygon ? cb.RowSize(row) : cb.NodesPerCell();
                 const std::int64_t* p_nodes = nullptr;
                 if (ragged_polygon) {
@@ -292144,7 +292193,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
                 }
             } else {
                 const std::string_view type_name = cb.Type();
-                if (type_name.rfind("polygon", 0) == 0) {
+                if (type_name.starts_with("polygon")) {
                     const std::size_t n = cb.NodesPerCell();
                     est_records += nc * n;
                     est_nodes += nc * n * 2;
@@ -292179,7 +292228,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
             continue;
         for (std::size_t row = 0; row < cb.NumCells(); ++row) {
             const std::int64_t cell = bases[b] + static_cast<std::int64_t>(row);
-            if (!cb.IsRagged() && type_name.rfind("polygon", 0) == 0) {
+            if (!cb.IsRagged() && type_name.starts_with("polygon")) {
                 const std::size_t n = cb.NodesPerCell();
                 for (std::size_t edge = 0; edge < n; ++edge) {
                     const std::int64_t a = detail::read_int(cb.Conn(), row * n + edge);
@@ -292503,7 +292552,6 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             std::pair<std::pair<std::int64_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>>>
             cohesive_interfaces;
         std::vector<std::int64_t> selected_nodes;
-        std::vector<std::int64_t> key;
         for (const auto& [cell, local_facet] : selected_entries) {
             CellType selected_type = CellType::Custom;
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);
@@ -332350,32 +332398,10 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
             non_finite -= std::min(non_finite, l_values.size() + p_values.size());
     }
-    // Release scene-building temporaries before allocating the output frame
-    // buffers so peak live memory stays below 6 MB on tier S.
-    std::vector<double>().swap(sx);
-    std::vector<double>().swap(sy);
-    std::vector<double>().swap(sz);
-    clipped = {};
-    if (pReleasePrep != nullptr)
-        pReleasePrep->reset();
-
+    // Finish the notes while label and component still refer to the prepared scene.
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
-    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
-                                       ss, frame.mRgba, frame.mCellIds)) {
-        const detail::RasterTarget target =
-            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
-        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
-    }
-    if (rOpt.mTheme == RenderTheme::Synthwave)
-        rnd_theme_background(frame, rOpt);
-
-    // Overlays and notes, at the output resolution.
-    const double min_side = static_cast<double>(std::min(rOpt.mWidth, rOpt.mHeight));
-    const std::int64_t margin =
-        std::max<std::int64_t>(1, static_cast<std::int64_t>(min_side * 0.03));
-    std::int64_t bar_w = 0;
     if (continuous) {
         frame.mColored = true;
         frame.mVMin = coloring.mVMin;
@@ -332396,6 +332422,29 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                 std::to_string(non_finite) + " drawn " + (non_finite == 1 ? "value" : "values") +
                 " with no finite value on this scale, in " + rnd_hex(rOpt.mNanColor));
     }
+    // Release scene-building temporaries before allocating the output frame
+    // buffers so peak live memory stays below 6 MB on tier S.
+    std::vector<double>().swap(sx);
+    std::vector<double>().swap(sy);
+    std::vector<double>().swap(sz);
+    clipped = {};
+    if (pReleasePrep != nullptr)
+        pReleasePrep->reset();
+
+    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
+                                       ss, frame.mRgba, frame.mCellIds)) {
+        const detail::RasterTarget target =
+            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
+        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    }
+    if (rOpt.mTheme == RenderTheme::Synthwave)
+        rnd_theme_background(frame, rOpt);
+
+    // Overlays, at the output resolution.
+    const double min_side = static_cast<double>(std::min(rOpt.mWidth, rOpt.mHeight));
+    const std::int64_t margin =
+        std::max<std::int64_t>(1, static_cast<std::int64_t>(min_side * 0.03));
+    std::int64_t bar_w = 0;
     if (colorbar) {
         bar_w = std::max<std::int64_t>(2, rOpt.mWidth / 40);
         const std::int64_t x1 = rOpt.mWidth - 1 - margin;
@@ -335126,16 +335175,16 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
         pc = closest.As<std::int64_t>();
     }
 
-    constexpr std::size_t kChunk = 4096;
+    constexpr std::size_t chunk_size = 4096;
     if (rOptions.mLocation == SdfLocation::Corner) {
         const NDArray& points = result.mMesh.Points();
         const detail::DoubleView points_v(points);
         const std::size_t dim = result.mMesh.PointDim();
         const std::size_t kd = dim < 3 ? dim : 3;
-        std::vector<detail::Vec3> q_chunk(std::min(n, kChunk));
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
-        for (std::size_t base = 0; base < n; base += kChunk) {
-            const std::size_t len = std::min(kChunk, n - base);
+        std::vector<detail::Vec3> q_chunk(std::min(n, chunk_size));
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
             for (std::size_t p = 0; p < len; ++p) {
                 detail::Vec3 pt{0.0, 0.0, 0.0};
                 const std::size_t off = (base + p) * dim;
@@ -335160,9 +335209,9 @@ SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSur
     } else {
         const std::vector<detail::Vec3> queries =
             sdfop_query_points(result.mMesh, rOptions.mLocation);
-        std::vector<detail::DistanceHit> h_chunk(std::min(n, kChunk));
-        for (std::size_t base = 0; base < n; base += kChunk) {
-            const std::size_t len = std::min(kChunk, n - base);
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
             detail::query_distances_range(query, queries.data() + base, len, rOptions,
                                           h_chunk.data());
             for (std::size_t p = 0; p < len; ++p) {

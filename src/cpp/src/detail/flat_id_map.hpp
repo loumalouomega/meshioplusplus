@@ -56,8 +56,7 @@ public:
 
     const std::vector<Entry>& Entries() const { return mEntries; }
 
-    /// Insert `(Key, Val)`, returning true if `Key` was not already contiguous/sorted-equal
-    /// to the previous entry; exact duplicate detection for unsorted keys happens on `Finalize()`.
+    /// Append an entry. Finalize resolves duplicate keys in insertion order.
     void Push(std::int64_t Key, V Val) {
         if (mEntries.empty()) {
             mBaseId = Key;
@@ -78,12 +77,12 @@ public:
         std::stable_sort(mEntries.begin(), mEntries.end(),
                          [](const Entry& rA, const Entry& rB) { return rA.first < rB.first; });
         std::size_t w = 0;
-        for (std::size_t r = 0; r < mEntries.size(); ++r) {
-            if (w > 0 && mEntries[w - 1].first == mEntries[r].first) {
+        for (const auto& entry : mEntries) {
+            if (w > 0 && mEntries[w - 1].first == entry.first) {
                 if constexpr (!FirstWins)
-                    mEntries[w - 1] = mEntries[r];
+                    mEntries[w - 1] = entry;
             } else {
-                mEntries[w++] = mEntries[r];
+                mEntries[w++] = entry;
             }
         }
         mEntries.resize(w);

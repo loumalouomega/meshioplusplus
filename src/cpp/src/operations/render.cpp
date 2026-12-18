@@ -2539,32 +2539,10 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
             non_finite -= std::min(non_finite, l_values.size() + p_values.size());
     }
-    // Release scene-building temporaries before allocating the output frame
-    // buffers so peak live memory stays below 6 MB on tier S.
-    std::vector<double>().swap(sx);
-    std::vector<double>().swap(sy);
-    std::vector<double>().swap(sz);
-    clipped = {};
-    if (pReleasePrep != nullptr)
-        pReleasePrep->reset();
-
+    // Finish the notes while label and component still refer to the prepared scene.
     Frame frame;
     frame.mWidth = rOpt.mWidth;
     frame.mHeight = rOpt.mHeight;
-    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
-                                       ss, frame.mRgba, frame.mCellIds)) {
-        const detail::RasterTarget target =
-            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
-        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
-    }
-    if (rOpt.mTheme == RenderTheme::Synthwave)
-        rnd_theme_background(frame, rOpt);
-
-    // Overlays and notes, at the output resolution.
-    const double min_side = static_cast<double>(std::min(rOpt.mWidth, rOpt.mHeight));
-    const std::int64_t margin =
-        std::max<std::int64_t>(1, static_cast<std::int64_t>(min_side * 0.03));
-    std::int64_t bar_w = 0;
     if (continuous) {
         frame.mColored = true;
         frame.mVMin = coloring.mVMin;
@@ -2585,6 +2563,29 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                 std::to_string(non_finite) + " drawn " + (non_finite == 1 ? "value" : "values") +
                 " with no finite value on this scale, in " + rnd_hex(rOpt.mNanColor));
     }
+    // Release scene-building temporaries before allocating the output frame
+    // buffers so peak live memory stays below 6 MB on tier S.
+    std::vector<double>().swap(sx);
+    std::vector<double>().swap(sy);
+    std::vector<double>().swap(sz);
+    clipped = {};
+    if (pReleasePrep != nullptr)
+        pReleasePrep->reset();
+
+    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
+                                       ss, frame.mRgba, frame.mCellIds)) {
+        const detail::RasterTarget target =
+            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
+        detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
+    }
+    if (rOpt.mTheme == RenderTheme::Synthwave)
+        rnd_theme_background(frame, rOpt);
+
+    // Overlays, at the output resolution.
+    const double min_side = static_cast<double>(std::min(rOpt.mWidth, rOpt.mHeight));
+    const std::int64_t margin =
+        std::max<std::int64_t>(1, static_cast<std::int64_t>(min_side * 0.03));
+    std::int64_t bar_w = 0;
     if (colorbar) {
         bar_w = std::max<std::int64_t>(2, rOpt.mWidth / 40);
         const std::int64_t x1 = rOpt.mWidth - 1 - margin;

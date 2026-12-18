@@ -303,9 +303,9 @@ OutT nastran_add_cells_impl(Mesh& rMesh, const std::vector<NastranCardRows>& rCa
                     shared +=
                         nm_insert_cell(out.mCellIndex, b.mEid[i], out.mNumCells + i) ? 0U : 1U;
             out.mNumCells += b.mEid.size();
-            NDArray conn(DType::Int64, {b.mEid.size(), b.mNodes});
-            std::copy(b.mConn.begin(), b.mConn.end(), conn.As<std::int64_t>());
-            rMesh.AddCellBlock(b.mType, std::move(conn));
+            NDArray connectivity(DType::Int64, {b.mEid.size(), b.mNodes});
+            std::copy(b.mConn.begin(), b.mConn.end(), connectivity.As<std::int64_t>());
+            rMesh.AddCellBlock(b.mType, std::move(connectivity));
             eids.push_back(nm_int_array(b.mEid));
             pids.push_back(nm_int_array(b.mPid));
         }

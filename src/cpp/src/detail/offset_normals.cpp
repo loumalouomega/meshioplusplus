@@ -61,8 +61,8 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     }
     std::vector<std::pair<std::size_t, double>> around(around_start[np]);
     std::vector<std::int64_t> nbrs_raw(nbr_raw_start[np]);
-    std::vector<std::size_t> around_fill(around_start.begin(), around_start.begin() + np);
-    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.begin() + np);
+    std::vector<std::size_t> around_fill(around_start.begin(), around_start.end() - 1);
+    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.end() - 1);
 
     for (std::size_t f = 0; f < nf; ++f) {
         const int k = corners(f);
