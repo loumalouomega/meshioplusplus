@@ -519,3 +519,32 @@ def test_statistics_locates_live_line_peak(qtbot, monkeypatch):
     plot.stats_button.trigger()
     assert plot.profiles.currentIndex() == 0
     np.testing.assert_allclose(plot.sample, [3, 0.5, 0.5])
+
+
+@needs_qtbot
+def test_keyboard_probe_and_sample_location(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from meshioplusplus_gui.ui.samples import SampleDialog
+    from PySide6.QtWidgets import QInputDialog
+
+    window = MainWindow()
+    window.confirm_close = False
+    qtbot.addWidget(window)
+    doc = window.session.add(_bar())
+    window.session.set_view(color_by="point:displacement")
+    answers = iter(("node 1", f"node {len(doc.mesh.points)}"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: (next(answers), True))
+    window.commands["pick_probe"].trigger()
+    window.commands["find"].trigger()
+    window.commands["find"].trigger()
+    assert len(doc.probes) == 1
+    assert "probe_nodes" in window.session.log[-1]
+
+    def choose(dialog):
+        dialog.maximum.click()
+        dialog.locate.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SampleDialog, "exec", choose)
+    window.plot_dock.samples_button.trigger()
+    assert window.plot_dock.sample is not None

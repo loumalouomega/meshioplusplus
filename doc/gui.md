@@ -9,11 +9,34 @@ meshioplusplus-gui part.vtu result.vtu
 
 It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
 
-![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
+![The viewport toolbar, colour-map preview and Model Tree around a hexahedral mesh coloured by displacement](/images/desktop-gui.png)
 
 Browse the [desktop workflow gallery](./gui-gallery.md) for a visual guide to workspace settings, sketches, mesh controls, solver tools, result analysis and offline examples.
 
 ## Desktop workspace
+
+### Navigate the viewport
+
+Choose a walkthrough on the start page and click **Start tutorial** to open its steps. Drop a mesh into the empty viewport, open a time series or project, or choose **Browse sample gallery**. The top right of the menu bar keeps pinned commands beside Undo, Redo and Theme. On narrow windows the ribbon groups camera directions under **Views** and switches to icons with group labels when space runs out.
+
+The toolbar above the mesh stays available when you fold the ribbon with **Ctrl+F1**. Switch documents on the left, frame the active mesh or select entities in the middle, and choose a field on the right. Choose **(solid)** to clear field colouring. The **Documents** panel previews each colour map and groups layer actions below the file list. In **Model Tree**, expand a branch to see the individual blocks, regions or fields. Saving a scene reveals the restore controls.
+
+A fitted view adjusts when you open panels or resize the window. Moving the camera manually keeps your chosen framing. The viewport follows the window theme. Choose **View → White viewport** to keep a white background across themes, including in snapshots. The desktop remembers this choice. Headless rendering still defaults to white.
+
+The status bar shows the current picking mode. Use its menu to switch from rotation to a selection tool. For a numerical field, **Documents → Colour range** shows the limits used by the renderer. **Lock** keeps the current limits, **Set range** accepts explicit bounds and **Auto** follows the data. Use the arrow beside the range mode to move the legend between the right and bottom edges.
+
+### Keyboard inspection
+
+Hold **Alt** to reveal numbered ribbon tabs. Press **Alt+1** through **Alt+7** to select a tab, then **Down** to enter its tools. Use the arrow keys to move between tools and **Up** to return to the tabs. Closing a modal dialog restores focus to its invoking control when it is still available.
+
+| Shortcut | Action |
+| --- | --- |
+| **Ctrl+Shift+F** | Filter the colour fields. Type part of a name and press Enter to use the first match. |
+| **Ctrl+G** | Enter a node or cell ID, or use `xyz 1.5 0 2` to locate the closest node on the displayed shape. While picking a line or measurement, use this shortcut for each node. |
+| **Enter** in the entity table | Frame the current node or element using its original ID, even after sorting or filtering. |
+| **Ctrl+Shift+Y** | Open **Plot → Samples** for the plotted profiles, pinned references and histories. |
+
+In **Samples**, choose a curve and move through its rows with the arrow keys. **Minimum** and **Maximum** skip gaps and select the first matching sample. **Ctrl+C** copies the selected row with headers and full precision. **Locate** or **Enter** marks the sample on a live profile or seeks a transient history. Pinned profiles and standalone histories can be inspected and copied. Use **Plot → CSV** for all curves.
 
 ### Find a tool
 
@@ -361,7 +384,7 @@ Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36]
 
 ### Analysis building blocks
 
-The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
+In **Analysis → Contrast**, choose a colour vision simulation and click **Check current viewport and plots** to refresh the legend preview and contrast table. The simulation changes the preview only. The table uses configured background colours, so the appearance of translucent labels over mesh geometry can vary. The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
 
 The Selection Sets dock has a working-selection row: *Grow* adds one ring of node-sharing cells, *Shrink* removes one, *Invert* flips the set within the document, *Undo* and *Redo* step through selections only (mesh edits never touch this history) and *Save as set* promotes the result to a named set. From Python, `session.select_cells`, `grow_selection(rings=…, max_angle=…, stop_sets=[…])`, `shrink_selection`, `invert_selection`, `undo_selection`, `redo_selection` and `promote_selection` do the same. Growth by angle stops at a fold, and cells of a named seam set are never added. The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within 20 pixels, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Lasso gestures, visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 21.3](./roadmap.md#gui-precise-viewport-selection)).
 
@@ -501,7 +524,7 @@ The *Inspect* ribbon tab checks a model before it is solved.
 
 - **Colour by part.** *Colour by* also offers `part:block`, `part:cell_type`, `part:region` (from the regions or cell sets of the file) and `part:material` (from the problem's section assignments), each with a legend in place of the colour bar.
 - **IDs.** *Node IDs* and *Elem IDs* label the visible nodes or element faces on meshes of up to 5,000 of them; on a larger mesh only highlighted cells (a selection set) and their nodes are labelled. IDs are the file's own numbers when the reader keeps them (Nastran, Abaqus, Kratos MDPA, LS-DYNA, Radioss, MED, libMesh), else numbers from 1; the query readout, the results table and the markers use the same numbering.
-- **Find ID.** *Find ID* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
+- **Find.** *Find* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
 - **Shrink and mesh checks.** *Shrink* draws each cell apart (`session.set_view(shrink=0.8)`); *Free edges* and *Non-manif.* draw the boundary and non-manifold edges in red, with their count in the display panel.
 
 ![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)

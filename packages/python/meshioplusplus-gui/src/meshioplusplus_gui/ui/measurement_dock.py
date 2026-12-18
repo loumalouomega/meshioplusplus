@@ -149,7 +149,7 @@ class MeasurementDock(QDockWidget):
         self.pick_kind = kind
         self.pick_button.setText("Cancel picking" if kind else "Pick in view")
         if kind:
-            self.props_label.setText("Pick the first node in the main view.")
+            self.props_label.setText("Pick the first node in the view or press Ctrl+G.")
         else:
             self.props_label.clear()
 
@@ -164,19 +164,25 @@ class MeasurementDock(QDockWidget):
         if hit is None or hit.document != doc.name or not doc.view.visible:
             self.props_label.setText("Pick a node on the active document.")
             return
+        self.capture_node(doc, hit.point, hit.point_id)
+
+    def capture_node(self, doc, index, node_id):
+        if not doc.view.visible:
+            self.props_label.setText("Show the active document first.")
+            return
         if doc.view.warp_field:
             self.props_label.setText("Turn off deformation to pick reference nodes.")
             return
-        if hit.point in self._pending:
+        if index in self._pending:
             self.props_label.setText("Choose a different node.")
             return
-        self._pending.append(hit.point)
+        self._pending.append(index)
         spins = (self.p1_spin, self.p2_spin, self.p3_spin)
-        spins[len(self._pending) - 1].setValue(hit.point)
+        spins[len(self._pending) - 1].setValue(index)
         total = 2 if self.pick_kind == "distance" else 3
         if len(self._pending) < total:
             self.props_label.setText(
-                f"Node {hit.point_id} selected · pick {len(self._pending) + 1} of {total}"
+                f"Node {node_id} selected · pick {len(self._pending) + 1} of {total}"
             )
             return
         kind = self.pick_kind

@@ -466,3 +466,30 @@ def test_dock_loads_in_the_background(qtbot):
     )
     dock.cancel_loading()
     assert "cancelled" in dock.load_out.text()
+
+
+def test_view_contrast_uses_current_background_and_line_alpha(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtGui import QColor
+
+    window = MainWindow()
+    window.confirm_close = False
+    qtbot.addWidget(window)
+    dock = window.analysis_dock
+    axis = window.plot_dock.axes
+    axis.set_facecolor("white")
+    axis.plot([0, 1], [1, 2], label="Force", color="black", alpha=0.1)
+    table = dock.view_contrast
+    dock.check_contrast()
+    row = table.rowCount() - 1
+    assert table.item(row, 0).text() == "Force"
+    assert "Warning" in table.item(row, 2).text()
+    axis.set_facecolor("black")
+    dock.view_check.click()
+    assert table.item(row, 1).text() == "1.00:1"
+    before = dock.preview.styleSheet()
+    dock.set_colors(fg=QColor("red"))
+    original = dock.preview.styleSheet()
+    dock.vision.setCurrentText("Deuteranopia")
+    assert before != original != dock.preview.styleSheet()
+    assert dock.fg == QColor("red")

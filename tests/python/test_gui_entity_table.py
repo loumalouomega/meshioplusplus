@@ -371,3 +371,59 @@ def test_group_history_filter_and_peak(qtbot, monkeypatch):
     assert doc.step == 2
     assert w.session.last_result["id"] == 13
     assert w.session.last_result["entity"] == "cell"
+
+
+@needs_qtbot
+def test_find_coordinates_and_frame_sorted_row(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QInputDialog
+
+    window = MainWindow()
+    window.confirm_close = False
+    qtbot.addWidget(window)
+    window.session.add(mixed(), "parts")
+    window.session.set_view(warp_field="u", warp_scale=1.0)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("xyz 2 2 0", True))
+    window.commands["find"].trigger()
+    assert window.session.log[-1] == "session.find('node', 30)"
+    window.commands["entities"].trigger()
+    dock = window.calculator_dock
+    dock.target_combo.setCurrentText("element")
+    dock.entity_table.sortByColumn(dock.model.keys.index("x"), Qt.DescendingOrder)
+    dock.entity_table.selectRow(0)
+    qtbot.keyClick(dock.entity_table, Qt.Key_Return)
+    assert window.session.last_result["id"] == 1001
+
+
+@needs_qtbot
+def test_chart_samples_keyboard_peak_and_missing_rows(qtbot):
+    from meshioplusplus_gui.ui.panels import PlotDock
+    from meshioplusplus_gui.ui.samples import SampleDialog
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    plot = PlotDock()
+    qtbot.addWidget(plot)
+    history = dict(
+        times=[0, 1, 2],
+        values=[1, np.nan, 7],
+        label="Load",
+        entity="cell",
+        source_ids=[30, None, 50],
+    )
+    plot.refresh(
+        SimpleNamespace(
+            probes=[], histories=[history], series=True, time=0, pinned_profiles=[]
+        )
+    )
+    dialog = SampleDialog(plot)
+    qtbot.addWidget(dialog)
+    assert dialog.model.rowCount() == 3
+    assert dialog.model.index(1, 2).data() == "Missing"
+    dialog.maximum.click()
+    assert dialog.table.currentIndex().row() == 2
+    qtbot.keyClick(dialog.table, Qt.Key_C, Qt.ControlModifier)
+    assert QApplication.clipboard().text().splitlines()[-1].endswith("\t50")
+    qtbot.keyClick(dialog.table, Qt.Key_Return)
+    assert dialog.request == ("history", (0, 2))

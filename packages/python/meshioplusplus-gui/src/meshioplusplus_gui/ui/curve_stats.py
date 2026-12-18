@@ -47,34 +47,28 @@ class CurveStats(QDialog):
         colours = []
         self.transient = plot._transient
         self.request = None
-        for axis in plot.figure.axes:
-            history = axis is plot.history_axes
-            for line in axis.lines:
-                if line.get_label().startswith("_"):
-                    continue
-                colours.append(to_hex(line.get_color()))
-                stats = curve_statistics(*line.get_data())
-                stats.update(
-                    {
-                        "Curve": line.get_label(),
-                        "Axis": "Time" if history else "Distance",
-                    }
-                )
-                if line in plot.profile_indices:
-                    self.profiles[len(self.rows)] = plot.profile_indices[line]
-                index = plot.history_indices.get(line)
-                if index is not None and "At min" in stats:
-                    curve = plot.histories[index]
-                    for key in ("At min", "At max"):
-                        step = stats[key + " index"]
-                        if (
-                            "source_ids" in curve
-                            and curve["source_ids"][step] is not None
-                        ):
-                            stats[key + " source"] = (
-                                f"{curve['entity']} {curve['source_ids'][step]}"
-                            )
-                self.rows.append((stats, index))
+        for line in plot.plotted_lines():
+            history = line.axes is plot.history_axes
+            colours.append(to_hex(line.get_color()))
+            stats = curve_statistics(*line.get_data())
+            stats.update(
+                {
+                    "Curve": line.get_label(),
+                    "Axis": "Time" if history else "Distance",
+                }
+            )
+            if line in plot.profile_indices:
+                self.profiles[len(self.rows)] = plot.profile_indices[line]
+            index = plot.history_indices.get(line)
+            if index is not None and "At min" in stats:
+                curve = plot.histories[index]
+                for key in ("At min", "At max"):
+                    step = stats[key + " index"]
+                    if "source_ids" in curve and curve["source_ids"][step] is not None:
+                        stats[key + " source"] = (
+                            f"{curve['entity']} {curve['source_ids'][step]}"
+                        )
+            self.rows.append((stats, index))
         if any("At min source" in stats for stats, _ in self.rows):
             self.headers = (*self.headers, "At min source", "At max source")
         self.table = QTableWidget(len(self.rows), len(self.headers))

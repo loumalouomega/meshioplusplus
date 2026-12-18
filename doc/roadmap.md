@@ -1531,12 +1531,10 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 
 ### 20.9 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
-- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain. The Analysis dock's Contrast tab already rates colour pairs.
+- **State today.** The [desktop workspace](./gui.md#keyboard-inspection) has numbered ribbon shortcuts, focus return for modal dialogs, lookup by ID or coordinates, keyboard activation of entity rows and a navigable chart sample table. Analysis → Contrast previews simulated colour vision on the legend and checks viewport labels, text annotations and plotted curves against their configured backgrounds. Its results pair shapes with text.
 - **Steps.**
-  - **20.9.1** Add mnemonic hints to the keyboard navigation and return focus to the invoking control after a dialog closes.
   - **20.9.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
-  - **20.9.3** Pair status colours with shapes and text. Offer colour-vision previews and check text, annotations and plot lines against the actual background.
-  - **20.9.4** Provide a keyboard alternative to point picking using an ID, coordinates or the current table row. Expose chart samples as a navigable table.
+  - **20.9.3** Extend shape and text status cues to the remaining docks. Check annotations against the underlying rendered geometry when their background is translucent.
   - **20.9.5** Exercise long translations, right-to-left labels, large text, fractional monitor scaling and reduced motion. Keep numerical input and macro serialisation independent of locale.
 - **Done when.** Using only the keyboard at 200% scaling, open a field, select an element, inspect a plotted peak and export it. A screen reader announces the ID and value once, and all actions fit or remain in overflow.
 

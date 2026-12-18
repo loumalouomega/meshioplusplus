@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import accessibility, large_models, signal_analysis, size_field
+from .appearance import colour_strip
 from .parameter_help import action_icon, group, parameter
 from .tool_panels import section
 
@@ -351,8 +353,37 @@ class AnalysisDock(QDockWidget):
         layout.addWidget(self.preview)
         self.contrast_out = _label()
         layout.addWidget(self.contrast_out)
-        layout.addStretch(1)
+        from .contrast import ContrastTable
+
+        self.vision = QComboBox()
+        self.vision.setAccessibleName("Colour vision preview")
+        self.vision.addItem("Original colours", None)
+        for kind in accessibility.CVD:
+            self.vision.addItem(kind.title(), kind)
+        layout.addWidget(self.vision)
+        self.scale_preview = QLabel()
+        self.scale_preview.setAccessibleName("Preview of the current legend")
+        self.scale_preview.setScaledContents(True)
+        self.scale_preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.scale_preview.setFixedHeight(15)
+        self.scale_preview.hide()
+        layout.addWidget(self.scale_preview)
+        self.view_check = QPushButton("Check current viewport and plots")
+        self.view_check.setEnabled(
+            hasattr(self.window, "plot_dock") and hasattr(self.window, "_axes_actor")
+        )
+        self.view_check.clicked.connect(self.check_contrast)
+        layout.addWidget(self.view_check)
+        self.view_contrast = ContrastTable()
+        layout.addWidget(self.view_contrast, 1)
+        self.vision.currentIndexChanged.connect(self.check_contrast)
+        self.tabs.currentChanged.connect(self._refresh_contrast)
+        self.visibilityChanged.connect(self._refresh_contrast)
         self.check_contrast()
+
+    def _refresh_contrast(self):
+        if self.isVisible() and self.vision.isVisible():
+            self.check_contrast()
 
     def _pick(self, which):
         color = QColorDialog.getColor(getattr(self, which), self)
@@ -368,12 +399,23 @@ class AnalysisDock(QDockWidget):
         def rgb(c):
             return (c.redF(), c.greenF(), c.blueF())
 
+        kind = self.vision.currentData()
+        fg, bg = rgb(self.fg), rgb(self.bg)
+        if kind:
+            fg = accessibility.simulate(fg, kind)
+            bg = accessibility.simulate(bg, kind)
+        if self.view_check.isEnabled():
+            self.view_contrast.inspect(self.window, kind)
+            bar = self.window.scene.scalar_bar
+            self.scale_preview.setVisible(bool(bar.GetVisibility()))
+            if bar.GetVisibility():
+                self.scale_preview.setPixmap(colour_strip(bar.GetLookupTable(), kind))
         self.preview.setStyleSheet(
-            f"background-color:{self.bg.name()}; color:{self.fg.name()}; font-size:18px; border-radius:6px;"
+            f"background-color:{QColor.fromRgbF(*bg).name()}; color:{QColor.fromRgbF(*fg).name()}; font-size:18px; border-radius:6px;"
         )
         self.fg_button.setText(f"Foreground  {self.fg.name()}…")
         self.bg_button.setText(f"Background  {self.bg.name()}…")
-        r = accessibility.contrast_ratio(rgb(self.fg), rgb(self.bg))
+        r = accessibility.contrast_ratio(fg, bg)
         marker, text = accessibility.status_label(
             "ok" if r >= 4.5 else "warning" if r >= 3 else "error"
         )

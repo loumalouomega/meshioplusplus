@@ -883,3 +883,109 @@ def test_responsive_home_ribbon(qtbot):
     ribbon._fit()
     assert ribbon.views.isHidden()
     assert all(not button.isHidden() for button in ribbon.directions)
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_viewport_controls_follow_the_active_mesh(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+    bar = window.view_bar
+    assert not bar.field.isEnabled()
+    assert not window.empty_view.isHidden()
+    a = window.session.add(_two_tets(), "A&B")
+    b = window.session.add(_two_tets(), "Second")
+    window.ribbon.fold.trigger()
+    window.documents_dock.hide()
+    assert bar.document.menu() is window.switch_menu
+    assert window.empty_view.isHidden()
+    window._fill_switch_menu()
+    bar.document.menu().actions()[0].trigger()
+    assert window.session.active == a.name
+    assert "A&B" in bar.document.toolTip()
+    bar.fields.aboutToShow.emit()
+    next(
+        action for action in bar.fields.actions() if action.text() == "point:T"
+    ).trigger()
+    assert a.view.color_by == bar.field.text() == "point:T"
+    assert b.view.color_by is None
+    window.session.activate(b.name)
+    assert bar.field.text() == "Solid"
+    assert not window.cmap_box.itemIcon(0).isNull()
+    assert not window.model_tree_dock.tree.topLevelItem(0).icon(0).isNull()
+    window.set_presentation_mode(True)
+    assert bar.isHidden()
+    window.set_presentation_mode(False)
+    assert not bar.isHidden()
+    assert window.ribbon.scroll.isHidden()
+    assert window.scene.renderer.GetBackground() == window.viewport_grid.background
+    window.white_canvas.trigger()
+    assert window.scene.renderer.GetBackground() == (1, 1, 1)
+    assert window.workspace_state()["white_canvas"]
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_start_page_launches_a_tutorial(qtbot, monkeypatch):
+    from meshioplusplus_gui.tutorials import TUTORIALS
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from meshioplusplus_gui.ui.start_page import StartPageDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+
+    def choose(page):
+        page.tutorial_list.itemActivated.emit(page.tutorial_list.item(1))
+        return page.result()
+
+    monkeypatch.setattr(StartPageDialog, "exec", choose)
+    window.show_start_page()
+    assert not window.tutorial_dock.isHidden()
+    assert window.tutorial_dock.progress.tutorial.key == TUTORIALS[1].key
+    assert window.session.active == f"tutorial-{TUTORIALS[1].key}"
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_field_tools_and_navigation(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QLineEdit
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+    window.session.add(_two_tets(), "A")
+    window.show()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    tabs = window.ribbon.tabs
+    qtbot.keyPress(tabs, Qt.Key_Alt)
+    assert tabs.tabText(0).startswith("1")
+    qtbot.keyRelease(tabs, Qt.Key_Alt)
+    qtbot.keyClick(tabs, Qt.Key_5, Qt.AltModifier)
+    assert tabs.tabText(tabs.currentIndex()) == "Results"
+    window.doc_list.setFocus()
+    dialog = QDialog(window)
+    dialog.open()
+    qtbot.waitUntil(dialog.isVisible)
+    dialog.reject()
+    qtbot.waitUntil(window.doc_list.hasFocus)
+    window.view_bar.fields.popup(window.mapToGlobal(window.rect().center()))
+    search = window.view_bar.fields.findChild(QLineEdit)
+    search.setText("point:T")
+    qtbot.keyClick(search, Qt.Key_Return)
+    assert window.session.document().view.color_by == "point:T"
+    scale = window.colour_scale
+    assert not scale.isHidden()
+    assert scale.mode.text() == "Automatic"
+    window.commands["range_data"].trigger()
+    assert scale.mode.text() == "Fixed"
+    scale.position.click()
+    assert window.scene.scalar_bar.GetOrientation() == 0
+    assert window.presentation_dock.orient_combo.currentText() == "horizontal"
+    window.set_pick_mode("query")
+    assert window.mode_badge.text() == "Query"
+    window.session.set_view(color_by=None)
+    assert scale.isHidden()

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QDockWidget,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QLineEdit,
@@ -57,7 +58,11 @@ class ModelTreeDock(QDockWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Entity", "Count"])
         self.tree.setAccessibleName("Model hierarchy")
-        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tree.setTextElideMode(Qt.ElideMiddle)
         self.tree.setIndentation(14)
         self.tree.currentItemChanged.connect(self._on_current_changed)
         self.tree.itemChanged.connect(self._checked)
@@ -156,10 +161,26 @@ class ModelTreeDock(QDockWidget):
         row.addWidget(self.more)
         layout.addLayout(row)
         self.setWidget(body)
-        self.refresh()
+        self.set_theme(self.theme)
 
     def set_theme(self, theme):
         self.theme = theme
+        self.node_icons = {
+            kind: themed_icon(symbol, theme)
+            for kind, symbol in {
+                "document": "volume",
+                "blocks": "layers",
+                "block": "edges",
+                "regions": "selection",
+                "region": "faces",
+                "fields": "swatch",
+                "field": "wave",
+                "series": "series",
+                "groups": "tree",
+                "group": "layers",
+            }.items()
+        }
+        self.refresh()
         for button, symbol in self._icons.items():
             button.setIcon(themed_icon(symbol, theme))
         for i in range(self.scenes.count()):
@@ -184,8 +205,6 @@ class ModelTreeDock(QDockWidget):
                 and current.data(0, Qt.UserRole).document != self.session.active
             ):
                 self.tree.setCurrentItem(None)
-            self.tree.resizeColumnToContents(0)
-            self.tree.setColumnWidth(0, max(150, self.tree.columnWidth(0)))
         self.breadcrumb.setText(doc.name if doc else "Open a document to begin")
         if doc:
             with QSignalBlocker(self.opacity):
@@ -210,6 +229,8 @@ class ModelTreeDock(QDockWidget):
                 parent.insertChild(i, item)
                 item.setExpanded(depth < 2)
             item.setText(0, node.label)
+            item.setIcon(0, self.node_icons[node.kind])
+            item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
             item.setText(1, f"{node.count:,}" if node.count else "")
             item.setData(0, Qt.UserRole, node)
             item.setToolTip(0, node.breadcrumb)
@@ -271,6 +292,8 @@ class ModelTreeDock(QDockWidget):
                     QListWidgetItem(
                         themed_icon("scenes", self.theme), name, self.scenes
                     )
+        for control in (self.scenes, self.restore, self.camera_only, self.more):
+            control.setVisible(bool(names))
         if names:
             self.scenes.setCurrentRow(names.index(selected) if selected in names else 0)
         self._scene_selected()

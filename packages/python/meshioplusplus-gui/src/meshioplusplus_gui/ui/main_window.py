@@ -16,6 +16,8 @@ from PySide6.QtCore import (
     QByteArray,
     QObject,
     QRunnable,
+    QSignalBlocker,
+    QSize,
     Qt,
     QThreadPool,
     QTimer,
@@ -37,9 +39,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QToolBar,
     QToolButton,
@@ -55,13 +59,16 @@ from .. import results_display as rd
 from ..operations import command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
-from .appearance import THEMES, style_window
+from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
 from .model_tree import ModelTreeDock
+from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
 from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
+from .start_page import EmptyView
+from .view_bar import ColourScale, ViewBar
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
@@ -157,6 +164,7 @@ class MainWindow(QMainWindow):
         self.commands = {}
         self.bookmark = None
         self._presentation_saved: Optional[dict] = None
+        self._was_folded = False
         #: Commands waiting for the running one: ``(code, background, record)``.
         self._queue = deque()
         self._then = None
@@ -264,7 +272,12 @@ class MainWindow(QMainWindow):
         self.viewport_grid = ViewportGrid(
             self.session, self.scene, self.vtk_widget, self
         )
-        self.setCentralWidget(self.viewport_grid)
+        canvas = QWidget()
+        canvas_layout = QVBoxLayout(canvas)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_layout.setSpacing(0)
+        canvas_layout.addWidget(self.viewport_grid, 1)
+        self.setCentralWidget(canvas)
 
         self.console = Console(self.session, self)
         self.console.set_default_style("linux")
@@ -527,7 +540,7 @@ class MainWindow(QMainWindow):
         self.measurement_dock.hide()
 
         self.presentation_dock = PresentationDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session, self.scene, on_render=self._refresh_legend, parent=self
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_dock)
         self.presentation_dock.hide()
@@ -577,6 +590,23 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_ribbon()
         self._build_quick_access()
+        self.navigation = Navigation(self)
+        for key in ("isolate", "show_all", "tree", "scenes"):
+            self.layer_tools.addAction(self.commands[key])
+        self.empty_view = EmptyView(self)
+        canvas_layout.addWidget(self.empty_view, 1)
+        self.colour_scale = ColourScale(self)
+        self.scale_layout.addWidget(self.colour_scale)
+        self.view_bar = ViewBar(self)
+        self.field_search = QAction("Filter colour fields", self)
+        self.field_search.setShortcut("Ctrl+Shift+F")
+        self.field_search.triggered.connect(self.view_bar.field.showMenu)
+        self.addAction(self.field_search)
+        self.plot_dock.samples_button.setShortcut("Ctrl+Shift+Y")
+        self.addAction(self.plot_dock.samples_button)
+        canvas_layout.insertWidget(0, self.view_bar)
+        self._refresh_mode()
+        self._apply_background()
         self._refresh_panel()
         self._name_dock_objects()
         self._fit_tool_panels()
@@ -600,10 +630,18 @@ class MainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.doc_list = QListWidget()
+        self.doc_list.setAccessibleName("Open documents")
+        self.doc_list.setTextElideMode(Qt.ElideMiddle)
         self.doc_list.itemChanged.connect(self._visibility_changed)
         self.doc_list.setMinimumWidth(210)
+        self.doc_list.setMinimumHeight(48)
         self.doc_list.currentTextChanged.connect(self._on_doc_selected)
-        layout.addWidget(self.doc_list)
+        self.doc_list.setIconSize(QSize(16, 16))
+        layout.addWidget(self.doc_list, 1)
+        self.layer_tools = QToolBar("Layer actions")
+        self.layer_tools.setObjectName("layerTools")
+        self.layer_tools.setIconSize(QSize(17, 17))
+        layout.addWidget(self.layer_tools)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
@@ -620,7 +658,9 @@ class MainWindow(QMainWindow):
         self.kind_box.addItems(["volume", "surface"])
         self.kind_box.currentTextChanged.connect(lambda text: self._set_view(kind=text))
         self.cmap_box = QComboBox()
-        self.cmap_box.addItems(COLORMAPS)
+        self.cmap_box.setIconSize(QSize(48, 10))
+        for name in COLORMAPS:
+            self.cmap_box.addItem(gradient_icon(name), name)
         self.cmap_box.currentTextChanged.connect(lambda text: self._set_view(cmap=text))
         self.edges_box = QCheckBox()
         self.edges_box.toggled.connect(lambda on: self._set_view(show_edges=on))
@@ -692,6 +732,8 @@ class MainWindow(QMainWindow):
         self.scale_row = scale_row
         form.addRow("Scale", scale_row)
         form.addRow(self.ghost_box)
+        self.scale_layout = QVBoxLayout()
+        layout.addLayout(self.scale_layout)
         self.extrema_label = QLabel()
         self.extrema_label.setWordWrap(True)
         self.extrema_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -700,8 +742,13 @@ class MainWindow(QMainWindow):
         self.selection_label.setWordWrap(True)
         layout.addWidget(self.selection_label)
         dock = self.documents_dock = QDockWidget("Documents", self)
-        dock.setWidget(panel)
+        scroll = QScrollArea(dock)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(panel)
+        dock.setWidget(scroll)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.resizeDocks([dock], [285], Qt.Horizontal)
 
     def _build_menus(self):
         def command(key, text, slot, shortcut=None):
@@ -1057,7 +1104,7 @@ class MainWindow(QMainWindow):
             "Compare a field of two results or two steps...",
             self._compare_dialog,
         )
-        add("find", "Find a node or cell by ID...", self._find_dialog)
+        add("find", "Find by ID or coordinates…", self._find_dialog)
         actions["find"].setShortcut(QKeySequence("Ctrl+G"))
         self.addAction(actions["find"])
         add(
@@ -1214,7 +1261,7 @@ class MainWindow(QMainWindow):
             "range_data": "Lock",
             "range_steps": "All steps",
             "deform": "Deform",
-            "find": "Find ID",
+            "find": "Find",
             "import_history": "Import data",
             "history": "History",
             "results_table": "Table",
@@ -1300,6 +1347,9 @@ class MainWindow(QMainWindow):
         )
         self.ribbon.operation_requested.connect(self._operation_dialog)
         self.view_menu.addSeparator()
+        self.white_canvas = self.view_menu.addAction("White viewport")
+        self.white_canvas.setCheckable(True)
+        self.white_canvas.toggled.connect(self._apply_background)
         self.view_menu.addAction(self.ribbon.compact)
         self.view_menu.addAction(self.ribbon.fold)
         help_menu = self.menuBar().addMenu("&Help")
@@ -1495,14 +1545,26 @@ class MainWindow(QMainWindow):
         from .tool_panels import update_icons
 
         self.ribbon.set_theme(theme)
+        self._refresh_mode()
         update_icons(self, theme)
         self.model_tree_dock.set_theme(theme)
         self.time_bar.set_theme(theme)
         self.plot_dock.set_theme(theme)
         self.plot_dock.refresh(self.session.document())
-        # The viewport stays plain white (the model reads best on it), except
-        # in high contrast, which draws on black.
-        bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
+        self.view_bar.set_theme(theme)
+        self.empty_view.set_theme(theme)
+        with QSignalBlocker(self.doc_list):
+            for i in range(self.doc_list.count()):
+                self.doc_list.item(i).setIcon(self.view_bar.document.icon())
+        self._apply_background()
+
+    def _apply_background(self):
+        theme = self.theme
+        bg = {"high_contrast": (0.0, 0.0, 0.0), "dark": (0.14, 0.165, 0.21)}.get(
+            theme, BACKGROUND
+        )
+        if self.white_canvas.isChecked():
+            bg = BACKGROUND
         self.scene.set_background(bg)
         self.viewport_grid.set_background(bg)
         self._color_axes_labels(bg)
@@ -1528,6 +1590,7 @@ class MainWindow(QMainWindow):
         docks = self.findChildren(QDockWidget)
         if on:
             if self._presentation_saved is None:
+                self._was_folded = self.ribbon.scroll.isHidden()
                 self._presentation_saved = {dock: dock.isVisible() for dock in docks}
             for dock in docks:
                 dock.hide()
@@ -1535,8 +1598,10 @@ class MainWindow(QMainWindow):
         elif self._presentation_saved is not None:
             for dock, visible in self._presentation_saved.items():
                 dock.setVisible(visible)
-            self.ribbon._collapse(False)
+            self.ribbon._collapse(self._was_folded)
             self._presentation_saved = None
+        self.view_bar.setVisible(not on and bool(self.session.documents))
+        self.field_search.setEnabled(not on and bool(self.session.documents))
         self.commands["presentation"].setChecked(bool(on))
 
     def store_named_camera(self, name: str) -> None:
@@ -1662,11 +1727,19 @@ class MainWindow(QMainWindow):
         dialog.show_at_startup.toggled.connect(
             lambda on: setattr(self, "start_page_at_launch", on)
         )
+        dialog.tutorial_requested.connect(self._start_tutorial)
         dialog.open_mesh_requested.connect(self._open_dialog)
         dialog.open_series_requested.connect(self._open_series_dialog)
         dialog.open_project_requested.connect(self._open_project_dialog)
         if dialog.exec() and dialog.selected_project:
             self.open_project(dialog.selected_project)
+
+    def _start_tutorial(self, key):
+        dock = self.tutorial_dock
+        dock.choice.setCurrentIndex(dock.choice.findData(key))
+        dock.show()
+        dock.raise_()
+        dock.start()
 
     def _orient(self, direction):
         renderer = self.scene.renderer
@@ -1745,8 +1818,18 @@ class MainWindow(QMainWindow):
         self.readout = QLabel()
         self.readout.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.readout.setAccessibleName("Cell and point under the cursor")
+        self.mode_badge = QToolButton()
+        self.mode_badge.setObjectName("pickMode")
+        self.mode_badge.setPopupMode(QToolButton.InstantPopup)
+        self.mode_badge.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.mode_badge.setFocusPolicy(Qt.StrongFocus)
+        menu = QMenu(self.mode_badge)
+        menu.addActions(list(self.pick_actions.values()))
+        self.mode_badge.setMenu(menu)
+        self.statusBar().addWidget(self.mode_badge)
         self.statusBar().addWidget(self.readout, 1)
         self.stats = QLabel()
+        self.stats.setObjectName("meshStats")
         self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
         self.progress_bar.setMaximumWidth(220)
@@ -1783,7 +1866,7 @@ class MainWindow(QMainWindow):
             self.commands["pick_probe"].setChecked(True)
             self.measurement_dock.cancel_pick()
             self.statusBar().showMessage(
-                "Pick start node A on the active mesh · Esc to cancel"
+                "Pick start node A or press Ctrl+G · Esc to cancel"
             )
         else:
             self.statusBar().clearMessage()
@@ -1804,12 +1887,15 @@ class MainWindow(QMainWindow):
                 "Pick a node on the active mesh · Esc to cancel"
             )
             return
-        position = rd.entity_location(doc.mesh, "node", hit.point)
         node = hit.point_id if hit.point_id is not None else hit.point + 1
+        self._probe_node(doc, hit.point, node)
+
+    def _probe_node(self, doc, index, node):
+        position = rd.entity_location(doc.mesh, "node", index)
         if self._probe_start is None:
             self._probe_start = (node, position)
             self.statusBar().showMessage(
-                f"A = node {node} · Pick end node B · Esc to cancel"
+                f"A = node {node} · Pick end node B or press Ctrl+G · Esc to cancel"
             )
             self._display_probe()
             return
@@ -1840,6 +1926,16 @@ class MainWindow(QMainWindow):
             self._restore_highlight()
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
+        self._refresh_mode()
+
+    def _refresh_mode(self):
+        action = self.pick_actions[self.pick_mode]
+        label = "Rotate" if self.pick_mode == "off" else self.pick_mode.title()
+        self.mode_badge.setText(label)
+        self.mode_badge.setIcon(action.icon())
+        self.mode_badge.setToolTip(action.toolTip())
+        self.mode_badge.setAccessibleName(f"Picking mode: {label}")
+        self.vtk_widget.setAccessibleDescription(action.toolTip())
 
     def _on_left_press(self, obj, event):
         if self.commands["pick_probe"].isChecked():
@@ -2061,7 +2157,14 @@ class MainWindow(QMainWindow):
         from html import escape
 
         rows = []
-        for action in (*self.commands.values(), self.ribbon.search, self.ribbon.fold):
+        for action in (
+            *self.commands.values(),
+            self.ribbon.search,
+            self.ribbon.fold,
+            *self.ribbon.tab_keys,
+            self.field_search,
+            self.plot_dock.samples_button,
+        ):
             key = action.shortcut().toString(QKeySequence.NativeText)
             if key:
                 label = action.text().replace("&", "")
@@ -2259,17 +2362,55 @@ class MainWindow(QMainWindow):
             return
         text, ok = QInputDialog.getText(
             self,
-            "Find by ID",
-            "node <ID> or cell <ID> (original IDs when the file has them):",
+            "Find by ID or coordinates",
+            "Enter node 412 or cell 17 (original IDs when available).\n"
+            "Use xyz 1.5 0 2 to find the nearest node on the displayed shape.",
             text="node 1",
         )
         if not ok or not text.strip():
             return
         parsed = _parse_entity(text)
+        if text.strip().lower().startswith("xyz "):
+            import numpy as np
+
+            from ..accessibility import nearest_to_point
+
+            try:
+                target = [float(v) for v in text.replace(",", " ").split()[1:]]
+            except ValueError:
+                target = []
+            if len(target) != 3 or not np.isfinite(target).all():
+                QMessageBox.warning(
+                    self, "Find node", "Enter three finite coordinates after xyz."
+                )
+                return
+            points = np.asarray(doc.mesh.points)
+            if doc.view.warp_field:
+                points = rd.warped_points(
+                    doc.mesh, doc.view.warp_field, doc.view.warp_scale
+                )
+            valid = np.flatnonzero(np.isfinite(points).all(axis=1))
+            if not len(valid):
+                QMessageBox.warning(
+                    self, "Find node", "No nodes with finite coordinates."
+                )
+                return
+            index = valid[nearest_to_point(points[valid], target[: points.shape[1]])]
+            parsed = ("node", int(rd.entity_ids(doc.mesh, "node")[index]))
         if parsed is None:
             QMessageBox.warning(self, "Find by ID", "Type e.g. node 412 or cell 17.")
             return
-        self.run_command(call_text("session", "find", *parsed))
+
+        def use_node():
+            found = self.session.last_result
+            if self.session.document() is not doc or parsed[0] != "node":
+                return
+            if self.commands["pick_probe"].isChecked():
+                self._probe_node(doc, found["index"], found["id"])
+            elif self.measurement_dock.pick_kind:
+                self.measurement_dock.capture_node(doc, found["index"], found["id"])
+
+        self.run_command(call_text("session", "find", *parsed), then=use_node)
 
     def _history_here(self) -> None:
         """Plot the coloured field over every step at the node or cell last
@@ -2398,6 +2539,7 @@ class MainWindow(QMainWindow):
         if result["cell_type"]:
             head += f" ({result['cell_type']}, nodes {result['nodes']})"
         self.readout.setText(f"{head} at ({x:.4g}, {y:.4g}, {z:.4g})  •  {values}")
+        self.readout.setAccessibleDescription(self.readout.text())
         self.readout.show()
 
     def _component_chosen(self, index: int) -> None:
@@ -2590,12 +2732,22 @@ class MainWindow(QMainWindow):
             ]:
                 self.doc_list.clear()
                 self.doc_list.addItems(names)
+            mesh_icon = self.view_bar.document.icon()
             for i, layer in enumerate(self.session.documents.values()):
                 item = self.doc_list.item(i)
+                item.setIcon(mesh_icon)
                 item.setCheckState(Qt.Checked if layer.view.visible else Qt.Unchecked)
                 item.setToolTip(layer.source or layer.name)
 
             doc = self.session.document()
+            self.empty_view.setVisible(doc is None)
+            self.viewport_grid.setVisible(doc is not None)
+            self.view_bar.setVisible(
+                doc is not None and self._presentation_saved is None
+            )
+            self.view_bar.refresh(doc)
+            self.field_search.setEnabled(not self.view_bar.isHidden())
+            self.colour_scale.refresh(self.scene, doc)
             self._sync_commands(doc)
             self.model_tree_dock.refresh()
             self.problem_dock.refresh()
@@ -2742,6 +2894,18 @@ class MainWindow(QMainWindow):
         if dialog.exec() and dialog.command:
             self.run_command(dialog.command)
 
+    def toggle_legend_position(self):
+        orientation = (
+            "horizontal" if self.scene.scalar_bar.GetOrientation() else "vertical"
+        )
+        self.presentation_dock.orient_combo.setCurrentText(orientation)
+        self.scene.configure_scalar_bar(orientation=orientation)
+        self._refresh_legend()
+
+    def _refresh_legend(self):
+        self.colour_scale.refresh(self.scene, self.session.document())
+        self._render_canvas()
+
     def _range_dialog(self):
         doc = self.session.document()
         if doc is None or not doc.view.color_by:
@@ -2836,8 +3000,6 @@ class MainWindow(QMainWindow):
     # -- workspace, recent files and closing -------------------------------------
     def _fit_tool_panels(self):
         """Keep long forms reachable on small screens and at large font sizes."""
-        from PySide6.QtWidgets import QScrollArea
-
         for dock in self._dock_widgets().values():
             body = dock.widget()
             if (
@@ -2928,7 +3090,23 @@ class MainWindow(QMainWindow):
         self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
         self.quick_bar = QToolBar("Quick access", self)
         self.quick_bar.setObjectName("quick_access")
-        self.addToolBar(Qt.TopToolBarArea, self.quick_bar)
+        # A second docked toolbar competes with the ribbon for horizontal space.
+        header = QWidget(self.menuBar())
+        header.setObjectName("shortcuts")
+        row = QHBoxLayout(header)
+        row.setContentsMargins(0, 2, 8, 2)
+        row.setSpacing(3)
+        self.quick_bar.setIconSize(QSize(17, 17))
+        self.quick_bar.setMaximumWidth(260)
+        row.addWidget(self.quick_bar)
+        for key in ("undo", "redo", "theme"):
+            button = QToolButton()
+            button.setDefaultAction(self.commands[key])
+            row.addWidget(button)
+        self.menuBar().setCornerWidget(header)
+        self.brand = QLabel("meshio++", self.menuBar())
+        self.brand.setObjectName("brand")
+        self.menuBar().setCornerWidget(self.brand, Qt.TopLeftCorner)
         self._rebuild_quick_access()
 
     def _rebuild_quick_access(self) -> None:
@@ -3084,6 +3262,7 @@ class MainWindow(QMainWindow):
         return {
             "workspace_view": snapshot(self),
             "theme": self.theme,
+            "white_canvas": self.white_canvas.isChecked(),
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
@@ -3097,6 +3276,7 @@ class MainWindow(QMainWindow):
         from .i18n import load_workspace_prefs
 
         prefs = load_workspace_prefs() if prefs is None else prefs
+        self.white_canvas.setChecked(bool(prefs.get("white_canvas", False)))
         if prefs.get("theme") in THEMES:
             self.set_theme(prefs["theme"])
         for key, restore in (

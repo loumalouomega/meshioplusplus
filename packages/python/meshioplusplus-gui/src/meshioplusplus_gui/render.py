@@ -131,7 +131,7 @@ def _points_poly(coords, ids) -> vtkPolyData:
 #: Room the colour bar takes at the side (vertical) or bottom (horizontal) of
 #: a view, in pixels; the scene is framed in the rest.
 _BAR_WIDTH = 90
-_BAR_HEIGHT = 56
+_BAR_HEIGHT = 82
 _BAR_MARGIN = 12
 
 
@@ -365,7 +365,8 @@ class Scene:
         #: Fraction of the view's width (vertical bar) or height (horizontal
         #: bar) the colour bar takes; the scene is framed in the rest.
         self.bar_reserve = 0.0
-        self.renderer.AddObserver("StartEvent", self._layout_scalar_bar)
+        self._fitted_camera = None
+        self.renderer.AddObserver("StartEvent", self._prepare_view)
         self._entries: dict[str, _Entry] = {}
         self._hover_actor = _Entry._highlight_actor()
         self._hover_actor.GetProperty().SetColor(0.2, 0.9, 1.0)
@@ -489,16 +490,35 @@ class Scene:
         ):
             text.SetColor(*ink)
 
-    def _layout_scalar_bar(self, *_args) -> None:
+    def _view_geometry(self):
+        bar = self.scalar_bar
+        return self.renderer.GetSize(), (
+            bar.GetOrientation() if bar.GetVisibility() else None
+        )
+
+    def _prepare_view(self, *_args):
+        # Dock changes can shrink the space beside the legend. Follow a full
+        # fit only until the user moves the camera or recalls a saved view.
+        window = self.renderer.GetRenderWindow()
+        if window is not None and tuple(window.GetTileScale()) != (1, 1):
+            return
+        if (
+            self._fitted_camera is not None
+            and self._fit_geometry != self._view_geometry()
+        ):
+            if self.camera_state() == self._fitted_camera:
+                self.fit_camera()
+                return
+            self._fitted_camera = None
+        self._layout_scalar_bar()
+
+    def _layout_scalar_bar(self) -> None:
         """Keep the colour bar in a strip of fixed pixel size at the edge of the
         view and centre the scene in the rest (camera window centre), so the
         bar never covers the model however narrow the view is."""
         width, height = self.renderer.GetSize()
-        window = self.renderer.GetRenderWindow()
         if width <= 0 or height <= 0:
             return
-        if window is not None and tuple(window.GetTileScale()) != (1, 1):
-            return  # a magnified capture renders tiles of the same view
         bar = self.scalar_bar
         shift = (0.0, 0.0)
         reserve = 0.0
@@ -514,8 +534,8 @@ class Scene:
                 reserve = min(0.45, (_BAR_HEIGHT + _BAR_MARGIN) / height)
                 bar.SetMaximumWidthInPixels(100000)
                 bar.SetMaximumHeightInPixels(_BAR_HEIGHT)
-                bar.SetPosition(0.1, _BAR_MARGIN / 2 / height)
-                bar.SetPosition2(0.8, _BAR_HEIGHT / height)
+                bar.SetPosition(0.18, _BAR_MARGIN / 2 / height)
+                bar.SetPosition2(0.72, _BAR_HEIGHT / height)
                 shift = (0.0, -reserve)
         self.bar_reserve = reserve
         camera = self.renderer.GetActiveCamera()
@@ -529,6 +549,11 @@ class Scene:
         the colour bar."""
         self.renderer.ResetCamera(*bounds)
         self._layout_scalar_bar()
+        self._fit_beside_bar()
+        self._fitted_camera = None if bounds else self.camera_state()
+        self._fit_geometry = self._view_geometry()
+
+    def _fit_beside_bar(self):
         reserve = self.bar_reserve
         width, height = self.renderer.GetSize()
         if reserve <= 0.0 or width <= 0 or height <= 0:
@@ -1068,8 +1093,10 @@ class Scene:
         self.scalar_bar.SetLabelFormat(str(cfg["label_format"]))
         if cfg["orientation"] == "horizontal":
             self.scalar_bar.SetOrientationToHorizontal()
+            self.scalar_bar.SetTextPositionToPrecedeScalarBar()
         else:
             self.scalar_bar.SetOrientationToVertical()
+            self.scalar_bar.SetTextPositionToSucceedScalarBar()
         self.scalar_bar.VisibilityOn()
 
     def pick_elements(
@@ -1121,6 +1148,7 @@ class Scene:
         }
 
     def apply_camera_state(self, state: dict) -> None:
+        self._fitted_camera = None
         cam = self.renderer.GetActiveCamera()
         if "position" in state:
             cam.SetPosition(*state["position"])

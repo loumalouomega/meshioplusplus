@@ -151,6 +151,8 @@ The C API's `capi_require_arg`, `capi_result_*`, `capi_take_mesh_maps`, `capi_gr
 
 ## Python
 
+The desktop colour range and contrast preview share `meshioplusplus_gui.ui.appearance.colour_strip` to sample the rendered lookup table. `PlotDock.plotted_lines` supplies both statistics and the keyboard sample table, excluding cursor artists.
+
 In the desktop package, `meshioplusplus_gui.observations.read_table` shares delimited parsing between the preview and import. `compare_histories` interpolates predictions onto reference times and `export_errors` writes the aligned samples and signed residuals.
 
 The desktop results table and group histories share `meshioplusplus_gui.results_display.sample_summary`. It reduces finite scalar samples, retaining the first responsible ID for tied extrema. The plot statistics helper returns sample indices alongside extremum coordinates so repeated timestamps remain distinguishable.

@@ -1230,9 +1230,9 @@ pip install "meshioplusplus[gui]"                 # or: pip install meshiopluspl
 meshioplusplus-gui part.vtu result.vtu
 ```
 
-<img alt="The desktop GUI: ribbon, Model Tree and Problem docks, and a rainbow-coloured height field on a white viewport" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
+<img alt="The desktop GUI with a displacement field, viewport controls and the Model Tree" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/images/desktop-gui.png" width="85%">
 
-- **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents and show panels from Window. Find commands and keyboard shortcuts under Help.
+- **[Desktop workspace](doc/gui.md#desktop-workspace)**. Start on Home and use CAD, Mesh, Solve, Results, Inspect and Tools for each task. Switch documents, pick entities and change the displayed field above the viewport, even with the ribbon folded. Use [keyboard inspection](doc/gui.md#keyboard-inspection) to find a node by coordinates, inspect plotted samples and locate extrema. Open panels from Window. Find commands and keyboard shortcuts under Help.
 - **[Entity data table](doc/gui.md#entity-data-table)**. Open Inspect → Data to filter node and element fields, locate rows in the viewport, create selection sets and plot histories. Export the filtered table as CSV or install `meshioplusplus-gui[excel]` for XLSX.
 - **[Desktop workflow gallery](doc/gui-gallery.md).** Use the ribbon’s task-specific Panels menu to explore sketch constraints, mesh sizing, boundary layers, case preparation, solver diagnostics and post-processing in the native PySide6 application. Filter ribbon groups and shortcuts by typing a name. Click the circled **i** beside a parameter or press **F1** in its editor for guidance on units, formats and effects.
 - **[Limit events](doc/gui.md#limit-episodes-and-events).** Check a cell selection against thresholds, inspect the governing frame and source, then copy the occurrence into an engineering report.
