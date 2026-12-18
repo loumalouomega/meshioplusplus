@@ -661,6 +661,7 @@ def test_isolation_snapshot_and_restore(qtbot, monkeypatch):
 
 
 def test_isolation_of_interior_cell_and_document_switch():
+    pytest.importorskip("vtkmodules")
     from meshioplusplus_gui.render import Scene
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.vtk_adapter import PARENT_CELL
