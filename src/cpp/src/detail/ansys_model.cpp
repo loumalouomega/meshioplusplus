@@ -35,6 +35,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/ansys_model.hpp"
+#include "ansys_model_flat.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
@@ -107,7 +108,7 @@ struct AmodShape {
 // Slot maps of the degenerate forms, from the ANSYS brick numbering (corners
 // I..P = 0..7; mid-edges Q R S T = 8..11 on IJ JK KL LI, U V W X = 12..15 on MN
 // NO OP PM, Y Z A B = 16..19 on IM JN KO LP) into meshio++'s (VTK) orders.
-AmodShape amod_resolve(AnsysCategory Category, const std::vector<std::int64_t>& rNodes) {
+AmodShape amod_resolve(AnsysCategory Category, std::span<const std::int64_t> rNodes) {
     static constexpr std::array<int, 1> s0{0};
     static constexpr std::array<int, 2> s01{0, 1};
     static constexpr std::array<int, 3> s012{0, 1, 2};
@@ -248,16 +249,39 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     return ansys_build_mesh(rModel, Lenient, Label, rInfo, rNodeIndex, cells);
 }
 
-Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view Label,
-                      AnsysInfo& rInfo, std::unordered_map<std::int64_t, std::int64_t>& rNodeIndex,
-                      std::vector<AnsysCellLocation>& rCells) {
-    rCells.assign(rModel.mElements.size(), AnsysCellLocation{});
+template <class Map>
+void am_fill_node_index(Map& rMap, const std::vector<std::int64_t>& rNodeIds) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::int64_t>>) {
+        rMap = FlatIdMap<std::int64_t>{};
+        rMap.Reserve(rNodeIds.size());
+        for (std::size_t k = 0; k < rNodeIds.size(); ++k)
+            rMap.Push(rNodeIds[k], static_cast<std::int64_t>(k));
+    } else {
+        rMap.clear();
+        rMap.reserve(rNodeIds.size());
+        for (std::size_t k = 0; k < rNodeIds.size(); ++k)
+            rMap.emplace(rNodeIds[k], static_cast<std::int64_t>(k));
+    }
+}
+
+template <class Map>
+const std::int64_t* am_find_node(const Map& rMap, std::int64_t Id) {
+    if constexpr (std::is_same_v<Map, FlatIdMap<std::int64_t>>) {
+        return rMap.Find(Id);
+    } else {
+        const auto it = rMap.find(Id);
+        return it == rMap.end() ? nullptr : &it->second;
+    }
+}
+
+template <class ModelT, class NodeMap, class CellLocT>
+Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view Label,
+                           AnsysInfo& rInfo, NodeMap& rNodeIndex, std::vector<CellLocT>& rCells) {
+    rCells.assign(rModel.mElements.size(), CellLocT{});
     std::vector<double> coords = rModel.mCoords;
     const std::string label(Label);
-    std::unordered_map<std::int64_t, std::int64_t>& node_index = rNodeIndex;
-    node_index.clear();
-    for (std::size_t k = 0; k < rModel.mNodeIds.size(); ++k)
-        node_index.emplace(rModel.mNodeIds[k], static_cast<std::int64_t>(k));
+    NodeMap& node_index = rNodeIndex;
+    am_fill_node_index(node_index, rModel.mNodeIds);
     // Missing midside nodes (node 0) become new points at their edge midpoints.
     std::map<std::pair<std::int64_t, std::int64_t>, std::int64_t> midsides;
     std::size_t n_missing = 0;
@@ -269,7 +293,6 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         std::size_t Rows() const { return mSlot.size(); }
     };
     std::vector<Block> blocks;
-    std::map<std::string, std::size_t> block_of;
     bool has_cell_components = false;
     for (const AnsysComponent& c : rModel.mComponents) {
         if (!c.mNodes) {
@@ -289,7 +312,14 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
     std::vector<std::int64_t> row;
 
     for (std::size_t pos = 0; pos < rModel.mElements.size(); ++pos) {
-        const AnsysElement& e = rModel.mElements[pos];
+        const auto& e = rModel.mElements[pos];
+        std::span<const std::int64_t> e_nodes;
+        if constexpr (std::is_same_v<ModelT, AnsysModelFlat>) {
+            e_nodes = std::span<const std::int64_t>(rModel.mAllElemNodes.data() + e.mNodeOffset,
+                                                    e.mNodeCount);
+        } else {
+            e_nodes = std::span<const std::int64_t>(e.mNodes.data(), e.mNodes.size());
+        }
         const auto rt = rModel.mRoutine.find(e.mSlot);
         if (rt == rModel.mRoutine.end())
             throw ReadError(label + ": element " + std::to_string(e.mId) + " uses element type " +
@@ -304,49 +334,53 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
                     k1 = it->second;
             category = ansys_mesh200_category(k1);
         }
-        AmodShape shape = amod_resolve(category, e.mNodes);
+        AmodShape shape = amod_resolve(category, e_nodes);
+        const std::size_t corners = shape.mType ? amod_num_corners(shape.mType) : 0;
         if (shape.mType) {
             // A corner node 0 (TARGE170's pilot and line shapes ...) has no cell.
-            const std::size_t n_corners = amod_num_corners(shape.mType);
-            for (std::size_t k = 0; k < n_corners && k < shape.mSlots.size(); ++k) {
+            for (std::size_t k = 0; k < corners && k < shape.mSlots.size(); ++k) {
                 const auto slot = static_cast<std::size_t>(shape.mSlots[k]);
-                if (slot >= e.mNodes.size() || e.mNodes[slot] == 0)
+                if (slot >= e_nodes.size() || e_nodes[slot] == 0)
                     shape.mType = nullptr;
             }
         }
         if (!shape.mType) {
             if (!Lenient)
                 throw ReadError(label + ": element " + std::to_string(e.mId) + " (element type " +
-                                std::to_string(routine) + ", " + std::to_string(e.mNodes.size()) +
+                                std::to_string(routine) + ", " + std::to_string(e_nodes.size()) +
                                 " nodes) has no meshio++ cell type; read with lenient to skip it");
             ++skipped[routine];
             continue;
         }
-        const auto [it, fresh] = block_of.emplace(shape.mType, blocks.size());
-        if (fresh)
+        std::size_t block_idx = blocks.size();
+        for (std::size_t bi = 0; bi < blocks.size(); ++bi) {
+            if (blocks[bi].mType == shape.mType) {
+                block_idx = bi;
+                break;
+            }
+        }
+        if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
-        Block& b = blocks[it->second];
-        const std::size_t corners = amod_num_corners(shape.mType);
-        const auto edges = amod_midside_edges(shape.mType);
+        Block& b = blocks[block_idx];
         row.clear();
         for (int slot : shape.mSlots) {
             // A row cut short omits trailing midside nodes: they read as node 0.
             const auto k = static_cast<std::size_t>(slot);
-            const std::int64_t id = k < e.mNodes.size() ? e.mNodes[k] : 0;
+            const std::int64_t id = k < e_nodes.size() ? e_nodes[k] : 0;
             if (id == 0 && row.size() >= corners) {
                 row.push_back(-1);  // resolved below, once the corners are known
                 continue;
             }
-            const auto found = node_index.find(id);
-            if (found == node_index.end())
+            const std::int64_t* found = am_find_node(node_index, id);
+            if (found == nullptr)
                 throw ReadError(label + ": element " + std::to_string(e.mId) +
                                 " names undefined node " + std::to_string(id));
-            row.push_back(found->second);
+            row.push_back(*found);
         }
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)
                 continue;
-            const auto [a, c] = edges[k - corners];
+            const auto [a, c] = amod_midside_edges(shape.mType)[k - corners];
             std::int64_t p = row[static_cast<std::size_t>(a)], q = row[static_cast<std::size_t>(c)];
             const auto key = std::make_pair(std::min(p, q), std::max(p, q));
             auto [mit, added] = midsides.emplace(key, static_cast<std::int64_t>(coords.size() / 3));
@@ -359,10 +393,15 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
             row[k] = mit->second;
         }
         if (has_cell_components)
-            element_loc.push_back({e.mId, it->second, b.Rows()});
-        rCells[pos] = AnsysCellLocation{static_cast<std::int64_t>(it->second),
-                                        static_cast<std::int64_t>(b.Rows()),
-                                        std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
+            element_loc.push_back({e.mId, block_idx, b.Rows()});
+        if constexpr (std::is_same_v<CellLocT, AnsysCellLocationFlat>) {
+            rCells[pos] = AnsysCellLocationFlat{static_cast<std::int64_t>(block_idx),
+                                                static_cast<std::int64_t>(b.Rows()), shape.mSlots};
+        } else {
+            rCells[pos] = AnsysCellLocation{
+                static_cast<std::int64_t>(block_idx), static_cast<std::int64_t>(b.Rows()),
+                std::vector<int>(shape.mSlots.begin(), shape.mSlots.end())};
+        }
         b.mConn.insert(b.mConn.end(), row.begin(), row.end());
         b.mRoutine.push_back(routine);
         b.mSlot.push_back(e.mSlot);
@@ -419,8 +458,8 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
         std::vector<std::int64_t> entries;
         if (c.mNodes) {
             for (std::int64_t id : c.mIds)
-                if (const auto it = node_index.find(id); it != node_index.end())
-                    entries.push_back(it->second);
+                if (const std::int64_t* it = am_find_node(node_index, id); it != nullptr)
+                    entries.push_back(*it);
             rInfo.mPointSets[c.mName] = entries;
         } else {
             std::vector<std::vector<std::int64_t>> per(blocks.size());
@@ -442,6 +481,18 @@ Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view L
                               column(entries)));
     }
     return mesh;
+}
+
+Mesh ansys_build_mesh(const AnsysModel& rModel, bool Lenient, std::string_view Label,
+                      AnsysInfo& rInfo, std::unordered_map<std::int64_t, std::int64_t>& rNodeIndex,
+                      std::vector<AnsysCellLocation>& rCells) {
+    return ansys_build_mesh_impl(rModel, Lenient, Label, rInfo, rNodeIndex, rCells);
+}
+
+Mesh ansys_build_mesh_flat(const AnsysModelFlat& rModel, bool Lenient, std::string_view Label,
+                           AnsysInfo& rInfo, FlatIdMap<std::int64_t>& rNodeIndex,
+                           std::vector<AnsysCellLocationFlat>& rCells) {
+    return ansys_build_mesh_impl(rModel, Lenient, Label, rInfo, rNodeIndex, rCells);
 }
 
 std::vector<int> ansys_cell_layout(std::string_view Type, AnsysCategory Category) {

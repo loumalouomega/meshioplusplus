@@ -1015,13 +1015,36 @@ void read_elements(GmshCursor& rCur, bool is_ascii, std::vector<EBlock>& rBlocks
     if (is_ascii && gmsh22_parallel_elements(rCur, static_cast<std::size_t>(total), rBlocks)) {
         // parsed in parallel
     } else if (is_ascii) {
+        std::vector<std::int64_t> v;
         for (std::int64_t e = 0; e < total; ++e) {
-            std::string line = rCur.read_line();
-            detail::TextStream iss(line);
-            std::vector<std::int64_t> v;
-            long long x;
-            while (iss >> x)
+            const std::string_view line = rCur.Line(true);
+            v.clear();
+            bool ok = true;
+            std::size_t p = 0;
+            while (p < line.size()) {
+                while (p < line.size() &&
+                       (line[p] == ' ' || line[p] == '\t' || line[p] == '\r' || line[p] == '\n'))
+                    ++p;
+                if (p == line.size())
+                    break;
+                const std::size_t s = p;
+                while (p < line.size() && line[p] != ' ' && line[p] != '\t' && line[p] != '\r' &&
+                       line[p] != '\n')
+                    ++p;
+                std::int64_t x = 0;
+                if (!gmsh22_int_token(line.substr(s, p - s), x)) {
+                    ok = false;
+                    break;
+                }
                 v.push_back(x);
+            }
+            if (!ok) {
+                v.clear();
+                detail::TextStream iss{std::string(line)};
+                long long x = 0;
+                while (iss >> x)
+                    v.push_back(x);
+            }
             detail::need_tokens(v, 3, "Gmsh");
             int gtype = static_cast<int>(v[1]);
             auto it = g2m.find(gtype);

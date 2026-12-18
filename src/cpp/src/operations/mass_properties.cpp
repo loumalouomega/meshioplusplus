@@ -44,6 +44,7 @@
 
 // Project includes (private, not installed)
 #include "../detail/cell_region_mask.hpp"
+#include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
@@ -153,8 +154,8 @@ double mp_cell_density(const MpBody& rBody, std::size_t Block, std::size_t Row) 
 bool mp_solid_cell(const MpBody& rBody, std::size_t Block, std::size_t Row, MpContribution& rOut) {
     const Mesh& mesh = *rBody.mpMesh;
     const auto cb = mesh.Cells(Block);
-    detail::CellRings rings;
-    std::vector<Vec3> coords;
+    static thread_local detail::CellRings rings;
+    static thread_local std::vector<Vec3> coords;
     if (!detail::cell_rings(cb, Row, mesh.Points(), mesh.PointDim(), rings, coords))
         return false;
     if (detail::orient_rings(rings, coords.data()) == detail::RingOrientation::Unorientable)
@@ -189,17 +190,23 @@ bool mp_surface_cell(const MpBody& rBody, std::size_t Block, std::size_t Row,
     const auto cb = mesh.Cells(Block);
     const CellType ct = cell_type_from_name(cb.Type());
     const std::size_t corners = static_cast<std::size_t>(detail::cell_corner_count(ct));
-    std::vector<Vec3> c;
-    detail::read_corner_coords(mesh.Points(), mesh.PointDim(), cb.Conn(), Row * cb.NodesPerCell(),
-                               corners, c);
-    for (Vec3& p : c)
-        p = detail::vec3_sub(p, rBody.mOrigin);
     rOut.fill(0.0);
     if (corners < 3)
         return false;
+    std::array<Vec3, 27> c_arr{};
+    static thread_local std::vector<Vec3> c_vec;
+    Vec3* c = corners <= c_arr.size() ? c_arr.data() : (c_vec.resize(corners), c_vec.data());
+    const NDArray& pts = mesh.Points();
+    const std::size_t pd = mesh.PointDim();
+    const NDArray& conn = cb.Conn();
+    const std::size_t row_off = Row * cb.NodesPerCell();
+    for (std::size_t k = 0; k < corners; ++k) {
+        const Vec3 p = detail::read_point(pts, pd, detail::read_int(conn, row_off + k));
+        c[k] = detail::vec3_sub(p, rBody.mOrigin);
+    }
     Vec3 centre{0.0, 0.0, 0.0};  // the corner average, the fan apex of poly_measure
-    for (const Vec3& p : c)
-        centre = detail::vec3_add(centre, p);
+    for (std::size_t k = 0; k < corners; ++k)
+        centre = detail::vec3_add(centre, c[k]);
     centre = detail::vec3_scale(centre, 1.0 / static_cast<double>(corners));
     if (rBody.mShell) {
         const double sigma = mp_cell_density(rBody, Block, Row) * rBody.mThickness;

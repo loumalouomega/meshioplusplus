@@ -26,6 +26,8 @@
  * Format-private (not installed).
  */
 
+#include "../detail/flat_id_map.hpp"
+#include "../detail/nastran_model_flat.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -415,7 +417,7 @@ Op2Grids op2_read_grids(const Op2Stream& rS, const std::vector<Op2Table>& rTable
 bool op2_bgpdt_grids(const Op2Stream& rS, const std::vector<Op2Table>& rTables, Op2Grids& rOut);
 std::vector<detail::NastranCardRows> op2_read_elements(
     const Op2Stream& rS, const std::vector<Op2Table>& rTables,
-    const std::unordered_set<std::int64_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
+    const detail::FlatIdMap<std::size_t>& rGrids, std::vector<std::vector<std::int64_t>>& rComps,
     std::vector<std::vector<double>>& rBar);
 std::map<std::int64_t, std::string> op2_read_properties(const Op2Stream& rS,
                                                         const std::vector<Op2Table>& rTables);

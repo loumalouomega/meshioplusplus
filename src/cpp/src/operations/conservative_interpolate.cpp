@@ -286,12 +286,18 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     // face plane (or every target corner beyond one source face plane) by a
     // wide margin (twice the clip's own on-plane tolerance), that half-space
     // removes the whole polytope, so the overlap is exactly 0.
-    for (const auto& f : detail::kTetOutwardFaces) {
+    detail::Vec3 tgt_nrm[4];
+    double tgt_nrm_len[4];
+    for (std::size_t fi = 0; fi < 4; ++fi) {
+        const auto& f = detail::kTetOutwardFaces[fi];
         const detail::Vec3& q0 = tgt[static_cast<std::size_t>(f[0])];
         const detail::Vec3 nrm =
             detail::vec3_cross(detail::vec3_sub(tgt[static_cast<std::size_t>(f[1])], q0),
                                detail::vec3_sub(tgt[static_cast<std::size_t>(f[2])], q0));
-        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        const double nlen = detail::vec3_norm(nrm);
+        tgt_nrm[fi] = nrm;
+        tgt_nrm_len[fi] = nlen;
+        const double margin = 2e-12 * scale * nlen;
         bool all_out = true;
         for (const detail::Vec3& p : src) {
             if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
@@ -307,10 +313,17 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         const detail::Vec3 nrm =
             detail::vec3_cross(detail::vec3_sub(src[static_cast<std::size_t>(f[1])], q0),
                                detail::vec3_sub(src[static_cast<std::size_t>(f[2])], q0));
-        const double margin = 2e-12 * scale * detail::vec3_norm(nrm);
+        double margin = -1.0;
         bool all_out = true;
         for (const detail::Vec3& p : tgt) {
-            if (detail::vec3_dot(detail::vec3_sub(p, q0), nrm) <= margin) {
+            const double d = detail::vec3_dot(detail::vec3_sub(p, q0), nrm);
+            if (d <= 0.0) {
+                all_out = false;
+                break;
+            }
+            if (margin < 0.0)
+                margin = 2e-12 * scale * detail::vec3_norm(nrm);
+            if (d <= margin) {
                 all_out = false;
                 break;
             }
@@ -335,25 +348,28 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
         tris.push_back({src[static_cast<std::size_t>(f[0])], src[static_cast<std::size_t>(f[1])],
                         src[static_cast<std::size_t>(f[2])]});
 
-    for (const auto& f : detail::kTetOutwardFaces) {
+    for (std::size_t fi = 0; fi < 4; ++fi) {
         if (tris.empty())
             break;
+        const auto& f = detail::kTetOutwardFaces[fi];
         const detail::Vec3& p0 = tgt[static_cast<std::size_t>(f[0])];
-        const detail::Vec3& p1 = tgt[static_cast<std::size_t>(f[1])];
-        const detail::Vec3& p2 = tgt[static_cast<std::size_t>(f[2])];
-        const detail::Vec3 normal =
-            detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0));
+        const detail::Vec3& normal = tgt_nrm[fi];
 
         // Distance-like test value of a point against this plane, and the
         // tolerance under which a point counts as lying ON it.
         auto side = [&](const detail::Vec3& rP) {
             return detail::vec3_dot(detail::vec3_sub(rP, p0), normal);
         };
-        const double eps_side = 1e-12 * scale * detail::vec3_norm(normal);
+        const double eps_side = 1e-12 * scale * tgt_nrm_len[fi];
         bool cuts = false;
         for (const auto& t : tris)
             for (const detail::Vec3& p : t)
-                cuts = cuts || side(p) > eps_side;
+                if (side(p) > eps_side) {
+                    cuts = true;
+                    break;
+                }
+        if (!cuts)
+            continue;  // nothing removed: no hole, and capping would double a face
 
         kept.clear();
         chord.clear();
@@ -366,8 +382,6 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
                 kept.push_back({ring[0], ring[i], ring[i + 1]});
         }
         tris.swap(kept);
-        if (!cuts)
-            continue;  // nothing removed: no hole, and capping would double a face
         // The hole's boundary also runs through every kept vertex that lies ON
         // the plane -- a corner the clip kept rather than interpolated (s == 0
         // is "inside"), which aligned meshes produce all the time. Leaving it
@@ -540,7 +554,7 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
     const detail::BucketTable grid = detail::build_bucket_table(cell, box_lo, box_hi);
 
     // Narrow phase in chunked flat buffers -> parallel-safe with O(chunks) allocations.
-    const std::size_t nchunks = std::min<std::size_t>(ntgt, 64);
+    const std::size_t nchunks = std::min<std::size_t>(ntgt, 8);
     const std::size_t chunk_sz = (ntgt + nchunks - 1) / nchunks;
     std::vector<std::vector<std::pair<std::int64_t, double>>> chunk_entries(nchunks);
     parallel_for(nchunks, [&](std::size_t c) {
@@ -549,8 +563,9 @@ ConsOverlap cons_build_overlap(const Mesh& rSource, const Mesh& rTarget, const M
             return;
         const std::size_t e = std::min(ntgt, b + chunk_sz);
         auto& out_buf = chunk_entries[c];
-        out_buf.reserve((e - b) * 2);
+        out_buf.reserve((e - b) * 8);
         std::vector<std::int64_t> cand;
+        cand.reserve(128);
         for (std::size_t t = b; t < e; ++t) {
             detail::Vec3 t_corners[4] = {};
             for (std::size_t k = 0; k < nv; ++k)

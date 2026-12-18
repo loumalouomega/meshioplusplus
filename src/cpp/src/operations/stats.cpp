@@ -34,6 +34,7 @@
 
 // Project includes
 #include "meshioplusplus/operations/stats.hpp"
+#include "../detail/typed_view.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
@@ -52,18 +53,27 @@ using detail::Vec3;
 // Sum the areas of the triangle/quad facets of a (linearized) surface mesh.
 double stats_surface_area(const Mesh& rSurf) {
     const NDArray& points = rSurf.Points();
+    const detail::DoubleView points_v(points);
     const std::size_t pdim = rSurf.PointDim();
+    const std::size_t kd = pdim < 3 ? pdim : 3;
     double area = 0.0;
+    std::vector<Vec3> ragged_coords;
     for (const auto cb : rSurf.CellRange()) {
         if (cb.IsPolyhedron())
             continue;  // a volume cell, not a facet of one
         if (cb.IsRagged()) {
             for (std::size_t i = 0; i < cb.NumCells(); ++i) {
                 const std::size_t n = cb.RowSize(i);
-                std::vector<Vec3> coords(n);
-                for (std::size_t k = 0; k < n; ++k)
-                    coords[k] = detail::read_point(points, pdim, cb.Row(i)[k]);
-                area += detail::polygon_area(coords.data(), n);
+                const std::int64_t* row = cb.Row(i);
+                ragged_coords.resize(n);
+                for (std::size_t k = 0; k < n; ++k) {
+                    Vec3 p{0.0, 0.0, 0.0};
+                    const std::size_t base = static_cast<std::size_t>(row[k]) * pdim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        p[d] = points_v[base + d];
+                    ragged_coords[k] = p;
+                }
+                area += detail::polygon_area(ragged_coords.data(), n);
             }
             continue;
         }
@@ -72,13 +82,18 @@ double stats_surface_area(const Mesh& rSurf) {
         if (cell_type_dimension(ct) != 2 || (cc != 3 && cc != 4))
             continue;
         const NDArray& conn = cb.Conn();
+        const detail::Int64View conn_v(conn);
         const std::size_t npc = cb.NodesPerCell();
         const std::size_t nc = cb.NumCells();
         std::vector<double> vals(nc);
         parallel_for(nc, [&](std::size_t i) {
-            std::vector<Vec3> coords;
-            detail::read_corner_coords(points, pdim, conn, i * npc, static_cast<std::size_t>(cc),
-                                       coords);
+            std::array<Vec3, 4> coords{};
+            for (int k = 0; k < cc; ++k) {
+                const std::int64_t nid = conn_v[i * npc + static_cast<std::size_t>(k)];
+                const std::size_t base = static_cast<std::size_t>(nid) * pdim;
+                for (std::size_t d = 0; d < kd; ++d)
+                    coords[static_cast<std::size_t>(k)][d] = points_v[base + d];
+            }
             vals[i] = detail::polygon_area(coords.data(), static_cast<std::size_t>(cc));
         });
         for (double v : vals)
@@ -164,8 +179,8 @@ StatsReport compute_stats(const Mesh& rMesh) {
             any_3d = true;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                detail::CellRings rings;
-                std::vector<Vec3> coords;
+                static thread_local detail::CellRings rings;
+                static thread_local std::vector<Vec3> coords;
                 if (!detail::cell_rings(cb, i, points, dim, rings, coords)) {
                     vals[i] = std::nan("");
                     return;
@@ -196,12 +211,21 @@ StatsReport compute_stats(const Mesh& rMesh) {
         if (cb.IsRagged()) {
             // 1-level ragged (jagged polygons): a surface, so it contributes
             // area. Before v9.16.0 such a block contributed nothing at all.
+            const detail::DoubleView points_v(points);
+            const std::size_t kd = dim < 3 ? dim : 3;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
                 const std::size_t inner_n = cb.RowSize(i);
-                std::vector<Vec3> coords(inner_n);
-                for (std::size_t k = 0; k < inner_n; ++k)
-                    coords[k] = detail::read_point(points, dim, cb.Row(i)[k]);
+                const std::int64_t* row = cb.Row(i);
+                static thread_local std::vector<Vec3> coords;
+                coords.resize(inner_n);
+                for (std::size_t k = 0; k < inner_n; ++k) {
+                    Vec3 p{0.0, 0.0, 0.0};
+                    const std::size_t base = static_cast<std::size_t>(row[k]) * dim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        p[d] = points_v[base + d];
+                    coords[k] = p;
+                }
                 vals[i] = detail::polygon_area(coords.data(), inner_n);
             });
             for (double v : vals)
@@ -216,11 +240,18 @@ StatsReport compute_stats(const Mesh& rMesh) {
         const std::size_t npc = cb.NodesPerCell();
 
         if (cdim == 2 && (cc == 3 || cc == 4)) {
+            const detail::DoubleView points_v(points);
+            const detail::Int64View conn_v(conn);
+            const std::size_t kd = dim < 3 ? dim : 3;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                std::vector<Vec3> coords;
-                detail::read_corner_coords(points, dim, conn, i * npc, static_cast<std::size_t>(cc),
-                                           coords);
+                std::array<Vec3, 4> coords{};
+                for (int k = 0; k < cc; ++k) {
+                    const std::int64_t nid = conn_v[i * npc + static_cast<std::size_t>(k)];
+                    const std::size_t base = static_cast<std::size_t>(nid) * dim;
+                    for (std::size_t d = 0; d < kd; ++d)
+                        coords[static_cast<std::size_t>(k)][d] = points_v[base + d];
+                }
                 vals[i] = detail::polygon_area(coords.data(), static_cast<std::size_t>(cc));
             });
             for (double v : vals)
@@ -233,8 +264,8 @@ StatsReport compute_stats(const Mesh& rMesh) {
             any_3d = true;
             std::vector<double> vals(nc);
             parallel_for(nc, [&](std::size_t i) {
-                detail::CellRings rings;
-                std::vector<Vec3> coords;
+                static thread_local detail::CellRings rings;
+                static thread_local std::vector<Vec3> coords;
                 vals[i] = detail::cell_rings(cb, i, points, dim, rings, coords)
                               ? detail::poly_measure(rings, coords.data()).mVolume
                               : std::nan("");

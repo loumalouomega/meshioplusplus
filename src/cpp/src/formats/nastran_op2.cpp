@@ -821,11 +821,10 @@ NDArray op2_int_array(const std::vector<std::int64_t>& rV) {
 
 // GRID ids that are not 1 to n, as `nastran:nid` point data, from the model's GRID index
 // (GRID id -> point index).
-void op2_add_node_ids(Mesh& rMesh,
-                      const std::unordered_map<std::int64_t, std::size_t>& rGridIndex) {
+void op2_add_node_ids(Mesh& rMesh, const detail::FlatIdMap<std::size_t>& rGridIndex) {
     const std::size_t n = rMesh.NumPoints();
     std::vector<std::int64_t> ids(n, 0);
-    for (const auto& [id, index] : rGridIndex)
+    for (const auto& [id, index] : rGridIndex.Entries())
         if (index < n)
             ids[index] = id;
     for (std::size_t i = 0; i < n; ++i)
@@ -870,8 +869,8 @@ struct Op2Model {
     detail::NastranCoordSystems mSystems;
     std::vector<std::int64_t> mCd;       // per point; empty for a deck-built model
     std::vector<std::int64_t> mCordIds;  // the id of every coordinate system card the file holds
-    std::unordered_map<std::int64_t, std::size_t> mGridIndex;
-    std::unordered_map<std::int64_t, std::size_t> mCellIndex;
+    detail::FlatIdMap<std::size_t> mGridIndex;
+    detail::FlatIdMap<std::size_t> mCellIndex;
     std::vector<std::size_t> mOffsets, mSizes;
 };
 
@@ -897,8 +896,10 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
         auto [deck, tried] = op2_sibling_deck(rR.mPath);
         std::vector<std::int64_t> grid_ids, cell_ids;
         m.mMesh = detail::nastran_read_deck(deck, grid_ids, cell_ids);
+        m.mGridIndex.Reserve(grid_ids.size());
         for (std::size_t i = 0; i < grid_ids.size(); ++i)
-            m.mGridIndex.emplace(grid_ids[i], i);
+            m.mGridIndex.Push(grid_ids[i], i);
+        m.mCellIndex.Reserve(cell_ids.size());
         std::vector<NDArray> eids;
         std::size_t base = 0;
         for (const auto cb : m.mMesh.CellRange()) {
@@ -908,7 +909,7 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
             std::vector<std::int64_t> ids(cell_ids.begin() + static_cast<std::ptrdiff_t>(base),
                                           cell_ids.begin() + static_cast<std::ptrdiff_t>(base + n));
             for (std::size_t i = 0; i < n; ++i)
-                m.mCellIndex.emplace(ids[i], base + i);
+                m.mCellIndex.Push(ids[i], base + i);
             eids.push_back(op2_int_array(ids));
             base += n;
         }
@@ -918,11 +919,18 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     }
     // A file can repeat a GRID in a second GEOM1 table (a restart's): kept
     // once when both definitions agree.
-    {
+    bool strictly_increasing = true;
+    for (std::size_t i = 1; i < g.mIds.size(); ++i)
+        if (g.mIds[i] <= g.mIds[i - 1]) {
+            strictly_increasing = false;
+            break;
+        }
+    if (!strictly_increasing) {
         Op2Grids unique;
         unique.mScalarPoints = g.mScalarPoints;
         unique.mCords = g.mCords;
         std::unordered_map<std::int64_t, std::size_t> seen;
+        seen.reserve(g.mIds.size());
         for (std::size_t i = 0; i < g.mIds.size(); ++i) {
             const auto [it, fresh] = seen.emplace(g.mIds[i], i);
             if (!fresh) {
@@ -941,8 +949,9 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
         }
         g = std::move(unique);
     }
+    m.mGridIndex.Reserve(g.mIds.size());
     for (std::size_t i = 0; i < g.mIds.size(); ++i)
-        m.mGridIndex.emplace(g.mIds[i], i);
+        m.mGridIndex.Push(g.mIds[i], i);
     NDArray points(DType::Float64, {g.mIds.size(), 3});
     std::copy(g.mXyz.begin(), g.mXyz.end(), points.As<double>());
     m.mMesh.AssignPoints(std::move(points));
@@ -962,12 +971,11 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     for (const detail::NastranCoordCard& c : g.mCords)
         m.mCordIds.push_back(c.mCid);
     m.mCd = g.mCd;
-    const std::unordered_set<std::int64_t> grids(g.mIds.begin(), g.mIds.end());
     std::vector<std::vector<std::int64_t>> comps;
     std::vector<std::vector<double>> bars;
-    const auto cards = op2_read_elements(rR.mStream, rR.mTables, grids, comps, bars);
+    const auto cards = op2_read_elements(rR.mStream, rR.mTables, m.mGridIndex, comps, bars);
     detail::NastranCellIds ids;
-    const detail::NastranCells cells = detail::nastran_add_cells(
+    detail::NastranCellsFlat cells = detail::nastran_add_cells_flat(
         m.mMesh, cards, m.mGridIndex, g.mScalarPoints, op2_read_properties(rR.mStream, rR.mTables),
         kOp2Who, comps, bars, &ids);
     if (!ids.mCard.empty()) {
@@ -988,9 +996,9 @@ Op2Model op2_build_mesh(const Op2Reader& rR) {
     }
     if (ids.mHasDamper)
         m.mMesh.AddCellData("nastran:b", std::move(ids.mB));
-    m.mCellIndex = cells.mCellIndex;
-    m.mOffsets = cells.mOffsets;
-    m.mSizes = cells.mSizes;
+    m.mCellIndex = std::move(cells.mCellIndex);
+    m.mOffsets = std::move(cells.mOffsets);
+    m.mSizes = std::move(cells.mSizes);
     return m;
 }
 
@@ -1161,10 +1169,10 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                 std::vector<double>& values = it->second.second;
                 for (std::size_t r0 = 0; r0 < nwords / nw; ++r0) {
                     const char* row = raw.data() + r0 * nw * ws;
-                    const auto p = model.mGridIndex.find(w.Int(row) / 10);
-                    if (p == model.mGridIndex.end() || !std::isnan(values[p->second * nc]))
+                    const std::size_t* p = model.mGridIndex.Find(w.Int(row) / 10);
+                    if (p == nullptr || !std::isnan(values[*p * nc]))
                         continue;
-                    double* dst = values.data() + p->second * nc;
+                    double* dst = values.data() + *p * nc;
                     for (std::size_t c = 0; c < nc; ++c) {
                         const double a = w.Float(row + (o.mRe + c) * ws);
                         if (o.mPart == 0) {
@@ -1179,8 +1187,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                     // table is BOUG*; random ones (spectral densities, RMS ...)
                     // are not vectors and stay there.
                     if (nc == 3 && !b.mBasic && !model.mCd.empty() && b.mSuffix.empty())
-                        detail::nastran_rotate_to_basic(model.mSystems, model.mCd[p->second],
-                                                        basic + 3 * p->second, dst, 1);
+                        detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p],
+                                                        basic + 3 * *p, dst, 1);
                 }
             }
         } else if (b.mGridForce) {
@@ -1193,27 +1201,27 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
             static const char* members[6] = {"F1", "F2", "F3", "M1", "M2", "M3"};
             for (std::size_t r0 = 0; r0 < nwords / 10; ++r0) {
                 const char* row = raw.data() + r0 * 10 * ws;
-                const auto p = model.mGridIndex.find(w.Int(row) / 10);
-                if (p == model.mGridIndex.end())
+                const std::size_t* p = model.mGridIndex.Find(w.Int(row) / 10);
+                if (p == nullptr)
                     continue;
                 double v[6];
                 for (std::size_t c = 0; c < 6; ++c)
                     v[c] = w.Float(row + (4 + c) * ws);
                 if (!model.mCd.empty())
-                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[p->second],
-                                                    basic + 3 * p->second, v, 2);
+                    detail::nastran_rotate_to_basic(model.mSystems, model.mCd[*p], basic + 3 * *p,
+                                                    v, 2);
                 const std::int64_t eid = w.Int(row + ws);
                 if (eid > 0) {
-                    const auto c = model.mCellIndex.find(eid);
-                    if (c == model.mCellIndex.end())
+                    const std::size_t* c = model.mCellIndex.Find(eid);
+                    if (c == nullptr)
                         continue;
-                    const std::size_t pos = node_position(c->second, p->second);
+                    const std::size_t pos = node_position(*c, *p);
                     if (pos == kOp2Npos)
                         continue;
                     for (std::size_t k = 0; k < 6; ++k) {
                         const std::string name = b.mBase + ":" + members[k];
                         if (rOpts.WantsArray(name))
-                            push(name, c->second, pos, v[k]);
+                            push(name, *c, pos, v[k]);
                     }
                     continue;
                 }
@@ -1233,8 +1241,8 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                                  .emplace(name, std::make_pair(std::size_t{1},
                                                                std::vector<double>(npts, kOp2Nan)))
                                  .first;
-                    if (std::isnan(it->second.second[p->second]))
-                        it->second.second[p->second] = v[k];
+                    if (std::isnan(it->second.second[*p]))
+                        it->second.second[*p] = v[k];
                 }
             }
         } else {
@@ -1258,11 +1266,11 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
             for (std::size_t r0 = 0; r0 < nwords / nw; ++r0) {
                 const char* row = raw.data() + r0 * nw * ws;
                 const std::int64_t eid = w.Int(row) / 10;
-                const auto c = model.mCellIndex.find(eid);
+                const std::size_t* c = model.mCellIndex.Find(eid);
                 const std::size_t station = lay.mKind == Op2Values::Station ? stations[eid]++ : 0;
-                if (c == model.mCellIndex.end())
+                if (c == nullptr)
                     continue;
-                const std::size_t cell = c->second;
+                const std::size_t cell = *c;
                 if (lay.mKind == Op2Values::Ply || lay.mKind == Op2Values::Station) {
                     const bool ply = lay.mKind == Op2Values::Ply;
                     const std::int64_t ply_id = ply ? w.Int(row + ws) : 1;
@@ -1307,10 +1315,10 @@ Mesh read_nastran_op2(const std::string& rPath, const ReadOptions& rOpts) {
                     if (lay.mStations && k > 0 && w.Int(block) == 0 && w.Float(block + ws) == 0.0)
                         continue;
                     if (!lay.mStations) {
-                        const auto g = model.mGridIndex.find(w.Int(block));
-                        if (g == model.mGridIndex.end())
+                        const std::size_t* g = model.mGridIndex.Find(w.Int(block));
+                        if (g == nullptr)
                             continue;
-                        col = node_position(cell, g->second);
+                        col = node_position(cell, *g);
                         if (col == kOp2Npos)
                             continue;
                     }

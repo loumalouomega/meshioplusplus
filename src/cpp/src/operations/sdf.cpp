@@ -42,7 +42,9 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/refine.hpp"
 #include "meshioplusplus/parallel.hpp"
+#include "../detail/surface_distance_chunk.hpp"
 #include "../detail/surface_edge_runs.hpp"
+#include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
@@ -273,12 +275,10 @@ NDArray sample_distance(const Mesh& rSurface, const NDArray& rPoints,
     return out;
 }
 
-SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurface,
-                                          const SurfaceDistanceOptions& rOptions) {
+SurfaceDistanceResult sdfop_distance_inplace(Mesh&& rQueryMesh, const Mesh& rSurface,
+                                             const SurfaceDistanceOptions& rOptions) {
     SurfaceDistanceResult result;
-    result.mMesh = detail::clone_mesh(rQuery, [](DataLocation, const std::string&, std::string&) {
-        return true;  // geometry and every existing array pass through unchanged
-    });
+    result.mMesh = std::move(rQueryMesh);
 
     const detail::TriangleSoup soup =
         detail::build_triangle_soup(rSurface, rOptions.mSurfaceRegion);
@@ -287,35 +287,102 @@ SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurfa
         detail::soup_quality(soup, detail::build_surface_edges_from_runs(soup, edge_runs));
     sdfop_report_quality(result.mQuality, rOptions.mWatertightCheck);
 
-    const std::vector<detail::Vec3> queries = sdfop_query_points(rQuery, rOptions.mLocation);
     detail::DistanceQuery query = detail::build_distance_query_from_runs(soup, rOptions, edge_runs);
-    const std::vector<detail::DistanceHit> hits = detail::query_distances(query, queries, rOptions);
-    const std::size_t n = hits.size();
+
+    const std::size_t n = [&]() -> std::size_t {
+        if (rOptions.mLocation == SdfLocation::Corner)
+            return result.mMesh.NumPoints();
+        std::size_t total = 0;
+        for (const auto cb : result.mMesh.CellRange())
+            total += cb.NumCells();
+        return total;
+    }();
+
+    if (rOptions.mSign == SdfSign::WindingNumber && rOptions.mMaxWindingWork > 0.0) {
+        const double work = static_cast<double>(n) * static_cast<double>(soup.NumTriangles());
+        if (work > rOptions.mMaxWindingWork)
+            throw std::invalid_argument(
+                "meshio++: surface_distance: sign='winding-number' is O(triangles) per query and " +
+                std::to_string(n) + " queries x " + std::to_string(soup.NumTriangles()) +
+                " triangles exceeds max_winding_work (raise it, use a band, or use "
+                "sign='pseudonormal')");
+    }
 
     NDArray dist = NDArray::Uninit(DType::Float64, {n});
     double* pd = dist.As<double>();
-    parallel_for_bw(n, [&](std::size_t p) { pd[p] = hits[p].mSignedDistance; });
 
     const bool banded = rOptions.mBand > 0.0;
     NDArray band;
+    std::int64_t* pb = nullptr;
     if (banded) {
         band = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pb = band.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pb[p] = hits[p].mInBand ? 1 : 0; });
-        for (std::size_t p = 0; p < n; ++p)
-            result.mNumBanded += hits[p].mInBand ? 0 : 1;
+        pb = band.As<std::int64_t>();
     }
     NDArray inside;
+    std::int64_t* pi = nullptr;
     if (rOptions.mRecordInside) {
         inside = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pi = inside.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pi[p] = hits[p].mSignedDistance < 0.0 ? 1 : 0; });
+        pi = inside.As<std::int64_t>();
     }
     NDArray closest;
+    std::int64_t* pc = nullptr;
     if (rOptions.mRecordClosestCell) {
         closest = NDArray::Uninit(DType::Int64, {n});
-        std::int64_t* pc = closest.As<std::int64_t>();
-        parallel_for_bw(n, [&](std::size_t p) { pc[p] = hits[p].mSourceCell; });
+        pc = closest.As<std::int64_t>();
+    }
+
+    constexpr std::size_t chunk_size = 4096;
+    if (rOptions.mLocation == SdfLocation::Corner) {
+        const NDArray& points = result.mMesh.Points();
+        const detail::DoubleView points_v(points);
+        const std::size_t dim = result.mMesh.PointDim();
+        const std::size_t kd = dim < 3 ? dim : 3;
+        std::vector<detail::Vec3> q_chunk(std::min(n, chunk_size));
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
+            for (std::size_t p = 0; p < len; ++p) {
+                detail::Vec3 pt{0.0, 0.0, 0.0};
+                const std::size_t off = (base + p) * dim;
+                for (std::size_t d = 0; d < kd; ++d)
+                    pt[d] = points_v[off + d];
+                q_chunk[p] = pt;
+            }
+            detail::query_distances_range(query, q_chunk.data(), len, rOptions, h_chunk.data());
+            for (std::size_t p = 0; p < len; ++p) {
+                const detail::DistanceHit& h = h_chunk[p];
+                pd[base + p] = h.mSignedDistance;
+                if (pb) {
+                    pb[base + p] = h.mInBand ? 1 : 0;
+                    result.mNumBanded += h.mInBand ? 0 : 1;
+                }
+                if (pi)
+                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
+                if (pc)
+                    pc[base + p] = h.mSourceCell;
+            }
+        }
+    } else {
+        const std::vector<detail::Vec3> queries =
+            sdfop_query_points(result.mMesh, rOptions.mLocation);
+        std::vector<detail::DistanceHit> h_chunk(std::min(n, chunk_size));
+        for (std::size_t base = 0; base < n; base += chunk_size) {
+            const std::size_t len = std::min(chunk_size, n - base);
+            detail::query_distances_range(query, queries.data() + base, len, rOptions,
+                                          h_chunk.data());
+            for (std::size_t p = 0; p < len; ++p) {
+                const detail::DistanceHit& h = h_chunk[p];
+                pd[base + p] = h.mSignedDistance;
+                if (pb) {
+                    pb[base + p] = h.mInBand ? 1 : 0;
+                    result.mNumBanded += h.mInBand ? 0 : 1;
+                }
+                if (pi)
+                    pi[base + p] = h.mSignedDistance < 0.0 ? 1 : 0;
+                if (pc)
+                    pc[base + p] = h.mSourceCell;
+            }
+        }
     }
 
     if (rOptions.mLocation == SdfLocation::Corner) {
@@ -353,6 +420,14 @@ SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurfa
     if (rOptions.mRecordClosestCell)
         result.mMesh.AddCellData(kSdfClosestCellName, split(closest));
     return result;
+}
+
+SurfaceDistanceResult distance_to_surface(const Mesh& rQuery, const Mesh& rSurface,
+                                          const SurfaceDistanceOptions& rOptions) {
+    Mesh cloned = detail::clone_mesh(rQuery, [](DataLocation, const std::string&, std::string&) {
+        return true;  // geometry and every existing array pass through unchanged
+    });
+    return sdfop_distance_inplace(std::move(cloned), rSurface, rOptions);
 }
 
 SdfResult compute_sdf(const Mesh& rSurface, const SdfOptions& rOptions) {
@@ -460,7 +535,8 @@ SdfResult compute_sdf(const Mesh& rSurface, const SdfOptions& rOptions) {
     // The field is computed ONCE, on the final mesh. Attaching it earlier and
     // letting `refine` carry it would replace every value on a refined cell with
     // an interpolation of its parent's -- smooth, plausible, and wrong.
-    SurfaceDistanceResult filled = distance_to_surface(mesh, rSurface, rOptions.mDistance);
+    SurfaceDistanceResult filled =
+        sdfop_distance_inplace(std::move(mesh), rSurface, rOptions.mDistance);
     result.mMesh = std::move(filled.mMesh);
     result.mQuality = filled.mQuality;
     result.mNumBanded = filled.mNumBanded;

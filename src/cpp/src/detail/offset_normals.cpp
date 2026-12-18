@@ -45,20 +45,25 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     // corner angle there.
     const double sign = Sign;
     std::vector<Vec3> fn(nf);
-    std::vector<std::vector<std::pair<std::size_t, double>>> around(np);
-    std::vector<std::vector<std::int64_t>> nbrs(np);
-    {
-        // One exact reservation per point instead of push_back growth.
-        std::vector<std::uint32_t> corner_count(np, 0);
-        for (std::size_t f = 0; f < nf; ++f)
-            for (int i = 0; i < corners(f); ++i)
-                ++corner_count[static_cast<std::size_t>(faces[f][static_cast<std::size_t>(i)])];
-        for (std::size_t p = 0; p < np; ++p)
-            if (corner_count[p] != 0) {
-                around[p].reserve(corner_count[p]);
-                nbrs[p].reserve(2 * static_cast<std::size_t>(corner_count[p]));
-            }
+    std::vector<std::size_t> around_start(np + 1, 0);
+    std::vector<std::size_t> nbr_raw_start(np + 1, 0);
+    for (std::size_t f = 0; f < nf; ++f) {
+        const int k = corners(f);
+        for (int i = 0; i < k; ++i) {
+            const std::size_t p = static_cast<std::size_t>(faces[f][static_cast<std::size_t>(i)]);
+            ++around_start[p + 1];
+            nbr_raw_start[p + 1] += 2;
+        }
     }
+    for (std::size_t p = 0; p < np; ++p) {
+        around_start[p + 1] += around_start[p];
+        nbr_raw_start[p + 1] += nbr_raw_start[p];
+    }
+    std::vector<std::pair<std::size_t, double>> around(around_start[np]);
+    std::vector<std::int64_t> nbrs_raw(nbr_raw_start[np]);
+    std::vector<std::size_t> around_fill(around_start.begin(), around_start.end() - 1);
+    std::vector<std::size_t> nbr_fill(nbr_raw_start.begin(), nbr_raw_start.end() - 1);
+
     for (std::size_t f = 0; f < nf; ++f) {
         const int k = corners(f);
         Vec3 n{0.0, 0.0, 0.0};
@@ -77,14 +82,22 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
             const Vec3 u = detail::MathUtils::UnitByDivision(detail::vec3_sub(point(q), point(p)));
             const Vec3 v = detail::MathUtils::UnitByDivision(detail::vec3_sub(point(r), point(p)));
             const double angle = std::acos(std::clamp(detail::vec3_dot(u, v), -1.0, 1.0));
-            around[static_cast<std::size_t>(p)].push_back({f, angle});
-            nbrs[static_cast<std::size_t>(p)].push_back(q);
-            nbrs[static_cast<std::size_t>(p)].push_back(r);
+            const std::size_t pu = static_cast<std::size_t>(p);
+            around[around_fill[pu]++] = {f, angle};
+            nbrs_raw[nbr_fill[pu]++] = q;
+            nbrs_raw[nbr_fill[pu]++] = r;
         }
     }
-    for (auto& r_n : nbrs) {
-        std::sort(r_n.begin(), r_n.end());
-        r_n.erase(std::unique(r_n.begin(), r_n.end()), r_n.end());
+    std::vector<std::size_t> nbr_start(np + 1, 0);
+    std::vector<std::int64_t> nbrs;
+    nbrs.reserve(nbrs_raw.size());
+    for (std::size_t p = 0; p < np; ++p) {
+        const auto b = nbrs_raw.begin() + static_cast<std::ptrdiff_t>(nbr_raw_start[p]);
+        const auto e = nbrs_raw.begin() + static_cast<std::ptrdiff_t>(nbr_raw_start[p + 1]);
+        std::sort(b, e);
+        const auto u = std::unique(b, e);
+        nbrs.insert(nbrs.end(), b, u);
+        nbr_start[p + 1] = nbrs.size();
     }
     // Each point's most normal normal (Aubry and Löhner 2009): from the
     // angle-weighted mean, steps toward the face that sees it least.
@@ -94,18 +107,21 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     parallel_for(
         np,
         [&](std::size_t P) {
-            const auto& r_a = around[P];
-            if (r_a.empty())
+            const std::size_t ab = around_start[P];
+            const std::size_t ae = around_start[P + 1];
+            if (ab == ae)
                 return;
             used[P] = 1;
             Vec3 m{0.0, 0.0, 0.0};
-            for (const auto& [f, w] : r_a)
+            for (std::size_t idx = ab; idx < ae; ++idx) {
+                const auto& [f, w] = around[idx];
                 m = {m[0] + w * fn[f][0], m[1] + w * fn[f][1], m[2] + w * fn[f][2]};
+            }
             Vec3 n = detail::MathUtils::UnitByDivision(m);
             const auto least = [&](const Vec3& rN, std::size_t& rWho) {
                 double lo = std::numeric_limits<double>::infinity();
-                for (const auto& [f, w] : r_a) {
-                    (void)w;
+                for (std::size_t idx = ab; idx < ae; ++idx) {
+                    const std::size_t f = around[idx].first;
                     const double d = detail::vec3_dot(rN, fn[f]);
                     if (d < lo) {
                         lo = d;
@@ -117,7 +133,7 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
             std::size_t who = 0;
             Vec3 best = n;
             double best_lo = least(n, who);
-            for (int it = 0; it < 100 && r_a.size() > 1; ++it) {
+            for (int it = 0; it < 100 && (ae - ab) > 1; ++it) {
                 const double eta = 1.0 / double(it + 2);
                 n = detail::MathUtils::UnitByDivision(
                     {n[0] + eta * fn[who][0], n[1] + eta * fn[who][1], n[2] + eta * fn[who][2]});
@@ -142,8 +158,8 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
     // does not depend on the order).
     const auto least_cos = [&](std::size_t P, const Vec3& rN) {
         double lo = std::numeric_limits<double>::infinity();
-        for (const auto& [f, w] : around[P]) {
-            (void)w;
+        for (std::size_t idx = around_start[P]; idx < around_start[P + 1]; ++idx) {
+            const std::size_t f = around[idx].first;
             lo = std::min(lo, detail::vec3_dot(rN, fn[f]));
         }
         return lo;
@@ -153,12 +169,15 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
         parallel_for(
             np,
             [&](std::size_t P) {
-                if (!(stretch[P] > 0.0) || nbrs[P].empty())
+                const std::size_t nb = nbr_start[P];
+                const std::size_t ne = nbr_start[P + 1];
+                if (!(stretch[P] > 0.0) || nb == ne)
                     return;
                 Vec3 m = dir[P];
-                for (const std::int64_t q : nbrs[P]) {
-                    const auto& r_q = dir[static_cast<std::size_t>(q)];
-                    if (stretch[static_cast<std::size_t>(q)] > 0.0)
+                for (std::size_t idx = nb; idx < ne; ++idx) {
+                    const std::size_t q = static_cast<std::size_t>(nbrs[idx]);
+                    const auto& r_q = dir[q];
+                    if (stretch[q] > 0.0)
                         m = {m[0] + r_q[0], m[1] + r_q[1], m[2] + r_q[2]};
                 }
                 const Vec3 n = detail::MathUtils::UnitByDivision(m);
@@ -175,7 +194,7 @@ OffsetNormals offset_normals(const std::vector<double>& rX,
                 stretch[p] = 1.0 / std::max(least_cos(p, dir[p]), 1.0 / kOffsetMaxStretch);
     OffsetNormals out;
     out.mFaceNormals = std::move(fn);
-    out.mAround = std::move(around);
+    out.mNeighbourStart = std::move(nbr_start);
     out.mNeighbours = std::move(nbrs);
     out.mDirections = std::move(dir);
     out.mStretch = std::move(stretch);

@@ -209,12 +209,31 @@ BlockDiff diff_compare_block(const Mesh::CellView& rA, const Mesh::CellView& rB,
         conn_b.emplace(rB.Conn());
     const std::int64_t* pconn_a = conn_a ? conn_a->Data() : nullptr;
     const std::int64_t* pconn_b = conn_b ? conn_b->Data() : nullptr;
-    parallel_for(nc, [&](std::size_t c) {
-        std::vector<std::int64_t> na, nb;
-        diff_cell_nodes(rA, pconn_a, c, nullptr, 0, na);
-        diff_cell_nodes(rB, pconn_b, c, pNodeMap, nNodeMap, nb);
-        mism[c] = (na != nb) ? 1 : 0;
-    });
+    const std::size_t npc_a = pconn_a ? rA.NodesPerCell() : 0;
+    const std::size_t npc_b = pconn_b ? rB.NodesPerCell() : 0;
+    if (pconn_a && pconn_b && npc_a == npc_b) {
+        parallel_for(nc, [&](std::size_t c) {
+            const std::size_t off = c * npc_a;
+            bool diff = false;
+            for (std::size_t k = 0; k < npc_a; ++k) {
+                std::int64_t id_b = pconn_b[off + k];
+                if (pNodeMap && id_b >= 0 && static_cast<std::size_t>(id_b) < nNodeMap)
+                    id_b = pNodeMap[static_cast<std::size_t>(id_b)];
+                if (pconn_a[off + k] != id_b) {
+                    diff = true;
+                    break;
+                }
+            }
+            mism[c] = diff ? 1 : 0;
+        });
+    } else {
+        parallel_for(nc, [&](std::size_t c) {
+            static thread_local std::vector<std::int64_t> na, nb;
+            diff_cell_nodes(rA, pconn_a, c, nullptr, 0, na);
+            diff_cell_nodes(rB, pconn_b, c, pNodeMap, nNodeMap, nb);
+            mism[c] = (na != nb) ? 1 : 0;
+        });
+    }
 
     for (std::size_t c = 0; c < nc; ++c) {
         if (mism[c]) {

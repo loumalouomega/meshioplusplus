@@ -170,7 +170,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
                 continue;
             }
 
-            if (ragged_polygon || type_name.rfind("polygon", 0) == 0) {
+            if (ragged_polygon || type_name.starts_with("polygon")) {
                 const std::size_t n = ragged_polygon ? cb.RowSize(row) : cb.NodesPerCell();
                 const std::int64_t* p_nodes = nullptr;
                 if (ragged_polygon) {
@@ -1466,6 +1466,51 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
     std::vector<std::int64_t> keys;
     SplitFacetTable table;
     const auto bases = detail::block_bases(rMesh);
+    {
+        std::size_t est_records = 0;
+        std::size_t est_nodes = 0;
+        for (const auto cb : rMesh.CellRange()) {
+            const std::size_t nc = cb.NumCells();
+            if (cb.IsPolyhedron()) {
+                for (std::size_t r = 0; r < nc; ++r) {
+                    const std::size_t nf = cb.NumFaces(r);
+                    est_records += nf;
+                    for (std::size_t f = 0; f < nf; ++f)
+                        est_nodes += cb.Face(r, f).second;
+                }
+            } else if (cb.IsRagged()) {
+                for (std::size_t r = 0; r < nc; ++r) {
+                    const std::size_t rs = cb.RowSize(r);
+                    est_records += rs;
+                    est_nodes += rs * 2;
+                }
+            } else {
+                const std::string_view type_name = cb.Type();
+                if (type_name.starts_with("polygon")) {
+                    const std::size_t n = cb.NodesPerCell();
+                    est_records += nc * n;
+                    est_nodes += nc * n * 2;
+                } else {
+                    const CellType ct = cell_type_from_name(std::string(type_name));
+                    const int dim = cell_type_dimension(ct);
+                    if (dim == 3) {
+                        const auto& faces = detail::cell_faces(ct);
+                        est_records += nc * faces.size();
+                        for (const auto& f : faces)
+                            est_nodes += nc * f.mNumNodes;
+                    } else if (dim == 2) {
+                        const auto& edges = detail::cell_edges(ct);
+                        est_records += nc * edges.size();
+                        for (const auto& e : edges)
+                            est_nodes += nc * e.mNumNodes;
+                    }
+                }
+            }
+        }
+        records.reserve(est_records);
+        keys.reserve(est_nodes);
+        table.mFull.reserve(est_nodes);
+    }
     std::vector<std::int64_t> full_nodes;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
@@ -1476,7 +1521,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
             continue;
         for (std::size_t row = 0; row < cb.NumCells(); ++row) {
             const std::int64_t cell = bases[b] + static_cast<std::int64_t>(row);
-            if (!cb.IsRagged() && type_name.rfind("polygon", 0) == 0) {
+            if (!cb.IsRagged() && type_name.starts_with("polygon")) {
                 const std::size_t n = cb.NodesPerCell();
                 for (std::size_t edge = 0; edge < n; ++edge) {
                     const std::int64_t a = detail::read_int(cb.Conn(), row * n + edge);
@@ -1545,6 +1590,10 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
         return std::tie(r_a.mOwner.mCell, r_a.mOwner.mFacet) <
                std::tie(r_b.mOwner.mCell, r_b.mOwner.mFacet);
     });
+    table.mKeyAt.reserve(records.size() + 1);
+    table.mOwnerAt.reserve(records.size() + 1);
+    table.mOwners.reserve(records.size());
+    table.mKeys.reserve(keys.size());
     table.mKeyAt.assign(1, 0);
     table.mOwnerAt.assign(1, 0);
     const Record* previous = nullptr;
@@ -1624,6 +1673,8 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::vector<std::pair<std::int64_t, std::int64_t>> selected_entries;
     std::vector<std::uint8_t> cut_group(facets.NumGroups(), 0);
     std::vector<std::uint8_t> is_seed(num_cells, 0);
+    std::vector<std::int64_t> full_nodes;
+    std::vector<std::int64_t> key;
     for (std::size_t i = 0; i < side_region.mEntries.Shape()[0]; ++i) {
         const std::int64_t cell = detail::read_int(side_region.mEntries, 2 * i);
         const std::int64_t facet = detail::read_int(side_region.mEntries, 2 * i + 1);
@@ -1631,13 +1682,11 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid cell id");
         CellType facet_type = CellType::Custom;
-        std::vector<std::int64_t> full_nodes;
         if (!detail::facet_nodes(rMesh, cell, facet, facet_type, full_nodes))
             throw std::invalid_argument(
                 "meshio++: split_interface: Side region has an invalid local facet id");
         const std::size_t corners = if_facet_corner_count(facet_type, full_nodes.size());
-        std::vector<std::int64_t> key(full_nodes.begin(),
-                                      full_nodes.begin() + static_cast<std::int64_t>(corners));
+        key.assign(full_nodes.begin(), full_nodes.begin() + static_cast<std::int64_t>(corners));
         std::sort(key.begin(), key.end());
         const std::size_t group = facets.Find(key);
         if (group == facets.NumGroups())
@@ -1744,14 +1793,15 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     std::vector<std::uint8_t> has_duplicate(num_points, 0);
     std::vector<std::pair<std::int64_t, std::size_t>> duplicate_sources;
     {
-        std::vector<std::size_t> component_of_root, seeds;
+        std::vector<std::size_t> component_of_root, seeds, comp;
+        std::vector<std::int64_t> new_id;
         for (std::size_t point = 0; point < num_points; ++point) {
             const std::size_t begin = inc_start[point], end = inc_start[point + 1];
             if (begin == end)
                 continue;
             component_of_root.assign(end - begin, end - begin);  // by root offset
             seeds.clear();
-            std::vector<std::size_t> comp(end - begin);
+            comp.resize(end - begin);
             std::size_t ncomp = 0;
             for (std::size_t pos = begin; pos < end; ++pos) {
                 const std::size_t root = find_root(pos) - begin;
@@ -1769,7 +1819,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                     best_seed_count = seeds[ci];
                     keeper = ci;
                 }
-            std::vector<std::int64_t> new_id(ncomp, static_cast<std::int64_t>(point));
+            new_id.assign(ncomp, static_cast<std::int64_t>(point));
             for (std::size_t ci = 0; ci < ncomp; ++ci)
                 if (ci != keeper) {
                     new_id[ci] = static_cast<std::int64_t>(num_points + duplicate_sources.size());
@@ -1794,14 +1844,13 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         std::set<
             std::pair<std::pair<std::int64_t, std::int64_t>, std::pair<std::int64_t, std::int64_t>>>
             cohesive_interfaces;
+        std::vector<std::int64_t> selected_nodes;
         for (const auto& [cell, local_facet] : selected_entries) {
             CellType selected_type = CellType::Custom;
-            std::vector<std::int64_t> selected_nodes;
             detail::facet_nodes(rMesh, cell, local_facet, selected_type, selected_nodes);
-            std::vector<std::int64_t> key(
-                selected_nodes.begin(),
-                selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
-                                             selected_type, selected_nodes.size())));
+            key.assign(selected_nodes.begin(),
+                       selected_nodes.begin() + static_cast<std::int64_t>(if_facet_corner_count(
+                                                    selected_type, selected_nodes.size())));
             std::sort(key.begin(), key.end());
             const std::size_t group = facets.Find(key);
             for (std::size_t oi = facets.mOwnerAt[group]; oi < facets.mOwnerAt[group + 1]; ++oi) {

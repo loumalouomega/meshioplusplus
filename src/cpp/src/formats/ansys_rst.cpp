@@ -53,6 +53,7 @@
 #include "meshioplusplus/operations/sequence.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/integration_points.hpp"
+#include "../detail/ansys_model_flat.hpp"
 #include "meshioplusplus/detail/file_source.hpp"
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -367,7 +368,7 @@ struct RstLayout {
 struct RstPart {
     RstFile mFile;
     RstResults mResults;
-    detail::AnsysModel mModel;
+    detail::AnsysModelFlat mModel;
     std::vector<double> mAngles;  // THXY, THYZ, THZX per node, in degrees
     std::map<int, RstLayout> mLayout;
     std::uint64_t mPtrCsy = 0;
@@ -457,6 +458,10 @@ void RstPart::ReadModel() {
     if (nelm > 0) {
         // The element index holds 64-bit offsets from ptrEID in 32-bit words.
         const RstRecord index = file.Record(ptr_eid);
+        const auto reserve_e =
+            static_cast<std::size_t>(std::min<std::int64_t>(nelm, std::int64_t{1} << 28));
+        mModel.mElements.reserve(reserve_e);
+        mModel.mAllElemNodes.reserve(reserve_e * 8);
         RstRecord rec;  // reused across elements
         for (std::int64_t e = 0; e < nelm; ++e) {
             const auto k = static_cast<std::size_t>(e);
@@ -467,7 +472,7 @@ void RstPart::ReadModel() {
             file.Record(at, rec);
             if (rec.mValues.size() < 10)
                 rst_fail("the element record at word " + std::to_string(at) + " is truncated");
-            detail::AnsysElement el;
+            detail::AnsysElementFlat el;
             el.mMat = rec.Int(0);
             el.mSlot = static_cast<int>(rec.Int(1));
             el.mReal = rec.Int(2);
@@ -476,9 +481,11 @@ void RstPart::ReadModel() {
             std::size_t n = rec.mValues.size() - 10;
             if (const auto it = nodelm.find(el.mSlot); it != nodelm.end() && it->second > 0)
                 n = std::min(n, static_cast<std::size_t>(it->second));
+            el.mNodeOffset = mModel.mAllElemNodes.size();
+            el.mNodeCount = n;
             for (std::size_t j = 0; j < n; ++j)
-                el.mNodes.push_back(rec.Int(10 + j));
-            mModel.mElements.push_back(std::move(el));
+                mModel.mAllElemNodes.push_back(rec.Int(10 + j));
+            mModel.mElements.push_back(el);
         }
     }
 
@@ -758,12 +765,12 @@ std::array<double, 9> rst_axis_rotation(const double* pAxis, double Theta) {
 struct RstModel {
     std::vector<std::unique_ptr<RstPart>> mParts;
     std::vector<std::size_t> mOffsets;  // each part's first element in the merged list
-    detail::AnsysModel mModel;
+    detail::AnsysModelFlat mModel;
     std::map<int, RstLayout> mLayout;
     std::vector<double> mAngles;
     Mesh mMesh;
-    std::unordered_map<std::int64_t, std::int64_t> mNodeIndex;
-    std::vector<detail::AnsysCellLocation> mCells;
+    detail::FlatIdMap<std::int64_t> mNodeIndex;
+    std::vector<detail::AnsysCellLocationFlat> mCells;
 };
 
 // The results file, with its partial siblings when it is the main file of a
@@ -804,45 +811,58 @@ std::vector<std::unique_ptr<RstPart>> rst_open(const std::string& rPath,
 RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
     RstModel out;
     out.mParts = std::move(Parts);
-    std::unordered_map<std::int64_t, std::size_t> seen;
-    std::vector<std::pair<std::string, bool>> component_order;
-    std::map<std::pair<std::string, bool>, std::vector<std::int64_t>> components;
-    for (auto& part : out.mParts) {
-        part->ReadModel();
-        const detail::AnsysModel& m = part->mModel;
-        out.mOffsets.push_back(out.mModel.mElements.size());
-        out.mModel.mElements.insert(out.mModel.mElements.end(), m.mElements.begin(),
-                                    m.mElements.end());
-        for (const auto& [slot, routine] : m.mRoutine)
-            out.mModel.mRoutine.emplace(slot, routine);
-        for (const auto& [slot, keys] : m.mKeyopt)
-            out.mModel.mKeyopt.emplace(slot, keys);
-        for (const auto& [slot, layout] : part->mLayout)
-            out.mLayout.emplace(slot, layout);
-        for (std::size_t k = 0; k < m.mNodeIds.size(); ++k) {
-            if (!seen.emplace(m.mNodeIds[k], out.mModel.mNodeIds.size()).second)
-                continue;
-            out.mModel.mNodeIds.push_back(m.mNodeIds[k]);
-            for (std::size_t d = 0; d < 3; ++d) {
-                out.mModel.mCoords.push_back(m.mCoords[k * 3 + d]);
-                out.mAngles.push_back(part->mAngles[k * 3 + d]);
+    if (out.mParts.size() == 1) {
+        RstPart& part = *out.mParts[0];
+        part.ReadModel();
+        out.mOffsets.push_back(0);
+        out.mModel = std::move(part.mModel);
+        out.mLayout = std::move(part.mLayout);
+        out.mAngles = std::move(part.mAngles);
+    } else {
+        std::unordered_map<std::int64_t, std::size_t> seen;
+        std::vector<std::pair<std::string, bool>> component_order;
+        std::map<std::pair<std::string, bool>, std::vector<std::int64_t>> components;
+        for (auto& part : out.mParts) {
+            part->ReadModel();
+            const detail::AnsysModelFlat& m = part->mModel;
+            out.mOffsets.push_back(out.mModel.mElements.size());
+            const std::size_t node_base = out.mModel.mAllElemNodes.size();
+            out.mModel.mAllElemNodes.insert(out.mModel.mAllElemNodes.end(), m.mAllElemNodes.begin(),
+                                            m.mAllElemNodes.end());
+            for (const detail::AnsysElementFlat& src_el : m.mElements) {
+                detail::AnsysElementFlat dst_el = src_el;
+                dst_el.mNodeOffset += node_base;
+                out.mModel.mElements.push_back(dst_el);
+            }
+            for (const auto& [slot, routine] : m.mRoutine)
+                out.mModel.mRoutine.emplace(slot, routine);
+            for (const auto& [slot, keys] : m.mKeyopt)
+                out.mModel.mKeyopt.emplace(slot, keys);
+            for (const auto& [slot, layout] : part->mLayout)
+                out.mLayout.emplace(slot, layout);
+            for (std::size_t k = 0; k < m.mNodeIds.size(); ++k) {
+                if (!seen.emplace(m.mNodeIds[k], out.mModel.mNodeIds.size()).second)
+                    continue;
+                out.mModel.mNodeIds.push_back(m.mNodeIds[k]);
+                for (std::size_t d = 0; d < 3; ++d) {
+                    out.mModel.mCoords.push_back(m.mCoords[k * 3 + d]);
+                    out.mAngles.push_back(part->mAngles[k * 3 + d]);
+                }
+            }
+            for (const detail::AnsysComponent& c : m.mComponents) {
+                const auto key = std::make_pair(c.mName, c.mNodes);
+                auto [it, fresh] = components.emplace(key, std::vector<std::int64_t>{});
+                if (fresh) {
+                    component_order.push_back(key);
+                    it->second = c.mIds;
+                    continue;
+                }
+                std::unordered_set<std::int64_t> known(it->second.begin(), it->second.end());
+                for (std::int64_t id : c.mIds)
+                    if (known.insert(id).second)
+                        it->second.push_back(id);
             }
         }
-        for (const detail::AnsysComponent& c : m.mComponents) {
-            const auto key = std::make_pair(c.mName, c.mNodes);
-            auto [it, fresh] = components.emplace(key, std::vector<std::int64_t>{});
-            if (fresh) {
-                component_order.push_back(key);
-                it->second = c.mIds;
-                continue;
-            }
-            std::unordered_set<std::int64_t> known(it->second.begin(), it->second.end());
-            for (std::int64_t id : c.mIds)
-                if (known.insert(id).second)
-                    it->second.push_back(id);
-        }
-    }
-    if (out.mParts.size() > 1) {
         const RstPart& main = *out.mParts[0];
         const RstRecord gnod = main.mFile.Record(main.mResults.mPtrGnod);
         std::size_t missing = 0;
@@ -853,23 +873,23 @@ RstModel rst_model(std::vector<std::unique_ptr<RstPart>> Parts, bool Lenient) {
             rst_fail("the partial files hold " + std::to_string(seen.size()) + " of the " +
                      std::to_string(seen.size() + missing) +
                      " nodes of the distributed solve; one is missing");
-    }
-    for (const auto& key : component_order) {
-        detail::AnsysComponent c;
-        c.mName = key.first;
-        c.mNodes = key.second;
-        c.mIds = components[key];
-        out.mModel.mComponents.push_back(std::move(c));
+        for (const auto& key : component_order) {
+            detail::AnsysComponent c;
+            c.mName = key.first;
+            c.mNodes = key.second;
+            c.mIds = components[key];
+            out.mModel.mComponents.push_back(std::move(c));
+        }
     }
     AnsysInfo info;
-    out.mMesh = detail::ansys_build_mesh(out.mModel, Lenient, "Ansys .rst", info, out.mNodeIndex,
-                                         out.mCells);
+    out.mMesh = detail::ansys_build_mesh_flat(out.mModel, Lenient, "Ansys .rst", info,
+                                              out.mNodeIndex, out.mCells);
     return out;
 }
 
 std::int64_t rst_point_of(const RstModel& rModel, std::int64_t Number) {
-    const auto it = rModel.mNodeIndex.find(Number);
-    return it == rModel.mNodeIndex.end() ? -1 : it->second;
+    const std::int64_t* it = rModel.mNodeIndex.Find(Number);
+    return it == nullptr ? -1 : *it;
 }
 
 NDArray rst_filled(std::size_t Rows, std::size_t Cols) {
@@ -1172,7 +1192,7 @@ void rst_elements(RstModel& rModel, std::size_t Index, const ReadOptions& rOptio
             const std::size_t pos = rModel.mOffsets[p] + k;
             if (off == 0 || pos >= rModel.mCells.size() || rModel.mCells[pos].mBlock < 0)
                 continue;
-            const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+            const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
             const auto b = static_cast<std::size_t>(loc.mBlock);
             const auto row = static_cast<std::size_t>(loc.mRow);
             const std::uint64_t table = base + ptr_esl + static_cast<std::uint64_t>(off);
@@ -1374,7 +1394,7 @@ Mesh rst_expand_cyclic(const RstModel& rModel, const std::vector<std::int64_t>& 
     for (std::size_t b = 0; b < n_blocks; ++b)
         keep[b].assign(mesh.Cells(b).NumCells(), 0);
     for (std::size_t pos = 0; pos < rModel.mCells.size(); ++pos) {
-        const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+        const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
         if (loc.mBlock >= 0 && rModel.mModel.mElements[pos].mId <= results.mCsEls)
             keep[static_cast<std::size_t>(loc.mBlock)][static_cast<std::size_t>(loc.mRow)] = 1;
     }
@@ -1702,7 +1722,7 @@ RstModal rst_modal(const std::string& rPath, const ReadOptions& rOptions, const 
     }
     // The duplicate sector, paired with the base sector in number order.
     std::vector<std::pair<std::int64_t, std::int64_t>> base_nodes, dup_nodes;
-    for (const auto& [number, point] : rModel.mNodeIndex)
+    for (const auto& [number, point] : rModel.mNodeIndex.Entries())
         (number <= results.mCsNds ? base_nodes : dup_nodes).emplace_back(number, point);
     if (dup_nodes.empty() || dup_nodes.size() != base_nodes.size())
         return out;
@@ -1710,7 +1730,7 @@ RstModal rst_modal(const std::string& rPath, const ReadOptions& rOptions, const 
     std::sort(dup_nodes.begin(), dup_nodes.end());
     std::vector<std::tuple<std::int64_t, std::int64_t, std::int64_t>> base_cells, dup_cells;
     for (std::size_t pos = 0; pos < rModel.mCells.size(); ++pos) {
-        const detail::AnsysCellLocation& loc = rModel.mCells[pos];
+        const detail::AnsysCellLocationFlat& loc = rModel.mCells[pos];
         if (loc.mBlock < 0)
             continue;
         const std::int64_t id = rModel.mModel.mElements[pos].mId;

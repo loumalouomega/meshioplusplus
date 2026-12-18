@@ -44,6 +44,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -56,14 +57,19 @@ inline constexpr double kOffsetMaxStretch = 4.0;
 
 struct OffsetNormals {
     std::vector<std::array<double, 3>> mFaceNormals;  ///< unit, times the sign
-    /// Each point's faces, with the corner angle there.
-    std::vector<std::vector<std::pair<std::size_t, double>>> mAround;
-    std::vector<std::vector<std::int64_t>> mNeighbours;  ///< sorted, unique
+    std::vector<std::size_t> mNeighbourStart;
+    std::vector<std::int64_t> mNeighbours;  ///< sorted, unique per point
     std::vector<std::array<double, 3>> mDirections;
     std::vector<double> mStretch;  ///< 0 where not visible or unused
     std::vector<double> mSeen;     ///< the first least cosine
     std::vector<char> mUsed;
     std::vector<char> mNotVisible;
+
+    std::span<const std::int64_t> Neighbours(std::size_t P) const {
+        const std::size_t b = mNeighbourStart[P];
+        const std::size_t e = mNeighbourStart[P + 1];
+        return {mNeighbours.data() + b, e - b};
+    }
 };
 
 /**

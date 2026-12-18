@@ -11,6 +11,8 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- Performance (roadmap 5.31, 5.34, 5.36, 5.40-5.43): fewer heap allocations and instructions in `stats`, `mass_properties`, `diff`, `split_interface`, `reorder`/`partition` (ragged), `read_abaqus`, `read_gmsh` (2.2 ASCII), `read_op2`, `read_rst`, `conservative_interpolate`, `compute_sdf` (chunked queries, lower peak memory), `render` and `mesh_cad_surface`/`boundary_layer`. Output is bit-identical; no ABI change.
+
 ## v21.2.0 (2026-12-14)
 
 A minor release: the [`meshioplusplus-gui`](doc/gui.md) desktop application (a new separate package, `pip install "meshioplusplus[gui]"`), and a round of speed and memory work on the volume and interpolation kernels with unchanged results. No change to the C++ ABI (still 49) or the public Python API.
