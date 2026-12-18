@@ -536,3 +536,98 @@ def test_dragging_moves_a_sketch_point_and_solves_again(qtbot, tmp_path, monkeyp
     w._on_left_press(None, None)
     assert w._source_handle == (sk, 2)
     w._on_left_release(None, None)
+
+
+def test_growth_materials_and_seams(session):
+    mesh = session.document().mesh
+    session.select_cells([0])
+    with pytest.raises(ValueError, match="material_id"):
+        session.grow_selection(stop_at_material=True)
+    mesh.cell_data["material_id"] = [np.array([3, 3, 9, 3, 3])]
+    assert session.grow_selection(rings=10, stop_at_material=True) == [0, 1]
+    assert session.undo_selection() == [0]
+    assert session.grow_selection(max_angle=90, stop_at_material=True) == [0, 1]
+    session.select_cells([0, 4])
+    session.define_selection("seam", target="element", ids=[1])
+    assert session.grow_selection(
+        rings=5, stop_at_material=True, stop_sets=["seam"]
+    ) == [0, 3, 4]
+
+
+def test_growth_section_materials(session):
+    from types import SimpleNamespace
+
+    mesh = session.document().mesh
+    mesh.cell_sets = {
+        "left": [np.array([0])],
+        "middle": [np.array([1])],
+        "right": [np.array([2, 3])],
+    }
+    session.problem = SimpleNamespace(
+        sections=[
+            SimpleNamespace(region=region, material=material)
+            for region, material in (
+                ("left", "steel"),
+                ("middle", "steel"),
+                ("right", "copper"),
+            )
+        ]
+    )
+    session.select_cells([0])
+    assert session.grow_selection(rings=10, stop_at_material=True) == [0, 1]
+    session.select_cells([3])
+    assert session.grow_selection(rings=10, stop_at_material=True) == [2, 3]
+
+
+@pytest.mark.parametrize("angle", [None, 90])
+def test_growth_stops_at_branch_across_blocks(angle):
+    from meshioplusplus_gui.session import Session
+
+    mesh = _folded_strip()
+    # A third face on the shared edge of cells 1 and 2, in another block.
+    points = np.vstack([mesh.points, [2.5, 0.5, 0]])
+    mesh = mio.Mesh(
+        points, [("quad", mesh.cells[0].data), ("triangle", np.array([[2, 12, 8]]))]
+    )
+    s = Session()
+    s.add(mesh, "branch")
+    s.select_cells([0])
+    assert s.grow_selection(rings=10, max_angle=angle, stop_at_non_manifold=True) == [
+        0,
+        1,
+    ]
+    assert s.undo_selection() == [0]
+    assert s.grow_selection(rings=10, max_angle=angle) == list(range(6))
+
+
+def test_growth_volume_junction():
+    from meshioplusplus_gui.session import Session
+
+    mesh = mio.Mesh(
+        np.zeros((7, 3)),
+        [("tetra", np.array([[0, 1, 2, 3], [0, 1, 2, 4], [0, 1, 2, 5], [0, 1, 3, 6]]))],
+    )
+    s = Session()
+    s.add(mesh)
+    s.select_cells([0])
+    assert s.grow_selection(rings=4, stop_at_non_manifold=True) == [0, 3]
+
+
+def test_dock_growth_options(session, qtbot):
+    from meshioplusplus_gui.ui.selection_dock import SelectionSetsDock
+
+    session.document().mesh.cell_data["material_id"] = [np.array([1, 1, 1, 2, 2])]
+    dock = SelectionSetsDock(session)
+    qtbot.addWidget(dock)
+    session.select_cells([0])
+    dock.stop_material.setChecked(True)
+    dock.stop_junction.setChecked(True)
+    dock.growth_rings.setValue(5)
+    dock.work_buttons["grow"].click()
+    assert session.working_selection() == [0, 1, 2]
+    dock.work_buttons["undo"].click()
+    dock.growth_mode.setCurrentIndex(1)
+    dock.growth_angle.setValue(90)
+    assert "90° · materials · junctions" in dock.growth_toggle.accessibleName()
+    dock.work_buttons["grow"].click()
+    assert session.working_selection() == [0, 1, 2]

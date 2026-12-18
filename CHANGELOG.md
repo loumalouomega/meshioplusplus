@@ -11,6 +11,8 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- **Selection Sets → Growth options** supports multiple rings, surface angles and optional stops at material changes and non-manifold junctions (roadmap 20.10.4).
+
 - Desktop **Settings** brings preferences, quick access and keyboard shortcuts together. Configure autosave, recent files, selection radius, X-ray opacity, playback speed and dock animation.
 - **File → Macros** runs and exports CLI JSON pipelines alongside Python scripts. The Pipeline Graph JSON export now uses the CLI schema (`Input`, `Operations`, `Output`) in place of its previous lowercase graph format.
 

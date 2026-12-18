@@ -159,6 +159,8 @@ The desktop results table and group histories share `meshioplusplus_gui.results_
 
 In the desktop package, `meshioplusplus_gui.results_display.indices_of_ids` maps displayed node or cell IDs to indices in request order for a given frame. `meshioplusplus_gui.probe.curve_statistics` summarises finite samples and integrates adjacent pairs without bridging gaps.
 
+For desktop selections, `meshioplusplus_gui.selections._material_values` resolves cell material labels for both queries and growth. `_manifold_adjacency` uses the existing corner facet iterator to connect only pairs with a shared facet owned by exactly two cells. Pass an optional `toggle` to `ui.tool_panels.section` for a collapsible control with a dynamic summary.
+
 For desktop JSON macros, `meshioplusplus_gui.operations.write_pipeline` validates a log through `pipeline_document` and writes it atomically. Session and graph exports share the file dialogs in `ui.macro_files`. Desktop option limits and defaults live in `ui.preferences`, where `read_options` validates stored values.
 
 Desktop tools use `meshioplusplus_gui.ui.announcements.Announcements` for Qt accessibility events, recent messages, progress intervals and playback updates. Use `post(message, alert=False)` for a message that Qt already announces in a modal dialog.

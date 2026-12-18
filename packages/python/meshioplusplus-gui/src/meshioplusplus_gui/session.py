@@ -2750,27 +2750,58 @@ class Session:
         max_angle: Optional[float] = None,
         stop_sets=(),
         document: Optional[str] = None,
+        *,
+        stop_at_material: bool = False,
+        stop_at_non_manifold: bool = False,
     ) -> list[int]:
         """Grow the working set by ``rings`` of node-sharing cells, or across
         neighbours whose surface normals differ by at most ``max_angle``
-        degrees. Cells of the ``stop_sets`` (named seams) are never added."""
+        degrees. Named seams are never added. Optionally require matching
+        materials and/or traversal across a facet with exactly two owners."""
         from . import selection_ops as ops
-        from .selections import _cell_adjacency, _surface_normals
+        from .selections import (
+            _cell_adjacency,
+            _manifold_adjacency,
+            _material_values,
+            _surface_normals,
+        )
 
         doc = self._require(document)
         hist = self._working_history(doc)
         if not hist.current:
             raise ValueError("Select cells first")
-        adj = _cell_adjacency(doc.mesh)
-        n = sum(len(b) for b in doc.mesh.cells)
-        adj = {i: adj.get(i, set()) for i in range(n)}
+        materials = None
+        if stop_at_material:
+            sections = self._sections()
+            if sections:
+                from .results_display import part_values
+
+                materials, _ = part_values(doc.mesh, "material", sections)
+            else:
+                materials = _material_values(doc.mesh)
+            if materials is None:
+                raise ValueError(
+                    "Assign materials or add a material_id cell field first"
+                )
+        adj = (
+            _manifold_adjacency(doc.mesh)
+            if stop_at_non_manifold
+            else _cell_adjacency(doc.mesh)
+        )
         stop = self._stop_cells(doc, stop_sets)
+        for i in range(sum(len(b) for b in doc.mesh.cells)):
+            if i not in adj:
+                adj[i] = set()
+            neighbours = adj[i]
+            if stop:
+                neighbours.difference_update(stop)
+            if materials is not None:
+                adj[i] = {j for j in neighbours if materials[i] == materials[j]}
         if max_angle is None:
-            new = ops.grow(hist.current, adj, stop, rings)
+            new = ops.grow(hist.current, adj, rings=rings)
         else:
-            blocked = {i: {j for j in a if j not in stop} for i, a in adj.items()}
             new = ops.grow_by_angle(
-                hist.current, blocked, _surface_normals(doc.mesh), max_angle
+                hist.current, adj, _surface_normals(doc.mesh), max_angle
             )
         hist.set(new)
         self._emit("selection", doc.name)
