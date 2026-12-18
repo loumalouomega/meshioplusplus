@@ -1539,12 +1539,11 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 
 ### 20.10 Precise viewport selection **L** {#gui-precise-viewport-selection}
 
-- **State today.** `ui/main_window.py` and `selection_ops.py` already implement screen rectangle (containment and crossing), lasso, and brush pick modes with throttled live preview (10 Hz, counting in the status bar and highlighting without changing the working selection until release), plus cell-type, named-region, block-number, and CAD B-rep face/edge filters (`filter_cell_types`, `face 3, edge 1`), [growth by rings or angle](./gui.md#selection-growth) with stops at seams, material changes and non-manifold junctions, shrink, invert, selection-only undo, and promotion to named sets. Remaining: unified pointer/status-bar filter readout, visible-only versus through selection, depth-ordered coincident candidate cycling, and temporary isolation.
+- **State today.** `ui/main_window.py` and `selection_ops.py` already implement screen rectangle (containment and crossing), lasso, and brush pick modes with throttled live preview (10 Hz, counting in the status bar and highlighting without changing the working selection until release), plus cell-type, named-region, block-number, and CAD B-rep face/edge filters (`filter_cell_types`, `face 3, edge 1`), [growth by rings or angle](./gui.md#selection-growth) with stops at seams, material changes and non-manifold junctions, shrink, invert, selection-only undo, promotion to named sets and temporary isolation of a working selection. Remaining: unified pointer/status-bar filter readout, visible-only versus through selection and depth-ordered coincident candidate cycling.
 - **Steps.**
   - **20.10.1** Unify node, edge, face, element, part and CAD selection filters. Show the effective filter at the pointer and in the status bar.
   - **20.10.2** Check direction-dependent containment and crossing on partially visible elements across window, lasso, and brush picks.
   - **20.10.3** Separate visible-only from through selection. Cycle coincident candidates with a depth-ordered list that identifies document, block and original ID.
-  - **20.10.5** Add temporary isolation of the working selection alongside the existing selection-only undo, inversion, and promotion to a named set.
 - **Done when.** On two overlapping plates with a folded flange, a front-only lasso selects one plate. Through selection finds both, growth stops at the fold and undo restores exactly the previous IDs.
 
 ### 20.11 Project recovery and revision branches **S** {#gui-project-recovery-and-revision-branches}

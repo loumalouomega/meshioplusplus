@@ -228,6 +228,14 @@ class SelectionSetsDock(QDockWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        self.isolate_btn = QPushButton("Isolate selection")
+        self.isolate_btn.setCheckable(True)
+        self.isolate_btn.setToolTip(
+            "Show only the current working cells until you restore the view."
+        )
+        self.isolate_btn.clicked.connect(self._isolate)
+        action_icon(self.isolate_btn, "isolate")
+        root.addWidget(self.isolate_btn)
         self.growth_toggle = QToolButton()
         growth = section(root, "Growth options", toggle=self.growth_toggle)
         row = QHBoxLayout()
@@ -430,7 +438,37 @@ class SelectionSetsDock(QDockWidget):
                 self.table.selectRow(row)
                 return
 
+    def _isolate(self, checked):
+        try:
+            self.scene.isolate_selection(checked)
+        except (ValueError, RuntimeError) as exc:
+            self._sync_isolation()
+            self.status.setText(str(exc))
+            return
+        else:
+            if not checked:
+                self.scene.highlight_cells(
+                    self.session.working_selection(), color=(1.0, 0.6, 0.0)
+                )
+            self.status.setText("Selection isolated" if checked else "View restored")
+            if self._on_render:
+                self._on_render()
+        self._sync_isolation()
+
+    def _sync_isolation(self):
+        cells = self.scene.isolated_cells if self.scene is not None else ()
+        self.isolate_btn.setEnabled(
+            self.scene is not None and self.session.document() is not None
+        )
+        if self.isolate_btn.isChecked() and not cells:
+            self.status.setText("View restored")
+        self.isolate_btn.setChecked(bool(cells))
+        self.isolate_btn.setText(
+            f"Restore view · {len(cells)} isolated" if cells else "Isolate selection"
+        )
+
     def refresh(self) -> None:
+        self._sync_isolation()
         doc = self.session.document()
         if (None if doc is None else doc.name) != self._suggested_for:
             self.suggest_query()  # the query keys follow the active document

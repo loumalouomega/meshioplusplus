@@ -595,6 +595,9 @@ class MainWindow(QMainWindow):
         canvas_layout.addWidget(self.empty_view, 1)
         self.colour_scale = ColourScale(self)
         self.scale_layout.addWidget(self.colour_scale)
+        self.selection_dock.isolate_btn.clicked.connect(
+            lambda: self.colour_scale.refresh(self.scene, self.session.document())
+        )
         self.view_bar = ViewBar(self)
         self.field_search = QAction("Filter colour fields", self)
         self.field_search.setShortcut("Ctrl+Shift+F")
@@ -1858,6 +1861,14 @@ class MainWindow(QMainWindow):
         self.statusBar().addWidget(self.readout, 1)
         self.stats = QLabel()
         self.stats.setObjectName("meshStats")
+        self.restore_isolation = QPushButton("Restore view")
+        self.restore_isolation.setToolTip("End temporary selection isolation")
+        self.restore_isolation.hide()
+        self.restore_isolation.clicked.connect(self.selection_dock.isolate_btn.click)
+        self.selection_dock.isolate_btn.toggled.connect(
+            self.restore_isolation.setVisible
+        )
+        self.statusBar().addPermanentWidget(self.restore_isolation)
         self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
         self.progress_bar.setAccessibleName("Operation progress")

@@ -631,3 +631,86 @@ def test_dock_growth_options(session, qtbot):
     assert "90° · materials · junctions" in dock.growth_toggle.accessibleName()
     dock.work_buttons["grow"].click()
     assert session.working_selection() == [0, 1, 2]
+
+
+def test_isolation_snapshot_and_restore(qtbot, monkeypatch):
+    s, scene, dock = _flat_scene(qtbot)
+    s.subscribe(scene.on_event)
+    doc = s.document()
+    mesh = doc.mesh
+    mesh.cell_data["global:cell_id"] = [np.arange(100, 105)]
+    dock.isolate_btn.click()
+    assert "Select cells first" in dock.status.text()
+    assert not dock.isolate_btn.isChecked()
+    s.select_cells([1, 3])
+    dock.isolate_btn.click()
+    assert scene.isolated_cells == (1, 3)
+    assert scene.grid().GetNumberOfCells() == 2
+    assert scene.highlight_cells([0, 3]) == 1
+    monkeypatch.setattr(scene, "pick_elements", lambda x, y: [("strip", 1)])
+    scene.last_pick_position = (3.4, 0.3, 0)
+    assert scene.query(0, 0).cell_id == 103
+    assert dock.pick_in_view("rect", (0, 0, 600, 300), size=(600, 300)) == 2
+    s.select_cells([3])
+    assert scene.isolated_cells == (1, 3)
+    dock.isolate_btn.click()
+    assert scene.grid().GetNumberOfCells() == 5
+    assert doc.mesh is mesh and not doc.undo
+    assert s.working_selection() == [3]
+    assert s.undo_selection() == [1, 3]
+
+
+def test_isolation_of_interior_cell_and_document_switch():
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.vtk_adapter import PARENT_CELL
+
+    s = Session()
+    s.add(_folded_strip(), "other")
+    mesh = mio.box(dims=(3, 3, 3), cell_type="hexahedron")
+    mesh.cell_data["stress"] = [np.arange(27, dtype=float)]
+    s.add(mesh, "solid")
+    s.set_view(kind="surface", color_by="cell:stress")
+    scene = Scene(s)
+    s.subscribe(scene.on_event)
+    s.select_cells([13])
+    scene.isolate_selection()
+    assert not scene.shows(s.document("other"))
+    grid = scene.grid()
+    assert grid.GetNumberOfCells() == 6
+    for field in (PARENT_CELL, "stress"):
+        assert grid.GetCellData().GetArray(field).GetRange() == (13, 13)
+    assert scene.highlight_cells([13]) == 6
+    assert PARENT_CELL not in mesh.cell_data
+    s.set_view(show_edges=True)
+    assert scene.isolated_cells == (13,)
+    s.activate("other")
+    assert not scene.isolated_cells
+    assert scene.shows(s.document("solid"))
+    assert scene.grid("solid").GetNumberOfCells() == 54
+
+
+def test_restore_isolation_from_status_bar(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    w = MainWindow()
+    w.confirm_close = False
+    qtbot.addWidget(w)
+    mesh = _folded_strip()
+    mesh.cell_data["stress"] = [np.arange(5, dtype=float)]
+    w.session.add(mesh, "strip")
+    w.session.set_view(color_by="cell:stress")
+    w.session.select_cells([2, 4])
+    w.selection_dock.isolate_btn.click()
+    assert not w.restore_isolation.isHidden()
+    assert float(w.colour_scale.low.text()) == 2
+    assert w.scene.grid().GetNumberOfCells() == 2
+    w.restore_isolation.click()
+    assert w.restore_isolation.isHidden()
+    assert w.scene.grid().GetNumberOfCells() == 5
+    assert float(w.colour_scale.low.text()) == 0
+    assert w.scene._highlighted == {"strip": (2, 4)}
+    w.selection_dock.isolate_btn.click()
+    w.session.set_view(visible=False)
+    assert w.restore_isolation.isHidden()
+    assert not w.selection_dock.isolate_btn.isChecked()
