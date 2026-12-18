@@ -1531,9 +1531,8 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 
 ### 20.9 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
-- **State today.** The [desktop workspace](./gui.md#keyboard-inspection) has numbered ribbon shortcuts, focus return for modal dialogs, lookup by ID or coordinates, keyboard activation of entity rows and a navigable chart sample table. Analysis → Contrast previews simulated colour vision on the legend and checks viewport labels, text annotations and plotted curves against their configured backgrounds. Its results pair shapes with text.
+- **State today.** The [desktop workspace](./gui.md#keyboard-inspection) has numbered ribbon shortcuts, focus return for modal dialogs, lookup by ID or coordinates, keyboard activation of entity rows and a navigable chart sample table. Analysis → Contrast previews simulated colour vision on the legend and checks viewport labels, text annotations and plotted curves against their configured backgrounds. Its results pair shapes with text. View → Recent messages lets keyboard users review the same selection IDs, field values and units, instructions, validation results and progress sent to Qt accessibility. Playback combines rapid updates.
 - **Steps.**
-  - **20.9.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
   - **20.9.3** Extend shape and text status cues to the remaining docks. Check annotations against the underlying rendered geometry when their background is translucent.
   - **20.9.5** Exercise long translations, right-to-left labels, large text, fractional monitor scaling and reduced motion. Keep numerical input and macro serialisation independent of locale.
 - **Done when.** Using only the keyboard at 200% scaling, open a field, select an element, inspect a plotted peak and export it. A screen reader announces the ID and value once, and all actions fit or remain in overflow.

@@ -11,7 +11,7 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
-- Desktop GUI (roadmap 20.9): the responsive ribbon and viewport toolbar keep field selection, picking and colour ranges within reach. Use the keyboard to locate entities and inspect chart samples. The Contrast tab previews colour vision and checks viewport and plot colours.
+- Desktop GUI (roadmap 20.9): the responsive ribbon and viewport toolbar keep field selection, picking and colour ranges within reach. Use the keyboard to locate entities and inspect chart samples. Screen readers receive selection IDs, field values with legend units, picking instructions and progress updates. **View → Recent messages** keeps the last 100 messages for review. The Contrast tab previews colour vision and checks viewport and plot colours.
 - **Breaking:** The desktop viewport now follows the window theme by default. Choose **View → White viewport** to retain the previous white background for viewing and snapshots. Headless rendering is unchanged.
 
 - Performance (roadmap 5.31, 5.34, 5.36, 5.40-5.43): fewer heap allocations and instructions in `stats`, `mass_properties`, `diff`, `split_interface`, `reorder`/`partition` (ragged), `read_abaqus`, `read_gmsh` (2.2 ASCII), `read_op2`, `read_rst`, `conservative_interpolate`, `compute_sdf` (chunked queries, lower peak memory), `render` and `mesh_cad_surface`/`boundary_layer`. Output is bit-identical; no ABI change.

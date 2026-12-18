@@ -1,7 +1,7 @@
 """Keyboard cues and dialog focus for one desktop workbench."""
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 
 class Navigation(QObject):
@@ -26,6 +26,14 @@ class Navigation(QObject):
         elif kind == QEvent.Show and isinstance(obj, QDialog) and obj.isModal():
             parent = obj.parentWidget()
             if parent and (parent is self.window or self.window.isAncestorOf(parent)):
+                if isinstance(obj, QMessageBox) and obj.icon() in (
+                    QMessageBox.Warning,
+                    QMessageBox.Critical,
+                ):
+                    # The modal dialog itself is already announced by Qt.
+                    self.window.messages.post(
+                        f"{obj.windowTitle()}: {obj.text()}", alert=False
+                    )
                 control = parent.window().focusWidget()
                 if control is not None:
                     self.invokers[obj] = control

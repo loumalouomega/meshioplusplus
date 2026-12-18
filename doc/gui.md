@@ -34,7 +34,12 @@ Hold **Alt** to reveal numbered ribbon tabs. Press **Alt+1** through **Alt+7** t
 | **Ctrl+Shift+F** | Filter the colour fields. Type part of a name and press Enter to use the first match. |
 | **Ctrl+G** | Enter a node or cell ID, or use `xyz 1.5 0 2` to locate the closest node on the displayed shape. While picking a line or measurement, use this shortcut for each node. |
 | **Enter** in the entity table | Frame the current node or element using its original ID, even after sorting or filtering. |
+| **Ctrl+Shift+H** | Review **View → Recent messages**. Use **Ctrl+C** to copy selected text and **Esc** to return. |
 | **Ctrl+Shift+Y** | Open **Plot → Samples** for the plotted profiles, pinned references and histories. |
+
+**Recent messages** keeps up to 100 messages in memory for each window, newest first. Choose **Clear history** to empty it. Find and viewport queries report original IDs and the active field value when available, using the unit entered for the legend. Working selections list up to five IDs per kind and a count for the rest. The history also includes picking instructions, preflight results, warnings and errors.
+
+Screen readers receive progress updates when the stage changes or progress enters a new ten-percent interval. During playback, rapid steps are combined into one announcement after a pause. A deliberate seek or the last step is announced immediately.
 
 In **Samples**, choose a curve and move through its rows with the arrow keys. **Minimum** and **Maximum** skip gaps and select the first matching sample. **Ctrl+C** copies the selected row with headers and full precision. **Locate** or **Enter** marks the sample on a live profile or seeks a transient history. Pinned profiles and standalone histories can be inspected and copied. Use **Plot → CSV** for all curves.
 

@@ -59,6 +59,7 @@ from .. import results_display as rd
 from ..operations import command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
+from .announcements import Announcements, selection_summary
 from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
 from .model_tree import ModelTreeDock
@@ -160,6 +161,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("meshio++")
         self.resize(1400, 900)
         self.theme = "dark"
+        self.messages = Announcements(self)
         style_window(self, self.theme)
         self.commands = {}
         self.bookmark = None
@@ -341,6 +343,7 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
         self.problem_dock.hide()
+        self.problem_dock.validation.connect(self.messages.post)
 
         self.selection_dock = SelectionSetsDock(
             self.session,
@@ -538,6 +541,7 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.measurement_dock)
         self.measurement_dock.hide()
+        self.measurement_dock.instruction.connect(self.messages.post)
 
         self.presentation_dock = PresentationDock(
             self.session, self.scene, on_render=self._refresh_legend, parent=self
@@ -949,6 +953,13 @@ class MainWindow(QMainWindow):
             "Saved scenes and layers",
             self._show_scenes,
             "Ctrl+Shift+B",
+        )
+        action(
+            self.view_menu,
+            "messages",
+            "Recent &messages…",
+            self.messages.review,
+            "Ctrl+Shift+H",
         )
         action(view_menu, "reset", "&Reset camera", self._reset_camera, "R")
 
@@ -1816,6 +1827,7 @@ class MainWindow(QMainWindow):
 
     def _build_status(self):
         self.readout = QLabel()
+        self.readout.setTextFormat(Qt.PlainText)
         self.readout.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.readout.setAccessibleName("Cell and point under the cursor")
         self.mode_badge = QToolButton()
@@ -1832,6 +1844,7 @@ class MainWindow(QMainWindow):
         self.stats.setObjectName("meshStats")
         self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
+        self.progress_bar.setAccessibleName("Operation progress")
         self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.hide()
@@ -1860,16 +1873,20 @@ class MainWindow(QMainWindow):
             self.scene.show_probe()
         self._render()
 
+    def _probe_prompt(self, message):
+        self.statusBar().showMessage(message)
+        self.vtk_widget.setAccessibleDescription(message)
+        self.messages.post(message)
+
     def _toggle_probe(self, active):
         if active:
             self.time_bar.pause()
             self.commands["pick_probe"].setChecked(True)
             self.measurement_dock.cancel_pick()
-            self.statusBar().showMessage(
-                "Pick start node A or press Ctrl+G · Esc to cancel"
-            )
+            self._probe_prompt("Pick start node A or press Ctrl+G · Esc to cancel")
         else:
             self.statusBar().clearMessage()
+            self._refresh_mode()
             self.scene.set_hover_cell(None, None)
         self._escape_probe.setEnabled(active)
         self._probe_start = None
@@ -1883,9 +1900,7 @@ class MainWindow(QMainWindow):
     def _capture_probe(self, hit):
         doc = self.session.document()
         if not doc or not hit or hit.document != doc.name or hit.point < 0:
-            self.statusBar().showMessage(
-                "Pick a node on the active mesh · Esc to cancel"
-            )
+            self._probe_prompt("Pick a node on the active mesh · Esc to cancel")
             return
         node = hit.point_id if hit.point_id is not None else hit.point + 1
         self._probe_node(doc, hit.point, node)
@@ -1894,16 +1909,19 @@ class MainWindow(QMainWindow):
         position = rd.entity_location(doc.mesh, "node", index)
         if self._probe_start is None:
             self._probe_start = (node, position)
-            self.statusBar().showMessage(
-                f"A = node {node} · Pick end node B or press Ctrl+G · Esc to cancel"
+            field = doc.view.color_by or ""
+            values = {}
+            if field.startswith("point:"):
+                values[field] = doc.mesh.point_data[field.split(":", 1)[1]][index]
+            start = self._entity_message(doc.name, f"A = node {node}", values)
+            self._probe_prompt(
+                f"{start} · Pick end node B or press Ctrl+G · Esc to cancel"
             )
             self._display_probe()
             return
         start, location = self._probe_start
         if tuple(location) == tuple(position):
-            self.statusBar().showMessage(
-                "Pick a different position for B · Esc to cancel"
-            )
+            self._probe_prompt("Pick a different position for B · Esc to cancel")
             return
         colour = doc.view.color_by or ""
         field = colour.split(":", 1)[1] if colour.startswith("point:") else None
@@ -1924,9 +1942,14 @@ class MainWindow(QMainWindow):
         if getattr(self, "_window_start", None) is not None:
             self._window_start = None  # a half-dragged box is abandoned
             self._restore_highlight()
+        changed = self.pick_mode != mode
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
         self._refresh_mode()
+        if changed:
+            self.messages.post(
+                self.mode_badge.accessibleName() + ". " + self.mode_badge.toolTip()
+            )
 
     def _refresh_mode(self):
         action = self.pick_actions[self.pick_mode]
@@ -2138,6 +2161,16 @@ class MainWindow(QMainWindow):
             self.readout.setToolTip(
                 "\n".join(f"{k} = {v}" for k, v in values.items()) or hit.summary()
             )
+        message = self.readout.text()
+        if hit is not None:
+            values = {f"point:{k}": v for k, v in hit.point_values.items()}
+            values.update({f"cell:{k}": v for k, v in hit.cell_values.items()})
+            cell = hit.cell_id if hit.cell_id is not None else hit.cell + 1
+            node = hit.point_id if hit.point_id is not None else hit.point + 1
+            head = f"{hit.document}: cell {cell}, node {node}"
+            message = self._entity_message(hit.document, head, values)
+        self.readout.setAccessibleDescription(message)
+        self.messages.post(message)
         self._render()
         return hit
 
@@ -2523,6 +2556,17 @@ class MainWindow(QMainWindow):
         if path:
             self.run_command(call_text("session", "export_plot_csv", path))
 
+    def _entity_message(self, name, head, values):
+        doc = self.session.documents[name]
+        field = doc.view.color_by
+        if field in values:
+            unit = self.scene.scalar_bar_config()["unit"].strip()
+            value = values[field]
+            if hasattr(value, "tolist"):
+                value = value.tolist()
+            return f"{head}, {field.split(':', 1)[-1]} {_short(value)} {unit}".rstrip()
+        return head
+
     def _show_found(self, result) -> None:
         """Mark, zoom to and describe what :meth:`Session.find` returned."""
         if not isinstance(result, dict) or "location" not in result:
@@ -2536,10 +2580,17 @@ class MainWindow(QMainWindow):
             f"{k.split(':', 1)[1]}={_short(v)}" for k, v in result["values"].items()
         )
         head = f"{result['document']}: {result['entity']} {result['id']}"
+        message = self._entity_message(result["document"], head, result["values"])
         if result["cell_type"]:
             head += f" ({result['cell_type']}, nodes {result['nodes']})"
         self.readout.setText(f"{head} at ({x:.4g}, {y:.4g}, {z:.4g})  •  {values}")
-        self.readout.setAccessibleDescription(self.readout.text())
+        self.readout.setAccessibleDescription(message)
+        if not (
+            result["entity"] == "node"
+            and self.commands["pick_probe"].isChecked()
+            and self._probe_start is None
+        ):
+            self.messages.post(message)
         self.readout.show()
 
     def _component_chosen(self, index: int) -> None:
@@ -2592,6 +2643,8 @@ class MainWindow(QMainWindow):
             return
         if event == "progress":
             fraction, stage = self.session.progress
+            self.progress_bar.setAccessibleName(stage or "Operation progress")
+            self.messages.progress(stage or "Operation", fraction)
             if fraction < 0:
                 self.progress_bar.setRange(0, 0)
             else:
@@ -2608,6 +2661,13 @@ class MainWindow(QMainWindow):
             return
         if event == "selection":
             self.calculator_dock.refresh_sets()
+            doc = self.session.documents.get(name)
+            if doc is not None:
+                summary = selection_summary(doc, self.session.working_selection(name))
+                self.selection_dock.status.setAccessibleDescription(summary)
+                self.messages.post(summary)
+        if event in ("removed", "added", "active"):
+            self.messages.cancel_frame()
         if event == "find":
             self._show_found(self.session.last_result)
         if event == "added" and name in self.session.documents:
@@ -2696,6 +2756,10 @@ class MainWindow(QMainWindow):
             return
         self.run_command(call_text("session", "set_step", step), record=final)
         if doc.step == step:
+            self.messages.frame(
+                f"{doc.name}: Step {step + 1} of {len(doc.series)}, time {doc.series.times[step]:.10g}",
+                final,
+            )
             for name, other in self.viewport_grid.linked_steps(doc.name):
                 if self.session.documents[name].modified:
                     self.time_bar.stop()

@@ -159,6 +159,8 @@ The desktop results table and group histories share `meshioplusplus_gui.results_
 
 In the desktop package, `meshioplusplus_gui.results_display.indices_of_ids` maps displayed node or cell IDs to indices in request order for a given frame. `meshioplusplus_gui.probe.curve_statistics` summarises finite samples and integrates adjacent pairs without bridging gaps.
 
+Desktop tools use `meshioplusplus_gui.ui.announcements.Announcements` for Qt accessibility events, recent messages, progress intervals and playback updates. Use `post(message, alert=False)` for a message that Qt already announces in a modal dialog.
+
 The desktop package keeps optional CadQuery imports in `meshioplusplus_gui.solid.kernel`. Use `solid.build` to validate and tessellate a feature sequence, `solid.model(mesh)` to check for an editable solid and `solid.read_asset` / `write_asset` to preserve exact CAD history in projects and disk-backed revisions. The Qt form and the rebuild share `solid.TOOLS`, `parameters` and `profile_points`.
 
 For desktop comparisons on matching fixed-width blocks, `meshioplusplus_gui.envelope.aligned_values` checks IDs, coordinates and connectivity before returning a scalar component in reference order. Use `envelope.reduce_frames` for streaming extrema with source tracking and missing samples. The simpler `calculator.time_envelope` operates on already aligned arrays.

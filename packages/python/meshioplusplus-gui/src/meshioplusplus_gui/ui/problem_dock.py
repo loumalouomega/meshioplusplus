@@ -112,6 +112,7 @@ class ProblemTreeDock(QDockWidget):
     """
 
     problem_changed = Signal()
+    validation = Signal(str)
 
     def __init__(self, session, parent=None, *, run=None, scene=None, on_render=None):
         super().__init__("Problem", parent)
@@ -488,5 +489,11 @@ class ProblemTreeDock(QDockWidget):
             self.last_issues = []
         else:
             self.last_issues = self.session.preflight()
+            message = "Preflight passed"
+            if self.last_issues:
+                first = self.last_issues[0]
+                message = f"Preflight, {len(self.last_issues)} issue(s). {first.severity}, {first.message}"
+            self.tree.setAccessibleDescription(message)
+            self.validation.emit(message)
         self.refresh()
         return self.last_issues
