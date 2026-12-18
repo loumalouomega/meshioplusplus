@@ -589,6 +589,56 @@ def test_display_modes_and_layer_visibility():
 
 
 @pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_desktop_help(qtbot, monkeypatch, tmp_path):
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+    from zipfile import ZipFile
+
+    from meshioplusplus_gui import help_site
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtGui import QDesktopServices
+
+    archive = tmp_path / "help.zip"
+    monkeypatch.setattr(help_site, "ARCHIVE", archive)
+    opened = []
+
+    def capture(url):
+        opened.append(url.toString())
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", capture)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    menu = window.menuBar().actions()[-1].menu()
+    actions = {a.text().replace("&", ""): a for a in menu.actions()}
+    actions["Desktop guide"].trigger()
+    assert opened.pop() == help_site.ONLINE + "gui.html"
+    assert window._help_site is None
+    with ZipFile(archive, "w") as site:
+        site.writestr("index.html", "Manual")
+        site.writestr("gui.html", "Guide")
+        site.writestr("assets/@search.js", "export default {}")
+    actions["Documentation"].trigger()
+    actions["Desktop guide"].trigger()
+    actions["Online documentation"].trigger()
+    server = window._help_site
+    base = server.url
+    assert opened == [base, base + "gui.html", help_site.ONLINE]
+    client = build_opener(ProxyHandler({}))
+    with client.open(base, timeout=5) as response:
+        assert response.read() == b"Manual"
+    with client.open(base + "assets/%40search.js?v=1", timeout=5) as response:
+        assert response.headers.get_content_type() == "text/javascript"
+    with pytest.raises(HTTPError, match="404"):
+        client.open(base + "../help.zip", timeout=5)
+    with pytest.raises(HTTPError, match="403"):
+        client.open(Request(base, headers={"Host": "invalid.example"}), timeout=5)
+    window.close()
+    assert not server.thread.is_alive()
+    assert server.archive.fp is None
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
 def test_desktop_menus(qtbot, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
     from PySide6.QtGui import QKeySequence

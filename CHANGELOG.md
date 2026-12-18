@@ -9,18 +9,18 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v21.3.0 (2026-12-18)
 
-- **Selection Sets → Isolate selection** temporarily shows the working cells, including interior elements. Restore the view from the dock or status bar (roadmap 20.10.5).
+This release updates the [desktop workspace](doc/gui.md), bundles the documentation for offline use and reduces allocations in mesh operations. The C++ ABI remains at 49.
 
-- **Selection Sets → Growth options** supports multiple rings, surface angles and optional stops at material changes and non-manifold junctions (roadmap 20.10.4).
-
-- Desktop **Settings** brings preferences, quick access and keyboard shortcuts together. Configure autosave, recent files, selection radius, X-ray opacity, playback speed and dock animation.
-- **File → Macros** runs and exports CLI JSON pipelines alongside Python scripts. The Pipeline Graph JSON export now uses the CLI schema (`Input`, `Operations`, `Output`) in place of its previous lowercase graph format.
-
-- Desktop GUI (roadmap 20.9): the responsive ribbon and viewport toolbar keep field selection, picking and colour ranges within reach. Use the keyboard to locate entities and inspect chart samples. Screen readers receive selection IDs, field values with legend units, picking instructions and progress updates. **View → Recent messages** keeps the last 100 messages for review. The Contrast tab previews colour vision and checks viewport and plot colours.
-- **Breaking:** The desktop viewport now follows the window theme by default. Choose **View → White viewport** to retain the previous white background for viewing and snapshots. Headless rendering is unchanged.
-
+- **Help** opens the bundled manual and desktop guide in the browser, with local search and illustrations. The online edition remains available.
+- **Desktop navigation** keeps field selection, picking and colour ranges within reach when the ribbon folds. Use keyboard shortcuts to find entities, inspect plotted samples and locate extrema. The Contrast tab previews colour vision and checks viewport and plot colours.
+- **Accessibility** adds announcements for original IDs, active field values and units, instructions, validation and progress. **View → Recent messages** keeps the last 100 messages.
+- **Settings** groups preferences, quick access and keyboard shortcuts. Configure autosave, recent files, selection radius, X-ray opacity, playback speed and dock animation.
+- **File → Macros** runs and exports CLI JSON pipelines alongside Python scripts.
+- **Selection Sets** can grow by rings or surface angle, stop at material changes or non-manifold junctions, and temporarily isolate selected cells, including interior elements.
+- **Breaking:** The desktop viewport follows the window theme by default. Choose **View → White viewport** to retain the previous background for viewing and snapshots. Headless rendering is unchanged.
+- **Breaking:** Pipeline Graph JSON export now uses the CLI schema (`Input`, `Operations`, `Output`). Convert older lowercase graph files before running them as CLI pipelines.
 - Performance (roadmap 5.31, 5.34, 5.36, 5.40-5.43): fewer heap allocations and instructions in `stats`, `mass_properties`, `diff`, `split_interface`, `reorder`/`partition` (ragged), `read_abaqus`, `read_gmsh` (2.2 ASCII), `read_op2`, `read_rst`, `conservative_interpolate`, `compute_sdf` (chunked queries, lower peak memory), `render` and `mesh_cad_surface`/`boundary_layer`. Output is bit-identical; no ABI change.
 
 ## v21.2.0 (2026-12-14)

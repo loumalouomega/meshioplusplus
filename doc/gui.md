@@ -13,6 +13,10 @@ It covers post-processing (colour by field, volume or boundary, edges, colour ma
 
 Browse the [desktop workflow gallery](./gui-gallery.md) for a visual guide to workspace settings, sketches, mesh controls, solver tools, result analysis and offline examples.
 
+## Offline documentation
+
+Choose **Help → Documentation** for the full manual or **Help → Desktop guide** for this page. Installed packages open their own version of the site in your browser. Search, navigation and illustrations work offline while the desktop is running. The separately hosted interactive web viewer, Doxygen reference and external links require a connection. **Help → Online documentation** always opens the published site.
+
 ## Desktop workspace
 
 ### Navigate the viewport

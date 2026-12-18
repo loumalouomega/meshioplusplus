@@ -1365,10 +1365,16 @@ class MainWindow(QMainWindow):
         self.white_canvas.toggled.connect(self._apply_background)
         self.view_menu.addAction(self.ribbon.compact)
         self.view_menu.addAction(self.ribbon.fold)
+        self._help_site = None
         help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction("&Documentation", self._open_help)
+        help_menu.addAction("Desktop &guide", self._open_guide)
+        help_menu.addAction(
+            "&Online documentation", lambda: self._open_help(online=True)
+        )
+        help_menu.addSeparator()
         help_menu.addAction(self.ribbon.search)
         help_menu.addAction("Keyboard &shortcuts…", self._show_shortcuts)
-        help_menu.addAction("Desktop &guide", self._open_guide)
         help_menu.addSeparator()
         help_menu.addAction("&Diagnostic bundle…", self.show_diagnostics)
         help_menu.addAction("&About meshio++", self._about)
@@ -2242,12 +2248,29 @@ class MainWindow(QMainWindow):
         )
 
     def _open_guide(self):
+        self._open_help(page="gui.html")
+
+    def _open_help(self, *, page="", online=False):
+        from zipfile import BadZipFile
+
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
-        url = QUrl("https://loumalouomega.github.io/meshioplusplus/gui.html")
+        from ..help_site import ONLINE, HelpSite
+
+        base = ONLINE
+        if not online:
+            try:
+                if self._help_site is None:
+                    self._help_site = HelpSite()
+                base = self._help_site.url
+            except (OSError, BadZipFile):
+                self.statusBar().showMessage(
+                    "Local help unavailable. Opening online documentation.", 5000
+                )
+        url = QUrl(base + page)
         if not QDesktopServices.openUrl(url):
-            QMessageBox.information(self, "Desktop guide", url.toString())
+            QMessageBox.information(self, "Documentation", url.toString())
 
     def _about(self):
         import meshioplusplus as mio
@@ -3534,6 +3557,9 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._autosave_timer.stop()
+        if self._help_site is not None:
+            self._help_site.close()
+            self._help_site = None
         if self.persist_workspace:
             self.save_workspace()
         self.session.screenshot_provider = None
