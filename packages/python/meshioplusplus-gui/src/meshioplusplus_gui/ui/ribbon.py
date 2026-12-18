@@ -28,7 +28,7 @@ PAGES = {
     "Home": {
         "File": "open save",
         "Camera": "reset frame front back left right top bottom ortho bookmark restore",
-        "Display": "edges wire points translucent clip split_view axes theme presentation",
+        "Display": "edges wire points translucent clip split_view axes presentation",
         "Layers": "scenes isolate show_all",
         "Capture": "capture",
     },
@@ -219,9 +219,6 @@ class Ribbon(QWidget):
         self.compact = QAction("Icons only", self)
         self.compact.setCheckable(True)
         self.compact.toggled.connect(self._compact)
-        button = QToolButton()
-        button.setDefaultAction(self.compact)
-        header.addWidget(button)
         self.fold = QAction(self)
         self.fold.setShortcut("Ctrl+F1")
         self.fold.triggered.connect(self.toggle)

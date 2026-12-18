@@ -11,6 +11,9 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 
 ## Unreleased
 
+- Desktop **Settings** brings preferences, quick access and keyboard shortcuts together. Configure autosave, recent files, selection radius, X-ray opacity, playback speed and dock animation.
+- **File → Macros** runs and exports CLI JSON pipelines alongside Python scripts. The Pipeline Graph JSON export now uses the CLI schema (`Input`, `Operations`, `Output`) in place of its previous lowercase graph format.
+
 - Desktop GUI (roadmap 20.9): the responsive ribbon and viewport toolbar keep field selection, picking and colour ranges within reach. Use the keyboard to locate entities and inspect chart samples. Screen readers receive selection IDs, field values with legend units, picking instructions and progress updates. **View → Recent messages** keeps the last 100 messages for review. The Contrast tab previews colour vision and checks viewport and plot colours.
 - **Breaking:** The desktop viewport now follows the window theme by default. Choose **View → White viewport** to retain the previous white background for viewing and snapshots. Headless rendering is unchanged.
 

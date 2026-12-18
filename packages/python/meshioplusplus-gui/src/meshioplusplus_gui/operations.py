@@ -276,6 +276,21 @@ def _jsonable(value):
     return value
 
 
+class MissingPipelineOutput(ValueError):
+    """The log has an input but the mesh has not been saved yet."""
+
+
+def write_pipeline(path, log, input_path=None, output_path=None):
+    """Validate before replacing an existing CLI pipeline file."""
+    from pathlib import Path
+
+    from .project import atomic_write_text
+
+    doc = pipeline_document(log, input_path, output_path)
+    atomic_write_text(Path(path), json.dumps(doc, indent=2, allow_nan=False) + "\n")
+    return doc
+
+
 def pipeline_document(
     log: list, input_path: Optional[str] = None, output_path: Optional[str] = None
 ) -> dict:
@@ -323,7 +338,9 @@ def pipeline_document(
             raise ValueError(f"not a pipeline command: {line}")
     input_path = input_path or opened
     output_path = output_path or saved
-    if input_path is None or output_path is None:
+    if input_path is not None and output_path is None:
+        raise MissingPipelineOutput("a pipeline needs an input and an output path")
+    if input_path is None:
         raise ValueError("a pipeline needs an input and an output path")
     return {
         "Version": 1,

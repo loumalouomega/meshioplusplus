@@ -272,6 +272,15 @@ def style_window(window, theme: str = "dark"):
         QDockWidget::title {{ background:{t["dock"]}; padding:8px 10px; font-weight:bold; }}
         QToolBar {{ border:0; spacing:2px; }}
         #ribbon {{ border-bottom:1px solid {t["border"]}; }}
+        #preferences QTabBar::tab {{ padding:9px 13px; border-bottom:2px solid transparent; }}
+        #preferences QTabBar::tab:selected {{ border-bottom-color:{t["accent"]}; color:{t["accent"]}; }}
+        #preferences QTabWidget::pane {{ border:1px solid {t["border"]}; border-radius:5px; }}
+        #preferences #caption {{ color:{t["caption"]}; }}
+        #preferences QCheckBox {{ spacing:9px; padding:3px 0; }}
+        #preferences QCheckBox::indicator {{ width:14px; height:14px; border:1px solid {t["caption"]}; border-radius:3px; background:{t["base"]}; }}
+        #preferences QCheckBox::indicator:checked {{ background:{t["accent"]}; border:3px double {t["base"]}; width:10px; height:10px; }}
+        #preferences QCheckBox:focus {{ color:{t["accent"]}; text-decoration:underline; }}
+        #preferences QPushButton:default {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
         #ribbon QTabBar::tab {{ padding:7px 11px; border-bottom:2px solid transparent; }}
         #ribbon QTabBar::tab:selected {{ color:{t["accent"]}; border-bottom-color:{t["accent"]}; }}
         #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:3px; }}

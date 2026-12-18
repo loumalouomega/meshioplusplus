@@ -25,6 +25,20 @@ A fitted view adjusts when you open panels or resize the window. Moving the came
 
 The status bar shows the current picking mode. Use its menu to switch from rotation to a selection tool. For a numerical field, **Documents → Colour range** shows the limits used by the renderer. **Lock** keeps the current limits, **Set range** accepts explicit bounds and **Auto** follows the data. Use the arrow beside the range mode to move the legend between the right and bottom edges.
 
+### Desktop preferences
+
+Choose **Settings → Preferences** or press **Ctrl+,**. Use **OK** to apply changes or **Cancel** to discard them. **Restore Defaults** resets all three tabs for review before you apply. The desktop saves these choices with the workspace on close. Launching with `--fresh` leaves the saved preferences alone.
+
+![Interaction preferences for selection radius, X-ray opacity and playback speed](/images/desktop-preferences.png)
+
+| Tab | Controls |
+| --- | --- |
+| Appearance | Choose dark, light or high contrast, keep the viewport white, use icons only in the ribbon or reduce motion by disabling dock animations. |
+| Interaction | Set the selection brush radius (20 px by default), X-ray opacity (35% the next time X-ray is enabled) and timeline playback speed (4 fps). |
+| Files | Show the start page at launch, choose a project folder autosave interval (5 minutes) and set the recent mesh limit (12). Zero turns either option off. Lowering the limit trims the recent list. |
+
+**Settings → Quick access** manages pinned commands. **Settings → Keyboard shortcuts** edits bindings and shows conflicts.
+
 ### Keyboard inspection
 
 Hold **Alt** to reveal numbered ribbon tabs. Press **Alt+1** through **Alt+7** to select a tab, then **Down** to enter its tools. Use the arrow keys to move between tools and **Up** to return to the tabs. Closing a modal dialog restores focus to its invoking control when it is still available.
@@ -90,9 +104,9 @@ Open one or more files with **Ctrl+O** or drop them into the window. The applica
 
 Use **File → Macros** to run a saved macro, **Edit** for undo and redo, and **View** for display and ribbon settings. **Window → Switch document** lists open documents and marks the active one. The **Window** menu also switches viewport layouts and reopens hidden panels. **Help** includes command search, keyboard shortcuts, the desktop guide and version information.
 
-**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. The grid button switches to icons only. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
+**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. Choose **Settings → Preferences → Appearance** to show only icons. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
 
-**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches opacity between 35% and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
+**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches between your preferred opacity and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
 
 ```python
 session.set_view(representation="wireframe", opacity=0.35)
@@ -130,7 +144,11 @@ Operations, reads, writes and macros run on a worker thread. The core releases t
 
 ## Macros
 
-A macro is a plain Python script run in the session namespace, so it can use `session`, `mio`, `np` and `mesh` like the console. Commands inside a macro are not logged one by one: the log records the `session.run_macro(...)` call, so a saved session replays to the same state.
+**File → Macros** accepts Python scripts and [CLI pipeline JSON](./pipeline.md). Choose **Run macro file** to open either format. For JSON, check the output path and working directory and expand the details to review the instructions before running. The CLI reads and writes files on disk and reports results to the console. It leaves open meshes unchanged. Run only trusted files, as the pipeline can replace existing output files.
+
+Choose **Save session as macro** and select **CLI pipeline** or use **Export CLI pipeline** directly. Start with one mesh opened from disk and apply supported operations. If the mesh has no recorded save, choose the output path when prompted. Export writes instructions only. View changes are skipped. For multiple documents, custom Python or unsupported operations, choose **Python** instead. The Pipeline Graph editor also exports CLI JSON and lets you choose both mesh paths.
+
+A Python macro is a plain Python script run in the session namespace, so it can use `session`, `mio`, `np` and `mesh` like the console. Commands inside a macro are not logged one by one: the log records the `session.run_macro(...)` call, so a saved session replays to the same state.
 
 ```python
 # macros/clean_and_skin.py
@@ -143,17 +161,20 @@ session.set_view(color_by=None, show_edges=True)
 | --- | --- |
 | `%macro list` | the macros found, by name |
 | `%macro run clean_and_skin` | run a named macro, or a file path |
-| `%macro save session.py` | write the session log as a macro |
+| `%macro save session.py` | write the session log as a Python macro |
+| `%macro save steps.json` | export a compatible session with recorded input and output paths |
+| `%macro run steps.json` | execute a CLI pipeline on disk |
 | `%mio info part.vtu` | a [`meshioplusplus` CLI](./cli.md) verb, on files (`session.cli([...])`) |
 | File → Macros | the same list, *Run file…* and *Save session as macro…* |
 
-Named macros are the `*.py` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order; the first folder wins on a name clash. Magics are logged as the Python call they stand for, never as `%...`, so a saved macro is always plain Python.
+Named macros are the `*.py` and `*.json` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order. The first folder wins on a name clash, with Python first inside each folder. Use a full path to select another file.
 
 ### Without a window
 
 Macros also run without Qt, for batch work and CI:
 
 ```sh
+meshioplusplus-gui --macro steps.json --headless
 meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless
 meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless --screenshot part.png --save-log replay.py
 ```
@@ -381,7 +402,7 @@ See the [event and report examples](./gui-gallery.md#group-33) and the [FEM note
 
 Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. In **Customise ribbon…**, type a tab or group name to narrow the list. Clearing the search restores the full list and keeps your check marks. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
 
-**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Window → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
+**Settings → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Settings → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
 
 **Save current layout…** records local dock positions, the active tab, hidden groups, compact mode, quick access, viewport layout and splitter proportions. To share the arrangement, use **Export layout…** and **Import layout…**. The JSON includes panel visibility and view choices. Native window coordinates, model contents and file history stay local. Review unavailable commands before applying. Missing pins stay in the list for when their provider returns. **Reset layout** brings the panels and ribbon back without editing the model. [See the workspace controls](./gui-gallery.md#group-1).
 
@@ -640,7 +661,7 @@ Nothing runs until *Apply*, and then only lines that pass `assistant.check_comma
 ## Everyday workflow
 
 - **Start page and recent files.** With no file on the command line the window opens on a start page with *Open mesh*, *Open series*, *Open project* and the recent projects (*File → Start page* reopens it; its check box turns it off). *File → Open recent* lists recent projects and meshes.
-- **Projects.** *Save project* writes a portable `.zip` archive or a project folder (pick the filter); *Open project* takes either. Opening offers a newer autosave and, when assets moved or changed, a dialog to point each at its new file. While a project folder is open and documents have unsaved changes, the window autosaves a recovery copy every five minutes.
+- **Projects.** *Save project* writes a portable `.zip` archive or a project folder (pick the filter); *Open project* takes either. Opening offers a newer autosave and, when assets moved or changed, a dialog to point each at its new file. While a project folder is open and documents have unsaved changes, the window autosaves a recovery copy every five minutes by default.
 - **Unsaved changes.** A document is modified when its mesh differs from the one last read or written (`session.modified_documents()`; undoing back to that mesh clears it). Closing the window with modified documents offers to save them as a project, discard them or cancel.
 - **Workspace.** The window's size, dock layout, theme, recent meshes and the start-page choice are kept in `$XDG_CONFIG_HOME/meshioplusplus-gui/workspace_prefs.json`; `meshioplusplus-gui --fresh` ignores and keeps them.
 - **Command queue.** A command given while another runs waits and runs next; if the running one fails, the waiting ones are dropped and the error says how many.

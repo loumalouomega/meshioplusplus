@@ -9,7 +9,9 @@ it in the console and leaves it in the session log.
 
 from __future__ import annotations
 
+import json
 from collections import Counter, deque
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
@@ -56,7 +58,7 @@ from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 
 from .. import results_display as rd
-from ..operations import command_spec
+from ..operations import MissingPipelineOutput, command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
 from .announcements import Announcements, selection_summary
@@ -66,6 +68,7 @@ from .model_tree import ModelTreeDock
 from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
+from .preferences import Preferences, read_options
 from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
 from .start_page import EmptyView
@@ -77,15 +80,6 @@ PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso", "han
 
 #: Smallest distance in pixels between two points of a lasso outline.
 LASSO_STEP = 4
-
-#: Pixel radius of the brush pick mode.
-BRUSH_RADIUS = 20
-
-#: Minutes between autosaves of an open project folder (0 turns them off).
-AUTOSAVE_MINUTES = 5
-
-#: Recent mesh files kept for *File → Open recent*.
-_RECENT_FILES = 12
 
 #: Longest repr of an operation's non-mesh result echoed in the console.
 _RESULT_ECHO = 2000
@@ -618,8 +612,7 @@ class MainWindow(QMainWindow):
         self.session.screenshot_provider = self._capture
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.autosave)
-        if AUTOSAVE_MINUTES > 0:
-            self._autosave_timer.start(AUTOSAVE_MINUTES * 60_000)
+        self.apply_options({})
         if persist_workspace:
             self.restore_workspace()
         self.vtk_widget.Initialize()
@@ -829,7 +822,7 @@ class MainWindow(QMainWindow):
         )
         command(
             "pipeline",
-            "Export session as pipeline...",
+            "Export CLI pipeline (.json)…",
             self._export_pipeline_dialog,
         )
 
@@ -1072,7 +1065,9 @@ class MainWindow(QMainWindow):
         add(
             "translucent",
             "Translucent",
-            lambda on: self._set_view(opacity=0.35 if on else 1.0),
+            lambda on: self._set_view(
+                opacity=self.options["xray_opacity"] / 100 if on else 1.0
+            ),
             True,
         )
         add("solid", "Solid colour", lambda: self._set_view(color_by=None))
@@ -1162,9 +1157,14 @@ class MainWindow(QMainWindow):
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
         self.workspace_menu = panels.addMenu("&Workspaces")
-        self.quick_menu = panels.addMenu("&Quick access")
+        settings = self.settings_menu = self.menuBar().addMenu("&Settings")
+        add("preferences", "&Preferences…", self.edit_preferences)
+        actions["preferences"].setShortcut("Ctrl+,")
+        settings.addAction(actions["preferences"])
+        settings.addSeparator()
+        self.quick_menu = settings.addMenu("&Quick access")
         self.quick_menu.aboutToShow.connect(self._fill_quick_menu)
-        panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
+        settings.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
         self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
         from . import tool_panels
@@ -1345,7 +1345,6 @@ class MainWindow(QMainWindow):
             "wire",
             "points",
             "translucent",
-            "theme",
             "presentation",
         ):
             self.view_menu.addAction(actions[key])
@@ -1399,6 +1398,8 @@ class MainWindow(QMainWindow):
             "scenes",
             "plots",
             "theme",
+            "preferences",
+            "messages",
             "presentation",
         }
         self.ribbon.prerequisites = {}
@@ -1549,6 +1550,23 @@ class MainWindow(QMainWindow):
     def _show_layers(self, isolate):
         self.run_command(call_text("session", "show_layers", isolate=isolate))
 
+    def edit_preferences(self):
+        dialog = Preferences(self)
+        if dialog.exec() == QDialog.Accepted:
+            dialog.apply(self)
+        dialog.deleteLater()
+
+    def apply_options(self, prefs):
+        self.options = read_options(prefs)
+        self.setAnimated(not self.options["reduce_motion"])
+        self.time_bar.fps.setValue(self.options["playback_fps"])
+        del self.recent_files[self.options["recent_limit"] :]
+        minutes = self.options["autosave_minutes"]
+        if minutes:
+            self._autosave_timer.start(minutes * 60_000)
+        else:
+            self._autosave_timer.stop()
+
     def set_theme(self, theme: str) -> None:
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
@@ -1696,8 +1714,6 @@ class MainWindow(QMainWindow):
         if self.recent_files:
             self.recent_menu.addSection("Meshes")
         for path in self.recent_files:
-            from pathlib import Path
-
             act = self.recent_menu.addAction(Path(path).name)
             act.setToolTip(path)
             act.triggered.connect(lambda _=False, p=path: self._open_paths([p]))
@@ -1990,7 +2006,9 @@ class MainWindow(QMainWindow):
         if self.pick_mode == "brush":
             self._brushing = True
             self.pick_region(
-                "brush", (x, y, BRUSH_RADIUS), add=bool(interactor.GetShiftKey())
+                "brush",
+                (x, y, self.options["brush_radius"]),
+                add=bool(interactor.GetShiftKey()),
             )
             return
         if self.pick_mode == "query":
@@ -2053,7 +2071,9 @@ class MainWindow(QMainWindow):
             if now - self._last_preview >= self.PREVIEW_INTERVAL:
                 self._last_preview = now
                 x, y = self.vtk_widget.GetEventPosition()
-                self.pick_region("brush", (x, y, BRUSH_RADIUS), add=True)
+                self.pick_region(
+                    "brush", (x, y, self.options["brush_radius"]), add=True
+                )
             return
         if self.pick_mode != "window" or start is None:
             self.style.OnMouseMove()
@@ -2230,16 +2250,14 @@ class MainWindow(QMainWindow):
     def _fill_macro_menu(self):
         self.macro_menu.clear()
         for name, path in find_macros().items():
-            act = self.macro_menu.addAction(name)
+            kind = "JSON" if path.suffix.lower() == ".json" else "Python"
+            act = self.macro_menu.addAction(f"{name}  ·  {kind}")
             act.setToolTip(str(path))
-            act.triggered.connect(
-                lambda _=False, n=name: self.run_command(
-                    call_text("session", "run_macro", n), True
-                )
-            )
+            act.triggered.connect(lambda _=False, p=path: self._run_macro_file(str(p)))
         self.macro_menu.addSeparator()
         self.macro_menu.addAction(self.commands["run"])
         self.macro_menu.addAction(self.commands["macro"])
+        self.macro_menu.addAction(self.commands["pipeline"])
 
     # -- commands -----------------------------------------------------------------
     def run_command(
@@ -2994,27 +3012,63 @@ class MainWindow(QMainWindow):
         self.run_command(call_text("session", "open_series", source), True)
 
     def _export_pipeline_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export session as pipeline", filter="JSON (*.json)"
+        self._save_macro_dialog(json_only=True)
+
+    def _run_macro_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Run macro",
+            filter="Macros (*.py *.json);;Python (*.py);;CLI pipeline (*.json)",
         )
+        if path:
+            self._run_macro_file(path)
+
+    def _run_macro_file(self, path):
+        if Path(path).suffix.lower() == ".json":
+            try:
+                payload = json.loads(Path(path).read_text(encoding="utf-8"))
+                if not isinstance(payload, dict) or not isinstance(
+                    payload.get("Output"), dict
+                ):
+                    raise ValueError("Choose a CLI pipeline with an Output section.")
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Run pipeline", str(exc))
+                return
+            review = QMessageBox(
+                QMessageBox.Question,
+                "Run CLI pipeline",
+                "Run these instructions on disk? Existing output files may be replaced.",
+                QMessageBox.Yes | QMessageBox.Cancel,
+                self,
+            )
+            review.setDefaultButton(QMessageBox.Cancel)
+            review.setTextFormat(Qt.PlainText)
+            review.setInformativeText(
+                f"Output: {payload['Output'].get('Path', '')}\nWorking directory: {Path.cwd()}"
+            )
+            review.setDetailedText(json.dumps(payload, indent=2, ensure_ascii=False))
+            if review.exec() != QMessageBox.Yes:
+                return
+        self.run_command(call_text("session", "run_macro", path), True)
+
+    def _save_macro_dialog(self, *, json_only=False):
+        from .macro_files import choose_macro_path, choose_pipeline_output
+
+        path = choose_macro_path(self, json_only=json_only)
         if not path:
             return
         try:
-            self.session.export_pipeline(path)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Export as pipeline", str(exc))
-
-    def _run_macro_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Run macro", filter="Python (*.py)")
-        if path:
-            self.run_command(call_text("session", "run_macro", path), True)
-
-    def _save_macro_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save session as macro", filter="Python (*.py)"
-        )
-        if path:
-            self.session.save_macro(path)
+            try:
+                self.session.save_macro(path)
+            except MissingPipelineOutput:
+                output = choose_pipeline_output(self)
+                if not output:
+                    return
+                self.session.export_pipeline(path, output_path=output)
+        except (ValueError, OSError, TypeError) as exc:
+            QMessageBox.warning(self, "Export macro", str(exc))
+            return
+        self.statusBar().showMessage(f"Saved {path}", 4000)
 
     def _preflight(self):
         self.problem_dock.show()
@@ -3163,7 +3217,7 @@ class MainWindow(QMainWindow):
         self.quick_bar.setIconSize(QSize(17, 17))
         self.quick_bar.setMaximumWidth(260)
         row.addWidget(self.quick_bar)
-        for key in ("undo", "redo", "theme"):
+        for key in ("undo", "redo"):
             button = QToolButton()
             button.setDefaultAction(self.commands[key])
             row.addWidget(button)
@@ -3324,6 +3378,8 @@ class MainWindow(QMainWindow):
         from .workspace_profiles import snapshot
 
         return {
+            **self.options,
+            "playback_fps": self.time_bar.fps.value(),
             "workspace_view": snapshot(self),
             "theme": self.theme,
             "white_canvas": self.white_canvas.isChecked(),
@@ -3340,6 +3396,7 @@ class MainWindow(QMainWindow):
         from .i18n import load_workspace_prefs
 
         prefs = load_workspace_prefs() if prefs is None else prefs
+        self.apply_options(prefs)
         self.white_canvas.setChecked(bool(prefs.get("white_canvas", False)))
         if prefs.get("theme") in THEMES:
             self.set_theme(prefs["theme"])
@@ -3361,7 +3418,7 @@ class MainWindow(QMainWindow):
                 restore(self, view)
         self._recover_panels()
         self.recent_files = [str(p) for p in prefs.get("recent_files", [])][
-            :_RECENT_FILES
+            : self.options["recent_limit"]
         ]
         self.start_page_at_launch = bool(prefs.get("show_start_page", True))
         if isinstance(prefs.get("tutorial"), dict):
@@ -3381,17 +3438,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Workspace not saved: {exc}", 3000)
 
     def _remember_file(self, path: str) -> None:
-        from pathlib import Path
-
         path = str(Path(path).resolve())
         self.recent_files = [path] + [p for p in self.recent_files if p != path]
-        del self.recent_files[_RECENT_FILES:]
+        del self.recent_files[self.options["recent_limit"] :]
 
     def autosave(self) -> bool:
         """Write a recovery copy beside an open project folder's manifest when
         documents have unsaved changes; returns whether it wrote one."""
-        from pathlib import Path
-
         path = self.session.project_path
         if (
             self._busy
