@@ -122,6 +122,9 @@ class PlotDock(QDockWidget):
         self.histories = []
         self.history_indices = {}
         self.profile_indices = {}
+        self.samples_button = bar.addAction("Samples", self._samples)
+        self.samples_button.setToolTip("Inspect samples, copy a row or locate a peak")
+        self.samples_button.setEnabled(False)
         self.stats_button = bar.addAction("Statistics", self._statistics)
         self.stats_button.setToolTip(
             "Compare curves, jump to an extremum or remove a history"
@@ -158,7 +161,8 @@ class PlotDock(QDockWidget):
         self.options.setIcon(themed_icon("probe", theme))
         self.unpin_button.setIcon(themed_icon("close", theme))
         self.compare_button.setIcon(themed_icon("compare", theme))
-        self.stats_button.setIcon(themed_icon("table", theme))
+        self.samples_button.setIcon(themed_icon("table", theme))
+        self.stats_button.setIcon(themed_icon("explore", theme))
         self.image_button.setIcon(themed_icon("plots", theme))
         self.pin_button.setIcon(themed_icon("pin", theme))
         self.csv_button.setIcon(themed_icon("save", theme))
@@ -178,11 +182,25 @@ class PlotDock(QDockWidget):
             self.time_requested.emit(dialog.jump_time)
         dialog.deleteLater()
 
+    def plotted_lines(self):
+        for axis in self.figure.axes:
+            for line in axis.lines:
+                if not line.get_label().startswith("_"):
+                    yield line
+
+    def _samples(self):
+        from .samples import SampleDialog
+
+        self._inspect_curves(SampleDialog)
+
     def _statistics(self):
         from .curve_stats import CurveStats
 
+        self._inspect_curves(CurveStats)
+
+    def _inspect_curves(self, dialog_type):
         self.pause_requested.emit()
-        dialog = CurveStats(self)
+        dialog = dialog_type(self)
         if dialog.exec() and dialog.request:
             key, value = dialog.request
             if key == "remove":
@@ -402,6 +420,7 @@ class PlotDock(QDockWidget):
                     labelcolor=self._ink,
                     edgecolor="#758396",
                 )
+        self.samples_button.setEnabled(any(self.plotted_lines()))
         self.stats_button.setEnabled(bool(self.lines or self.history_lines))
         self.image_button.setEnabled(self.stats_button.isEnabled())
         self.csv_button.setEnabled(bool(probes or groups or histories))

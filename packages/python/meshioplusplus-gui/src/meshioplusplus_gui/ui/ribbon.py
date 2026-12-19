@@ -21,14 +21,14 @@ from PySide6.QtWidgets import (
 
 from ..operations import catalogue
 from ..workspace import search_commands
-from .appearance import themed_icon
+from .appearance import _THEME_TOKENS, icon, themed_icon
 
 # Each group lists action keys. Repeated commands share state across pages.
 PAGES = {
     "Home": {
         "File": "open save",
         "Camera": "reset frame front back left right top bottom ortho bookmark restore",
-        "Display": "edges wire points translucent clip split_view axes theme presentation",
+        "Display": "edges wire points translucent clip split_view axes presentation",
         "Layers": "scenes isolate show_all",
         "Capture": "capture",
     },
@@ -97,21 +97,21 @@ _SYMBOLS = {
     "cad_open": "open",
     "cad_save": "save",
     "cad_surface": "surface",
-    "restore": "bookmark",
-    "translucent": "layers",
+    "restore": "recall",
+    "translucent": "xray",
     "show_all": "layers",
     "solid": "volume",
     "clear_probes": "close",
     "pick_edges": "edges",
     "clear_selection": "close",
     "quality": "plots",
-    "quality_dock": "plots",
-    "measure": "probe",
-    "clip": "surface",
-    "split_view": "layers",
+    "quality_dock": "quality_check",
+    "measure": "ruler",
+    "clip": "slice",
+    "split_view": "split",
     "calculator": "operation",
     "entities": "table",
-    "style": "plots",
+    "style": "palette",
     "runs": "run",
     "graph": "pipeline",
     "assistant": "search",
@@ -133,10 +133,10 @@ _SYMBOLS = {
     "open_project": "open",
     "start_page": "start",
     "new_problem": "problem",
-    "add_material": "volume",
+    "add_material": "material",
     "assign_section": "layers",
-    "add_condition": "probe",
-    "preflight": "auto",
+    "add_condition": "force",
+    "preflight": "quality_check",
     "export_case": "export",
     "import_history": "import",
     "import_case": "import",
@@ -159,7 +159,7 @@ class Ribbon(QWidget):
         self.views = QToolButton()
         self.views.setText("Views")
         self.views.setToolTip("Front, back, left, right, top and bottom views")
-        self.views.setIconSize(QSize(23, 23))
+        self.views.setIconSize(QSize(20, 20))
         self.views.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
         self.views.setPopupMode(QToolButton.InstantPopup)
         self.views.setMenu(QMenu(self.views))
@@ -170,6 +170,7 @@ class Ribbon(QWidget):
         header = QHBoxLayout()
         layout.addLayout(header)
         self.tabs = QTabBar()
+        self.tabs.setIconSize(QSize(16, 16))
         self.tabs.setExpanding(False)
         self.tabs.setDrawBase(False)
         header.addWidget(self.tabs)
@@ -218,9 +219,6 @@ class Ribbon(QWidget):
         self.compact = QAction("Icons only", self)
         self.compact.setCheckable(True)
         self.compact.toggled.connect(self._compact)
-        button = QToolButton()
-        button.setDefaultAction(self.compact)
-        header.addWidget(button)
         self.fold = QAction(self)
         self.fold.setShortcut("Ctrl+F1")
         self.fold.triggered.connect(self.toggle)
@@ -236,8 +234,18 @@ class Ribbon(QWidget):
         self.scroll.setWidget(self.stack)
         layout.addWidget(self.scroll)
         self.groups = {}
+        self.tab_keys = []
         for title, groups in PAGES.items():
-            self.tabs.addTab(title)
+            index = self.tabs.addTab(title)
+            shortcut = f"Alt+{index + 1}"
+            self.tabs.setTabToolTip(
+                index, f"{title} ({shortcut}) · Down to enter tools"
+            )
+            action = QAction(f"{title} tab", self)
+            action.setShortcut(shortcut)
+            action.triggered.connect(lambda checked=False, i=index: self._focus_tab(i))
+            self.addAction(action)
+            self.tab_keys.append(action)
             page = QWidget()
             row = QHBoxLayout(page)
             row.setContentsMargins(4, 3, 4, 4)
@@ -266,7 +274,7 @@ class Ribbon(QWidget):
                         button.setMenu(menu)
                         button.setPopupMode(QToolButton.MenuButtonPopup)
                     button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-                    button.setIconSize(QSize(23, 23))
+                    button.setIconSize(QSize(20, 20))
                     if key in ("front", "back", "left", "right", "top", "bottom"):
                         if not self.directions:
                             buttons.addWidget(self.views)
@@ -291,6 +299,16 @@ class Ribbon(QWidget):
         self._icons.update({self.search: "search", self.compact: "points"})
         self._task_panels(self.tabs.currentIndex())
         self.set_theme("dark")
+
+    def show_hints(self, visible):
+        for i, title in enumerate(PAGES):
+            self.tabs.setTabText(i, f"{i + 1}  {title}" if visible else title)
+
+    def _focus_tab(self, index):
+        self.show_hints(False)
+        self.tabs.setCurrentIndex(index)
+        self._select(index)
+        self.tabs.setFocus(Qt.ShortcutFocusReason)
 
     def _task_panels(self, index):
         popup = self.task_menus.get(list(PAGES)[index])
@@ -328,6 +346,10 @@ class Ribbon(QWidget):
 
     def set_theme(self, theme):
         self.theme = theme
+        for i, symbol in enumerate(
+            ("start", "volume", "edges", "run", "plots", "query", "operation")
+        ):
+            self.tabs.setTabIcon(i, icon(symbol, _THEME_TOKENS[theme]["icon_stroke"]))
         self.panels.setIcon(themed_icon("layers", theme))
         self.views.setIcon(themed_icon("volume", theme))
         for action, symbol in self._icons.items():
@@ -363,14 +385,23 @@ class Ribbon(QWidget):
             page.layout().activate()
             return page.sizeHint()
 
-        for button in page.findChildren(QToolButton):
-            button.setMinimumWidth(36 if self.compact.isChecked() else 44)
-        size = measure()
+        def size_buttons(icons_only):
+            for button in page.findChildren(QToolButton):
+                button.setToolButtonStyle(
+                    Qt.ToolButtonIconOnly if icons_only else Qt.ToolButtonTextUnderIcon
+                )
+                button.setMinimumWidth(34 if icons_only else 44)
+            return measure()
+
+        size = size_buttons(self.compact.isChecked())
         if home and size.width() > self.width():
             for button in self.directions:
                 button.hide()
             self.views.show()
             size = measure()
+        # Keep group captions as landmarks when labels would force scrolling.
+        if size.width() > self.width() and not self.compact.isChecked():
+            size = size_buttons(True)
         self.stack.setFixedSize(size)
         extra = (
             self.scroll.horizontalScrollBar().sizeHint().height()

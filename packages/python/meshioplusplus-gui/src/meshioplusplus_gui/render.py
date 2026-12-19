@@ -131,7 +131,7 @@ def _points_poly(coords, ids) -> vtkPolyData:
 #: Room the colour bar takes at the side (vertical) or bottom (horizontal) of
 #: a view, in pixels; the scene is framed in the rest.
 _BAR_WIDTH = 90
-_BAR_HEIGHT = 56
+_BAR_HEIGHT = 82
 _BAR_MARGIN = 12
 
 
@@ -342,6 +342,9 @@ class Scene:
         self.session = session
         #: Draw only this document (a split-view pane), or every visible one.
         self.document_filter: Optional[str] = None
+        self.isolated_cells = ()
+        self._isolated_doc = None
+        self._isolated_mesh = None
         self.renderer = renderer or vtkRenderer()
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetNumberOfLabels(5)
@@ -365,7 +368,8 @@ class Scene:
         #: Fraction of the view's width (vertical bar) or height (horizontal
         #: bar) the colour bar takes; the scene is framed in the rest.
         self.bar_reserve = 0.0
-        self.renderer.AddObserver("StartEvent", self._layout_scalar_bar)
+        self._fitted_camera = None
+        self.renderer.AddObserver("StartEvent", self._prepare_view)
         self._entries: dict[str, _Entry] = {}
         self._hover_actor = _Entry._highlight_actor()
         self._hover_actor.GetProperty().SetColor(0.2, 0.9, 1.0)
@@ -433,8 +437,43 @@ class Scene:
         self.sync()
 
     # -- updates --------------------------------------------------------------
+    def isolate_selection(self, enabled=True):
+        """Freeze the active working set in this pane until explicitly restored."""
+        doc = self.session.document()
+        cells = ()
+        if enabled:
+            if doc is None or not self.shows(doc):
+                raise ValueError("Show the active mesh in this view first")
+            cells = tuple(self.session.working_selection())
+            if not cells:
+                raise ValueError("Select cells first")
+            if cells[-1] >= sum(len(block) for block in doc.mesh.cells):
+                raise ValueError("Select cells on the current mesh first")
+        self._set_isolation(doc if enabled else None, cells)
+        try:
+            self.sync()
+        except Exception:
+            self._set_isolation(None, ())
+            self.sync()
+            raise
+
+    def _set_isolation(self, doc, cells):
+        self._isolated_doc = doc
+        self._isolated_mesh = doc.mesh if doc else None
+        self.isolated_cells = cells
+        self.clear_cell_highlight()
+        self.set_hover_cell(None, None)
+        self.mark_found(None)
+
     def sync(self) -> None:
         """Bring every actor in line with the session; returns nothing."""
+        active = self.session.document()
+        if self.isolated_cells and (
+            active is not self._isolated_doc
+            or active.mesh is not self._isolated_mesh
+            or not self.shows(active)
+        ):
+            self._set_isolation(None, ())
         for name in list(self._entries):
             if name not in self.session.documents:
                 for actor in self._entries.pop(name).actors():
@@ -461,6 +500,8 @@ class Scene:
         if event in ("progress", "result", "probe", "find"):
             return  # nothing drawn changes
         if event == "changed" and name in self._entries:
+            if self._isolated_doc and self._isolated_doc.name == name:
+                self._set_isolation(None, ())
             self._entries[name].grid = None
         first = not self._entries
         self.sync()
@@ -469,7 +510,11 @@ class Scene:
 
     def shows(self, doc: Document) -> bool:
         """Whether ``doc`` is drawn: visible, and the pane's document if set."""
-        return doc.view.visible and self.document_filter in (None, doc.name)
+        return (
+            doc.view.visible
+            and self.document_filter in (None, doc.name)
+            and (self._isolated_doc is None or doc is self._isolated_doc)
+        )
 
     def set_document_filter(self, name: Optional[str]) -> None:
         """Draw only document ``name`` (``None`` draws every visible one)."""
@@ -489,16 +534,35 @@ class Scene:
         ):
             text.SetColor(*ink)
 
-    def _layout_scalar_bar(self, *_args) -> None:
+    def _view_geometry(self):
+        bar = self.scalar_bar
+        return self.renderer.GetSize(), (
+            bar.GetOrientation() if bar.GetVisibility() else None
+        )
+
+    def _prepare_view(self, *_args):
+        # Dock changes can shrink the space beside the legend. Follow a full
+        # fit only until the user moves the camera or recalls a saved view.
+        window = self.renderer.GetRenderWindow()
+        if window is not None and tuple(window.GetTileScale()) != (1, 1):
+            return
+        if (
+            self._fitted_camera is not None
+            and self._fit_geometry != self._view_geometry()
+        ):
+            if self.camera_state() == self._fitted_camera:
+                self.fit_camera()
+                return
+            self._fitted_camera = None
+        self._layout_scalar_bar()
+
+    def _layout_scalar_bar(self) -> None:
         """Keep the colour bar in a strip of fixed pixel size at the edge of the
         view and centre the scene in the rest (camera window centre), so the
         bar never covers the model however narrow the view is."""
         width, height = self.renderer.GetSize()
-        window = self.renderer.GetRenderWindow()
         if width <= 0 or height <= 0:
             return
-        if window is not None and tuple(window.GetTileScale()) != (1, 1):
-            return  # a magnified capture renders tiles of the same view
         bar = self.scalar_bar
         shift = (0.0, 0.0)
         reserve = 0.0
@@ -514,8 +578,8 @@ class Scene:
                 reserve = min(0.45, (_BAR_HEIGHT + _BAR_MARGIN) / height)
                 bar.SetMaximumWidthInPixels(100000)
                 bar.SetMaximumHeightInPixels(_BAR_HEIGHT)
-                bar.SetPosition(0.1, _BAR_MARGIN / 2 / height)
-                bar.SetPosition2(0.8, _BAR_HEIGHT / height)
+                bar.SetPosition(0.18, _BAR_MARGIN / 2 / height)
+                bar.SetPosition2(0.72, _BAR_HEIGHT / height)
                 shift = (0.0, -reserve)
         self.bar_reserve = reserve
         camera = self.renderer.GetActiveCamera()
@@ -529,6 +593,11 @@ class Scene:
         the colour bar."""
         self.renderer.ResetCamera(*bounds)
         self._layout_scalar_bar()
+        self._fit_beside_bar()
+        self._fitted_camera = None if bounds else self.camera_state()
+        self._fit_geometry = self._view_geometry()
+
+    def _fit_beside_bar(self):
         reserve = self.bar_reserve
         width, height = self.renderer.GetSize()
         if reserve <= 0.0 or width <= 0 or height <= 0:
@@ -560,8 +629,7 @@ class Scene:
         camera.OrthogonalizeViewUp()
         self.fit_camera()
 
-    @staticmethod
-    def _display_key(doc: Document):
+    def _display_key(self, doc: Document):
         """What the drawn grid depends on besides the mesh's kind: the mesh,
         the deformation, and a derived component array."""
         view = doc.view
@@ -571,7 +639,13 @@ class Scene:
             if view.color_by and view.component not in (None, "magnitude")
             else None
         )
-        return (id(doc.mesh), warp, derived, view.shrink)
+        return (
+            id(doc.mesh),
+            warp,
+            derived,
+            view.shrink,
+            self.isolated_cells if doc is self._isolated_doc else (),
+        )
 
     def _part_key(self, doc: Document):
         if not rd.is_part(doc.view.color_by):
@@ -592,13 +666,19 @@ class Scene:
                 )
             entry.part_names = part[1] if part else []
             shown_mesh, entry.derived = rd.display_mesh(doc.mesh, doc.view, part)
+            if doc is self._isolated_doc:
+                from .vtk_adapter import isolated_mesh
+
+                shown_mesh = isolated_mesh(shown_mesh, self.isolated_cells)
             entry.grid = mesh_to_vtk(shown_mesh, kind=doc.view.kind)
             entry.kind = doc.view.kind
             entry.mesh = doc.mesh
             entry.shrink = doc.view.shrink
             entry.display_key = (self._display_key(doc), self._part_key(doc))
             self._bind_entry_grid(entry)
-            entry.edges_mesh = cad.edge_overlay(shown_mesh)
+            entry.edges_mesh = (
+                None if doc is self._isolated_doc else cad.edge_overlay(shown_mesh)
+            )
             entry.edges_grid = (
                 None if entry.edges_mesh is None else mesh_to_vtk(entry.edges_mesh)
             )
@@ -624,8 +704,8 @@ class Scene:
         entry.edges_actor.GetProperty().SetColor(*(view.edge_color or EDGE_COLOR))
         entry.edges_actor.SetVisibility(shown and entry.edges_grid is not None)
         self._update_highlight(entry, doc)
-        self._update_ghost(entry, doc, shown)
-        self._update_extrema(entry, doc, shown)
+        self._update_ghost(entry, doc, shown and not self.isolated_cells)
+        self._update_extrema(entry, doc, shown and not self.isolated_cells)
         self._update_labels(entry, doc, shown)
         self._update_check(entry, doc, shown)
         mapper = entry.mapper
@@ -809,6 +889,12 @@ class Scene:
                     subset = np.zeros(0, dtype=np.int64)
                 else:
                     subset = np.asarray(highlighted, dtype=np.int64)
+            if doc is self._isolated_doc:
+                subset = (
+                    np.asarray(self.isolated_cells)
+                    if subset is None
+                    else np.intersect1d(subset, self.isolated_cells)
+                )
             poly = self._label_anchors(entry, doc, entity, subset)
             entry.labels_count = poly.GetNumberOfPoints()
             visible = vtkSelectVisiblePoints()
@@ -978,7 +1064,13 @@ class Scene:
         self.last_pick_position = picker.GetPickPosition()
         for name, entry in self._entries.items():
             if actor is entry.actor and entry.mesh is not None:
-                if entry.grid.GetNumberOfCells() != sum(
+                if self.isolated_cells and self._isolated_doc.name == name:
+                    from .vtk_adapter import PARENT_CELL
+
+                    cell = int(
+                        entry.grid.GetCellData().GetArray(PARENT_CELL).GetTuple1(cell)
+                    )
+                elif entry.grid.GetNumberOfCells() != sum(
                     len(b) for b in entry.mesh.cells
                 ):
                     return None
@@ -1030,7 +1122,7 @@ class Scene:
         entry = self._entries[name]
         doc = self.session.documents[name]
         n_cells = sum(len(b) for b in doc.mesh.cells)
-        if entry.grid.GetNumberOfCells() != n_cells:
+        if doc is self._isolated_doc or entry.grid.GetNumberOfCells() != n_cells:
             parent = entry.grid.GetCellData().GetArray(PARENT_CELL)
             if parent is None:
                 return None
@@ -1068,8 +1160,10 @@ class Scene:
         self.scalar_bar.SetLabelFormat(str(cfg["label_format"]))
         if cfg["orientation"] == "horizontal":
             self.scalar_bar.SetOrientationToHorizontal()
+            self.scalar_bar.SetTextPositionToPrecedeScalarBar()
         else:
             self.scalar_bar.SetOrientationToVertical()
+            self.scalar_bar.SetTextPositionToSucceedScalarBar()
         self.scalar_bar.VisibilityOn()
 
     def pick_elements(
@@ -1121,6 +1215,7 @@ class Scene:
         }
 
     def apply_camera_state(self, state: dict) -> None:
+        self._fitted_camera = None
         cam = self.renderer.GetActiveCamera()
         if "position" in state:
             cam.SetPosition(*state["position"])
@@ -1792,7 +1887,12 @@ class Scene:
         cam = self.renderer.GetActiveCamera()
         m = cam.GetCompositeProjectionTransformMatrix(width / height, -1, 1)
         matrix = [[m.GetElement(i, j) for j in range(4)] for i in range(4)]
-        return project(_cell_centroids(doc.mesh), matrix, width, height)
+        positions = project(_cell_centroids(doc.mesh), matrix, width, height)
+        if doc is self._isolated_doc:
+            hidden = np.ones(len(positions), dtype=bool)
+            hidden[list(self.isolated_cells)] = False
+            positions[hidden] = np.nan
+        return positions
 
     def cell_screen_bounds(self, document: Optional[str] = None, size=None):
         """Screen bounding box ``(x0, y0, x1, y1)`` of every cell, from its
@@ -1844,11 +1944,13 @@ class Scene:
         entry = self._entries[doc.name]
         ids = [int(i) for i in cell_indices if int(i) >= 0]
         self._highlighted = {doc.name: tuple(ids)} if ids else {}
-        if entry.grid is None or not ids:
+        if entry.grid is None or not ids or not self.shows(doc):
             self._cell_highlight_actor.VisibilityOff()
             return 0
         max_cells = entry.grid.GetNumberOfCells()
-        if max_cells != sum(len(b) for b in doc.mesh.cells):
+        if doc is self._isolated_doc or max_cells != sum(
+            len(b) for b in doc.mesh.cells
+        ):
             # A boundary drawn for a volume mesh: outline the faces of the
             # wanted volume cells.
             from vtkmodules.util.numpy_support import vtk_to_numpy

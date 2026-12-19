@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -18,11 +18,14 @@ from PySide6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..project import MissingFileIssue, recent_projects
 from ..project_revisions import pending_recoveries
+from ..tutorials import TUTORIALS
 from .appearance import themed_icon
 
 
@@ -124,20 +127,45 @@ class MissingFileResolverDialog(QDialog):
                 widget.setToolTip(str(path))
 
 
-TUTORIALS = (
-    (
-        "Two-material cantilever",
-        "Build, validate, export to Kratos MDPA and compare tip displacement.",
-    ),
-    (
-        "Hollow cylinder measurements",
-        "Measure radii, section area and mass properties with open-shell checks.",
-    ),
-    (
-        "Transient time series & probes",
-        "Step through a VTU sequence and plot line probes.",
-    ),
-)
+class EmptyView(QWidget):
+    """Keep opening a mesh discoverable when the startup dialog is disabled."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.setObjectName("emptyView")
+        self.setAttribute(Qt.WA_StyledBackground)
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.setSpacing(12)
+        self.mark = QLabel()
+        self.mark.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.mark)
+        title = QLabel("Drop a mesh here")
+        title.setAlignment(Qt.AlignCenter)
+        title.setObjectName("welcomeTitle")
+        layout.addWidget(title)
+        actions = QHBoxLayout()
+        for key, label in (
+            ("open", "Open mesh"),
+            ("series", "Time series"),
+            ("open_project", "Project"),
+        ):
+            button = QToolButton()
+            button.setDefaultAction(window.commands[key])
+            button.setText(label)
+            button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            button.setIconSize(QSize(22, 22))
+            button.setFocusPolicy(Qt.StrongFocus)
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        samples = QPushButton("Browse sample gallery")
+        samples.setFlat(True)
+        samples.clicked.connect(window.gallery_dock.show)
+        layout.addWidget(samples)
+        self.set_theme(window.theme)
+
+    def set_theme(self, theme):
+        self.mark.setPixmap(themed_icon("wire", theme).pixmap(60, 60))
 
 
 class StartPageDialog(QDialog):
@@ -148,6 +176,7 @@ class StartPageDialog(QDialog):
     and emit their signal, so the window runs its own dialog for them.
     """
 
+    tutorial_requested = Signal(str)
     project_chosen = Signal(str)
     open_mesh_requested = Signal()
     open_series_requested = Signal()
@@ -156,11 +185,16 @@ class StartPageDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("meshio++ — Start")
-        self.resize(720, 490)
+        self.resize(680, 460)
         self.selected_project: Optional[str] = None
 
         theme = getattr(parent, "theme", "dark")
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        heading = QLabel("meshio++")
+        heading.setObjectName("welcomeTitle")
+        layout.addWidget(heading)
         begin = QHBoxLayout()
         for text, signal, symbol in (
             ("Open mesh...", self.open_mesh_requested, "wire"),
@@ -169,9 +203,9 @@ class StartPageDialog(QDialog):
         ):
             button = QPushButton(text)
             button.setIcon(themed_icon(symbol, theme))
+            button.setIconSize(QSize(21, 21))
             button.clicked.connect(lambda _=False, sig=signal: self._begin(sig))
             begin.addWidget(button)
-        begin.addStretch()
         layout.addLayout(begin)
 
         recent = recent_projects()
@@ -203,6 +237,10 @@ class StartPageDialog(QDialog):
             entry.setData(Qt.UserRole, item.get("path", ""))
             self.recent_list.addItem(entry)
         self.recent_list.itemDoubleClicked.connect(self._accept_selected)
+        if not recent:
+            title.setText("Recent projects will appear here when you save a project.")
+            title.setObjectName("caption")
+            self.recent_list.hide()
         layout.addWidget(self.recent_list, 2)
 
         tut_title = QLabel("Tutorials")
@@ -210,10 +248,15 @@ class StartPageDialog(QDialog):
         layout.addWidget(tut_title)
         self.tutorial_list = QListWidget()
         self.tutorial_list.setAccessibleName("Tutorials")
-        for name, desc in TUTORIALS:
-            self.tutorial_list.addItem(
-                QListWidgetItem(themed_icon("play", theme), f"{name} — {desc}")
-            )
+        for tutorial in TUTORIALS:
+            item = QListWidgetItem(themed_icon("play", theme), tutorial.title)
+            item.setData(Qt.UserRole, tutorial.key)
+            self.tutorial_list.addItem(item)
+        self.tutorial_list.setCurrentRow(0)
+        self.tutorial_list.itemActivated.connect(self._start_tutorial)
+        self.tutorial_list.setMinimumHeight(
+            self.tutorial_list.sizeHintForRow(0) * len(TUTORIALS) + 4
+        )
         layout.addWidget(self.tutorial_list, 1)
 
         self.show_at_startup = QCheckBox("Show this page at startup")
@@ -222,14 +265,30 @@ class StartPageDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.show_at_startup)
         open_btn = QPushButton("Open selected project")
+        open_btn.setVisible(bool(recent))
+        open_btn.setEnabled(False)
+        self.recent_list.currentRowChanged.connect(
+            lambda row: open_btn.setEnabled(row >= 0)
+        )
         open_btn.setProperty("primaryTool", True)
         open_btn.clicked.connect(self._accept_selected)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.reject)
         row.addStretch()
+        start = QPushButton("Start tutorial")
+        start.setAutoDefault(False)
+        start.clicked.connect(
+            lambda: self._start_tutorial(self.tutorial_list.currentItem())
+        )
+        row.addWidget(start)
         row.addWidget(open_btn)
         row.addWidget(close_btn)
         layout.addLayout(row)
+
+    def _start_tutorial(self, item):
+        if item is not None:
+            self.reject()
+            self.tutorial_requested.emit(item.data(Qt.UserRole))
 
     def _begin(self, signal) -> None:
         # Close first: the window's file dialog must not open over this one.

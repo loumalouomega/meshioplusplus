@@ -29,7 +29,9 @@ def _sample_surface_mesh() -> mio.Mesh:
     return mio.Mesh(pts, [("triangle", tris)])
 
 
-def test_19_4_1_pipeline_graph_dock_preview_apply_and_export(qtbot, tmp_path):
+def test_19_4_1_pipeline_graph_dock_preview_apply_and_export(
+    qtbot, tmp_path, monkeypatch
+):
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.pipeline_graph_dock import PipelineGraphDock
 
@@ -61,7 +63,21 @@ def test_19_4_1_pipeline_graph_dock_preview_apply_and_export(qtbot, tmp_path):
 
     jpath = dock.export_json(tmp_path / "pipe.json")
     data = json.loads(jpath.read_text(encoding="utf-8"))
-    assert [s["op"] for s in data["steps"]] == ["extract_surface", "clean"]
+    assert data["Operations"] == [
+        {"Op": "ExtractSurface"},
+        {"Op": "Clean", "Weld": True},
+    ]
+
+    from PySide6.QtWidgets import QFileDialog
+
+    saved = tmp_path / "macro.json"
+    files = iter([(str(saved), "CLI pipeline (*.json)"), ("result.pmsh", "")])
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: next(files))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("box.obj", ""))
+    dock.export_macro_btn.click()
+    assert json.loads(saved.read_text()) == dict(
+        data, Input={"Path": "box.obj"}, Output={"Path": "result.pmsh"}
+    )
 
     mpath = dock.export_macro(tmp_path / "pipe.py")
     macro_text = mpath.read_text(encoding="utf-8")

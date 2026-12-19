@@ -42,6 +42,21 @@ def _has_polyhedra(mesh) -> bool:
     return any(b.type.startswith("polyhedron") for b in mesh.cells)
 
 
+def isolated_mesh(mesh, cells):
+    """Crop before surface extraction so even interior cells have visible faces."""
+    from .layers import _extract_cells_submesh
+
+    sizes = [len(block) for block in mesh.cells]
+    data = dict(mesh.cell_data)
+    data[PARENT_CELL] = np.split(
+        np.arange(sum(sizes), dtype=np.int64), np.cumsum(sizes)[:-1]
+    )
+    tagged = mio.Mesh(
+        mesh.points, mesh.cells, point_data=dict(mesh.point_data), cell_data=data
+    )
+    return _extract_cells_submesh(tagged, np.asarray(cells, dtype=np.int64))
+
+
 def surface_of(mesh):
     """The boundary of ``mesh`` with its cell data carried through
     ``surface:parent_cell`` (``extract_surface`` itself drops cell data)."""

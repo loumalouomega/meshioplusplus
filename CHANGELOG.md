@@ -9,8 +9,18 @@ notable enhancements, and breaking changes. Breaking changes are called out expl
 "Version bumps" section of `AGENTS.md`.
 
 
-## Unreleased
+## v21.3.0 (2026-12-18)
 
+This release updates the [desktop workspace](doc/gui.md), bundles the documentation for offline use and reduces allocations in mesh operations. The C++ ABI remains at 49.
+
+- **Help** opens the bundled manual and desktop guide in the browser, with local search and illustrations. The online edition remains available.
+- **Desktop navigation** keeps field selection, picking and colour ranges within reach when the ribbon folds. Use keyboard shortcuts to find entities, inspect plotted samples and locate extrema. The Contrast tab previews colour vision and checks viewport and plot colours.
+- **Accessibility** adds announcements for original IDs, active field values and units, instructions, validation and progress. **View → Recent messages** keeps the last 100 messages.
+- **Settings** groups preferences, quick access and keyboard shortcuts. Configure autosave, recent files, selection radius, X-ray opacity, playback speed and dock animation.
+- **File → Macros** runs and exports CLI JSON pipelines alongside Python scripts.
+- **Selection Sets** can grow by rings or surface angle, stop at material changes or non-manifold junctions, and temporarily isolate selected cells, including interior elements.
+- **Breaking:** The desktop viewport follows the window theme by default. Choose **View → White viewport** to retain the previous background for viewing and snapshots. Headless rendering is unchanged.
+- **Breaking:** Pipeline Graph JSON export now uses the CLI schema (`Input`, `Operations`, `Output`). Convert older lowercase graph files before running them as CLI pipelines.
 - Performance (roadmap 5.31, 5.34, 5.36, 5.40-5.43): fewer heap allocations and instructions in `stats`, `mass_properties`, `diff`, `split_interface`, `reorder`/`partition` (ragged), `read_abaqus`, `read_gmsh` (2.2 ASCII), `read_op2`, `read_rst`, `conservative_interpolate`, `compute_sdf` (chunked queries, lower peak memory), `render` and `mesh_cad_surface`/`boundary_layer`. Output is bit-identical; no ABI change.
 
 ## v21.2.0 (2026-12-14)

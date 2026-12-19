@@ -9,11 +9,57 @@ meshioplusplus-gui part.vtu result.vtu
 
 It covers post-processing (colour by field, volume or boundary, edges, colour maps, screenshots), every public operation through generated forms, CAD pre-processing (face and edge picking on B-rep models, meshing, sizing and boundary layers from selections), transient results (a time slider over [sequences](./sequences.md), line probes and plots), and macros. Every action is a replayable line of Python, and a session exports as a [pipeline](./pipeline.md).
 
-![The native ribbon and document panel with a height field on a quad mesh](/images/desktop-gui.png)
+![The viewport toolbar, colour-map preview and Model Tree around a hexahedral mesh coloured by displacement](/images/desktop-gui.png)
 
 Browse the [desktop workflow gallery](./gui-gallery.md) for a visual guide to workspace settings, sketches, mesh controls, solver tools, result analysis and offline examples.
 
+## Offline documentation
+
+Choose **Help → Documentation** for the full manual or **Help → Desktop guide** for this page. Installed packages open their own version of the site in your browser. Search, navigation and illustrations work offline while the desktop is running. The separately hosted interactive web viewer, Doxygen reference and external links require a connection. **Help → Online documentation** always opens the published site.
+
 ## Desktop workspace
+
+### Navigate the viewport
+
+Choose a walkthrough on the start page and click **Start tutorial** to open its steps. Drop a mesh into the empty viewport, open a time series or project, or choose **Browse sample gallery**. The top right of the menu bar keeps pinned commands beside Undo, Redo and Theme. On narrow windows the ribbon groups camera directions under **Views** and switches to icons with group labels when space runs out.
+
+The toolbar above the mesh stays available when you fold the ribbon with **Ctrl+F1**. Switch documents on the left, frame the active mesh or select entities in the middle, and choose a field on the right. Choose **(solid)** to clear field colouring. The **Documents** panel previews each colour map and groups layer actions below the file list. In **Model Tree**, expand a branch to see the individual blocks, regions or fields. Saving a scene reveals the restore controls.
+
+A fitted view adjusts when you open panels or resize the window. Moving the camera manually keeps your chosen framing. The viewport follows the window theme. Choose **View → White viewport** to keep a white background across themes, including in snapshots. The desktop remembers this choice. Headless rendering still defaults to white.
+
+The status bar shows the current picking mode. Use its menu to switch from rotation to a selection tool. For a numerical field, **Documents → Colour range** shows the limits used by the renderer. **Lock** keeps the current limits, **Set range** accepts explicit bounds and **Auto** follows the data. Use the arrow beside the range mode to move the legend between the right and bottom edges.
+
+### Desktop preferences
+
+Choose **Settings → Preferences** or press **Ctrl+,**. Use **OK** to apply changes or **Cancel** to discard them. **Restore Defaults** resets all three tabs for review before you apply. The desktop saves these choices with the workspace on close. Launching with `--fresh` leaves the saved preferences alone.
+
+![Interaction preferences for selection radius, X-ray opacity and playback speed](/images/desktop-preferences.png)
+
+| Tab | Controls |
+| --- | --- |
+| Appearance | Choose dark, light or high contrast, keep the viewport white, use icons only in the ribbon or reduce motion by disabling dock animations. |
+| Interaction | Set the selection brush radius (20 px by default), X-ray opacity (35% the next time X-ray is enabled) and timeline playback speed (4 fps). |
+| Files | Show the start page at launch, choose a project folder autosave interval (5 minutes) and set the recent mesh limit (12). Zero turns either option off. Lowering the limit trims the recent list. |
+
+**Settings → Quick access** manages pinned commands. **Settings → Keyboard shortcuts** edits bindings and shows conflicts.
+
+### Keyboard inspection
+
+Hold **Alt** to reveal numbered ribbon tabs. Press **Alt+1** through **Alt+7** to select a tab, then **Down** to enter its tools. Use the arrow keys to move between tools and **Up** to return to the tabs. Closing a modal dialog restores focus to its invoking control when it is still available.
+
+| Shortcut | Action |
+| --- | --- |
+| **Ctrl+Shift+F** | Filter the colour fields. Type part of a name and press Enter to use the first match. |
+| **Ctrl+G** | Enter a node or cell ID, or use `xyz 1.5 0 2` to locate the closest node on the displayed shape. While picking a line or measurement, use this shortcut for each node. |
+| **Enter** in the entity table | Frame the current node or element using its original ID, even after sorting or filtering. |
+| **Ctrl+Shift+H** | Review **View → Recent messages**. Use **Ctrl+C** to copy selected text and **Esc** to return. |
+| **Ctrl+Shift+Y** | Open **Plot → Samples** for the plotted profiles, pinned references and histories. |
+
+**Recent messages** keeps up to 100 messages in memory for each window, newest first. Choose **Clear history** to empty it. Find and viewport queries report original IDs and the active field value when available, using the unit entered for the legend. Working selections list up to five IDs per kind and a count for the rest. The history also includes picking instructions, preflight results, warnings and errors.
+
+Screen readers receive progress updates when the stage changes or progress enters a new ten-percent interval. During playback, rapid steps are combined into one announcement after a pause. A deliberate seek or the last step is announced immediately.
+
+In **Samples**, choose a curve and move through its rows with the arrow keys. **Minimum** and **Maximum** skip gaps and select the first matching sample. **Ctrl+C** copies the selected row with headers and full precision. **Locate** or **Enter** marks the sample on a live profile or seeks a transient history. Pinned profiles and standalone histories can be inspected and copied. Use **Plot → CSV** for all curves.
 
 ### Find a tool
 
@@ -62,9 +108,9 @@ Open one or more files with **Ctrl+O** or drop them into the window. The applica
 
 Use **File → Macros** to run a saved macro, **Edit** for undo and redo, and **View** for display and ribbon settings. **Window → Switch document** lists open documents and marks the active one. The **Window** menu also switches viewport layouts and reopens hidden panels. **Help** includes command search, keyboard shortcuts, the desktop guide and version information.
 
-**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. The grid button switches to icons only. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
+**Find command** (`Ctrl+Shift+P`) searches available actions and the operation catalogue. Type a name with spaces or underscores. Press Enter for the first result or double-click a result. Choose **Settings → Preferences → Appearance** to show only icons. The chevron or `Ctrl+F1` collapses the ribbon. Select a tab to expand it. The **Console** button shows the IPython dock, initially hidden to leave room for the mesh.
 
-**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches opacity between 35% and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
+**Wireframe** and **Points** are alternative representations. Toggle the selected mode off to return to shaded faces. **X-ray** switches between your preferred opacity and 100%. These controls preserve the underlying mesh. Display and visibility commands replay in macros. Camera position, axes and panel layout are local to the window.
 
 ```python
 session.set_view(representation="wireframe", opacity=0.35)
@@ -102,7 +148,11 @@ Operations, reads, writes and macros run on a worker thread. The core releases t
 
 ## Macros
 
-A macro is a plain Python script run in the session namespace, so it can use `session`, `mio`, `np` and `mesh` like the console. Commands inside a macro are not logged one by one: the log records the `session.run_macro(...)` call, so a saved session replays to the same state.
+**File → Macros** accepts Python scripts and [CLI pipeline JSON](./pipeline.md). Choose **Run macro file** to open either format. For JSON, check the output path and working directory and expand the details to review the instructions before running. The CLI reads and writes files on disk and reports results to the console. It leaves open meshes unchanged. Run only trusted files, as the pipeline can replace existing output files.
+
+Choose **Save session as macro** and select **CLI pipeline** or use **Export CLI pipeline** directly. Start with one mesh opened from disk and apply supported operations. If the mesh has no recorded save, choose the output path when prompted. Export writes instructions only. View changes are skipped. For multiple documents, custom Python or unsupported operations, choose **Python** instead. The Pipeline Graph editor also exports CLI JSON and lets you choose both mesh paths.
+
+A Python macro is a plain Python script run in the session namespace, so it can use `session`, `mio`, `np` and `mesh` like the console. Commands inside a macro are not logged one by one: the log records the `session.run_macro(...)` call, so a saved session replays to the same state.
 
 ```python
 # macros/clean_and_skin.py
@@ -115,17 +165,20 @@ session.set_view(color_by=None, show_edges=True)
 | --- | --- |
 | `%macro list` | the macros found, by name |
 | `%macro run clean_and_skin` | run a named macro, or a file path |
-| `%macro save session.py` | write the session log as a macro |
+| `%macro save session.py` | write the session log as a Python macro |
+| `%macro save steps.json` | export a compatible session with recorded input and output paths |
+| `%macro run steps.json` | execute a CLI pipeline on disk |
 | `%mio info part.vtu` | a [`meshioplusplus` CLI](./cli.md) verb, on files (`session.cli([...])`) |
 | File → Macros | the same list, *Run file…* and *Save session as macro…* |
 
-Named macros are the `*.py` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order; the first folder wins on a name clash. Magics are logged as the Python call they stand for, never as `%...`, so a saved macro is always plain Python.
+Named macros are the `*.py` and `*.json` files of `$MESHIOPLUSPLUS_GUI_MACROS` (folders separated by `os.pathsep`), `~/.config/meshioplusplus-gui/macros/` (`$XDG_CONFIG_HOME` is honoured) and `./macros`, in that order. The first folder wins on a name clash, with Python first inside each folder. Use a full path to select another file.
 
 ### Without a window
 
 Macros also run without Qt, for batch work and CI:
 
 ```sh
+meshioplusplus-gui --macro steps.json --headless
 meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless
 meshioplusplus-gui part.vtu --macro clean_and_skin.py --headless --screenshot part.png --save-log replay.py
 ```
@@ -353,7 +406,7 @@ See the [event and report examples](./gui-gallery.md#group-33) and the [FEM note
 
 Use **Window → Workspaces** to switch between compact, CAD, meshing and results layouts. In **Customise ribbon…**, type a tab or group name to narrow the list. Clearing the search restores the full list and keeps your check marks. Use Down from a tab to enter its tools, Left or Right to move between enabled buttons, Home or End to jump and Up to return. **Find command** explains disabled actions and offers shortcuts to prerequisites such as opening a series or choosing a field.
 
-**Window → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Window → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
+**Settings → Quick access → Customise quick access…** searches by name or identifier. Pin, unpin or move a command, then accept the changes. Filter **Settings → Keyboard shortcuts…** by command, key combination or context. Hidden rows keep their edits and participate in conflict checks. The editor validates keys and checks conflicts by focus context.
 
 **Save current layout…** records local dock positions, the active tab, hidden groups, compact mode, quick access, viewport layout and splitter proportions. To share the arrangement, use **Export layout…** and **Import layout…**. The JSON includes panel visibility and view choices. Native window coordinates, model contents and file history stay local. Review unavailable commands before applying. Missing pins stay in the list for when their provider returns. **Reset layout** brings the panels and ribbon back without editing the model. [See the workspace controls](./gui-gallery.md#group-1).
 
@@ -361,9 +414,20 @@ Three Qt-free modules back the interface work in [roadmap 21.1, 21.34 and 21.36]
 
 ### Analysis building blocks
 
-The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
+In **Analysis → Contrast**, choose a colour vision simulation and click **Check current viewport and plots** to refresh the legend preview and contrast table. The simulation changes the preview only. The table uses configured background colours, so the appearance of translucent labels over mesh geometry can vary. The **Contrast** tab shows sample text in your chosen foreground and background colours. The buttons give the hex values. Compare the ratio with the thresholds for text and plot lines before applying colours elsewhere.
 
-The Selection Sets dock has a working-selection row: *Grow* adds one ring of node-sharing cells, *Shrink* removes one, *Invert* flips the set within the document, *Undo* and *Redo* step through selections only (mesh edits never touch this history) and *Save as set* promotes the result to a named set. From Python, `session.select_cells`, `grow_selection(rings=…, max_angle=…, stop_sets=[…])`, `shrink_selection`, `invert_selection`, `undo_selection`, `redo_selection` and `promote_selection` do the same. Growth by angle stops at a fold, and cells of a named seam set are never added. The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within 20 pixels, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Lasso gestures, visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 21.3](./roadmap.md#gui-precise-viewport-selection)).
+### Selection growth
+
+In **Selection Sets**, **Grow** adds one ring of cells that share a node with the selection. Expand **Growth options** to choose more rings or **Surface angle**. Angle growth follows neighbouring faces while the angle between their normals stays within the limit. Both modes support two independent stops.
+
+- **Stop at material changes** keeps each seed within its own material. Section assignments take priority, with unassigned cells treated as a separate group. Without sections, the first available cell field supplies the labels in this order — `material_id`, `gmsh:physical`, `property_id`, `material`, `block_id`. If none exists, the selection stays unchanged and the dock explains why.
+- **Stop at non-manifold junctions** crosses only a shared edge on surfaces, a shared face in solids or a shared endpoint on lines with exactly two owners. This also prevents jumps between surfaces touching only at a corner.
+
+Choose **Isolate selection** to show just the current working cells in the main viewport. The isolated cells stay fixed while you refine the selection. Window, brush and lasso picks ignore hidden cells. Grow and Invert still operate on the full mesh. **Restore view** in the dock or status bar brings back the visible layers and highlights your current selection. Switching documents, hiding the active layer or replacing its mesh also ends isolation. Isolation leaves the document, camera settings and selection history intact.
+
+**Shrink** removes one ring, **Invert** flips the working selection within the document, **Undo** and **Redo** step through selection history and **Save as set** promotes the result to a named set. In Python, use `session.grow_selection(rings=3, stop_at_material=True, stop_at_non_manifold=True)` or replace `rings=3` with `max_angle=30`. Add `stop_sets=["seam"]` to exclude a named seam. Use `session.undo_selection()` to restore the previous IDs.
+
+The dock's `pick_in_view` selects cells whose centroids project into a screen rectangle (containment, or crossing), a polygon lasso or a radius brush under the current camera, optionally adding to the working set (`Scene.cell_screen_positions` gives the projected positions). Two pick modes on the toolbar drive it: *window* (drag left to right to select cells wholly inside, right to left to include cells the box touches, shift to add) and *brush* (click to select cells within the configured brush radius, shift to add). Rectangles compare each cell's screen bounding box (`Scene.cell_screen_bounds`). Visible-only versus through selection and the depth-ordered candidate list remain to be wired ([roadmap 20.10](./roadmap.md#gui-precise-viewport-selection)).
 
 Further Qt-free modules back the roadmap groups [21.3](./roadmap.md#gui-precise-viewport-selection), [21.20](./roadmap.md#gui-load-paths-time-functions-and-combinations), [21.30](./roadmap.md#gui-modal-and-harmonic-response), [21.31](./roadmap.md#gui-signal-analysis-and-experimental-correlation) and [21.37](./roadmap.md#gui-extension-development-and-distribution). `selection_ops` provides containment and crossing windows, polygon lasso, radius brush, depth-ordered candidates, growth by adjacency or angle that stops at named cells, one-ring shrink, inversion within a scope, and a selection history separate from mesh undo. `load_functions` evaluates table, ramp, step and sine time functions and linear load combinations, and reports the governing combination at an entry. `signal_analysis` resamples, detrends, filters, computes amplitude spectra, cross-correlation lag and fit metrics. `modal` computes the modal assurance criterion, matches modes between two sets and builds a receptance by modal superposition with its resonance peaks. `extension_check` finds shortcut conflicts among enabled extensions, previews what enabling one would introduce and keeps the settings of absent extensions.
 
@@ -501,7 +565,7 @@ The *Inspect* ribbon tab checks a model before it is solved.
 
 - **Colour by part.** *Colour by* also offers `part:block`, `part:cell_type`, `part:region` (from the regions or cell sets of the file) and `part:material` (from the problem's section assignments), each with a legend in place of the colour bar.
 - **IDs.** *Node IDs* and *Elem IDs* label the visible nodes or element faces on meshes of up to 5,000 of them; on a larger mesh only highlighted cells (a selection set) and their nodes are labelled. IDs are the file's own numbers when the reader keeps them (Nastran, Abaqus, Kratos MDPA, LS-DYNA, Radioss, MED, libMesh), else numbers from 1; the query readout, the results table and the markers use the same numbering.
-- **Find ID.** *Find ID* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
+- **Find.** *Find* (Ctrl+G) takes `node 412` or `cell 17`, marks and frames the entity and lists its values in the status bar: `session.find('node', 412)`.
 - **Shrink and mesh checks.** *Shrink* draws each cell apart (`session.set_view(shrink=0.8)`); *Free edges* and *Non-manif.* draw the boundary and non-manifold edges in red, with their count in the display panel.
 
 ![A hexahedral and a tetrahedral part coloured by region with a legend, element IDs on the visible faces, and the free-edge check](/images/desktop-gui-inspection.png)
@@ -612,7 +676,7 @@ Nothing runs until *Apply*, and then only lines that pass `assistant.check_comma
 ## Everyday workflow
 
 - **Start page and recent files.** With no file on the command line the window opens on a start page with *Open mesh*, *Open series*, *Open project* and the recent projects (*File → Start page* reopens it; its check box turns it off). *File → Open recent* lists recent projects and meshes.
-- **Projects.** *Save project* writes a portable `.zip` archive or a project folder (pick the filter); *Open project* takes either. Opening offers a newer autosave and, when assets moved or changed, a dialog to point each at its new file. While a project folder is open and documents have unsaved changes, the window autosaves a recovery copy every five minutes.
+- **Projects.** *Save project* writes a portable `.zip` archive or a project folder (pick the filter); *Open project* takes either. Opening offers a newer autosave and, when assets moved or changed, a dialog to point each at its new file. While a project folder is open and documents have unsaved changes, the window autosaves a recovery copy every five minutes by default.
 - **Unsaved changes.** A document is modified when its mesh differs from the one last read or written (`session.modified_documents()`; undoing back to that mesh clears it). Closing the window with modified documents offers to save them as a project, discard them or cancel.
 - **Workspace.** The window's size, dock layout, theme, recent meshes and the start-page choice are kept in `$XDG_CONFIG_HOME/meshioplusplus-gui/workspace_prefs.json`; `meshioplusplus-gui --fresh` ignores and keeps them.
 - **Command queue.** A command given while another runs waits and runs next; if the running one fails, the waiting ones are dropped and the error says how many.

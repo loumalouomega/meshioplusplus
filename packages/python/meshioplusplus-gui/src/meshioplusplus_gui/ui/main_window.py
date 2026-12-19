@@ -9,13 +9,17 @@ it in the console and leaves it in the session log.
 
 from __future__ import annotations
 
+import json
 from collections import Counter, deque
+from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import (
     QByteArray,
     QObject,
     QRunnable,
+    QSignalBlocker,
+    QSize,
     Qt,
     QThreadPool,
     QTimer,
@@ -37,9 +41,11 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QToolBar,
     QToolButton,
@@ -52,16 +58,21 @@ from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor
 
 from .. import results_display as rd
-from ..operations import command_spec
+from ..operations import MissingPipelineOutput, command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..session import Session, call_text, find_macros
-from .appearance import THEMES, style_window
+from .announcements import Announcements, selection_summary
+from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
 from .model_tree import ModelTreeDock
+from .navigation import Navigation
 from .op_dialog import CommandDialog, OperationDialog
 from .panels import PlotDock, TimeBar
+from .preferences import Preferences, read_options
 from .results_table_dock import ResultsTableDock
 from .ribbon import Ribbon
+from .start_page import EmptyView
+from .view_bar import ColourScale, ViewBar
 
 #: How a click picks in the viewport: rotate, CAD faces, CAD edges, or a
 #: read-out of the cell and point under the cursor.
@@ -69,15 +80,6 @@ PICK_MODES = ("off", "faces", "edges", "query", "window", "brush", "lasso", "han
 
 #: Smallest distance in pixels between two points of a lasso outline.
 LASSO_STEP = 4
-
-#: Pixel radius of the brush pick mode.
-BRUSH_RADIUS = 20
-
-#: Minutes between autosaves of an open project folder (0 turns them off).
-AUTOSAVE_MINUTES = 5
-
-#: Recent mesh files kept for *File → Open recent*.
-_RECENT_FILES = 12
 
 #: Longest repr of an operation's non-mesh result echoed in the console.
 _RESULT_ECHO = 2000
@@ -153,10 +155,12 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("meshio++")
         self.resize(1400, 900)
         self.theme = "dark"
+        self.messages = Announcements(self)
         style_window(self, self.theme)
         self.commands = {}
         self.bookmark = None
         self._presentation_saved: Optional[dict] = None
+        self._was_folded = False
         #: Commands waiting for the running one: ``(code, background, record)``.
         self._queue = deque()
         self._then = None
@@ -264,7 +268,12 @@ class MainWindow(QMainWindow):
         self.viewport_grid = ViewportGrid(
             self.session, self.scene, self.vtk_widget, self
         )
-        self.setCentralWidget(self.viewport_grid)
+        canvas = QWidget()
+        canvas_layout = QVBoxLayout(canvas)
+        canvas_layout.setContentsMargins(0, 0, 0, 0)
+        canvas_layout.setSpacing(0)
+        canvas_layout.addWidget(self.viewport_grid, 1)
+        self.setCentralWidget(canvas)
 
         self.console = Console(self.session, self)
         self.console.set_default_style("linux")
@@ -328,6 +337,7 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.problem_dock)
         self.problem_dock.hide()
+        self.problem_dock.validation.connect(self.messages.post)
 
         self.selection_dock = SelectionSetsDock(
             self.session,
@@ -525,9 +535,10 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.measurement_dock)
         self.measurement_dock.hide()
+        self.measurement_dock.instruction.connect(self.messages.post)
 
         self.presentation_dock = PresentationDock(
-            self.session, self.scene, on_render=self._render_canvas, parent=self
+            self.session, self.scene, on_render=self._refresh_legend, parent=self
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.presentation_dock)
         self.presentation_dock.hide()
@@ -577,6 +588,26 @@ class MainWindow(QMainWindow):
         self._build_menus()
         self._build_ribbon()
         self._build_quick_access()
+        self.navigation = Navigation(self)
+        for key in ("isolate", "show_all", "tree", "scenes"):
+            self.layer_tools.addAction(self.commands[key])
+        self.empty_view = EmptyView(self)
+        canvas_layout.addWidget(self.empty_view, 1)
+        self.colour_scale = ColourScale(self)
+        self.scale_layout.addWidget(self.colour_scale)
+        self.selection_dock.isolate_btn.clicked.connect(
+            lambda: self.colour_scale.refresh(self.scene, self.session.document())
+        )
+        self.view_bar = ViewBar(self)
+        self.field_search = QAction("Filter colour fields", self)
+        self.field_search.setShortcut("Ctrl+Shift+F")
+        self.field_search.triggered.connect(self.view_bar.field.showMenu)
+        self.addAction(self.field_search)
+        self.plot_dock.samples_button.setShortcut("Ctrl+Shift+Y")
+        self.addAction(self.plot_dock.samples_button)
+        canvas_layout.insertWidget(0, self.view_bar)
+        self._refresh_mode()
+        self._apply_background()
         self._refresh_panel()
         self._name_dock_objects()
         self._fit_tool_panels()
@@ -584,8 +615,7 @@ class MainWindow(QMainWindow):
         self.session.screenshot_provider = self._capture
         self._autosave_timer = QTimer(self)
         self._autosave_timer.timeout.connect(self.autosave)
-        if AUTOSAVE_MINUTES > 0:
-            self._autosave_timer.start(AUTOSAVE_MINUTES * 60_000)
+        self.apply_options({})
         if persist_workspace:
             self.restore_workspace()
         self.vtk_widget.Initialize()
@@ -600,10 +630,18 @@ class MainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.doc_list = QListWidget()
+        self.doc_list.setAccessibleName("Open documents")
+        self.doc_list.setTextElideMode(Qt.ElideMiddle)
         self.doc_list.itemChanged.connect(self._visibility_changed)
         self.doc_list.setMinimumWidth(210)
+        self.doc_list.setMinimumHeight(48)
         self.doc_list.currentTextChanged.connect(self._on_doc_selected)
-        layout.addWidget(self.doc_list)
+        self.doc_list.setIconSize(QSize(16, 16))
+        layout.addWidget(self.doc_list, 1)
+        self.layer_tools = QToolBar("Layer actions")
+        self.layer_tools.setObjectName("layerTools")
+        self.layer_tools.setIconSize(QSize(17, 17))
+        layout.addWidget(self.layer_tools)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.PlainText)
@@ -620,7 +658,9 @@ class MainWindow(QMainWindow):
         self.kind_box.addItems(["volume", "surface"])
         self.kind_box.currentTextChanged.connect(lambda text: self._set_view(kind=text))
         self.cmap_box = QComboBox()
-        self.cmap_box.addItems(COLORMAPS)
+        self.cmap_box.setIconSize(QSize(48, 10))
+        for name in COLORMAPS:
+            self.cmap_box.addItem(gradient_icon(name), name)
         self.cmap_box.currentTextChanged.connect(lambda text: self._set_view(cmap=text))
         self.edges_box = QCheckBox()
         self.edges_box.toggled.connect(lambda on: self._set_view(show_edges=on))
@@ -692,6 +732,8 @@ class MainWindow(QMainWindow):
         self.scale_row = scale_row
         form.addRow("Scale", scale_row)
         form.addRow(self.ghost_box)
+        self.scale_layout = QVBoxLayout()
+        layout.addLayout(self.scale_layout)
         self.extrema_label = QLabel()
         self.extrema_label.setWordWrap(True)
         self.extrema_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -700,8 +742,13 @@ class MainWindow(QMainWindow):
         self.selection_label.setWordWrap(True)
         layout.addWidget(self.selection_label)
         dock = self.documents_dock = QDockWidget("Documents", self)
-        dock.setWidget(panel)
+        scroll = QScrollArea(dock)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(panel)
+        dock.setWidget(scroll)
         self.addDockWidget(Qt.LeftDockWidgetArea, dock)
+        self.resizeDocks([dock], [285], Qt.Horizontal)
 
     def _build_menus(self):
         def command(key, text, slot, shortcut=None):
@@ -778,7 +825,7 @@ class MainWindow(QMainWindow):
         )
         command(
             "pipeline",
-            "Export session as pipeline...",
+            "Export CLI pipeline (.json)…",
             self._export_pipeline_dialog,
         )
 
@@ -903,6 +950,13 @@ class MainWindow(QMainWindow):
             self._show_scenes,
             "Ctrl+Shift+B",
         )
+        action(
+            self.view_menu,
+            "messages",
+            "Recent &messages…",
+            self.messages.review,
+            "Ctrl+Shift+H",
+        )
         action(view_menu, "reset", "&Reset camera", self._reset_camera, "R")
 
     def _build_toolbars(self):
@@ -1014,7 +1068,9 @@ class MainWindow(QMainWindow):
         add(
             "translucent",
             "Translucent",
-            lambda on: self._set_view(opacity=0.35 if on else 1.0),
+            lambda on: self._set_view(
+                opacity=self.options["xray_opacity"] / 100 if on else 1.0
+            ),
             True,
         )
         add("solid", "Solid colour", lambda: self._set_view(color_by=None))
@@ -1057,7 +1113,7 @@ class MainWindow(QMainWindow):
             "Compare a field of two results or two steps...",
             self._compare_dialog,
         )
-        add("find", "Find a node or cell by ID...", self._find_dialog)
+        add("find", "Find by ID or coordinates…", self._find_dialog)
         actions["find"].setShortcut(QKeySequence("Ctrl+G"))
         self.addAction(actions["find"])
         add(
@@ -1104,9 +1160,14 @@ class MainWindow(QMainWindow):
         self.switch_menu.aboutToShow.connect(self._fill_switch_menu)
         panels.addAction(actions["split_view"])
         self.workspace_menu = panels.addMenu("&Workspaces")
-        self.quick_menu = panels.addMenu("&Quick access")
+        settings = self.settings_menu = self.menuBar().addMenu("&Settings")
+        add("preferences", "&Preferences…", self.edit_preferences)
+        actions["preferences"].setShortcut("Ctrl+,")
+        settings.addAction(actions["preferences"])
+        settings.addSeparator()
+        self.quick_menu = settings.addMenu("&Quick access")
         self.quick_menu.aboutToShow.connect(self._fill_quick_menu)
-        panels.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
+        settings.addAction("&Keyboard shortcuts…", self.edit_shortcuts)
         self.workspace_menu.aboutToShow.connect(self._fill_workspace_menu)
         panels.addSeparator()
         from . import tool_panels
@@ -1214,7 +1275,7 @@ class MainWindow(QMainWindow):
             "range_data": "Lock",
             "range_steps": "All steps",
             "deform": "Deform",
-            "find": "Find ID",
+            "find": "Find",
             "import_history": "Import data",
             "history": "History",
             "results_table": "Table",
@@ -1287,7 +1348,6 @@ class MainWindow(QMainWindow):
             "wire",
             "points",
             "translucent",
-            "theme",
             "presentation",
         ):
             self.view_menu.addAction(actions[key])
@@ -1300,12 +1360,21 @@ class MainWindow(QMainWindow):
         )
         self.ribbon.operation_requested.connect(self._operation_dialog)
         self.view_menu.addSeparator()
+        self.white_canvas = self.view_menu.addAction("White viewport")
+        self.white_canvas.setCheckable(True)
+        self.white_canvas.toggled.connect(self._apply_background)
         self.view_menu.addAction(self.ribbon.compact)
         self.view_menu.addAction(self.ribbon.fold)
+        self._help_site = None
         help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction("&Documentation", self._open_help)
+        help_menu.addAction("Desktop &guide", self._open_guide)
+        help_menu.addAction(
+            "&Online documentation", lambda: self._open_help(online=True)
+        )
+        help_menu.addSeparator()
         help_menu.addAction(self.ribbon.search)
         help_menu.addAction("Keyboard &shortcuts…", self._show_shortcuts)
-        help_menu.addAction("Desktop &guide", self._open_guide)
         help_menu.addSeparator()
         help_menu.addAction("&Diagnostic bundle…", self.show_diagnostics)
         help_menu.addAction("&About meshio++", self._about)
@@ -1338,6 +1407,8 @@ class MainWindow(QMainWindow):
             "scenes",
             "plots",
             "theme",
+            "preferences",
+            "messages",
             "presentation",
         }
         self.ribbon.prerequisites = {}
@@ -1488,6 +1559,23 @@ class MainWindow(QMainWindow):
     def _show_layers(self, isolate):
         self.run_command(call_text("session", "show_layers", isolate=isolate))
 
+    def edit_preferences(self):
+        dialog = Preferences(self)
+        if dialog.exec() == QDialog.Accepted:
+            dialog.apply(self)
+        dialog.deleteLater()
+
+    def apply_options(self, prefs):
+        self.options = read_options(prefs)
+        self.setAnimated(not self.options["reduce_motion"])
+        self.time_bar.fps.setValue(self.options["playback_fps"])
+        del self.recent_files[self.options["recent_limit"] :]
+        minutes = self.options["autosave_minutes"]
+        if minutes:
+            self._autosave_timer.start(minutes * 60_000)
+        else:
+            self._autosave_timer.stop()
+
     def set_theme(self, theme: str) -> None:
         """Switch between ``'dark'``, ``'light'`` and ``'high_contrast'`` palettes."""
         style_window(self, theme)
@@ -1495,14 +1583,26 @@ class MainWindow(QMainWindow):
         from .tool_panels import update_icons
 
         self.ribbon.set_theme(theme)
+        self._refresh_mode()
         update_icons(self, theme)
         self.model_tree_dock.set_theme(theme)
         self.time_bar.set_theme(theme)
         self.plot_dock.set_theme(theme)
         self.plot_dock.refresh(self.session.document())
-        # The viewport stays plain white (the model reads best on it), except
-        # in high contrast, which draws on black.
-        bg = (0.0, 0.0, 0.0) if theme == "high_contrast" else BACKGROUND
+        self.view_bar.set_theme(theme)
+        self.empty_view.set_theme(theme)
+        with QSignalBlocker(self.doc_list):
+            for i in range(self.doc_list.count()):
+                self.doc_list.item(i).setIcon(self.view_bar.document.icon())
+        self._apply_background()
+
+    def _apply_background(self):
+        theme = self.theme
+        bg = {"high_contrast": (0.0, 0.0, 0.0), "dark": (0.14, 0.165, 0.21)}.get(
+            theme, BACKGROUND
+        )
+        if self.white_canvas.isChecked():
+            bg = BACKGROUND
         self.scene.set_background(bg)
         self.viewport_grid.set_background(bg)
         self._color_axes_labels(bg)
@@ -1528,6 +1628,7 @@ class MainWindow(QMainWindow):
         docks = self.findChildren(QDockWidget)
         if on:
             if self._presentation_saved is None:
+                self._was_folded = self.ribbon.scroll.isHidden()
                 self._presentation_saved = {dock: dock.isVisible() for dock in docks}
             for dock in docks:
                 dock.hide()
@@ -1535,8 +1636,10 @@ class MainWindow(QMainWindow):
         elif self._presentation_saved is not None:
             for dock, visible in self._presentation_saved.items():
                 dock.setVisible(visible)
-            self.ribbon._collapse(False)
+            self.ribbon._collapse(self._was_folded)
             self._presentation_saved = None
+        self.view_bar.setVisible(not on and bool(self.session.documents))
+        self.field_search.setEnabled(not on and bool(self.session.documents))
         self.commands["presentation"].setChecked(bool(on))
 
     def store_named_camera(self, name: str) -> None:
@@ -1620,8 +1723,6 @@ class MainWindow(QMainWindow):
         if self.recent_files:
             self.recent_menu.addSection("Meshes")
         for path in self.recent_files:
-            from pathlib import Path
-
             act = self.recent_menu.addAction(Path(path).name)
             act.setToolTip(path)
             act.triggered.connect(lambda _=False, p=path: self._open_paths([p]))
@@ -1662,11 +1763,19 @@ class MainWindow(QMainWindow):
         dialog.show_at_startup.toggled.connect(
             lambda on: setattr(self, "start_page_at_launch", on)
         )
+        dialog.tutorial_requested.connect(self._start_tutorial)
         dialog.open_mesh_requested.connect(self._open_dialog)
         dialog.open_series_requested.connect(self._open_series_dialog)
         dialog.open_project_requested.connect(self._open_project_dialog)
         if dialog.exec() and dialog.selected_project:
             self.open_project(dialog.selected_project)
+
+    def _start_tutorial(self, key):
+        dock = self.tutorial_dock
+        dock.choice.setCurrentIndex(dock.choice.findData(key))
+        dock.show()
+        dock.raise_()
+        dock.start()
 
     def _orient(self, direction):
         renderer = self.scene.renderer
@@ -1743,12 +1852,32 @@ class MainWindow(QMainWindow):
 
     def _build_status(self):
         self.readout = QLabel()
+        self.readout.setTextFormat(Qt.PlainText)
         self.readout.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.readout.setAccessibleName("Cell and point under the cursor")
+        self.mode_badge = QToolButton()
+        self.mode_badge.setObjectName("pickMode")
+        self.mode_badge.setPopupMode(QToolButton.InstantPopup)
+        self.mode_badge.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.mode_badge.setFocusPolicy(Qt.StrongFocus)
+        menu = QMenu(self.mode_badge)
+        menu.addActions(list(self.pick_actions.values()))
+        self.mode_badge.setMenu(menu)
+        self.statusBar().addWidget(self.mode_badge)
         self.statusBar().addWidget(self.readout, 1)
         self.stats = QLabel()
+        self.stats.setObjectName("meshStats")
+        self.restore_isolation = QPushButton("Restore view")
+        self.restore_isolation.setToolTip("End temporary selection isolation")
+        self.restore_isolation.hide()
+        self.restore_isolation.clicked.connect(self.selection_dock.isolate_btn.click)
+        self.selection_dock.isolate_btn.toggled.connect(
+            self.restore_isolation.setVisible
+        )
+        self.statusBar().addPermanentWidget(self.restore_isolation)
         self.statusBar().addPermanentWidget(self.stats)
         self.progress_bar = QProgressBar()
+        self.progress_bar.setAccessibleName("Operation progress")
         self.progress_bar.setMaximumWidth(220)
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.hide()
@@ -1777,16 +1906,20 @@ class MainWindow(QMainWindow):
             self.scene.show_probe()
         self._render()
 
+    def _probe_prompt(self, message):
+        self.statusBar().showMessage(message)
+        self.vtk_widget.setAccessibleDescription(message)
+        self.messages.post(message)
+
     def _toggle_probe(self, active):
         if active:
             self.time_bar.pause()
             self.commands["pick_probe"].setChecked(True)
             self.measurement_dock.cancel_pick()
-            self.statusBar().showMessage(
-                "Pick start node A on the active mesh · Esc to cancel"
-            )
+            self._probe_prompt("Pick start node A or press Ctrl+G · Esc to cancel")
         else:
             self.statusBar().clearMessage()
+            self._refresh_mode()
             self.scene.set_hover_cell(None, None)
         self._escape_probe.setEnabled(active)
         self._probe_start = None
@@ -1800,24 +1933,28 @@ class MainWindow(QMainWindow):
     def _capture_probe(self, hit):
         doc = self.session.document()
         if not doc or not hit or hit.document != doc.name or hit.point < 0:
-            self.statusBar().showMessage(
-                "Pick a node on the active mesh · Esc to cancel"
-            )
+            self._probe_prompt("Pick a node on the active mesh · Esc to cancel")
             return
-        position = rd.entity_location(doc.mesh, "node", hit.point)
         node = hit.point_id if hit.point_id is not None else hit.point + 1
+        self._probe_node(doc, hit.point, node)
+
+    def _probe_node(self, doc, index, node):
+        position = rd.entity_location(doc.mesh, "node", index)
         if self._probe_start is None:
             self._probe_start = (node, position)
-            self.statusBar().showMessage(
-                f"A = node {node} · Pick end node B · Esc to cancel"
+            field = doc.view.color_by or ""
+            values = {}
+            if field.startswith("point:"):
+                values[field] = doc.mesh.point_data[field.split(":", 1)[1]][index]
+            start = self._entity_message(doc.name, f"A = node {node}", values)
+            self._probe_prompt(
+                f"{start} · Pick end node B or press Ctrl+G · Esc to cancel"
             )
             self._display_probe()
             return
         start, location = self._probe_start
         if tuple(location) == tuple(position):
-            self.statusBar().showMessage(
-                "Pick a different position for B · Esc to cancel"
-            )
+            self._probe_prompt("Pick a different position for B · Esc to cancel")
             return
         colour = doc.view.color_by or ""
         field = colour.split(":", 1)[1] if colour.startswith("point:") else None
@@ -1838,8 +1975,23 @@ class MainWindow(QMainWindow):
         if getattr(self, "_window_start", None) is not None:
             self._window_start = None  # a half-dragged box is abandoned
             self._restore_highlight()
+        changed = self.pick_mode != mode
         self.pick_mode = mode
         self.pick_actions[mode].setChecked(True)
+        self._refresh_mode()
+        if changed:
+            self.messages.post(
+                self.mode_badge.accessibleName() + ". " + self.mode_badge.toolTip()
+            )
+
+    def _refresh_mode(self):
+        action = self.pick_actions[self.pick_mode]
+        label = "Rotate" if self.pick_mode == "off" else self.pick_mode.title()
+        self.mode_badge.setText(label)
+        self.mode_badge.setIcon(action.icon())
+        self.mode_badge.setToolTip(action.toolTip())
+        self.mode_badge.setAccessibleName(f"Picking mode: {label}")
+        self.vtk_widget.setAccessibleDescription(action.toolTip())
 
     def _on_left_press(self, obj, event):
         if self.commands["pick_probe"].isChecked():
@@ -1871,7 +2023,9 @@ class MainWindow(QMainWindow):
         if self.pick_mode == "brush":
             self._brushing = True
             self.pick_region(
-                "brush", (x, y, BRUSH_RADIUS), add=bool(interactor.GetShiftKey())
+                "brush",
+                (x, y, self.options["brush_radius"]),
+                add=bool(interactor.GetShiftKey()),
             )
             return
         if self.pick_mode == "query":
@@ -1934,7 +2088,9 @@ class MainWindow(QMainWindow):
             if now - self._last_preview >= self.PREVIEW_INTERVAL:
                 self._last_preview = now
                 x, y = self.vtk_widget.GetEventPosition()
-                self.pick_region("brush", (x, y, BRUSH_RADIUS), add=True)
+                self.pick_region(
+                    "brush", (x, y, self.options["brush_radius"]), add=True
+                )
             return
         if self.pick_mode != "window" or start is None:
             self.style.OnMouseMove()
@@ -2042,6 +2198,16 @@ class MainWindow(QMainWindow):
             self.readout.setToolTip(
                 "\n".join(f"{k} = {v}" for k, v in values.items()) or hit.summary()
             )
+        message = self.readout.text()
+        if hit is not None:
+            values = {f"point:{k}": v for k, v in hit.point_values.items()}
+            values.update({f"cell:{k}": v for k, v in hit.cell_values.items()})
+            cell = hit.cell_id if hit.cell_id is not None else hit.cell + 1
+            node = hit.point_id if hit.point_id is not None else hit.point + 1
+            head = f"{hit.document}: cell {cell}, node {node}"
+            message = self._entity_message(hit.document, head, values)
+        self.readout.setAccessibleDescription(message)
+        self.messages.post(message)
         self._render()
         return hit
 
@@ -2061,7 +2227,14 @@ class MainWindow(QMainWindow):
         from html import escape
 
         rows = []
-        for action in (*self.commands.values(), self.ribbon.search, self.ribbon.fold):
+        for action in (
+            *self.commands.values(),
+            self.ribbon.search,
+            self.ribbon.fold,
+            *self.ribbon.tab_keys,
+            self.field_search,
+            self.plot_dock.samples_button,
+        ):
             key = action.shortcut().toString(QKeySequence.NativeText)
             if key:
                 label = action.text().replace("&", "")
@@ -2075,12 +2248,29 @@ class MainWindow(QMainWindow):
         )
 
     def _open_guide(self):
+        self._open_help(page="gui.html")
+
+    def _open_help(self, *, page="", online=False):
+        from zipfile import BadZipFile
+
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
-        url = QUrl("https://loumalouomega.github.io/meshioplusplus/gui.html")
+        from ..help_site import ONLINE, HelpSite
+
+        base = ONLINE
+        if not online:
+            try:
+                if self._help_site is None:
+                    self._help_site = HelpSite()
+                base = self._help_site.url
+            except (OSError, BadZipFile):
+                self.statusBar().showMessage(
+                    "Local help unavailable. Opening online documentation.", 5000
+                )
+        url = QUrl(base + page)
         if not QDesktopServices.openUrl(url):
-            QMessageBox.information(self, "Desktop guide", url.toString())
+            QMessageBox.information(self, "Documentation", url.toString())
 
     def _about(self):
         import meshioplusplus as mio
@@ -2094,16 +2284,14 @@ class MainWindow(QMainWindow):
     def _fill_macro_menu(self):
         self.macro_menu.clear()
         for name, path in find_macros().items():
-            act = self.macro_menu.addAction(name)
+            kind = "JSON" if path.suffix.lower() == ".json" else "Python"
+            act = self.macro_menu.addAction(f"{name}  ·  {kind}")
             act.setToolTip(str(path))
-            act.triggered.connect(
-                lambda _=False, n=name: self.run_command(
-                    call_text("session", "run_macro", n), True
-                )
-            )
+            act.triggered.connect(lambda _=False, p=path: self._run_macro_file(str(p)))
         self.macro_menu.addSeparator()
         self.macro_menu.addAction(self.commands["run"])
         self.macro_menu.addAction(self.commands["macro"])
+        self.macro_menu.addAction(self.commands["pipeline"])
 
     # -- commands -----------------------------------------------------------------
     def run_command(
@@ -2259,17 +2447,55 @@ class MainWindow(QMainWindow):
             return
         text, ok = QInputDialog.getText(
             self,
-            "Find by ID",
-            "node <ID> or cell <ID> (original IDs when the file has them):",
+            "Find by ID or coordinates",
+            "Enter node 412 or cell 17 (original IDs when available).\n"
+            "Use xyz 1.5 0 2 to find the nearest node on the displayed shape.",
             text="node 1",
         )
         if not ok or not text.strip():
             return
         parsed = _parse_entity(text)
+        if text.strip().lower().startswith("xyz "):
+            import numpy as np
+
+            from ..accessibility import nearest_to_point
+
+            try:
+                target = [float(v) for v in text.replace(",", " ").split()[1:]]
+            except ValueError:
+                target = []
+            if len(target) != 3 or not np.isfinite(target).all():
+                QMessageBox.warning(
+                    self, "Find node", "Enter three finite coordinates after xyz."
+                )
+                return
+            points = np.asarray(doc.mesh.points)
+            if doc.view.warp_field:
+                points = rd.warped_points(
+                    doc.mesh, doc.view.warp_field, doc.view.warp_scale
+                )
+            valid = np.flatnonzero(np.isfinite(points).all(axis=1))
+            if not len(valid):
+                QMessageBox.warning(
+                    self, "Find node", "No nodes with finite coordinates."
+                )
+                return
+            index = valid[nearest_to_point(points[valid], target[: points.shape[1]])]
+            parsed = ("node", int(rd.entity_ids(doc.mesh, "node")[index]))
         if parsed is None:
             QMessageBox.warning(self, "Find by ID", "Type e.g. node 412 or cell 17.")
             return
-        self.run_command(call_text("session", "find", *parsed))
+
+        def use_node():
+            found = self.session.last_result
+            if self.session.document() is not doc or parsed[0] != "node":
+                return
+            if self.commands["pick_probe"].isChecked():
+                self._probe_node(doc, found["index"], found["id"])
+            elif self.measurement_dock.pick_kind:
+                self.measurement_dock.capture_node(doc, found["index"], found["id"])
+
+        self.run_command(call_text("session", "find", *parsed), then=use_node)
 
     def _history_here(self) -> None:
         """Plot the coloured field over every step at the node or cell last
@@ -2382,6 +2608,17 @@ class MainWindow(QMainWindow):
         if path:
             self.run_command(call_text("session", "export_plot_csv", path))
 
+    def _entity_message(self, name, head, values):
+        doc = self.session.documents[name]
+        field = doc.view.color_by
+        if field in values:
+            unit = self.scene.scalar_bar_config()["unit"].strip()
+            value = values[field]
+            if hasattr(value, "tolist"):
+                value = value.tolist()
+            return f"{head}, {field.split(':', 1)[-1]} {_short(value)} {unit}".rstrip()
+        return head
+
     def _show_found(self, result) -> None:
         """Mark, zoom to and describe what :meth:`Session.find` returned."""
         if not isinstance(result, dict) or "location" not in result:
@@ -2395,9 +2632,17 @@ class MainWindow(QMainWindow):
             f"{k.split(':', 1)[1]}={_short(v)}" for k, v in result["values"].items()
         )
         head = f"{result['document']}: {result['entity']} {result['id']}"
+        message = self._entity_message(result["document"], head, result["values"])
         if result["cell_type"]:
             head += f" ({result['cell_type']}, nodes {result['nodes']})"
         self.readout.setText(f"{head} at ({x:.4g}, {y:.4g}, {z:.4g})  •  {values}")
+        self.readout.setAccessibleDescription(message)
+        if not (
+            result["entity"] == "node"
+            and self.commands["pick_probe"].isChecked()
+            and self._probe_start is None
+        ):
+            self.messages.post(message)
         self.readout.show()
 
     def _component_chosen(self, index: int) -> None:
@@ -2450,6 +2695,8 @@ class MainWindow(QMainWindow):
             return
         if event == "progress":
             fraction, stage = self.session.progress
+            self.progress_bar.setAccessibleName(stage or "Operation progress")
+            self.messages.progress(stage or "Operation", fraction)
             if fraction < 0:
                 self.progress_bar.setRange(0, 0)
             else:
@@ -2466,6 +2713,13 @@ class MainWindow(QMainWindow):
             return
         if event == "selection":
             self.calculator_dock.refresh_sets()
+            doc = self.session.documents.get(name)
+            if doc is not None:
+                summary = selection_summary(doc, self.session.working_selection(name))
+                self.selection_dock.status.setAccessibleDescription(summary)
+                self.messages.post(summary)
+        if event in ("removed", "added", "active"):
+            self.messages.cancel_frame()
         if event == "find":
             self._show_found(self.session.last_result)
         if event == "added" and name in self.session.documents:
@@ -2554,6 +2808,10 @@ class MainWindow(QMainWindow):
             return
         self.run_command(call_text("session", "set_step", step), record=final)
         if doc.step == step:
+            self.messages.frame(
+                f"{doc.name}: Step {step + 1} of {len(doc.series)}, time {doc.series.times[step]:.10g}",
+                final,
+            )
             for name, other in self.viewport_grid.linked_steps(doc.name):
                 if self.session.documents[name].modified:
                     self.time_bar.stop()
@@ -2590,12 +2848,22 @@ class MainWindow(QMainWindow):
             ]:
                 self.doc_list.clear()
                 self.doc_list.addItems(names)
+            mesh_icon = self.view_bar.document.icon()
             for i, layer in enumerate(self.session.documents.values()):
                 item = self.doc_list.item(i)
+                item.setIcon(mesh_icon)
                 item.setCheckState(Qt.Checked if layer.view.visible else Qt.Unchecked)
                 item.setToolTip(layer.source or layer.name)
 
             doc = self.session.document()
+            self.empty_view.setVisible(doc is None)
+            self.viewport_grid.setVisible(doc is not None)
+            self.view_bar.setVisible(
+                doc is not None and self._presentation_saved is None
+            )
+            self.view_bar.refresh(doc)
+            self.field_search.setEnabled(not self.view_bar.isHidden())
+            self.colour_scale.refresh(self.scene, doc)
             self._sync_commands(doc)
             self.model_tree_dock.refresh()
             self.problem_dock.refresh()
@@ -2742,6 +3010,18 @@ class MainWindow(QMainWindow):
         if dialog.exec() and dialog.command:
             self.run_command(dialog.command)
 
+    def toggle_legend_position(self):
+        orientation = (
+            "horizontal" if self.scene.scalar_bar.GetOrientation() else "vertical"
+        )
+        self.presentation_dock.orient_combo.setCurrentText(orientation)
+        self.scene.configure_scalar_bar(orientation=orientation)
+        self._refresh_legend()
+
+    def _refresh_legend(self):
+        self.colour_scale.refresh(self.scene, self.session.document())
+        self._render_canvas()
+
     def _range_dialog(self):
         doc = self.session.document()
         if doc is None or not doc.view.color_by:
@@ -2766,27 +3046,63 @@ class MainWindow(QMainWindow):
         self.run_command(call_text("session", "open_series", source), True)
 
     def _export_pipeline_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export session as pipeline", filter="JSON (*.json)"
+        self._save_macro_dialog(json_only=True)
+
+    def _run_macro_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Run macro",
+            filter="Macros (*.py *.json);;Python (*.py);;CLI pipeline (*.json)",
         )
+        if path:
+            self._run_macro_file(path)
+
+    def _run_macro_file(self, path):
+        if Path(path).suffix.lower() == ".json":
+            try:
+                payload = json.loads(Path(path).read_text(encoding="utf-8"))
+                if not isinstance(payload, dict) or not isinstance(
+                    payload.get("Output"), dict
+                ):
+                    raise ValueError("Choose a CLI pipeline with an Output section.")
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Run pipeline", str(exc))
+                return
+            review = QMessageBox(
+                QMessageBox.Question,
+                "Run CLI pipeline",
+                "Run these instructions on disk? Existing output files may be replaced.",
+                QMessageBox.Yes | QMessageBox.Cancel,
+                self,
+            )
+            review.setDefaultButton(QMessageBox.Cancel)
+            review.setTextFormat(Qt.PlainText)
+            review.setInformativeText(
+                f"Output: {payload['Output'].get('Path', '')}\nWorking directory: {Path.cwd()}"
+            )
+            review.setDetailedText(json.dumps(payload, indent=2, ensure_ascii=False))
+            if review.exec() != QMessageBox.Yes:
+                return
+        self.run_command(call_text("session", "run_macro", path), True)
+
+    def _save_macro_dialog(self, *, json_only=False):
+        from .macro_files import choose_macro_path, choose_pipeline_output
+
+        path = choose_macro_path(self, json_only=json_only)
         if not path:
             return
         try:
-            self.session.export_pipeline(path)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Export as pipeline", str(exc))
-
-    def _run_macro_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Run macro", filter="Python (*.py)")
-        if path:
-            self.run_command(call_text("session", "run_macro", path), True)
-
-    def _save_macro_dialog(self):
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Save session as macro", filter="Python (*.py)"
-        )
-        if path:
-            self.session.save_macro(path)
+            try:
+                self.session.save_macro(path)
+            except MissingPipelineOutput:
+                output = choose_pipeline_output(self)
+                if not output:
+                    return
+                self.session.export_pipeline(path, output_path=output)
+        except (ValueError, OSError, TypeError) as exc:
+            QMessageBox.warning(self, "Export macro", str(exc))
+            return
+        self.statusBar().showMessage(f"Saved {path}", 4000)
 
     def _preflight(self):
         self.problem_dock.show()
@@ -2836,8 +3152,6 @@ class MainWindow(QMainWindow):
     # -- workspace, recent files and closing -------------------------------------
     def _fit_tool_panels(self):
         """Keep long forms reachable on small screens and at large font sizes."""
-        from PySide6.QtWidgets import QScrollArea
-
         for dock in self._dock_widgets().values():
             body = dock.widget()
             if (
@@ -2928,7 +3242,23 @@ class MainWindow(QMainWindow):
         self.quick_workspace.reset_quick_access(self.QUICK_ACCESS_DEFAULTS)
         self.quick_bar = QToolBar("Quick access", self)
         self.quick_bar.setObjectName("quick_access")
-        self.addToolBar(Qt.TopToolBarArea, self.quick_bar)
+        # A second docked toolbar competes with the ribbon for horizontal space.
+        header = QWidget(self.menuBar())
+        header.setObjectName("shortcuts")
+        row = QHBoxLayout(header)
+        row.setContentsMargins(0, 2, 8, 2)
+        row.setSpacing(3)
+        self.quick_bar.setIconSize(QSize(17, 17))
+        self.quick_bar.setMaximumWidth(260)
+        row.addWidget(self.quick_bar)
+        for key in ("undo", "redo"):
+            button = QToolButton()
+            button.setDefaultAction(self.commands[key])
+            row.addWidget(button)
+        self.menuBar().setCornerWidget(header)
+        self.brand = QLabel("meshio++", self.menuBar())
+        self.brand.setObjectName("brand")
+        self.menuBar().setCornerWidget(self.brand, Qt.TopLeftCorner)
         self._rebuild_quick_access()
 
     def _rebuild_quick_access(self) -> None:
@@ -3082,8 +3412,11 @@ class MainWindow(QMainWindow):
         from .workspace_profiles import snapshot
 
         return {
+            **self.options,
+            "playback_fps": self.time_bar.fps.value(),
             "workspace_view": snapshot(self),
             "theme": self.theme,
+            "white_canvas": self.white_canvas.isChecked(),
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
@@ -3097,6 +3430,8 @@ class MainWindow(QMainWindow):
         from .i18n import load_workspace_prefs
 
         prefs = load_workspace_prefs() if prefs is None else prefs
+        self.apply_options(prefs)
+        self.white_canvas.setChecked(bool(prefs.get("white_canvas", False)))
         if prefs.get("theme") in THEMES:
             self.set_theme(prefs["theme"])
         for key, restore in (
@@ -3117,7 +3452,7 @@ class MainWindow(QMainWindow):
                 restore(self, view)
         self._recover_panels()
         self.recent_files = [str(p) for p in prefs.get("recent_files", [])][
-            :_RECENT_FILES
+            : self.options["recent_limit"]
         ]
         self.start_page_at_launch = bool(prefs.get("show_start_page", True))
         if isinstance(prefs.get("tutorial"), dict):
@@ -3137,17 +3472,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Workspace not saved: {exc}", 3000)
 
     def _remember_file(self, path: str) -> None:
-        from pathlib import Path
-
         path = str(Path(path).resolve())
         self.recent_files = [path] + [p for p in self.recent_files if p != path]
-        del self.recent_files[_RECENT_FILES:]
+        del self.recent_files[self.options["recent_limit"] :]
 
     def autosave(self) -> bool:
         """Write a recovery copy beside an open project folder's manifest when
         documents have unsaved changes; returns whether it wrote one."""
-        from pathlib import Path
-
         path = self.session.project_path
         if (
             self._busy
@@ -3226,6 +3557,9 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self._autosave_timer.stop()
+        if self._help_site is not None:
+            self._help_site.close()
+            self._help_site = None
         if self.persist_workspace:
             self.save_workspace()
         self.session.screenshot_provider = None

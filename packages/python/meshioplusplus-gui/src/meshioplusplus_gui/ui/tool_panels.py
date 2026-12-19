@@ -17,9 +17,10 @@ from .appearance import icon as primary_icon
 from .appearance import themed_icon
 
 
-def section(layout, title):
+def section(layout, title, *, toggle=None):
     """Keep the original controls alive when a section is closed."""
-    toggle = QToolButton()
+    if toggle is None:
+        toggle = QToolButton()
     toggle.setObjectName("toolSection")
     toggle.setText(title)
     toggle.setAccessibleName(title)

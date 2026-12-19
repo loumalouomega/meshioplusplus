@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
@@ -40,6 +41,8 @@ class _OverlayEntry:
 
 class MeasurementDock(QDockWidget):
     """Dock for anchored distance/angle measurements, mass/section readouts, and 3D overlays."""
+
+    instruction = Signal(str)
 
     def __init__(
         self,
@@ -144,12 +147,16 @@ class MeasurementDock(QDockWidget):
     def dimensions(self):
         return [d for d in self.session.dimensions if d.document == self.session.active]
 
+    def _prompt(self, text):
+        self.props_label.setText(text)
+        self.instruction.emit(text)
+
     def _begin(self, kind):
         self._pending = []
         self.pick_kind = kind
         self.pick_button.setText("Cancel picking" if kind else "Pick in view")
         if kind:
-            self.props_label.setText("Pick the first node in the main view.")
+            self._prompt("Pick the first node in the view or press Ctrl+G.")
         else:
             self.props_label.clear()
 
@@ -162,22 +169,28 @@ class MeasurementDock(QDockWidget):
         if not self.pick_kind or doc is None:
             return
         if hit is None or hit.document != doc.name or not doc.view.visible:
-            self.props_label.setText("Pick a node on the active document.")
+            self._prompt("Pick a node on the active document.")
+            return
+        self.capture_node(doc, hit.point, hit.point_id)
+
+    def capture_node(self, doc, index, node_id):
+        if not doc.view.visible:
+            self._prompt("Show the active document first.")
             return
         if doc.view.warp_field:
-            self.props_label.setText("Turn off deformation to pick reference nodes.")
+            self._prompt("Turn off deformation to pick reference nodes.")
             return
-        if hit.point in self._pending:
-            self.props_label.setText("Choose a different node.")
+        if index in self._pending:
+            self._prompt("Choose a different node.")
             return
-        self._pending.append(hit.point)
+        self._pending.append(index)
         spins = (self.p1_spin, self.p2_spin, self.p3_spin)
-        spins[len(self._pending) - 1].setValue(hit.point)
+        spins[len(self._pending) - 1].setValue(index)
         total = 2 if self.pick_kind == "distance" else 3
         if len(self._pending) < total:
-            self.props_label.setText(
-                f"Node {hit.point_id} selected · pick {len(self._pending) + 1} of {total}"
-            )
+            prompt = f"Pick {len(self._pending) + 1} of {total}"
+            self.props_label.setText(f"Node {node_id} selected · {prompt}")
+            self.instruction.emit(prompt)
             return
         kind = self.pick_kind
         self.cancel_pick()

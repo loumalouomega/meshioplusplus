@@ -51,6 +51,51 @@ def _cell_centroids(mesh) -> np.ndarray:
     return np.vstack(chunks) if chunks else np.zeros((0, 3))
 
 
+def _material_values(mesh, field="material_id"):
+    """Scalar material labels in block order, shared by queries and growth."""
+    for key in (field, "gmsh:physical", "property_id", "material", "block_id"):
+        if key not in mesh.cell_data:
+            continue
+        blocks = mesh.cell_data[key]
+        if len(blocks) != len(mesh.cells) or any(
+            np.asarray(values).shape not in ((len(block),), (len(block), 1))
+            for block, values in zip(mesh.cells, blocks)
+        ):
+            raise ValueError(f"{key} must contain one material ID per cell")
+        return np.concatenate([np.asarray(values).reshape(-1) for values in blocks])
+    return None
+
+
+def _manifold_adjacency(mesh):
+    """Only cross a complete facet with exactly two distinct owners.
+
+    Node neighbours would bypass a branching edge at either endpoint. Count
+    facets across blocks, using corner nodes even for higher-order cells.
+    """
+    from meshioplusplus._interfaces import _cell_facets
+
+    owners = {}
+    offset = 0
+    for block in mesh.cells:
+        for i in range(len(block)):
+            if block.dim == 1:
+                facets = [(int(node),) for node in block.data[i][:2]]
+            else:
+                facets = [tuple(sorted(nodes)) for nodes, _ in _cell_facets(block, i)]
+            if block.dim and not facets:
+                raise ValueError(f"Cannot identify facets of {block.type} cells")
+            for facet in set(facets):
+                owners.setdefault((block.dim, facet), []).append(offset + i)
+        offset += len(block)
+    adj = {i: set() for i in range(offset)}
+    for cells in owners.values():
+        if len(cells) == 2:
+            a, b = cells
+            adj[a].add(b)
+            adj[b].add(a)
+    return adj
+
+
 def _cell_adjacency(mesh) -> dict[int, set[int]]:
     """Node-sharing cell adjacency map (global block-major indices)."""
     node_to_cells: dict[int, list[int]] = {}
@@ -205,19 +250,10 @@ def evaluate_selection(mesh, sel: SelectionSet) -> np.ndarray:
         return _region_cell_indices(mesh, str(q["name"]))
 
     if kind == "material":
-        mat_id = q["material"]
-        field_name = q.get("field", "material_id")
-        if field_name not in mesh.cell_data:
-            for alt in ("gmsh:physical", "property_id", "material", "block_id"):
-                if alt in mesh.cell_data:
-                    field_name = alt
-                    break
-        if field_name not in mesh.cell_data:
+        vals = _material_values(mesh, q.get("field", "material_id"))
+        if vals is None:
             return np.zeros(0, dtype=np.int64)
-        vals = np.concatenate(
-            [np.asarray(b).reshape(-1) for b in mesh.cell_data[field_name]]
-        )
-        return np.flatnonzero(vals == mat_id)
+        return np.flatnonzero(vals == q["material"])
 
     if kind == "threshold":
         from . import results_display as rd

@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--macro",
         action="append",
         default=[],
-        help="run a macro file or name after opening (repeatable)",
+        help="run a Python or CLI pipeline JSON macro file or name after opening (repeatable)",
     )
     parser.add_argument(
         "--headless",
@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--save-log",
         metavar="PY",
-        help="with --headless: write the session log as a macro",
+        help="with --headless: write the session log as a .py macro or .json pipeline",
     )
     return parser
 

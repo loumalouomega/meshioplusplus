@@ -589,6 +589,56 @@ def test_display_modes_and_layer_visibility():
 
 
 @pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_desktop_help(qtbot, monkeypatch, tmp_path):
+    from urllib.error import HTTPError
+    from urllib.request import ProxyHandler, Request, build_opener
+    from zipfile import ZipFile
+
+    from meshioplusplus_gui import help_site
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtGui import QDesktopServices
+
+    archive = tmp_path / "help.zip"
+    monkeypatch.setattr(help_site, "ARCHIVE", archive)
+    opened = []
+
+    def capture(url):
+        opened.append(url.toString())
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", capture)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    menu = window.menuBar().actions()[-1].menu()
+    actions = {a.text().replace("&", ""): a for a in menu.actions()}
+    actions["Desktop guide"].trigger()
+    assert opened.pop() == help_site.ONLINE + "gui.html"
+    assert window._help_site is None
+    with ZipFile(archive, "w") as site:
+        site.writestr("index.html", "Manual")
+        site.writestr("gui.html", "Guide")
+        site.writestr("assets/@search.js", "export default {}")
+    actions["Documentation"].trigger()
+    actions["Desktop guide"].trigger()
+    actions["Online documentation"].trigger()
+    server = window._help_site
+    base = server.url
+    assert opened == [base, base + "gui.html", help_site.ONLINE]
+    client = build_opener(ProxyHandler({}))
+    with client.open(base, timeout=5) as response:
+        assert response.read() == b"Manual"
+    with client.open(base + "assets/%40search.js?v=1", timeout=5) as response:
+        assert response.headers.get_content_type() == "text/javascript"
+    with pytest.raises(HTTPError, match="404"):
+        client.open(base + "../help.zip", timeout=5)
+    with pytest.raises(HTTPError, match="403"):
+        client.open(Request(base, headers={"Host": "invalid.example"}), timeout=5)
+    window.close()
+    assert not server.thread.is_alive()
+    assert server.archive.fp is None
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
 def test_desktop_menus(qtbot, monkeypatch):
     from meshioplusplus_gui.ui.main_window import MainWindow
     from PySide6.QtGui import QKeySequence
@@ -603,6 +653,7 @@ def test_desktop_menus(qtbot, monkeypatch):
         "Edit",
         "View",
         "Window",
+        "Settings",
         "Help",
     ]
     commands = window.commands
@@ -883,3 +934,221 @@ def test_responsive_home_ribbon(qtbot):
     ribbon._fit()
     assert ribbon.views.isHidden()
     assert all(not button.isHidden() for button in ribbon.directions)
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_viewport_controls_follow_the_active_mesh(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+    bar = window.view_bar
+    assert not bar.field.isEnabled()
+    assert not window.empty_view.isHidden()
+    a = window.session.add(_two_tets(), "A&B")
+    b = window.session.add(_two_tets(), "Second")
+    window.ribbon.fold.trigger()
+    window.documents_dock.hide()
+    assert bar.document.menu() is window.switch_menu
+    assert window.empty_view.isHidden()
+    window._fill_switch_menu()
+    bar.document.menu().actions()[0].trigger()
+    assert window.session.active == a.name
+    assert "A&B" in bar.document.toolTip()
+    bar.fields.aboutToShow.emit()
+    next(
+        action for action in bar.fields.actions() if action.text() == "point:T"
+    ).trigger()
+    assert a.view.color_by == bar.field.text() == "point:T"
+    assert b.view.color_by is None
+    window.session.activate(b.name)
+    assert bar.field.text() == "Solid"
+    assert not window.cmap_box.itemIcon(0).isNull()
+    assert not window.model_tree_dock.tree.topLevelItem(0).icon(0).isNull()
+    window.set_presentation_mode(True)
+    assert bar.isHidden()
+    window.set_presentation_mode(False)
+    assert not bar.isHidden()
+    assert window.ribbon.scroll.isHidden()
+    assert window.scene.renderer.GetBackground() == window.viewport_grid.background
+    window.white_canvas.trigger()
+    assert window.scene.renderer.GetBackground() == (1, 1, 1)
+    assert window.workspace_state()["white_canvas"]
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_start_page_launches_a_tutorial(qtbot, monkeypatch):
+    from meshioplusplus_gui.tutorials import TUTORIALS
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from meshioplusplus_gui.ui.start_page import StartPageDialog
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+
+    def choose(page):
+        page.tutorial_list.itemActivated.emit(page.tutorial_list.item(1))
+        return page.result()
+
+    monkeypatch.setattr(StartPageDialog, "exec", choose)
+    window.show_start_page()
+    assert not window.tutorial_dock.isHidden()
+    assert window.tutorial_dock.progress.tutorial.key == TUTORIALS[1].key
+    assert window.session.active == f"tutorial-{TUTORIALS[1].key}"
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_field_tools_and_navigation(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QLineEdit
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.confirm_close = False
+    window.session.add(_two_tets(), "A")
+    window.show()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    tabs = window.ribbon.tabs
+    qtbot.keyPress(tabs, Qt.Key_Alt)
+    assert tabs.tabText(0).startswith("1")
+    qtbot.keyRelease(tabs, Qt.Key_Alt)
+    qtbot.keyClick(tabs, Qt.Key_5, Qt.AltModifier)
+    assert tabs.tabText(tabs.currentIndex()) == "Results"
+    window.doc_list.setFocus()
+    dialog = QDialog(window)
+    dialog.open()
+    qtbot.waitUntil(dialog.isVisible)
+    dialog.reject()
+    qtbot.waitUntil(window.doc_list.hasFocus)
+    window.view_bar.fields.popup(window.mapToGlobal(window.rect().center()))
+    search = window.view_bar.fields.findChild(QLineEdit)
+    search.setText("point:T")
+    qtbot.keyClick(search, Qt.Key_Return)
+    assert window.session.document().view.color_by == "point:T"
+    scale = window.colour_scale
+    assert not scale.isHidden()
+    assert scale.mode.text() == "Automatic"
+    window.commands["range_data"].trigger()
+    assert scale.mode.text() == "Fixed"
+    scale.position.click()
+    assert window.scene.scalar_bar.GetOrientation() == 0
+    assert window.presentation_dock.orient_combo.currentText() == "horizontal"
+    window.set_pick_mode("query")
+    assert window.mode_badge.text() == "Query"
+    window.session.set_view(color_by=None)
+    assert scale.isHidden()
+
+
+def test_cli_json_macro(tmp_path, monkeypatch):
+    import json
+
+    from meshioplusplus_gui.session import find_macros
+
+    src = tmp_path / "triangle.obj"
+    src.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    output = tmp_path / "mesh.pmsh"
+    path = tmp_path / "clean mesh.json"
+    monkeypatch.setenv("MESHIOPLUSPLUS_GUI_MACROS", str(tmp_path))
+    session = Session()
+    session.log.extend(
+        [
+            call_text("session", "open", str(src)),
+            "session.set_view(show_edges=True)",
+            "session.apply('clean', weld=True)",
+            call_text("session", "save", str(output)),
+        ]
+    )
+    session.save_macro(path)
+    assert json.loads(path.read_text()) == {
+        "Version": 1,
+        "Input": {"Path": str(src)},
+        "Operations": [{"Op": "Clean", "Weld": True}],
+        "Output": {"Path": str(output)},
+    }
+    assert find_macros()["clean mesh"] == path
+    replay = Session()
+    replay.execute("session.run_macro('clean mesh')")
+    assert replay.last_result["steps"][0]["op"] == "Clean"
+    assert (output / "meta.json").is_file()
+    assert replay.log == ["session.run_macro('clean mesh')"]
+    headless = tmp_path / "headless.pmsh"
+    session.export_pipeline(path, output_path=str(headless))
+    assert gui_main(["--headless", "--macro", str(path)]) == 0
+    assert (headless / "meta.json").is_file()
+    before = path.read_bytes()
+    session.log.append("print('arbitrary Python')")
+    with pytest.raises(ValueError, match="arbitrary Python"):
+        session.save_macro(path)
+    assert path.read_bytes() == before
+    path.write_text("raise RuntimeError('not Python')")
+    with pytest.raises(ValueError, match="Pipeline"):
+        replay.run_macro(str(path))
+
+
+@pytest.mark.skipif(not _HAS_QT, reason="needs PySide6, qtconsole and pytest-qt")
+def test_settings_and_macro_dialogs(qtbot, monkeypatch, tmp_path):
+    import json
+
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from meshioplusplus_gui.ui.preferences import Preferences
+    from PySide6.QtWidgets import QDialog, QFileDialog, QMessageBox
+
+    window = MainWindow()
+    window.confirm_close = False
+    qtbot.addWidget(window)
+    assert window.commands["preferences"].isEnabled()
+    assert window.commands["preferences"] in window.settings_menu.actions()
+    window.recent_files = ["a", "b", "c"]
+
+    def choose(dialog):
+        dialog.theme.setCurrentIndex(dialog.theme.findData("light"))
+        dialog.motion.setChecked(True)
+        dialog.compact.setChecked(True)
+        dialog.white.setChecked(True)
+        dialog.start.setChecked(False)
+        for key, value in dict(
+            autosave_minutes=0,
+            recent_limit=2,
+            brush_radius=45,
+            xray_opacity=65,
+            playback_fps=12,
+        ).items():
+            dialog.fields[key].setValue(value)
+        return QDialog.Accepted
+
+    monkeypatch.setattr(Preferences, "exec", choose)
+    window.commands["preferences"].trigger()
+    assert window.theme == "light" and window.white_canvas.isChecked()
+    assert window.ribbon.compact.isChecked() and not window.start_page_at_launch
+    assert window.recent_files == ["a", "b"]
+    assert not window._autosave_timer.isActive() and not window.isAnimated()
+    saved = window.workspace_state()
+    window.apply_options({"brush_radius": -1, "autosave_minutes": "bad"})
+    assert window.options["brush_radius"] == 20
+    assert window._autosave_timer.interval() == 300000
+    window.restore_workspace(saved)
+    assert window.options["brush_radius"] == 45 and window.time_bar.fps.value() == 12
+    assert not window._autosave_timer.isActive()
+    window.session.add(_two_tets(), "part")
+    window.commands["translucent"].trigger()
+    assert window.session.document().view.opacity == 0.65
+    window.session.log[:] = ["session.open('part.obj')", "session.apply('clean')"]
+    path = tmp_path / "recipe.json"
+    choices = iter(
+        [(str(path.with_suffix("")), "CLI pipeline (*.json)"), ("result.pmsh", "")]
+    )
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: next(choices))
+    window.commands["macro"].trigger()
+    assert json.loads(path.read_text())["Output"]["Path"] == "result.pmsh"
+    calls = []
+    monkeypatch.setattr(window, "run_command", lambda *args: calls.append(args))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Cancel)
+    window.commands["run"].trigger()
+    assert not calls
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Yes)
+    window.commands["run"].trigger()
+    assert calls == [(call_text("session", "run_macro", str(path)), True)]

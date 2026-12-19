@@ -217,3 +217,98 @@ def test_window_parts_find_and_inspection_toggles(qtbot, monkeypatch):
     assert win.scene._found[1].GetVisibility()
     assert win.scene._highlighted == {"model": (1,)}
     win.close()
+
+
+@needs_qtbot
+def test_accessible_inspection_and_history(qtbot):
+    from meshioplusplus_gui.ui.main_window import MainWindow
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton
+
+    win = MainWindow()
+    win.confirm_close = False
+    qtbot.addWidget(win)
+    mesh = _two_parts()
+    mesh.point_data["temperature"] = np.arange(len(mesh.points), dtype=float)
+    mesh.cell_data = {
+        "nastran:eid": [
+            np.arange(len(b)) + offset for b, offset in zip(mesh.cells, (10, 90))
+        ],
+        "stress": [np.full(len(b), 2.5) for b in mesh.cells],
+    }
+    win.session.add(mesh, "part")
+    win.session.set_view(color_by="cell:stress")
+    win.scene.configure_scalar_bar(unit="MPa")
+    win.session.find("cell", 90)
+    message = "part: cell 90, stress 2.5 MPa"
+    assert win.readout.accessibleDescription() == message
+    win.session.find("cell", 90)
+    assert win.messages.history.count(message) == 1
+    win.session.select_cells([0, len(mesh.cells[0])])
+    assert "2 cells 10, 90" in win.selection_dock.status.accessibleDescription()
+    win.session.select(faces=[3])
+    assert "face 3" in win.messages.history[0]
+    win.set_pick_mode("window")
+    assert win.vtk_widget.accessibleDescription() in win.messages.history[0]
+    win.commands["pick_probe"].trigger()
+    assert "Pick start node" in win.messages.history[0]
+    win._cancel_probe()
+    win.session.new_problem("steady_heat")
+    issues = win.problem_dock.run_preflight()
+    assert issues and issues[0].message in win.messages.history[0]
+    assert win.problem_dock.tree.accessibleDescription() == win.messages.history[0]
+    win.session.progress = (0.25, "Loading")
+    win._on_event("progress", None)
+    assert win.progress_bar.accessibleName() == "Loading"
+    seen = []
+
+    def inspect():
+        dialog = QApplication.activeModalWidget()
+        log = dialog.findChild(QPlainTextEdit)
+        seen.append(log.toPlainText())
+        for button in dialog.findChildren(QPushButton):
+            if button.text() == "Clear history":
+                button.click()
+        dialog.reject()
+
+    QTimer.singleShot(0, inspect)
+    win.commands["messages"].trigger()
+    assert seen[0].startswith("Loading 25%")
+    assert message in seen[0]
+    assert not win.messages.history
+
+
+@needs_qtbot
+def test_announcement_coalescing(qtbot, monkeypatch):
+    from meshioplusplus_gui.ui.announcements import Announcements
+    from PySide6 import QtGui
+    from PySide6.QtWidgets import QMainWindow
+
+    window = QMainWindow()
+    qtbot.addWidget(window)
+    messages = Announcements(window)
+    spoken = []
+    monkeypatch.setattr(QtGui.QAccessible, "isActive", lambda: True)
+    monkeypatch.setattr(
+        QtGui.QAccessible,
+        "updateAccessibility",
+        lambda event: spoken.append(event.type()),
+    )
+    for fraction in (0.21, 0.22, 0.29, 0.31):
+        messages.progress("Mesh", fraction)
+    assert list(messages.history) == ["Mesh 31%", "Mesh 21%"]
+    messages.frame("Step 1", False)
+    messages.frame("Step 2", False)
+    messages.frame("Step 3", True)
+    messages.frame("Step 3", True)
+    assert not messages.timer.isActive()
+    assert len(spoken) == 3
+    messages.frame("Step 4", False)
+    messages.frame("Step 5", False)
+    qtbot.waitUntil(lambda: len(spoken) == 4, timeout=2000)
+    assert messages.history[0] == "Step 5"
+    assert "Step 4" not in messages.history
+    messages.frame("Step 6", False)
+    messages.post("Validation failed", alert=False)
+    assert not messages.timer.isActive()
+    assert len(spoken) == 4

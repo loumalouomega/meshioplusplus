@@ -18,6 +18,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QComboBox,
     QDockWidget,
     QFormLayout,
@@ -28,8 +29,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -225,6 +228,49 @@ class SelectionSetsDock(QDockWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         root.addWidget(self.status)
+        self.isolate_btn = QPushButton("Isolate selection")
+        self.isolate_btn.setCheckable(True)
+        self.isolate_btn.setToolTip(
+            "Show only the current working cells until you restore the view."
+        )
+        self.isolate_btn.clicked.connect(self._isolate)
+        action_icon(self.isolate_btn, "isolate")
+        root.addWidget(self.isolate_btn)
+        self.growth_toggle = QToolButton()
+        growth = section(root, "Growth options", toggle=self.growth_toggle)
+        row = QHBoxLayout()
+        self.growth_mode = QComboBox()
+        self.growth_mode.setAccessibleName("Grow selection by")
+        self.growth_mode.addItems(["Rings", "Surface angle"])
+        self.growth_rings = QSpinBox()
+        self.growth_rings.setRange(1, 10000)
+        self.growth_rings.setAccessibleName("Number of rings")
+        self.growth_angle = QSpinBox()
+        self.growth_angle.setRange(0, 180)
+        self.growth_angle.setValue(30)
+        self.growth_angle.setSuffix("°")
+        self.growth_angle.setAccessibleName("Maximum angle between neighbouring faces")
+        self.growth_angle.hide()
+        for spin in (self.growth_rings, self.growth_angle):
+            spin.setButtonSymbols(QSpinBox.PlusMinus)
+            spin.valueChanged.connect(self._growth_summary)
+        self.growth_mode.currentIndexChanged.connect(self._growth_summary)
+        row.addWidget(self.growth_mode, 1)
+        row.addWidget(self.growth_rings)
+        row.addWidget(self.growth_angle)
+        growth.addLayout(row)
+        self.stop_material = QCheckBox("Stop at material changes")
+        self.stop_material.setToolTip(
+            "Use assigned section materials or the mesh's material ID field."
+        )
+        self.stop_junction = QCheckBox("Stop at non-manifold junctions")
+        self.stop_junction.setToolTip(
+            "Cross only edges or faces shared by exactly two cells. Skip corner-only contacts."
+        )
+        self.stop_material.toggled.connect(self._growth_summary)
+        self.stop_junction.toggled.connect(self._growth_summary)
+        growth.addWidget(self.stop_material)
+        growth.addWidget(self.stop_junction)
         work = QGridLayout()
         self.work_buttons = {}
         for key, label in (
@@ -392,7 +438,37 @@ class SelectionSetsDock(QDockWidget):
                 self.table.selectRow(row)
                 return
 
+    def _isolate(self, checked):
+        try:
+            self.scene.isolate_selection(checked)
+        except (ValueError, RuntimeError) as exc:
+            self._sync_isolation()
+            self.status.setText(str(exc))
+            return
+        else:
+            if not checked:
+                self.scene.highlight_cells(
+                    self.session.working_selection(), color=(1.0, 0.6, 0.0)
+                )
+            self.status.setText("Selection isolated" if checked else "View restored")
+            if self._on_render:
+                self._on_render()
+        self._sync_isolation()
+
+    def _sync_isolation(self):
+        cells = self.scene.isolated_cells if self.scene is not None else ()
+        self.isolate_btn.setEnabled(
+            self.scene is not None and self.session.document() is not None
+        )
+        if self.isolate_btn.isChecked() and not cells:
+            self.status.setText("View restored")
+        self.isolate_btn.setChecked(bool(cells))
+        self.isolate_btn.setText(
+            f"Restore view · {len(cells)} isolated" if cells else "Isolate selection"
+        )
+
     def refresh(self) -> None:
+        self._sync_isolation()
         doc = self.session.document()
         if (None if doc is None else doc.name) != self._suggested_for:
             self.suggest_query()  # the query keys follow the active document
@@ -521,12 +597,39 @@ class SelectionSetsDock(QDockWidget):
                 self._on_render()
         return len(cells)
 
+    def _growth_summary(self):
+        angled = self.growth_mode.currentIndex() == 1
+        self.growth_angle.setVisible(angled)
+        self.growth_rings.setVisible(not angled)
+        rings = self.growth_rings.value()
+        parts = ["Growth options"]
+        if angled:
+            parts.append(self.growth_angle.text())
+        elif rings != 1:
+            parts.append(f"{rings} rings")
+        if self.stop_material.isChecked():
+            parts.append("materials")
+        if self.stop_junction.isChecked():
+            parts.append("junctions")
+        label = " · ".join(parts)
+        self.growth_toggle.setText(label)
+        self.growth_toggle.setAccessibleName(label)
+
     def work(self, action: str) -> int:
         """Apply a working-selection action and draw the result."""
         s = self.session
         try:
             if action == "grow":
-                cells = s.grow_selection()
+                cells = s.grow_selection(
+                    rings=self.growth_rings.value(),
+                    max_angle=(
+                        self.growth_angle.value()
+                        if self.growth_mode.currentIndex()
+                        else None
+                    ),
+                    stop_at_material=self.stop_material.isChecked(),
+                    stop_at_non_manifold=self.stop_junction.isChecked(),
+                )
             elif action == "shrink":
                 cells = s.shrink_selection()
             elif action == "invert":

@@ -185,7 +185,7 @@ class EntityView(QTableView):
         self.horizontalHeader().setSortIndicator(0, Qt.AscendingOrder)
         self.setSortingEnabled(True)
         self.setToolTip(
-            "Click to mark an entity. Double-click to frame it. Ctrl+C copies selected rows."
+            "Click to mark an entity. Press Enter or double-click to frame it. Ctrl+C copies selected rows."
         )
 
     def rowCount(self):
@@ -205,7 +205,12 @@ class EntityView(QTableView):
             QApplication.clipboard().setText(stream.getvalue())
 
     def keyPressEvent(self, event):
-        if event.matches(QKeySequence.Copy):
+        if (
+            event.key() in (Qt.Key_Return, Qt.Key_Enter)
+            and self.currentIndex().isValid()
+        ):
+            self.doubleClicked.emit(self.currentIndex())
+        elif event.matches(QKeySequence.Copy):
             self.copy_rows()
         else:
             super().keyPressEvent(event)

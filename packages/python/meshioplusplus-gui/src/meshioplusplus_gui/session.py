@@ -7,7 +7,7 @@ the IPython console uses. A line that succeeds is appended to
 :attr:`Session.log`, so a session can be saved as a macro and replayed without
 a window (``meshioplusplus-gui --macro file.py --headless``).
 
-A macro is a plain Python script run in that namespace, where ``session``,
+A JSON macro runs the CLI settings pipeline on files. A Python macro is a script run in that namespace, where ``session``,
 ``mio`` (the ``meshioplusplus`` module) and ``np`` are predefined and ``mesh``
 is the active document's mesh. Commands a macro runs are not logged one by
 one: the log records the ``session.run_macro(...)`` call that ran it.
@@ -148,9 +148,42 @@ def find_macros() -> dict[str, Path]:
     found: dict[str, Path] = {}
     for d in macro_dirs():
         if d.is_dir():
-            for p in sorted(d.glob("*.py")):
-                found.setdefault(p.stem, p)
+            for extension in (".py", ".json"):
+                for p in sorted(d.glob("*" + extension)):
+                    if p.is_file():
+                        found.setdefault(p.stem, p)
     return found
+
+
+def _run_pipeline_file(path: Path) -> dict:
+    """Use the installed CLI in a child so a native writer failure cannot close the GUI."""
+    import json
+    import subprocess
+    import sys
+
+    # Avoid adding the working directory to the import path via python -c.
+    entry = (
+        "import sys\n"
+        "if sys.path[:1] == ['']: del sys.path[0]\n"
+        "from meshioplusplus._cli import main\n"
+        "raise SystemExit(main())"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", entry, "pipeline", str(path.absolute()), "--json"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode:
+        reason = (
+            result.stderr.strip()
+            or result.stdout.strip()
+            or "The CLI stopped without a report."
+        )
+        raise ValueError(
+            f"Pipeline {path.name} failed (exit {result.returncode}). {reason}"
+        )
+    return json.loads(result.stdout)
 
 
 def call_text(target: str, method: str, /, *args, **kwargs) -> str:
@@ -1708,13 +1741,9 @@ class Session:
     def export_pipeline(self, path: str, input_path=None, output_path=None) -> dict:
         """Write the log as a settings pipeline (``meshioplusplus.run_pipeline``);
         raises ``ValueError`` naming the first line a pipeline cannot replay."""
-        import json
+        from .operations import write_pipeline
 
-        from .operations import pipeline_document
-
-        doc = pipeline_document(self.log, input_path, output_path)
-        Path(path).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
-        return doc
+        return write_pipeline(path, self.log, input_path, output_path)
 
     # -- macros -----------------------------------------------------------------
     def run_macro(self, path_or_name: str) -> None:
@@ -1727,7 +1756,11 @@ class Session:
                     f"no macro file or named macro {path_or_name!r}"
                 )
             path = macros[path_or_name]
-        self.execute(path.read_text(encoding="utf-8"), record=False)
+        if path.suffix.lower() == ".json":
+            self.last_result = _run_pipeline_file(path)
+            self._emit("result", self.active)
+        else:
+            self.execute(path.read_text(encoding="utf-8"), record=False)
 
     def cli(self, argv: list) -> int:
         """Run a ``meshioplusplus`` CLI verb (``session.cli(["info", "a.vtu"])``);
@@ -1746,6 +1779,9 @@ class Session:
 
     def save_macro(self, path: str) -> None:
         """Write the command log as a macro that replays this session."""
+        if Path(path).suffix.lower() == ".json":
+            self.export_pipeline(path)
+            return
         body = "\n".join(self.log)
         Path(path).write_text(
             _MACRO_HEADER + "\n" + body + ("\n" if body else ""), encoding="utf-8"
@@ -2714,27 +2750,58 @@ class Session:
         max_angle: Optional[float] = None,
         stop_sets=(),
         document: Optional[str] = None,
+        *,
+        stop_at_material: bool = False,
+        stop_at_non_manifold: bool = False,
     ) -> list[int]:
         """Grow the working set by ``rings`` of node-sharing cells, or across
         neighbours whose surface normals differ by at most ``max_angle``
-        degrees. Cells of the ``stop_sets`` (named seams) are never added."""
+        degrees. Named seams are never added. Optionally require matching
+        materials and/or traversal across a facet with exactly two owners."""
         from . import selection_ops as ops
-        from .selections import _cell_adjacency, _surface_normals
+        from .selections import (
+            _cell_adjacency,
+            _manifold_adjacency,
+            _material_values,
+            _surface_normals,
+        )
 
         doc = self._require(document)
         hist = self._working_history(doc)
         if not hist.current:
             raise ValueError("Select cells first")
-        adj = _cell_adjacency(doc.mesh)
-        n = sum(len(b) for b in doc.mesh.cells)
-        adj = {i: adj.get(i, set()) for i in range(n)}
+        materials = None
+        if stop_at_material:
+            sections = self._sections()
+            if sections:
+                from .results_display import part_values
+
+                materials, _ = part_values(doc.mesh, "material", sections)
+            else:
+                materials = _material_values(doc.mesh)
+            if materials is None:
+                raise ValueError(
+                    "Assign materials or add a material_id cell field first"
+                )
+        adj = (
+            _manifold_adjacency(doc.mesh)
+            if stop_at_non_manifold
+            else _cell_adjacency(doc.mesh)
+        )
         stop = self._stop_cells(doc, stop_sets)
+        for i in range(sum(len(b) for b in doc.mesh.cells)):
+            if i not in adj:
+                adj[i] = set()
+            neighbours = adj[i]
+            if stop:
+                neighbours.difference_update(stop)
+            if materials is not None:
+                adj[i] = {j for j in neighbours if materials[i] == materials[j]}
         if max_angle is None:
-            new = ops.grow(hist.current, adj, stop, rings)
+            new = ops.grow(hist.current, adj, rings=rings)
         else:
-            blocked = {i: {j for j in a if j not in stop} for i, a in adj.items()}
             new = ops.grow_by_angle(
-                hist.current, blocked, _surface_normals(doc.mesh), max_angle
+                hist.current, adj, _surface_normals(doc.mesh), max_angle
             )
         hist.set(new)
         self._emit("selection", doc.name)

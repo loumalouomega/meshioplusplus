@@ -1,6 +1,6 @@
 # meshio++ roadmap
 
-Status at time of writing: **v21.2.0**, ABI 49. What ships is listed where it is documented rather than counted here, where counts went stale: the formats in [supported formats](./formats.md) and the [conformance matrix](./conformance.md), the operations in [architecture](./architecture.md#the-operations-layer), the language surfaces in the [C API](./c_api.md), [Fortran](./fortran.md), [Julia](./julia.md), [R](./r.md), [Octave / MATLAB](./octave.md), [Rust](./rust.md) and [WebAssembly](./wasm.md) pages.
+Status at time of writing: **v21.3.0**, ABI 49. What ships is listed where it is documented rather than counted here, where counts went stale: the formats in [supported formats](./formats.md) and the [conformance matrix](./conformance.md), the operations in [architecture](./architecture.md#the-operations-layer), the language surfaces in the [C API](./c_api.md), [Fortran](./fortran.md), [Julia](./julia.md), [R](./r.md), [Octave / MATLAB](./octave.md), [Rust](./rust.md) and [WebAssembly](./wasm.md) pages.
 
 This document lists what is *not* built. Nothing here duplicates shipped functionality; where a feature partially exists, the shipped half is named and the gap is stated explicitly. Release history lives in [`CHANGELOG.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/CHANGELOG.md), not here.
 
@@ -1531,24 +1531,19 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 
 ### 20.9 Accessible navigation and visual consistency **M** {#gui-accessible-navigation-and-visual-consistency}
 
-- **State today.** `ui/appearance.py` — Themes and scalable icons exist. Keyboard paths, contrast and focus need to work together across Qt, VTK and embedded plots. `accessibility.py` already provides contrast checks, colour-vision previews, shape-plus-text status labels, coordinate picking and announcement text; Qt focus travel, scaling and screen-reader wiring remain. The Analysis dock's Contrast tab already rates colour pairs.
+- **State today.** The [desktop workspace](./gui.md#keyboard-inspection) has numbered ribbon shortcuts, focus return for modal dialogs, lookup by ID or coordinates, keyboard activation of entity rows and a navigable chart sample table. Analysis → Contrast previews simulated colour vision on the legend and checks viewport labels, text annotations and plotted curves against their configured backgrounds. Its results pair shapes with text. View → Recent messages lets keyboard users review the same selection IDs, field values and units, instructions, validation results and progress sent to Qt accessibility. Playback combines rapid updates.
 - **Steps.**
-  - **20.9.1** Add mnemonic hints to the keyboard navigation and return focus to the invoking control after a dialog closes.
-  - **20.9.2** Expose selected entity IDs, picking instructions, units, validation failures and progress through accessible names and announcements. Coalesce playback updates.
-  - **20.9.3** Pair status colours with shapes and text. Offer colour-vision previews and check text, annotations and plot lines against the actual background.
-  - **20.9.4** Provide a keyboard alternative to point picking using an ID, coordinates or the current table row. Expose chart samples as a navigable table.
+  - **20.9.3** Extend shape and text status cues to the remaining docks. Check annotations against the underlying rendered geometry when their background is translucent.
   - **20.9.5** Exercise long translations, right-to-left labels, large text, fractional monitor scaling and reduced motion. Keep numerical input and macro serialisation independent of locale.
 - **Done when.** Using only the keyboard at 200% scaling, open a field, select an element, inspect a plotted peak and export it. A screen reader announces the ID and value once, and all actions fit or remain in overflow.
 
 ### 20.10 Precise viewport selection **L** {#gui-precise-viewport-selection}
 
-- **State today.** `ui/main_window.py` and `selection_ops.py` already implement screen rectangle (containment and crossing), lasso, and brush pick modes with throttled live preview (10 Hz, counting in the status bar and highlighting without changing the working selection until release), plus cell-type, named-region, block-number, and CAD B-rep face/edge filters (`filter_cell_types`, `face 3, edge 1`), grow (rings or angle, with seam stops), shrink, invert, selection-only undo, and promotion to named sets. Remaining: unified pointer/status-bar filter readout, visible-only versus through selection, depth-ordered coincident candidate cycling, and temporary isolation.
+- **State today.** `ui/main_window.py` and `selection_ops.py` already implement screen rectangle (containment and crossing), lasso, and brush pick modes with throttled live preview (10 Hz, counting in the status bar and highlighting without changing the working selection until release), plus cell-type, named-region, block-number, and CAD B-rep face/edge filters (`filter_cell_types`, `face 3, edge 1`), [growth by rings or angle](./gui.md#selection-growth) with stops at seams, material changes and non-manifold junctions, shrink, invert, selection-only undo, promotion to named sets and temporary isolation of a working selection. Remaining: unified pointer/status-bar filter readout, visible-only versus through selection and depth-ordered coincident candidate cycling.
 - **Steps.**
   - **20.10.1** Unify node, edge, face, element, part and CAD selection filters. Show the effective filter at the pointer and in the status bar.
   - **20.10.2** Check direction-dependent containment and crossing on partially visible elements across window, lasso, and brush picks.
   - **20.10.3** Separate visible-only from through selection. Cycle coincident candidates with a depth-ordered list that identifies document, block and original ID.
-  - **20.10.4** Extend adjacency/angle growth stops to material jumps and non-manifold junctions.
-  - **20.10.5** Add temporary isolation of the working selection alongside the existing selection-only undo, inversion, and promotion to a named set.
 - **Done when.** On two overlapping plates with a folded flange, a front-only lasso selects one plate. Through selection finds both, growth stops at the fold and undo restores exactly the previous IDs.
 
 ### 20.11 Project recovery and revision branches **S** {#gui-project-recovery-and-revision-branches}

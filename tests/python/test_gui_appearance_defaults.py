@@ -99,3 +99,33 @@ def test_small_meshes_open_with_edges_and_large_ones_without(monkeypatch):
     assert not large.view.show_edges
     session.execute("session.set_view(show_edges=True)")
     assert large.view.show_edges
+
+
+def test_resize_preserves_a_manual_camera_but_refits_the_full_scene():
+    require_offscreen_gl()
+    from meshioplusplus_gui.render import Scene
+    from meshioplusplus_gui.session import Session
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+
+    session = Session()
+    session.add(_bar(), "bar")
+    session.set_view(color_by="cell:T")
+    scene = Scene(session)
+    scene.sync()
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(1)
+    window.AddRenderer(scene.renderer)
+    window.SetSize(900, 420)
+    scene.reset_camera()
+    window.Render()
+    camera = scene.renderer.GetActiveCamera()
+    distance = camera.GetDistance()
+    window.SetSize(260, 420)
+    window.Render()
+    assert camera.GetDistance() > distance
+    camera.Dolly(1.3)
+    custom = scene.camera_state()
+    window.SetSize(900, 420)
+    window.Render()
+    assert scene.camera_state() == custom
+    window.Finalize()

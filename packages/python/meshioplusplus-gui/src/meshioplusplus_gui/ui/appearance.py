@@ -1,11 +1,16 @@
 """Small line icons and a window-local dark palette for the mesh workbench."""
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 _CUBE = "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10"
 _PATHS = {
+    "split": "M2 4h20v16H2zM12 4v16M12 12h10",
+    "xray": "M3 8l9-5 9 5-9 5zM3 8v8l9 5 9-5V8M12 13v8M3 16l9-5 9 5",
+    "recall": "M6 11V3h12v8M4 16h11a4 4 0 0 0 4-4M9 11l-5 5 5 5",
+    "ruler": "M2 16L16 2l6 6L8 22zM6 12l3 3M10 8l2 2M14 4l3 3",
+    "palette": "M3 4h18v16H3zM9 4v16M15 4v16M3 12h18",
     "up": "M12 20V4m-7 7 7-7 7 7",
     "down": "M12 4v16m-7-7 7 7 7-7",
     "copy": "M8 8h13v13H8zM15 5V3H3v12h2",
@@ -105,23 +110,23 @@ THEMES = ("dark", "light", "high_contrast")
 
 _THEME_TOKENS = {
     "dark": {
-        "window": "#25282d",
-        "text": "#e1e6ed",
-        "button": "#343942",
-        "base": "#1d2025",
-        "alt": "#292e35",
-        "highlight": "#145f98",
+        "window": "#1e232d",
+        "text": "#e4eaf3",
+        "button": "#2b3342",
+        "base": "#181d26",
+        "alt": "#283243",
+        "highlight": "#25588b",
         "hi_text": "#ffffff",
         "placeholder": "#a7b3bf",
         "disabled": "#87929f",
-        "bar": "#1b1e23",
-        "border": "#49515d",
-        "accent": "#81caff",
-        "dock": "#30353d",
-        "caption": "#aab7c6",
-        "summary": "#bcd3ec",
-        "section": "#98cfff",
-        "icon_stroke": "#bce0ff",
+        "bar": "#151922",
+        "border": "#394455",
+        "accent": "#71bcff",
+        "dock": "#252c39",
+        "caption": "#a4b3c7",
+        "summary": "#c1d7f0",
+        "section": "#86c4ff",
+        "icon_stroke": "#c2d4eb",
     },
     "light": {
         "window": "#f3f5f8",
@@ -164,7 +169,30 @@ _THEME_TOKENS = {
 }
 
 
-def icon(name, stroke: str = "#bce0ff"):
+def colour_strip(lut, simulation=None):
+    """Sample a rendered colour scale, preserving discrete bands."""
+    from ..accessibility import simulate
+
+    count = lut.GetNumberOfTableValues()
+    strip = QImage(256, 1, QImage.Format_RGB32)
+    for x in range(strip.width()):
+        rgb = lut.GetTableValue(x * count // strip.width())[:3]
+        if simulation:
+            rgb = simulate(rgb, simulation)
+        strip.setPixelColor(x, 0, QColor.fromRgbF(*rgb))
+    return QPixmap.fromImage(strip.scaled(256, 10))
+
+
+def gradient_icon(name):
+    """Sample the renderer's RGB strip, including reversed maps."""
+    from ..render import COLORMAP_SIZE, _colormap_table
+
+    data = _colormap_table(name)
+    strip = QImage(data, COLORMAP_SIZE, 1, 3 * COLORMAP_SIZE, QImage.Format_RGB888)
+    return QIcon(QPixmap.fromImage(strip.scaled(96, 20)))
+
+
+def icon(name, stroke: str = "#c2d4eb"):
     if name.startswith("cad_"):
         from pathlib import Path
 
@@ -227,7 +255,10 @@ def style_window(window, theme: str = "dark"):
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
         QMenu, QListWidget, QTreeWidget, QLineEdit, QAbstractItemView, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{ background:{t["base"]}; }}
-        #calculatorTableDock QTableView, #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
+        QTableView, #model_tree_dock QTreeWidget {{ alternate-background-color:{t["alt"]}; }}
+        #curveSamples {{ border:1px solid {t["border"]}; border-radius:4px; }}
+        #curveSamples::item {{ padding-right:8px; }}
+        #curveSamples::item:focus {{ border:1px solid {t["accent"]}; }}
         #model_tree_dock QTreeWidget::item {{ padding:3px 0; }}
         #model_tree_dock QListWidget::item {{ padding:4px; }}
         #timeline QSlider::groove:horizontal, #model_tree_dock QSlider::groove:horizontal {{ height:5px; background:{t["border"]}; border-radius:2px; }}
@@ -239,10 +270,19 @@ def style_window(window, theme: str = "dark"):
         QMenuBar, QStatusBar {{ background:{t["bar"]}; }}
         QMenuBar::item {{ padding:4px 10px; }}
         QMenuBar::item:selected, QMenu::item:selected {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
-        QDockWidget::title {{ background:{t["dock"]}; padding:7px; font-weight:bold; }}
+        QDockWidget::title {{ background:{t["dock"]}; padding:8px 10px; font-weight:bold; }}
         QToolBar {{ border:0; spacing:2px; }}
         #ribbon {{ border-bottom:1px solid {t["border"]}; }}
-        #ribbon QTabBar::tab {{ padding:6px 15px; border-bottom:2px solid transparent; }}
+        #preferences QTabBar::tab {{ padding:9px 13px; border-bottom:2px solid transparent; }}
+        #preferences QTabBar::tab:selected {{ border-bottom-color:{t["accent"]}; color:{t["accent"]}; }}
+        #preferences QTabWidget::pane {{ border:1px solid {t["border"]}; border-radius:5px; }}
+        #preferences #caption {{ color:{t["caption"]}; }}
+        #preferences QCheckBox, #selection_dock QCheckBox {{ spacing:9px; padding:3px 0; }}
+        #preferences QCheckBox::indicator, #selection_dock QCheckBox::indicator {{ width:14px; height:14px; border:1px solid {t["caption"]}; border-radius:3px; background:{t["base"]}; }}
+        #preferences QCheckBox::indicator:checked, #selection_dock QCheckBox::indicator:checked {{ background:{t["accent"]}; border:3px double {t["base"]}; width:10px; height:10px; }}
+        #preferences QCheckBox:focus, #selection_dock QCheckBox:focus {{ color:{t["accent"]}; text-decoration:underline; }}
+        #preferences QPushButton:default {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
+        #ribbon QTabBar::tab {{ padding:7px 11px; border-bottom:2px solid transparent; }}
         #ribbon QTabBar::tab:selected {{ color:{t["accent"]}; border-bottom-color:{t["accent"]}; }}
         #ribbon QToolButton {{ border:1px solid transparent; border-radius:4px; padding:3px; }}
         #timeline QToolButton:hover, #ribbon QToolButton:hover, #ribbon QTabBar::tab:hover {{ background:{t["alt"]}; }}
@@ -267,6 +307,35 @@ def style_window(window, theme: str = "dark"):
         #toolSection:hover, #toolSection:focus, QPushButton:focus, QPushButton[primaryTool="true"]:hover {{ border:1px solid {t["accent"]}; }}
         QTableWidget {{ alternate-background-color:{t["alt"]}; border:1px solid {t["border"]}; }}
         QHeaderView::section {{ background:{t["dock"]}; padding:5px; border:0; border-right:1px solid {t["border"]}; }}
+        #emptyView {{ background:{t["base"]}; }}
+        #welcomeTitle {{ color:{t["text"]}; font-size:22px; font-weight:bold; padding:6px; }}
+        #emptyView QToolButton {{ background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:7px; padding:12px; min-width:78px; }}
+        #emptyView QToolButton:hover, #emptyView QToolButton:focus {{ background:{t["alt"]}; border-color:{t["accent"]}; }}
+        #emptyView QPushButton {{ color:{t["accent"]}; background:transparent; border:0; }}
+        #emptyView QPushButton:hover, #emptyView QPushButton:focus {{ background:{t["alt"]}; }}
+        #brand {{ color:{t["accent"]}; font-size:15px; font-weight:bold; padding:5px 16px; }}
+        #shortcuts, #quick_access, #shortcuts QToolButton {{ background:{t["bar"]}; }}
+        #quick_access {{ border-right:1px solid {t["border"]}; padding-right:6px; }}
+        #shortcuts QToolButton, #viewBar QToolButton {{ padding:5px; border:1px solid transparent; border-radius:5px; }}
+        #viewBar, #viewBar QToolBar {{ background:{t["dock"]}; }}
+        #viewBar QToolButton[selector="true"] {{ background:{t["base"]}; padding-right:14px; }}
+        #viewBar QToolButton:checked, #shortcuts QToolButton:hover, #viewBar QToolButton:hover {{ background:{t["highlight"]}; color:{t["hi_text"]}; }}
+        #viewBar QToolButton:focus, #shortcuts QToolButton:focus {{ border-color:{t["accent"]}; }}
+        #layerTools QToolButton {{ border:1px solid transparent; padding:4px; border-radius:4px; }}
+        #layerTools QToolButton:checked {{ background:{t["highlight"]}; }}
+        #layerTools QToolButton:hover, #layerTools QToolButton:focus {{ background:{t["alt"]}; border-color:{t["accent"]}; }}
+        #colourScale {{ background:{t["base"]}; border:1px solid {t["border"]}; border-radius:6px; }}
+        #rangeMode {{ color:{t["accent"]}; font-weight:bold; }}
+        #colourScale QToolButton, #pickMode {{ background:{t["dock"]}; border:1px solid {t["border"]}; padding:4px; border-radius:4px; }}
+        #pickMode {{ color:{t["accent"]}; padding-right:16px; }}
+        #colourScale QToolButton:hover, #colourScale QToolButton:focus, #pickMode:hover, #pickMode:focus {{ border-color:{t["accent"]}; }}
+        QMenu {{ border:1px solid {t["border"]}; padding:4px; }}
+        QMenu::item {{ padding:5px 24px; border-radius:3px; }}
+        QMenu::separator {{ height:1px; background:{t["border"]}; margin:4px; }}
+        #meshStats {{ padding:5px 10px; color:{t["summary"]}; }}
+        QLineEdit, QSpinBox, QDoubleSpinBox {{ border:1px solid {t["border"]}; border-radius:4px; }}
+        QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color:{t["accent"]}; }}
+        QMainWindow::separator:hover {{ background:{t["accent"]}; }}
         QStatusBar::item {{ border:0; }}
     """
     )
