@@ -109786,9 +109786,12 @@ HdsGrid hds_grid(const LinearOctree& rTree) {
     struct Face4Hash {
         std::size_t operator()(const std::array<std::int32_t, 4>& k) const noexcept {
             std::size_t h = static_cast<std::size_t>(k[0]);
-            h = h * 0x9e3779b97f4a7c15ULL ^ static_cast<std::size_t>(k[1]);
-            h = h * 0x9e3779b97f4a7c15ULL ^ static_cast<std::size_t>(k[2]);
-            h = h * 0x9e3779b97f4a7c15ULL ^ static_cast<std::size_t>(k[3]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[1]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[2]);
+            h = h * static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) ^
+                static_cast<std::size_t>(k[3]);
             return h;
         }
     };
@@ -110864,7 +110867,8 @@ struct HdsIntVecHash {
     std::size_t operator()(const std::vector<std::int32_t>& rV) const noexcept {
         std::size_t h = rV.size();
         for (const std::int32_t x : rV)
-            h ^= static_cast<std::size_t>(x) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            h ^= static_cast<std::size_t>(x) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+                 (h << 6) + (h >> 2);
         return h;
     }
 };
