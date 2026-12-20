@@ -522,3 +522,97 @@ def test_spectral_controls_and_clock_gaps(dock):
     dock.analyse()
     assert "FFT withheld" in dock.signal_out.text()
     assert "Dominant frequency" not in dock.signal_out.text()
+
+
+def test_compare_signals_by_frequency(dock):
+    dock.refresh()
+    dock.spectral_kind.setCurrentText("Channel comparison")
+    assert dock.plot_spectrum() is None
+    dock.reference.setCurrentText("sim")
+    dock.curve.setCurrentText("obs")
+    dock.segment.setValue(100)
+    for i in range(dock.comparison_view.count()):
+        dock.comparison_view.setCurrentIndex(i)
+        result = dock.plot_spectrum()
+        assert result["coherence"][5] == pytest.approx(1)
+        assert np.angle(result["transfer"][5], deg=True) == pytest.approx(-36)
+        assert "200 samples" in dock.spectral_out.text()
+        assert "low excitation" in dock.spectral_out.text()
+
+
+def test_preview_alignment_approval_and_discard(dock):
+    doc = dock.window.session.document()
+    t = np.arange(60)
+    for curve, centre in zip(doc.histories, (10, 14)):
+        curve["times"] = t.tolist()
+        curve["values"] = (np.exp(-((t - centre) ** 2) / 4) + 10 * (t == 50)).tolist()
+    dock.refresh()
+    dock.reference.setCurrentText("obs")
+    panel = dock.history_preview
+    panel.interval.setText("0 30")
+    curve = panel.preview()
+    assert curve["transform"]["offset"] == -4
+    assert curve["transform"]["window"] == [0, 30]
+    assert len(doc.histories) == 2
+    panel.cancel_button.click()
+    assert panel.approve() is None
+    panel.operation.setCurrentText("Align by triggers")
+    panel.triggers.setText("10 13.5")
+    assert panel.preview()["times"][0] == -3.5
+    panel.triggers.setText("10 14")
+    assert not panel.apply_button.isEnabled()
+    panel.preview_button.click()
+    panel.apply_button.click()
+    assert len(doc.histories) == 3
+    assert doc.histories[-1]["transform"]["original_times"] == t.tolist()
+    assert doc.histories[-1]["times"][14] == 10
+    assert doc.histories[1]["times"] == t.tolist()
+
+
+def test_calibration_revisions_and_band(dock):
+    from matplotlib.figure import Figure
+    from meshioplusplus_gui.ui.panels import PlotDock
+
+    doc = dock.window.session.document()
+    t = doc.histories[0]["times"]
+    doc.histories.extend(
+        [
+            dict(label="error", times=t, values=[0.1] * len(t)),
+            dict(label="censor", times=t, values=[1] + [0] * (len(t) - 1)),
+        ]
+    )
+    dock.refresh()
+    dock.reference.setCurrentText("obs")
+    panel = dock.history_preview
+    panel.operation.setCurrentText("Calibrate sensor")
+    for revision in (1, 2):
+        panel.uncertainty.setCurrentText("error")
+        panel.censor.setCurrentText("censor")
+        panel.gain.setText(str(revision))
+        proposal = panel.preview()
+        assert proposal["transform"]["metrics"]["used"][0] == 1
+        assert proposal["transform"]["revision"] == revision
+        assert panel.approve() is proposal
+    ax = Figure().subplots()
+    PlotDock._shade_bands(ax, doc.histories)
+    assert len(ax.collections) == 2
+    assert doc.histories[-1]["values"] == pytest.approx(
+        2 * np.asarray(doc.histories[1]["values"])
+    )
+    dock.window.session.remove_history(len(doc.histories) - 1)
+    assert doc.histories[-1]["transform"]["revision"] == 1
+
+
+def test_preview_filters_keep_original_samples(dock):
+    dock.refresh()
+    panel = dock.history_preview
+    doc = dock.window.session.document()
+    original = list(doc.histories[0]["values"])
+    for kind in ("Smooth", "Detrend", "Resample"):
+        panel.operation.setCurrentText(kind)
+        panel.step.setText("0.02")
+        curve = panel.preview()
+        assert panel.approve() is curve
+        assert curve["transform"]["source"] == "sim"
+    assert len(doc.histories[-1]["times"]) == 100
+    assert doc.histories[0]["values"] == original

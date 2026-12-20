@@ -1522,7 +1522,7 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
 | Physics and assignments | [20.24](#gui-problem-type-and-solver-capability-editor) · [20.25](#gui-material-curves-and-orientation-fields) · [20.26](#gui-beams-shells-and-laminate-layups) · [20.27](#gui-load-paths-time-functions-and-combinations) · [20.28](#gui-connections-and-fastener-definitions) · [20.29](#gui-thermal-and-flow-case-preparation) | Inspect the physical effect of a section, a load schedule and a connection. |
 | Solvers and studies | [20.30](#gui-solver-deck-inspection-and-round-trips) · [20.31](#gui-run-orchestration-and-diagnostic-navigation) · [20.32](#gui-design-exploration-and-uncertainty) | Trace a solver warning to its model object and retry only affected cases. |
 | Field and spatial analysis | [20.33](#gui-field-expressions-and-derived-data-dependencies) · [20.34](#gui-integration-points-and-stress-recovery) · [20.36](#gui-flow-exploration-and-transport) | Resolve a discontinuity or interrogate a moving probe at its source. |
-| Signals and presentation | [20.38](#gui-signal-analysis-and-experimental-correlation) · [20.39](#gui-plot-composition-and-linked-exploration) · [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
+| Signals and presentation | [20.39](#gui-plot-composition-and-linked-exploration) · [20.40](#gui-transient-events-and-acceptance-limits) · [20.41](#gui-presentation-timelines-and-scientific-figures) | Explain a limit crossing with linked figures and a reproducible sequence. |
 | Scale and maintainability | [20.42](#gui-large-models-and-progressive-loading) · [20.43](#gui-reusable-workflows-and-guided-automation) · [20.44](#gui-extension-development-and-distribution) · [20.45](#gui-learning-paths-and-release-verification) | Replay a large case with bounded resources, then teach the same workflow offline. |
 
 **Shared implementation and test approach.** Paths below are relative to `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/`. Start with a small failing example in `tests/python/test_gui_*.py` based on the group's exit criterion. Keep calculations testable without Qt and route edits through logged session commands. Exercise preview, cancellation, undo and replay where applicable. Round-trip persistent state through a project. Check the interaction in Qt and document it in the [desktop guide](./gui.md) with a reproducible graphical example.
@@ -1812,16 +1812,6 @@ Items 20.1–20.8 above own physical units, revision correspondence, coverage ch
   - **20.36.5** Add linked vorticity and vortex-criterion views when §15.7 is available. Preserve the velocity association, derivative method and missing boundary support.
 - **Done when.** A uniform flow produces straight tracks with known transit times. In a rotating field the expected circular path closes within tolerance and a particle leaving the domain records the correct exit patch.
 
-### 20.38 Signal analysis and experimental correlation **L** {#gui-signal-analysis-and-experimental-correlation}
-
-- **State today.** `observations.py` — Delimited overlays and residual metrics already compare histories at reference times. Extend the analysis to synchronisation, uncertainty and frequency content. `signal_analysis.py` already provides resampling, detrend, filtering, spectra, lag and fit metrics. [Frequency analysis](./gui.md#inspect-the-frequency-content-of-a-history) checks the source clock and displays peak amplitude, Welch power density and spectrograms with window and overlap controls. The Analysis dock's Signals tab already reports dominant frequency, fit metrics and lag and adds smoothed, detrended or time-aligned copies of a history to the plot; `weighted_fit_metrics` (uncertainty weights, censoring flags, contributing samples), `uncertainty_band` and `sampling_report` (gaps, FFT readiness) feed the Signals tab, which reports sampling gaps and a weighted RMSE and chi² for a reference uncertainty (the Signals tab adds the selected history minus and plus the uncertainty as two plotted curves, and the Plot dock shades between them); `synchronise` estimates one clock offset per observation inside a window while keeping the original times (the Signals tab's Synchronise button adds shifted copies of every other history). The Tools dock also exposes a calculator for it.
-- **Steps.**
-  - **20.38.1** Place common trigger markers, estimate a lag inside a selected interval and preview the shifted signals. Store the original clock and the approved transform separately.
-  - **20.38.2** Add calibration revisions, uncertainty columns and censoring flags. Display uncertainty bands and identify which matched samples contributed to a weighted metric.
-  - **20.38.3** Provide detrending, smoothing and resampling with edge treatment, gap rules and a reversible preview. Preserve the original series for every derived trace.
-  - **20.38.5** Compare channels with cross-correlation, coherence and transfer functions. Flag low excitation and disclose valid bands, sample counts and time coverage.
-- **Done when.** Recover a known delay and dominant frequency from two synthetic channels. Introducing a clock gap prevents an unqualified FFT, and resetting the calibration restores every original sample.
-
 ### 20.39 Plot composition and linked exploration **L** {#gui-plot-composition-and-linked-exploration}
 
 - **State today.** `ui/panels.py` — The Plot dock draws histories and profiles, computes statistics and exports charts. Add editable multi-panel figures that can be reused across studies. `plot_composition.py` provides linked panels and shared cursors, and Window → Linked plots groups the recorded histories into one panel per field, lays them out on a grid and reads every curve at one shared cursor time; drawn multi-panel figures and saving a composition for reuse remain.
@@ -2006,7 +1996,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 20.10 picking ──► 20.12 sketch planes ──► 20.13 constraints ──► 20.14 feature dependencies
 20.19 sizing + 20.21 layers ──► 20.23 acceptance cycles on a channel
 20.24 problem schema ──► 20.30 deck inspection ──► 20.31 run graph ──► 20.32 design studies
-20.1 units + 20.33 expressions ──► 20.38 calibrated signals ──► 20.40 events ──► 20.41 presentation
+20.1 units + 20.33 expressions ──► calibrated signals ──► 20.40 events ──► 20.41 presentation
 20.2 CAD revisions ──► 20.3 coverage ──► 20.7 convergence ──► 20.8 review
 20.1 units ──► 20.4 envelopes, 20.5 section loads, 20.6 layers ──► 20.8 review
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records

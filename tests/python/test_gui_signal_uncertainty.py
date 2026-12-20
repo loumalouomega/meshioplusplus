@@ -80,3 +80,79 @@ def test_spectral_estimate_checks_clock_and_parameters():
         sa.spectrum(np.delete(times, 3), np.delete(values, 3))
     with pytest.raises(ValueError, match="finite"):
         sa.spectrum(times, np.full_like(times, np.nan))
+
+
+def test_transfer_masks_weak_bins_and_recovers_phase():
+    times = np.arange(256) / 64
+    drive = np.sin(2 * np.pi * 8 * times)
+    response = 3 * np.sin(2 * np.pi * 8 * times - np.pi / 2)
+    result = sa.spectral_estimate(
+        times,
+        response,
+        "transfer",
+        segment=64,
+        window="rectangular",
+        excitation=(times, drive),
+    )
+    assert result["bands"] == [(8, 8)]
+    assert result["transfer"][8] == pytest.approx(-3j)
+    assert result["coherence"][8] == pytest.approx(1)
+    assert np.isnan(result["transfer"][7]) and np.isnan(result["coherence"][7])
+    assert result["samples"] == 256 and result["coverage"] == (0, 255 / 64)
+    with pytest.raises(ValueError, match="matching timestamps"):
+        sa.spectral_estimate(times, response, "transfer", excitation=(times + 1, drive))
+    with pytest.raises(ValueError, match="two complete"):
+        sa.spectral_estimate(
+            times, response, "transfer", segment=256, excitation=(times, drive)
+        )
+
+
+def test_transfer_zero_excitation_and_delay_sign():
+    t = np.arange(128) * 0.1
+    pulse = np.zeros(128)
+    pulse[30] = 1
+    delayed = np.roll(pulse, 7)
+    result = sa.spectral_estimate(t, delayed, "transfer", excitation=(t, pulse))
+    assert result["delays"][result["correlation"].argmax()] == pytest.approx(0.7)
+    result = sa.spectral_estimate(t, delayed, "transfer", excitation=(t, t * 0))
+    assert not result["bands"]
+    for key in ("correlation", "coherence", "transfer"):
+        assert np.isnan(result[key]).all()
+
+
+def test_transform_history_uses_clock_and_gap_policy():
+    source = dict(label="raw", times=[0, 1, 2, 6, 7], values=[1, 3, 5, 13, 15])
+    flat = sa.transform_history(source, "detrend")
+    assert flat["values"] == pytest.approx(np.zeros(5), abs=1e-12)
+    with pytest.raises(ValueError, match="gaps"):
+        sa.transform_history(source, "resample", step=1)
+    with pytest.raises(ValueError, match="gaps"):
+        sa.transform_history(source, "smooth", width=3)
+    sampled = sa.transform_history(source, "resample", step=2, bridge=True)
+    assert sampled["times"] == [0, 2, 4, 6]
+    assert sampled["values"] == [1, 5, 9, 13]
+    smooth = sa.transform_history(
+        source, "smooth", width=3, edge="reflect", bridge=True
+    )
+    assert smooth["values"][0] == pytest.approx(7 / 3)
+    assert source["times"] == [0, 1, 2, 6, 7]
+    assert source["values"] == [1, 3, 5, 13, 15]
+
+
+def test_calibration_matches_sensor_clock_and_omits_censored_rows():
+    sensor = dict(label="sensor", times=[-1, 0, 1, 2], values=[7, 0, 90, 1])
+    target = dict(label="prediction", times=[0, 2], values=[1, 5])
+    sigma = dict(label="sigma", times=sensor["times"], values=[1, 1, 1, 2])
+    flags = dict(label="flags", times=sensor["times"], values=[0, 0, 1, 0])
+    result = sa.calibrate_history(sensor, target, 2, 1, sigma, flags)
+    recipe = result["transform"]
+    assert recipe["sigma"] == [2, 2, 2, 4]
+    assert recipe["metrics"]["used"] == [1, 3]
+    assert recipe["metrics"]["rmse"] == pytest.approx(np.sqrt(0.8))
+    assert sensor["values"] == [7, 0, 90, 1]
+    with pytest.raises(ValueError, match="timestamps"):
+        sa.calibrate_history(sensor, target, 1, 0, dict(sigma, times=[1, 2, 3, 4]))
+    with pytest.raises(ValueError, match="flags"):
+        sa.calibrate_history(
+            sensor, target, 1, 0, sigma, dict(flags, values=[1, 2, 3, 4])
+        )
