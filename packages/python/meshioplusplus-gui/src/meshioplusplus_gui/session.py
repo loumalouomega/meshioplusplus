@@ -3167,6 +3167,8 @@ class Session:
         max_steps: int = 500,
         document: Optional[str] = None,
         name: str = "streamlines",
+        *,
+        scalar=None,
     ):
         """Integrate streamlines through a vector point field.
 
@@ -3175,46 +3177,35 @@ class Session:
         stagnation or after ``max_steps``. Adds the lines as a new document
         and returns ``(document, reasons)``. The lines carry the point data
         ``speed`` and ``residence_time`` (distance over mean speed since the
-        seed), ready to colour them."""
+        seed), ready to colour them. An optional scalar is sampled at the
+        same points and stored under ``sample:<name>``."""
         import meshioplusplus as mio
 
-        from .streamlines import rk4
+        from .streamlines import flow_frame, rk4, sample_flow
 
-        doc = self._require(document)
-        mesh = doc.mesh
-        if field not in mesh.point_data:
-            raise KeyError(f"no point field {field!r}")
-        vec = np.asarray(mesh.point_data[field], float)
-        if vec.ndim != 2:
-            raise ValueError("a vector field is needed")
-        if step <= 0 or max_steps < 1:
+        if not step > 0 or max_steps < 1:
             raise ValueError("step and max_steps must be positive")
-        pts = np.asarray(mesh.points, float)
-        pts3 = np.zeros((len(pts), 3))
-        pts3[:, : pts.shape[1]] = pts
-        v3 = np.zeros((len(pts), 3))
-        v3[:, : vec.shape[1]] = vec
-        k = min(4, len(pts3))
+        xyz, data = flow_frame(self._require(document).mesh, field, scalar)
 
-        def sample(x):
-            d = np.linalg.norm(pts3 - x, axis=1)
-            near = np.argpartition(d, k - 1)[:k]
-            if d[near].min() < 1e-12:
-                return v3[near[np.argmin(d[near])]]
-            w = 1.0 / d[near]
-            return (w[:, None] * v3[near]).sum(axis=0) / w.sum()
+        def velocity(x):
+            return sample_flow(xyz, data, x)[:3]
 
-        bounds = (pts3.min(axis=0), pts3.max(axis=0))
+        bounds = (xyz.min(axis=0), xyz.max(axis=0))
         points, cells, reasons, speeds, resid = [], [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
-            line, why = rk4(sample, seed, step, max_steps, bounds)
+        ids, samples = [], []
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
+            line, why = rk4(velocity, seed, step, max_steps, bounds)
             reasons.append(why)
             if len(line) < 2:
                 continue
             base = len(points)
+            ids.extend([i] * len(line))
             points.extend(line.tolist())
-            cells.extend([base + i, base + i + 1] for i in range(len(line) - 1))
-            speed = np.array([np.linalg.norm(sample(x)) for x in line])
+            cells.extend([base + j, base + j + 1] for j in range(len(line) - 1))
+            values = np.array([sample_flow(xyz, data, x) for x in line])
+            if scalar:
+                samples.extend(values[:, 3])
+            speed = np.linalg.norm(values[:, :3], axis=1)
             seg = np.linalg.norm(np.diff(line, axis=0), axis=1)
             mean = 0.5 * (speed[:-1] + speed[1:])
             # Residence time: time the flow takes to carry a particle along
@@ -3227,52 +3218,37 @@ class Session:
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["speed"] = np.array(speeds)
         out_mesh.point_data["residence_time"] = np.array(resid)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        if scalar:
+            out_mesh.point_data[f"sample:{scalar}"] = np.asarray(samples)
         out = self.add(out_mesh, name)
         return out, reasons
 
-    def _transient_velocity(self, doc, field: str):
-        """``(times, base points, velocity(x, t))`` for a vector point field
-        recorded at every step of a series document; ``velocity`` is the
-        inverse-distance average of the four nearest nodes, linearly
-        interpolated in time, and ``None`` outside the recorded range."""
-        from .streamlines import interpolate_in_time
+    def _transient_flow(self, doc, field, scalar):
+        """Return a sampler for a fixed mesh with time-dependent point fields."""
+        from .streamlines import flow_frame, sample_flow
 
         if doc.series is None:
             raise RuntimeError(f"{doc.name!r} is not a series")
         times, fields, base = [], [], None
         for i in range(len(doc.series)):
             t, mesh = doc.series[i]
-            if field not in mesh.point_data:
-                raise KeyError(f"no point field {field!r} at step {i}")
-            vec = np.asarray(mesh.point_data[field], float)
-            if vec.ndim != 2:
-                raise ValueError("a vector field is needed")
-            pts = np.asarray(mesh.points, float)
+            xyz, values = flow_frame(mesh, field, scalar)
             if base is None:
-                base = np.zeros((len(pts), 3))
-                base[:, : pts.shape[1]] = pts
-            elif pts.shape[0] != len(base):
+                base = xyz
+            elif not np.array_equal(xyz, base):
                 raise ValueError("the steps must share the node positions")
-            v3 = np.zeros((len(pts), 3))
-            v3[:, : vec.shape[1]] = vec
             times.append(float(t))
-            fields.append(v3)
+            fields.append(values)
         times = np.asarray(times)
+        if len(times) < 2 or not np.all(np.diff(times) > 0):
+            raise ValueError("at least two increasing recorded times are needed")
         stack = np.stack(fields)
-        k = min(4, len(base))
 
-        def velocity(x, t):
-            now = interpolate_in_time(times, stack, t)
-            if now is None:
-                return None
-            d = np.linalg.norm(base - x, axis=1)
-            near = np.argpartition(d, k - 1)[:k]
-            if d[near].min() < 1e-12:
-                return now[near[np.argmin(d[near])]]
-            w = 1.0 / d[near]
-            return (w[:, None] * now[near]).sum(axis=0) / w.sum()
+        def sample(x, t):
+            return sample_flow(base, stack, x, times, t)
 
-        return times, base, velocity
+        return times, (base.min(axis=0), base.max(axis=0)), sample
 
     def add_vortex_fields(
         self,
@@ -3337,12 +3313,17 @@ class Session:
         max_steps: int = 500,
         document: Optional[str] = None,
         name: str = "streaklines",
+        *,
+        release_time=None,
+        backward: bool = False,
+        scalar=None,
     ):
         """Where the particles released from each seed are at ``observe_time``.
 
         ``releases`` particles leave every seed at evenly spaced times from the
-        first recorded step to ``observe_time`` (default: the last step) and
-        are followed to that time; joining their positions in release order
+        release time to ``observe_time`` (the recorded endpoints by default,
+        reversed for backward integration). Sample the optional scalar at
+        observation time. Joining the positions in release order
         gives the streakline, as dye injected at the seed would show. A
         particle that left the domain or the time range before the observation
         time is left out and counted. Adds the lines as a new document with
@@ -3350,36 +3331,53 @@ class Session:
         ``dropped`` is the number of particles lost per seed."""
         import meshioplusplus as mio
 
-        from .streamlines import pathline
+        from .streamlines import pathline, release_window
 
         doc = self._require(document)
-        if step <= 0 or max_steps < 1 or releases < 2:
+        if not step > 0 or max_steps < 1 or releases < 2:
             raise ValueError("step and max_steps must be positive, releases at least 2")
-        times, base, velocity = self._transient_velocity(doc, field)
-        end = float(times[-1] if observe_time is None else observe_time)
-        if not times[0] < end <= times[-1] + 1e-12:
-            raise ValueError("the observation time must follow the first step")
-        bounds = (base.min(axis=0), base.max(axis=0))
+        times, bounds, sample = self._transient_flow(doc, field, scalar)
+        start, end = release_window(times, release_time, observe_time, backward)
+
+        def velocity(x, t):
+            return sample(x, t)[:3]
+
         points, cells, stamps, dropped = [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
-            first, lost, kept = len(points), 0, 0
-            for t0 in np.linspace(times[0], end, int(releases), endpoint=False):
+        ids = []
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
+            first = len(points)
+            for t0 in np.linspace(start, end, int(releases), endpoint=False):
                 line, when, _ = pathline(
-                    velocity, seed, t0, step, max_steps, bounds, t_end=end
+                    velocity,
+                    seed,
+                    t0,
+                    -step if backward else step,
+                    max_steps,
+                    bounds,
+                    t_end=end,
                 )
                 if abs(when[-1] - end) > 1e-9:
-                    lost += 1
                     continue
                 points.append(line[-1].tolist())
                 stamps.append(float(t0))
-                kept += 1
-            dropped.append(lost)
-            cells.extend([first + i, first + i + 1] for i in range(kept - 1))
+                ids.append(i)
+            dropped.append(releases - (len(points) - first))
+            cells.extend([j, j + 1] for j in range(first, len(points) - 1))
         if not cells:
             raise ValueError("no streakline has two particles left")
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["release_time"] = np.array(stamps)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        out_mesh.point_data["residence_time"] = np.abs(end - np.asarray(stamps))
+        self._flow_samples(out_mesh, sample, [end] * len(points), scalar)
         return self.add(out_mesh, name), dropped
+
+    @staticmethod
+    def _flow_samples(mesh, sample, times, scalar):
+        values = np.array([sample(x, t) for x, t in zip(mesh.points, times)])
+        mesh.point_data["speed"] = np.linalg.norm(values[:, :3], axis=1)
+        if scalar:
+            mesh.point_data[f"sample:{scalar}"] = values[:, 3].copy()
 
     def trace_pathlines(
         self,
@@ -3391,6 +3389,9 @@ class Session:
         backward: bool = False,
         document: Optional[str] = None,
         name: str = "pathlines",
+        *,
+        stop_time=None,
+        scalar=None,
     ):
         """Trace particles through a transient vector point field.
 
@@ -3399,24 +3400,26 @@ class Session:
         nearest nodes, linearly interpolated between the recorded times. A
         particle is released at ``release_time`` (the first step, or the last
         one when ``backward``) and followed by ``step`` of time, stopping when
-        the time range or the bounding box is left. Adds the lines as a new
-        document with point data ``time`` and returns ``(document, reasons)``."""
+        the time range or the bounding box is left, or at ``stop_time``.
+        Sample the optional scalar at each particle time. Returns a new
+        document with point data ``time`` and the stop reasons per seed."""
         import meshioplusplus as mio
 
-        from .streamlines import pathline
+        from .streamlines import pathline, release_window
 
         doc = self._require(document)
-        if step <= 0 or max_steps < 1:
+        if not step > 0 or max_steps < 1:
             raise ValueError("step and max_steps must be positive")
-        times, base, velocity = self._transient_velocity(doc, field)
-        t0 = (
-            (times[-1] if backward else times[0])
-            if release_time is None
-            else (float(release_time))
-        )
-        bounds = (base.min(axis=0), base.max(axis=0))
+        times, bounds, sample = self._transient_flow(doc, field, scalar)
+        t0, end = release_window(times, release_time, stop_time, backward)
+
+        def velocity(x, t):
+            values = sample(x, t)
+            return None if values is None else values[:3]
+
+        ids = []
         points, cells, stamps, reasons = [], [], [], []
-        for seed in np.atleast_2d(np.asarray(seeds, float)):
+        for i, seed in enumerate(np.atleast_2d(np.asarray(seeds, float))):
             line, when, why = pathline(
                 velocity,
                 seed,
@@ -3424,18 +3427,25 @@ class Session:
                 -step if backward else step,
                 max_steps,
                 bounds,
+                t_end=end,
             )
-            reasons.append(why)
+            reasons.append(
+                "left time range" if why == "end time" and stop_time is None else why
+            )
             if len(line) < 2:
                 continue
             first = len(points)
+            ids.extend([i] * len(line))
             points.extend(line.tolist())
             stamps.extend(when.tolist())
-            cells.extend([first + i, first + i + 1] for i in range(len(line) - 1))
+            cells.extend([first + j, first + j + 1] for j in range(len(line) - 1))
         if not cells:
             raise ValueError("no pathline could leave its seed")
         out_mesh = mio.Mesh(np.array(points), [("line", np.array(cells, int))])
         out_mesh.point_data["time"] = np.array(stamps)
+        out_mesh.point_data["seed_id"] = np.asarray(ids)
+        out_mesh.point_data["residence_time"] = np.abs(np.asarray(stamps) - t0)
+        self._flow_samples(out_mesh, sample, stamps, scalar)
         return self.add(out_mesh, name), reasons
 
     # -- probing along a path (roadmap 21.28) ------------------------------------

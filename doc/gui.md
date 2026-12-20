@@ -451,6 +451,18 @@ Choose **Handles** with the relevant tool visible. Drag a sketch point, a size s
 
 In **Window → Mesh → Size field**, enter a `.mesh` or `.meshb` filename and choose **Export the size map for a mesher**. The companion `.sol` or `.solb` contains the target size at each node. In **Window → Geometry → Section drawing**, add two viewport picks to define a dimension. Enable snapping to place the endpoints at nearby section corners.
 
+### Inspect flow trajectories
+
+Open **Window → Results and plots → Streamlines** on the source mesh. Pick a nodal velocity and optionally choose **Sample scalar**. Set the start and end coordinates or take them from viewport picks. Expand **Seed shape and clipping** to choose a line, ring, patch or grid, then clip to a box, named region or the neighbourhood of the mesh nodes.
+
+Click **Preview seeds and short steady tracks** or choose **Handles** and drag either endpoint. The preview uses at most 64 candidate seeds before clipping and shows up to six tracks of eight steps on the current frame. A narrow clip can miss all the coarse seeds. The full trace uses the requested seed count, per axis for patches and grids.
+
+- **Trace steady streamlines** follows the current field until stagnation, the mesh bounding box or the step limit. Residence time accumulates segment length divided by mean endpoint speed.
+- For a series with fixed node positions, set **Release time** and **Stop / observe at** in **Transient releases**. Empty fields use the first and last recorded times. **Integrate backward in time** reverses these defaults. In **Particle paths**, trace pathlines to follow individual particles or streaklines to see where successive releases lie at one observation time. Streakline releases include the start and exclude the observation instant.
+- The integrator uses fixed-step RK4 with a shortened final step to reach the stop time. Velocity and scalar samples use inverse-distance weights on the four nearest nodes and linear interpolation between recorded frames. Pathlines sample at each particle time. Streaklines sample at the observation time and keep each particle's release time and age.
+
+Select a trajectory row and change **Sample** to inspect coordinates, speed, residence time and any extra field. In **Flow visualisation**, choose `sample:<name>` to colour tubes or ribbons by that field. Use the arrow spacing in model units to show direction, or **Mark trajectory ends** to see the last retained positions. For streamlines and pathlines, **Group the lines by exit patch** finds the nearest named facet centre. A positive maximum distance labels farther endpoints as trapped. This is a proximity test, so check the stop reason before inferring a boundary crossing.
+
 ### Edit a probe path in the viewport
 
 Open **Window → Results and plots → Path probe**, choose a field and click **Show path in viewport**. Select **Handles** and drag a pink vertex. The vertex stays at its current depth relative to the camera. Rotate the view first to move it in another plane. The coordinates and the last scalar, vector or gauge plot update as you drag. On a closed path, the first and last vertices move together.
@@ -513,7 +525,7 @@ Window → Solver and studies → Case readiness lists the items a problem type 
 
 Window → Results and plots → Modal correlation takes two documents and the point fields in each that hold mode shapes (one field per mode; vector fields are flattened). Both sets must have the same number of values. The table is the MAC matrix (1 for the same shape up to scale and sign, near 0 for orthogonal ones) and the status lists greedy best matches above the threshold. A mode shape that is all zero is rejected.
 
-Window → Results and plots → Streamlines takes a vector point field, a seed line (start, end, count), a step length and a step limit. The field at a point is the inverse-distance average of the four nearest nodes, so lines are only as good as the nodal data. Integration is fixed-step RK4 and stops on leaving the mesh bounding box, at stagnation or at the step limit; the status counts lines per reason. The result is a new line document.
+Window → Results and plots → Streamlines creates a line document from a steady field or a recorded series. See [Inspect flow trajectories](#inspect-flow-trajectories).
 
 Window → Results and plots → Path probe takes polyline vertices (`x y [z]` per line), a scalar point field and a sample count. Samples are evenly spaced in arc length; the value is the inverse-distance average of the four nearest nodes (the node value itself on a node), so it is a nodal estimate, not an element interpolation. The reported distance to the nearest node shows how far a sample is from real data. Export CSV writes `s,value,distance_to_node`.
 

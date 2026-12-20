@@ -84,6 +84,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`84_desktop_envelopes.ipynb`](84_desktop_envelopes.ipynb) | Compare three heaters, display peak temperatures and trace the hottest node to the governing load case. Requires the `gui` extra. |
 | [`85_desktop_cad.ipynb`](85_desktop_cad.ipynb) | Create a mounting plate, resize its boss, save the feature list and exchange the solid through STEP. Requires `meshioplusplus-gui[cad]`. |
 | [`86_desktop_path_probe.ipynb`](86_desktop_path_probe.ipynb) | Drag a path vertex through a hot spot and compare the temperature profiles. Requires the `gui` extra and PyVista. |
+| [`87_desktop_flow_trajectories.ipynb`](87_desktop_flow_trajectories.ipynb) | Compare pathline and streakline temperatures in an accelerating channel. Requires the `gui` extra and PyVista. |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

@@ -1239,6 +1239,7 @@ meshioplusplus-gui part.vtu result.vtu
 - **[Compare simulation and measurements](doc/gui.md#compare-simulation-and-measurements).** Overlay CSV or TSV readings, inspect prediction errors at sensor times and export matched values and residuals.
 - **[Group histories](doc/gui.md#track-a-group-over-time).** Plot the minimum, mean, maximum or sum for a fixed set of nodes or elements. Jump from a peak to the exact frame and responsible entity.
 - **[Compare curves](doc/gui.md#compare-curves).** Plot several nodes or elements over time in one pass. Find peaks in the mesh or timeline, copy statistics and save PNG, SVG or PDF charts.
+- **[Flow trajectories](doc/gui.md#inspect-flow-trajectories).** Preview seed placements, follow particles forward or backward through recorded frames and inspect scalar samples, transit times and exit patches.
 - **[Path probes](doc/gui.md#edit-a-probe-path-in-the-viewport).** Drag vertices on the mesh to update scalar, vector and gauge plots while keeping closed paths joined.
 - **[Interactive line probes](doc/gui.md#pick-a-line-on-the-mesh).** Pick two nodes on the model or in the data table. Click a profile to track a sample on the mesh during playback. Reverse, resample or remove individual lines.
 - **[Transient results](doc/gui.md#transient-results)**. Play a selected interval forwards or backwards, click a history curve to seek by time and pin line profiles for comparison across steps. Save pinned samples with the project or export the curves to CSV.

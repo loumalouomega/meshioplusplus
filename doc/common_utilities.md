@@ -199,3 +199,5 @@ The installed `operations/units.hpp` also carries the format-facing helpers `fie
 Use `meshioplusplus_gui.help_site.HelpSite` for desktop Help links. It serves only entries in the packaged VitePress archive on a loopback port. Reuse the window's instance and close it when the window closes.
 
 Use `Scene.show_overlay_lines(..., handles=True)` in `meshioplusplus_gui.render` to mark vertices on a preview. Check `scene.overlay_handles` before using `viewport_drag.nearest_handle` so a replaced overlay cannot intercept a drag.
+
+For desktop flow traces, use `meshioplusplus_gui.streamlines.flow_frame` to prepare nodal velocity and an optional scalar, `sample_flow` to evaluate both at the same position and time, and `release_window` to validate forward and backward intervals. `interpolate_in_time(..., nodes=...)` reads selected nodes from the two bracketing frames.
