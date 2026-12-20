@@ -23,6 +23,7 @@
 
 // System includes
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -326,7 +327,8 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                 stack.pop_back();
                 if (cube.mEnd - cube.mBegin == 1) {
                     const std::size_t j = cube.mBegin;
-                    if (__atomic_load_n(&blocked[j], __ATOMIC_RELAXED) != 0)
+                    if (std::atomic_ref<std::uint8_t>(blocked[j]).load(std::memory_order_relaxed) !=
+                        0)
                         continue;
                     const auto jl = rTree.Lo(j);
                     const std::int64_t span = rTree.Span(j);
@@ -338,13 +340,14 @@ std::vector<std::uint8_t> octm_blocked(const detail::OctreeMeshSetup& rS,
                             (static_cast<double>(jl[k]) + 0.5 * static_cast<double>(span)) * fine;
                     }
                     if (tri_box_overlap(centre, half, a, b, c))
-                        __atomic_fetch_or(&blocked[j], std::uint8_t{1}, __ATOMIC_RELAXED);
+                        std::atomic_ref<std::uint8_t>(blocked[j])
+                            .fetch_or(std::uint8_t{1}, std::memory_order_relaxed);
                     continue;
                 }
                 const std::int64_t hs = cube.mSpan / 2;
-                const std::uint64_t hvol =
-                    static_cast<std::uint64_t>(hs) * static_cast<std::uint64_t>(hs) *
-                    static_cast<std::uint64_t>(hs);
+                const std::uint64_t hvol = static_cast<std::uint64_t>(hs) *
+                                           static_cast<std::uint64_t>(hs) *
+                                           static_cast<std::uint64_t>(hs);
                 for (int oct = 0; oct < 8; ++oct) {
                     const std::int64_t cx = cube.mX + ((oct & 1) ? hs : 0);
                     const std::int64_t cy = cube.mY + ((oct & 2) ? hs : 0);
